@@ -1,9 +1,7 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, isDesktopBrowserTabAlias, isFleetBrowserOpenTarget, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_FRAME_SEQ_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, isDesktopBrowserTabAlias, isFleetBrowserOpenTarget, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
-import { ViewerFrameClosedError, ViewerFrameDisconnectedError, ViewerFrameTimeoutError, type DesktopEngine } from "./desktop-engine.js";
-import { serveViewerStream } from "./viewer-stream.js";
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import { DEFAULT_BROWSER_SUGGESTION_SETTINGS, suggestionSkipReason, type BrowserSuggestionSettings } from "@fleet-console/protocol/features/browser/shared/suggestions";
@@ -14,7 +12,6 @@ interface BrowserRouteDeps {
   readonly sharedNotice?: import("./chrome-mcp.js").ChromeMcpHost["sharedNotice"];
   readonly chrome?: Pick<ReturnType<typeof import("./chrome-relay.js").createChromeRelay>, "status" | "run" | "previewFrame">;
   readonly browserService: BrowserService;
-  readonly desktopEngine: DesktopEngine;
   readonly suggestionSettings?: {
     read(): BrowserSuggestionSettings;
     write(settings: BrowserSuggestionSettings): void;
@@ -69,18 +66,12 @@ interface BrowserRouteDeps {
 
 const BROWSER_FILE_UPLOAD_MAX_BYTES = 72 * 1024 * 1024;
 
-const VIEWER_FRAME_PATH = "/api/v1/browser/viewer/frame";
-const VIEWER_UNWATCH_PATH = "/api/v1/browser/viewer/unwatch";
-const DEFAULT_FRAME_WAIT_MS = 12_000;
-const MAX_FRAME_WAIT_MS = 15_000;
-
 export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
-  const { browserService, desktopEngine, browserMcp, objectiveRecords, isWriteAdmitted, isExactConsoleOrigin, isLoopbackListener, isSameOriginConsoleRead, surfaceMode, isNativeBrowserWrite, isManagingDesktopProcess, viewerFrameRead, writeJson, readJsonBody, readUrl, withSecurityHeaders } = deps;
+  const { browserService, browserMcp, objectiveRecords, isWriteAdmitted, isExactConsoleOrigin, isLoopbackListener, isSameOriginConsoleRead, surfaceMode, isNativeBrowserWrite, isManagingDesktopProcess, viewerFrameRead, writeJson, readJsonBody, readUrl, withSecurityHeaders } = deps;
   const sendingChromeFrames = new Set<string>();
   const isRemoteBrowserControl = deps.isRemoteBrowserControl ?? (() => false);
   const isRemoteFullMobile = deps.isRemoteFullMobile ?? (() => false);
   const withSurface = <T extends object>(req: IncomingMessage, body: T) => ({ ...body, surfaceMode: surfaceMode(req) });
-  const executionHost = (): BrowserExecutionHost => browserService.availability().executionHost;
 
   function reply(res: ServerResponse, status: number, body: unknown): true {
     writeJson(res, status, body);
@@ -93,10 +84,6 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
 
   return async ({ req, res, pathname }) => {
     if (!isWriteAdmitted(req)) { return replyError(res, 404, "not_found"); }
-    if (pathname === VIEWER_FRAME_PATH || pathname === VIEWER_UNWATCH_PATH) return serveViewer(req, res, pathname);
-    if (pathname === DESKTOP_BROWSER_VIEWER_STREAM_PATH) {
-      return serveViewerStream(req, res, { desktopEngine, browserService, viewerFrameRead, executionHost, withSecurityHeaders, writeJson, readUrl });
-    }
     if (pathname === DESKTOP_BROWSER_VIEWER_PATH || pathname === DESKTOP_BROWSER_VIEWER_EVENTS_PATH) {
       // 보기 전용 셸(이 Console 을 관리하지 않는 Desktop)이 읽는 투영 — 프레임 읽기와 같은 입장 규칙이다.
       const admission = viewerFrameRead(req);
@@ -484,14 +471,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
           res.end(icon.body);
           return true;
         }
-        if (route === "list" || (route === "settings" && req.method === "GET") || (route === "never-save" && req.method === "GET")) {
+        if (route === "list") {
           if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
           const result = await browserService.browserPasswords({ action: "state" });
           if (result.kind !== "state") { return reply(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); }
-          if (route === "settings") writeJson(res, 200, { available: result.body.available, reason: result.body.reason, offerToSave: result.body.offerToSave, osAuthSupported: result.body.osAuthSupported });
-          else if (route === "never-save") writeJson(res, 200, { neverSaveOrigins: result.body.neverSaveOrigins });
-          else writeJson(res, 200, result.body);
-          return true;
+          return reply(res, 200, result.body);
         }
         if (route === "settings") {
           if (req.method !== "POST") { return replyError(res, 405, "method_not_allowed"); }
@@ -502,11 +486,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
           return reply(res, 200, result.body);
         }
         if (route === "never-save") {
-          if (req.method !== "POST" && req.method !== "DELETE") { return replyError(res, 405, "method_not_allowed"); }
+          if (req.method !== "DELETE") { return replyError(res, 405, "method_not_allowed"); }
           const body = await readJsonBody<Record<string, unknown>>(req, 4096);
           const origin = browserPasswordOrigin(body?.origin);
           if (!origin) { return replyError(res, 400, "invalid_request"); }
-          const result = await browserService.browserPasswords({ action: req.method === "POST" ? "add-never-save" : "remove-never-save", origin });
+          const result = await browserService.browserPasswords({ action: "remove-never-save", origin });
           if (result.kind !== "never") { return reply(res, 500, { error: "browser_request_failed", message: "The password vault request failed." }); }
           return reply(res, 200, result.body);
         }
@@ -522,67 +506,6 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         const mapped = browserPasswordHttpError(error);
         return reply(res, mapped.status, mapped.body);
       }
-    }
-
-    async function serveViewer(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
-      const admission = viewerFrameRead(req);
-      if (admission !== "ok") { return reply(res, admission === "unauthorized" ? 401 : 403, { error: admission === "unauthorized" ? "unauthorized" : "forbidden" }); }
-      const params = readUrl(req).searchParams;
-      const tabId = params.get("tabId") ?? "";
-      if (!/^[A-Za-z0-9._:-]{1,128}$/u.test(tabId)) { return replyError(res, 400, "invalid_request"); }
-      if (req.method === "POST" && pathname === VIEWER_UNWATCH_PATH) {
-        const viewId = browserService.viewIdOfTab(BROWSER_GLOBAL_ID, tabId);
-        if (viewId) desktopEngine.releaseWatchLease(viewId);
-        res.writeHead(204, withSecurityHeaders({ "Cache-Control": "no-store" }));
-        res.end();
-        return true;
-      }
-      if (req.method !== "GET" || pathname !== VIEWER_FRAME_PATH) { return replyError(res, 405, "method_not_allowed"); }
-      const host = executionHost();
-      if (host.status !== "connected") { return reply(res, 409, { error: "browser_unavailable", executionHost: host }); }
-      const viewId = browserService.viewIdOfTab(BROWSER_GLOBAL_ID, tabId);
-      if (!viewId) { return replyError(res, 404, "tab_not_found"); }
-      const afterSeq = Number(params.get("afterSeq") ?? "0");
-      const requestedWait = params.has("waitMs") ? Number(params.get("waitMs")) : DEFAULT_FRAME_WAIT_MS;
-      const waitMs = Number.isFinite(requestedWait) ? Math.min(MAX_FRAME_WAIT_MS, Math.max(0, requestedWait)) : DEFAULT_FRAME_WAIT_MS;
-      const quality = viewerCaptureQualityOf(params.get(DESKTOP_BROWSER_VIEWER_QUALITY_PARAM));
-      const release = desktopEngine.acquireWatch(viewId, quality ? { quality } : {});
-      const abort = new AbortController();
-      let settled = false;
-      const finish = (lease: boolean) => { if (settled) return; settled = true; release(lease); };
-      const onClose = () => { if (!res.writableEnded) { abort.abort(); finish(false); } };
-      res.on("close", onClose);
-      try {
-        const frame = await desktopEngine.waitForFrame(viewId, Number.isFinite(afterSeq) ? afterSeq : 0, waitMs, abort.signal);
-        if (res.writableEnded || res.destroyed) { finish(false); return true; }
-        res.writeHead(200, withSecurityHeaders({
-          "Content-Type": "image/jpeg",
-          "Cache-Control": "no-store",
-          "Content-Length": String(frame.bytes.length),
-          [DESKTOP_BROWSER_FRAME_SEQ_HEADER]: String(frame.seq),
-          [DESKTOP_BROWSER_FRAME_WIDTH_HEADER]: String(frame.width),
-          [DESKTOP_BROWSER_FRAME_HEIGHT_HEADER]: String(frame.height),
-          [DESKTOP_BROWSER_FRAME_AT_HEADER]: String(frame.at),
-        }));
-        res.end(frame.bytes);
-        finish(true);
-      } catch (error) {
-        if (res.writableEnded || res.destroyed) { finish(false); return true; }
-        if (error instanceof ViewerFrameTimeoutError || abort.signal.aborted) {
-          if (abort.signal.aborted) { finish(false); return true; }
-          res.writeHead(204, withSecurityHeaders({ "Cache-Control": "no-store" }));
-          res.end();
-          finish(true);
-          return true;
-        }
-        if (error instanceof ViewerFrameClosedError) { writeJson(res, 404, { error: "tab_not_found" }); finish(false); return true; }
-        if (error instanceof ViewerFrameDisconnectedError) { writeJson(res, 409, { error: "browser_unavailable", executionHost: executionHost() }); finish(false); return true; }
-        writeJson(res, 500, { error: "browser_request_failed" });
-        finish(false);
-      } finally {
-        res.off("close", onClose);
-      }
-      return true;
     }
   };
 }
@@ -635,7 +558,6 @@ function admitsBrowserWrite(native: boolean, remote: boolean, action: string | n
 }
 
 function isHumanRead(method: string, pathname: string, action: string | null): boolean {
-  if (method === "GET" && (pathname === "/api/v1/browser" || pathname === VIEWER_FRAME_PATH || pathname === DESKTOP_BROWSER_VIEWER_STREAM_PATH)) return true;
-  if (method === "POST" && pathname === VIEWER_UNWATCH_PATH) return true;
+  if (method === "GET" && pathname === "/api/v1/browser") return true;
   return method === "GET" && (action === "state" || action === "favicon");
 }

@@ -246,12 +246,6 @@ export async function discardLaunchAttachment(
   drainResponse(response);
 }
 
-export async function terminateAgentSession(sessionId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<void> {
-  const response = await requestServer(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", signal }, targetStore ?? getActiveServer());
-  await assertOk(response);
-  drainResponse(response);
-}
-
 const SESSION_STEPS: ReadonlySet<string> = new Set<SessionStep>(["think", "read", "edit", "run", "fetch", "delegate", "text", "compact"]);
 
 function isSessionStep(value: unknown): value is SessionStep {

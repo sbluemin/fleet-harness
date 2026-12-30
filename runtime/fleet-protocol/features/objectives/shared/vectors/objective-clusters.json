@@ -6,7 +6,7 @@
     "commodoreId": "c1",
     "theaterId": "t1",
     "title": "Release renamed",
-    "createdAt": 1020,
+    "createdAt": 1012,
     "commander": {
       "sessionName": "obj-head-cmdr",
       "model": "sonnet[1m]",
@@ -19,35 +19,17 @@
     "planning": false,
     "criteriaOpen": false,
     "dueDate": null,
-    "executionMode": "members",
     "today": false,
     "addedBy": null,
     "requestSource": {
       "kind": "direct"
     },
+    "executionMode": "members",
     "done": null,
     "actions": [
       {
         "id": "action-1",
-        "at": 1002,
-        "by": "human",
-        "kind": "edit",
-        "kinds": [
-          "lineup"
-        ]
-      },
-      {
-        "id": "action-2",
-        "at": 1006,
-        "by": "human",
-        "kind": "edit",
-        "kinds": [
-          "lineup"
-        ]
-      },
-      {
-        "id": "action-3",
-        "at": 1030,
+        "at": 1022,
         "by": "human",
         "kind": "commence"
       }
@@ -55,7 +37,7 @@
     "memberHistory": [
       {
         "id": "history-1",
-        "at": 1010,
+        "at": 1002,
         "kind": "joined",
         "memberId": "member-research",
         "name": "research",
@@ -63,7 +45,7 @@
       },
       {
         "id": "history-2",
-        "at": 1012,
+        "at": 1004,
         "kind": "joined",
         "memberId": "member-build",
         "name": "build",
@@ -71,10 +53,9 @@
       }
     ],
     "actionCounts": {
-      "edit": 2,
       "commence": 1
     },
-    "boardUpdatedAt": 1031,
+    "boardUpdatedAt": 1023,
     "stoppedAt": null,
     "awaitingHandoff": false,
     "awaitingReview": false,
@@ -131,7 +112,7 @@
         "prerequisites": [],
         "why": {},
         "member": "member-research",
-        "assignmentTs": 1014,
+        "assignmentTs": 1006,
         "objectiveId": "member-research",
         "sessionName": "obj-head-member-1",
         "model": "sonnet[1m]",
@@ -145,12 +126,10 @@
         "prerequisites": [
           "mission-a"
         ],
-        "why": {
-          "mission-a": "human"
-        },
+        "why": {},
         "member": "member-build",
         "memberBy": "human",
-        "assignmentTs": 1016,
+        "assignmentTs": 1008,
         "objectiveId": "member-build",
         "sessionName": "obj-head-member-2",
         "model": "sonnet[1m]",
@@ -166,7 +145,7 @@
         ],
         "why": {},
         "member": "member-build",
-        "assignmentTs": 1018,
+        "assignmentTs": 1010,
         "objectiveId": "member-build",
         "sessionName": "obj-head-member-2",
         "model": "sonnet[1m]",
@@ -182,7 +161,7 @@
     "commodoreId": "c1",
     "theaterId": "t1",
     "title": "Release renamed",
-    "createdAt": 1020,
+    "createdAt": 1012,
     "commander": {
       "sessionName": "obj-head-cmdr",
       "model": "sonnet[1m]",
@@ -195,35 +174,17 @@
     "planning": false,
     "criteriaOpen": false,
     "dueDate": null,
-    "executionMode": "members",
     "today": false,
     "addedBy": null,
     "requestSource": {
       "kind": "direct"
     },
+    "executionMode": "members",
     "done": null,
     "actions": [
       {
         "id": "action-1",
-        "at": 1002,
-        "by": "human",
-        "kind": "edit",
-        "kinds": [
-          "lineup"
-        ]
-      },
-      {
-        "id": "action-2",
-        "at": 1006,
-        "by": "human",
-        "kind": "edit",
-        "kinds": [
-          "lineup"
-        ]
-      },
-      {
-        "id": "action-3",
-        "at": 1030,
+        "at": 1022,
         "by": "human",
         "kind": "commence"
       }
@@ -231,7 +192,7 @@
     "memberHistory": [
       {
         "id": "history-1",
-        "at": 1010,
+        "at": 1002,
         "kind": "joined",
         "memberId": "member-research",
         "name": "research",
@@ -239,7 +200,7 @@
       },
       {
         "id": "history-2",
-        "at": 1012,
+        "at": 1004,
         "kind": "joined",
         "memberId": "member-build",
         "name": "build",
@@ -247,10 +208,9 @@
       }
     ],
     "actionCounts": {
-      "edit": 2,
       "commence": 1
     },
-    "boardUpdatedAt": 1036,
+    "boardUpdatedAt": 1028,
     "stoppedAt": null,
     "awaitingHandoff": false,
     "awaitingReview": false,
@@ -307,14 +267,14 @@
         "prerequisites": [],
         "why": {},
         "member": "member-research",
-        "assignmentTs": 1014,
+        "assignmentTs": 1006,
         "objectiveId": "member-research",
         "sessionName": "obj-head-member-1",
         "model": "sonnet[1m]",
         "records": [
           {
             "id": "record-1",
-            "at": 1033,
+            "at": 1025,
             "lines": [
               "a done"
             ],
@@ -322,7 +282,7 @@
           },
           {
             "id": "record-2",
-            "at": 1035,
+            "at": 1027,
             "lines": [
               "a redone",
               "fixed the gap"
@@ -339,12 +299,10 @@
         "prerequisites": [
           "mission-a"
         ],
-        "why": {
-          "mission-a": "human"
-        },
+        "why": {},
         "member": "member-build",
         "memberBy": "human",
-        "assignmentTs": 1016,
+        "assignmentTs": 1008,
         "objectiveId": "member-build",
         "sessionName": "obj-head-member-2",
         "model": "sonnet[1m]",
@@ -360,7 +318,7 @@
         ],
         "why": {},
         "member": "member-build",
-        "assignmentTs": 1018,
+        "assignmentTs": 1010,
         "objectiveId": "member-build",
         "sessionName": "obj-head-member-2",
         "model": "sonnet[1m]",

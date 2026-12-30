@@ -5,11 +5,6 @@
  */
 
 export const DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY = "browser-remote-control";
-export const DESKTOP_BROWSER_VIEWER_STREAM_PATH = "/api/v1/browser/viewer/stream";
-/** 보기 셸이 프레임 스트림·long-poll 요청에 싣는 화질 선택 파라미터. 읽기 선호이므로 입장 규칙은 프레임 읽기와 같다. */
-export const DESKTOP_BROWSER_VIEWER_QUALITY_PARAM = "quality";
-export const DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER = "x-fleet-frame-css-width";
-export const DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER = "x-fleet-frame-css-height";
 
 /**
  * 시청 스트리밍 화질 — 값의 주인은 보기 Desktop 이고, 적용 지점은 실행 측의 시청 프레임 캡처 한 곳뿐이다.
@@ -27,9 +22,6 @@ export const VIEWER_CAPTURE_PROFILES: Readonly<Record<ViewerCaptureQuality, View
 export function isViewerCaptureQuality(value: unknown): value is ViewerCaptureQuality {
   return value === "low" || value === "balanced" || value === "high";
 }
-export function viewerCaptureQualityOf(value: unknown): ViewerCaptureQuality | null {
-  return isViewerCaptureQuality(value) ? value : null;
-}
 
 export const DESKTOP_BROWSER_ANSWER_PERMISSION = "Fleet.answerPermission";
 export const DESKTOP_BROWSER_PASSWORD_ACTION = "Fleet.passwordAction";
@@ -41,14 +33,7 @@ export const REMOTE_FILE_CHOOSER_MAX_FILES = 10;
 export const REMOTE_FILE_CHOOSER_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
-export const REMOTE_FRAME_STREAM_CONTENT_TYPE = "application/x-fleet-browser-stream";
-export const REMOTE_FRAME_HEADER_BYTES = 32;
 export const REMOTE_INPUT_MAX_EVENTS = 128;
-
-const STREAM_MAGIC_0 = 0x46; // 'F'
-const STREAM_MAGIC_1 = 0x42; // 'B'
-const STREAM_MAGIC_2 = 0x46; // 'F'
-const STREAM_MAGIC_3 = 0x31; // '1'
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -194,19 +179,6 @@ export interface RemoteBrowserFileChooserAction {
   readonly files?: readonly RemoteBrowserUploadFile[];
 }
 
-export interface RemoteBrowserStreamFrameMeta {
-  readonly seq: number;
-  readonly at: number;
-  readonly width: number;
-  readonly height: number;
-  readonly cssWidth: number;
-  readonly cssHeight: number;
-}
-
-export interface RemoteBrowserDecodedFrame extends RemoteBrowserStreamFrameMeta {
-  readonly jpeg: Uint8Array;
-}
-
 function isRemoteInputModifiers(value: unknown): value is RemoteInputModifiers {
   return isRecord(value)
     && typeof value.alt === "boolean"
@@ -338,82 +310,4 @@ export function isRemoteBrowserFileChooserAction(value: unknown): value is Remot
     totalBase64 += file.contentBase64.length;
     return totalBase64 <= maxTotalBase64 && isBase64OrEmpty(file.contentBase64);
   });
-}
-
-export function encodeRemoteBrowserFrame(meta: RemoteBrowserStreamFrameMeta, jpeg: Uint8Array): Uint8Array {
-  const out = new Uint8Array(REMOTE_FRAME_HEADER_BYTES + jpeg.byteLength);
-  const view = new DataView(out.buffer, out.byteOffset, REMOTE_FRAME_HEADER_BYTES);
-  out[0] = STREAM_MAGIC_0;
-  out[1] = STREAM_MAGIC_1;
-  out[2] = STREAM_MAGIC_2;
-  out[3] = STREAM_MAGIC_3;
-  view.setFloat64(4, meta.seq, false);
-  view.setFloat64(12, meta.at, false);
-  view.setUint16(20, Math.min(65535, Math.max(0, Math.round(meta.width))), false);
-  view.setUint16(22, Math.min(65535, Math.max(0, Math.round(meta.height))), false);
-  view.setUint16(24, Math.min(65535, Math.max(0, Math.round(meta.cssWidth))), false);
-  view.setUint16(26, Math.min(65535, Math.max(0, Math.round(meta.cssHeight))), false);
-  view.setUint32(28, jpeg.byteLength, false);
-  out.set(jpeg, REMOTE_FRAME_HEADER_BYTES);
-  return out;
-}
-
-export function createRemoteBrowserFrameDecoder(
-  onFrame: (frame: RemoteBrowserDecodedFrame) => void,
-  maxFrameBytes: number,
-): (chunk: Uint8Array) => void {
-  let pending: Uint8Array = new Uint8Array(0);
-  let header: (RemoteBrowserStreamFrameMeta & { readonly byteLength: number }) | null = null;
-
-  const append = (chunk: Uint8Array): void => {
-    if (chunk.byteLength === 0) return;
-    if (pending.byteLength === 0) {
-      pending = chunk;
-      return;
-    }
-    const merged = new Uint8Array(pending.byteLength + chunk.byteLength);
-    merged.set(pending, 0);
-    merged.set(chunk, pending.byteLength);
-    pending = merged;
-  };
-
-  return (chunk: Uint8Array): void => {
-    append(chunk);
-    for (;;) {
-      if (header === null) {
-        if (pending.byteLength < REMOTE_FRAME_HEADER_BYTES) return;
-        if (pending[0] !== STREAM_MAGIC_0 || pending[1] !== STREAM_MAGIC_1 || pending[2] !== STREAM_MAGIC_2 || pending[3] !== STREAM_MAGIC_3) {
-          throw new Error("remote_browser_stream_corrupt");
-        }
-        const view = new DataView(pending.buffer, pending.byteOffset, REMOTE_FRAME_HEADER_BYTES);
-        const byteLength = view.getUint32(28, false);
-        if (byteLength < 2 || byteLength > maxFrameBytes) throw new Error("remote_browser_stream_frame_size_invalid");
-        header = {
-          seq: view.getFloat64(4, false),
-          at: view.getFloat64(12, false),
-          width: view.getUint16(20, false),
-          height: view.getUint16(22, false),
-          cssWidth: view.getUint16(24, false),
-          cssHeight: view.getUint16(26, false),
-          byteLength,
-        };
-        pending = pending.subarray(REMOTE_FRAME_HEADER_BYTES);
-      }
-      if (pending.byteLength < header.byteLength) return;
-      const jpeg = pending.slice(0, header.byteLength);
-      pending = pending.subarray(header.byteLength);
-      const current = header;
-      header = null;
-      if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new Error("remote_browser_stream_invalid_jpeg");
-      onFrame({
-        seq: current.seq,
-        at: current.at,
-        width: current.width,
-        height: current.height,
-        cssWidth: current.cssWidth,
-        cssHeight: current.cssHeight,
-        jpeg,
-      });
-    }
-  };
 }

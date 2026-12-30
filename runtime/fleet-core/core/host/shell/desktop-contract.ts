@@ -1,11 +1,8 @@
-import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
-import type { DesktopEntryFonts } from "@fleet-console/protocol/desktop";
 import type http from "node:http";
 
-import { DESKTOP_SCREEN_PERMISSION_PATH, DESKTOP_WINDOW_COMMAND_EVENTS_PATH, DESKTOP_WINDOW_COMMAND_PATH, isDesktopScreenPermissionSnapshot, isDesktopWindowCommandSnapshot, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopScreenPermissionSnapshot, type DesktopWindowCommand, type DesktopWindowCommandSnapshot } from "@fleet-console/protocol/desktop";
+import { DESKTOP_SCREEN_PERMISSION_PATH, isDesktopScreenPermissionSnapshot, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason } from "@fleet-console/protocol/desktop";
 import { catalogEntry } from "../transport/catalog-entry.js";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
-import type { ConsoleThemeId } from "../../../features/settings/host/settings-domain.js";
 
 interface DesktopRouteContext {
   readonly req: http.IncomingMessage;
@@ -23,80 +20,22 @@ interface DesktopMutationDeps extends DesktopHttpDeps {
   readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 
-function rejectDesktopRequest(deps: DesktopHttpDeps, res: http.ServerResponse, status: number, error: string): true {
+function rejectDesktopRequest(deps: Pick<DesktopHttpDeps, "writeJson">, res: http.ServerResponse, status: number, error: string): true {
   deps.writeJson(res, status, { error });
   return true;
 }
 
-const desktopStrictGet = catalogEntry("Desktop", "GET", "origin-strict");
 const desktopStrictPut = catalogEntry("Desktop", "PUT", "origin-strict");
-const desktopStrictPost = catalogEntry("Desktop", "POST", "origin-strict");
 const desktopStrictStream = catalogEntry("Desktop", "GET", "origin-strict", "sse");
 
-export const DESKTOP_WINDOW_COMMAND_API_CATALOG: readonly ApiCatalogEntry[] = [
-  desktopStrictPost(
-    DESKTOP_WINDOW_COMMAND_PATH,
-    "Ask the shell that owns this window to enter or leave native fullscreen, request macOS Accessibility permission, open Screen Recording settings, or tell it the freshly loaded screen has drawn its first data.",
-  ),
-  desktopStrictGet(
-    DESKTOP_WINDOW_COMMAND_PATH,
-    "Read the window command snapshot (always empty; commands are never parked).",
-  ),
-  desktopStrictStream(
-    DESKTOP_WINDOW_COMMAND_EVENTS_PATH,
-    "Stream window commands the owning shell must perform.",
-  ),
-];
-
-interface DesktopWindowCommandRouteDeps extends DesktopMutationDeps {
-  /** 요청한 창의 셸 주인에게만 흘린다. 주인을 가릴 수 없는 요청은 조용히 버린다. */
-  readonly requestCommand: (req: http.IncomingMessage, command: DesktopWindowCommand, spaceId?: string) => void;
-  readonly subscribe: (req: http.IncomingMessage, res: http.ServerResponse) => void;
-}
-
-export function createDesktopWindowCommandRouter(deps: DesktopWindowCommandRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {
-  return async ({ req, res, pathname }) => {
-    if (pathname !== DESKTOP_WINDOW_COMMAND_PATH && pathname !== DESKTOP_WINDOW_COMMAND_EVENTS_PATH) return false;
-    if (!deps.isAuthorized(req)) {
-      return rejectDesktopRequest(deps, res, 401, "unauthorized");
-    }
-    if (pathname === DESKTOP_WINDOW_COMMAND_EVENTS_PATH) {
-      if (req.method !== "GET") {
-        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-      }
-      deps.subscribe(req, res);
-      return true;
-    }
-    if (req.method === "GET") {
-      deps.writeJson(res, 200, { command: null } satisfies DesktopWindowCommandSnapshot);
-      return true;
-    }
-    if (req.method !== "POST") {
-      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-    }
-    const body = await deps.readJsonBody<unknown>(req);
-    if (!isDesktopWindowCommandSnapshot(body) || body.command === null) {
-      return rejectDesktopRequest(deps, res, 400, "invalid_desktop_window_command");
-    }
-    deps.requestCommand(req, body.command, body.spaceId);
-    deps.writeNoContent(res);
-    return true;
-  };
-}
-
 export const DESKTOP_SCREEN_PERMISSION_API_CATALOG: readonly ApiCatalogEntry[] = [
-  desktopStrictGet(
-    DESKTOP_SCREEN_PERMISSION_PATH,
-    "Read the fixed screen-recording permission reason on the loopback listener. A same-origin page may omit Origin and prove itself with Sec-Fetch-Site; a cross-site read is refused.",
-  ),
   desktopStrictPut(
     DESKTOP_SCREEN_PERMISSION_PATH,
     "Record the screen-recording permission reason from the Desktop main process. The renderer cannot set it.",
   ),
 ];
 
-interface DesktopScreenPermissionRouteDeps extends DesktopMutationDeps {
-  readonly getReason: () => DesktopScreenPermissionReason | null;
+interface DesktopScreenPermissionRouteDeps extends Omit<DesktopMutationDeps, "isAuthorized"> {
   readonly setReason: (reason: DesktopScreenPermissionReason | null) => void;
   readonly isLoopback: (req: http.IncomingMessage) => boolean;
   /**
@@ -110,15 +49,6 @@ export function createDesktopScreenPermissionRouter(deps: DesktopScreenPermissio
     if (pathname !== DESKTOP_SCREEN_PERMISSION_PATH) return false;
     if (!deps.isLoopback(req)) {
       return rejectDesktopRequest(deps, res, 404, "not_found");
-    }
-    if (req.method === "GET") {
-      // 미리보기가 읽는 쪽. 루프백 위에서 같은 출처임이 확인된 요청만 통과한다.
-      if (!deps.isAuthorized(req)) {
-        return rejectDesktopRequest(deps, res, 401, "unauthorized");
-      }
-      const body: DesktopScreenPermissionSnapshot = { reason: deps.getReason() };
-      deps.writeJson(res, 200, body);
-      return true;
     }
     if (req.method !== "PUT") {
       return rejectDesktopRequest(deps, res, 405, "Method not allowed");
@@ -150,9 +80,7 @@ export function browserSurfaceMode(input: { readonly loopback: boolean; readonly
 
 export const DESKTOP_SHELL_PATH = "/api/v1/desktop/shell";
 /**
- * 게시가 도착할 때마다 그 창의 Objective 스트림에 실리는 이벤트. 화면은 뜨자마자 한 번 묻지만,
- * 콘솔이 재기동한 뒤 셸이 다시 게시하는 순간은 그 물음보다 늦을 수 있다 — 그 뒤늦은 답을
- * 화면까지 나르는 길이 이것이다.
+ * 게시가 도착할 때마다 그 창의 Objective SSE에 실리는 이벤트. SSE를 여는 구 앱만 받는다.
  */
 export const DESKTOP_SHELL_EVENT = "desktop:shell";
 
@@ -202,22 +130,12 @@ function isConsoleOriginShape(origin: string): boolean {
 }
 
 interface DesktopShellRouteDeps extends DesktopMutationDeps {
-  /** 요청자에 따라 답이 달라진다 — 이 값을 되돌려 받을 자격은 게시한 창에만 있다. */
-  readonly getShell: (req: http.IncomingMessage) => DesktopShellSnapshot;
   readonly setShell: (req: http.IncomingMessage, snapshot: DesktopShellSnapshot) => void;
   /** 루프백 게시가 받아들여진 뒤. 관리 창 증명을 기록하는 쪽은 서버다. */
   readonly onPublished?: (req: http.IncomingMessage) => void;
 }
 
 export const DESKTOP_SHELL_API_CATALOG: readonly ApiCatalogEntry[] = [
-  {
-    method: "GET",
-    path: DESKTOP_SHELL_PATH,
-    summary: "Read where the Desktop that published it can send this window home; every other viewer reads nothing.",
-    category: "Desktop",
-    gate: "loopback",
-    transport: "http",
-  },
   desktopStrictPut(
     DESKTOP_SHELL_PATH,
     "Publish the console the attached Desktop launched, so this window can go back to it.",
@@ -227,10 +145,6 @@ export const DESKTOP_SHELL_API_CATALOG: readonly ApiCatalogEntry[] = [
 export function createDesktopShellRouter(deps: DesktopShellRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {
   return async ({ req, res, pathname }) => {
     if (pathname !== DESKTOP_SHELL_PATH) return false;
-    if (req.method === "GET") {
-      deps.writeJson(res, 200, deps.getShell(req));
-      return true;
-    }
     if (req.method !== "PUT") {
       return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
@@ -248,217 +162,7 @@ export function createDesktopShellRouter(deps: DesktopShellRouteDeps): (context:
   };
 }
 
-export interface DesktopTitleBarOverlay {
-  readonly color: string;
-  readonly symbolColor: string;
-  readonly height: number;
-}
-
-/**
- * Desktop이 스스로 그리는 판(진입 화면·종료 인사)과 창 바탕의 색. 진입 화면은 Console CSS를 가져오지
- * 않으므로 theme.css의 같은 이름 토큰 값을 여기 옮겨 둔다 — theme.css의 해당 토큰을 바꾸면 여기도 고친다.
- * canvas는 Electron이 읽는 hex(`--canvas-sea-far`)이고, tokens는 진입 CSS 변수 이름 그대로의 oklch 값이다.
- */
-export interface DesktopEntryPalette {
-  readonly scheme: "dark" | "light";
-  readonly canvas: string;
-  readonly tokens: Readonly<Record<DesktopEntryToken, string>>;
-  readonly fonts?: DesktopEntryFonts;
-  /**
-   * 플릿 브라우저 크롬(주소줄·레일·메뉴·주석)이 그리는 Console 토큰의 이 테마(대화 중심 화면 기준) 실제 값. 같은 이름의 `theme.css` 토큰이 원천이고,
-   * `design-contract.test.ts` 가 값 하나하나를 그 선언과 대조한다. 이 필드를 모르는 Desktop은 무시하고, 이 필드가 없는 Console을 만난 Desktop은
-   * 크롬의 기본 판(다크)을 쓴다.
-   */
-  readonly browser?: Readonly<Record<DesktopBrowserToken, string>>;
-}
-
-export type DesktopBrowserToken =
-  | "ink-abyss" | "canvas-abyss" | "ink-deep" | "ink-veil" | "ink-rim" | "ink-fog" | "ink-muted" | "ink-spectral" | "ink-pearl"
-  | "hairline" | "hairline-strong" | "popover-face" | "id-crimson" | "id-cerulean" | "id-moss"
-  | "agent-control-badge" | "agent-control-badge-ink" | "aurora" | "coral" | "positive" | "text-on-brass";
-
-export type DesktopEntryToken =
-  | "ink-abyss" | "ink-deep" | "ink-veil" | "ink-rim" | "ink-fog" | "ink-muted" | "ink-spectral" | "ink-pearl"
-  | "brass" | "aurora" | "positive" | "coral" | "hairline" | "hairline-strong";
-
-/**
- * 창 맨 위 크롬의 기하 — 네이티브 컨트롤(macOS 신호등·Windows 캡션 버튼)이 세로 가운데를 맞출 웹 쪽 맨 위 줄의 CSS 높이다.
- * 대화 중심 화면의 맨 위 줄(52px)이다. 이 필드를 모르는 옛 Desktop은 무시하고 자기 기본값을 쓴다.
- */
-export interface DesktopChromeGeometry {
-  readonly band: number;
-}
-
-export interface DesktopThemeSnapshot {
-  readonly theme: ConsoleThemeId;
-  readonly titleBarOverlay: DesktopTitleBarOverlay;
-  /** 이 필드를 모르는 Desktop은 무시하고, 이 필드가 없는 Console을 만난 Desktop은 기본 판을 쓴다. */
-  readonly entry: DesktopEntryPalette;
-  readonly chrome: DesktopChromeGeometry;
-}
-
-export const DESKTOP_THEME_PATH = "/api/v1/desktop/theme";
-export const DESKTOP_THEME_EVENTS_PATH = "/api/v1/desktop/theme/events";
-export const DESKTOP_THEME_OVERLAY_PATH = "/api/v1/desktop/theme/overlay";
-export const DESKTOP_THEME_EVENT = "desktop:theme";
-/** '더 월드'처럼 전체 캔버스가 맨 위까지 차는 동안 Windows 캡션 버튼 바탕만 비울 때 쓰는 투명 색(#rrggbbaa). */
-export const TRANSPARENT_TITLE_BAR_OVERLAY_COLOR = "#00000000";
-
-/** 대화 중심 화면의 맨 위 줄 높이 — 클라이언트 `--conversation-top-row: 52px`(conversation.css)와 같다. */
-const CONVERSATION_TOP_ROW = 52;
-
-/**
- * 대화 중심 화면의 캡션 버튼 띠 — 오른쪽 위 열(세부 정보 또는 대화)의 바탕과 같은 색으로, 맨 위 줄 높이만큼 선다. 두 열은 같은
- * 바탕(`--canvas-abyss`)이라 세부 정보가 열려 있든 닫혀 있든 한 색이다. 이 화면의 다크는 「대화 다크」 한 벌이므로(theme.css)
- * #121212(L 18.2%)·보조 글자 회색(#a7a7a7, `--ink-muted` L 72.8%) 기호를 쓴다. 라이트는 그 테마의 `--canvas-abyss` sRGB 다.
- * 다크 값과 맨 위 줄 높이는 Desktop 의 첫 모습(window-policy.ts `INITIAL_WINDOWS_TITLE_BAR_OVERLAY`)과 같다 — 바꾸면 함께 바꾼다.
- */
-const DESKTOP_CONVERSATION_OVERLAYS: Readonly<Record<ConsoleThemeId, DesktopThemeSnapshot["titleBarOverlay"]>> = {
-  dark: { color: "#121212", symbolColor: "#a7a7a7", height: CONVERSATION_TOP_ROW },
-  light: { color: "#fcfcfc", symbolColor: "#656565", height: CONVERSATION_TOP_ROW },
-};
-
-const DESKTOP_ENTRY_PALETTES: Readonly<Record<ConsoleThemeId, DesktopEntryPalette>> = {
-  dark: {
-    scheme: "dark",
-    canvas: "#121212",
-    tokens: {
-      "ink-abyss": "oklch(18.2% 0 0)", "ink-deep": "oklch(21.8% 0 0)", "ink-veil": "oklch(34.9% 0 0)",
-      "ink-rim": "oklch(45% 0 0)", "ink-fog": "oklch(58% 0 0)", "ink-muted": "oklch(72.8% 0 0)",
-      "ink-spectral": "oklch(80% 0 0)", "ink-pearl": "oklch(97% 0 0)", brass: "oklch(80% 0.085 78)",
-      aurora: "oklch(79% 0.08 205)", positive: "oklch(77% 0.095 158)", coral: "oklch(69% 0.12 25)",
-      hairline: "oklch(28.5% 0 0)", "hairline-strong": "oklch(37% 0 0)",
-    },
-    browser: {
-      "ink-abyss": "oklch(15% 0 0)", "canvas-abyss": "oklch(18.2% 0 0)", "ink-deep": "oklch(17.8% 0 0)", "ink-veil": "oklch(34.9% 0 0)",
-      "ink-rim": "oklch(45% 0 0)", "ink-fog": "oklch(58% 0 0)", "ink-muted": "oklch(72.8% 0 0)", "ink-spectral": "oklch(80% 0 0)", "ink-pearl": "oklch(97% 0 0)",
-      hairline: "oklch(28.5% 0 0)", "hairline-strong": "oklch(37% 0 0)", "popover-face": "oklch(23.9% 0 0)",
-      "id-crimson": "oklch(72% 0.052 25)", "id-cerulean": "oklch(73% 0.05 235)", "id-moss": "oklch(74% 0.048 140)",
-      "agent-control-badge": "oklch(84% 0.068 220)", "agent-control-badge-ink": "oklch(16% 0.022 225)", aurora: "oklch(79% 0.08 205)", coral: "oklch(69% 0.12 25)",
-      positive: "oklch(77% 0.095 158)", "text-on-brass": "oklch(15% 0 0)",
-    },
-  },
-  light: {
-    scheme: "light",
-    canvas: "#fcfcfc",
-    tokens: {
-      "ink-abyss": "oklch(99.1% 0 0)", "ink-deep": "oklch(95.5% 0 0)", "ink-veil": "oklch(90.5% 0 0)",
-      "ink-rim": "oklch(80% 0 0)", "ink-fog": "oklch(53% 0 0)", "ink-muted": "oklch(52% 0 0)",
-      "ink-spectral": "oklch(50.7% 0 0)", "ink-pearl": "oklch(22.6% 0 0)", brass: "oklch(56% 0.125 82)",
-      aurora: "oklch(50% 0.1 210)", positive: "oklch(50% 0.12 160)", coral: "oklch(52% 0.16 25)",
-      hairline: "oklch(86% 0 0)", "hairline-strong": "oklch(76% 0 0)",
-    },
-    browser: {
-      "ink-abyss": "oklch(97% 0 0)", "canvas-abyss": "oklch(99.1% 0 0)", "ink-deep": "oklch(95.5% 0 0)", "ink-veil": "oklch(90.5% 0 0)",
-      "ink-rim": "oklch(80% 0 0)", "ink-fog": "oklch(53% 0 0)", "ink-muted": "oklch(52% 0 0)", "ink-spectral": "oklch(50.7% 0 0)", "ink-pearl": "oklch(22.6% 0 0)",
-      hairline: "oklch(86% 0 0)", "hairline-strong": "oklch(76% 0 0)", "popover-face": "oklch(100% 0 0)",
-      "id-crimson": "oklch(54% 0.1 25)", "id-cerulean": "oklch(52% 0.09 235)", "id-moss": "oklch(53% 0.09 140)",
-      "agent-control-badge": "oklch(48% 0.115 218)", "agent-control-badge-ink": "oklch(100% 0 0)", aurora: "oklch(50% 0.1 210)", coral: "oklch(52% 0.16 25)",
-      positive: "oklch(50% 0.12 160)", "text-on-brass": "oklch(99.5% 0 0)",
-    },
-  },
-};
-
-export interface DesktopThemeSnapshotOptions {
-  /** true면 캡션 버튼 바탕만 투명(#00000000)으로 보내고 기호 색·높이·진입 팔레트는 테마 값을 유지한다. */
-  readonly transparentOverlay?: boolean;
-}
-
-export function desktopThemeSnapshot(
-  theme: ConsoleThemeId,
-  fonts: ConsoleFontSettings = DEFAULT_FONTS,
-  options?: DesktopThemeSnapshotOptions,
-): DesktopThemeSnapshot {
-  const entry = DESKTOP_ENTRY_PALETTES[theme];
-  const baseOverlay = DESKTOP_CONVERSATION_OVERLAYS[theme];
-  const overlay = options?.transparentOverlay
-    ? { ...baseOverlay, color: TRANSPARENT_TITLE_BAR_OVERLAY_COLOR }
-    : { ...baseOverlay };
-  const chrome: DesktopChromeGeometry = { band: CONVERSATION_TOP_ROW };
-  return { theme, titleBarOverlay: overlay, chrome, entry: { ...entry, tokens: { ...entry.tokens }, ...(entry.browser ? { browser: { ...entry.browser } } : {}), fonts: { ui: { family: fontFamilyForAxis(fonts, "ui"), size: fonts.ui.size }, content: { family: fontFamilyForAxis(fonts, "content"), size: fonts.content.size }, code: { family: fontFamilyForAxis(fonts, "code"), size: fonts.code.size } } } };
-}
-
-export function isDesktopThemeOverlayRequest(value: unknown): value is { readonly transparent: boolean } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  const keys = Object.keys(entry);
-  return keys.length === 1 && keys[0] === "transparent" && typeof entry.transparent === "boolean";
-}
-
-interface DesktopThemeRouteDeps extends DesktopHttpDeps {
-  readonly getTheme: () => ConsoleThemeId;
-  readonly getFonts?: () => ConsoleFontSettings;
-  readonly isTransparentOverlay?: (req: http.IncomingMessage) => boolean;
-  readonly setTransparentOverlay?: (req: http.IncomingMessage, transparent: boolean) => void;
-  readonly readJsonBody?: <T>(req: http.IncomingMessage) => Promise<T | null>;
-  readonly subscribe: (req: http.IncomingMessage, res: http.ServerResponse, snapshot: DesktopThemeSnapshot) => void;
-  readonly writeNoContent?: (res: http.ServerResponse) => void;
-}
-
-interface DesktopThemeRouteContext {
-  readonly req: http.IncomingMessage;
-  readonly res: http.ServerResponse;
-  readonly pathname: string;
-}
-
-export const DESKTOP_THEME_API_CATALOG: readonly ApiCatalogEntry[] = [
-  desktopStrictGet(
-    DESKTOP_THEME_PATH,
-    "Get the Console-owned Desktop title bar and entry surface theme.",
-  ),
-  desktopStrictStream(
-    DESKTOP_THEME_EVENTS_PATH,
-    "Stream server-confirmed Desktop title bar and entry surface theme changes.",
-  ),
-  desktopStrictPut(
-    DESKTOP_THEME_OVERLAY_PATH,
-    "Toggle transparent background for this window's Desktop title bar overlay while a full-bleed surface is open.",
-  ),
-];
-
-export function createDesktopThemeRouter(deps: DesktopThemeRouteDeps): (context: DesktopThemeRouteContext) => Promise<boolean> {
-  return async ({ req, res, pathname }) => {
-    if (pathname === DESKTOP_THEME_OVERLAY_PATH) {
-      if (req.method !== "PUT") {
-        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-      }
-      if (!deps.isAuthorized(req)) {
-        return rejectDesktopRequest(deps, res, 401, "unauthorized");
-      }
-      const body = deps.readJsonBody ? await deps.readJsonBody<unknown>(req) : null;
-      if (!isDesktopThemeOverlayRequest(body)) {
-        return rejectDesktopRequest(deps, res, 400, "invalid_desktop_theme_overlay");
-      }
-      deps.setTransparentOverlay?.(req, body.transparent);
-      if (deps.writeNoContent) {
-        deps.writeNoContent(res);
-      } else {
-        res.writeHead(204);
-        res.end();
-      }
-      return true;
-    }
-    if (pathname !== DESKTOP_THEME_PATH && pathname !== DESKTOP_THEME_EVENTS_PATH) return false;
-    if (req.method !== "GET") {
-      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-    }
-    if (!deps.isAuthorized(req)) {
-      return rejectDesktopRequest(deps, res, 401, "unauthorized");
-    }
-    const snapshot = desktopThemeSnapshot(deps.getTheme(), deps.getFonts?.(), {
-      transparentOverlay: deps.isTransparentOverlay?.(req) ?? false,
-    });
-    if (pathname === DESKTOP_THEME_PATH) {
-      deps.writeJson(res, 200, snapshot);
-      return true;
-    }
-    deps.subscribe(req, res, snapshot);
-    return true;
-  };
-}
-
 /** 기존 셸의 읽기 전용 호환 경로. 원격 세션에도 노출되므로 새 요청은 절대 싣지 않는다. */
-export const DESKTOP_UPDATE_PATH = "/api/v1/desktop/update";
 export const DESKTOP_UPDATE_EVENTS_PATH = "/api/v1/desktop/update/events";
 export const DESKTOP_UPDATE_EVENT = "desktop:update";
 
@@ -469,10 +173,6 @@ interface DesktopUpdateRouteDeps extends DesktopHttpDeps {
 }
 
 export const DESKTOP_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
-  desktopStrictGet(
-    DESKTOP_UPDATE_PATH,
-    "Read the empty legacy Desktop update snapshot.",
-  ),
   desktopStrictStream(
     DESKTOP_UPDATE_EVENTS_PATH,
     "Serve the empty legacy Desktop update stream.",
@@ -481,7 +181,7 @@ export const DESKTOP_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
 
 export function createDesktopUpdateRouter(deps: DesktopUpdateRouteDeps): (context: DesktopRouteContext) => boolean {
   return ({ req, res, pathname }) => {
-    if (pathname !== DESKTOP_UPDATE_PATH && pathname !== DESKTOP_UPDATE_EVENTS_PATH) return false;
+    if (pathname !== DESKTOP_UPDATE_EVENTS_PATH) return false;
     if (req.method !== "GET") {
       return rejectDesktopRequest(deps, res, 405, "Method not allowed");
     }
@@ -489,175 +189,7 @@ export function createDesktopUpdateRouter(deps: DesktopUpdateRouteDeps): (contex
       return rejectDesktopRequest(deps, res, 401, "unauthorized");
     }
     const snapshot: DesktopUpdateRequestSnapshot = { requestedVersion: null, requestId: null };
-    if (pathname === DESKTOP_UPDATE_PATH) {
-      deps.writeJson(res, 200, snapshot);
-      return true;
-    }
     deps.subscribe(res, snapshot);
-    return true;
-  };
-}
-
-/**
- * 셸이 자기 자신을 갱신하는 일의 상태와 명령.
- *
- * 방향이 둘이라 길도 둘이다. 상태는 수행자인 셸만 알므로 셸이 게시하고 창이 읽는다(`shell-update`) —
- * 변화는 화면이 이미 열어 둔 Objective 스트림에 `desktop:shell-update`로 실린다(집 주소와 같은 문법).
- * 명령은 창에서만 나오므로 창이 보내고 셸이 구독한다(`shell-update/command`) — 렌더러는 샌드박스이고
- * preload도 IPC도 없으니, 셸에게 말을 거는 길은 이 콘솔을 거치는 것뿐이다.
- *
- * 옛 셸의 요청 경로나 Console 업데이트 관리자 채널과 섞지 않는다.
- */
-export const DESKTOP_SHELL_UPDATE_PATH = "/api/v1/desktop/shell-update";
-export const DESKTOP_SHELL_UPDATE_COMMAND_PATH = "/api/v1/desktop/shell-update/command";
-export const DESKTOP_SHELL_UPDATE_COMMAND_EVENTS_PATH = "/api/v1/desktop/shell-update/command/events";
-export const DESKTOP_SHELL_UPDATE_EVENT = "desktop:shell-update";
-export const DESKTOP_SHELL_UPDATE_COMMAND_EVENT = "desktop:shell-update-command";
-
-/**
- * `available`과 `ready` 사이에 `downloading`이 있는 것이 이 설계의 핵심이다 — 설치본은 미리 받아 두지
- * 않으므로, 사용자가 누른 뒤에야 받기 시작하고 그 기다림이 화면에 보여야 한다.
- */
-export type DesktopShellUpdateStage = "idle" | "available" | "downloading" | "ready" | "error";
-
-export interface DesktopShellUpdateSnapshot {
-  readonly stage: DesktopShellUpdateStage;
-  /** 갱신 후보 버전. idle이면 null. */
-  readonly version: string | null;
-  /** downloading일 때 0–100의 정수, 그 밖에는 null. */
-  readonly percent: number | null;
-  /** 실패를 짧게 설명하는 코드. error가 아니면 null. */
-  readonly failure: string | null;
-}
-
-export const emptyDesktopShellUpdate = (): DesktopShellUpdateSnapshot => ({ stage: "idle", version: null, percent: null, failure: null });
-
-const SHELL_UPDATE_STAGES: readonly DesktopShellUpdateStage[] = ["idle", "available", "downloading", "ready", "error"];
-const SHELL_UPDATE_VERSION_SHAPE = /^[0-9A-Za-z.+-]{1,64}$/u;
-const SHELL_UPDATE_FAILURE_SHAPE = /^[A-Za-z0-9_]{1,64}$/u;
-
-export function isDesktopShellUpdateSnapshot(value: unknown): value is DesktopShellUpdateSnapshot {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  const keys = Object.keys(entry).sort();
-  if (keys.length !== 4 || keys.join(",") !== "failure,percent,stage,version") return false;
-  if (typeof entry.stage !== "string" || !SHELL_UPDATE_STAGES.includes(entry.stage as DesktopShellUpdateStage)) return false;
-  if (entry.version !== null && (typeof entry.version !== "string" || !SHELL_UPDATE_VERSION_SHAPE.test(entry.version))) return false;
-  if (entry.percent !== null && (typeof entry.percent !== "number" || !Number.isInteger(entry.percent) || entry.percent < 0 || entry.percent > 100)) return false;
-  if (entry.failure !== null && (typeof entry.failure !== "string" || !SHELL_UPDATE_FAILURE_SHAPE.test(entry.failure))) return false;
-  // 단계가 말하는 것과 값이 어긋나면 화면이 앞뒤 없는 문장을 쓴다 — 여기서 막는다.
-  if (entry.stage === "downloading" && entry.percent === null) return false;
-  if ((entry.stage === "available" || entry.stage === "downloading" || entry.stage === "ready") && entry.version === null) return false;
-  if (entry.stage === "error" && entry.failure === null) return false;
-  return true;
-}
-
-/** 창이 셸에게 시킬 수 있는 일. 확인과 내려받기와 재시작, 그 셋뿐이다. */
-export type DesktopShellUpdateCommandKind = "check" | "download" | "restart";
-
-export interface DesktopShellUpdateCommandSnapshot {
-  readonly command: DesktopShellUpdateCommandKind | null;
-  /** 이 명령의 표. 셸이 같은 명령을 두 번 수행하지 않기 위한 값이다. */
-  readonly commandId: string | null;
-}
-
-export const emptyDesktopShellUpdateCommand = (): DesktopShellUpdateCommandSnapshot => ({ command: null, commandId: null });
-
-const SHELL_UPDATE_COMMANDS: readonly DesktopShellUpdateCommandKind[] = ["check", "download", "restart"];
-const SHELL_UPDATE_COMMAND_ID_SHAPE = /^[A-Za-z0-9._-]{1,128}$/u;
-
-export function isDesktopShellUpdateCommandSnapshot(value: unknown): value is DesktopShellUpdateCommandSnapshot {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  const keys = Object.keys(entry).sort();
-  if (keys.length !== 2 || keys.join(",") !== "command,commandId") return false;
-  if (entry.command === null && entry.commandId === null) return true;
-  if (typeof entry.command !== "string" || !SHELL_UPDATE_COMMANDS.includes(entry.command as DesktopShellUpdateCommandKind)) return false;
-  return typeof entry.commandId === "string" && SHELL_UPDATE_COMMAND_ID_SHAPE.test(entry.commandId);
-}
-
-/** 창이 보내는 명령 요청. 표는 서버가 붙인다 — 창이 고른 표를 믿으면 한 창이 다른 창의 명령을 덮어쓸 수 있다. */
-export function isDesktopShellUpdateCommandRequest(value: unknown): value is { readonly command: DesktopShellUpdateCommandKind } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  if (Object.keys(entry).length !== 1) return false;
-  return typeof entry.command === "string" && SHELL_UPDATE_COMMANDS.includes(entry.command as DesktopShellUpdateCommandKind);
-}
-
-export const DESKTOP_SHELL_UPDATE_API_CATALOG: readonly ApiCatalogEntry[] = [
-  desktopStrictGet(
-    DESKTOP_SHELL_UPDATE_PATH,
-    "Read what the shell that owns this window knows about its own update.",
-  ),
-  desktopStrictPut(
-    DESKTOP_SHELL_UPDATE_PATH,
-    "Publish the owning shell's own update state.",
-  ),
-  desktopStrictPost(
-    DESKTOP_SHELL_UPDATE_COMMAND_PATH,
-    "Ask the owning shell to check, download, or install its own update.",
-  ),
-  desktopStrictGet(
-    DESKTOP_SHELL_UPDATE_COMMAND_PATH,
-    "Read the pending shell update command.",
-  ),
-  desktopStrictStream(
-    DESKTOP_SHELL_UPDATE_COMMAND_EVENTS_PATH,
-    "Stream shell update commands the owning shell must perform.",
-  ),
-];
-
-interface DesktopShellUpdateRouteDeps extends DesktopMutationDeps {
-  readonly getUpdate: (req: http.IncomingMessage) => DesktopShellUpdateSnapshot;
-  readonly setUpdate: (req: http.IncomingMessage, snapshot: DesktopShellUpdateSnapshot) => void;
-  readonly getCommand: (req: http.IncomingMessage) => DesktopShellUpdateCommandSnapshot;
-  readonly requestCommand: (req: http.IncomingMessage, command: DesktopShellUpdateCommandKind) => void;
-  readonly subscribeCommand: (req: http.IncomingMessage, res: http.ServerResponse, snapshot: DesktopShellUpdateCommandSnapshot) => void;
-}
-
-export function createDesktopShellUpdateRouter(deps: DesktopShellUpdateRouteDeps): (context: DesktopRouteContext) => Promise<boolean> {
-  const paths = new Set<string>([DESKTOP_SHELL_UPDATE_PATH, DESKTOP_SHELL_UPDATE_COMMAND_PATH, DESKTOP_SHELL_UPDATE_COMMAND_EVENTS_PATH]);
-  return async ({ req, res, pathname }) => {
-    if (!paths.has(pathname)) return false;
-    if (!deps.isAuthorized(req)) {
-      return rejectDesktopRequest(deps, res, 401, "unauthorized");
-    }
-    if (pathname === DESKTOP_SHELL_UPDATE_PATH) {
-      if (req.method === "GET") {
-        deps.writeJson(res, 200, deps.getUpdate(req));
-        return true;
-      }
-      if (req.method !== "PUT") {
-        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-      }
-      const body = await deps.readJsonBody<unknown>(req);
-      if (!isDesktopShellUpdateSnapshot(body)) {
-        return rejectDesktopRequest(deps, res, 400, "invalid_desktop_shell_update");
-      }
-      deps.setUpdate(req, body);
-      deps.writeNoContent(res);
-      return true;
-    }
-    if (pathname === DESKTOP_SHELL_UPDATE_COMMAND_PATH) {
-      if (req.method === "GET") {
-        deps.writeJson(res, 200, deps.getCommand(req));
-        return true;
-      }
-      if (req.method !== "POST") {
-        return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-      }
-      const body = await deps.readJsonBody<unknown>(req);
-      if (!isDesktopShellUpdateCommandRequest(body)) {
-        return rejectDesktopRequest(deps, res, 400, "invalid_desktop_shell_update_command");
-      }
-      deps.requestCommand(req, body.command);
-      deps.writeNoContent(res);
-      return true;
-    }
-    if (req.method !== "GET") {
-      return rejectDesktopRequest(deps, res, 405, "Method not allowed");
-    }
-    deps.subscribeCommand(req, res, deps.getCommand(req));
     return true;
   };
 }

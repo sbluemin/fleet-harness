@@ -439,7 +439,6 @@ interface GlobalSettingsRouteDeps {
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
   readonly computerUseAvailability?: () => Promise<"unchecked" | "available" | "missing" | "unsupported">;
-  readonly onThemeChanged?: (theme: ConsoleThemeId) => void;
   /**
    * 저장 직후 살아 있는 리스너를 설정에 맞춘다 — 켜자마자 링크를 만들 수 있어야 한다.
    * 전환이 끝나기 전에 응답하면 저장 직후의 상태 조회가 항상 "꺼짐"을 읽는다.
@@ -649,7 +648,6 @@ async function mutateGlobalSettings(
       },
     };
   });
-  if (theme !== undefined || body.fonts !== undefined) deps.onThemeChanged?.(updated.general?.theme ?? "dark");
   if (body.experiments !== undefined) await deps.onExperimentsChanged?.(readExperimentSettings(deps.consoleSettingsStore));
   if (body.language !== undefined) await deps.onLanguageChanged?.(updated.general?.language ?? "auto");
   if (body.lightMotion !== undefined || body.lowerUnfocusedFrameRate !== undefined) {

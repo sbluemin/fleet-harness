@@ -2,7 +2,6 @@
 // Objectives are created without a Commander model; it is chosen at commencement. See ../../references/seed.md for fake-backed profiles.
 const objectives = {
   commodores: 1, theaters: 1, objectives: 2,
-  missions: [{ text: "Fixture mission one" }, { text: "Fixture mission two" }],
 };
 
 /** Sidebar section created by the `activity` profile. Local `commodore/sidebar` only — not a remote host. */

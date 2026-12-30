@@ -185,7 +185,7 @@ function main() {
     const checkout = path.dirname(fleetDir);
     if (path.basename(consoleDataDir) !== 'console' || path.basename(fleetDir) !== '.fleet'
         || !existsSync(path.join(checkout, 'runtime', 'fleet-console', 'package.json'))) {
-      fail('--canonical-console-dir must be <checkout>/.fleet/console, the local slot listLocalConsoles reads for that checkout (references/remote-access-testing.md#desktop-shell)');
+      fail('--canonical-console-dir must be <checkout>/.fleet/console, the local slot for that checkout (references/remote-access-testing.md#desktop-shell)');
     }
     let checkoutReal;
     try { checkoutReal = realpathSync(checkout); } catch { fail('--canonical-console-dir checkout is not readable'); }

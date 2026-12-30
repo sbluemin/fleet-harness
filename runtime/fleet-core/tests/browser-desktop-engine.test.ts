@@ -507,7 +507,6 @@ describe("desktop native browser engine", () => {
 
     const browserRouter = createBrowserRouter({
       browserService: {} as never,
-      desktopEngine: engine,
       browserMcp: {},
       objectiveRecords: { get: () => null },
       isWriteAdmitted: () => true,

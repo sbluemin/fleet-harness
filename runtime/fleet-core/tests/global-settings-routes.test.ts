@@ -33,7 +33,6 @@ interface RouterHarnessOptions {
   readonly bodyNull?: boolean;
   readonly general?: ConsoleGeneralSettings;
   readonly quota?: ConsoleSettingsData["quota"];
-  readonly onThemeChanged?: (theme: "dark" | "light") => void;
   readonly onMotionChanged?: (motion: { readonly lightMotion: boolean; readonly lowerUnfocusedFrameRate: boolean }) => void;
   readonly onRemoteAccessChanged?: (change: { readonly previous: ConsoleGeneralSettings["remoteAccess"] & {}; readonly next: ConsoleGeneralSettings["remoteAccess"] & {} }) => void;
 }
@@ -342,12 +341,10 @@ describe("global settings routes", () => {
     // 테마가 다크·라이트 둘로 줄었다. 퇴역 id는 거부하지 않고 극성대로 옮겨야 업그레이드 직후 저장값과 낡은 화면이 모두 산다.
     expect(sanitizeConsoleSettingsData({ version: 1, general: { theme: "maritime" } }).general?.theme).toBe("dark");
     expect(sanitizeConsoleSettingsData({ version: 1, general: { theme: "whites" } }).general?.theme).toBe("light");
-    const changed: string[] = [];
-    const harness = createRouterHarness({ body: { theme: "carbon" }, onThemeChanged: (theme) => { changed.push(theme); } });
+    const harness = createRouterHarness({ body: { theme: "carbon" } });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(harness.writes[0]?.body).toMatchObject({ state: { theme: "dark" } });
     expect(harness.currentGeneral()?.theme).toBe("dark");
-    expect(changed).toEqual(["dark"]);
     harness.setBody({ theme: "sepia" });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(harness.writes[1]).toMatchObject({ status: 400, body: { error: "invalid_theme" } });
@@ -544,7 +541,6 @@ function createRouterHarness(options: RouterHarnessOptions = {}) {
     isAuthorized: () => options.authorized ?? true,
     isRemoteAccessOwner: () => options.local ?? true,
     computerUseAvailability: async () => options.installation ?? "available",
-    onThemeChanged: options.onThemeChanged,
     onMotionChanged: options.onMotionChanged,
     onRemoteAccessChanged: options.onRemoteAccessChanged,
     readJsonBody: async () => (options.bodyNull ? null : (body ?? {})) as never,

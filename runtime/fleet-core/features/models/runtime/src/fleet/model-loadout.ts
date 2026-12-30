@@ -7,46 +7,11 @@ import { normalizeRoutingQuota, type RoutingQuota } from "./routing-quota.js";
 import { catalogModelContextWindow } from "../settings/index.js";
 import { exposedEffortLadder } from "./exposure.js";
 import type { ModelAssignmentExposure } from "./routing-assignment.js";
-import { evaluateModelCandidateModels, type ModelCandidatePressure } from "./routing-allowance.js";
-
-export interface ModelCandidate {
-  readonly model: string;
-  readonly fast: boolean;
-  readonly efforts: readonly ModelReasoningEffort[];
-  readonly summary: string;
-  readonly pressure: ModelCandidatePressure;
-}
-
-export interface ModelCandidatesResponse {
-  readonly candidates: readonly ModelCandidate[];
-}
+import { evaluateModelCandidateModels } from "./routing-allowance.js";
 
 /** 선택 입력에 그대로 쓰는 정준 모델 ID. Claude는 별칭(`opus[1m]`), 나머지는 scoped ID(`codex--gpt-6.1-terra`). */
 export function canonicalModelCandidateId(model: CatalogModel): string {
   return toClaudeModelId(model);
-}
-
-/**
- * 설정 화면에 기계적 규칙의 순서를 보여 주는 `candidates` 응답.
- *
- * 행은 `model`·`fast`·`efforts`·`summary`·`pressure` 다섯 필드뿐이다. 제외 모델·원시 쿼터 창·리셋 시각·최근 배정·선호 근거·순위는
- * 싣지 않으며, 배열 순서 자체가 여유 순서다.
- * 쿼터 미상은 `ok`가 아닌 `"unknown"`으로 끝에 둔다.
- */
-export function buildModelCandidates(
-  exposure: ModelAssignmentExposure,
-  now = Date.now(),
-): ModelCandidatesResponse {
-  const candidates: ModelCandidate[] = evaluateModelCandidateModels(exposure, now).map(
-    ({ model, constraints, allowance }) => ({
-      model: canonicalModelCandidateId(model),
-      fast: model.fast === true,
-      efforts: exposedEffortLadder(model.id, constraints.effortLadder, exposure.effortExposure),
-      summary: catalogModelSummary(model),
-      pressure: allowance.pressure,
-    }),
-  );
-  return { candidates };
 }
 
 export function loadoutMetrics(efforts: readonly ModelReasoningEffort[], intelligence?: CatalogModelIntelligence) {

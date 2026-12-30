@@ -3,17 +3,16 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 
-import { createRemoteBrowserFrameDecoder, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_STREAM_PATH } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS } from "@fleet-console/protocol/desktop";
 import { browserSurfaceMode } from "../core/host/shell/desktop-contract.js";
-import { DesktopEngine, VIEWER_WATCH_LEASE_MS, ViewerFrameClosedError } from "../features/browser/host/desktop-engine.js";
+import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
 import { createBrowserDesktopRouter } from "../features/browser/host/desktop-routes.js";
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
 import { createBrowserRouter } from "../features/browser/host/routes.js";
-import { createViewerStreamHandler } from "../features/browser/host/viewer-stream.js";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 describe("managed desktop browser engine", () => {
-  it("keeps tabs when another host is proposed, and serves only the newest watched frame", async () => {
+  it("keeps tabs when another host is proposed, and keeps a view watched while any viewer holds a ticket", async () => {
     const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
     engine.subscriberOpened("manager");
     engine.setHost("manager");
@@ -35,45 +34,23 @@ describe("managed desktop browser engine", () => {
     expect(engine.snapshot().viewerCapture).toBe("balanced");
     const highQuality = engine.acquireWatch(viewId, { quality: "high" });
     expect(engine.snapshot().viewerCapture).toBe("high");
-    highQuality(false);
-    const first = Buffer.from([0xff, 0xd8, 0x01]);
-    const second = Buffer.from([0xff, 0xd8, 0x02]);
-    expect(engine.ingestFrame(viewId, first, 10, 8)?.seq).toBe(1);
-    const latest = engine.ingestFrame(viewId, second, 12, 9);
-    expect(latest).toMatchObject({ seq: 2, width: 12, height: 9 });
-    expect(engine.frameIfNewer(viewId, 0)?.bytes).toEqual(second);
-    expect(engine.frameIfNewer(viewId, 2)).toBeNull();
-    await expect(engine.waitForFrame(viewId, 1, 0)).resolves.toMatchObject({ seq: 2 });
-
-    const pending = engine.waitForFrame(viewId, 2, 1000);
-    const third = engine.ingestFrame(viewId, Buffer.from([0xff, 0xd8, 0x03]), 12, 9);
-    await expect(pending).resolves.toMatchObject({ seq: third!.seq });
-
-    vi.useFakeTimers();
-    try {
-      release(true);
-      expect(engine.snapshot().watchedViewIds).toEqual([viewId]);
-      vi.advanceTimersByTime(VIEWER_WATCH_LEASE_MS);
-      expect(engine.snapshot().watchedViewIds).toEqual([]);
-      expect(engine.frameIfNewer(viewId, 0)).toBeNull();
-    } finally { vi.useRealTimers(); }
-
-    // Monotonic seq survives watch lease expiration, and one viewer's unwatch keeps another viewer's live ticket.
-    const releaseA = engine.acquireWatch(viewId);
-    const releaseB = engine.acquireWatch(viewId);
-    const resumed = engine.waitForFrame(viewId, third!.seq, 1000);
-    releaseA(false);
-    engine.releaseWatchLease(viewId);
-    expect(engine.snapshot().watchedViewIds).toEqual([viewId]);
-    const fourth = engine.ingestFrame(viewId, Buffer.from([0xff, 0xd8, 0x04]), 12, 9);
-    expect(fourth!.seq).toBe(4);
-    await expect(resumed).resolves.toMatchObject({ seq: 4 });
-    releaseB(false);
+    highQuality();
+    release();
     expect(engine.snapshot().watchedViewIds).toEqual([]);
 
-    const closed = engine.waitForFrame(viewId, 0, 1000);
+    // 한 시청이 끝나도 다른 시청의 티켓은 남는다.
+    const releaseA = engine.acquireWatch(viewId);
+    const releaseB = engine.acquireWatch(viewId);
+    releaseA();
+    expect(engine.snapshot().watchedViewIds).toEqual([viewId]);
+    releaseB();
+    expect(engine.snapshot().watchedViewIds).toEqual([]);
+
+    engine.acquireWatch(viewId);
+    const closed = vi.fn();
+    engine.onViewClosed(viewId, closed);
     engine.send("Target.closeTarget", { targetId: viewId });
-    await expect(closed).rejects.toBeInstanceOf(ViewerFrameClosedError);
+    expect(closed).toHaveBeenCalledTimes(1);
     expect(engine.snapshot().watchedViewIds).toEqual([]);
   });
 });
@@ -138,29 +115,10 @@ describe("managed desktop browser routes", () => {
     const viewId = engine.snapshot().views[0]!.id;
     engine.relay("manager", { attached: [viewId] });
     await creating;
-    engine.acquireWatch(viewId);
-    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-    await desktop({
-      req: request("POST", { "content-type": "image/jpeg", [DESKTOP_BROWSER_VIEW_HEADER]: viewId, "x-fleet-frame-width": "8", "x-fleet-frame-height": "4" }, jpeg),
-      res: { end() { seen.status = 204; }, writeHead() { return this; } } as unknown as ServerResponse,
-      pathname: DESKTOP_BROWSER_FRAME_PATH,
-    });
-    expect(seen.status).toBe(204);
-    expect(engine.frameIfNewer(viewId, 0)?.bytes).toEqual(jpeg);
-    const stale = Buffer.from([0xff, 0xd8, 0x00]);
-    await desktop({
-      req: request("POST", { "content-type": "image/jpeg", [DESKTOP_BROWSER_VIEW_HEADER]: viewId, "x-fleet-frame-width": "8", "x-fleet-frame-height": "4" }, stale),
-      res: { end() { seen.status = 204; }, writeHead() { return this; } } as unknown as ServerResponse,
-      pathname: DESKTOP_BROWSER_FRAME_PATH,
-    });
-    expect(engine.frameIfNewer(viewId, 0)?.bytes).toEqual(stale);
-    expect(engine.frameIfNewer(viewId, 0)?.seq).toBe(2);
 
     let native = false;
-    let currentUrl = `http://127.0.0.1/api/v1/browser/viewer/frame?tabId=${viewId}&afterSeq=99&waitMs=0`;
     const browser = createBrowserRouter({
       browserService: service,
-      desktopEngine: engine,
       browserMcp: { },
       objectiveRecords: { get: () => null },
       isWriteAdmitted: () => true,
@@ -173,7 +131,7 @@ describe("managed desktop browser routes", () => {
       isSameOriginConsoleRead: () => true,
       writeJson: (_res, status, body) => { seen.status = status; seen.body = body; },
       readJsonBody: async <T,>() => ({ action: "create" }) as T,
-      readUrl: () => new URL(currentUrl),
+      readUrl: () => new URL("http://127.0.0.1/api/v1/browser"),
       withSecurityHeaders: (headers) => headers,
     });
     await browser({ req: request("POST"), res: { setHeader() {} } as unknown as ServerResponse, pathname: "/api/v1/browser/objectives/global/tabs" });
@@ -184,48 +142,6 @@ describe("managed desktop browser routes", () => {
     service.reconcile();
     expect(engine.snapshot().views).toHaveLength(1);
     expect(engine.currentHost).toBe("manager");
-
-    // Public tab.id differs from engine viewId; viewer frame & unwatch routes must translate tabId → viewId.
-    const autoRelay = setInterval(() => {
-      const snap = engine.snapshot();
-      for (const candidate of snap.views) engine.relay("manager", { attached: [candidate.id], sizes: [{ viewId: candidate.id, width: 800, height: 600, scale: 1 }] });
-      for (const cmd of snap.commands) engine.relay("manager", { results: [{ id: cmd.id, result: cmd.method === "Page.getNavigationHistory" ? { currentIndex: 0, entries: [{ url: "about:blank" }] } : {} }] });
-    }, 5);
-    let createdTabId = "";
-    try {
-      const createdTab = await service.createTab(BROWSER_GLOBAL_ID, "about:blank", "user");
-      createdTabId = createdTab.id;
-    } finally { clearInterval(autoRelay); }
-    const mappedViewId = service.viewIdOfTab(BROWSER_GLOBAL_ID, createdTabId)!;
-    expect(mappedViewId).toBeTruthy();
-    expect(createdTabId).not.toBe(mappedViewId);
-    engine.ingestFrame(mappedViewId, jpeg, 8, 4);
-    currentUrl = `http://127.0.0.1/api/v1/browser/viewer/frame?tabId=${createdTabId}&afterSeq=0&waitMs=50`;
-    let frameBytes: Buffer | null = null;
-    const frameRes = {
-      writableEnded: false,
-      destroyed: false,
-      on() { return frameRes; },
-      off() { return frameRes; },
-      writeHead(status: number) { seen.status = status; return frameRes; },
-      end(chunk?: Buffer) { if (chunk) frameBytes = chunk; frameRes.writableEnded = true; },
-    };
-    await browser({
-      req: request("GET"),
-      res: frameRes as unknown as ServerResponse,
-      pathname: "/api/v1/browser/viewer/frame",
-    });
-    expect(seen.status).toBe(200);
-    expect(frameBytes).toEqual(jpeg);
-    expect(engine.snapshot().watchedViewIds).toContain(mappedViewId);
-    currentUrl = `http://127.0.0.1/api/v1/browser/viewer/unwatch?tabId=${createdTabId}`;
-    await browser({
-      req: request("POST"),
-      res: { writeHead(status: number) { seen.status = status; return this; }, end() {} } as unknown as ServerResponse,
-      pathname: "/api/v1/browser/viewer/unwatch",
-    });
-    expect(seen.status).toBe(204);
-    expect(engine.snapshot().watchedViewIds).not.toContain(mappedViewId);
   });
 });
 
@@ -250,7 +166,6 @@ describe("remote desktop browser control", () => {
     const seen: { status?: number; body?: unknown } = {};
     const browser = createBrowserRouter({
       browserService: service,
-      desktopEngine: engine,
       browserMcp: { },
       objectiveRecords: { get: () => null },
       isWriteAdmitted: () => true,
@@ -500,48 +415,6 @@ describe("remote desktop browser control", () => {
       releaseProbe();
       await Promise.all([downCall, upCall]);
       expect(dispatchedEvents).toEqual(["mousePressed", "mouseReleased"]);
-
-      // 스트림 배압(drain 대기) 중 쌓인 중간 프레임은 버리고 최신 프레임만 보낸다.
-      const handler = createViewerStreamHandler({
-        desktopEngine: engine,
-        browserService: service,
-        viewerFrameRead: () => "ok",
-        executionHost: () => ({ managed: true, connected: true, status: "connected", hostLabel: "studio", platform: "darwin", accessPath: "loopback" }),
-        withSecurityHeaders: (headers) => headers,
-        writeJson: () => {},
-        readUrl: (req) => new URL(`http://127.0.0.1${req.url}`),
-      });
-      const chunks: Buffer[] = [];
-      let blockDrain = true;
-      const emitter = new EventEmitter();
-      const res = Object.assign(emitter, {
-        writableEnded: false,
-        destroyed: false,
-        writeHead() { return this; },
-        write(chunk: Buffer) {
-          chunks.push(Buffer.from(chunk));
-          return !blockDrain;
-        },
-        end() { this.writableEnded = true; },
-      }) as unknown as ServerResponse;
-      const jpeg = (marker: number) => Buffer.from([0xff, 0xd8, 0xff, 0xd9, marker]);
-      engine.ingestFrame(currentViewId, jpeg(1), 100, 100, 100, 100);
-      await handler(Object.assign(Readable.from([]), { method: "GET", url: `${DESKTOP_BROWSER_VIEWER_STREAM_PATH}?tabId=${tab.id}&afterSeq=0&quality=high` }) as IncomingMessage, res);
-      // 스트림 요청의 화질 선택이 watch 속성으로 실행 측 스냅샷에 실린다.
-      expect(engine.snapshot().viewerCapture).toBe("high");
-      // 첫 프레임이 drain 대기에 걸린 상태에서 2, 3, 4번 프레임이 연속 도착한다.
-      engine.ingestFrame(currentViewId, jpeg(2), 100, 100, 100, 100);
-      engine.ingestFrame(currentViewId, jpeg(3), 100, 100, 100, 100);
-      engine.ingestFrame(currentViewId, jpeg(4), 100, 100, 100, 100);
-      blockDrain = false;
-      emitter.emit("drain");
-      await new Promise((resolve) => setTimeout(resolve, 15));
-      const seqs: number[] = [];
-      const decode = createRemoteBrowserFrameDecoder((frame) => seqs.push(frame.seq), 1024 * 1024);
-      for (const c of chunks) decode(c);
-      // 1번 직후 대기 중이던 2·3번은 덮어써지고 4번만 전송된다.
-      expect(seqs).toEqual([1, 4]);
-      emitter.emit("close");
     } finally {
       clearInterval(autoRelay);
     }

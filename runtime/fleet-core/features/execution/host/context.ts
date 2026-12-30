@@ -23,8 +23,8 @@ export type ConsoleRuntimeHost = { readonly mcpTransport?: McpTransport; readonl
     revokeObjective(objectiveId: string): void | Promise<void>;
     endAgentSession(objectiveId: string): void;
   };
-  /** 패널 안 허용 요청(컴퓨터 사용). 답하는 라우트와, 턴이 끝날 때 붙잡힌 호출을 푸는 곳이 쓴다. */
-  readonly useRequests?: Pick<import("../../computer-use/host/use-requests.js").UseRequestBroker, "answer" | "settle" | "leave" | "revoke" | "list">;
+  /** 패널 안 허용 요청(컴퓨터 사용). 턴이 끝날 때 붙잡힌 호출을 푸는 곳이 쓴다. */
+  readonly useRequests?: Pick<import("../../computer-use/host/use-requests.js").UseRequestBroker, "settle" | "leave" | "revoke" | "list">;
   /** 자식 세션 → 루트. 두 사용 도구가 공유하는 컨텍스트의 계보 규칙이다(`use-context.ts`). */
   readonly useContext?: import("./use-context.js").UseContext;
   readonly objectiveRecords: Pick<ObjectiveRecordsHost, "list" | "get" | "context" | "create" | "createChild" | "patch" | "restoreMany" | "delete" | "deleteChild" | "isTransitioning">;

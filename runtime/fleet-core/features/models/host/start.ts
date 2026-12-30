@@ -20,7 +20,6 @@ import {
   parseModelQuotaSnapshot,
   CATALOG_PROVIDERS,
   ModelRoutingDistribution,
-  buildModelCandidates,
   buildEnabledModels,
   catalogModelRuntime,
   decideModelRoutingBatch,
@@ -290,18 +289,6 @@ export function startModelPool(ctx: ModelHostContext) {
       anthropic: summary?.providers.anthropic.status,
     } satisfies ProviderStatusMap;
   };
-  /** 설정 카드의 코드 규칙 후보. 갱신은 비동기로, 응답은 현재 캐시와 설치 런타임으로 낸다. */
-  const readCandidates = async () => {
-    void quota.getSummary().catch(() => undefined);
-    const runtimes = await ctx.readRuntimeAvailability?.();
-    return buildModelCandidates(currentExposure(runtimes));
-  };
-  ctx.registerRouter("models/candidates", async ({ req, res }) => {
-    if (req.method !== "GET") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    ctx.host.http.writeJson(res, 200, await readCandidates());
-    return true;
-  }, [{ method: "GET", path: "", summary: "Read eligible candidate models ordered by quota headroom.", category: "Models", gate: "origin-write", transport: "http" }]);
   /** `enabled-models` 라우트와 `fleet-models` models 도구가 같은 본문을 읽는다. 로그인 상태와 런타임 CLI 설치가 목록을 가른다. */
   const readEnabledModels = async () => {
     void quota.getSummary().catch(() => undefined);
@@ -412,7 +399,6 @@ export function startModelPool(ctx: ModelHostContext) {
     onClaudeNativeModelsChanged,
     readProviderStatuses,
     subscribeProviderStatus,
-    readCandidates,
     readEnabledModels,
     /** 실행·판정이 공급자별 격리 홈과 계정을 고르는 자리. 호스트가 실행 런타임에 같은 인스턴스를 넘긴다. */
     homes,

@@ -13,10 +13,10 @@
 
 .console-shell.is-objective-records-view {
   /* 대화·세부 정보의 바탕과 사이드바의 바탕 — 네 테마 모두 기존 토큰에서 고른다(새 색 체계를 만들지 않는다).
-     Desktop 의 Windows 캡션 버튼 띠도 대화 바탕과 같은 색이다(desktop-contract.ts DESKTOP_CONVERSATION_OVERLAYS). */
+     Desktop 의 Windows 캡션 버튼 띠도 대화 바탕과 같은 색이다(fleet-desktop window-policy.ts). */
   --conversation-surface: var(--canvas-abyss);
   --conversation-side: var(--canvas-side);
-  /* 세 열의 맨 위 줄 높이. Desktop 셸은 신호등·캡션 버튼을 이 줄의 가운데에 세운다(desktop-contract.ts chrome.band). */
+  /* 세 열의 맨 위 줄 높이. Desktop 셸은 신호등·캡션 버튼을 이 줄의 가운데에 세운다(fleet-desktop window-policy.ts CONVERSATION_TOP_ROW). */
   --conversation-top-row: 52px;
   /* 맨 위 줄 밑으로 흐르는 내용을 흐리는 그라디언트의 길이. */
   --conversation-top-fade: 16px;

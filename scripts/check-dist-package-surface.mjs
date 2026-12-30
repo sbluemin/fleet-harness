@@ -86,7 +86,6 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
     }),
     externalDependencies: Object.freeze([
       "ws",
-      "font-list",
       "koffi",
       "@anthropic-ai/claude-agent-sdk",
       "@vscode/ripgrep",

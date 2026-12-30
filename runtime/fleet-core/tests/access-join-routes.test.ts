@@ -51,7 +51,6 @@ async function startFixture(): Promise<Fixture> {
     version: "test",
     agentRuntime: createFakeConsoleRuntime() as never,
     dataDir: dataRoot,
-    systemFonts: { getFonts: async () => [] },
   });
   servers.push(server);
   const endpoint = await server.start({ dir, lockFile: path.join(dir, "console.lock") });

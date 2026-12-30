@@ -1,7 +1,6 @@
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
-import { DESKTOP_SHELL_API_CATALOG } from "../shell/desktop-contract.js";
-import { DESKTOP_SCREEN_PERMISSION_API_CATALOG, DESKTOP_SHELL_UPDATE_API_CATALOG, DESKTOP_THEME_API_CATALOG, DESKTOP_UPDATE_API_CATALOG, DESKTOP_WINDOW_COMMAND_API_CATALOG } from "../shell/desktop-contract.js";
+import { DESKTOP_SCREEN_PERMISSION_API_CATALOG, DESKTOP_SHELL_API_CATALOG, DESKTOP_UPDATE_API_CATALOG } from "../shell/desktop-contract.js";
 import { GLOBAL_SETTINGS_API_CATALOG } from "../../../features/settings/host/settings-domain.js";
 import { SETTINGS_DOCUMENT_API_CATALOG } from "../../../features/settings/host/settings-domain.js";
 import { OBJECTIVE_RECORDS_API_CATALOG } from "../../../features/objectives/host/records/objective-records-domain.js";
@@ -9,7 +8,6 @@ import { AVATARS_API_CATALOG } from "../../../features/commodore/host/avatars.js
 import { WORKBENCH_API_CATALOG } from "../../../features/workbench/host/index.js";
 import { SERVER_API_CATALOG } from "../bootstrap/server.js";
 import { APPROVAL_API_CATALOG } from "../bootstrap/approval-routes.js";
-import { SYSTEM_FONTS_API_CATALOG } from "../shell/system-fonts.js";
 
 export type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
@@ -24,14 +22,10 @@ export function buildApiCatalog(extraEntries: readonly ApiCatalogEntry[] = []): 
     ...SERVER_API_CATALOG,
     ...APPROVAL_API_CATALOG,
     ...DESKTOP_SHELL_API_CATALOG,
-    ...DESKTOP_SHELL_UPDATE_API_CATALOG,
-    ...DESKTOP_THEME_API_CATALOG,
     ...DESKTOP_UPDATE_API_CATALOG,
     ...DESKTOP_SCREEN_PERMISSION_API_CATALOG,
-    ...DESKTOP_WINDOW_COMMAND_API_CATALOG,
     ...GLOBAL_SETTINGS_API_CATALOG,
     ...SETTINGS_DOCUMENT_API_CATALOG,
-    ...SYSTEM_FONTS_API_CATALOG,
     ...OBJECTIVE_RECORDS_API_CATALOG,
     ...AVATARS_API_CATALOG,
     ...WORKBENCH_API_CATALOG,

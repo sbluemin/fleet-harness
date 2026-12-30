@@ -165,7 +165,6 @@ export function isDesktopResourceRootMarkerValid(content: string): boolean {
 export const DESKTOP_BROWSER_PATH = "/api/v1/desktop/browser";
 export const DESKTOP_BROWSER_EVENTS_PATH = "/api/v1/desktop/browser/events";
 export const DESKTOP_BROWSER_RELAY_PATH = "/api/v1/desktop/browser/relay";
-export const DESKTOP_BROWSER_FRAME_PATH = "/api/v1/desktop/browser/frame";
 export const DESKTOP_BROWSER_EVENT = "desktop:browser";
 /** 경량 명령 델타 SSE 이벤트 — views·chrome 없이 새로 걸린 명령만 내린다(capability 협상 구독자 전용). */
 export const DESKTOP_BROWSER_COMMANDS_EVENT = "desktop:browser:commands";
@@ -177,11 +176,8 @@ export const DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY = "command-delta";
 export const DESKTOP_BROWSER_VIEW_HEADER = "x-fleet-browser-view";
 /** 관리 Desktop 메인 프로세스가 락 토큰과 함께 보내는 소유자 식별 헤더(소문자로 읽는다). 원격·렌더러 요청에는 없다. */
 export const DESKTOP_BROWSER_OWNER_HEADER = "x-fleet-browser-owner";
-/** 관리 Desktop 프레임 업로드와 보기 전용 뷰어 응답이 공유하는 프레임 메타 헤더. */
-export const DESKTOP_BROWSER_FRAME_WIDTH_HEADER = "x-fleet-frame-width";
-export const DESKTOP_BROWSER_FRAME_HEIGHT_HEADER = "x-fleet-frame-height";
+/** 채팅 미리보기 프레임의 순번 헤더. */
 export const DESKTOP_BROWSER_FRAME_SEQ_HEADER = "x-fleet-frame-seq";
-export const DESKTOP_BROWSER_FRAME_AT_HEADER = "x-fleet-frame-at";
 /** 보기 전용 JPEG 프레임 1장의 바이트 상한. */
 export const DESKTOP_BROWSER_FRAME_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -480,49 +476,8 @@ export function isDesktopScreenPermissionSnapshot(value: unknown): value is Desk
     && (value.reason === null || (typeof value.reason === "string" && (DESKTOP_SCREEN_PERMISSION_REASONS as readonly string[]).includes(value.reason)));
 }
 
-/**
- * 창이 자기를 든 셸에게 시키는 창 조작. 방향은 셸 갱신 명령과 같다(창 → Console → 그 창의 셸 SSE)
- * 이지만, 명령은 걸어 두지 않고 지금 붙어 있는 셸에만 흘린다 — 나중에 붙은 셸이 사용자가 잊은
- * 전체화면 전환을 수행하면 창이 저 혼자 커진다. 스냅샷 경로는 옛 Console을 가려내는 데만 쓰이고
- * 늘 빈 명령을 돌려준다.
- */
-// `DESKTOP_WINDOW_COMMAND_PATH`는 browser-surface.ts에 있다(화면 번들이 Node 없이 가져간다).
-export const DESKTOP_WINDOW_COMMAND_EVENTS_PATH = "/api/v1/desktop/window/command/events";
-export const DESKTOP_WINDOW_COMMAND_EVENT = "desktop:window-command";
-/**
- * `request-accessibility-permission`은 화면공유 창 식별이 손쉬운 사용 권한 부족으로 실패했을 때 사람이 미리보기에서 누른 요청이다.
- * TCC는 Console 자식(osascript)을 띄운 앱 — 창을 든 Desktop — 을 기준으로 판정하므로 그 앱이 묻는다.
- * `open-screen-recording-settings`는 화면 기록 권한이 없어 공유가 실패했을 때 사람이 누른 요청이다.
- * Desktop은 고정된 화면 기록 설정 주소만 열고, OS 권한 안내를 새로 띄우지 않는다. 모르는 옛 셸은 프레임을 버린다.
- *
- * `console-ready`는 명령이라기보다 알림이다 — 막 적재된 화면이 첫 데이터를 반영해 한 번 그렸다는 사실. 호스트를 갈아타는 셸은
- * 그때까지 옛 화면을 붙잡아 두었다가 걷는다. 걸어 두지 않는 채널이라 셸은 적재 *전에* 새 콘솔의 이 스트림을 연다.
- * 모르는 옛 셸은 프레임을 버리고, 이 명령을 모르는 옛 Console은 400으로 답하므로 셸은 상한 타이머로 걷는다.
- *
- * `toggle-browser-viewer`는 이 Console 을 관리하지 않는 Desktop 창에서 사람이 브라우저 단추를 누른 것이다. 그 셸이 자기 보기 전용
- * 플릿 브라우저 셸을 열거나 닫는다 — 열림 상태는 셸만 안다. 관리 창의 셸과 모르는 옛 셸은 이 명령을 버린다.
- *
- * `select-browser-space`는 좌측 사이드바에서 사령관·지휘관을 골랐을 때 플릿 브라우저를 그 스페이스(`spaceId`)로 옮겨 달라는 요청이다.
- * 열려 있으면 곧바로 옮기고, 닫혀 있으면 열지 않은 채 기억했다가 다음에 열 때 그 스페이스로 연다. 모르는 옛 셸은 프레임을 버린다.
- */
-export const DESKTOP_WINDOW_COMMANDS = ["enter-fullscreen", "leave-fullscreen", "request-accessibility-permission", "open-screen-recording-settings", "console-ready", "toggle-browser-viewer", "select-browser-space"] as const;
-export type DesktopWindowCommand = (typeof DESKTOP_WINDOW_COMMANDS)[number];
-export interface DesktopWindowCommandSnapshot {
-  readonly command: DesktopWindowCommand | null;
-  readonly spaceId?: string;
-}
-
-export function isDesktopWindowCommand(value: unknown): value is DesktopWindowCommand {
-  return typeof value === "string" && (DESKTOP_WINDOW_COMMANDS as readonly string[]).includes(value);
-}
-
-export function isDesktopWindowCommandSnapshot(value: unknown): value is DesktopWindowCommandSnapshot {
-  if (!isRecord(value)) return false;
-  for (const key of Object.keys(value)) if (key !== "command" && key !== "spaceId") return false;
-  if (value.command !== null && !isDesktopWindowCommand(value.command)) return false;
-  if (value.command === "select-browser-space") return isSafeId(value.spaceId);
-  return value.spaceId === undefined;
-}
+/** Desktop 창의 네이티브 전체화면을 켜고 끄는 명령. */
+export type DesktopWindowCommand = "enter-fullscreen" | "leave-fullscreen";
 
 export { readDesktopEntryFonts, type DesktopEntryFonts, type DesktopFontAxis } from "./fonts.js";
 

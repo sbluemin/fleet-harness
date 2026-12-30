@@ -1472,16 +1472,6 @@ describe("Objectives contract", () => {
     const head = objective.commander.sessionName!.replace(/-cmdr$/, "");
     const [a, b, c] = objective.missions;
     expect(() => store.missionPatch(objective.id, a!.id, { prerequisites: [c!.id] })).toThrow(ObjectiveStoreError);
-    // 공개 편집 경로의 명시적 잇기/끊기는 중복 전달돼도 반대로 토글되지 않는다(간선 보존 계약).
-    const edge = (linked: boolean) => route("edge/toggle", { objectiveId: objective.id, from: a!.id, to: b!.id, linked });
-    expect((await edge(true)).value.linked).toBe(true);
-    expect(store.find(objective.id)!.missions.find(m => m.id === b!.id)!.prerequisites).toEqual([a!.id]);
-    await edge(false);
-    expect((await edge(false)).value.linked).toBe(false);
-    expect(store.find(objective.id)!.missions.find(m => m.id === b!.id)!.prerequisites).toEqual([]);
-    await edge(true);
-    expect((await route("edge/toggle", { objectiveId: objective.id, from: c!.id, to: a!.id, linked: true })).status).toBeGreaterThanOrEqual(400);
-    expect(store.find(objective.id)!.missions.find(m => m.id === a!.id)!.prerequisites).toEqual([]);
     // 지휘관의 뷰는 채팅으로 고정이다. 세션이 없는 목표의 모델 수정은 거절하고, 생성 때의 채팅은 그대로다.
     await expect(launch.setPreset(objective.id, {})).rejects.toThrow("not_started");
     await launch.rename(objective.id, "Release renamed");
@@ -2370,12 +2360,13 @@ describe("Objectives contract", () => {
   it("inherits consultation missionId only when that mission still exists, otherwise leaves missionId unset", () => {
     const { store, add } = harness();
     add("dec-inherit");
-    const mKeep = store.missionAdd("dec-inherit", { text: "Active mission" }).missions[0]!.id;
+    const mKeep = store.missionAdd("dec-inherit", { text: "Active mission" }, { by: "human" }).missions[0]!.id;
     const mGone = store.missionAdd("dec-inherit", { text: "Removed mission" }).missions[1]!.id;
     const cKeep = store.consultAsk("dec-inherit", { missionId: mKeep, question: "Keep link?" }).consultation;
     const cGone = store.consultAsk("dec-inherit", { missionId: mGone, question: "Gone mission?" }).consultation;
     const cNone = store.consultAsk("dec-inherit", { question: "General question?" }).consultation;
-    store.missionRemove("dec-inherit", mGone);
+    // 새 계획은 지휘관이 놓은 임무를 갈아 끼우고 사람의 임무는 남긴다.
+    store.plan("dec-inherit", { missions: [{ text: "Replacement" }] });
     const by = { kind: "commodore" as const, commodoreId: "c1" };
     const fromKeep = store.decisionUpdate("dec-inherit", { question: "Q1", answer: "A1", consultId: cKeep.id, by }).decision;
     const fromGone = store.decisionUpdate("dec-inherit", { question: "Q2", answer: "A2", consultId: cGone.id, by }).decision;
@@ -2388,11 +2379,11 @@ describe("Objectives contract", () => {
   it("applies consultId missionId inheritance on decisionId updates without retroactively backfilling stored decisions", () => {
     const { store, add, objectiveRecordsHost, objectivesDir } = harness();
     add("dec-update-retro");
-    const m1 = store.missionAdd("dec-update-retro", { text: "Mission 1" }).missions[0]!.id;
+    const m1 = store.missionAdd("dec-update-retro", { text: "Mission 1" }, { by: "human" }).missions[0]!.id;
     const mGone = store.missionAdd("dec-update-retro", { text: "Mission gone" }).missions[1]!.id;
     const cLive = store.consultAsk("dec-update-retro", { missionId: m1, question: "Need link" }).consultation;
     const cGone = store.consultAsk("dec-update-retro", { missionId: mGone, question: "Deleted later" }).consultation;
-    store.missionRemove("dec-update-retro", mGone);
+    store.plan("dec-update-retro", { missions: [{ text: "Replacement" }] });
     const by = { kind: "commodore" as const, commodoreId: "c1" };
     const target = store.decisionUpdate("dec-update-retro", { question: "Target", answer: "Initial", by }).decision;
     expect(target.missionId).toBeUndefined();
@@ -4334,7 +4325,8 @@ describe("Objectives contract", () => {
     expect(kept.personHolds).toEqual(before.personHolds);
     expect(JSON.stringify(kept.consultations)).not.toContain("noticeId");
     store.briefEdit(objective.id, "edited brief", [], "human");
-    store.missionRemove(objective.id, missionId);
+    store.plan(objective.id, { missions: [{ text: "Replacement" }] });
+    expect(store.find(objective.id)!.missions.some((mission) => mission.id === missionId)).toBe(false);
     const survived = store.find(objective.id)!;
     expect(survived.consultations.map((entry) => entry.id)).toEqual([consultId, quiet.structuredContent.consultId]);
     expect(survived.consultations[0]).toMatchObject({ missionId, reply: { kind: "advice", text: answer } });

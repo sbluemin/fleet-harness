@@ -15,9 +15,9 @@ import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@flee
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
-import { DESKTOP_SHELL_PATH, DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
+import { DESKTOP_SHELL_PATH } from "../core/host/shell/desktop-contract.js";
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV } from "../core/host/shell/desktop-protocol.js";
-import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, LOCAL_KEY_HEADER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, DESKTOP_RESOURCE_ROOT_MARKER, LOCAL_KEY_HEADER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
 import { deriveObjectiveLabel } from "../features/execution/host/agent/auto-name.js";
 import { createConsoleObservabilityStore } from "../features/execution/host/agent/observability-store.js";
 import { createDurableJsonStore } from "@fleet-console/infra";
@@ -465,6 +465,7 @@ describe("console agent observability", () => {
         };
       },
     });
+    const memberId = "22222222-2222-4222-8222-222222222222";
     const fixture = await startFixture({
       claudeAccount: true,
       // 목표 생성 HTTP는 제거됐다 — 보드는 제품이 쓰는 저장 형식 그대로 디스크에 둔다.
@@ -478,7 +479,10 @@ describe("console agent observability", () => {
         const storage = createObjectiveStorage({ directory, owners: () => [{ directory: objectivesDir, commodoreId: ownerId, legacyTheaterId: workspaceHash(cwd), legacyCwd: cwd, theaterIdOf: (value: string) => workspaceHash(value) }] });
         storage.load();
         storage.save({ version: STATE_VERSION, objectiveRecords: [] });
-        storage.board.save(ownerId, { id: "11111111-1111-4111-8111-111111111111", cwd, commodoreId: ownerId, theaterId: workspaceHash(cwd), pending: true, title: "Owned objective", rank: 0, note: "", enlisted: true, missions: [], session: { sessionName: "owned-1-cmdr" }, ts: { createdAt: 1, updatedAt: 1 } });
+        storage.board.save(ownerId, { id: "11111111-1111-4111-8111-111111111111", cwd, commodoreId: ownerId, theaterId: workspaceHash(cwd), pending: true, title: "Owned objective", rank: 0, note: "", enlisted: true,
+          // 개시는 임무를 맡은 구성원만 세운다.
+          members: [{ id: memberId, role: "Verifier", launch: { mode: "model", model: "opus[1m]", effort: "high" }, by: "human" }],
+          missions: [{ id: "33333333-3333-4333-8333-333333333333", text: "Verify", prerequisites: [], member: memberId }], session: { sessionName: "owned-1-cmdr" }, ts: { createdAt: 1, updatedAt: 1 } });
       },
     });
     const post = async <T = unknown>(pathname: string, body: unknown): Promise<T> => {
@@ -493,9 +497,6 @@ describe("console agent observability", () => {
     const commodoreId = fs.readdirSync(ownerRoot).find((id) => /^[a-f0-9-]{36}$/.test(id))!;
     const objective = { id: "11111111-1111-4111-8111-111111111111" };
     await post("objectives/plan/request", { objectiveId: objective.id });
-    const added = await post<{ objective: { members: { id: string }[] } }>("objectives/member/add", { objectiveId: objective.id, member: { role: "Verifier", launch: { mode: "model", model: "opus[1m]", effort: "high" } } });
-    // 개시는 임무를 맡은 구성원만 세운다.
-    await post("objectives/mission/add", { objectiveId: objective.id, mission: { text: "Verify", member: added.objective.members[0]!.id } });
     // 계획 요청의 지휘관 턴이 끝나야 개시할 수 있다(그 전에는 objective_busy). 턴 길이에 기대지 않고 끝을 기다린다.
     await vi.waitFor(async () => {
       const { sessions } = await (await fetch(new URL("api/v1/agent/sessions", fixture.endpoint))).json() as { sessions: { sessionId: string; modelActivity?: string }[] };
@@ -1489,66 +1490,6 @@ describe("console static and terminal ticket boundary", () => {
     expect(fs.existsSync(fixture.lockFile)).toBe(false);
     await socketClosed;
   }, 10_000);
-
-  it("toggles Desktop title-bar overlay transparency on the theme stream, survives transient stream drops, and resets on false or console-ready", async () => {
-    const fixture = await startFixture();
-    const origin = new URL(fixture.endpoint).origin;
-    const headers = { Origin: origin, "Content-Type": "application/json" };
-
-    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transparent: true }) })).status).toBe(401);
-    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: "yes" }) })).status).toBe(400);
-
-    const controller = new AbortController();
-    const sse = await fetch(`${origin}${DESKTOP_THEME_EVENTS_PATH}`, { headers: { Origin: origin }, signal: controller.signal });
-    expect(sse.status).toBe(200);
-    const reader = sse.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    const nextThemeEvent = async (): Promise<{ readonly titleBarOverlay: { readonly color: string; readonly symbolColor: string }; readonly entry: { readonly canvas: string } }> => {
-      for (;;) {
-        const boundary = buffer.indexOf("\n\n");
-        if (boundary >= 0) {
-          const frame = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          const dataLine = frame.split("\n").find((line) => line.startsWith("data: "));
-          if (dataLine) return JSON.parse(dataLine.slice(6));
-          continue;
-        }
-        const chunk = await reader.read();
-        if (chunk.done) throw new Error("theme_sse_closed_early");
-        buffer += decoder.decode(chunk.value, { stream: true });
-      }
-    };
-
-    const initial = await nextThemeEvent();
-    expect(initial.titleBarOverlay.color).toBe("#121212");
-
-    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: true }) })).status).toBe(204);
-    const opened = await nextThemeEvent();
-    expect(opened.titleBarOverlay.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
-    expect(opened.titleBarOverlay.symbolColor).toBe(initial.titleBarOverlay.symbolColor);
-    expect(opened.entry.canvas).toBe("#121212");
-
-    // 일시적인 테마 스트림 끊김 뒤 재연결돼도 열려 있는 투명 상태가 유지된다.
-    controller.abort();
-    await reader.cancel().catch(() => undefined);
-    const afterTransientDrop = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
-    expect(afterTransientDrop.status).toBe(200);
-    expect((await afterTransientDrop.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
-
-    // 새로 적재된 화면(console-ready)은 이전 화면이 남긴 투명 상태를 걷어 원래 색으로 돌린다.
-    expect((await fetch(`${origin}${DESKTOP_WINDOW_COMMAND_PATH}`, { method: "POST", headers, body: JSON.stringify({ command: "console-ready" }) })).status).toBe(204);
-    const afterReady = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
-    expect(afterReady.status).toBe(200);
-    expect((await afterReady.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe("#121212");
-
-    // 명시적 false 복원도 즉시 불투명 색으로 되돌린다.
-    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: true }) })).status).toBe(204);
-    expect((await fetch(`${origin}${DESKTOP_THEME_OVERLAY_PATH}`, { method: "PUT", headers, body: JSON.stringify({ transparent: false }) })).status).toBe(204);
-    const afterClose = await fetch(`${origin}${DESKTOP_THEME_PATH}`, { headers: { Origin: origin } });
-    expect(afterClose.status).toBe(200);
-    expect((await afterClose.json() as { readonly titleBarOverlay: { readonly color: string } }).titleBarOverlay.color).toBe("#121212");
-  });
 });
 
 // 현재 writer로 명부와 owner별 objective/groups/archive를 함께 심는다. 폐기된 위치 이주에 기대지 않는다.

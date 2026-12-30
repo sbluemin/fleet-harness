@@ -49,9 +49,6 @@ export interface DesktopBrowserSurfaceRelay {
  */
 export const DESKTOP_BROWSER_VIEWER_CAPABILITY = "browser-viewer-shell";
 
-/** 창이 자기를 든 셸에게 시키는 창 조작의 스냅샷 경로(옛 Console 판별용). 이벤트 경로는 index.ts에 있다. */
-export const DESKTOP_WINDOW_COMMAND_PATH = "/api/v1/desktop/window/command";
-
 /** 웹에서 실행 중인 관리 Desktop의 플릿 브라우저를 여는 루프백 전용 핸드오프 경로. */
 export const DESKTOP_BROWSER_OPEN_PATH = "/api/v1/browser/open-desktop";
 /** 관리 Desktop 브라우저 SSE 스트림으로 웹→앱 브라우저 열기 요청을 전달하는 이벤트 이름. */

@@ -161,7 +161,7 @@ describe("Objective archive persistence and deletion", () => {
       expect(JSON.stringify(readback.body)).toContain("표시용 구성원");
       expect(h.archive.describe("11111111-1111-4111-8111-111111111111")?.objectiveRecord.note).toBe("archived note");
       const denied: { status?: number } = {};
-      await router({ req: { method: "POST" } as never, res: denied as never, pathname: "/api/v1/objectives/records/child/restore" });
+      await router({ req: { method: "POST" } as never, res: denied as never, pathname: "/api/v1/objectives/records/child/access" });
       expect(denied.status).toBe(401);
       expect(h.objectiveRecords.get("11111111-1111-4111-8111-111111111111")).toBeNull();
       const expectDescriptions = async (route: typeof router, expected: unknown) => {

@@ -13,11 +13,7 @@ import {
 } from "../features/computer-use/host/remote-preview.js";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
-  DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
-  REMOTE_PREVIEW_AGE_HEADER,
   REMOTE_PREVIEW_FRAME_PATH,
-  REMOTE_PREVIEW_MAX_BYTES,
-  REMOTE_PREVIEW_SEQ_HEADER,
   REMOTE_PREVIEW_STATE_PATH,
   readRemotePreviewState,
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
@@ -52,24 +48,7 @@ function hubWith(options: { graceMs?: number; waitMs?: number; maxSessions?: num
 }
 
 describe("RemotePreviewHub", () => {
-  it("takes a still only for active watched targets while sending is on and a full session is watching", async () => {
-    const { hub, viewerEvents } = hubWith({ waitMs: 50 });
-    expect(hub.accept("target-1", jpeg(1))).toBe("no_target");
-    hub.update([target()], true);
-    expect(hub.accept("target-1", jpeg(1))).toBe("no_viewers");
-    const watching = hub.watch("session-a", "target-1", 0);
-    expect(viewerEvents).toEqual([1]);
-    expect(hub.accept("other-target", jpeg(1))).toBe("stale_target");
-    expect(hub.accept("target-1", jpeg(2))).toBe("ok");
-    const result = await watching;
-    expect(result).toMatchObject({ kind: "frame", frame: { seq: 1, targetId: "target-1" } });
-    // 메모리에 대상별 최신 1장만 든다.
-    expect(hub.accept("target-1", jpeg(3))).toBe("ok");
-    expect(hub.frame("target-1")?.seq).toBe(2);
-    expect(hub.frame("target-1")?.jpeg.equals(jpeg(3))).toBe(true);
-  });
-
-  it("drops the still and ends waiting watchers the moment the target changes, use ends, or the host turns sending off", async () => {
+  it("ends waiting watchers the moment the target changes, use ends, or the host turns sending off", async () => {
     for (const end of [
       (hub: RemotePreviewHub) => hub.update([target("target-2")], true),
       (hub: RemotePreviewHub) => hub.update([], true),
@@ -77,15 +56,10 @@ describe("RemotePreviewHub", () => {
     ]) {
       const { hub, viewerEvents } = hubWith({ waitMs: 5000 });
       hub.update([target()], true);
-      const first = hub.watch("session-a", "target-1", 0);
-      hub.accept("target-1", jpeg(1));
-      await first;
-      const waiting = hub.watch("session-a", "target-1", 1);
-      expect(hub.frame("target-1")).not.toBeNull();
+      const waiting = hub.watch("session-a", "target-1");
       expect(end(hub)).toBe(true);
       expect(await waiting).toEqual({ kind: "ended" });
-      expect(hub.frame("target-1")).toBeNull();
-      // 시청 흔적도 지워 호스트가 곧바로 뽑기를 멈춘다.
+      // 시청 흔적도 바로 지운다.
       expect(viewerEvents.at(-1)).toBe(0);
       expect(hub.viewers()).toBe(0);
     }
@@ -96,19 +70,19 @@ describe("RemotePreviewHub", () => {
     expect(hub.state()).toEqual({ targets: [], target: null, sending: false });
     hub.update([target()], false);
     expect(hub.state()).toEqual({ targets: [target()], target: target(), sending: false });
-    return expect(hub.watch("session-a", "target-1", 0)).resolves.toEqual({ kind: "unavailable" });
+    return expect(hub.watch("session-a", "target-1")).resolves.toEqual({ kind: "unavailable" });
   });
 
   it("keeps one waiting request per (session, target), a cap on distinct sessions, and forgets a session at once when it ends", async () => {
     const { hub, viewerEvents } = hubWith({ waitMs: 5000 });
     hub.update([target()], true);
-    const first = hub.watch("session-a", "target-1", 0);
-    const second = hub.watch("session-a", "target-1", 0);
+    const first = hub.watch("session-a", "target-1");
+    const second = hub.watch("session-a", "target-1");
     expect(await first).toEqual({ kind: "superseded" });
     expect(hub.viewers()).toBe(1);
-    const others = Array.from({ length: REMOTE_PREVIEW_MAX_SESSIONS - 1 }, (_, index) => hub.watch(`session-${index}`, "target-1", 0));
+    const others = Array.from({ length: REMOTE_PREVIEW_MAX_SESSIONS - 1 }, (_, index) => hub.watch(`session-${index}`, "target-1"));
     expect(hub.viewers()).toBe(REMOTE_PREVIEW_MAX_SESSIONS);
-    expect(await hub.watch("session-extra", "target-1", 0)).toEqual({ kind: "busy" });
+    expect(await hub.watch("session-extra", "target-1")).toEqual({ kind: "busy" });
     hub.forgetSession("session-a");
     expect(await second).toEqual({ kind: "ended" });
     expect(hub.viewers()).toBe(REMOTE_PREVIEW_MAX_SESSIONS - 1);
@@ -117,28 +91,25 @@ describe("RemotePreviewHub", () => {
     expect(viewerEvents.at(-1)).toBe(0);
   });
 
-  it("counts a watcher between polls for the grace period, then stops counting and drops the still", async () => {
+  it("counts a watcher between polls for the grace period, then stops counting", async () => {
     let now = 1_000;
-    const { hub, viewerEvents } = hubWith({ waitMs: 5000, graceMs: 100, now: () => now });
+    const { hub, viewerEvents } = hubWith({ waitMs: 20, graceMs: 100, now: () => now });
     hub.update([target()], true);
-    const controller = new AbortController();
-    const waiting = hub.watch("session-a", "target-1", 0, controller.signal);
-    hub.accept("target-1", jpeg(1));
-    await waiting;
+    // 새 장 없이 대기 시간이 끝난다.
+    expect(await hub.watch("session-a", "target-1")).toEqual({ kind: "timeout" });
     // 응답을 받고 다음 요청 전 — 아직 보는 중이다.
     expect(hub.viewers()).toBe(1);
     now += 150;
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(hub.viewers()).toBe(0);
     expect(viewerEvents).toEqual([1, 0]);
-    expect(hub.frame("target-1")).toBeNull();
   });
 
   it("withdraws a waiting request whose connection closes", async () => {
     const { hub } = hubWith({ waitMs: 5000, graceMs: 20 });
     hub.update([target()], true);
     const controller = new AbortController();
-    const waiting = hub.watch("session-a", "target-1", 0, controller.signal);
+    const waiting = hub.watch("session-a", "target-1", controller.signal);
     controller.abort();
     expect(await waiting).toEqual({ kind: "ended" });
     await new Promise((resolve) => setTimeout(resolve, 40));
@@ -165,7 +136,7 @@ describe("RemotePreviewHub", () => {
     });
   });
 
-  it("carries only a true minimized flag to remote screens, and announces the change without dropping the target's still", async () => {
+  it("carries only a true minimized flag to remote screens, and announces the change", async () => {
     const native = { ...target(), pid: 5, windowId: 10, processStartedAt: 100, title: "Secret.txt" };
     expect(toRemotePreviewTarget({ ...native, minimized: true } as Parameters<typeof toRemotePreviewTarget>[0])).toEqual({ ...target(), minimized: true });
     expect(toRemotePreviewTarget({ ...native, minimized: false } as Parameters<typeof toRemotePreviewTarget>[0])).toEqual(target());
@@ -174,19 +145,15 @@ describe("RemotePreviewHub", () => {
 
     const { hub } = hubWith({ waitMs: 50 });
     hub.update([target()], true);
-    const watching = hub.watch("session-a", "target-1", 0);
-    expect(hub.accept("target-1", jpeg(1))).toBe("ok");
-    await watching;
-    // 같은 대상이 최소화되면 원격에 알릴 상태가 바뀐다 — 대상 id는 그대로라 장을 버리지 않는다.
+    // 같은 대상이 최소화되면 원격에 알릴 상태가 바뀐다.
     expect(hub.update([{ ...target(), minimized: true }], true)).toBe(true);
     expect(hub.state()).toEqual({ targets: [{ ...target(), minimized: true }], target: { ...target(), minimized: true }, sending: true });
-    expect(hub.frame("target-1")).not.toBeNull();
     expect(hub.update([{ ...target(), minimized: true }], true)).toBe(false);
     expect(hub.update([target()], true)).toBe(true);
     expect(hub.state()).toEqual({ targets: [target()], target: target(), sending: true });
   });
 
-  it("isolates per-target frames, watchers, grace cleanup, and teardown when multiple operators run concurrently", async () => {
+  it("isolates per-target watchers and teardown when multiple operators run concurrently", async () => {
     let now = 1_000;
     const { hub, viewerEvents } = hubWith({ waitMs: 5000, graceMs: 100, now: () => now });
     const t1 = target("target-1", { ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" });
@@ -195,46 +162,21 @@ describe("RemotePreviewHub", () => {
     expect(hub.state()).toEqual({ targets: [t1, t2], target: null, sending: true });
 
     // 같은 세션이 두 대상을 동시에 기다려도 서로 밀어내지 않고 시청자 수는 1로 센다.
-    const w1 = hub.watch("session-a", "target-1", 0);
-    const w2 = hub.watch("session-a", "target-2", 0);
+    const w1 = hub.watch("session-a", "target-1");
+    const w2 = hub.watch("session-a", "target-2");
     expect(hub.viewers()).toBe(1);
     expect(viewerEvents).toEqual([1]);
 
     // 대상이 둘 이상일 때 ?target 없는 구버전 요청은 혼입을 막기 위해 거절한다.
-    expect(await hub.watch("session-legacy", null, 0)).toEqual({ kind: "unavailable" });
+    expect(await hub.watch("session-legacy", null)).toEqual({ kind: "unavailable" });
 
-    expect(hub.accept("target-1", jpeg(11))).toBe("ok");
-    expect(hub.accept("target-2", jpeg(22))).toBe("ok");
-    const r1 = await w1;
-    const r2 = await w2;
-    expect(r1).toMatchObject({ kind: "frame", frame: { targetId: "target-1", seq: 1 } });
-    expect(r2).toMatchObject({ kind: "frame", frame: { targetId: "target-2", seq: 1 } });
-    if (r1.kind === "frame") expect(r1.frame.jpeg.equals(jpeg(11))).toBe(true);
-    if (r2.kind === "frame") expect(r2.frame.jpeg.equals(jpeg(22))).toBe(true);
-
-    // target-1만 종료해도 target-2의 최신 장과 대기는 유지된다.
-    const next1 = hub.watch("session-a", "target-1", 1);
-    const next2 = hub.watch("session-a", "target-2", 1);
     expect(hub.update([t2], true)).toBe(true);
-    expect(await next1).toEqual({ kind: "ended" });
-    expect(hub.frame("target-1")).toBeNull();
-    expect(hub.frame("target-2")?.jpeg.equals(jpeg(22))).toBe(true);
+    // target-1만 종료해도 target-2의 대기는 유지된다.
+    expect(await w1).toEqual({ kind: "ended" });
     expect(hub.viewers()).toBe(1);
-
-    expect(hub.accept("target-1", jpeg(12))).toBe("stale_target");
-    expect(hub.accept("target-2", jpeg(23))).toBe("ok");
-    const r2Next = await next2;
-    expect(r2Next).toMatchObject({ kind: "frame", frame: { targetId: "target-2", seq: 2 } });
-    if (r2Next.kind === "frame") expect(r2Next.frame.jpeg.equals(jpeg(23))).toBe(true);
-
-    // target-1이 다시 들어와도 시청자가 없는 대상은 장을 받지 않는다.
-    hub.update([t1, t2], true);
-    expect(hub.accept("target-1", jpeg(13))).toBe("no_viewers");
-    // target-2만 유예 만료 시 target-2의 장이 비워지고 시청자는 0이 된다.
-    now += 150;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    hub.update([], true);
+    expect(await w2).toEqual({ kind: "ended" });
     expect(hub.viewers()).toBe(0);
-    expect(hub.frame("target-2")).toBeNull();
   });
 });
 
@@ -285,8 +227,6 @@ async function serve(hub: RemotePreviewHub, still?: Pick<RemotePreviewRouteDeps,
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const host = { "x-test-origin": "exact", "user-agent": "Mozilla/5.0 Electron/43.1.0", "content-type": "image/jpeg" };
-  const upload = (body: Buffer, targetId = "target-1", headers: Record<string, string> = host) =>
-    fetch(`${base}${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=${targetId}`, { method: "POST", headers, body: new Uint8Array(body) });
   const watch = (session: string | null, afterSeq = 0, extra: Record<string, string> = {}, signal?: AbortSignal, targetId?: string | null) => {
     const query = targetId !== undefined && targetId !== null
       ? `target=${encodeURIComponent(targetId)}&afterSeq=${afterSeq}`
@@ -295,24 +235,10 @@ async function serve(hub: RemotePreviewHub, still?: Pick<RemotePreviewRouteDeps,
   };
   const readState = (session: string | null, extra: Record<string, string> = {}) =>
     fetch(`${base}${REMOTE_PREVIEW_STATE_PATH}`, { headers: { "x-test-listener": "remote", ...(session ? { "x-test-session": session } : {}), ...extra } });
-  return { base, upload, watch, readState, host, refreshes: () => refreshed };
+  return { base, watch, readState, host, refreshes: () => refreshed };
 }
 
 describe("remote preview routes", () => {
-  it("lets only the local Desktop window upload a still, only as JPEG, only within the size cap", async () => {
-    const { hub } = hubWith({ waitMs: 2000 });
-    const { upload, host, base } = await serve(hub);
-    hub.update(target(), true);
-    expect((await fetch(`${base}${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`, { method: "POST", headers: { ...host, "x-test-listener": "remote" }, body: new Uint8Array(jpeg(1)) })).status).toBe(404);
-    expect((await upload(jpeg(1), "target-1", { ...host, "x-test-origin": "none" })).status).toBe(403);
-    expect((await upload(jpeg(1), "target-1", { ...host, "user-agent": "Mozilla/5.0 Chrome/140" })).status).toBe(403);
-    expect((await upload(Buffer.from("not a jpeg"))).status).toBe(400);
-    expect((await upload(Buffer.concat([jpeg(1), Buffer.alloc(REMOTE_PREVIEW_MAX_BYTES)]))).status).toBe(400);
-    // 아무도 보지 않으면 받지 않는다.
-    expect(await (await upload(jpeg(1))).json()).toEqual({ error: "no_viewers" });
-    expect(hub.frame()).toBeNull();
-  });
-
   it("only captures the current offscreen target for the exact-origin loopback Desktop, with no frame on permission denial or release", async () => {
     const { hub } = hubWith();
     const window = { ...target(), pid: 5, windowId: 10, processStartedAt: 100, title: "Fixture", offscreen: true };
@@ -339,7 +265,6 @@ describe("remote preview routes", () => {
     expect(shown.headers.get("cache-control")).toBe("no-store");
     expect(Buffer.from(await shown.arrayBuffer())).toEqual(jpeg(7));
     expect(captureStill).toHaveBeenCalledWith(window, expect.any(AbortSignal));
-    expect(hub.frame()).toBeNull();
 
     // 권한 없음은 헬퍼 포트에서 null로 돌아온다. HTTP는 조용히 장을 내지 않는다.
     reply = async () => null;
@@ -361,9 +286,9 @@ describe("remote preview routes", () => {
     }
   });
 
-  it("serves the latest still to a full remote session and refuses loopback, unauthenticated, monitoring, and cross-origin reads", async () => {
+  it("counts only a full remote session as a viewer and refuses loopback, unauthenticated, monitoring, and cross-origin reads", async () => {
     const { hub } = hubWith({ waitMs: 2000 });
-    const { base, upload, watch } = await serve(hub);
+    const { base, watch } = await serve(hub);
     hub.update(target(), true);
     expect((await fetch(`${base}${REMOTE_PREVIEW_FRAME_PATH}`)).status).toBe(404);
     expect((await watch(null)).status).toBe(401);
@@ -376,14 +301,8 @@ describe("remote preview routes", () => {
 
     const pending = watch("session-a:full");
     await vi.waitFor(() => expect(hub.viewers()).toBe(1));
-    expect((await upload(jpeg(7))).status).toBe(204);
-    const response = await pending;
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe("image/jpeg");
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(response.headers.get(REMOTE_PREVIEW_SEQ_HEADER)).toBe("1");
-    expect(Number(response.headers.get(REMOTE_PREVIEW_AGE_HEADER))).toBeGreaterThanOrEqual(0);
-    expect(Buffer.from(await response.arrayBuffer()).equals(jpeg(7))).toBe(true);
+    hub.update(null, true);
+    expect((await pending).status).toBe(204);
   });
 
   it("ends a waiting remote read with no content when use ends, and answers 409 once nothing is shown or the host turned sending off", async () => {
@@ -437,7 +356,7 @@ describe("remote preview routes", () => {
     ]);
     const captureStill = vi.fn(async (win: { windowId: number }) => jpeg(win.windowId));
     const captureTarget = vi.fn((id: string) => windows.get(id) ?? null);
-    const { base, host, upload, watch, readState } = await serve(hub, { captureTarget, captureStill });
+    const { base, host, watch, readState } = await serve(hub, { captureTarget, captureStill });
 
     // 각 offscreen 대상은 자기 id로 조회되며 서로 겹치지 않는다.
     const [s1, s2] = await Promise.all([
@@ -461,13 +380,10 @@ describe("remote preview routes", () => {
     const p1 = watch("session-a:full", 0, {}, undefined, "target-1");
     const p2 = watch("session-a:full", 0, {}, undefined, "target-2");
     await vi.waitFor(() => expect(hub.viewers()).toBe(1));
-    expect((await upload(jpeg(31), "target-1")).status).toBe(204);
-    expect((await upload(jpeg(32), "target-2")).status).toBe(204);
-    const [r1, r2] = await Promise.all([p1, p2]);
-    expect(r1.status).toBe(200);
-    expect(r2.status).toBe(200);
-    expect(Buffer.from(await r1.arrayBuffer()).equals(jpeg(31))).toBe(true);
-    expect(Buffer.from(await r2.arrayBuffer()).equals(jpeg(32))).toBe(true);
+    hub.update([t2], true);
+    expect((await p1).status).toBe(204);
+    hub.update([], true);
+    expect((await p2).status).toBe(204);
   });
 
   it("refuses a fifth distinct session while four are watching", async () => {

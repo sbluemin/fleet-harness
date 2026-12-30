@@ -1,7 +1,7 @@
 import { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
 import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
 import { DESKTOP_MACHINES_PATH, MACHINE_SESSION_LOST, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_FLEET_PATH, MACHINE_TUNNEL_PROTOCOL, MACHINE_TUNNEL_SOCKET_HEADER, MACHINE_TUNNEL_VIEWER_HEADER, MACHINES_PATH, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
@@ -35,7 +35,7 @@ import * as chromeRelayModule from "../features/browser/host/chrome-relay.js";
 import * as computerUseMcp from "../features/computer-use/host/mcp.js";
 import * as fleetHelper from "../features/computer-use/runtime/fleet-helper.js";
 import type { ComputerUseWindowState } from "../features/computer-use/runtime/platform.js";
-import { DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_SEQ_HEADER, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import { REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 // 원격 리스너는 자기 인증서로만 신원을 증명한다. 링크가 실어 나른 지문으로 검증해야
 // 하므로, 테스트 클라이언트도 CA가 아니라 지문으로 서버를 확인한다.
@@ -189,7 +189,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "POST", "/api/v1/approvals/answer", answer, full, headers)).status).toBe(200);
     const success = { content: [{ type: "text", text: "No matching apps or windows." }] };
     await expect(initial).resolves.toMatchObject(success);
-    for (const [method, route] of [["GET", "/api/v1/computer-use"], ["POST", "/api/v1/computer-use/stop"], ["POST", "/api/v1/computer-use/stop-operator"], ["POST", "/api/v1/computer-use/privacy-settings"], ["GET", "/api/v1/desktop/computer-capture"]] as const) {
+    for (const [method, route] of [["GET", "/api/v1/computer-use"], ["POST", "/api/v1/computer-use/stop-operator"], ["POST", "/api/v1/computer-use/privacy-settings"], ["GET", "/api/v1/desktop/computer-capture"]] as const) {
       expect((await remoteRequest(fixture, method, route, undefined, full, headers)).status).toBe(404);
     }
     expect((await remoteRequest(fixture, "PUT", "/api/v1/settings/global", JSON.stringify({ experiments: { ...experiments, computerUse: false } }), full, headers)).status).toBe(403);
@@ -233,17 +233,10 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect(initialRemote).toMatchObject({ sending: true, target: { id } });
 
       const readFrame = () => remoteRequest(fixture, "GET", REMOTE_PREVIEW_FRAME_PATH, undefined, viewer, headers);
-      const firstFrame = readFrame();
+      const watching = readFrame();
+      void watching.catch(() => undefined);
       await desktopEvents.waitFor(REMOTE_PREVIEW_VIEWERS_EVENT, (data) => data.count === 1);
-      expect((await fetch(`${origin}${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=${id}`, {
-        method: "POST", headers: { Origin: origin, "User-Agent": "Electron/42", "Content-Type": "image/jpeg" },
-        body: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
-      })).status).toBe(204);
-      const first = await firstFrame;
-      expect(first.status).toBe(200);
-      expect(first.headers[REMOTE_PREVIEW_SEQ_HEADER]).toBeDefined();
-      // 최소화는 Windows 헬퍼만 싣고, 화면 밖일 때만 카드에 실린다. 원격 full에는 최소화 여부만 새 상태로 알리고,
-      // 같은 대상이라 이미 받은 장은 버리지 않는다.
+      // 최소화는 Windows 헬퍼만 싣고, 화면 밖일 때만 카드에 실린다. 원격 full에는 최소화 여부만 새 상태로 알린다.
       let remoteMinimized = false;
       for (const { onscreen, minimized } of [{ onscreen: false, minimized: false }, { onscreen: false, minimized: true }, { onscreen: true, minimized: true }]) {
         const previewEvents = viewerEvents.seen(REMOTE_PREVIEW_STATE_EVENT);
@@ -262,9 +255,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         } else {
           expect(viewerEvents.seen(REMOTE_PREVIEW_STATE_EVENT)).toBe(previewEvents);
         }
-        const kept = await readFrame();
-        expect(kept.status).toBe(200);
-        expect(kept.headers[REMOTE_PREVIEW_SEQ_HEADER]).toBe(first.headers[REMOTE_PREVIEW_SEQ_HEADER]);
       }
       // 느린 헬퍼(시간 초과·조회 불가)는 판정이 아니다 — 최소화된 대상을 화면 위로 뒤집지 않고, 원격에도 새 상태를 보내지 않는다.
       const beforeMinimize = viewerEvents.seen(REMOTE_PREVIEW_STATE_EVENT);
@@ -426,7 +416,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       // 3. Other computer-use routes remain 404 even for full remote mobile.
       for (const [method, route] of [
         ["GET", "/api/v1/computer-use"],
-        ["POST", "/api/v1/computer-use/stop"],
         ["POST", "/api/v1/computer-use/permission-request"],
         ["GET", "/api/v1/computer-use/stop-operator"],
       ] as const) {
@@ -650,20 +639,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       });
       expect(fleetPreview.url).toBe("https://app.example.com/login");
 
-      // Ingest a viewer frame for remote Desktop viewer/frame regression check.
-      expect(lastViewId).toBeTruthy();
-      expect((await fetch(`${loopbackOrigin}${DESKTOP_BROWSER_FRAME_PATH}`, {
-        method: "POST",
-        headers: {
-          ...managerHeaders,
-          "Content-Type": "image/jpeg",
-          [DESKTOP_BROWSER_VIEW_HEADER]: lastViewId,
-          [DESKTOP_BROWSER_FRAME_WIDTH_HEADER]: "8",
-          [DESKTOP_BROWSER_FRAME_HEIGHT_HEADER]: "4",
-        },
-        body: jpegBytes,
-      })).status).toBe(204);
-
       const fullMobileCookie = await joinAs(fixture, "full", "iPhone");
       const monMobileCookie = await joinAs(fixture, "monitoring", "Monitor iPhone");
       const fullWebCookie = await joinAs(fixture, "full", "Remote Web");
@@ -790,12 +765,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect((await remoteRequest(fixture, "POST", "/api/v1/browser/objectives/global/control", JSON.stringify({ spaceId, action: "extend", extendMs: 60_000 }), fullWebCookie, webHeaders)).status).toBe(403);
 
       // Contract 5: viewer/* closed to remote web & remote mobile (full and monitoring), open to remote Desktop (full and monitoring).
-      const viewerRoutes: Array<readonly ["GET" | "POST", string]> = [
-        ["GET", `/api/v1/browser/viewer/frame?tabId=${encodeURIComponent(fleetPreview.tabId)}&afterSeq=0&waitMs=0`],
-        ["GET", `${DESKTOP_BROWSER_VIEWER_STREAM_PATH}?tabId=${encodeURIComponent(fleetPreview.tabId)}&afterSeq=0`],
+      const viewerRoutes: Array<readonly ["GET", string]> = [
         ["GET", DESKTOP_BROWSER_VIEWER_PATH],
         ["GET", DESKTOP_BROWSER_VIEWER_EVENTS_PATH],
-        ["POST", `/api/v1/browser/viewer/unwatch?tabId=${encodeURIComponent(fleetPreview.tabId)}`],
       ];
       for (const [cookie, headers] of [
         [fullMobileCookie, iosHeaders],
@@ -803,15 +775,13 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         [fullWebCookie, webHeaders],
       ] as const) {
         for (const [method, route] of viewerRoutes) {
-          const denied = await remoteRequest(fixture, method, route, method === "POST" ? "{}" : undefined, cookie, headers);
+          const denied = await remoteRequest(fixture, method, route, undefined, cookie, headers);
           expect(denied.status).toBe(403);
         }
       }
       for (const cookie of [fullDesktopCookie, monDesktopCookie]) {
         const chromeRes = await remoteRequest(fixture, "GET", DESKTOP_BROWSER_VIEWER_PATH, undefined, cookie, desktopRemoteHeaders);
         expect(chromeRes.status).toBe(200);
-        const frameRes = await remoteRequest(fixture, "GET", `/api/v1/browser/viewer/frame?tabId=${encodeURIComponent(fleetPreview.tabId)}&afterSeq=0&waitMs=0`, undefined, cookie, desktopRemoteHeaders);
-        expect(frameRes.status).toBe(200);
       }
       // Full remote Desktop keeps full control (return completes the handoff and clears preview-frame).
       const returned = await remoteRequest(fixture, "POST", "/api/v1/browser/objectives/global/control", JSON.stringify({ spaceId, action: "return", outcome: "completed" }), fullDesktopCookie, desktopRemoteHeaders);
@@ -1003,8 +973,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       const frame = new TextDecoder().decode((await reader.read()).value);
       const { operationId, generation } = JSON.parse(/^data: (.*)$/mu.exec(frame)![1]!);
       const binding = { operationId, generation, leaseId: lease.leaseId, claimId: crypto.randomUUID() };
-      const legacy = await api("desktop/update");
-      expect(JSON.parse(legacy.body)).toEqual({ requestId: null, requestedVersion: null });
+      const legacy = await openRemoteEvents(fixture, full, "/api/v1/desktop/update/events");
+      try { expect(await legacy.waitFor("desktop:update", () => true)).toEqual({ requestId: null, requestedVersion: null }); }
+      finally { legacy.close(); }
       const claim = await post("claim", binding);
       expect(await claim.json()).toMatchObject({ decision: "commit", generation, operationId });
       const accepted = await apply;
@@ -1235,14 +1206,14 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         return probe;
       };
       const objectiveRecords = await open("/api/v1/objectives/events");
-      const theme = await open("/api/v1/desktop/theme/events");
-      await theme.waitFor("desktop:theme", () => true);
+      const update = await open("/api/v1/desktop/update/events");
+      await update.waitFor("desktop:update", () => true);
       // 두 SSE가 끝나지 않은 동안에도 같은 세션에서 일반 응답을 받는다.
       expect((await h2Request(client, admitted)).status).toBe(200);
       const device = (await readRemoteStatus(fixture)).devices[0]!;
       expect(await revoke(fixture, `access-sessions/${device.sessionHandle}`)).toBe(204);
       await objectiveRecords.waitForClose();
-      await theme.waitForClose();
+      await update.waitForClose();
       expect((await h2Request(client, admitted)).status).toBe(401);
 
       // 비어 있는 h2 세션과 H1 폴백의 SSE가 남아도 리스너 종료가 끝나야 한다.
@@ -1431,11 +1402,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       const idleStream = await openRemoteEvents(restarted, reopenedCookie);
       const secondIdleStream = await openRemoteEvents(restarted, reopenedCookie);
       const localStream = await openLoopbackEvents(restarted);
-      const idleTheme = await openRemoteEvents(restarted, reopenedCookie, "/api/v1/desktop/theme/events");
-      const localTheme = await openLoopbackEvents(restarted, "/api/v1/desktop/theme/events");
+      const idleUpdate = await openRemoteEvents(restarted, reopenedCookie, "/api/v1/desktop/update/events");
       try {
-        await idleTheme.waitFor("desktop:theme", () => true);
-        await localTheme.waitFor("desktop:theme", () => true);
+        await idleUpdate.waitFor("desktop:update", () => true);
         clockOffset += 61 * 60_000;
         await writeLocal(`objectives/records/${objectiveRecord.id}`, "PATCH", { title: "after-idle" });
         await idleStream.waitForClose();
@@ -1445,11 +1414,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
           expect(idle.seen("control:reclaimed")).toBe(0);
         }
         await localStream.waitFor("objective:changed", (data) => data.objectiveRecord.title === "after-idle");
-        // 만료는 위 전송에서 이미 판정됐다. 테마 스트림은 자기 방송을 기다리지 않고 같은 종료 신호로 닫혀 있어야 한다.
-        await idleTheme.waitForClose();
-        await writeLocal("settings/global", "PUT", { theme: "light" });
-        await localTheme.waitFor("desktop:theme", (data) => data.theme === "light");
-        expect(idleTheme.seen("desktop:theme")).toBe(1);
+        // 만료는 위 전송에서 이미 판정됐다. 다른 스트림은 자기 방송을 기다리지 않고 같은 종료 신호로 닫혀 있어야 한다.
+        await idleUpdate.waitForClose();
         const expired = await remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie);
         expect(expired.status).toBe(401);
         expect(JSON.parse(expired.body)).toEqual({ error: "unauthorized" });
@@ -1467,8 +1433,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         localStream.close();
         idleStream.close();
         secondIdleStream.close();
-        idleTheme.close();
-        localTheme.close();
+        idleUpdate.close();
       }
 
       // 언페어링은 돌아올 권한까지 걷는다. 남은 쿠키에는 사유도 재합류도 주지 않는다.
@@ -1500,8 +1465,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(published.status).toBe(204);
     const surface = async (cookies: string) => JSON.parse((await remoteRequest(fixture, "GET", "/api/v1/browser", undefined, cookies, { "sec-fetch-site": "same-origin", ...electron })).body).surfaceMode;
     expect(await surface(cookie)).toBe("remote");
-    // 호스트를 갈아타는 옛 셸은 화면을 싣기 *전에* 자기 세션으로 창 명령 스트림을 열고, 화면의 `console-ready`를 기다려 덮개를 걷는다.
-    const windowCommands = await openRemoteEvents(fixture, cookie, "/api/v1/desktop/window/command/events", true);
 
     const rejoined = await remoteRequest(fixture, "POST", "/api/v1/join", "{}", cookie, { origin, ...electron });
     expect(rejoined.status).toBe(200);
@@ -1515,14 +1478,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(sessionOf(next)).toBe(sessionOf(cookie));
     expect(await surface(next)).toBe("remote");
     expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie)).status).toBe(200);
-    // 다시 붙은 화면이 보내는 준비 알림이 셸의 스트림에 닿는다(세션이 바뀌면 다른 주인에게 가서 셸은 상한 타이머로 걷는다).
-    try {
-      const ready = await remoteRequest(fixture, "POST", "/api/v1/desktop/window/command", JSON.stringify({ command: "console-ready" }), next, { origin, ...electron });
-      expect(ready.status).toBeLessThan(300);
-      await expect(windowCommands.waitFor("desktop:window-command", (data) => data.command === "console-ready")).resolves.toMatchObject({ command: "console-ready" });
-    } finally {
-      windowCommands.close();
-    }
   });
 
   /**
@@ -2353,7 +2308,6 @@ async function bootFixture(dir: string, dataRoot: string, consoleDataDir: string
     version: updateDeps.release?.version ?? "test",
     agentRuntime: createFakeConsoleRuntime() as never,
     dataDir: dataRoot,
-    systemFonts: { getFonts: async () => [] },
     remoteRandomInt,
     ...(updateDeps.release ? { release: updateDeps.release } : {}),
     ...(updateDeps.updateCheck ? { updateCheck: updateDeps.updateCheck } : {}),

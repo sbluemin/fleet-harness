@@ -41,7 +41,6 @@ export async function seedLedger({ api, make, commodoreId, theater, fakeDir, tur
 
   for (const spec of OBJECTIVES) {
     const [found] = await addSeedObjectives(turn, make, commodoreId, theater.theaterId, [spec.title]);
-    await make.mission(found.id, { text: `${spec.title} fixture mission` });
     await make.commence(found.id);
     await until(async () => {
       const row = (await make.objectives(commodoreId)).find((item) => item.id === found.id);
