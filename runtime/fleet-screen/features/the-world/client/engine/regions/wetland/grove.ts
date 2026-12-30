@@ -215,6 +215,8 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       const u = u0 + Math.cos(j * 2.4) * Math.sqrt(j) * 1.42;
       const v = v0 + Math.sin(j * 2.4) * Math.sqrt(j) * 1.42;
       if (onDeck(u, v, 1.6) || shoreDistance(u, v) > -1 || (Math.abs(u - PIER.u) < 5 && Math.abs(v - 25) < 3)) continue;
+      // Keep the stone-skipping ripples visible beside the east boardwalk.
+      if (u > 18 && u < 51 && Math.abs(v + 4.5) < 2.5) continue;
       const plant = { u, v, y: WATER + 0.045 + noise(k, 27) * 0.04, yaw: k, scale: 0.53 + noise(k, 28) * 0.73,
         color: [0xafffcc, 0xfff690, 0x97fffa][j % 3]! };
       const nearBank = shoreDistance(u, v) > -4.2;
