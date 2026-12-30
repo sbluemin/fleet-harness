@@ -3,11 +3,11 @@
  * really under it. Nothing here calls an API. The screen's own handlers do whatever the press does.
  */
 import type { ConsoleUseKey, ConsoleUseOutcome, ConsoleUseStep, ConsoleUseView } from "@fleet-console/protocol/features/console-use/shared/contract";
-import { beginAgentAction, pendingAgentRequests } from "../../../connection/actor.js";
+import { beginAgentAction, pendingAgentRequests, personOnlyRefusals } from "../../../connection/actor.js";
 import type { AgentCursor } from "./cursor.js";
 import { CONTROL, createReader, findControl, isDisabled, isEditable, isPersonOnly, isSecret, OVERLAY_ATTRIBUTE, PERSON_ONLY_ATTRIBUTE, scopeOf, StepError, type Reading } from "./view.js";
 
-const QUIET_MS = 120;
+const QUIET_MS = 200;
 /** A chat that keeps writing never goes quiet. Without a request to wait for, the step is done by then. */
 const NOISE_MS = 1_500;
 const SETTLE_MS = 10_000;
@@ -244,13 +244,16 @@ export function createRunner(deps: RunDeps) {
         if (!await deps.personQuiet(signal)) return answer({ error: { code: "userBusy" } });
         if (signal.aborted) break;
         const action = beginAgentAction();
+        const refused = personOnlyRefusals();
         try {
           if ("click" in step) await press(findControl(step.click, read()), action, signal);
           else if ("type" in step) await type(step.type, step.into, action, signal);
           else if ("key" in step) await key(step.key, action, signal);
           else await wait(step.wait, signal);
           if (signal.aborted) break;
-          if (!await settle(signal) || (done + 1 < steps.length && performance.now() - started > CALL_MS)) return answer({ pending: true });
+          const rested = await settle(signal);
+          if (personOnlyRefusals() > refused) throw new StepError("humanOnly");
+          if (!rested || (done + 1 < steps.length && performance.now() - started > CALL_MS)) return answer({ pending: true });
           if (signal.aborted) break;
           done += 1;
         } catch (error) {

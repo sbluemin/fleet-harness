@@ -377,7 +377,7 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
     void request(server, "/followup/discard", { objectiveId, candidateId }).catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) })));
   };
   return (
-    <div ref={rootRef} className="objectives-composer-panel" role="dialog" aria-label={t("objectives.followup.pick")}>
+    <div data-person-only="" ref={rootRef} className="objectives-composer-panel" role="dialog" aria-label={t("objectives.followup.pick")}>
       <div className="objectives-composer-panel-head">
         <span>{t("objectives.followup.pick")} · <span aria-live="polite">{t("objectives.followup.count", { k: picked, n: candidates.length })}</span></span>
         <button type="button" className="objectives-glyph" aria-label={t("objectives.panel.close")} title={t("objectives.panel.close")} onClick={close}><CloseGlyph /></button>

@@ -395,6 +395,10 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
         if (closed || underlying === null) return false;
         return underlying.sendPresence?.(frame) ?? false;
       },
+      offerConsoleWindow(report): boolean {
+        if (closed || underlying === null) return false;
+        return underlying.offerConsoleWindow?.(report) ?? false;
+      },
       state: {
         get: () => currentState,
         subscribe(listener: () => void): () => void {

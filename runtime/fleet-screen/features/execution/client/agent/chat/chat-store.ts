@@ -1,3 +1,4 @@
+import { currentActor } from "../../../../../connection/actor.js";
 import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
@@ -114,7 +115,7 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
     await sessionRef.current?.send({ type: "cancel-queued", queueId });
   }, []);
   const answerAsk = React.useCallback(async (body: AgentChatAnswerCommand) => {
-    await sessionRef.current?.send({ type: "answer", ...body });
+    await sessionRef.current?.send({ type: "answer", ...body, ...(currentActor() === "agent" ? { actor: "agent" } : {}) });
   }, []);
 
   return React.useMemo(
@@ -132,7 +133,7 @@ interface ChatSocketSession {
 type ChatOutboundCommand =
   | { readonly type: "stop" }
   | { readonly type: "cancel-queued"; readonly queueId: string }
-  | { readonly type: "answer"; readonly askId: string; readonly answers?: readonly string[]; readonly approve?: boolean; readonly message?: string };
+  | { readonly type: "answer"; readonly askId: string; readonly answers?: readonly string[]; readonly approve?: boolean; readonly message?: string; readonly actor?: string };
 
 export type ChatSocketOpener = (
   kind: "chat",

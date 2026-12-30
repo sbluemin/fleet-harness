@@ -9,6 +9,7 @@ import { getT, resolveDeviceLocale } from "../i18n/index.js";
 import { getFleetLead, getFleetMachines } from "../runtime/fleet.js";
 import { getChosenMachine } from "../runtime/machine-choice.js";
 import { machineLabelOf } from "../runtime/machine-label.js";
+import { offerConsoleWindow, subscribeServerConsoleChannel, subscribeServerConsoleOpen } from "./objective-records-sse.js";
 import { registerServerBootHook } from "../runtime/server-boot.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
@@ -18,7 +19,12 @@ export function bindConsoleUse(slots: ScreenSlots): () => void {
   return registerServerBootHook("console-use", (home) => home.kind !== "home" ? () => undefined : startConsoleUse({
     screen: document,
     popups: slots.popups.root,
-    home,
+    home: {
+      request: (path, init) => home.request(path, init),
+      on: (event, listener) => subscribeServerConsoleChannel(home, event, listener),
+      onOpen: (listener) => subscribeServerConsoleOpen(home, listener),
+      offer: (report) => offerConsoleWindow(home, report),
+    },
     ...(slots.shell.window?.reveal ? { reveal: () => slots.shell.window!.reveal!() } : {}),
     machines: ({ commodoreId }) => ({
       callerMachine: label(commodoreId === null ? getFleetLead() : serverOfCommodore(commodoreId)),

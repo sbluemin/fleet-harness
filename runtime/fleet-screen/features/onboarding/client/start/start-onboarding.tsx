@@ -544,7 +544,7 @@ function StartScene() {
               </button>
             ))}
           </div>
-          <form ref={composerRef} className="fc-composer-capsule start-composer" onSubmit={submit}>
+          <form data-person-only="" ref={composerRef} className="fc-composer-capsule start-composer" onSubmit={submit}>
             <input
               ref={(node) => { requestRef.current = node; if (step === "ask") primary(node); }}
               className="fc-composer-input"
@@ -713,7 +713,7 @@ function PasteCode({ copy, language, provider, primary }: {
   return (
     <form className="start-paste" onSubmit={field.submit}>
       <p className="start-note">{t("quota.login.paste.hint")}</p>
-      <div className="fc-composer-capsule">
+      <div data-person-only="" className="fc-composer-capsule">
         <input ref={primary} className="fc-composer-input" type="text" autoComplete="off" autoCapitalize="off" spellCheck={false}
           placeholder={copy.code} aria-label={t("quota.login.code")} aria-invalid={field.error === "invalid"} value={field.value} onChange={(event) => field.change(event.target.value)} />
         <button type="submit" className="start-confirm" disabled={field.busy || !field.value.trim()}>{t("quota.login.paste.submit")}</button>

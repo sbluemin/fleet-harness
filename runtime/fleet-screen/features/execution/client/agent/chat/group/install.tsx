@@ -207,7 +207,7 @@ export function StandInComposer({ rootId, language }: { readonly rootId: string;
   const stopOne = useStopOne();
   const snapshot = useLocalizedSnapshot(useGroupTimeline(rootId), language);
   const actions = useGroupConversationActions(rootId);
-  return <div ref={dockRef} className="group-standin-dock">
+  return <div data-person-only="" ref={dockRef} className="group-standin-dock">
     <GroupComposer rootObjectiveId={rootId} snapshot={snapshot} actions={actions} language={language} onStopOne={stopOne} />
   </div>;
 }

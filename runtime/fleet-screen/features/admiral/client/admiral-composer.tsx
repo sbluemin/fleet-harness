@@ -285,6 +285,7 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
 
   return (
     <div
+      data-person-only=""
       ref={capsuleRef}
       hidden={hidden}
       className={`fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes${attachments.items.length ? " has-attachments" : ""}${mode === "full" ? " is-admiral-mode-full" : mode === "plan" ? " is-admiral-mode-plan" : ""}`}

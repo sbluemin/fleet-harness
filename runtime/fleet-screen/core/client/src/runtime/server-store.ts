@@ -1,4 +1,5 @@
 import { clearConversationSession, createConversationSession } from "./conversation-resume.js";
+import { keepActor } from "../../../../connection/actor.js";
 import { judgeApiContract, type ApiContractCompatibility } from "@fleet-console/protocol/api/contract";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_TICKET_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
@@ -394,7 +395,9 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
     isOpen: () => !disposed && connection.status.get() === "open",
     isReadOnly: () => connection.access.get() === "monitoring",
 
-    async request(path: string, init?: RequestInit): Promise<Response> {
+    async request(path: string, input?: RequestInit): Promise<Response> {
+      // 요청은 줄을 서다 나중에 나갈 수 있다. 누가 시작했는지는 지금 정해진다.
+      const init = "actor" in (input ?? {}) ? input : keepActor()(input);
       const currentStatus = disposed ? "closed" : connection.status.get();
       if (currentStatus === "closed") throw new ConnectionClosedError(connection.id);
       if (currentStatus === "unauthorized" || currentStatus === "incompatible") {
@@ -402,7 +405,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       }
       const { signal, cleanup } = combineSignals(epochAbort.signal, init?.signal);
       try {
-        const execute = (): Promise<Response> => connection.request(path, init ? { ...init, signal } : { signal });
+        const execute = (): Promise<Response> => connection.request(path, { ...init, signal } as RequestInit);
         const response = await (requestGate
           ? requestGate.scheduleRequest(connection.id, init?.method, signal, execute)
           : execute());
@@ -449,6 +452,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       const tracked: ServerEventStream = {
         on: (event, listener) => raw.on(event, listener),
         sendPresence: (frame) => raw.sendPresence?.(frame) ?? false,
+        offerConsoleWindow: (report) => raw.offerConsoleWindow?.(report) ?? false,
         state: raw.state,
         close() {
           release();

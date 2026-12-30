@@ -7,7 +7,7 @@
  * (`keepActor`). What is left is judged against the agent: while one of its actions is unsettled, an unexplained request
  * is the agent's, and Core refuses it where only the person may go.
  */
-import { ACTOR_HEADER, AGENT_ACTOR } from "@fleet-console/protocol/features/console-use/shared/contract";
+import { ACTOR_HEADER, AGENT_ACTOR, PERSON_ONLY_ERROR } from "@fleet-console/protocol/features/console-use/shared/contract";
 
 export type Actor = "person" | "agent";
 export type ActorInit = RequestInit & { readonly actor?: Actor };
@@ -39,7 +39,7 @@ export function keepActor(): (init?: RequestInit) => ActorInit {
 /** Marks the agent's requests. A request the person started goes out as it always did. */
 export function withActor(input: ActorInit | undefined): RequestInit | undefined {
   const { actor = currentActor(), ...init } = input ?? {};
-  if (actor === "person") return input && init;
+  if (actor === "person") return input && Object.keys(init).length ? init : undefined;
   const headers = new Headers(init.headers);
   headers.set(ACTOR_HEADER, AGENT_ACTOR);
   return { ...init, headers };
@@ -47,11 +47,18 @@ export function withActor(input: ActorInit | undefined): RequestInit | undefined
 
 /** Requests of the agent that have no answer yet. An action is done when the screen has what it asked for. */
 let pending = 0;
+let refusals = 0;
 export const pendingAgentRequests = (): number => pending;
-export async function followRequest<T>(init: RequestInit | undefined, request: Promise<T>): Promise<T> {
+/** How many times Core kept something for the person. The screen may have offered a control it did not mark. */
+export const personOnlyRefusals = (): number => refusals;
+export async function followRequest(init: RequestInit | undefined, request: Promise<Response>): Promise<Response> {
   if (new Headers(init?.headers).get(ACTOR_HEADER) !== AGENT_ACTOR) return request;
   pending += 1;
-  try { return await request; } finally { pending -= 1; }
+  try {
+    const response = await request;
+    if (response.status === 403 && (await response.clone().json().catch(() => null) as { readonly error?: unknown } | null)?.error === PERSON_ONLY_ERROR) refusals += 1;
+    return response;
+  } finally { pending -= 1; }
 }
 
 /** True inside `dispatch`: what the browser fires now, trusted or not, comes from the agent's event. */

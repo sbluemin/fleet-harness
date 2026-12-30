@@ -1,4 +1,5 @@
 import type { ServerEventStream } from "../../../../slots/index.js";
+import type { ConsoleUseWindowReport } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
@@ -476,6 +477,11 @@ export function subscribeServerConsoleReconnect(store: ServerStore, listener: Re
   return () => {
     controller.serverReconnectListeners.delete(listener);
   };
+}
+
+/** 이미 열린 스트림으로 이 창을 에이전트에게 낸다. 아직 열리지 않았으면 false. */
+export function offerConsoleWindow(store: ServerStore, report: ConsoleUseWindowReport): boolean {
+  return getOrCreateController(store).activeStream?.offerConsoleWindow?.(report) ?? false;
 }
 
 /** 그 서버의 스트림이 열리거나, 다른 함대에서 돌아와 놓친 것을 다시 읽을 때 부른다. */

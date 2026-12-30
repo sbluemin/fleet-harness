@@ -14,6 +14,8 @@ const ROLES = ["button", "link", "tab", "switch", "checkbox", "radio", "menuitem
 export const CONTROL = `a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],${ROLES.map((role) => `[role=${role}]`).join(",")}`;
 const SKIPPED = `script,style,noscript,template,canvas,video,audio,iframe,[aria-hidden=true],[hidden],[inert],[data-presence-overlay],[${OVERLAY_ATTRIBUTE}]`;
 const ROW = "li,tr,article,section,fieldset,[role=row],[role=listitem],[role=group],[role=region],[role=tabpanel]";
+/** A block that opens with its own heading is a place too, whatever element it is. */
+const HEADED = ":scope > :is(h1,h2,h3,h4,[role=heading]),:scope > * > :is(h1,h2,h3,h4,[role=heading])";
 const NAME_LIMIT = 120;
 const TEXT_LIMIT = 300;
 
@@ -24,10 +26,10 @@ const isInput = (element: Element): element is HTMLInputElement => element.tagNa
 const isSelect = (element: Element): element is HTMLSelectElement => element.tagName === "SELECT";
 const isTextArea = (element: Element): element is HTMLTextAreaElement => element.tagName === "TEXTAREA";
 
-export function isShown(element: Element): boolean {
-  return element.isConnected && !element.closest(SKIPPED)
-    && (element.checkVisibility?.({ visibilityProperty: true, contentVisibilityAuto: true } as CheckVisibilityOptions) ?? true);
-}
+const hasBox = (element: Element) => element.checkVisibility?.({ visibilityProperty: true, contentVisibilityAuto: true } as CheckVisibilityOptions) ?? true;
+export const isShown = (element: Element): boolean => element.isConnected && !element.closest(SKIPPED) && hasBox(element);
+/** An element without a box of its own (`display: contents`) reports itself hidden while its children show. */
+const isOpen = (element: Element) => hasBox(element) || element.ownerDocument.defaultView?.getComputedStyle(element).display === "contents";
 export function isSecret(element: Element): boolean {
   if (!isInput(element) && !isTextArea(element)) return false;
   return element.type === "password" || /password|one-time-code|cc-/u.test(element.autocomplete ?? "");
@@ -149,7 +151,7 @@ export function createReader() {
       if (name && found.at(-1)?.line.name !== name) found.push({ element: null, line: { name } });
     };
     const walk = (element: Element, inside: boolean) => {
-      if (element.matches(SKIPPED) || !isShown(element)) return;
+      if (element.matches(SKIPPED) || !isOpen(element)) return;
       if (element.matches(CONTROL)) {
         const name = nameOf(element);
         const value = isPersonOnly(element) ? undefined : valueOf(element);
@@ -171,17 +173,23 @@ export function createReader() {
     };
     for (const root of scope.roots) walk(root, false);
 
-    const counts = new Map<string, number>();
-    for (const { element, line } of found) if (element) counts.set(`${line.role} ${line.name}`, (counts.get(`${line.role} ${line.name}`) ?? 0) + 1);
+    const twins = new Map<string, { readonly element: Element; readonly places: readonly string[] }[]>();
+    for (const { element, line } of found) {
+      if (!element) continue;
+      const key = `${line.role} ${line.name}`;
+      twins.set(key, [...twins.get(key) ?? [], { element, get places() { const places = placesOf(element, line.name); Object.defineProperty(this, "places", { value: places }); return places; } }]);
+    }
     const controls: Control[] = [];
     const lines = found.map(({ element, line }): ConsoleUseLine => {
       if (!element) return line;
-      const place = line.context ?? (counts.get(`${line.role} ${line.name}`)! > 1 || !line.name ? placeOf(element, line.name) : undefined);
+      const group = twins.get(`${line.role} ${line.name}`)!;
+      const own = group.find((row) => row.element === element)!;
+      const place = line.context ?? (group.length > 1 || !line.name ? placeAmong(own.places, group.filter((row) => row !== own).map((row) => row.places)) : undefined);
       const about = { ...line, ...(place ? { context: place } : {}) };
       if (isPersonOnly(element)) {
-        const own = { name: about.name || roleOf(element), ...(place ? { context: place } : {}), personOnly: true as const };
-        controls.push({ element, line: own });
-        return own;
+        const kept = { name: about.name || roleOf(element), ...(place ? { context: place } : {}), personOnly: true as const };
+        controls.push({ element, line: kept });
+        return kept;
       }
       const states = statesOf(element);
       const shown = { id: numberFor(element, `${line.role}\n${line.name}\n${place ?? ""}`), ...about, ...(states.length ? { states } : {}) };
@@ -192,13 +200,20 @@ export function createReader() {
   }
   return { read };
 }
-/** What tells this control from the others of the same name: the row or section it sits in. */
-function placeOf(element: Element, name: string): string | undefined {
-  for (let row = element.parentElement?.closest(ROW); row; row = row.parentElement?.closest(ROW)) {
-    const text = labelOf(row) || squash(row.querySelector("h1,h2,h3,h4,strong,[role=heading]")?.textContent) || textOf(row).replace(name, "").trim();
-    if (text && text !== name) return clip(text, 60);
+const headingOf = (row: Element) => { const heading = row.querySelector("h1,h2,h3,h4,strong,[role=heading]"); return heading ? textOf(heading) : ""; };
+/** The rows and sections a control sits in, nearest first, each by its name or its first words. */
+function placesOf(element: Element, name: string): string[] {
+  const places: string[] = [];
+  for (let row = element.parentElement; row && row !== element.ownerDocument.body; row = row.parentElement) {
+    if (!row.matches(ROW) && !row.querySelector(HEADED)) continue;
+    const text = labelOf(row) || headingOf(row) || textOf(row).replace(name, "").trim();
+    if (text && text !== name && places.at(-1) !== text) places.push(clip(text, 60));
   }
-  return undefined;
+  return places;
+}
+/** The nearest place that tells this control from the others of the same name. */
+function placeAmong(own: readonly string[], others: readonly (readonly string[])[]): string | undefined {
+  return own.find((place) => others.every((places) => !places.includes(place))) ?? own[0];
 }
 
 export class StepError extends Error {
@@ -206,9 +221,12 @@ export class StepError extends Error {
 }
 const shortLine = ({ id, role, name, context }: ConsoleUseLine) => `#${id} ${role} ${name}${context ? ` · ${context}` : ""}`;
 
-/** `#7`, or a name: the exact one first, then the only one that contains it. */
+/**
+ * `#7`, or a name: the exact one first, then the only one that contains it. A line copied from the view works too, with its
+ * number in front or its place behind.
+ */
 export function findControl(target: string, reading: Reading, accept: (element: Element) => boolean = () => true): Element {
-  const number = /^#(\d+)$/u.exec(target.trim())?.[1];
+  const number = /^#(\d+)(?=\s|$)/u.exec(target.trim())?.[1];
   if (number) {
     const found = reading.controls.find(({ line }) => line.id === Number(number));
     if (!found) throw new StepError("notFound");
@@ -217,7 +235,10 @@ export function findControl(target: string, reading: Reading, accept: (element: 
   const wanted = same(target);
   const usable = reading.controls.filter(({ element }) => accept(element));
   const named = (test: (name: string) => boolean) => usable.filter(({ line }) => test(same(line.name)));
-  const exact = named((name) => name === wanted);
+  let exact = named((name) => name === wanted);
+  const cut = wanted.lastIndexOf(" · ");
+  // "Install · acme-tools": the name, in that place. A place that does not hold the control is not this control.
+  if (!exact.length && cut > 0) exact = named((name) => name === wanted.slice(0, cut)).filter(({ element, line }) => [line.context ?? "", ...placesOf(element, line.name)].some((place) => same(place).includes(wanted.slice(cut + 3).replace(/…$/u, ""))));
   let found: readonly Control[] = exact.length ? exact : wanted ? named((name) => name.includes(wanted)) : [];
   // The same words on a disabled twin or on a row around the button are not a real choice.
   if (found.length > 1) found = narrowed(found);

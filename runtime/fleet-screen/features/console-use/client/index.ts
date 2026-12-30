@@ -1,9 +1,9 @@
 import {
   CONSOLE_USE_CANCEL_EVENT, CONSOLE_USE_END_EVENT, CONSOLE_USE_RESULT_PATH, CONSOLE_USE_RUN_EVENT, CONSOLE_USE_STOP_PATH,
-  type ConsoleUseCaller, type ConsoleUseOutcome, type ConsoleUseRun,
+  type ConsoleUseCaller, type ConsoleUseOutcome, type ConsoleUseRun, type ConsoleUseWindowReport,
 } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { isAgentActing, notePerson } from "../../../connection/actor.js";
-import type { ServerEventStream, SlotValue } from "../../../slots/index.js";
+import type { SlotValue } from "../../../slots/index.js";
 import { createAgentCursor, type CursorWords } from "./cursor.js";
 import { createRunner, guardPersonOnly, type RunDeps } from "./run.js";
 
@@ -17,7 +17,12 @@ export interface ConsoleUseDeps {
   readonly screen: Document;
   readonly popups: SlotValue<HTMLElement | null>;
   /** The home Core. Machines hand their callers to it, so no other connection offers this window. */
-  readonly home: { events(): ServerEventStream; request(path: string, init?: RequestInit): Promise<Response> };
+  readonly home: {
+    request(path: string, init?: RequestInit): Promise<Response>;
+    on(event: string, listener: (payload: unknown) => void): () => void;
+    onOpen(listener: () => void): () => void;
+    offer(report: ConsoleUseWindowReport): boolean;
+  };
   readonly reveal?: () => Promise<void>;
   readonly machines: (caller: ConsoleUseCaller) => ReturnType<RunDeps["machines"]>;
   readonly words: (caller: ConsoleUseCaller) => CursorWords;
@@ -25,9 +30,8 @@ export interface ConsoleUseDeps {
 
 /** Offers this Console window to the fleet's agents and does what they ask on it. Returns the release. */
 export function startConsoleUse(deps: ConsoleUseDeps): () => void {
-  const { screen } = deps;
+  const { screen, home } = deps;
   const view = screen.defaultView!;
-  const stream = deps.home.events();
   let usedAt = screen.hasFocus() ? Date.now() : 0;
   let reportedAt = 0;
   let pressedAt = -Infinity;
@@ -39,13 +43,13 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
 
   const report = () => {
     reportedAt = Date.now();
-    stream.offerConsoleWindow?.({ usedAt, visible: !screen.hidden });
+    home.offer({ usedAt, visible: !screen.hidden });
   };
   const used = () => {
     usedAt = Date.now();
     if (usedAt - reportedAt > REPORT_EVERY_MS) report();
   };
-  const post = (path: string, body: unknown) => deps.home.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(() => undefined, () => undefined);
+  const post = (path: string, body: unknown) => home.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(() => undefined, () => undefined);
 
   const stop = () => {
     const held = control;
@@ -95,9 +99,9 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
 
   const offs = [
     deps.popups.subscribe(follow),
-    stream.state.subscribe(() => { if (stream.state.get() === "open") report(); }),
-    stream.on(CONSOLE_USE_RUN_EVENT, (data) => {
-      const run = JSON.parse(data) as ConsoleUseRun;
+    home.onOpen(report),
+    home.on(CONSOLE_USE_RUN_EVENT, (payload) => {
+      const run = payload as ConsoleUseRun;
       const mine = { id: run.id, stop: new AbortController() };
       turn = turn.then(async () => {
         if (disposed) return;
@@ -117,10 +121,10 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
         await post(CONSOLE_USE_RESULT_PATH, { id: run.id, outcome });
       });
     }),
-    stream.on(CONSOLE_USE_CANCEL_EVENT, (data) => { if (running?.id === (JSON.parse(data) as { readonly id: string }).id) running.stop.abort(); }),
-    stream.on(CONSOLE_USE_END_EVENT, (data) => { if (control === (JSON.parse(data) as { readonly control: string }).control) end(); }),
+    home.on(CONSOLE_USE_CANCEL_EVENT, (payload) => { if (running?.id === (payload as { readonly id: string }).id) running.stop.abort(); }),
+    home.on(CONSOLE_USE_END_EVENT, (payload) => { if (control === (payload as { readonly control: string }).control) end(); }),
   ];
-  if (stream.state.get() === "open") report();
+  report();
 
   return () => {
     disposed = true;
@@ -129,6 +133,5 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
     for (const release of watched.values()) release();
     screen.removeEventListener("visibilitychange", report);
     view.removeEventListener("focus", used);
-    stream.close();
   };
 }

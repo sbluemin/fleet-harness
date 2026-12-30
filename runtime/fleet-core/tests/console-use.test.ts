@@ -186,7 +186,7 @@ describe("the reply", () => {
     expect(first.text).toContain("#1 button Plugins");
     expect(first.text).toContain("[human only] Approve");
     const second = describeReply({ outcome: { done: 1, view: { ...view(["Plugins", "Models", "Settings and everything else"]), lines: [...view(["Plugins", "Models", "Settings and everything else"]).lines, { name: "access_token=abcdefgh12345678" }] } } }, { steps: 1 }, memory);
-    expect(second.text).toBe("Steps done=1/1 | Screen | Changes only\n- [human only] Approve\n+ access_token=[redacted]");
+    expect(second.text).toBe("Steps done=1/1 | Screen | Changes only\n+ access_token=[redacted]");
     const failed = describeReply({ outcome: { done: 1, error: { code: "ambiguous", candidates: ["#1 a", "#2 b"] }, view: null } }, { steps: 3 }, memory);
     expect(failed).toEqual({ text: "Steps done=1/3 | No screen\nStopped at step 2. Several controls match. Choose a number from #1 a, #2 b.", failed: true });
   });

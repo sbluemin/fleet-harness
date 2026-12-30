@@ -35,7 +35,7 @@ export function lineText(line: ConsoleUseLine): string {
   if (line.personOnly) return `[human only] ${line.name}${context(line)}`;
   if (line.role === undefined) return line.name;
   return [`#${line.id}`, line.role, line.name].filter(Boolean).join(" ")
-    + (line.value !== undefined ? ` = ${line.value}` : "") + (line.states ?? []).map((state) => ` [${state}]`).join("") + context(line);
+    + (line.value ? ` = ${line.value}` : "") + (line.states ?? []).map((state) => ` [${state}]`).join("") + context(line);
 }
 
 /** What a caller last saw of one scope: the text of each numbered control, and each plain line. */
@@ -48,8 +48,18 @@ const rowsOf = (view: ConsoleUseView): Map<string, string> => {
   }
   return rows;
 };
+/** Gone controls take one line, as ranges. Gone text says nothing the new lines do not. */
+function gone(ids: readonly number[]): string[] {
+  const ranges: [number, number][] = [];
+  for (const id of [...ids].sort((a, b) => a - b)) {
+    const last = ranges.at(-1);
+    if (last && id === last[1] + 1) last[1] = id;
+    else ranges.push([id, id]);
+  }
+  return ranges.length ? [`- ${ranges.map(([from, to]) => from === to ? `#${from}` : `#${from}-#${to}`).join(" ")}`] : [];
+}
 const difference = (before: Seen["rows"], rows: ReadonlyMap<string, string>): string[] => [
-  ...[...before.keys()].filter((key) => !rows.has(key)).map((key) => `- ${key}`),
+  ...gone([...before.keys()].filter((key) => /^#\d+$/u.test(key) && !rows.has(key)).map((key) => Number(key.slice(1)))),
   ...[...rows].flatMap(([key, shown]) => before.get(key) === shown ? [] : [`${before.has(key) ? "~" : "+"} ${shown}`]),
 ];
 

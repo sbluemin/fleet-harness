@@ -58,7 +58,7 @@ export function VoyageCriterionDetail({ objectiveId, criterion, t, renderResult 
 }) {
   const { evidence, seal, returned, revised } = criterion;
   return (
-    <div className="objectives-voyage-detail">
+    <div data-person-only="" className="objectives-voyage-detail">
       <dl>
         {evidence ? <div><dt>{t("objectives.voyage.need")}</dt><dd>{t(`objectives.voyage.type.${evidence.type}`)} · <LinkText text={evidence.what} /></dd></div> : null}
         {seal ? <div><dt>{t(returned ? "objectives.voyage.previous" : "objectives.voyage.verified")}</dt><dd><LinkText text={seal.summary} /></dd></div> : null}

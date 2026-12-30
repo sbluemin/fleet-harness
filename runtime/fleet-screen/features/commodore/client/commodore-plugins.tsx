@@ -27,6 +27,7 @@ import { COMMODORE_CHANNEL, postCommodorePlugins, useCommodoreEnabled } from "./
 import { loadPluginAuth, serverNeedsAttention, trackPluginAuth, usePluginAuthNeeded, usePluginAuthState } from "./plugin-auth.js";
 import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlugins } from "./global-plugins.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
+import { commandTrust } from "../../console-use/client/person-only.js";
 import { CustomMcpConnection, CustomMcpForm, customMcpTarget, type CustomMcpCheckState } from "./custom-mcp.js";
 import "./commodore-routines.css";
 import "./global-plugins.css";
@@ -948,7 +949,7 @@ function PluginUpdateTrust({ t, trust, busy, onCancel, onUpdate }: { readonly t:
     <ul>{trust.runs.map((run, index) => <li key={index}><span>{t(run.kind === "hook" ? "commodore.plugins.trust.hook" : "commodore.plugins.trust.mcp", { label: run.label })}</span><code>{run.command}</code></li>)}</ul>
     <div className="commodore-plugins-update-actions">
       <button ref={cancelRef} type="button" onClick={onCancel}>{t("commodore.plugins.trust.cancel")}</button>
-      <button type="button" className="is-go" disabled={busy} onClick={onUpdate}>{t("commodore.plugins.update.trust")}</button>
+      <button {...commandTrust} type="button" className="is-go" disabled={busy} onClick={onUpdate}>{t("commodore.plugins.update.trust")}</button>
     </div>
   </div>;
 }
@@ -1017,7 +1018,7 @@ function KeyForm({ t, plugin, names, busy, onCancel, onSave }: { readonly t: T; 
   useEffect(() => { first.current?.focus({ preventScroll: true }); }, []);
   const filled = names.flatMap((name) => (values[name]?.trim() ? [[name, values[name]!.trim()] as const] : []));
   const submit = (event: FormEvent) => { event.preventDefault(); if (filled.length && !busy) onSave(filled); };
-  return <form className="commodore-plugins-inline" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
+  return <form data-person-only="" className="commodore-plugins-inline" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
     {names.map((name, index) => <input key={name} ref={index === 0 ? first : undefined} className="commodore-plugins-field" type="password" autoComplete="off" spellCheck={false} placeholder={name} aria-label={t("commodore.plugins.key.aria", { plugin, name })} value={values[name] ?? ""} disabled={busy} onChange={(event) => setValues({ ...values, [name]: event.target.value })} />)}
     <span className="commodore-plugins-inline-actions">
       <button type="button" className="commodore-plugins-text" onClick={onCancel}>{t("commodore.plugins.removeCancel")}</button>
@@ -1046,7 +1047,7 @@ function OAuthClientForm({ t, server, client, busy, onCancel, onSave }: {
     if (secret.current) secret.current.value = "";
     onSave({ clientId, ...(clientSecret && { clientSecret }) });
   };
-  return <form className="commodore-plugins-inline" autoComplete="off" onSubmit={submit}>
+  return <form data-person-only="" className="commodore-plugins-inline" autoComplete="off" onSubmit={submit}>
     <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.clientHint", { server })}</p>
     <input className="commodore-plugins-field" readOnly value={client.redirectUri} aria-label={t("commodore.plugins.auth.redirect")} onFocus={(event) => event.currentTarget.select()} />
     <label>Client ID<input className="commodore-plugins-field" ref={id} required pattern=".*\S.*" spellCheck={false} disabled={busy} /></label>
@@ -1063,7 +1064,7 @@ function CallbackForm({ t, server, busy, onCancel, onSave }: { readonly t: T; re
   const input = useRef<HTMLInputElement | null>(null);
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const submit = (event: FormEvent) => { event.preventDefault(); if (value.trim() && !busy) onSave(value.trim()); };
-  return <form className="commodore-plugins-inline" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
+  return <form data-person-only="" className="commodore-plugins-inline" onSubmit={submit} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
     <p className="commodore-plugins-inline-hint">{t("commodore.plugins.auth.pasteHint")}</p>
     <input ref={input} className="commodore-plugins-field" type="url" autoComplete="off" spellCheck={false} placeholder="http://localhost:…/callback?…" aria-label={t("commodore.plugins.auth.pasteAria", { server })} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
     <span className="commodore-plugins-inline-actions">
@@ -1168,7 +1169,7 @@ function TrustPanel({ t, entry, onTrust, onCancel, trustRef }: {
       </p>
       <div className="commodore-palette-trust-actions">
         <button type="button" className="fc-btn fc-btn--secondary" onClick={onCancel}>{t("commodore.plugins.trust.cancel")}</button>
-        <button ref={trustRef} type="button" className="fc-btn fc-btn--primary" onClick={() => onTrust(entry)}>{t("commodore.plugins.trust.confirm")}</button>
+        <button {...commandTrust} ref={trustRef} type="button" className="fc-btn fc-btn--primary" onClick={() => onTrust(entry)}>{t("commodore.plugins.trust.confirm")}</button>
       </div>
     </div>
   );

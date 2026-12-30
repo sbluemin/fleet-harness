@@ -357,7 +357,7 @@ export function CommodoreClearButton({ t, theaterId, variant = "sheet", onFail, 
       </CaptionTipHost>
     </div>;
   }
-  return <div className="objectives-commodore-clear-wrap">
+  return <div data-person-only="" className="objectives-commodore-clear-wrap">
     {clear.armed ? <span className="objectives-commodore-clear-confirm" role="status">{t("commodore.clear.confirm")}</span> : null}
     <button type="button" className={`objectives-commodore-clear${clear.armed ? " is-armed" : ""}`} disabled={clear.busy} aria-label={t(clear.armed ? "commodore.clear.confirm" : "commodore.clear.title")} title={t("commodore.clear.hint")} onClick={() => void clear.request()} onKeyDown={key.down} onKeyUp={key.up} onBlur={() => { key.up(); clear.disarm(); }}>
       <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 6-7 6 5-6 7H6zM9 15h6M6 7l6 5" /></svg>
@@ -1025,7 +1025,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     : null;
   const preview = topSlot?.(references.map(outgoingReference), action, pendingName);
   const capsule = (
-    <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
+    <div data-person-only="" ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
       {preview?.tray}
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
       <ComposerAttachmentTray
@@ -1211,7 +1211,7 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     {description.text || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("commodore.description.add")}</span></>}
   </button>;
   return (
-    <section className="objectives-commodore-section objectives-commodore-panel-section">
+    <section data-person-only="" className="objectives-commodore-section objectives-commodore-panel-section">
       <div className="objectives-commodore-panel-head">
         <h3 className="objectives-commodore-panel-title"><label htmlFor={editing ? fieldId : undefined}>{t("commodore.description.label")}</label></h3>
         {description.text ? <span className="objectives-commodore-panel-meta">{t("commodore.description.rev", { rev: description.rev, time: clockTime(description.updatedAt) })}</span> : null}
