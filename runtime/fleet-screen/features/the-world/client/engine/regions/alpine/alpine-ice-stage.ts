@@ -13,9 +13,10 @@ import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE
 import { buildTrailSurfaceGeometry, createTrailMaterial } from "./alpine-trail-surface.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { createAlpineIceMaterial, createAlpineWaterMaterial } from "./alpine-materials.js";
-import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, bridgeToRegion } from "./alpine-terrain.js";
+import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, bridgeToRegion, queryWater } from "./alpine-terrain.js";
 
 import forms from "./blue-ice.json";
+import { fold } from "./meltwater.json";
 import { freeze, solidMesh } from "./alpine-mesh.js";
 
 /** 초원 강과 겹치며 사라지는 끝(지역 기준). 셰이더의 옅어지는 구간 끝과 맞춘다. */
@@ -33,60 +34,50 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     flows.push(along, across, fall, edge);
     return positions.length / 3 - 1;
   };
-  // 땅에 묻히는 물가까지 깊이로 가장자리를 정해 못과 계류가 이음매 없이 만난다.
-  const depthEdge = (x: number, z: number, level: number): number => Math.max(0, Math.min(1, (level - ctx.groundHeight(x, z)) / 0.75));
-
-  // 못
-  const rings = 9;
-  const sides = 40;
-  const reach = ALPINE_TARN.radius + 2.2;
-  const tarnStart = positions.length / 3;
-  for (let i = 0; i <= rings; i += 1) {
-    for (let j = 0; j <= sides; j += 1) {
-      const a = (j / sides) * Math.PI * 2;
-      const r = (i / rings) * reach;
-      const x = ALPINE_TARN.x + Math.cos(a) * r;
-      const z = ALPINE_TARN.z + Math.sin(a) * r;
-      push(x, ALPINE_TARN.level, z, x, z / 3, 0, depthEdge(x, z, ALPINE_TARN.level));
-    }
-  }
-  for (let i = 0; i < rings; i += 1) {
-    for (let j = 0; j < sides; j += 1) {
-      const a = tarnStart + i * (sides + 1) + j;
-      const b = a + sides + 1;
-      indices.push(a, a + 1, b, b, a + 1, b + 1);
-    }
-  }
-
-  // 계류. 못 안쪽에서 출발하지 않고 물가에서 이어받는다.
-  const cols = 8;
-  let rowStart = -1;
-  let along = 0;
-  for (let i = 0; i < ALPINE_STREAM.length; i += 1) {
-    const p = ALPINE_STREAM[i]!;
-    const next = ALPINE_STREAM[Math.min(i + 1, ALPINE_STREAM.length - 1)]!;
-    const prev = ALPINE_STREAM[Math.max(i - 1, 0)]!;
-    along += Math.hypot(p.x - prev.x, p.z - prev.z);
-    if (Math.hypot(p.x - ALPINE_TARN.x, p.z - ALPINE_TARN.z) < reach - 0.6) continue;
-    if (p.x > RIVER_FADE_END_X) break;
-    const len = Math.hypot(next.x - prev.x, next.z - prev.z) || 1;
-    const nx = -(next.z - prev.z) / len;
-    const nz = (next.x - prev.x) / len;
-    const drop = Math.min(1, Math.abs(next.level - prev.level) / len * 4.5);
-    const start = positions.length / 3;
-    for (let c = 0; c <= cols; c += 1) {
-      const v = (c / cols) * 2 - 1;
-      const w = p.halfWidth + 1.3;
-      const x = p.x + nx * v * w;
-      const z = p.z + nz * v * w;
-      push(x, p.level, z, along, v, drop, depthEdge(x, z, p.level));
-    }
-    if (rowStart >= 0) {
-      for (let c = 0; c < cols; c += 1) {
-        indices.push(rowStart + c, rowStart + c + 1, start + c, start + c, rowStart + c + 1, start + c + 1);
+  // 물길을 따라 한 방향으로 늘어나는 축을 잡고, 휘어지는 만큼 가로 좌표만 옮긴다.
+  const path = ALPINE_STREAM.map(({ x, z }) => ({ along: x * 0.8 - z * 0.6, across: x * 0.6 + z * 0.8 }));
+  const centerAt = (along: number): number => {
+    let i = 1;
+    while (i < path.length - 1 && path[i]!.along < along) i++;
+    const a = path[i - 1]!;
+    const b = path[i]!;
+    return a.across + (b.across - a.across) * ((along - a.along) / (b.along - a.along));
+  };
+  const endX = ALPINE_TARN.x - ALPINE_TARN.radius + 1.4;
+  const impactX = endX + 0.74;
+  // 못과 계류를 같은 1m 지면 격자에 얹는다. 처음 떨어지는 턱에서도 수위가 끊기거나 두 겹으로 겹치지 않는다.
+  const hit = { edge: 0, level: 0 };
+  const minX = Math.floor(ALPINE_TARN.x - ALPINE_TARN.radius - 3);
+  const minZ = Math.floor(Math.min(...ALPINE_STREAM.map((p) => p.z - p.halfWidth)) - 3);
+  const maxZ = Math.ceil(ALPINE_TARN.z + ALPINE_TARN.radius + 3);
+  const row = new Int32Array(maxZ - minZ + 1).fill(-1);
+  for (let x = minX; x <= RIVER_FADE_END_X; x += 1) {
+    let left = -1;
+    let corner = -1;
+    for (let z = minZ; z <= maxZ; z += 1) {
+      queryWater(x, z, hit);
+      const above = row[z - minZ]!;
+      let id = -1;
+      if (hit.edge < 2.2) {
+        // 물 밖의 음수 깊이도 남겨 지면과 만나는 선에서 알파가 사라지게 한다.
+        const depth = (hit.level - ctx.groundHeight(x, z)) / 0.75;
+        const shelf = 0.46 - hit.edge * 0.16;
+        const splash = Math.hypot(x - impactX, (z - ALPINE_SPRING.z) * 0.47);
+        const impact = Math.max(0, 1 - splash / 3.4);
+        const along = x * 0.8 - z * 0.6;
+        const across = x * 0.6 + z * 0.8 - centerAt(along);
+        id = push(x, hit.level, z, along, across, impact, Math.min(depth, shelf, 1));
+        for (const other of [above, left]) {
+          if (other < 0) continue;
+          const drop = Math.min(1, Math.abs(hit.level - positions[other * 3 + 1]!) * 3.2);
+          for (const v of [id, other]) flows[v * 4 + 2] = Math.max(flows[v * 4 + 2]!, drop);
+        }
+        if (corner >= 0 && above >= 0 && left >= 0) indices.push(corner, above, left, left, above, id);
       }
+      row[z - minZ] = id;
+      corner = above;
+      left = id;
     }
-    rowStart = start;
   }
 
   // 안쪽은 바위에 닿고 바깥은 둥글게 말리는 물줄기. 가운데는 이어 두고 양쪽 끝만 갈라진다.
@@ -96,7 +87,9 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     fade: (row: number) => number,
     splitRight: boolean,
   ): void => {
-    for (const [center, radius, phase, cols] of [[0, 0.81, 0, 18], [-0.88, 0.12, 2, 6], [0.9, 0.105, 1, 6]] as const) {
+    // 블렌더에서 빚은 접힌 단면을 낙차를 따라 펼친다. 가는 곁줄기는 둥근 단면만 남긴다.
+    for (const [center, radius, phase] of [[0, 0.81, 0], [-0.88, 0.12, 2], [0.9, 0.105, 1]] as const) {
+      const cols = center ? 6 : fold.length - 1;
       // 다리에서는 오른쪽 잔줄기가 본류와 떨어져 보이므로 둥근 본류에서 끝낸다.
       if (center > 0 && !splitRight) continue;
       let last: Vector3 | undefined;
@@ -111,10 +104,11 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
         const start = positions.length / 3;
         for (let c = 0; c <= cols; c += 1) {
           const theta = (c / cols - 0.5) * Math.PI;
-          const fold = Math.sin(theta * 7 + Math.sin(angle) * 0.73);
-          const swell = Math.cos(theta) * (0.24 + half * (0.86 + 0.18 * fold) + 0.1 * Math.cos(angle));
-          const p = sample(i, mid + Math.sin(theta) * half, swell);
-          push(p.x, p.y, p.z, distance, theta / (Math.PI / 2), 2 + i / rows, fade(i));
+          const side = center ? Math.sin(theta) : fold[c]![0]! * 0.001;
+          const ridge = center ? Math.cos(theta) : fold[c]![1]! * 0.001;
+          const swell = ridge * (0.24 + half * 0.86 + 0.12 * Math.cos(angle + side * 3));
+          const p = sample(i, mid + side * half, swell);
+          push(p.x, p.y, p.z, distance, side, 2 + i / rows, fade(i));
           if (!i || !c) continue;
           const a = start + c;
           const b = a - cols - 1;
@@ -138,7 +132,6 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
 
   // 절벽 샘에서 못으로. 낙차를 따라 앞으로 굽어 나와 수면에 스며든다.
   const rows = 32;
-  const endX = ALPINE_TARN.x - ALPINE_TARN.radius + 1.4;
   const springHeight = ctx.groundHeight(ALPINE_SPRING.x, ALPINE_SPRING.z);
   cascade(rows, (i, v, swell) => {
     const t = i / rows;
@@ -149,7 +142,7 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     return new Vector3(x + swell, y + swell * (1 - t), z);
   }, (i) => Math.min(1, i / 3, rows - i), true);
   for (const side of [-2.55, -0.45, 1.55, 2.9]) {
-    spray(new Vector3(endX, ALPINE_TARN.level, ALPINE_SPRING.z + side), 34);
+    spray(new Vector3(impactX, ALPINE_TARN.level, ALPINE_SPRING.z + side), 34);
   }
 
   // 다리 밑 물길의 높이와 폭은 유지한다. 급류가 끝나는 턱에서 잔잔한 물로 이어진다.
@@ -175,7 +168,7 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
       const v = c / 3 - 1;
       const p = gully(i, v, 0);
       const edge = Math.min(1, (1 - Math.abs(v)) * 1.6) * Math.min(1, i - 7, (20 - i) / 3);
-      push(p.x, p.y, p.z, distance, v, Math.min(1, 0.25 + Math.max(0, drop)), edge);
+      push(p.x, p.y, p.z, distance, v * 1.75, Math.min(1, Math.max((11 - i) / 3, drop, 0)), edge);
       if (i === 7 || !c) continue;
       const a = start + c;
       indices.push(a - 8, a - 7, a - 1, a - 1, a - 7, a);
@@ -444,7 +437,7 @@ export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
       root.add(solidMesh(arch.build(), ice));
     },
     addWater() {
-      const waterMat = createAlpineWaterMaterial(ctx.uniforms);
+      const waterMat = createAlpineWaterMaterial(ctx);
       const water = freeze(new Mesh(buildWaterGeometry(ctx), waterMat));
       water.renderOrder = 1;
       root.add(water);
