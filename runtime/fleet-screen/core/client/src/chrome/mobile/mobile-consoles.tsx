@@ -8,7 +8,6 @@ import { useOptionalScreenSlots, useOptionalServerStores, useSlotValue } from ".
 import { announceDesktopReady } from "../../integration/desktop-ready.js";
 import { MachineIcon } from "../../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
 import { ServerAdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
-import { openConsoleSwitcher } from "../../integration/mobile-appearance-store.js";
 import { useFleetMachines } from "../../runtime/fleet.js";
 import { useFleetName, useFleets, useOtherFleetsWaiting } from "../../runtime/fleets.js";
 import type { ServerStore } from "../../runtime/server-store.js";
@@ -61,7 +60,7 @@ export function MobileFleetPill({ className, size }: { readonly className: strin
   if (!current || fleets.length < 2) return null;
   return <button type="button" data-press="r1" className={className} data-mobile-console-switcher="" aria-haspopup="menu"
     aria-label={waiting ? `${t("fleet.switchAria", { name })} · ${t("fleet.waiting")}` : t("fleet.switchAria", { name })}
-    onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>
+    onClick={() => { pushMobileSheet({ kind: "console" }); }}>
     <ServerAdmiralAvatar server={current.lead} state="idle" size={size} decorative />
     <span className="mobile-fleet-name">{name}</span>
     {waiting ? <span className="fleet-waiting-dot" aria-hidden="true" /> : <MobileIcon name="down" size={14} />}

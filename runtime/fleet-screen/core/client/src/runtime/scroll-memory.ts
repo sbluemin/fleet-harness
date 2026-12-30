@@ -4,7 +4,7 @@ import type { ServerStore } from "./server-store.js";
 /**
  * 서버별 스크롤 위치 기억(`core:scroll-memory`, 메모리 전용).
  *
- * 채팅 로그·사령관 대화·사이드바가 서버 전환으로 언마운트·재연결되더라도 `ServerStore.retain` 안에
+ * 채팅 로그·사령관 대화가 다른 대화나 함대에 다녀오며 내려가더라도 `ServerStore.retain` 안에
  * 마지막 스크롤 좌표를 남겨 두고, 복귀 뒤 본문이 준비(`ready === true`)된 첫 페인트 전에 1프레임 안에 복원한다.
  * 저장소(localStorage/sessionStorage)에는 쓰지 않는다.
  */

@@ -44,11 +44,11 @@ import { subscribeCommodorePruned } from "./commodore-state.js";
 /**
  * 목표 패널 UI 상태 저장소:
  * - Console 기기 공통 영속 UI 설정(`dockedOpen`, `sectionCollapsed`, `filter`, `filterOpen`, 너비는 `OBJECTIVE_PANEL_WIDTH_KEY`)은
- *   `storage.device`에 저장·구독되어 사령관 전환·재진입·새로고침·서버 전환 뒤에도 유지된다.
+ *   `storage.device`에 저장·구독되어 어느 머신의 사령관을 열어도, 새로고침 뒤에도 유지된다.
  * - Console 공통 세션 일시 UI 상태(`sessionDockedFallback`, `drawerOpen`)는
- *   메모리에서만 공유되며 서버 전환 시 초기화된다.
+ *   메모리에서만 공유된다.
  * - 사령관·목표별 내용 상태(`expandedObjectiveId`, `readWatermarks`, `searchQuery`, `searchSectionOverrides`)는 사령관별로 분리 보관되며
- *   사령관 삭제·서버 전환 시 정리된다.
+ *   사령관을 지우면 정리된다.
  */
 
 export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;

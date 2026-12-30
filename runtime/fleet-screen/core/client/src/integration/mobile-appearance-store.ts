@@ -322,7 +322,3 @@ export function forgetReportedMobileEdge(): void {
   lastEdge = "";
 }
 
-/** 새 화면은 서버 전환 시트를 `fleet-screen` 자체가 그리므로 false를 돌려 내부 시트를 연다. */
-export function openConsoleSwitcher(): boolean {
-  return false;
-}

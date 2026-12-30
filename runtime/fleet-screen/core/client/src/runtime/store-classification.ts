@@ -64,7 +64,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/runtime/server-attention.ts", category: "per-server", owner: "skeleton", retainKey: "core:attention" },
   { path: "core/client/src/runtime/conversation-machine.tsx", category: "per-server", owner: "skeleton", retainKey: "workbench:conversation-machine", note: "연 대화의 머신. 대표에 하나" },
   { path: "core/client/src/runtime/machine-choice.ts", category: "per-server", owner: "skeleton", retainKey: "core:machine-choice", note: "모델·플러그인에서 고른 머신. 대표에 하나" },
-  { path: "core/client/src/runtime/server-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
+  { path: "core/client/src/runtime/fleet-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
   { path: "core/client/src/integration/console-version.ts", category: "per-server", owner: "skeleton", retainKey: "core:served-version" },
   { path: "core/client/src/integration/world-bridge.tsx", category: "per-server", owner: "skeleton", retainKey: "core:world-metrics" },
   { path: "features/remote-access/client/remote-hosts.ts", category: "per-server", owner: "skeleton", retainKey: "remote-access:hosts" },

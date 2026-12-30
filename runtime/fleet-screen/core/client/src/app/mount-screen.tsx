@@ -85,11 +85,11 @@ import {
   useServerBootState,
 } from "../runtime/server-boot.js";
 import {
-  bindServerRouteNavigator,
-  claimInitialServerRoute,
-  resetServerRouteSession,
-  switchServerRoute,
-} from "../runtime/server-route.js";
+  bindFleetRouteNavigator,
+  claimInitialFleetRoute,
+  resetFleetRouteSession,
+  switchFleetRoute,
+} from "../runtime/fleet-route.js";
 import {
   ScreenRuntimeProvider,
   useScreenSlots,
@@ -513,12 +513,12 @@ function FleetAppHost({
 }
 
 /**
- * `<BrowserRouter>` 바로 아래 상주하며 `server-route.ts`에 `navigate`를 묶는다.
+ * `<BrowserRouter>` 바로 아래 상주하며 `fleet-route.ts`에 `navigate`를 묶는다.
  * `<App />`이 아직 마운트되지 않았거나 멈춤 화면에 있어도 다른 함대로 가면 라우터 위치를 함께 옮긴다.
  */
 function ScreenRouteBridge() {
   const navigate = useNavigate();
-  useLayoutEffect(() => bindServerRouteNavigator((to, options) => navigate(to, { replace: options?.replace === true })), [navigate]);
+  useLayoutEffect(() => bindFleetRouteNavigator((to, options) => navigate(to, { replace: options?.replace === true })), [navigate]);
   return null;
 }
 
@@ -898,7 +898,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
 
   const routeBase = windowState ? null : slots.shell.routeBase;
   const initialLead = serverRegistry.getLead();
-  if (initialLead !== null) claimInitialServerRoute(initialLead, routeBase);
+  if (initialLead !== null) claimInitialFleetRoute(initialLead, routeBase);
   hydrateRailStoreFromStorage();
   cleanups.push(registerServerBootHook("updates:progress", (server) => {
     const updates = getServerUpdateStore(server);
@@ -926,7 +926,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
     closeCommanderRowMenu();
     closeApprovalList();
     closeSettingsModal();
-    switchServerRoute(previous, lead, routeBase);
+    switchFleetRoute(previous, lead, routeBase);
   }));
   cleanups.push(keepFleetReady());
   if (slots.shell.onBrowserOpenHandoff) {
@@ -979,7 +979,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
       resetPaneWidthCache();
       resetRailStoreHydration();
       resetMobileStoreSession();
-      resetServerRouteSession();
+      resetFleetRouteSession();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {
         try { cleanups[i]!(); } catch { /* ignore */ }
       }

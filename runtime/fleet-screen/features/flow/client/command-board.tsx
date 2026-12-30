@@ -888,7 +888,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     return () => { cancelled = true; };
   }, [detailOpen, selectedCardId, selectedColumn, store.viewMode]);
 
-  // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
+  // 다른 함대로 가거나 멈춤 화면이 뜰 때의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   useBoardPopupDismiss(filterOpen, filterAnchorRef, () => setFilterOpen(false));
   useBoardPopupDismiss(doneMenuOpen, doneMenuAnchorRef, () => setDoneMenuOpen(false));
   useBoardPopupDismiss(selectedCard !== null && selectedCommodore !== null, detailDockRef, (reason) => {

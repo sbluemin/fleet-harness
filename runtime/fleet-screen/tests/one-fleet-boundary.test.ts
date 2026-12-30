@@ -27,7 +27,7 @@ function productFiles(dir: string, found: string[] = []): string[] {
 /** 머신을 하나로 정해 두거나 갈아 끼우던 이름. */
 const RETIRED = [
   /^(?:get|set|use|select|subscribe|notify|bind|switch|request|read|is|on|useOptional|getBound)?(?:Active|Current|Selected|Foreground|Viewed)(?:Server|Machine|Connection|Console)(?:Store|Id|Access|Controller|Changed|Scope|ForTest)?$/i,
-  /ActiveServer|ServerSwitch|ConnectionSwitch|SwitchTarget|switchGeneration|SwitchEpoch/,
+  /ActiveServer|ServerSwitch|[sS]witch(?:Server|Machine|Console)|ConnectionSwitch|SwitchTarget|switchGeneration|SwitchEpoch/,
   /^(?:requestServerJump|(?:use|peek|consume|clear|subscribe)?PendingServerJump|jumpToMachine|bindMachineJump|goToFleetLead|staysInFleet|standOn|standWithCommodore|showLeadAdmiral|liveServers|isServerLive|isServerWatched|watchServer|useOtherServer(?:Value)?|ServerScope|FleetLeadScope|isNonHomeScopedRecoveryMode)$/,
 ];
 

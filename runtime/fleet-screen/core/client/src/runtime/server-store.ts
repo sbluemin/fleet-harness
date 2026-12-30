@@ -256,7 +256,7 @@ export interface ServerStore {
   /**
    * 연결 객체에 묶인 통합 실시간 이벤트 스트림(연결당 단일 `"events"` WebSocket 공유).
    * - 멈춤 상태(`closed`/`unauthorized`/`incompatible`)를 넘어 살아남으며 `open` 복귀 시 연결 구현이 스스로 다시 연다.
-   * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`(서버 전환 등)에서만 닫힌다.
+   * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`에서만 닫힌다.
    */
   events(): ServerEventStream;
   /**

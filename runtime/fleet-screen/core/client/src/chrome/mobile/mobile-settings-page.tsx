@@ -23,7 +23,7 @@ import {
 import { useFeatureRegistry } from "../../integration/feature-registry-context.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../../integration/console-location.js";
 import { useConsoleState } from "../../hooks/use-store.js";
-import { openConsoleSwitcher, setMobileColorMode, setMobileFontScale, useMobileAppearance, type MobileAppearanceSnapshot, type MobileColorMode, type MobileFontScale } from "../../integration/mobile-appearance-store.js";
+import { setMobileColorMode, setMobileFontScale, useMobileAppearance, type MobileAppearanceSnapshot, type MobileColorMode, type MobileFontScale } from "../../integration/mobile-appearance-store.js";
 import { openWhatsNew } from "../../integration/store.js";
 import type { GlobalSettingsState } from "../../integration/types.js";
 import { useFleetLead } from "../../runtime/fleet.js";
@@ -372,7 +372,7 @@ export function MobileSettingsPage() {
         <div key="list" className={`mobile-settings-groups${navMotionClass}`}>
           {settings.error !== null ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
           {showConsole ? (
-            <button type="button" className="mobile-console-card" data-mobile-console-switcher="" onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>
+            <button type="button" className="mobile-console-card" data-mobile-console-switcher="" onClick={() => { pushMobileSheet({ kind: "console" }); }}>
               <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={36} />
               <span className="mobile-console-card-copy"><strong>{consoleName}</strong>{consoleAddress === null ? null : <small>{consoleAddress}</small>}</span>
               <span className="mobile-state-chip">{consoleStateText}</span>
