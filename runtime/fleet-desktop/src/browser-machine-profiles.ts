@@ -23,8 +23,8 @@ function machineOf(connection: Pick<ManagedBrowserConnection, "key">): string | 
 /**
  * Which browser profile a Console's requests open. A Console only says "keep" (`default`) or "temporary" (`null`); the
  * folder follows from the connection the request came over, so no Console can name another machine's. This computer's
- * Console uses `default`, every SSH and WSL machine its own `machine-<id>`, and whether a machine keeps anything follows
- * this computer's setting, whatever the machine's own Core (which may be older) says.
+ * Console uses `default`, every SSH and WSL machine its own `machine-<id>`. A machine keeps something only while this
+ * computer keeps sign-ins and the machine's Core says so too, so a session shown as temporary is never stored.
  */
 export function createBrowserMachineProfiles(root: string) {
   /** This computer's setting; null until it was read once. */
@@ -55,7 +55,7 @@ export function createBrowserMachineProfiles(root: string) {
       if (id === null) return profile;
       const known = opened.get(id);
       if (known?.partition === partition) return known.profile;
-      const next = { partition, profile: keeps ? `machine-${id}` : null };
+      const next = { partition, profile: keeps && profile !== null ? `machine-${id}` : null };
       opened.set(id, next);
       return next.profile;
     },
@@ -128,7 +128,7 @@ export function browserProfileDirectory(root: string, profile: string): string {
 
 const BROWSER_PATH = `/api/v1/browser/objectives/${BROWSER_GLOBAL_ID}`;
 type ConsoleFetch = (input: string, init?: RequestInit) => Promise<Response>;
-interface BrowserStorageState { readonly profile: string | null; readonly defaultProfile: string | null; readonly tabs: number }
+interface BrowserStorageState { readonly profile: string | null; readonly defaultProfile: string | null; readonly tabs: number; readonly follows: boolean | null }
 
 async function request(fetch: ConsoleFetch, connection: ManagedBrowserConnection, pathname: string, body?: unknown): Promise<unknown> {
   const response = await fetch(`${connection.origin}${pathname}`, {
@@ -143,10 +143,10 @@ async function request(fetch: ConsoleFetch, connection: ManagedBrowserConnection
 }
 
 async function readState(fetch: ConsoleFetch, connection: ManagedBrowserConnection): Promise<BrowserStorageState> {
-  const value = await request(fetch, connection, `${BROWSER_PATH}/state`) as { profile?: unknown; defaultProfile?: unknown; tabs?: unknown } | null;
+  const value = await request(fetch, connection, `${BROWSER_PATH}/state`) as { profile?: unknown; defaultProfile?: unknown; tabs?: unknown; profileFollowsHome?: unknown } | null;
   if (!value || !Array.isArray(value.tabs)) throw new Error("browser_storage_unreadable");
   const id = (profile: unknown): string | null => typeof profile === "string" ? profile : null;
-  return { profile: id(value.profile), defaultProfile: id(value.defaultProfile), tabs: value.tabs.length };
+  return { profile: id(value.profile), defaultProfile: id(value.defaultProfile), tabs: value.tabs.length, follows: typeof value.profileFollowsHome === "boolean" ? value.profileFollowsHome : null };
 }
 
 /** Whether this computer's Console starts its browser in the kept profile. */
@@ -156,11 +156,12 @@ export async function readKeepsLogins(fetch: ConsoleFetch, home: ManagedBrowserC
 
 /**
  * Tells a machine's Core what this computer decided, so its history and labels agree with where Desktop stores things.
- * Open tabs are never closed for it: `whenIdle` covers a tab that opens in between, and an older Core ignores it.
+ * Open tabs are never closed for it: `whenIdle` covers a tab that opens in between. A Core that does not know it only
+ * gets the default, which it takes up when it next starts.
  */
 export async function alignMachine(fetch: ConsoleFetch, connection: ManagedBrowserConnection, keeps: boolean): Promise<void> {
   const profile = keeps ? DESKTOP_BROWSER_DEFAULT_PROFILE : null;
   const state = await readState(fetch, connection);
-  if (state.defaultProfile !== profile) await request(fetch, connection, BROWSER_DEFAULT_PROFILE_PATH, { profile });
-  if (state.profile !== profile && state.tabs === 0) await request(fetch, connection, `${BROWSER_PATH}/profile`, { profile, whenIdle: true });
+  if (state.defaultProfile !== profile || state.follows === false) await request(fetch, connection, BROWSER_DEFAULT_PROFILE_PATH, { profile, followsHome: true });
+  if (state.follows !== null && state.profile !== profile && state.tabs === 0) await request(fetch, connection, `${BROWSER_PATH}/profile`, { profile, whenIdle: true });
 }

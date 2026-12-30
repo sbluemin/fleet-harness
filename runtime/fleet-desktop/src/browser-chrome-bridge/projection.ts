@@ -696,7 +696,7 @@ export function projectChromeSnapshot(input: ChromeSnapshotProjectionInput): Chr
       : null,
     captureAvailable: input.captureAvailable ?? true,
     importUnavailable: input.importUnavailable ?? input.platform === "win32",
-    ...(input.profileFollowsHome ? { profileFollowsHome: true as const } : {}),
+    ...(input.profileFollowsHome || input.chrome?.profileFollowsHome === true ? { profileFollowsHome: true as const } : {}),
     draft: input.draft,
     control,
     ...(input.pageDialogFocus !== undefined ? { pageDialogFocus: input.pageDialogFocus } : {}),

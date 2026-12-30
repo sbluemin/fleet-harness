@@ -33,8 +33,9 @@ describe("browser profiles of machines", () => {
     expect(profiles.memoryPartition(SSH, "p")).not.toBe(profiles.memoryPartition(WSL, "p"));
     profiles.follow(true);
     // Tabs already open stay together; the next browser follows.
-    expect(profiles.forPartition(SSH, "p", null)).toBeNull();
-    expect(profiles.forPartition(SSH, "next", null)).toBe(`machine-${A}`);
+    expect(profiles.forPartition(SSH, "p", "default")).toBeNull();
+    expect(profiles.forPartition(SSH, "temporary", null)).toBeNull();
+    expect(profiles.forPartition(SSH, "next", "default")).toBe(`machine-${A}`);
     expect(profiles.forPartition(WSL, "next", "default")).toBe(`machine-${B}`);
     for (const connection of [HOME, SSH, WSL]) for (const other of [`machine-${A}`, `machine-${B}`, "../default"]) {
       expect(() => profiles.forPartition(connection, "other", other)).toThrow("browser_profile_invalid");
@@ -87,16 +88,23 @@ describe("browser profiles of machines", () => {
     expect(fs.readdirSync(root).sort()).toEqual(["default", `machine-${B}`]);
   });
 
-  it("tells a machine's Core this computer's choice without closing its open tabs", async () => {
+  it("tells a machine's Core this computer's choice, and switches it only when the Core can leave open tabs alone", async () => {
     const connection = { key: SSH.key, origin: "http://127.0.0.1:4311", token: "t", ownerId: "o", accessPath: "ssh" } as const;
     const posts: [string, unknown][] = [];
-    let tabs: unknown[] = [{}];
+    let tabs: unknown[] = [];
+    let known: Record<string, unknown> = {};
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") posts.push([new URL(url).pathname, JSON.parse(String(init.body))]);
-      return Response.json({ profile: null, defaultProfile: null, tabs });
+      return Response.json({ profile: null, defaultProfile: null, tabs, ...known });
     });
     await alignMachine(fetch, connection, true);
-    expect(posts).toEqual([["/api/v1/browser/default-profile", { profile: "default" }]]);
+    // An older Core would drop a tab that is just opening.
+    expect(posts).toEqual([["/api/v1/browser/default-profile", { profile: "default", followsHome: true }]]);
+    known = { profileFollowsHome: true };
+    tabs = [{}];
+    posts.length = 0;
+    await alignMachine(fetch, connection, true);
+    expect(posts.map(([pathname]) => pathname)).toEqual(["/api/v1/browser/default-profile"]);
     tabs = [];
     await alignMachine(fetch, connection, true);
     expect(posts.at(-1)).toEqual(["/api/v1/browser/objectives/global/profile", { profile: "default", whenIdle: true }]);

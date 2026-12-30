@@ -194,6 +194,8 @@ export interface BrowserObjectiveState {
   readonly profile: string | null;
   /** 전역 브라우저가 처음 열릴 때 쓰는 세션. 현재 열린 브라우저의 프로필과는 별도인 Console 설정이다. */
   readonly defaultProfile: string | null;
+  /** 본체의 저장 설정을 따르는 머신인가. 이 필드가 없는 옛 Core 는 `whenIdle` 도 모른다. */
+  readonly profileFollowsHome: boolean;
   readonly tabs: readonly BrowserTabState[];
   /** 사람 화면에 띄운 탭(표시 탭). 에이전트의 작업 탭과는 따로다. */
   readonly activeTabId: string | null;
@@ -2498,6 +2500,7 @@ export class BrowserService {
       spaces,
       profile: op.profile,
       defaultProfile: this.defaultProfile(),
+      profileFollowsHome: this.followsHome,
       available,
       reason,
       executionHost,
@@ -2528,6 +2531,7 @@ export class BrowserService {
       driving: state.driving,
       profile: state.profile,
       defaultProfile: state.defaultProfile,
+      ...(state.profileFollowsHome ? { profileFollowsHome: true as const } : {}),
       available: state.available,
       reason: state.reason,
     };
@@ -4627,6 +4631,17 @@ export class BrowserService {
     // 전환이 마지막 탭을 닫았을 수 있다 — 그 길은 closeTab 을 거치지 않으므로 유휴 종료를 여기서 건다.
     this.scheduleIdle();
     return this.state(objectiveId);
+  }
+
+  /** 관리 Desktop 이 이 Console 을 SSH·WSL 머신으로 다룬다. 저장 여부는 그 Desktop 만 바꾼다. */
+  private followsHome = false;
+  followHome(): void {
+    if (this.followsHome) return;
+    this.followsHome = true;
+    for (const op of this.objectiveRecords.values()) this.emitState(op);
+  }
+  assertProfileChoice(managing: boolean): void {
+    if (this.followsHome && !managing) throw new BrowserPolicyError("browser_profile_follows_home", "This machine's browser follows the main computer's setting for keeping sign-ins.");
   }
 
   /** 전역 브라우저의 초기 세션. 모르는 이름이 저장돼 있으면 임시로 읽는다 — 없는 프로필을 기본이라 말하지 않게. */

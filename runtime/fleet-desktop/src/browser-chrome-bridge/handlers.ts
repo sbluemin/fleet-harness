@@ -200,6 +200,8 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
           return sanitize(t("error.spaceNotFound"));
         case "browser_call_interrupted":
           return sanitize(t("error.callInterrupted"));
+        case "browser_profile_follows_home":
+          return sanitize(t("error.profileFollowsHome"));
         case "browser_profile_unknown":
           return sanitize(t("error.profileUnknown"));
         case "browser_capture_not_ready":
