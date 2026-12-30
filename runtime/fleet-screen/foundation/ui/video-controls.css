@@ -1,0 +1,15 @@
+/* 색은 놓이는 오버레이의 글자색을 물려받는다. 사진 위의 어두운 층과 더 월드의 유리 창에서 함께 쓴다. */
+.fc-video-controls { display: flex; align-items: center; gap: 10px; width: min(100%, 640px); min-width: 0; margin-inline: auto; }
+.fc-video-controls button { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: inherit; cursor: pointer; }
+.fc-video-controls button:is(:hover, :focus-visible) { background: color-mix(in oklch, currentColor 16%, transparent); }
+.fc-video-controls input { flex: 1; min-width: 0; height: 32px; margin: 0; background: none; color: inherit; cursor: pointer; appearance: none; }
+.fc-video-controls input:disabled { opacity: .4; cursor: default; }
+.fc-video-controls input::-webkit-slider-runnable-track { height: 4px; border-radius: var(--radius-pill); background: linear-gradient(to right, currentColor var(--fc-video-played), color-mix(in oklch, currentColor 26%, transparent) var(--fc-video-played)); }
+.fc-video-controls input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 0; border-radius: 50%; background: currentColor; }
+.fc-video-controls input::-moz-range-track { height: 4px; border-radius: var(--radius-pill); background: color-mix(in oklch, currentColor 26%, transparent); }
+.fc-video-controls input::-moz-range-progress { height: 4px; border-radius: var(--radius-pill); background: currentColor; }
+.fc-video-controls input::-moz-range-thumb { width: 14px; height: 14px; border: 0; background: currentColor; }
+.fc-video-controls input:focus-visible::-webkit-slider-thumb { transform: scale(1.3); }
+.fc-video-time { flex: none; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+:root[data-view-mode="mobile"] .fc-video-controls button { width: 44px; height: 44px; }
+@media (forced-colors: active) { .fc-video-controls :is(button, input):focus-visible { outline: 2px solid Highlight; } }

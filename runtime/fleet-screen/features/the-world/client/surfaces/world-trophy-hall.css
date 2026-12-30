@@ -1137,6 +1137,28 @@
   gap: var(--space-2);
 }
 
+/* 확대해도 칸은 그대로고 그림만 안에서 커진다. */
+.the-world-th-preview-stage {
+  align-self: stretch;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.the-world-th-preview-plane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.the-world-th-btn[data-zoom] {
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-th-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .the-world-th-preview-image {
   max-width: 100%;
   max-height: 66vh;
