@@ -164,8 +164,8 @@
 }
 @container models (max-width: 490px) {
   .machine-stage .models-stage-inner { padding-inline: var(--space-4); }
-  .models-tabs { width: 100%; flex-wrap: nowrap; }
-  .models-tab { min-height: 40px; height: auto; padding: 4px 8px; line-height: 1.25; }
+  .models-tabs { width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .models-tab { flex: none; min-height: 40px; height: auto; padding: 4px 8px; line-height: 1.25; white-space: nowrap; }
   .models-recommendations.is-three-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .models-intel .commodore-pool-intel-row { grid-template-columns: minmax(0, 32%) minmax(0, 1fr) 2em; gap: 6px; }
   .models-add-row { gap: 5px; padding-inline: 2px; }
