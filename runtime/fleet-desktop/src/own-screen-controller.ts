@@ -149,9 +149,6 @@ export interface OwnScreenWindowLike {
     isFullScreen(): boolean;
     isMaximized(): boolean;
     isFocused(): boolean;
-    isVisible(): boolean;
-    isMinimized(): boolean;
-    showInactive(): void;
     minimize(): void;
     maximize(): void;
     unmaximize(): void;
@@ -291,6 +288,8 @@ export interface OwnScreenControllerDeps {
   readonly openLocalPath?: (path: string) => Promise<string>;
   readonly openExternal: (url: string) => Promise<void>;
   readonly getWindow: () => OwnScreenWindowLike | null;
+  /** 숨었거나 최소화된 콘솔을 포커스 없이 다시 보인다. */
+  readonly showWindowQuietly?: () => void;
   readonly connections?: OwnScreenConnectionsPorts;
   readonly updates?: OwnScreenUpdatesPort;
   readonly pages?: OwnScreenPagesPorts;
@@ -488,8 +487,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "shell.windowReveal": () => {
-      const win = deps.getWindow();
-      if (win && !win.base.isDestroyed() && (!win.base.isVisible() || win.base.isMinimized())) win.base.showInactive();
+      deps.showWindowQuietly?.();
       return { ok: true as const };
     },
 

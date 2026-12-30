@@ -886,7 +886,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
   const initialLead = serverRegistry.getLead();
   if (initialLead !== null) claimInitialFleetRoute(initialLead, routeBase);
   hydrateRailStoreFromStorage();
-  if (!windowState && !slots.shell.mobile) cleanups.push(bindConsoleUse(slots));
+  if (!slots.shell.mobile) cleanups.push(bindConsoleUse(slots, windowState));
   cleanups.push(registerServerBootHook("updates:progress", (server) => {
     const updates = getServerUpdateStore(server);
     updates.hydrateUpdateProgress();

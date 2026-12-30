@@ -5,6 +5,7 @@ import { MODELS_STAGE_ID } from "../../../../features/models/client/models-page-
 import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { isStageViewOpen } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import type { ScreenSlots } from "../../../../slots/index.js";
+import type { WindowState } from "../app/window-state.js";
 import { getT, resolveDeviceLocale } from "../i18n/index.js";
 import { getFleetLead, getFleetMachines } from "../runtime/fleet.js";
 import { getChosenMachine } from "../runtime/machine-choice.js";
@@ -13,11 +14,15 @@ import { offerConsoleWindow, subscribeServerConsoleChannel, subscribeServerConso
 import { registerServerBootHook } from "../runtime/server-boot.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
-/** 제독과 사령관이 이 콘솔 창을 쓸 수 있게 낸다. 집 콘솔의 본 창만 낸다. 다른 함대나 원격 콘솔에는 내지 않는다. */
-export function bindConsoleUse(slots: ScreenSlots): () => void {
+/**
+ * 제독과 사령관이 이 콘솔 창을 쓸 수 있게 낸다. 집 콘솔에만 낸다. 다른 함대나 원격 콘솔에는 내지 않는다.
+ * 데스크톱에서는 한 창이 퀵 입력과 콘솔을 오간다. 콘솔로 서 있을 때만 보이는 창으로 친다.
+ */
+export function bindConsoleUse(slots: ScreenSlots, windowState: WindowState | null): () => void {
   const label = (server: ServerStore | null) => server && getFleetMachines().length > 1 ? machineLabelOf(server) : null;
   return registerServerBootHook("console-use", (home) => home.kind !== "home" ? () => undefined : startConsoleUse({
     screen: document,
+    ...(windowState ? { form: { isConsole: () => windowState.store.get().form === "chat", subscribe: windowState.store.subscribe } } : {}),
     popups: slots.popups.root,
     home: {
       request: (path, init) => home.request(path, init),

@@ -2199,6 +2199,7 @@ async function boot(): Promise<void> {
       openLocalPath: (file) => shell.openPath(file),
       openExternal: (external) => shell.openExternal(external),
       getWindow: () => window,
+      showWindowQuietly: () => companionController.showScreenQuietly(),
       connections: {
         registry: ownScreenRegistry,
         relay: ownScreenRelay,

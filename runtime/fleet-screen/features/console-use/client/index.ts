@@ -11,6 +11,8 @@ import { createRunner, guardPersonOnly, type RunDeps } from "./run.js";
 const PERSON_QUIET_MS = 3_000;
 const PERSON_WAIT_MS = 20_000;
 const REPORT_EVERY_MS = 5_000;
+/** Showing the window again takes a moment, and the steps go on either way. */
+const REVEAL_MS = 3_000;
 const PRESSES = ["pointerdown", "keydown", "touchstart", "paste", "drop"] as const;
 
 export interface ConsoleUseDeps {
@@ -24,6 +26,8 @@ export interface ConsoleUseDeps {
     offer(report: ConsoleUseWindowReport): boolean;
   };
   readonly reveal?: () => Promise<void>;
+  /** A window that is not always the Console: it can stand as a small input or be put away. */
+  readonly form?: { isConsole(): boolean; subscribe(listener: () => void): () => void };
   readonly machines: (caller: ConsoleUseCaller) => ReturnType<RunDeps["machines"]>;
   readonly words: (caller: ConsoleUseCaller) => CursorWords;
 }
@@ -34,6 +38,7 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
   const view = screen.defaultView!;
   let usedAt = screen.hasFocus() ? Date.now() : 0;
   let reportedAt = 0;
+  let shown = false;
   let pressedAt = -Infinity;
   let caller: ConsoleUseCaller | null = null;
   let control: string | null = null;
@@ -41,9 +46,11 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
   let turn: Promise<void> = Promise.resolve();
   let disposed = false;
 
+  const isShown = () => !screen.hidden && deps.form?.isConsole() !== false;
   const report = () => {
     reportedAt = Date.now();
-    home.offer({ usedAt, visible: !screen.hidden });
+    shown = isShown();
+    home.offer({ usedAt, visible: isShown() });
   };
   const used = () => {
     usedAt = Date.now();
@@ -99,6 +106,7 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
 
   const offs = [
     deps.popups.subscribe(follow),
+    ...(deps.form ? [deps.form.subscribe(() => { if (shown !== isShown()) report(); })] : []),
     home.onOpen(report),
     home.on(CONSOLE_USE_RUN_EVENT, (payload) => {
       const run = payload as ConsoleUseRun;
@@ -110,7 +118,10 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
         caller = run.caller;
         control = run.control;
         try {
-          if (screen.hidden) await deps.reveal?.();
+          if (!isShown() && deps.reveal) {
+            await deps.reveal();
+            for (const until = Date.now() + REVEAL_MS; !isShown() && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+          }
           cursor.show(deps.words(run.caller));
           outcome = await runner.run(run.steps, mine.stop.signal);
         } catch (error) {

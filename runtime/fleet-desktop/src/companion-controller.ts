@@ -315,6 +315,8 @@ export interface CompanionController {
   prepareScreen(): void;
   /** 콘솔을 앞으로 꺼냈으면 참이다. */
   revealScreen(): boolean;
+  /** 에이전트가 콘솔을 쓰려 한다. 숨었거나 작게 물러난 콘솔을 포커스 없이 다시 보인다. */
+  showScreenQuietly(): void;
   closeScreen(): boolean;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
   toggleEnabled(): CompanionStateSnapshot;
@@ -2202,7 +2204,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  /** 켜져 있는 동안 여는 콘솔은 앱을 앞으로 가져오지 않는다. 사람은 하던 일을 계속한다. */
+  let presentsQuietly = false;
   const presentChat = (capture: Promise<void> | null): void => {
+    const quietly = deps.showChatInactive || presentsQuietly;
     // 앱을 활성화하는 동안에는 그리기가 밀린다. macOS의 숨은 퀵 입력은 투명한 채 먼저 그린 뒤에 활성화해야 일찍 보인다.
     const waitForFrontmostCapture = capture
       ?? (platform === "darwin" && !deps.showChatInactive && talk.form === "quick" && chatWindow && !chatWindow.isVisible() ? whenQuickDrawn() : null);
@@ -2221,7 +2226,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ) {
         return;
       }
-      if (deps.showChatInactive) {
+      if (quietly) {
         chatWindow.showInactive();
       } else {
         // 한글 조합이 끊기지 않게 앱을 활성화한 뒤 입력 초점을 준다.
@@ -2919,6 +2924,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       clearPendingSelection();
       runAdmiralTalk({ type: "chat" }, { connectionId, ...(anchor ? { anchor } : {}) });
       return chatOpen;
+    },
+
+    showScreenQuietly(): void {
+      const shown = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible() && !isConsoleMinimized();
+      if (talk.form === "chat" && shown) return;
+      presentsQuietly = true;
+      try {
+        if (talk.form === "chat" && chatOpen) presentChat(null);
+        else runAdmiralTalk({ type: "chat" }, { connectionId: resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId() });
+      } finally { presentsQuietly = false; }
     },
 
     closeScreen(): boolean {
