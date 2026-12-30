@@ -11,6 +11,16 @@ interface View { readonly scale: number; readonly x: number; readonly y: number 
 interface Point { readonly x: number; readonly y: number }
 interface ZoomState { readonly zoomed: boolean; readonly percent: number; readonly atMax: boolean }
 
+/** 맞춤 크기에서 한 손가락으로 미는 손짓. 확대 중이거나 두 손가락을 쓴 손짓은 오지 않는다. */
+export interface Swipe {
+  /** 밀기로 정해진 순간 한 번. 그때까지 간 거리로 방향을 고른다. */
+  readonly start: (dx: number, dy: number) => void;
+  /** 바로 전보다 더 간 거리. */
+  readonly move: (dx: number, dy: number, at: number) => void;
+  /** 놓았으면 true, 둘째 손가락이나 시스템이 끊었으면 false. */
+  readonly end: (released: boolean, at: number) => void;
+}
+
 const FIT: View = { scale: 1, x: 0, y: 0 };
 const REST: ZoomState = { zoomed: false, percent: 100, atMax: false };
 /** 목표를 따라가는 빠르기. 이 시간마다 남은 거리의 63%를 간다. */
@@ -23,7 +33,10 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 /** 한계를 넘은 만큼은 조금만 따라간다. 놓으면 제자리로 돌아온다. */
 const resist = (value: number, limit: number) => Math.abs(value) <= limit ? value : Math.sign(value) * (limit + (Math.abs(value) - limit) * 0.3);
 
-const reducedMotion = () => document.documentElement.dataset.reduceMotion === "on"
+/** `resist` 로 줄어든 값을 되돌린다. 튕겨 돌아오던 화면을 다시 잡아도 그 자리에서 이어진다. */
+const unresist = (value: number, limit: number) => Math.abs(value) <= limit ? value : Math.sign(value) * (limit + (Math.abs(value) - limit) / 0.3);
+
+export const reducedMotion = () => document.documentElement.dataset.reduceMotion === "on"
   || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
 class ZoomController {
@@ -32,14 +45,17 @@ class ZoomController {
   private frame = 0;
   private last = 0;
   private readonly pointers = new Map<number, Point>();
-  private gesture: { readonly view: View; readonly at: Point; readonly distance: number } | null = null;
+  private gesture: { readonly view: View; readonly at: Point; readonly distance: number; /** 한계 밖에서 줄여 그리기 전의 배율 */ readonly raw: number } | null = null;
   private dragged = false;
+  /** 이번 손짓에 두 손가락이 닿은 적이 있다. 하나를 떼고 남은 손가락이 밀기로 새지 않게 한다. */
+  private pinched = false;
+  private swiping = false;
   private touchedAt = -Infinity;
   private tap: { readonly at: number; readonly point: Point } | null = null;
   private readonly resize: ResizeObserver | null;
   private readonly restore: () => void;
 
-  constructor(private readonly stage: HTMLElement, private readonly plane: HTMLElement, private readonly notify: (state: ZoomState) => void) {
+  constructor(private readonly stage: HTMLElement, private readonly plane: HTMLElement, private readonly notify: (state: ZoomState) => void, private readonly swipe: () => Swipe | undefined) {
     const { touchAction, userSelect } = stage.style;
     const { cursor } = plane.style;
     stage.style.touchAction = "none";
@@ -195,47 +211,81 @@ class ZoomController {
     if (delta) this.zoomTo(this.goal.scale * Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.0022)), this.local({ x: event.clientX, y: event.clientY }));
   };
 
-  private begin(): void {
+  private begin(touch: boolean): void {
     const points = [...this.pointers.values()];
     const [a, b] = points;
     if (!a) { this.gesture = null; return; }
+    // 맞춤으로 돌아가는 중에 한 손가락이 닿으면 멈추지 않는다. 남은 축소와 밀기가 함께 간다.
+    if (this.settlesToFit && !b) { this.gesture = { view: FIT, at: this.local(a), distance: 0, raw: 1 }; return; }
     // 손이 닿는 순간의 모습에서 시작한다. 따라가던 움직임은 거기서 멈춘다.
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.goal = this.view;
+    const { scale, x, y } = this.view;
+    const limit = this.limits(scale);
     this.gesture = {
-      view: this.view,
+      view: touch && !b ? { scale, x: unresist(x, limit.x), y: unresist(y, limit.y) } : this.view,
       at: this.local(b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a),
       distance: b ? Math.hypot(a.x - b.x, a.y - b.y) : 0,
+      raw: scale < 1 ? Math.max(0.05, 1 - (1 - scale) / 0.4) : scale > this.max ? this.max * (scale / this.max) ** (1 / 0.3) : scale,
     };
+  }
+
+  private get settlesToFit(): boolean { return this.goal.scale === 1 && !this.pinched && this.swipe() !== undefined; }
+
+  private endSwipe(released: boolean, at: number): void {
+    if (!this.swiping) return;
+    this.swiping = false;
+    this.swipe()?.end(released, at);
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
     // 칸 밖에서 떼어 pointerup 을 못 받은 지난 손짓은 새로 누를 때 버린다.
-    if (event.isPrimary) this.pointers.clear();
+    if (event.isPrimary) { this.pointers.clear(); this.endSwipe(false, event.timeStamp); }
     if (this.pointers.size === 2) return;
-    if (!this.pointers.size) this.dragged = false;
+    if (!this.pointers.size) this.dragged = this.pinched = false;
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    this.begin();
-    if (this.pointers.size === 2) this.dragged = true;
+    if (this.pointers.size === 2) { this.dragged = this.pinched = true; this.endSwipe(false, event.timeStamp); }
+    this.begin(event.pointerType !== "mouse");
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (!this.gesture || !this.pointers.has(event.pointerId)) return;
+    const from = this.pointers.get(event.pointerId);
+    if (!from) return;
     if (!event.buttons) { this.onPointerEnd(event); return; }
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const [a, b] = [...this.pointers.values()] as [Point, Point?];
-    const { view, at, distance } = this.gesture;
-    const now = this.local(b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a);
-    if (!this.dragged) {
-      if (Math.hypot(now.x - at.x, now.y - at.y) < (event.pointerType === "mouse" ? 4 : 8)) return;
-      this.dragged = true;
+    if (!this.gesture) {
+      // 두 손가락 중 하나를 뗀 뒤 한계 안으로 돌아오는 중이다. 다 돌아온 자리에서 이어 끈다.
+      if (!this.frame) this.begin(true);
+      return;
     }
-    if (!b && view.scale <= 1) return;
+    const [a, b] = [...this.pointers.values()] as [Point, Point?];
+    const { view, distance, raw } = this.gesture;
+    let { at } = this.gesture;
+    const now = this.local(b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a);
+    let step = { x: event.clientX - from.x, y: event.clientY - from.y };
+    if (!this.dragged) {
+      const gone = { x: now.x - at.x, y: now.y - at.y };
+      const length = Math.hypot(gone.x, gone.y);
+      const slop = event.pointerType === "mouse" ? 4 : 8;
+      if (length < slop) return;
+      this.dragged = true;
+      this.swiping = this.settlesToFit;
+      // 손가락은 끌기로 정해질 때까지 간 거리를 빼고 시작한다. 그만큼 한 번에 튀지 않는다.
+      const rest = 1 - slop / length;
+      step = { x: gone.x * rest, y: gone.y * rest };
+      if (event.pointerType !== "mouse") {
+        at = { x: now.x - step.x, y: now.y - step.y };
+        this.gesture = { view, at, distance, raw };
+      }
+      if (this.swiping) this.swipe()?.start(gone.x, gone.y);
+    }
+    if (!b && view.scale <= 1 && !this.swiping) return;
     // 움직인 뒤에만 붙잡는다. 누르기만 한 것은 동영상의 재생·정지로 가야 한다.
     if (!this.stage.hasPointerCapture(event.pointerId)) this.stage.setPointerCapture(event.pointerId);
-    let scale = b && distance ? view.scale * Math.hypot(a.x - b.x, a.y - b.y) / distance : view.scale;
+    if (this.swiping) { this.swipe()?.move(step.x, step.y, event.timeStamp); return; }
+    let scale = b && distance ? raw * Math.hypot(a.x - b.x, a.y - b.y) / distance : view.scale;
     if (scale < 1) scale = 1 - (1 - scale) * 0.4;
     if (scale > this.max) scale = this.max * (scale / this.max) ** 0.3;
     const ratio = scale / view.scale;
@@ -250,10 +300,17 @@ class ZoomController {
 
   private readonly onPointerEnd = (event: PointerEvent): void => {
     if (!this.pointers.delete(event.pointerId)) return;
-    if (this.pointers.size) { this.begin(); return; }
+    if (this.pointers.size) {
+      // 한계를 넘긴 채 하나만 떼면 남은 손가락을 기다리지 않고 바로 돌아온다.
+      if (this.view.scale < 1 || this.view.scale > this.max) { this.gesture = null; this.moveTo(this.view); }
+      else this.begin(event.pointerType !== "mouse");
+      return;
+    }
     this.gesture = null;
-    if (this.dragged) { this.tap = null; this.moveTo(this.view); return; }
-    this.moveTo(this.view);
+    // 맞춤으로 돌아가던 움직임은 그대로 끝까지 간다.
+    if (!this.settlesToFit) this.moveTo(this.view);
+    this.endSwipe(event.type !== "pointercancel", event.timeStamp);
+    if (this.dragged) { this.tap = null; return; }
     if (event.pointerType === "mouse" || event.type !== "pointerup") return;
     this.touchedAt = event.timeStamp;
     const point = { x: event.clientX, y: event.clientY };
@@ -288,7 +345,10 @@ export interface Zoom extends ZoomState {
   readonly handleKey: (key: string) => boolean;
 }
 
-export function useZoom(enabled = true): Zoom {
+/** `swipe` 를 주면 맞춤 크기에서 한 손가락 끌기를 넘긴다. 주지 않으면 그 끌기는 아무 일도 하지 않는다. */
+export function useZoom(enabled = true, swipe?: Swipe): Zoom {
+  const swipeRef = useRef(swipe);
+  swipeRef.current = swipe;
   const [stage, stageRef] = useState<HTMLElement | null>(null);
   const [plane, planeRef] = useState<HTMLElement | null>(null);
   const [state, setState] = useState(REST);
@@ -296,7 +356,7 @@ export function useZoom(enabled = true): Zoom {
   useLayoutEffect(() => {
     if (!enabled || !stage || !plane) return;
     const own = new ZoomController(stage, plane, (next) => setState((previous) =>
-      previous.zoomed === next.zoomed && previous.percent === next.percent && previous.atMax === next.atMax ? previous : next));
+      previous.zoomed === next.zoomed && previous.percent === next.percent && previous.atMax === next.atMax ? previous : next), () => swipeRef.current);
     controller.current = own;
     return () => { own.destroy(); controller.current = null; setState(REST); };
   }, [enabled, stage, plane]);
