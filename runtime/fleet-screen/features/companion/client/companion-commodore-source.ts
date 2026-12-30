@@ -28,7 +28,7 @@ import type { CompanionActorSpec, CompanionHostTransport, CompanionNotice } from
 
 /**
  * 바탕화면에 꺼낸 사령관의 상태와 말. 제독의 소스와 같은 모양으로 답해 같은 무대가 그린다.
- * 한 서버의 사령관을 여럿 꺼내도 소켓과 조회는 하나를 나눠 쓴다.
+ * 한 서버의 사령관을 여럿 꺼내도 소켓과 조회는 하나를 나눠 쓴다. 차림은 함대의 대표에서 읽는다.
  */
 
 const COMMODORE_STATE_PATH = "/api/v1/commodore/state";
@@ -94,11 +94,12 @@ export function createCommodoreSpeechReader(): (entry: CommodoreTranscriptEntry)
 }
 
 interface FeedListener {
-  readonly commodoreId: string;
+  /** `null`이면 더 월드의 소식만 듣는다. */
+  readonly commodoreId: string | null;
   readonly changed: () => void;
-  readonly spoke: (entry: CommodoreTranscriptEntry) => void;
+  readonly spoke?: (entry: CommodoreTranscriptEntry) => void;
   /** 서버가 이 사령관은 없다고 했다. */
-  readonly gone: () => void;
+  readonly gone?: () => void;
 }
 
 export interface CommodoreFeed {
@@ -140,13 +141,14 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       return null;
     }
   };
+  const watched = (): Set<string> => new Set([...listeners].flatMap(({ commodoreId }) => commodoreId ?? []));
   const notify = (commodoreId?: string): void => {
     for (const listener of [...listeners]) if (commodoreId === undefined || listener.commodoreId === commodoreId) listener.changed();
   };
   const drop = (commodoreId: string): void => {
     rows.delete(commodoreId);
     asks.delete(commodoreId);
-    for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.gone();
+    for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.gone?.();
   };
   const setAsks = (commodoreId: string, all: readonly CommodoreAsk[] | undefined): void => {
     asks.set(commodoreId, (all ?? []).filter((ask) => !ask.settled && ask.admiralDelegationId === undefined && ask.taskforceId === undefined));
@@ -196,12 +198,12 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       }
       emptyReads = 0;
       const known = new Set(list.commodores.map(({ commodoreId }) => commodoreId));
-      for (const id of new Set([...listeners].map(({ commodoreId }) => commodoreId))) {
+      for (const id of watched()) {
         if (!known.has(id) && (touched.get(id) ?? 0) <= at) drop(id);
       }
     }
     notify();
-    await Promise.all([...new Set([...listeners].map(({ commodoreId }) => commodoreId))].map(readState));
+    await Promise.all([...watched()].map(readState));
   };
 
   const readEvent = (event: CommodoreEvent): void => {
@@ -211,7 +213,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       return;
     }
     if (event.op === "transcript") {
-      for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.spoke(event.entry);
+      for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.spoke?.(event.entry);
       return;
     }
     const row = rows.get(commodoreId);
@@ -280,8 +282,8 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) connect();
-      else if (rows.has(listener.commodoreId)) void readState(listener.commodoreId);
-      else if (socket) void refresh();
+      else if (listener.commodoreId !== null && rows.has(listener.commodoreId)) void readState(listener.commodoreId);
+      else if (listener.commodoreId !== null && socket) void refresh();
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return;
         closed = true;
@@ -299,18 +301,22 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
   };
 }
 
-export type CommodoreFeeds = (connectionId: string) => CommodoreFeed;
+export interface CommodoreFeeds {
+  (connectionId: string): CommodoreFeed;
+  /** 그 머신이 든 함대의 대표. 더 월드는 함대에 하나라 언제나 여기서 읽는다. */
+  readonly leadOf: (connectionId: string) => string;
+}
 
-export function createCommodoreFeeds(transport: CompanionHostTransport): CommodoreFeeds {
+export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: (connectionId: string) => string = (id) => id): CommodoreFeeds {
   const feeds = new Map<string, CommodoreFeed>();
-  return (connectionId) => {
+  return Object.assign((connectionId: string) => {
     let feed = feeds.get(connectionId);
     if (!feed) {
       const created = createCommodoreFeed(connectionId, transport, () => { if (feeds.get(connectionId) === created) feeds.delete(connectionId); });
       feeds.set(connectionId, feed = created);
     }
     return feed;
-  };
+  }, { leadOf });
 }
 
 export function createCompanionCommodoreSource({ feeds, connectionId, commodoreId, locale: initialLocale, onAdmiralChanged, onNoticesChanged, onSpeech, onGone }: {
@@ -324,6 +330,8 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
   readonly onGone?: (() => void) | undefined;
 }): CompanionAdmiralSource {
   const feed = feeds(connectionId);
+  const leadId = feeds.leadOf(connectionId);
+  const world = leadId === connectionId ? feed : feeds(leadId);
   const readSpeech = createCommodoreSpeechReader();
   let locale = initialLocale;
   let actor: CompanionActorSpec | null = null;
@@ -335,7 +343,7 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
     // 모습을 모르는 채 그리면 다른 몽글이 잠깐 섰다가 바뀐다.
     if (!row || !feed.book()) return;
     const asks = feed.asks(commodoreId);
-    const outfit = feed.outfit(commodoreId);
+    const outfit = world.outfit(commodoreId);
     const hat = row.world?.giftHat;
     actor = {
       ...projectWorldCommodoreActor({
@@ -370,6 +378,7 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
     },
     gone: () => onGone?.(),
   });
+  const leaveWorld = world === feed ? null : world.subscribe({ commodoreId: null, changed: emit });
   emit();
 
   return {
@@ -387,7 +396,10 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
     },
     setVisible: () => undefined,
     invalidateAppearance(kind) { if (kind === "avatars") feed.refreshAvatars(); },
-    refreshNow: () => feed.refresh(),
-    dispose: unsubscribe,
+    refreshNow: async () => { await Promise.all([feed.refresh(), ...(leaveWorld ? [world.refresh()] : [])]); },
+    dispose() {
+      unsubscribe();
+      leaveWorld?.();
+    },
   };
 }

@@ -23,6 +23,7 @@ import { requestCommodoreCreate } from "../../../commodore/client/commodore-crea
 import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../models/client/models-page-nav.js";
 import { getCompanionT } from "../../../companion/client/i18n.js";
+import { useCommodoreOutfit } from "../../../the-world/client/world-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { AdmiralAvatar } from "../admiral-avatar.js";
 import { AdmiralComposerNotices, AdmiralComposerRow, useAdmiralComposer } from "../admiral-composer.js";
@@ -123,11 +124,13 @@ function CrewFace({ crew, size = FACE_PX, thinking = false, resting = false }: {
   readonly thinking?: boolean;
   readonly resting?: boolean;
 }) {
+  const outfit = useCommodoreOutfit(crew.kind === "commodore" ? crew.id : null);
   return (
     <MongleAvatar
       base={crew.base}
       tone={crew.tone}
       hat={crew.hat}
+      outfit={outfit}
       role="commodore"
       state={thinking ? "running" : resting ? "ended" : "idle"}
       activity={thinking ? "think" : null}

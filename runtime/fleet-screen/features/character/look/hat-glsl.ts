@@ -29,6 +29,9 @@ export const MONGLE_HAT_CODE: Readonly<Record<Exclude<EffectiveCommodoreHat, nul
   santa: 6,
 };
 
+/** 머리 소품이 모자와 사령관 별을 대신한다. */
+export const MONGLE_HAT_COVERED = 5;
+
 export function resolveMongleHatCode(hat: EffectiveCommodoreHat | null | undefined): number {
   if (!hat) return -1;
   return MONGLE_HAT_CODE[hat] ?? -1;

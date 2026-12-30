@@ -1,10 +1,28 @@
-import type { RenderOutfit } from "../props/prop-outfit.js";
+import { propCrown, type PropBody, type RenderOutfit } from "../props/prop-outfit.js";
 import { Color, Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
 import { propFragment, propVertex } from "../props/prop-finish.js";
 import { isPropEffect } from "../props/prop-effects.js";
 import { PropAttachments } from "../props/attachments.js";
 import { ADMIRAL_PITCH, ADMIRAL_YAW } from "../look/admiral-glsl.js";
+import { PITCH, YAW } from "../look/mongle-palette.js";
+import { MONGLE_PROP_LIFT, PROP_ZOOM } from "../look/surface-values.js";
 import { type AdmiralAnimRig } from "../motion/admiral-portrait-motion.js";
+
+export type PropPose = Pick<AdmiralAnimRig, "offX" | "offY" | "offZ" | "roll" | "scaleX" | "scaleY" | "scaleZ" | "yawAdd" | "pitchAdd" | "hatBounce">;
+
+// The camera each body shader marches from.
+const ADMIRAL_VIEW = { spread: .96, distance: 3.38, tilt: 0, rise: .11, lift: 0, pitch: ADMIRAL_PITCH, yaw: ADMIRAL_YAW };
+const MONGLE_VIEW = { spread: .90, distance: 3.12, tilt: .05, rise: 0, lift: Number(MONGLE_PROP_LIFT), pitch: PITCH, yaw: YAW };
+
+// Every painter of one canvas shares its programs. They go with the context.
+const linked = new WeakMap<WebGL2RenderingContext, Map<string, WebGLProgram | null>>();
+function sharedProgram(gl: WebGL2RenderingContext, sources: readonly [string, string]) {
+  let programs = linked.get(gl);
+  if (!programs) linked.set(gl, programs = new Map());
+  const key = sources.join("");
+  if (!programs.has(key)) programs.set(key, link(gl, sources));
+  return programs.get(key)!;
+}
 
 // Both sources use Three's shader names. Declare them here so every renderer compiles the same code.
 const vertex = `#version 300 es
@@ -60,14 +78,10 @@ interface EffectMesh {
   count: number;
 }
 
-function prepareEffect(gl: WebGL2RenderingContext, mesh: Mesh, programs: Map<string, WebGLProgram | null>): EffectMesh | null {
+function prepareEffect(gl: WebGL2RenderingContext, mesh: Mesh): EffectMesh | null {
   const material = mesh.material as ShaderMaterial;
-  const key = material.vertexShader + material.fragmentShader;
-  if (!programs.has(key)) {
-    programs.set(key, link(gl, [effectVertex + material.vertexShader, fragmentHead + material.fragmentShader]));
-  }
   // A signature that fails to compile here leaves the accessory itself visible.
-  const program = programs.get(key);
+  const program = sharedProgram(gl, [effectVertex + material.vertexShader, fragmentHead + material.fragmentShader]);
   if (!program) return null;
   const g = mesh.geometry;
   const vao = gl.createVertexArray()!;
@@ -126,19 +140,22 @@ function drawEffects(gl: WebGL2RenderingContext, effects: readonly EffectMesh[],
 }
 
 // Use the avatar atlas itself, so the live frame and cached frames use identical depth and pose.
-export async function createPropPainter(gl: WebGL2RenderingContext, outfit: RenderOutfit) {
+export async function createPropPainter(gl: WebGL2RenderingContext, outfit: RenderOutfit, body: PropBody = "admiral") {
   const root = new Group();
-  const props = new PropAttachments(root, 1, .49, "admiral", 1);
+  const props = new PropAttachments(root, 1, propCrown(body), body, 1);
   await props.set(outfit);
 
-  const camera = new PerspectiveCamera(2 * Math.atan(.96 / 2.55) * 180 / Math.PI, 1, 1, 8);
-  camera.zoom = .625;
+  const { spread, distance, tilt, rise, lift, pitch, yaw } = body === "admiral" ? ADMIRAL_VIEW : MONGLE_VIEW;
+  const camera = new PerspectiveCamera(2 * Math.atan(spread / 2.55) * 180 / Math.PI, 1, 1, 8);
+  camera.zoom = Number(PROP_ZOOM);
   camera.updateProjectionMatrix();
-  camera.rotation.set(-ADMIRAL_PITCH, ADMIRAL_YAW, 0, "YXZ");
-  camera.position.set(0, 0, 3.38).applyQuaternion(camera.quaternion);
-  camera.position.y += .11;
+  // Slide the frame up without changing the perspective.
+  camera.projectionMatrix.elements[9] += lift * camera.zoom;
+  camera.rotation.set(-pitch, yaw, 0, "YXZ");
+  camera.position.set(0, tilt, distance).applyQuaternion(camera.quaternion);
+  camera.position.y += rise;
   camera.updateMatrixWorld();
-  const program = link(gl, [vertex, fragment]);
+  const program = sharedProgram(gl, [vertex, fragment]);
   if (!program) {
     props.dispose();
     throw new Error("Could not link prop shader");
@@ -150,13 +167,12 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
   const viewing = gl.getUniformLocation(program, "viewMatrix");
   const eye = gl.getUniformLocation(program, "cameraPosition");
   const meshes: { mesh: Mesh; paint: Vector4; pigment: Color; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }[] = [];
-  const programs = new Map<string, WebGLProgram | null>();
   const effects: EffectMesh[] = [];
   const view = new Matrix4();
   root.traverse(mesh => {
     if (!(mesh instanceof Mesh)) return;
     if (isPropEffect(mesh.material)) {
-      const effect = prepareEffect(gl, mesh, programs);
+      const effect = prepareEffect(gl, mesh);
       if (effect) effects.push(effect);
       return;
     }
@@ -192,7 +208,7 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
   return {
     head: props.has("head"),
     back: props.has("back"),
-    draw(r: AdmiralAnimRig, time: number, loop: number) {
+    draw(r: PropPose, time: number, loop: number) {
       props.update(origin, 0, offset.set(r.offX, r.offY, r.offZ, r.roll),
         stretch.set(r.scaleX, r.scaleY, r.scaleZ, r.yawAdd), r.pitchAdd, r.hatBounce, time, 0, 0, false, undefined, undefined, loop);
       props.showPortraitStep(r.offY);
@@ -222,8 +238,6 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
         gl.deleteVertexArray(vao);
         for (const buffer of buffers) gl.deleteBuffer(buffer);
       }
-      for (const effect of programs.values()) if (effect) gl.deleteProgram(effect);
-      gl.deleteProgram(program);
     },
   };
 }

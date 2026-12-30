@@ -32,6 +32,13 @@ export interface SheetCrop {
   readonly height: number;
 }
 
+/** 그림이 자리보다 넓을 때 놓는 법. `extent`는 자리에 대한 배수, `lift`는 가운데에서 위로 옮기는 몫(자리 높이에 대한 비율)이다. */
+export interface SheetFrame {
+  readonly extent: number;
+  readonly lift: number;
+}
+const WHOLE_FRAME: SheetFrame = { extent: 1, lift: 0 };
+
 export interface FrameSheet {
   readonly key: string;
   readonly canvas: HTMLCanvasElement;
@@ -152,9 +159,9 @@ export function clearIdleSheets(): void {
 
 /**
  * 시트를 `host` 위에 올려 돌린다. `originMs`는 0번 프레임의 시각이다. 직접 그리는 쪽과 같은 시계를 쓰면
- * 바꿔 끼우는 순간에도 자세가 이어진다.
+ * 바꿔 끼우는 순간에도 자세가 이어진다. 그림이 `host`보다 넓으면 `frame`으로 맞춘다.
  */
-export function playSheet(host: HTMLElement, sheet: FrameSheet, originMs: number): SheetPlacement {
+export function playSheet(host: HTMLElement, sheet: FrameSheet, originMs: number, { extent, lift }: SheetFrame = WHOLE_FRAME): SheetPlacement {
   const { canvas, crop, res, rows, columns, frames, durationMs } = sheet;
   const clip = document.createElement("span");
   const percent = (value: number): string => `${value * 100}%`;
@@ -162,10 +169,10 @@ export function playSheet(host: HTMLElement, sheet: FrameSheet, originMs: number
     position: "absolute",
     overflow: "hidden",
     pointerEvents: "none",
-    left: percent(crop.x / res),
-    top: percent(crop.y / res),
-    width: percent(crop.width / res),
-    height: percent(crop.height / res),
+    left: percent(0.5 + (crop.x / res - 0.5) * extent),
+    top: percent(0.5 - lift + (crop.y / res - 0.5) * extent),
+    width: percent((crop.width / res) * extent),
+    height: percent((crop.height / res) * extent),
   });
   Object.assign(canvas.style, {
     position: "absolute",

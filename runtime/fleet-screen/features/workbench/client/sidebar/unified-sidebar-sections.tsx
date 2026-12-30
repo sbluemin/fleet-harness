@@ -25,7 +25,7 @@ import { isManagedTransitioningState, managedActionLabel, useManagedServer } fro
 import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { MachineGlyph, machineTag, unifiedMachineTone } from "./machine-mark.js";
-import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.js";
+import { useCommodoreEffectiveHat, useCommodoreOutfit } from "../../../the-world/client/world-store.js";
 import { openCommanderConversation } from "../../../objectives/client/commanders/commander-navigation.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
@@ -490,6 +490,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   const desktopSeat = useDesktopSeat(connectionId, row.commodoreId);
   const locale = useConsoleLocale();
   const effectiveHat = useCommodoreEffectiveHat(row.commodoreId, homeHere ? undefined : screenStore);
+  const outfit = useCommodoreOutfit(row.commodoreId, homeHere ? undefined : screenStore);
   const attention = useServerAttention(screenStore);
   const { roster } = attention;
   // 닿지 않는 머신의 줄은 배치가 `run`·`commanders` 를 뺀다 — 마지막 명부의 상태를 지금 상태처럼 남기지 않는다.
@@ -527,7 +528,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId} {...desktopSeat}>
     <RosterScope store={settled ? null : screenStore} use={attention.use} roster={roster}>
       {settled && standingMenu ? standingMenu.renderHeader(row, frame) : rosterHeader({
-        commodoreId: row.commodoreId, name: row.name, preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, language: locale,
+        commodoreId: row.commodoreId, name: row.name, preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, outfit, language: locale,
         frame: { ...headerFrame, onContextMenu: onMenu, active: current, unavailable: blocked && !homeHere }, onOpen: () => open(null),
       })}
       {!compact && !hideCommanders && !isTaskforce && expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">

@@ -4,6 +4,7 @@ import type { ConsoleRosterCommodore, ConsoleRosterRun } from "@fleet-console/pr
 import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 import { commodoreListLoaded, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { useCommodoreOutfit } from "../../../../../features/the-world/client/world-store.js";
 import { MongleAvatar } from "../../../../../features/character/portrait/mongle-avatar.js";
 import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { isIdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
@@ -197,6 +198,7 @@ function MobileRosterRow({ consoleId, commodore, machine, onOpen }: {
   readonly onOpen: () => void;
 }) {
   const t = useT();
+  const outfit = useCommodoreOutfit(commodore.id);
   const look = commodore.look ?? { base: fallbackMongleBase(commodoreAvatarKey(commodore.id)), tone: null };
   const tone = look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
   return (
@@ -208,7 +210,7 @@ function MobileRosterRow({ consoleId, commodore, machine, onOpen }: {
       data-roster-commodore={commodore.id}
       onClick={onOpen}
     >
-      <span className="mobile-conv-row-av"><MongleAvatar base={look.base} tone={tone} role="commodore" state={rosterMongleState(commodore.run)} size={48} label="" decorative /></span>
+      <span className="mobile-conv-row-av"><MongleAvatar base={look.base} tone={tone} role="commodore" state={rosterMongleState(commodore.run)} outfit={outfit} size={48} label="" decorative /></span>
       <span className="mobile-conv-row-copy">
         <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{commodore.name}</span>{machine ? <span className="mobile-machine-name">{machine}</span> : null}</span>
         <span className="mobile-conv-row-sub">{commodore.preview?.trim() || t("mobile.home.noMessage")}</span>

@@ -112,6 +112,8 @@ function verifySingleReactCopy(): Plugin {
         "features/character/look/hat-glsl.ts",
         "features/character/look/insignia-glsl.ts",
         "features/character/look/surface-values.ts",
+        "features/character/motion/math.ts",
+        "features/character/motion/mongle-portrait-motion.ts",
         "foundation/ui/frame-sheet.ts",
         "foundation/ui/hidden-rest.ts",
       ]);

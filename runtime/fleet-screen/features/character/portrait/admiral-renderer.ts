@@ -3,6 +3,7 @@ import type { createPropPainter } from "./admiral-prop-painter.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { MAX_GL_SIZE, type MongleRgb } from "../look/mongle-palette.js";
+import { PROP_EXTENT } from "../look/surface-values.js";
 import {
   currentAvatarFuzz,
   fitAtlasSurface,
@@ -159,7 +160,6 @@ interface SharedEngine {
 
 type PropPainter = Awaited<ReturnType<typeof createPropPainter>>;
 type Equipped = { key: string; painter: PropPainter; slot: Extract<ProgramSlot, { status: "ready" }> };
-const PROP_EXTENT = 1.6;
 
 interface DrawParams {
   readonly equipped?: Equipped | undefined;

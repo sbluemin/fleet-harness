@@ -6,6 +6,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/commodore/sh
 import type { AdmiralAttentionTone, AdmiralAvatarCape, AdmiralAvatarHat } from "../look/admiral-glsl.js";
 import { renderOutfit } from "../props/prop-outfit.js";
 import { mountAdmiral3DCanvas, updateAdmiral3DCanvas, type Admiral3DSpec } from "./admiral-renderer.js";
+import { portraitClearance } from "./portrait-outfit.js";
 import "./admiral-portrait.css";
 
 export interface AdmiralPortraitProps {
@@ -117,7 +118,7 @@ export function AdmiralPortrait({
       data-star-attention-tone={state === "attention" ? attentionTone : undefined}
       {...a11y}
     >
-      <span className="admiral-avatar-ink" data-clearance={outfit?.halo ? "high" : outfit?.head ? "medium" : undefined}><canvas ref={canvasRef} /></span>
+      <span className="admiral-avatar-ink" data-clearance={portraitClearance(outfit)}><canvas ref={canvasRef} /></span>
     </span>
   );
 }

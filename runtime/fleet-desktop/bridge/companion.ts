@@ -125,6 +125,8 @@ export interface CompanionConnectionDescriptor {
   readonly id: string;
   readonly kind: CompanionConnectionKind;
   readonly label: string;
+  /** 이 머신이 든 함대의 대표 연결. 스스로 대표면 없다. */
+  readonly fleetId?: string;
 }
 
 /**

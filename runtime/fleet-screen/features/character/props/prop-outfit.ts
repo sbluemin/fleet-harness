@@ -42,3 +42,13 @@ export const propFit: Record<PropBody, Fit> = {
   quaker:  [.499, .408, -.488, .61, -.14, .29, -.96],
   admiral: [.401, .304, -.396, .59,  .11, .18, -.99],
 };
+
+const mongleCrown: Partial<Record<PropBody, number>> = {
+  // A round brim sinks into the wide flat top unless it sits above the center height (.64).
+  tteok: .68,
+  bang: .59, gureum: .61, kong: .47, mul: .65, kkot: .66, dol: .52, sat: .66, egg: .66, mandu: .58,
+};
+/** The height a hat rests at, in the same local space as `propFit`. */
+export function propCrown(body: PropBody): number {
+  return mongleCrown[body] ?? .49;
+}

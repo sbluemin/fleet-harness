@@ -5,6 +5,7 @@ import { mongleBase, type MongleActivity, type MongleRole, type MongleState } fr
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { ACTIVITY_CYCLE_MS, HOLD_MS, TEMPO } from "../look/mongle-palette.js";
 import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-renderer.js";
+import type { PortraitOutfit } from "./portrait-outfit.js";
 
 /**
  * 몽글 아바타 — 사령관·지휘관·구성원·Objective 을 3D 플러시 볼류메트릭 셰이더로 그린다.
@@ -99,6 +100,8 @@ interface MongleAvatarProps {
   readonly activity?: MongleActivity | null;
   /** 사령관 모자(선물 모자 4종·모자 벗김 `"none"`·눈 산타 `"santa"`·기본 `null`). */
   readonly hat?: EffectiveCommodoreHat | null;
+  /** 월드에서 입은 옷(강화와 색까지 풀어 둔 것). 머리 소품은 모자를 대신한다. */
+  readonly outfit?: PortraitOutfit | undefined;
   /** 한 변(px). 사이드바 20, 대화 행 28, 오른쪽 패널 64. 크기가 연기의 단계를 정한다. */
   readonly size: number;
   readonly label: string;
@@ -125,6 +128,7 @@ export const MongleAvatar = memo(function MongleAvatar({
   state,
   activity = null,
   hat = null,
+  outfit,
   size,
   label,
   decorative = false,
@@ -149,13 +153,14 @@ export const MongleAvatar = memo(function MongleAvatar({
     state,
     activity: acting,
     hat,
+    outfit,
     size,
     tempo,
     mini: tier === "mini",
     hideBadge,
     placement,
     shadow,
-  }), [acting, hat, hideBadge, placement, preset.id, preset.shape, preset.tone, quaker, role, shadow, size, state, tempo, tier, tone]);
+  }), [acting, hat, hideBadge, outfit, placement, preset.id, preset.shape, preset.tone, quaker, role, shadow, size, state, tempo, tier, tone]);
 
   const specRef = useRef(spec);
   specRef.current = spec;
@@ -185,7 +190,7 @@ export const MongleAvatar = memo(function MongleAvatar({
   const a11y = decorative ? { "aria-hidden": true as const } : { role: "img", "aria-label": label };
 
   return (
-    <span className={classes} style={{ "--mongle-size": `${size}px` } as CSSProperties} {...a11y}>
+    <span className={classes} style={{ "--mongle-size": `${size}px` } as CSSProperties} data-clearance={outfit?.clearance} {...a11y}>
       <canvas ref={canvasRef} />
     </span>
   );

@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { commodoreAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { useCommodoreEffectiveHat } from "../../the-world/client/world-store.js";
+import { useCommodoreEffectiveHat, useCommodoreOutfit } from "../../the-world/client/world-store.js";
 import { useMongleLook } from "./avatars/avatar-events.js";
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { useCommodoreStep } from "./commodore-state.js";
@@ -35,5 +35,6 @@ export const CommodoreAvatar = memo(function CommodoreAvatar({ commodoreId, stat
   // 작업 중일 때만 턴의 계열을 연기로 싣는다 — 지휘관 `ObjectiveAvatar`와 같은 조건이다.
   const activity = useCommodoreMongleActivity(state === "running" ? commodoreId : null);
   const hat = useCommodoreEffectiveHat(commodoreId);
-  return <MongleAvatar base={look.base} tone={look.tone} role="commodore" state={state} activity={activity} hat={hat} size={size} label={label} decorative={decorative} className={className} figure={figure} hideBadge={hideBadge} />;
+  const outfit = useCommodoreOutfit(commodoreId);
+  return <MongleAvatar base={look.base} tone={look.tone} role="commodore" state={state} activity={activity} hat={hat} outfit={outfit} size={size} label={label} decorative={decorative} className={className} figure={figure} hideBadge={hideBadge} />;
 });

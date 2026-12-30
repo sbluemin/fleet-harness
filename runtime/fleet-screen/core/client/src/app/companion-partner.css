@@ -14,6 +14,8 @@
 /* 기본 제독의 자리는 유지하고, 모자나 후광이 머리 줄을 넘는 경우에만 위쪽 공간을 확보한다. */
 .companion-admiral.has-partner:has(.companion-partner-avatar [data-clearance="medium"]) { --companion-headroom: 12px; }
 .companion-admiral.has-partner:has(.companion-partner-avatar [data-clearance="high"]) { --companion-headroom: 24px; }
+/* 사령관은 제독보다 머리가 높다. */
+.companion-admiral.has-partner:has(.companion-partner-avatar .mongle-avatar[data-clearance="high"]) { --companion-headroom: 32px; }
 .companion-partner-host { padding-top: var(--companion-headroom, 0px); }
 .companion-admiral.conversation-column.has-partner { --conversation-overlay-top: calc(108px + var(--companion-headroom, 0px)); }
 
