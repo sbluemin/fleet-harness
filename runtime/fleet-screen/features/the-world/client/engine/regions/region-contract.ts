@@ -1,4 +1,4 @@
-import type { Color, Group, Material, MeshStandardMaterial, Object3D, Vector3 } from "three";
+import type { Color, Group, Material, MeshStandardMaterial, Object3D, Texture, Vector3 } from "three";
 import type { WorldGraphicsQuality } from "../../../shared/world-types.js";
 import type { WorldAssetRegistry } from "../world-asset-registry.js";
 
@@ -130,6 +130,8 @@ export interface RegionStageContext {
   readonly placement: RegionPlacement;
   readonly materials: RegionMaterialPalette;
   readonly uniforms: RegionSharedUniforms;
+  /** 초원과 같은 자갈 타일. 장면이 소유한다. */
+  readonly gravelTile: Texture;
   readonly assets: WorldAssetRegistry;
   /** 섞기까지 끝난 실제 땅 높이(상판 제외). 물체를 놓을 때는 `ground.height` 대신 이것을 쓴다. */
   groundHeight(lx: number, lz: number): number;

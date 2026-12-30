@@ -1,3 +1,4 @@
+import { WATER_NOISE_GLSL } from "./water-shaders.js";
 import { GROUND_TILE_METERS, GROUND_TILE_SLOPE } from "./ground-tiles.js";
 import { REGION_PLACEMENTS } from "./regions/region-layout.js";
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
@@ -144,41 +145,7 @@ void main() {
  * `shore`는 물길 가운데가 0, 물가가 1 안팎인 비율이다.
  */
 export const BROOK_SHARED_GLSL = /* glsl */ `
-vec2 hash22(vec2 p) {
-  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return fract(sin(p) * 43758.5453);
-}
-
-float hash21(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-// 값(-1..1)과 기울기를 한 번에 돌려주는 노이즈. 물결의 법선에 쓴다.
-vec3 waveNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  vec2 du = 6.0 * f * (1.0 - f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  float k = a - b - c + d;
-  return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * vec2(b - a + k * u.y, c - a + k * u.x)) * 2.0 - vec3(1.0, 0.0, 0.0);
-}
-
-// 수중 굴절광은 물길을 따라 좌표를 흘리고, 빙판의 결정은 같은 거리장을 고정해 쓴다.
+${WATER_NOISE_GLSL}// 수중 굴절광은 물길을 따라 좌표를 흘리고, 빙판의 결정은 같은 거리장을 고정해 쓴다.
 float cellEdge(vec2 x) {
   vec2 n = floor(x);
   vec2 f = fract(x);
