@@ -3,7 +3,6 @@ import { missionTitle, type Objective, type ObjectiveMission, type ObjectiveResu
 import { openResultViewer, type EvidenceViewerCallbacks } from "../../objectives/client/evidence-viewer.js";
 import type { getT } from "../../objectives/client/i18n/index.js";
 import { LinkText } from "../../objectives/client/link-text.js";
-import { SealedVideoPlayer } from "../../objectives/client/voyage-criteria.js";
 
 type Props = {
   objective: Objective;
@@ -42,11 +41,11 @@ function EvidenceGroup({ objective, t, callbacks, title, results, videos, missio
   missions: readonly ObjectiveMission[];
 }) {
   const [selected, setSelected] = useState("");
-  const [panel, setPanel] = useState<"videos" | "records" | null>(null);
+  const [recordsOpen, setRecordsOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    if (panel) dialog.current?.showModal();
-  }, [panel]);
+    if (recordsOpen) dialog.current?.showModal();
+  }, [recordsOpen]);
 
   const images = results.filter(result => result.kind === "evidence" && result.mediaType.startsWith("image/"));
   const prs = results.filter(result => result.kind === "pr");
@@ -54,32 +53,29 @@ function EvidenceGroup({ objective, t, callbacks, title, results, videos, missio
   const count = missions.reduce((n, mission) => n + mission.records.length, 0);
   if (!results.length && !videos.length && !count) return null;
   const current = images.find(result => result.id === selected) ?? images[0];
-  const link = (items: ObjectiveResult[], label: string) => {
+  const link = (items: readonly { readonly id: string }[], label: string) => {
     const start = items.find(result => result.id === selected) ?? items[0];
     if (!start) return null;
     return <button type="button" onClick={event => openResultViewer(objective.id, start.id, event.currentTarget, {
       ...callbacks, onSelectResult: setSelected,
     })}>{label}</button>;
   };
-  const videoLabel = t("objectives.review.videos", { n: videos.length });
   const recordsLabel = t("objectives.review.records", { n: count });
   const caption = current?.note || summary || current?.label;
   return <div className="command-board-sheet-review">
     {title && <strong>{title}</strong>}
     <div className="command-board-sheet-review-links">
       {link(images, t("objectives.review.images", { n: images.length }))}
-      {videos.length > 0 && <button type="button" onClick={() => setPanel("videos")}>{videoLabel}</button>}
-      {count > 0 && <button type="button" onClick={() => setPanel("records")}>{recordsLabel}</button>}
+      {link(videos, t("objectives.review.videos", { n: videos.length }))}
+      {count > 0 && <button type="button" onClick={() => setRecordsOpen(true)}>{recordsLabel}</button>}
       {link(prs, `${t("objectives.results.prs")} ${prs.length}`)}
       {link(other, t("objectives.review.other", { n: other.length }))}
     </div>
     {current && caption && <span aria-live="polite">{images.length > 1 && `${images.indexOf(current) + 1}/${images.length} · `}{caption}</span>}
-    {panel && <dialog ref={dialog} className="command-board-sheet-review-dialog"
-      aria-label={panel === "videos" ? videoLabel : recordsLabel} onClose={() => setPanel(null)}>
+    {recordsOpen && <dialog ref={dialog} className="command-board-sheet-review-dialog"
+      aria-label={recordsLabel} onClose={() => setRecordsOpen(false)}>
       <button type="button" onClick={() => dialog.current?.close()}>{t("objectives.review.back")}</button>
-      {panel === "videos" ? videos.map(video => (
-        <SealedVideoPlayer key={video.id} objectiveId={objective.id} video={video} t={t} />
-      )) : missions.map(mission => mission.records.length > 0 && (
+      {missions.map(mission => mission.records.length > 0 && (
         <section key={mission.id}>
           <strong>{missionTitle(mission)}</strong>
           {mission.records.map(record => (

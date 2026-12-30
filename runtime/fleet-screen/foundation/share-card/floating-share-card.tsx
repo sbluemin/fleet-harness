@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
+import { useZoom, ZoomControls } from "@fleet-console/ui/zoom";
 import "./floating-share-card.css";
 
 export type ShareStackLanguage = "en" | "ko";
@@ -400,6 +401,15 @@ export function ShareStackHost({
   }, [maximizedCardId]);
 
   const lightboxOpen = maximizedCardId !== null;
+
+  // 크게 본 카드가 손짓을 받는 칸이고, 그 안의 화면 층이 커진다. 층을 새로 끼우지 않아 라이브 화면이 끊기지 않는다.
+  const zoom = useZoom();
+  const { stageRef, planeRef } = zoom;
+  useLayoutEffect(() => {
+    const card = maximizedCardId ? cardNodesRef.current.get(maximizedCardId) ?? null : null;
+    stageRef(card);
+    planeRef(card?.querySelector<HTMLElement>(".fc-share-stack-stage") ?? null);
+  }, [maximizedCardId, stageRef, planeRef]);
   useEffect(() => {
     if (!lightboxOpen) return undefined;
     closeBtnRef.current?.focus();
@@ -643,10 +653,15 @@ export function ShareStackHost({
   };
 
   const handleOverlayKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!canPage || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (zoom.handleKey(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!canPage || event.shiftKey || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     event.stopPropagation();
     stepLightbox(event.key === "ArrowLeft" ? -1 : 1);
@@ -660,7 +675,7 @@ export function ShareStackHost({
     if (!active || active === overlay.ownerDocument.body || (overlay.contains(active) && active.matches(":disabled"))) {
       overlay.focus({ preventScroll: true });
     }
-  }, [lightboxOpen, maximizedCardId, lightboxIndex, lightboxIds]);
+  }, [lightboxOpen, maximizedCardId, lightboxIndex, lightboxIds, zoom.zoomed]);
 
   const stateValue = useMemo<ShareStackStateContextValue>(() => ({
     order,
@@ -765,7 +780,7 @@ export function ShareStackHost({
               <div
                 className="fc-share-stack-lightbox-backdrop"
                 data-share-stack-lightbox-backdrop="true"
-                onClick={closeMaximize}
+                onClick={zoom.zoomed ? undefined : closeMaximize}
               />
               <div className="fc-share-stack-lightbox-bar">
                 <div className="fc-share-stack-lightbox-title">
@@ -787,6 +802,7 @@ export function ShareStackHost({
                   </span>
                 </div>
                 <div className="fc-share-stack-lightbox-controls">
+                  <ZoomControls zoom={zoom} language={language} className="fc-share-stack-lightbox-close" />
                   {maximizedCard.trailingControl}
                   {maximizedCard.actions?.map(renderShareAction)}
                   <button
@@ -807,7 +823,7 @@ export function ShareStackHost({
                     className="fc-share-stack-lightbox-step is-prev"
                     aria-label={copy.lightboxPrev}
                     title={`${copy.lightboxPrev} (←)`}
-                    disabled={lightboxIndex === 0}
+                    disabled={zoom.zoomed || lightboxIndex === 0}
                     onClick={() => stepLightbox(-1)}
                   >
                     <ChevronGlyph direction="left" />
@@ -817,7 +833,7 @@ export function ShareStackHost({
                     className="fc-share-stack-lightbox-step is-next"
                     aria-label={copy.lightboxNext}
                     title={`${copy.lightboxNext} (→)`}
-                    disabled={lightboxIndex === lightboxIds.length - 1}
+                    disabled={zoom.zoomed || lightboxIndex === lightboxIds.length - 1}
                     onClick={() => stepLightbox(1)}
                   >
                     <ChevronGlyph direction="right" />

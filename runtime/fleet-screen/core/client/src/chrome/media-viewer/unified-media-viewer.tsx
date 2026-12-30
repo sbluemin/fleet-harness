@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
+import { toggleVideo, VideoControls } from "@fleet-console/ui/video-controls";
+import { useZoom, ZoomControls, type Zoom } from "@fleet-console/ui/zoom";
 import { getT } from "../../i18n/index.js";
 import { pushBackLayer } from "../mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../mobile/mobile-overlay-history.js";
@@ -9,6 +11,7 @@ import {
   closeUnifiedViewer, getUnifiedViewerState, selectUnifiedViewerIndex, subscribeUnifiedViewer,
   type UnifiedViewerEditorHandle, type UnifiedViewerImageEditorContext, type UnifiedViewerItem, type UnifiedViewerState,
 } from "./unified-media-viewer-store.js";
+import "@fleet-console/ui/video-controls.css";
 import "./unified-media-viewer.css";
 
 type T = ReturnType<typeof getT>;
@@ -30,6 +33,7 @@ function source(text: string, line?: number, column = 1) {
 function badge(item: UnifiedViewerItem, t: T) {
   if (item.badge) return item.badge;
   if (item.kind === "image") return t(item.recording ? "viewer.recording" : "viewer.image");
+  if (item.kind === "video") return t("viewer.video");
   if (item.kind === "text") return t(item.renderMode === "code" ? "viewer.code" : "viewer.document");
   return t("viewer.file");
 }
@@ -51,6 +55,8 @@ function CopyButton({ value, label, t }: { value: string; label: "viewer.copy" |
 function ViewerContent({
   item,
   t,
+  language,
+  zoom,
   close,
   editing,
   onStartEdit,
@@ -60,6 +66,8 @@ function ViewerContent({
 }: {
   item: UnifiedViewerItem;
   t: T;
+  language: ConsoleLocale;
+  zoom: Zoom;
   close: () => void;
   editing: boolean;
   onStartEdit: () => void;
@@ -70,7 +78,7 @@ function ViewerContent({
   const recording = item.kind === "image" && item.recording && item.thumbSrc;
   const [playing, setPlaying] = useState(() => !recording || (document.documentElement.dataset.reduceMotion !== "on"
     && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
-  const [actual, setActual] = useState(false);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [broken, setBroken] = useState(false);
   const [loadedText, setLoadedText] = useState<string | null>(null);
   const text = item.kind === "text" ? item.text ?? loadedText : null;
@@ -84,6 +92,9 @@ function ViewerContent({
     frame.current?.querySelector("[data-file-point]")?.scrollIntoView?.({ block: "center", inline: "center" });
   }, [location]);
   const imageEdit = item.kind === "image" ? item.edit : undefined;
+  const zoomable = (item.kind === "image" || item.kind === "video") && !broken && !editing;
+  const { stageRef, planeRef } = zoom;
+  const setFrame = useCallback((node: HTMLDivElement | null) => { frame.current = node; stageRef(node); }, [stageRef]);
   return <>
     <header className="media-viewer-header">
       <div className="media-viewer-meta" aria-live="polite">
@@ -112,7 +123,7 @@ function ViewerContent({
           </button>
         )}
         {recording && !broken && <button type="button" onClick={() => setPlaying(!playing)}>{t(playing ? "viewer.stop" : "viewer.play")}</button>}
-        {item.kind === "image" && !broken && !editing && <button type="button" aria-pressed={actual} onClick={() => setActual(!actual)}>{actual ? "100%" : t("viewer.fit")}</button>}
+        {zoomable && <ZoomControls zoom={zoom} language={language} />}
         {text !== null && <CopyButton value={text} label="viewer.copy" t={t} />}
         {path && !editing && <CopyButton value={path} label="viewer.copyPath" t={t} />}
         {"downloadUrl" in item && item.downloadUrl && !editing && <a href={item.downloadUrl} download={item.downloadName ?? path?.split(/[\\/]/).at(-1) ?? item.title} aria-label={t("viewer.download")} title={t("viewer.download")}>
@@ -123,41 +134,60 @@ function ViewerContent({
         </button>
       </div>
     </header>
-    <div ref={frame} className="media-viewer-frame" data-actual={actual && !editing} onClick={onBackdropClick}>
+    <div ref={setFrame} className="media-viewer-frame" onClick={onBackdropClick}>
       {editing && imageEdit && editorContext ? (
         imageEdit.renderEditor(editorContext)
       ) : (
         <>
-          {item.kind === "image" && !broken && (
-            <img
-              className="media-viewer-image"
-              src={recording && !playing ? recording : item.src}
-              alt={item.title}
-              draggable={false}
-              onError={() => {
-                setBroken(true);
-                item.onError?.();
-              }}
-            />
+          {zoomable && (
+            <div ref={planeRef} className="media-viewer-plane" onClick={onBackdropClick}>
+              {item.kind === "image" ? (
+                <img
+                  className="media-viewer-image"
+                  src={recording && !playing ? recording : item.src}
+                  alt={item.title}
+                  draggable={false}
+                  onError={() => {
+                    setBroken(true);
+                    item.onError?.();
+                  }}
+                />
+              ) : (
+                <video
+                  ref={setVideo}
+                  className="media-viewer-image"
+                  src={item.src}
+                  playsInline
+                  preload="metadata"
+                  aria-label={item.title}
+                  onClick={() => toggleVideo(video)}
+                  onError={() => setBroken(true)}
+                />
+              )}
+            </div>
           )}
           {item.kind === "text" && <div className="media-viewer-text" tabIndex={0}>{item.renderContent ? item.renderContent(setLoadedText) : <pre>{source(item.text ?? "", item.line, item.column)}</pre>}</div>}
           {item.kind === "external" && <div className="media-viewer-external">{item.renderBody ? item.renderBody() : item.title}</div>}
-          {(broken || item.kind === "error") && <p role="alert">{item.kind === "error" ? item.message : t("viewer.broken")}</p>}
+          {(broken || item.kind === "error") && <p role="alert">{item.kind === "error" ? item.message : t(item.kind === "video" ? "viewer.brokenVideo" : "viewer.broken")}</p>}
         </>
       )}
     </div>
-    {confirmBar ?? (!editing && caption ? <div className="media-viewer-caption" title={caption}>{caption}</div> : null)}
+    {confirmBar ?? (!editing && (caption || item.kind === "video") ? <div className="media-viewer-below">
+      {item.kind === "video" && !broken && <VideoControls video={video} language={language} />}
+      {caption && <div className="media-viewer-caption" title={caption}>{caption}</div>}
+    </div> : null)}
   </>;
 }
 
-function ViewerNavigation({ items, activeIndex, t }: Pick<UnifiedViewerState, "items" | "activeIndex"> & { t: T }) {
+/** 확대 중에는 넘기지 않는다. 끌거나 누르다가 다른 파일로 넘어가면 보던 곳을 잃는다. */
+function ViewerNavigation({ items, activeIndex, locked, t }: Pick<UnifiedViewerState, "items" | "activeIndex"> & { locked: boolean; t: T }) {
   const current = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { current.current?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [activeIndex]);
   return <>
-    <button type="button" className="media-viewer-step is-prev" aria-label={t("viewer.previous")} disabled={activeIndex === 0} onClick={() => selectUnifiedViewerIndex(activeIndex - 1)}><ChevronGlyph direction="left" /></button>
-    <button type="button" className="media-viewer-step is-next" aria-label={t("viewer.next")} disabled={activeIndex === items.length - 1} onClick={() => selectUnifiedViewerIndex(activeIndex + 1)}><ChevronGlyph direction="right" /></button>
+    <button type="button" className="media-viewer-step is-prev" aria-label={t("viewer.previous")} disabled={locked || activeIndex === 0} onClick={() => selectUnifiedViewerIndex(activeIndex - 1)}><ChevronGlyph direction="left" /></button>
+    <button type="button" className="media-viewer-step is-next" aria-label={t("viewer.next")} disabled={locked || activeIndex === items.length - 1} onClick={() => selectUnifiedViewerIndex(activeIndex + 1)}><ChevronGlyph direction="right" /></button>
     <footer className="media-viewer-footer">
-      <nav>{items.map((item, index) => {
+      <nav inert={locked}>{items.map((item, index) => {
         const label = [item.groupLabel, item.title].filter(Boolean).join(" · ");
         return <button type="button" key={item.id} ref={index === activeIndex ? current : null} title={label} aria-label={label} aria-current={index === activeIndex} onClick={() => selectUnifiedViewerIndex(index)}>
           {item.kind === "image" ? <img loading="lazy" src={item.thumbSrc ?? item.src} alt="" draggable={false} /> : badge(item, t)}
@@ -187,6 +217,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
   const pointerDownTargetRef = useRef<EventTarget | null>(null);
 
   const editing = canEdit && editingKey === contentKey;
+  const zoom = useZoom();
 
   const exitEdit = useCallback(() => {
     setEditingKey(null);
@@ -256,6 +287,11 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
       requestLeaveEdit();
       return false;
     }
+    // 확대해 끌다가 화면 끝을 밀어 닫히지 않게, 뒤로 가기는 먼저 맞춤으로 돌아온다.
+    if (zoom.zoomed) {
+      zoom.reset();
+      return false;
+    }
     closeUnifiedViewer();
     return true;
   };
@@ -311,7 +347,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
     // 글은 열자마자 방향키로 읽는다. 좌우 화살표는 그대로 이전·다음으로 올라간다.
     const reader = node.querySelector<HTMLElement>(".media-viewer-text");
     if (!node.contains(active) || active?.matches(":disabled") || (reader && active === node)) (reader ?? node).focus({ preventScroll: true });
-  }, [item?.id, editing, confirmLeave]);
+  }, [item?.id, editing, confirmLeave, zoom.zoomed]);
 
   useEffect(() => {
     if (!editing) return;
@@ -336,8 +372,8 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
       requestLeaveEdit();
       return;
     }
-    close();
-  }, [close, editing, requestLeaveEdit]);
+    if (!zoom.zoomed) close();
+  }, [close, editing, requestLeaveEdit, zoom.zoomed]);
 
   const startEdit = useCallback(() => {
     if (!canEdit || !contentKey) return;
@@ -363,9 +399,18 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
   }, [busy, dirty, editing, exitEdit, item, language, registerHandle, requestLeaveEdit]);
 
   function navigate(event: KeyboardEvent) {
-    if (editing || busy || !multi || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (editing || busy || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.key === " " && item?.kind === "video" && !(event.target as Element).closest("button, a")) {
+      event.preventDefault(); event.stopPropagation();
+      toggleVideo(root.current?.querySelector("video") ?? null);
+      return;
+    }
+    if (zoom.handleKey(event.key)) {
+      event.preventDefault(); event.stopPropagation();
+      return;
+    }
+    if (!multi || event.shiftKey || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault(); event.stopPropagation();
     selectUnifiedViewerIndex(activeIndex + (event.key === "ArrowLeft" ? -1 : 1));
   }
@@ -385,6 +430,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
       data-context={state.context}
       data-multiple={multi}
       data-editing={editing ? "true" : undefined}
+      data-zoomed={zoom.zoomed ? "true" : undefined}
       ref={root}
       tabIndex={-1}
       role="dialog"
@@ -399,6 +445,8 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
           key={contentKey}
           item={item}
           t={t}
+          language={language}
+          zoom={zoom}
           close={editing ? requestLeaveEdit : close}
           editing={editing}
           onStartEdit={startEdit}
@@ -407,7 +455,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
           confirmBar={confirmBar}
         />
       )}
-      {multi && !editing && <ViewerNavigation items={items} activeIndex={activeIndex} t={t} />}
+      {multi && !editing && <ViewerNavigation items={items} activeIndex={activeIndex} locked={zoom.zoomed} t={t} />}
     </div>
   );
 }

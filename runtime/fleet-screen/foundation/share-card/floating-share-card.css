@@ -708,6 +708,18 @@ button.fc-share-stack-caption-main:focus-visible {
   background: var(--control-rest-hover);
 }
 
+.fc-share-stack-lightbox-close[data-zoom] {
+  display: inline-grid;
+  place-items: center;
+  min-height: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-share-stack-lightbox-close[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .fc-share-stack-lightbox-close:focus-visible {
   box-shadow: var(--focus-face);
 }

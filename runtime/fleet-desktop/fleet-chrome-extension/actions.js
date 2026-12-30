@@ -1664,11 +1664,12 @@ function waitForCapturePaint() {
 
 async function handleCapture(tabId, input) {
   if (input.hideOverlay === false) return capturePage(tabId, input);
-  // Keep the live control and cursor intact. User-origin CSS also covers a
-  // replacement overlay installed by onUpdated while the screenshot runs.
+  // Keep the live control and cursor intact, and the bar clickable for the person.
+  // User-origin CSS also covers a replacement overlay installed by onUpdated
+  // while the screenshot runs.
   const style = {
     target: { tabId }, origin: "USER",
-    css: '[data-fleet-chrome-overlay="true"] { display: none !important; }',
+    css: '[data-fleet-chrome-overlay="true"] { opacity: 0 !important; }',
   };
   await chrome.scripting.insertCSS(style);
   try {
@@ -1876,6 +1877,23 @@ async function dispatchKeyChord(tabId, chord) {
   return { key: common.key, modifiers: common.modifiers };
 }
 
+// Let input at this viewport point pass through the handoff bar. A bar that
+// loads later reads the same point. Without script access there is no bar.
+async function aimMouse(tabId, x, y) {
+  await runScript(tabId, (x, y) => {
+    window.__fleetAim = { x, y, busy: true };
+    window.__fleetHandoff?.aim();
+  }, [x, y]).catch(() => {});
+}
+
+// Keep the hole so hover survives, but let the person's pointer close it.
+// Never wait here. A dialog opened by the click blocks page scripts.
+function settleMouse(tabId) {
+  void runScript(tabId, () => {
+    if (window.__fleetAim) window.__fleetAim.busy = false;
+  }).catch(() => {});
+}
+
 // Chrome can hold mouse input until the next compositor frame. A hidden
 // tab may get none when the card is folded. Request one unscaled frame for
 // stalled input only, discard the pixels and never resend the input.
@@ -1912,6 +1930,8 @@ function beginWheel(coordinate, token) {
   const x = coordinate?.[0] ?? Math.floor(innerWidth / 2);
   const y = coordinate?.[1] ?? Math.floor(innerHeight / 2);
   const chain = [];
+  window.__fleetAim = { x, y, busy: true };
+  window.__fleetHandoff?.aim();
   let node = document.elementFromPoint(x, y);
   while (node?.shadowRoot) {
     const child = node.shadowRoot.elementFromPoint(x, y);
@@ -1992,6 +2012,7 @@ async function handleComputer(tabId, input, hooks, tab) {
     const button = action === "right_click" ? "right" : "left";
     const clickCount = action === "double_click" ? 2 : action === "triple_click" ? 3 : 1;
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "click" });
+    await aimMouse(tabId, pt.x, pt.y);
     await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
     await assertControl(tabId);
     await dispatchMouse(tabId, { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
@@ -2012,6 +2033,7 @@ async function handleComputer(tabId, input, hooks, tab) {
   if (action === "hover") {
     const pt = await resolvePoint(tabId, input);
     await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "hover" });
+    await aimMouse(tabId, pt.x, pt.y);
     await dispatchMouse(tabId, { type: "mouseMoved", x: pt.x, y: pt.y });
     return { ok: true, action, x: pt.x, y: pt.y, __cursor: { x: pt.x, y: pt.y, kind: "move", label: "hover" } };
   }
@@ -2023,9 +2045,12 @@ async function handleComputer(tabId, input, hooks, tab) {
     const [sx, sy] = input.start_coordinate.map(Math.round);
     const [ex, ey] = input.coordinate.map(Math.round);
     await notifyCursor(hooks, { tabId, x: sx, y: sy, action, phase: "drag_start" });
+    await aimMouse(tabId, sx, sy);
     await dispatchMouse(tabId, { type: "mouseMoved", x: sx, y: sy });
+    await assertControl(tabId);
     await dispatchMouse(tabId, { type: "mousePressed", x: sx, y: sy, button: "left", clickCount: 1 });
     await notifyCursor(hooks, { tabId, x: ex, y: ey, action, phase: "drag_end" });
+    await aimMouse(tabId, ex, ey);
     await dispatchMouse(tabId, { type: "mouseMoved", x: ex, y: ey, button: "left", buttons: 1 });
     await dispatchMouse(tabId, { type: "mouseReleased", x: ex, y: ey, button: "left", clickCount: 1 });
     return { ok: true, action, from: [sx, sy], to: [ex, ey], __cursor: { x: ex, y: ey, kind: "move", label: "drag" } };
@@ -2319,7 +2344,7 @@ export async function runAction(tabId, action, input = {}, hooks = {}) {
     case "get_page_text": return handleGetPageText(tabId);
     case "act": return handleAct(tabId, input, hooks);
     case "form_input": return handleFormInput(tabId, input, hooks);
-    case "computer": return handleComputer(tabId, input, hooks, current);
+    case "computer": return handleComputer(tabId, input, hooks, current).finally(() => settleMouse(tabId));
     case "wait_for": return handleWaitFor(tabId, input);
     case "capture": return handleCapture(tabId, input);
     case "read_console_messages": return handleConsoleMessages(tabId, input);

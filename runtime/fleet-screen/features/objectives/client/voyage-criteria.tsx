@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { criterionSealed, type ObjectiveCriterion, type SealedVideo } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { openResultViewer } from "./evidence-viewer.js";
 import { sealedVideoUrl } from "./file-urls.js";
 import type { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
@@ -18,6 +19,7 @@ export const voyageStateLabel = (criterion: ObjectiveCriterion, t: T): string =>
 /** 봉인한 동영상 — 그 자리에서 재생한다. 브라우저가 틀지 못하는 형식이면 내려받기만 남긴다. */
 export function SealedVideoPlayer({ objectiveId, video, t }: { readonly objectiveId: string; readonly video: SealedVideo; readonly t: T }) {
   const server = useMachine();
+  const player = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
   const url = (download: boolean) => { const path = sealedVideoUrl(objectiveId, video.id, download); return server?.mediaUrl(path) ?? path; };
   const title = video.label ?? video.name;
@@ -25,10 +27,15 @@ export function SealedVideoPlayer({ objectiveId, video, t }: { readonly objectiv
     <figure className="objectives-voyage-video">
       {failed
         ? <p className="objectives-voyage-video-failed" role="status">{t("objectives.voyage.videoFailed")}</p>
-        : <video controls playsInline preload="metadata" src={url(false)} aria-label={title} onError={() => setFailed(true)} />}
+        : <video ref={player} controls playsInline preload="metadata" src={url(false)} aria-label={title} onError={() => setFailed(true)} />}
       <figcaption>
         <span className="objectives-voyage-video-name">{title}</span>
         <span className="objectives-voyage-video-size">{bytesLabel(video.bytes)}</span>
+        {failed ? null : (
+          <button type="button" onClick={(event) => { player.current?.pause(); openResultViewer(objectiveId, video.id, event.currentTarget, { server }); }}>
+            {t("objectives.voyage.videoEnlarge")}
+          </button>
+        )}
         <a href={url(true)} download={video.name}>{t("objectives.shared.download")}</a>
       </figcaption>
     </figure>

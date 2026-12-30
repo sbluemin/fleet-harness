@@ -2,6 +2,8 @@ import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { SelectOption } from "@fleet-console/ui/react";
+import { toggleVideo, VideoControls } from "@fleet-console/ui/video-controls";
+import { useZoom, ZoomControls } from "@fleet-console/ui/zoom";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorldActorSpec,
@@ -32,6 +34,7 @@ import {
   getTrophyHallT,
   type TrophyTranslate,
 } from "./world-trophy-hall-i18n.js";
+import "@fleet-console/ui/video-controls.css";
 import "./world-trophy-hall.css";
 import { WorldPanelSelect } from "./world-panel-controls.js";
 import { indexCommodoreActors } from "./world-panel-data.js";
@@ -1069,6 +1072,8 @@ function WorldTrophyHallInner({
   const [followupActions, setFollowupActions] = useState<Readonly<Record<string, FollowupActionState>>>({});
   const [followupRetryErrors, setFollowupRetryErrors] = useState<Readonly<Record<string, string>>>({});
   const [previewItem, setPreviewItem] = useState<WorldDeliverableEvidenceItem | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<HTMLVideoElement | null>(null);
+  const zoom = useZoom();
   const [previewPlain, setPreviewPlain] = useState<boolean>(false);
   const [extraLimitsState, setExtraLimitsState] = useState<{
     readonly key: string;
@@ -1117,7 +1122,7 @@ function WorldTrophyHallInner({
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason === "outside") {
-        if (event?.target === previewBackdropRef.current) closePreview();
+        if (event?.target === previewBackdropRef.current && !zoom.zoomed) closePreview();
         return;
       }
       closePreview();
@@ -2214,7 +2219,7 @@ function WorldTrophyHallInner({
           data-trophy-preview-modal={previewItem.isImage ? "image" : "markdown"}
           onPointerDown={(e) => {
             e.stopPropagation();
-            if (e.target === previewBackdropRef.current) closePreview();
+            if (e.target === previewBackdropRef.current && !zoom.zoomed) closePreview();
           }}
           onWheel={(e) => e.stopPropagation()}
         >
@@ -2223,6 +2228,10 @@ function WorldTrophyHallInner({
             className="the-world-th-preview-dialog"
             role="dialog"
             aria-modal="true"
+            onKeyDown={(e) => {
+              if (e.altKey || e.ctrlKey || e.metaKey || (e.target as Element).closest("input")) return;
+              if (zoom.handleKey(e.key)) { e.preventDefault(); e.stopPropagation(); }
+            }}
             aria-label={
               previewItem.isImage
                 ? t("previewImageDialogAria", { name: previewItem.label || previewItem.name })
@@ -2243,6 +2252,7 @@ function WorldTrophyHallInner({
               </div>
 
               <div className="the-world-th-preview-controls">
+                {previewItem.isImage || isVideo(previewItem) ? <ZoomControls zoom={zoom} language={language} className="the-world-th-btn" /> : null}
                 {!previewItem.isImage && !isVideo(previewItem) && deps.renderEvidencePreview ? (
                   <div
                     className="the-world-th-preview-seg"
@@ -2281,20 +2291,33 @@ function WorldTrophyHallInner({
             </header>
 
             <div className="the-world-th-preview-body">
-              {previewItem.isImage ? (
+              {previewItem.isImage || isVideo(previewItem) ? (
                 <div className="the-world-th-preview-image-wrap">
-                  <img
-                    className="the-world-th-preview-image"
-                    src={previewItem.mediaUrl}
-                    alt={previewItem.label || previewItem.name}
-                  />
+                  <div ref={zoom.stageRef} className="the-world-th-preview-stage">
+                    <div ref={zoom.planeRef} className="the-world-th-preview-plane">
+                      {previewItem.isImage ? (
+                        <img
+                          className="the-world-th-preview-image"
+                          src={previewItem.mediaUrl}
+                          alt={previewItem.label || previewItem.name}
+                          draggable={false}
+                        />
+                      ) : (
+                        <video
+                          ref={setPreviewVideo}
+                          className="the-world-th-preview-image"
+                          src={previewItem.mediaUrl}
+                          playsInline
+                          aria-label={previewItem.label || previewItem.name}
+                          onClick={() => toggleVideo(previewVideo)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                  {previewItem.isImage ? null : <VideoControls video={previewVideo} language={language} />}
                   {previewItem.note ? (
                     <p className="the-world-th-note">{previewItem.note}</p>
                   ) : null}
-                </div>
-              ) : isVideo(previewItem) ? (
-                <div className="the-world-th-preview-image-wrap">
-                  <video className="the-world-th-preview-image" src={previewItem.mediaUrl} controls playsInline aria-label={previewItem.label || previewItem.name} />
                 </div>
               ) : deps.renderEvidencePreview ? (
                 deps.renderEvidencePreview({

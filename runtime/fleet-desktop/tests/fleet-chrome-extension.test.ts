@@ -124,6 +124,22 @@ it("protects a person's tab across worker restart until control is returned and 
   expect(w.sendCommand).not.toHaveBeenCalledWith(expect.anything(), "Input.insertText", expect.anything());
 });
 
+it("stops an agent drag before it presses when the person takes over during the approach", async () => {
+  const w = await worker();
+  await w.create();
+  const drag = { action: "left_click_drag", start_coordinate: [231, 732], coordinate: [100, 300] };
+  const pressed = () => w.sendCommand.mock.calls.filter(([, , params]) => params?.type === "mousePressed").length;
+  await w.call("computer", drag);
+  expect(pressed()).toBe(1);
+  const send = w.sendCommand.getMockImplementation()!;
+  w.sendCommand.mockImplementation(async (...command) => {
+    if (command[2]?.type === "mouseMoved") await w.handoff(1, true);
+    return send(...command);
+  });
+  await expect(w.call("computer", drag)).rejects.toThrow("human_in_control");
+  expect(pressed()).toBe(1);
+});
+
 it("previews only the controlled tab without clipping or focusing it, even in the background", async () => {
   const w = await worker();
   const { tabId } = await w.create();
