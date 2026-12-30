@@ -160,6 +160,7 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "windowMinimize", args: {} });
           return { ok: true };
         },
+        async windowReveal() { return { ok: true }; },
         async windowToggleMaximize() {
           realCalls.push({ method: "windowToggleMaximize", args: {} });
           return { ok: true };

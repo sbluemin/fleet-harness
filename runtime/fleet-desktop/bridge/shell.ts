@@ -456,6 +456,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: true,
     validate: validateEmptyObject,
   }),
+  /** Show the main window again without taking focus: an agent is about to use the screen. */
+  windowReveal: defineAction<"shell.windowReveal", Record<string, never>, { readonly ok: true }>({
+    name: "shell.windowReveal",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
   windowToggleMaximize: defineAction<"shell.windowToggleMaximize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowToggleMaximize",
     budget: { capacity: 10, refillPerSecond: 2 },

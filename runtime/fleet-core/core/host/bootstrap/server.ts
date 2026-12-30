@@ -1258,13 +1258,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       return connected && (platform === "darwin" || platform === "win32") && (browserService.canRecord() || computerUseRelay.hello()?.recording === true || chrome.connected());
     },
   }) : undefined;
-  const screenControl = createConsoleUseControl({
-    reveal: () => {
-      if (![...desktopWindowCommandSseSubscribers.values()].includes("local")) return false;
-      publishDesktopWindowCommand("local", "show-window");
-      return true;
-    },
-  });
+  const screenControl = createConsoleUseControl();
   featureCleanupCallbacks.add(() => screenControl.dispose());
   // 함대의 본체로 이어진 머신이면 본체의 화면을, 아니면 이 콘솔의 화면을 쓴다.
   const consoleMachine = createConsoleMachine(screenControl.run);

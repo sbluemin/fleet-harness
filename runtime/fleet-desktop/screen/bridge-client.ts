@@ -202,6 +202,7 @@ export interface DesktopBridgeClient {
     openLocalPath(input: { readonly path: string }): Promise<BridgeOpenExternalResult>;
     openExternal(input: { readonly url: string }): Promise<BridgeOpenExternalResult>;
     windowMinimize(): Promise<{ readonly ok: true }>;
+    windowReveal(): Promise<{ readonly ok: true }>;
     windowToggleMaximize(): Promise<{ readonly ok: true }>;
     windowClose(): Promise<{ readonly ok: true }>;
     titleBarSetBand(input: { readonly height: number }): Promise<{ readonly ok: true }>;
@@ -401,6 +402,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "openLocalPath",
     "openExternal",
     "windowMinimize",
+    "windowReveal",
     "windowToggleMaximize",
     "windowClose",
     "titleBarSetBand",
@@ -1340,6 +1342,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async windowMinimize() {
         record("shell.windowMinimize", {});
+        return { ok: true };
+      },
+      async windowReveal() {
+        record("shell.windowReveal", {});
         return { ok: true };
       },
       async windowToggleMaximize() {

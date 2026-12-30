@@ -81,7 +81,7 @@ describe("what an agent may start from the screen", () => {
 
 describe("one cursor for the fleet", () => {
   it("makes callers take turns, keeps the screen for a turn and gives it up when the turn ends", async () => {
-    const control = createConsoleUseControl({ reveal: () => false });
+    const control = createConsoleUseControl();
     const { runs, events } = screen(control);
     const [bori, haru] = [new AbortController(), new AbortController()];
     await control.run(asking("bori", bori.signal));
@@ -96,7 +96,7 @@ describe("one cursor for the fleet", () => {
   });
 
   it("holds the person's stop until the turn ends", async () => {
-    const control = createConsoleUseControl({ reveal: () => false });
+    const control = createConsoleUseControl();
     const { runs } = screen(control, ({ steps }) => steps.length > 0);
     const turn = new AbortController();
     await control.run(asking("bori", turn.signal));
@@ -106,12 +106,10 @@ describe("one cursor for the fleet", () => {
   });
 
   it("uses the window the person used last, never one that did not report itself, and says when there is none", async () => {
-    const reveal = vi.fn(() => false);
-    const control = createConsoleUseControl({ reveal });
+    const control = createConsoleUseControl();
     const silent = control.attach(() => { throw new Error("not a Console window"); });
     const turn = () => new AbortController().signal;
     await expect(control.run(asking("bori", turn()))).resolves.toEqual({ refused: "noWindow" });
-    expect(reveal).toHaveBeenCalled();
     const older = screen(control);
     const newer = screen(control);
     older.window.report({ usedAt: Date.now() - 60_000, visible: true });
@@ -136,7 +134,7 @@ describe("a machine's callers", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-use-link-"));
     const port = { listCommodores: () => [], readCommodore: () => null } as unknown as AdmiralCommodorePort;
     const objectives = { listObjectives: () => [] } as never;
-    const home = createConsoleUseControl({ reveal: () => false });
+    const home = createConsoleUseControl();
     const { runs } = screen(home);
     const own = vi.fn();
     const machine = createConsoleMachine(own as never);

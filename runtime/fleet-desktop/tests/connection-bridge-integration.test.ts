@@ -194,6 +194,9 @@ function createFakeWindow(): {
       isFullScreen: () => fullscreen,
       isMaximized: () => maximized,
       isFocused: () => focused,
+      isVisible: () => true,
+      isMinimized: () => false,
+      showInactive: vi.fn(),
       minimize: vi.fn(),
       maximize: vi.fn(),
       unmaximize: vi.fn(),
@@ -810,6 +813,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.titleBarSetBand",
       "shell.windowClose",
       "shell.windowMinimize",
+      "shell.windowReveal",
       "shell.windowToggleMaximize",
       "streamSender.ackFrame",
       "streamSender.reportCapabilities",
@@ -1204,6 +1208,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.openLocalPath", { path: "unsupported" });
     await callAction("shell.openExternal", { url: "https://example.com/docs" });
     await callAction("shell.windowMinimize", {});
+    await callAction("shell.windowReveal", {});
     await callAction("shell.windowToggleMaximize", {});
     await callAction("shell.windowClose", {});
     await callAction("shell.titleBarSetBand", { height: 48 });

@@ -13,6 +13,7 @@ export {
   type TicketedSocketDeps,
 } from "./ticketed-socket.js";
 export { createMachineConnections, type MachineConnections } from "./machines.js";
+export { beginAgentAction, currentActor, keepActor, notePerson, PERSON_EVENTS, type Actor, type ActorInit } from "./actor.js";
 export { drainResponse, releaseFailedResponse } from "./response-body.js";
 export { createPresenceSurfaces } from "./presence-surface.js";
 export {

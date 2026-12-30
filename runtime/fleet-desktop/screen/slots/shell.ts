@@ -169,6 +169,9 @@ export function createShellSlot(
     minimize() {
       void bridge.shell.windowMinimize();
     },
+    reveal() {
+      return bridge.shell.windowReveal().then(() => undefined);
+    },
     toggleMaximize() {
       void bridge.shell.windowToggleMaximize();
     },

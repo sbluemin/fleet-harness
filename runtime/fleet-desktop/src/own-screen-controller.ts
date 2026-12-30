@@ -149,6 +149,9 @@ export interface OwnScreenWindowLike {
     isFullScreen(): boolean;
     isMaximized(): boolean;
     isFocused(): boolean;
+    isVisible(): boolean;
+    isMinimized(): boolean;
+    showInactive(): void;
     minimize(): void;
     maximize(): void;
     unmaximize(): void;
@@ -481,6 +484,12 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       }
       const win = deps.getWindow();
       if (win && !win.base.isDestroyed()) win.base.minimize();
+      return { ok: true as const };
+    },
+
+    "shell.windowReveal": () => {
+      const win = deps.getWindow();
+      if (win && !win.base.isDestroyed() && (!win.base.isVisible() || win.base.isMinimized())) win.base.showInactive();
       return { ok: true as const };
     },
 

@@ -8,8 +8,6 @@ import { z } from "zod";
 /** A caller that has been quiet this long gives way when someone else is waiting. */
 const IDLE_MS = 15_000;
 const QUEUE_MS = 30_000;
-/** A hidden window has to come back and report before it is used. */
-const REVEAL_MS = 5_000;
 /** The window answers by itself before this. */
 const ANSWER_MS = CONSOLE_USE_RUN_LIMIT_MS + 15_000;
 
@@ -58,10 +56,7 @@ interface Control {
  * The one cursor of this fleet's screen. Callers take turns, one window serves a whole turn, and the person's stop ends the
  * turn's use for good.
  */
-export function createConsoleUseControl(deps: {
-  /** Ask the managing Desktop to show its window without taking focus. False when there is none to ask. */
-  readonly reveal: () => boolean;
-}) {
+export function createConsoleUseControl() {
   const windows = new Set<Window>();
   const answers = new Map<string, { readonly window: Window; readonly settle: (outcome: ConsoleUseOutcome | null) => void }>();
   const stopped = new WeakSet<AbortSignal>();
@@ -115,13 +110,11 @@ export function createConsoleUseControl(deps: {
   };
 
   const latest = (rows: readonly Window[]) => rows.reduce<Window | null>((best, row) => !best || row.report!.usedAt > best.report!.usedAt ? row : best, null);
-  const open = async (held: Control, signal: AbortSignal): Promise<Window | null> => {
-    const reported = () => [...windows].filter((row) => row.report);
-    if (held.window && windows.has(held.window) && held.window.report?.visible) return held.window;
-    const shown = () => latest(reported().filter((row) => row.report!.visible));
-    if (!shown() && deps.reveal()) await until(() => shown() !== null, REVEAL_MS, signal);
-    // A window behind others or minimized still works. The person sees the cursor when they come back to it.
-    return held.window = shown() ?? latest(reported());
+  /** The window keeps the whole turn. A hidden one is used only when no other is in sight, and shows itself first. */
+  const open = (held: Control): Window | null => {
+    if (held.window && windows.has(held.window)) return held.window;
+    const reported = [...windows].filter((row) => row.report);
+    return held.window = latest(reported.filter((row) => row.report!.visible)) ?? latest(reported);
   };
 
   const run: RunConsoleUse = async (request) => {
@@ -134,9 +127,7 @@ export function createConsoleUseControl(deps: {
     }
     held.running += 1;
     try {
-      const window = await open(held, signal);
-      if (stopped.has(request.turn)) return { refused: "userStopped" };
-      signal.throwIfAborted();
+      const window = open(held);
       if (!window) return { refused: "noWindow" };
       const id = randomUUID();
       const outcome = await new Promise<ConsoleUseOutcome | null>((resolve) => {

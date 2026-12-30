@@ -40,6 +40,8 @@ import type {
   TransportError,
 } from "./transport.js";
 import { releaseFailedResponse } from "./response-body.js";
+import { CONSOLE_USE_WINDOW_FRAME } from "@fleet-console/protocol/features/console-use/shared/contract";
+import { withActor } from "./actor.js";
 
 /** Lowest API contract minor this screen build requires (contract section 5). */
 export const REQUIRED_API_MINOR = 1;
@@ -891,7 +893,9 @@ export const createConnection: CreateConnection = (
     return recoveryPromise;
   }
 
-  async function request(path: string, init?: RequestInit): Promise<Response> {
+  async function request(path: string, input?: RequestInit): Promise<Response> {
+    // Read before anything waits: this is still the moment the request was made.
+    const init = withActor(input);
     const normalized = assertContractPath(path);
     const current = status.get();
     if (disposed) {
@@ -1304,6 +1308,13 @@ export const createConnection: CreateConnection = (
         } catch {
           return false;
         }
+      },
+      offerConsoleWindow({ usedAt, visible }): boolean {
+        if (disposed || subscriber.closed || eventsSocket === null || eventsSocket.readyState !== 1) return false;
+        try {
+          eventsSocket.send(encodeConsoleEventFrame(CONSOLE_USE_WINDOW_FRAME, { usedAt, visible }));
+          return true;
+        } catch { return false; }
       },
       close: closeStream,
     };
