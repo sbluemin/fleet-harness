@@ -1,8 +1,9 @@
 import {
   Color, DoubleSide, DynamicDrawUsage, Frustum, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, Object3D, ShaderMaterial, Sphere,
-  Vector3,
+  PlaneGeometry, Vector3,
   type BufferGeometry, type Camera,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { WATER_NOISE_GLSL } from "../../water-shaders.js";
 import { staticBatch } from "./static-batch.js";
 import { disposeObjectTree } from "../../instanced-buckets.js";
@@ -187,8 +188,15 @@ export async function createNavalTrees(ctx: SceneContext, sites: readonly NavalT
   }
 }
 
-/** 샘에서 떨어지는 물. uv.y가 흐르는 방향이다. */
-function createFall(ctx: SceneContext, geometry: BufferGeometry): Mesh {
+/** 샘물과 착수 포말을 한 번에 그린다. Fall의 끝은 블렌더 원본에서 x=-1.4, 폭 0.78m다. */
+function createFall(ctx: SceneContext, fall: BufferGeometry, waterY: number): Mesh {
+  const sheet = fall.clone().deleteAttribute("color");
+  const splash = new PlaneGeometry(2, 1.8).rotateX(-Math.PI / 2).translate(-1.6, 0.016, 0);
+  // 물줄기는 원본 UV, 포말은 착수점을 원점으로 한 거리다. 두 영역의 v 범위를 분리한다.
+  const pos = splash.getAttribute("position");
+  const uv = splash.getAttribute("uv");
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) + 1.4, pos.getZ(i) + 3);
+  const geometry = placed(mergeGeometries([sheet, splash]), SPRING.x, waterY, SPRING.z, SPRING.yaw, SPRING.scale);
   const mesh = new Mesh(geometry, new ShaderMaterial({
     transparent: true, depthWrite: false, side: DoubleSide,
     uniforms: { uTime: ctx.core.windTimeUniform, uNight: ctx.core.meadowNightUniform, uSnow: ctx.core.meadowSnowUniform },
@@ -199,20 +207,34 @@ function createFall(ctx: SceneContext, geometry: BufferGeometry): Mesh {
       ${WATER_NOISE_GLSL}
       void main() {
         float t = uTime * 1.5 * (1. - uSnow);
-        float down = 1. - vUv.y;
-        vec2 flow = vec2(vUv.x * 9., sqrt(max(0., down)) * 4. - t * 2.);
-        float strand = vnoise(flow);
-        float fleck = vnoise(flow * vec2(2.83, 3.4) + strand);
-        float foam = smoothstep(.32, .82, strand * .6 + fleck * .4) + smoothstep(.81, 1., down) * .66;
-        vec3 color = mix(vec3(.07, .48, .52), vec3(.93, .99, 1.), clamp(foam, 0., 1.));
-        color *= mix(vec3(1.), vec3(.16, .25, .42), uNight);
-        float edge = smoothstep(0., .16, vUv.x) * (1. - smoothstep(.84, 1., vUv.x));
-        gl_FragColor = vec4(color, edge * mix(.62, .92, clamp(foam, 0., 1.)));
+        vec3 light = mix(vec3(1.), vec3(.16, .25, .42), uNight);
+        if (vUv.y > 2.) {
+          vec2 p = vUv - vec2(0., 3.);
+          float bubbles = vnoise(p * 24. + vec2(t * 2., t));
+          float drift = vnoise(p * vec2(6., 9.) + vec2(t, 0.));
+          float r = length(vec2(p.x * (p.x > 0. ? 1.6 : 1.), max(0., abs(p.y) - .21))) + .12 * (drift - .5);
+          float fizz = (1. - smoothstep(.04, .32, r)) * smoothstep(.16, .75, bubbles);
+          float crest = smoothstep(.68, 1., cos(23. * r - t * 5.)) * drift;
+          float alpha = (1. - smoothstep(.08, .58, r)) * min(1., .32 + .58 * fizz + .42 * crest);
+          vec3 color = mix(vec3(.04, .46, .44), vec3(.94, 1., .97), min(1., fizz + .64 * crest));
+          gl_FragColor = vec4(color * light, alpha * (1. - uSnow));
+        } else {
+          float down = 1. - vUv.y;
+          vec2 flow = vec2(vUv.x * 9., sqrt(max(0., down)) * 4. - t * 2.);
+          float strand = vnoise(flow);
+          float fleck = vnoise(flow * vec2(2.83, 3.4) + strand);
+          float foam = smoothstep(.32, .82, strand * .6 + fleck * .4) + smoothstep(.81, 1., down) * .66;
+          vec3 color = mix(vec3(.07, .48, .52), vec3(.93, .99, 1.), clamp(foam, 0., 1.));
+          float width = min(vUv.x, 1. - vUv.x) + (strand - .5) * .13 * down;
+          float edge = smoothstep(.0, .16, width) * smoothstep(.0, .12, vUv.y + .05 * (fleck - .5));
+          gl_FragColor = vec4(color * light, edge * mix(.56, .92, clamp(foam, 0., 1.)));
+        }
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   }));
   mesh.name = "greens-fall";
+  mesh.renderOrder = 1;
   return mesh;
 }
 
@@ -265,7 +287,7 @@ function createStonework(ctx: SceneContext, models: Models, limestone: MeshStand
     mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);
   }
-  root.add(createFall(ctx, placed(get("Fall"), SPRING.x, waterY, SPRING.z, SPRING.yaw, SPRING.scale)));
+  root.add(createFall(ctx, get("Fall"), waterY));
   return root;
 }
 
