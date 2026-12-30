@@ -284,6 +284,7 @@ type NonMainActionName =
   | "companion.setPointerPassthrough"
   | "companion.pointerPressed"
   | "companion.wordsShown"
+  | "companion.openLink"
   | "companion.savePosition"
   | "companion.setSnoozed"
   | "companion.resetPosition"

@@ -148,13 +148,11 @@
   }
 }
 
-.companion-quick-bubble > p.companion-quick-bubble-body {
+.companion-quick-bubble > .companion-quick-bubble-body {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--quick-bubble-lines, 4);
   overflow: hidden;
-  margin: 0;
-  white-space: pre-line;
 }
 
 /* 보고와 개시 알림의 목표·작전 줄. 누르는 일은 말풍선이 받는다. */
@@ -165,7 +163,7 @@
 .companion-quick-bubble-line .chat-inline-header-glyph-wrap { margin-top: 4px; }
 
 /* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 펼치면 보인다. */
-.companion-quick-bubble-body > em {
+.companion-quick-bubble-body > div > em {
   display: block;
   margin-block: 1px 2px;
   color: var(--admiral-deck-mid);
@@ -177,7 +175,7 @@
 .companion-quick-bubble[data-expanded] { max-width: none; }
 
 /* 접히는 동안 글은 도착할 폭으로 이미 나뉘어 있고, 단추는 줄어드는 상자의 아래 변을 따라간다. */
-.companion-quick-bubble[data-resizing] > p.companion-quick-bubble-body {
+.companion-quick-bubble[data-resizing] > .companion-quick-bubble-body {
   flex: none;
   width: var(--quick-rest-width);
   animation: companion-quick-bubble-read 180ms ease-out;
@@ -210,19 +208,31 @@
 .companion-quick-bubble-full { display: flow-root; }
 .companion-quick-bubble-speaker { float: left; }
 
+/* 줄 수는 글줄만 센다. 접힌 동안 코드와 표도 글줄로 흐르게 풀어 정한 줄에서 함께 잘린다. */
+.companion-quick-bubble-body .code-block-toolbar { display: none; }
+.companion-quick-bubble-body :is(.code-block, .code-block code) { overflow: visible; }
+.companion-quick-bubble-body .code-block code { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.companion-quick-bubble-body .markdown-body > :not(:first-child) { margin-top: 0.35em; }
+.companion-quick-bubble-body .markdown-body > :not(:last-child) { margin-bottom: 0.35em; }
+.companion-quick-bubble-body .markdown-body :is(h1, h2, h3, h4) { font-size: 1.07em; line-height: inherit; }
+.companion-quick-bubble-body .markdown-body :is(table, thead, tbody, tr) { display: block; overflow: visible; }
+.companion-quick-bubble-body .markdown-body :is(th, td) { display: inline; padding: 0; border: 0; white-space: normal; }
+.companion-quick-bubble-body .markdown-body :is(th, td) + :is(th, td)::before { content: " · "; }
+
 /* 채팅의 글 꾸밈을 쓰되 글자 크기와 줄 높이는 접힌 말풍선과 같아, 펼쳐도 읽던 줄이 그대로 이어진다. */
-.companion-quick-bubble-full .markdown-body {
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body {
   max-inline-size: none;
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
 }
-.companion-quick-bubble-full :is(.markdown-body, .admiral-answer-fixes) p { display: block; }
-.companion-quick-bubble-full .markdown-body > :is(p, ul, ol) { margin-block: 0.6em; }
-.companion-quick-bubble-full .markdown-body :is(p, li) { color: inherit; white-space: normal; }
-.companion-quick-bubble-full .markdown-body > :first-child { margin-top: 0; }
-.companion-quick-bubble-full .markdown-body > :last-child { margin-bottom: 0; }
-.companion-quick-bubble-full .companion-quick-bubble-line + .markdown-body { margin-top: 4px; }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) :is(.markdown-body, .admiral-answer-fixes) p { display: block; }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body > :is(p, ul, ol) { margin-block: 0.6em; }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body :is(p, li) { color: inherit; white-space: normal; }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body strong { font-weight: var(--weight-bold); }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body > :first-child { margin-top: 0; }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body > :last-child { margin-bottom: 0; }
+:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .companion-quick-bubble-line + .markdown-body { margin-top: 4px; }
 
 .companion-quick-bubble > :is(.companion-quick-bubble-body, .companion-quick-bubble-scroll):not(:last-child) { margin-bottom: 5px; }
 

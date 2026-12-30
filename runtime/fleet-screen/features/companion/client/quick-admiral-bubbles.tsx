@@ -4,6 +4,7 @@ import { splitConclusion } from "../../admiral/client/admiral-answers.js";
 import { AdmiralAnswerFixes } from "../../admiral/client/admiral-ask-lines.js";
 import { admiralLineLabel, AdmiralOperationLine } from "../../admiral/client/admiral-lines.js";
 import { formatAdmiralFixNote, getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
+import { admiralReplyBody } from "../../admiral/client/admiral-summary-line.js";
 import { ChatGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
 import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
@@ -145,20 +146,26 @@ function QuickBubbleLines({ lines, speakerName, language }: {
   );
 }
 
-/** 접힌 말풍선의 글. */
+/** 접힌 말풍선의 글. 꾸밈은 펼쳤을 때와 같고, 카드와 도표는 펼친 뒤에 그린다. */
 function QuickBubbleBody({ item, speakerName, language }: {
   readonly item: QuickAdmiralBubbleMessage;
   readonly speakerName: string | null;
   readonly language: AdmiralLanguage;
 }) {
   const fixed = formatAdmiralFixNote(item.fixes?.length, language);
-  const [conclusion, rest] = fixed ? splitConclusion(item.text) : [item.text, ""];
+  const source = admiralReplyBody(item.source ?? item.text);
+  const [conclusion, rest] = fixed ? splitConclusion(source) : [source, ""];
+  const prose = (text: string) => text ? (
+    <StreamedMarkdown text={text} streaming={item.streaming === true} preserveStreamingDom className="markdown-body" language={language} siteLinks />
+  ) : null;
   return (
-    <>
-      {speakerName && !item.lines ? <b>{speakerName}</b> : null}
+    <div>
+      {speakerName && !item.lines ? <b className="companion-quick-bubble-speaker">{speakerName}</b> : null}
       <QuickBubbleLines lines={item.lines?.slice(0, QUICK_BUBBLE_LINES)} speakerName={speakerName} language={language} />
-      {conclusion}{fixed ? <em>{fixed}</em> : null}{rest}
-    </>
+      {prose(conclusion)}
+      {fixed ? <em>{fixed}</em> : null}
+      {prose(rest)}
+    </div>
   );
 }
 
@@ -238,7 +245,7 @@ function QuickBubbleItem({
   readonly onMeasure: (size: ExpandedSize) => void;
 }) {
   const bubbleRef = useRef<HTMLDivElement | null>(null);
-  const bodyRef = useRef<HTMLParagraphElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const initialDelayRef = useRef(delayMs);
   const [truncated, setTruncated] = useState(false);
   const fullRef = useRef<HTMLDivElement | null>(null);
@@ -286,12 +293,18 @@ function QuickBubbleItem({
     if (body) {
       const next = body.scrollHeight > body.clientHeight + 1;
       setTruncated((prev) => (prev === next ? prev : next));
+      // 잘려 보이지 않는 링크에 초점이 가면 접힌 글이 안에서 밀려 올라간다.
+      const { bottom } = body.getBoundingClientRect();
+      for (const link of body.querySelectorAll("a")) {
+        if (link.getBoundingClientRect().top >= bottom) link.tabIndex = -1;
+        else link.removeAttribute("tabindex");
+      }
     }
     const bubble = bubbleRef.current;
     if (bubble && bubble.offsetHeight > 0) {
       onHeight(item.id, bubble.offsetHeight, maxLines);
     }
-  }, [expanded, item.id, item.text, item.lines, maxLines, onHeight]);
+  }, [expanded, item.fixes, item.id, item.lines, item.source, item.streaming, item.text, maxLines, onHeight]);
 
   const isFirst = index === 0;
   const isLast = index === total - 1;
@@ -342,9 +355,9 @@ function QuickBubbleItem({
           </div>
         </div>
       ) : (
-        <p ref={bodyRef} className="companion-quick-bubble-body">
+        <div ref={bodyRef} className="companion-quick-bubble-body">
           <QuickBubbleBody item={item} speakerName={showSpeaker ? speakerName : null} language={language} />
-        </p>
+        </div>
       )}
       {showMore ? (
         <button
@@ -792,9 +805,9 @@ export function QuickAdmiralBubbleStack({
             "--quick-bubble-lines": ghost.maxLines,
           } as CSSProperties}
         >
-          <p className="companion-quick-bubble-body">
+          <div className="companion-quick-bubble-body">
             <QuickBubbleBody item={ghost.item} speakerName={ghost.showSpeaker ? speakerName : null} language={language} />
-          </p>
+          </div>
         </div>
       ))}
       {visible.map((item, index) => {

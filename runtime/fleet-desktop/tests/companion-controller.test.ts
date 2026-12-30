@@ -1529,6 +1529,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "displayDrawn",
       "dragToDisplay",
       "getState",
+      "openLink",
       "openMainWindow",
       "pointerPressed",
       "reportAnchor",

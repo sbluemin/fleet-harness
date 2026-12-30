@@ -286,6 +286,8 @@ export interface CompanionOverlayHostCallbacks {
   readonly onOpenFlow?: ((place: CompanionTalkPlace) => void) | undefined;
   /** 입력창이 열린 채 키보드로 팝오버를 접었다. 바로 이어서 쓸 수 있게 초점을 옮긴다. */
   readonly onResumeWriting?: (() => void) | undefined;
+  /** 답 속의 웹 링크를 눌렀다. 주지 않으면 말풍선을 누른 것과 같다. */
+  readonly onOpenLink?: ((url: string) => void) | undefined;
   /** `folding`인 동안 말이 카드의 자리에 그려졌다. 카드를 다른 창에 그리는 쪽만 듣는다. */
   readonly onWordsShown?: (() => void) | undefined;
   /** 이 화면이 모르는 곳에서 마우스 단추를 누르고 있는가. 화면 밖의 앱 위에도 뜨는 쪽만 준다. */

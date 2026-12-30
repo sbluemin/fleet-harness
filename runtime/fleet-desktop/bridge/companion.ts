@@ -20,6 +20,7 @@ import {
 
 import { isValidConnectionId } from "./connections.js";
 import {
+  validateOpenExternalArgs,
   type BridgeActionSpec,
   type BridgeEventSpec,
 } from "./shell.js";
@@ -962,6 +963,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
     validate: validateEmptyObject,
+  }),
+  /** 제독 곁의 말에서 사람이 누른 웹 링크를 기본 브라우저로 연다. */
+  openLink: defineCompanionAction<"companion.openLink", { readonly url: string }, { readonly ok: true }>({
+    name: "companion.openLink",
+    budget: { capacity: 5, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateOpenExternalArgs,
   }),
   /** 채팅에 붙일 이미지를 고른다. 고른 파일의 내용만 돌려주고 경로는 싣지 않는다. */
   pickImages: defineCompanionAction<"companion.pickImages", Record<string, never>, CompanionPickedImages>({
