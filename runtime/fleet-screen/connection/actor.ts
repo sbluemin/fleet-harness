@@ -13,8 +13,7 @@ export type Actor = "person" | "agent";
 export type ActorInit = RequestInit & { readonly actor?: Actor };
 
 /** Pressing, typing and touching. Moving the pointer or scrolling starts nothing. */
-export const PERSON_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "touchstart", "touchend", "keydown", "keyup", "beforeinput", "input", "change", "paste", "drop"] as const;
-const personEvents: ReadonlySet<string> = new Set(PERSON_EVENTS);
+const PERSON_EVENTS: readonly string[] = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "touchstart", "touchend", "keydown", "keyup", "beforeinput", "input", "change", "paste", "drop"];
 
 /** A save that waits for typing to end leaves after its action looks settled. */
 const LINGER_MS = 1_000;
@@ -26,7 +25,7 @@ let last: Actor = "person";
 export function currentActor(): Actor {
   if (dispatching > 0) return "agent";
   const event = typeof window === "undefined" ? undefined : window.event;
-  if (event?.isTrusted && personEvents.has(event.type)) return "person";
+  if (event?.isTrusted && PERSON_EVENTS.includes(event.type)) return "person";
   return unsettled > 0 ? "agent" : last;
 }
 
