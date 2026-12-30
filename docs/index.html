@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Fleet · A local console for coding agents</title>
-<meta name="description" content="Run Claude Code, Codex, or Antigravity on your computer. Assign work to agents and review the results together in Fleet.">
+<title>Fleet · Hand coding work to AI agents</title>
+<meta name="description" content="Hand coding work to Claude Code, Codex or Antigravity agents on your computer, then check the evidence before you call it done.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Fleet · A local console for coding agents">
-<meta property="og:description" content="Run Claude Code, Codex, or Antigravity on your computer. Assign work to agents and review the results together in Fleet.">
+<meta property="og:title" content="Fleet · Hand coding work to AI agents">
+<meta property="og:description" content="Hand coding work to Claude Code, Codex or Antigravity agents on your computer, then check the evidence before you call it done.">
 <meta property="og:image" content="https://sbluemin.github.io/fleet-harness/assets/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='10' fill='%23ffffff' stroke='%23111111' stroke-width='2'/%3E%3Cpath d='M18.25 14.5H48.25L43.25 20L48.25 25.5H26V45.75L18.25 50Z' fill='%23111111'/%3E%3Cpath d='M29 29.5H44.5L40.5 38H29Z' fill='%231a4be0'/%3E%3C/svg%3E" type="image/svg+xml">
@@ -41,9 +41,6 @@
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/kit/backgrounds/backgrounds.js"></script>
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
-<link rel="modulepreload" href="assets/kit/moments/moments.js">
-<link rel="modulepreload" href="assets/kit/moments/lib.js">
-<link rel="modulepreload" href="assets/kit/moments/line-carries-colour/moment.js">
 <style>
   html[lang="ko"] {
     --font-display: "Familjen Grotesk", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
@@ -61,27 +58,49 @@
     display: inline-flex; align-items: center; justify-content: center;
   }
 
-  /* Let each section follow its content and keep full windows visible. */
-  main#top > section { height: auto; min-height: 0; padding-block: clamp(48px, 6vw, 88px); }
+  /* Sections follow their content; screenshots keep their full window. */
+  main#top > section { height: auto; min-height: 0; padding-block: clamp(44px, 5vw, 76px); }
   main#top > section > .wrap { height: auto; }
-  main#top > .hero { padding-top: calc(var(--nav) + clamp(36px, 5vw, 80px)); }
-  .hero--split .hero__grid { grid-template-rows: auto; align-items: center; }
-  .hero--split .hero__text { align-self: center; }
-  .hero--split .hero__media { width: 100%; height: auto; min-height: 0; flex: none; margin: 0; }
-  .hero--split .hero__media > img, #surfaces .panel > img, #runtime .panel > img, #companion .companion-shot > img {
-    display: block; position: static; width: 100%; height: auto; object-fit: contain;
-  }
-  #surfaces .panel, #runtime .panel { flex: none; min-height: 0; }
-  #surfaces .panel::before, #runtime .panel::before { content: none; }
-  #surfaces .wrap { gap: var(--s-7); }
-  main#top > #command { padding-top: var(--s-6); }
-  #statement .t-lead { margin-top: var(--s-4); }
-  #statement .statement-rows { margin: 0; max-width: none; }
-  #companion .companion-shot { width: min(100%, 960px); margin: var(--s-6) auto 0; }
-  #install .grid { align-items: center; }
-  @media (max-width: 1023px) {
-    .hero--split .hero__grid { gap: var(--s-6); }
-    #runtime .grid > .card { grid-column: 1 / -1; }
+  main#top > .hero { padding-top: calc(var(--nav) + clamp(40px, 6vw, 88px)); padding-bottom: clamp(40px, 5vw, 72px); }
+  .shot { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: #111; }
+  .intro { max-width: 860px; }
+  .intro .hero__lead { max-width: 62ch; margin-top: var(--s-4); }
+  .intro .btn-row { margin-top: var(--s-5); }
+  .hero picture { margin-top: clamp(32px, 4vw, 56px); }
+
+  .path { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: var(--s-4) 0 0; padding: 0; list-style: none; font: 500 17px/1.5 var(--font-text); }
+  .path li + li::before { content: "→"; margin-right: 14px; color: var(--muted, var(--p-muted)); }
+  .steps { margin: clamp(32px, 4vw, 56px) 0 0; padding: 0; list-style: none; display: grid; gap: clamp(40px, 4vw, 60px); }
+  .step { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(24px, 4vw, 64px); align-items: start; }
+  .step h3 { margin: 0 0 var(--s-3); }
+  .step p { margin: 0; max-width: 42ch; }
+
+  .who { margin: clamp(24px, 3vw, 40px) 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(24px, 3vw, 48px); }
+  .who dt { font: 500 22px/1.3 var(--font-text); margin-bottom: var(--s-2); }
+  .who dd { margin: 0; }
+
+  .start { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(32px, 5vw, 80px); align-items: start; margin-top: clamp(24px, 3vw, 40px); }
+  .start ol { list-style: decimal; margin: var(--s-4) 0 var(--s-5); padding-left: 1.3em; display: grid; gap: var(--s-3); }
+  .plain { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  .caution { margin: var(--s-4) 0 0; padding: var(--s-3) 0 var(--s-3) var(--s-4); border-left: 3px solid var(--accent); max-width: 78ch; }
+  .start__terminal { margin-top: clamp(40px, 5vw, 64px); }
+  .start__shot { max-width: 380px; }
+  picture { display: block; }
+  .ask { margin: var(--s-4) 0 0; padding: var(--s-4) var(--s-5); background: var(--p-bg); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: 400 18px/1.55 var(--font-text); }
+
+  .more { margin: clamp(24px, 3vw, 40px) 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 clamp(24px, 4vw, 64px); }
+  .more li, .notes > div { padding: var(--s-4) 0; border-top: 1px solid var(--line); }
+  .more a { font-weight: 500; }
+  .more p, .notes dd { margin: 4px 0 0; }
+  .notes { margin: 0; }
+  .notes dt { font-weight: 500; }
+
+  .foot { padding-block: clamp(40px, 5vw, 64px); border-top: 1px solid var(--line); }
+  .foot .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-4) var(--s-6); }
+  .foot ul { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); margin: 0; padding: 0; list-style: none; }
+  @media (max-width: 900px) {
+    .step, .start, .who, .more { grid-template-columns: minmax(0, 1fr); }
+    .step p { max-width: none; }
   }
 
   /* Install borderless command rows (no top rule, never clipped at 320px) */
@@ -102,24 +121,11 @@
   }
   .cmd-copy:hover { border-color: var(--ink); }
   .cmd-copy.is-copied { background: var(--ink); color: var(--p-bg); border-color: var(--ink); }
-  .install-links {
-    margin-top: var(--s-5); display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5);
-  }
   @media (max-width: 639px) {
-    #install .cmd-list { margin-top: var(--s-3); }
     .cmd-item { flex-direction: column; align-items: flex-start; gap: var(--s-2); padding: var(--s-2) 0; }
     .cmd-item code { font-size: 13px; }
-    #install .install-links { margin-top: var(--s-3); gap: var(--s-2) var(--s-4); }
-    #faq .faq__item { padding-block: 10px; }
   }
 
-  /* Prevent Familjen Grotesk ascender clipping in close--word */
-  .close__word { line-height: 1.02; overflow: visible; }
-
-  /* Separate adjacent answers. */
-  @media (min-width: 1280px) {
-    #faq .faq__item { padding-block: 24px; }
-  }
 </style>
 </head>
 <body>
@@ -134,32 +140,13 @@
       Fleet
     </a>
     <nav class="nav__links" aria-label="Main">
-      <div class="nav__item">
-        <a class="nav__link" href="#command" data-ko-html='콘솔 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'>Console <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <div class="menu-col span-4">
-              <p class="t-label" data-ko="목표 관리">Objectives</p>
-              <a href="#command" data-ko-html="사령관과 목표<span>임무 배정과 진행 상황</span>">Commodores and Objectives<span>Assign missions and track progress</span></a>
-              <a href="#surfaces" data-ko-html="더 월드와 신경망<span>3D 마을과 기억 지도</span>">The World and Network<span>Explore the village and search memories</span></a>
-              <a href="#surfaces" data-ko-html="태스크포스<span>여러 사령관과 함께 논의하기</span>">TaskForce<span>Discuss a plan with several Commodores</span></a>
-            </div>
-            <div class="menu-col span-4">
-              <p class="t-label" data-ko="기기와 도구">Devices and tools</p>
-              <a href="#companion" data-ko-html="데스크톱 컴패니언<span>바탕화면에서 대화하기</span>">Desktop Companion<span>Reply from your desktop</span></a>
-              <a href="#runtime" data-ko-html="브라우저와 모델<span>에이전트 도구와 계정</span>">Browser and models<span>Agent tools and accounts</span></a>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="nav__item"><a class="nav__link" href="#surfaces" data-ko="워크스페이스">Workspaces</a></div>
-      <div class="nav__item"><a class="nav__link" href="#companion" data-ko="데스크톱">Desktop</a></div>
-      <div class="nav__item"><a class="nav__link" href="#runtime" data-ko="도구와 모델">Tools</a></div>
-      <div class="nav__item"><a class="nav__link" href="#faq" data-ko="질문">FAQ</a></div>
+      <div class="nav__item"><a class="nav__link" href="#how" data-ko="일이 흘러가는 모습">How it works</a></div>
+      <div class="nav__item"><a class="nav__link" href="#start" data-ko="시작하기">Get started</a></div>
+      <div class="nav__item"><a class="nav__link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md" data-ko="사용 안내서">Guide</a></div>
     </nav>
     <div class="nav__actions">
-      <button class="nav__link lang-toggle" type="button" id="lang-toggle" aria-label="Switch language to Korean">한국어</button>
-      <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      <button class="nav__link lang-toggle" type="button" id="lang-toggle" aria-label="한국어로 전환">한국어</button>
+      <a class="btn btn--primary" href="#start" data-ko-html='플릿 시작하기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
     </div>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -168,161 +155,104 @@
 </header>
 
 <main id="top">
-  <section class="hero hero--split" data-enter aria-labelledby="hero-h">
+  <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero-text grid hero__grid">
-        <div class="hero__text span-5">
-          <p class="hero__kicker"><span class="dot" aria-hidden="true"></span>v1.355.0 · MIT</p>
-          <h1 id="hero-h" data-ko="코딩 에이전트를 한곳에서">One console for your coding agents</h1>
-          <p class="hero__lead" data-ko="내 컴퓨터에서 Claude Code, Codex, Antigravity에 일을 맡기고 결과를 검토하세요.">Run Claude Code, Codex, or Antigravity on your computer. Divide the work among agents and review their results in one place.</p>
-          <div class="btn-row">
-            <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-            <a class="btn btn--secondary" href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 보기">View GitHub</a>
+      <div class="intro">
+        <h1 id="hero-h" data-ko="코딩은 AI 에이전트에게 맡기세요">Hand coding work to AI agents</h1>
+        <p class="hero__lead" data-ko="플릿은 내 컴퓨터에서 Claude Code, Codex, Antigravity 에이전트에게 일을 맡기는 앱입니다. 원하는 결과를 말하면 화면 사진이나 테스트 결과와 함께 가져옵니다. 증거를 보고 확정하세요.">Fleet runs Claude Code, Codex and Antigravity agents on your computer. Ask for a result, and it comes back with screenshots or test results to check before you call it done.</p>
+        <p class="hero__lead" data-ko="여러 프로젝트에서 코딩 에이전트를 쓰면서 세션을 하나하나 지켜보고 싶지 않은 사람에게 맞습니다.">It’s for people who use coding agents on more than one project and don’t want to watch every session.</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href="#start" data-ko-html='플릿 시작하기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--secondary" href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 보기">View GitHub</a>
+        </div>
+      </div>
+      <picture>
+            <source media="(max-width: 640px)" srcset="assets/hero-en-phone.webp" data-srcset-ko="assets/hero-ko-phone.webp" width="680" height="602">
+            <img class="shot" src="assets/hero-en.webp" data-src-ko="assets/hero-ko.webp" srcset="assets/hero-en-800.webp 800w, assets/hero-en.webp 1600w" data-srcset-ko="assets/hero-ko-800.webp 800w, assets/hero-ko.webp 1600w" sizes="(max-width: 1360px) 94vw, 1280px" width="1600" height="900" fetchpriority="high"
+             alt="A finished objective in Fleet. Both success criteria have evidence, and the Complete button is waiting for the person."
+             data-alt-ko="플릿에서 검토를 기다리는 목표. 두 달성 기준에 모두 증거가 있고 완료 단추가 보인다.">
+          </picture>
+    </div>
+  </section>
+
+  <section class="ground-surface" id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h" data-ko="일이 흘러가는 모습">How work moves</h2>
+      <ol class="path">
+        <li data-ko="나">You</li><li data-ko="제독">Admiral</li><li data-ko="사령관">Commodore</li><li data-ko="지휘관">Commander</li><li data-ko="사령관의 검토">Commodore’s review</li><li data-ko="나">You</li>
+      </ol>
+      <ol class="steps">
+        <li class="step">
+          <div>
+            <h3 data-ko="1. 제독에게 부탁합니다">1. You ask Admiral</h3>
+            <p data-ko="원하는 결과와, 끝났다고 하기 전에 보고 싶은 것을 말하세요. 제독이 내 사령관 가운데 맡길 상대를 제안하고 승인을 기다립니다.">Say what you want and what you need to see before you sign off. Admiral suggests one of your Commodores and waits for your approval.</p>
           </div>
-        </div>
-        <div class="hero__media span-7 start-6">
-          <img src="assets/commodore.webp" srcset="assets/commodore-800.webp 800w, assets/commodore.webp 1600w" sizes="(max-width: 1023px) 100vw, 800px" width="1600" height="1000" fetchpriority="high"
-               alt="Atlas reporting buoy status beside the Goals panel in Fleet Console"
-               data-alt-ko="Fleet 콘솔에서 부표 상태를 보고하는 Atlas와 오른쪽 목표 패널">
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="command" aria-labelledby="command-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5">
-          <h2 id="command-h" data-ko="에이전트가 일을 나누는 방식">How agents divide the work</h2>
-        </div>
-        <div class="span-6 start-7 stack-4">
-          <p class="t-lead" data-ko="사령관은 프로젝트마다 내린 결정을 기억합니다. 목표를 맡기면 지휘관이 최대 50개 임무로 나눠 구성원에게 배정합니다.">A Commodore remembers project decisions. For each Objective, a Commander divides the work into up to 50 missions and assigns them to the team.</p>
-          <p><a class="link" href="#surfaces" data-ko="작업 화면 보기">Explore the workspaces</a></p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section ground-surface" id="surfaces" aria-labelledby="surfaces-h">
-    <div class="wrap">
-      <div class="group">
-        <div class="section-head">
-          <h2 id="surfaces-h" data-ko="작업 화면">Workspaces</h2>
-        </div>
-        <div class="grid">
-          <article class="card card--row card--open m-nolift span-6">
-            <h3 data-ko="목표">Objectives</h3>
-            <p data-ko="지휘관과 대화하면서 옆 패널에서 임무 진행 상황과 결과를 확인하세요.">Follow mission progress and review results alongside your chat with the Commander.</p>
-            <div class="panel">
-              <img class="frame__img" src="assets/objective.webp" srcset="assets/objective-800.webp 800w, assets/objective.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
-                   alt="Mission progress and test results for the North Sound buoy map"
-                   data-alt-ko="North Sound 부표 지도 작업의 임무 진행 상황과 테스트 결과">
-            </div>
-          </article>
-          <article class="card card--row card--open m-nolift span-6">
-            <h3 data-ko="더 월드">The World</h3>
-            <p data-ko="3D 마을을 둘러보고 퀘스트 게시판에서 목표를 확인하세요. 설정 → 실험 기능에서 더 월드를 켤 수 있습니다.">Explore the 3D village and open the Quest Board to check on your Objectives. Turn on The World in Settings → Experiments.</p>
-            <div class="panel">
-              <img class="frame__img" src="assets/world.webp" srcset="assets/world-800.webp 800w, assets/world.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
-                   alt="A Commodore exploring a snow-covered village in The World"
-                   data-alt-ko="더 월드의 눈 덮인 마을을 둘러보는 사령관">
-            </div>
-          </article>
-        </div>
-      </div>
-      <div class="grid">
-        <article class="card card--row card--open m-nolift span-6">
-          <h3 data-ko="신경망">Network</h3>
-          <p data-ko="사령관의 기억을 검색하고 출처를 따라가면 당시 대화를 다시 읽을 수 있습니다.">Search a Commodore’s memory and follow a decision back to the conversation where it was made.</p>
-          <div class="panel">
-            <img class="frame__img" src="assets/neural-atlas.webp" srcset="assets/neural-atlas-800.webp 800w, assets/neural-atlas.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
-                 alt="Atlas’s memory map linking a buoy’s last known position to field notes"
-                 data-alt-ko="부표의 마지막 위치를 표시하기로 한 결정과 관련 기억을 연결한 신경망">
+          <picture>
+            <source media="(max-width: 640px)" srcset="assets/ask-en-phone.webp" data-srcset-ko="assets/ask-ko-phone.webp" width="600" height="1090">
+            <img class="shot" src="assets/ask-en.webp" data-src-ko="assets/ask-ko.webp" srcset="assets/ask-en-800.webp 800w, assets/ask-en.webp 1400w" data-srcset-ko="assets/ask-ko-800.webp 800w, assets/ask-ko.webp 1400w" sizes="(max-width: 900px) 94vw, 700px" width="1400" height="1008" loading="lazy" decoding="async"
+             alt="Admiral suggests giving the CSV download request to Atlas and shows an Approve and send button"
+             data-alt-ko="제독이 CSV 내려받기를 아틀라스에게 맡기자고 제안하고 승인하고 보내기 단추를 보여 준다">
+          </picture>
+        </li>
+        <li class="step">
+          <div>
+            <h3 data-ko="2. 지휘관이 일합니다">2. A Commander does the work</h3>
+            <p data-ko="프로젝트를 맡은 사령관이 달성 기준을 정하고 지휘관에게 일을 시작시킵니다. 지휘관은 기준마다 증거를 붙입니다.">The Commodore in charge of the project sets the success criteria and starts a Commander. The Commander attaches evidence to each criterion.</p>
           </div>
-        </article>
-        <article class="card card--row card--open m-nolift span-6">
-          <h3 data-ko="태스크포스">TaskForce</h3>
-          <p data-ko="여러 사령관과 계획을 논의하고 합의한 내용을 새 목표로 만드세요.">Discuss a plan with several Commodores and turn the decision into a new Objective.</p>
-          <div class="panel">
-            <img class="frame__img" src="assets/taskforce.webp" srcset="assets/taskforce-800.webp 800w, assets/taskforce.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
-                 alt="Three Commodores discussing how to mark an offline buoy on the map"
-                 data-alt-ko="연결이 끊긴 부표를 지도에 표시할 방법을 논의하는 사령관 세 명">
+          <picture>
+            <source media="(max-width: 640px)" srcset="assets/work-en-phone.webp" data-srcset-ko="assets/work-ko-phone.webp" width="680" height="830">
+            <img class="shot" src="assets/work-en.webp" data-src-ko="assets/work-ko.webp" srcset="assets/work-en-800.webp 800w, assets/work-en.webp 1400w" data-srcset-ko="assets/work-ko-800.webp 800w, assets/work-ko.webp 1400w" sizes="(max-width: 900px) 94vw, 700px" width="1400" height="788" loading="lazy" decoding="async"
+             alt="The Commander reports that the button is on the page. One of two success criteria has evidence."
+             data-alt-ko="지휘관이 화면에 버튼을 넣었다고 보고한다. 달성 기준 두 개 중 하나에 증거가 있다.">
+          </picture>
+        </li>
+        <li class="step">
+          <div>
+            <h3 data-ko="3. 결과를 확인합니다">3. You check the result</h3>
+            <p data-ko-html='사령관이 먼저 증거를 검토하고, 직접 목표를 완료할 수도 있습니다. 마지막 결정을 내가 하고 싶다면 부탁할 때 말하세요. 그러면 결과가 <b>내 차례</b>에서 기다리고, 내가 완료하거나 돌려보냅니다.'>The Commodore reviews the evidence first and can close the objective itself. If you want the final say, ask for it in your request. The result then waits in <b>My turn</b>, where you complete it or return it.</p>
           </div>
-        </article>
-      </div>
+          <picture>
+            <source media="(max-width: 640px)" srcset="assets/review-en-phone.webp" data-srcset-ko="assets/review-ko-phone.webp" width="780" height="459">
+            <img class="shot" src="assets/review-en.webp" data-src-ko="assets/review-ko.webp" srcset="assets/review-en-800.webp 800w, assets/review-en.webp 1400w" data-srcset-ko="assets/review-ko-800.webp 800w, assets/review-ko.webp 1400w" sizes="(max-width: 900px) 94vw, 700px" width="1400" height="788" loading="lazy" decoding="async"
+             alt="The evidence viewer showing the orders page with its new Download CSV button"
+             data-alt-ko="CSV로 내려받기 버튼이 들어간 주문 화면을 증거 보기에서 연 모습">
+          </picture>
+        </li>
+      </ol>
     </div>
   </section>
 
-  <section class="bg-dots" id="statement" aria-labelledby="statement-h">
-    <div class="wrap grid">
-      <div class="span-5">
-        <h2 id="statement-h" data-ko="내 컴퓨터에서 실행">Local by default</h2>
-        <p class="t-lead" data-ko="콘솔이 실행 중이면 브라우저를 닫아도 작업은 계속됩니다. 대화 기록과 목표 보드는 내 컴퓨터에 남습니다.">Close the browser and your agents keep working while Console runs. Your computer stores the conversation history and Objective boards.</p>
-      </div>
-      <ul class="rows statement-rows span-6 start-7">
-        <li><span class="rows__name" data-ko="저장 위치">Data folder</span><span class="rows__value">~/.fleet</span></li>
-        <li><span class="rows__name" data-ko="기본 접속 주소">Default address</span><span class="rows__value">127.0.0.1</span></li>
-        <li><span class="rows__name" data-ko="기기 연결 링크">Pairing link</span><span class="rows__value" data-ko="일회용 · 15분 만료">Single use · 15 min</span></li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="section" id="companion" aria-labelledby="companion-h">
+  <section id="who" aria-labelledby="who-h">
     <div class="wrap">
-      <div class="grid">
-        <div class="span-5">
-          <h2 id="companion-h" data-ko="데스크톱 컴패니언">Desktop Companion</h2>
-        </div>
-        <div class="span-6 start-7 stack-4">
-          <p class="t-lead" data-ko="바탕화면에서 바로 제독에게 답하고 일을 맡기세요. 설정 → 실험 기능에서 데스크톱 컴패니언을 켜면 더 월드도 함께 켜집니다. 대화창을 여닫는 기본 단축키는 Alt+Shift+M입니다.">Answer Admiral and hand off work without opening the main window. Enable Desktop Companion in Settings → Experiments. This also enables The World. The default chat shortcut is Alt+Shift+M.</p>
-          <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-desktop/README.md" data-ko="데스크톱 가이드 읽기">Read the Desktop guide</a></p>
-        </div>
-      </div>
-      <div class="frame frame--photo companion-shot">
-        <img class="frame__img" src="assets/companion.webp" srcset="assets/companion-800.webp 800w, assets/companion.webp 1600w" sizes="(max-width: 1023px) 100vw, 960px" width="1600" height="1000" loading="lazy" decoding="async"
-             alt="Admiral asking how to display offline buoys in Desktop Companion"
-             data-alt-ko="데스크톱 컴패니언에서 통신이 끊긴 부표를 어떻게 표시할지 묻는 제독">
-      </div>
+      <h2 id="who-h" data-ko="누가 무엇을 하나">Who does what</h2>
+      <dl class="who">
+        <div><dt data-ko="제독">Admiral</dt><dd data-ko="어떤 부탁이든 받아 맡길 상대를 제안하고 결과를 알려 줍니다.">Takes any request, suggests who should handle it and reports back.</dd></div>
+        <div><dt data-ko="사령관">Commodore</dt><dd data-ko="프로젝트 같은 분야 하나를 계속 맡습니다. 폴더와 기억이 사령관마다 따로 있습니다. 사령관에게 바로 말해도 됩니다.">Stays in charge of a project or another area of your work. Each one has its own folders and memory. You can message a Commodore directly.</dd></div>
+        <div><dt data-ko="지휘관">Commander</dt><dd data-ko="사령관 아래에서 목표 하나를 맡아 일합니다. 다른 에이전트가 구성원으로 들어와 일을 나눌 수도 있습니다.">Reports to a Commodore and works on one objective at a time. Other agents can join as members to share the work.</dd></div>
+      </dl>
     </div>
   </section>
 
-  <section class="section ground-surface" id="runtime" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="runtime-h">
+  <section class="ground-surface" id="start" aria-labelledby="start-h">
     <div class="wrap">
-      <div class="section-head">
-        <h2 id="runtime-h" data-ko="도구와 모델">Tools and models</h2>
-      </div>
-      <div class="grid">
-        <article class="card card--row card--open m-nolift span-6">
-          <h3 data-ko="플릿 브라우저와 컴퓨터 사용">Fleet Browser and Computer Use</h3>
-          <p data-ko="대화 옆에서 에이전트가 살펴보는 페이지를 확인하세요. 데스크톱 앱에서는 컴퓨터 사용을 승인해 다른 앱의 작업도 맡길 수 있습니다.">Watch an agent browse beside your chat in Fleet Desktop. Approve Computer Use to let it work in other apps.</p>
-          <div class="panel">
-            <img class="frame__img" src="assets/browser.webp" srcset="assets/browser-800.webp 800w, assets/browser.webp 1600w" sizes="(max-width: 1023px) 100vw, 600px" width="1600" height="1000" loading="lazy" decoding="async"
-                 alt="The @ menu in chat beside a buoy map in Fleet Browser"
-                 data-alt-ko="대화창의 @ 메뉴와 플릿 브라우저에 열린 부표 지도">
-          </div>
-        </article>
-        <article class="card card--row card--open m-nolift span-6">
-          <h3 data-ko="모델 선택">Choose a model</h3>
-          <p data-ko="모델 화면에서 계정을 연결한 뒤 역할별 추천을 보고 사용할 모델을 고르세요.">Connect your account in Models and use the role recommendations to choose a model.</p>
-          <div class="panel">
-            <img class="frame__img" src="assets/models.webp" srcset="assets/models-800.webp 800w, assets/models.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="1000" loading="lazy" decoding="async"
-                 alt="Model effort and speed settings above the recommendations for each role"
-                 data-alt-ko="모델별 강도와 속도 설정, 역할별 추천 모델">
-          </div>
-        </article>
-      </div>
-    </div>
-  </section>
+      <h2 id="start-h" data-ko="시작하기">Get started</h2>
+      <p class="t-lead" style="margin-top: var(--s-4);" data-ko="Claude, Codex, Antigravity 중 하나의 계정이 필요합니다. 하나면 충분하고, Anthropic API 키도 쓸 수 있습니다.">You need an account with Claude, Codex or Antigravity. One is enough. An Anthropic API key works too.</p>
+      <p class="caution" data-ko-html='<b>시작하기 전에:</b> 에이전트는 내가 지정한 폴더에서 매번 묻지 않고 파일을 고치고 명령을 실행합니다. Git으로 관리하는 프로젝트부터 시작하세요.'><b>Before you start:</b> agents edit files and run commands in the folders you give them without asking each time. Start with a project you keep in Git.</p>
+      <div class="start">
+        <div>
+          <h3 data-ko="데스크톱 앱">Desktop app</h3>
+          <ol>
+            <li data-ko-html='최신 릴리스를 내려받으세요. Apple 칩 Mac은 <code>.dmg</code>, Windows x64는 <code>.exe</code>입니다. Intel Mac용 앱은 없습니다.'>Download the latest release. Choose the <code>.dmg</code> for a Mac with Apple silicon or the <code>.exe</code> for Windows x64. There is no app for Intel Macs.</li>
+            <li data-ko-html='앱을 설치하고 여세요. 앱 이름은 <b>Fleet Console</b>입니다. 처음 열 때 Node.js를 비롯해 필요한 것을 알아서 준비합니다.'>Install and open the app, called <b>Fleet Console</b>. The first launch sets up everything it needs, including Node.js.</li>
+            <li data-ko="제독의 안내를 따르세요. AI를 하나 골라 로그인하고, 첫 사령관의 이름을 짓고, 첫 부탁을 보냅니다. 고른 AI의 명령줄 도구가 없으면 플릿이 설치합니다.">Follow Admiral. Pick an AI and sign in, name your first Commodore, then send your first request. If the AI’s command-line tool is missing, Fleet installs it.</li>
+            <li data-ko="플릿이 물으면 프로젝트 폴더를 고르세요. 복사본이 아니라 그 폴더에서 바로 일합니다.">Choose your project folder when Fleet asks for it. It works in that folder, not in a copy.</li>
+          </ol>
+          <a class="btn btn--primary" href="https://github.com/sbluemin/fleet-harness/releases/latest" data-ko="데스크톱 앱 내려받기">Download the desktop app</a>
 
-  <section class="section" id="install" aria-labelledby="install-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5">
-          <h2 id="install-h" data-ko="Fleet 시작하기">Get started with Fleet</h2>
-          <p class="t-lead" style="margin-top: var(--s-4);" data-ko="에이전트 CLI가 하나 이상 필요합니다. 데스크톱 앱은 Node.js를 자동으로 설치합니다. 터미널에서 직접 설치하려면 Node.js 20.19 이상을 준비하세요.">You’ll need at least one agent CLI. Fleet Desktop sets up Node.js for you. For a terminal install, use Node.js 20.19 or later.</p>
-        </div>
-        <div class="span-6 start-7">
-          <ul class="cmd-list" aria-label="Install commands">
+          <div class="start__terminal">
+            <h3 data-ko="터미널과 브라우저">Terminal and browser</h3>
+            <p style="margin-top: var(--s-3);" data-ko-html='Linux를 쓰거나 브라우저가 편할 때 쓰세요. Node.js 20.19 이상과 쓸 AI의 명령줄 도구가 필요합니다. <a class="plain" href="https://code.claude.com/docs/en/setup">Claude Code</a>, <a class="plain" href="https://developers.openai.com/codex/cli">Codex</a>, <a class="plain" href="https://antigravity.google/docs">Antigravity</a> 중 하나를 먼저 설치하세요.'>Use this on Linux, or if you prefer a browser. You need Node.js 20.19 or later and the command-line tool for your AI: <a class="plain" href="https://code.claude.com/docs/en/setup">Claude Code</a>, <a class="plain" href="https://developers.openai.com/codex/cli">Codex</a> or <a class="plain" href="https://antigravity.google/docs">Antigravity</a>.</p>
+            <ul class="cmd-list">
             <li class="cmd-item">
               <code>npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz</code>
               <button class="cmd-copy" type="button" data-copy="npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz" data-ko="복사" data-copied-en="Copied" data-copied-ko="복사됨">Copy</button>
@@ -331,113 +261,65 @@
               <code>fleet console</code>
               <button class="cmd-copy" type="button" data-copy="fleet console" data-ko="복사" data-copied-en="Copied" data-copied-ko="복사됨">Copy</button>
             </li>
-          </ul>
-          <p data-ko-html="터미널에 표시된 주소를 브라우저에서 여세요. 업데이트할 때는 <code>fleet update</code>를 실행하세요.">Open the printed address in your browser. To update the CLI, run <code>fleet update</code>.</p>
-          <div class="install-links">
-            <a class="link" href="https://github.com/sbluemin/fleet-harness/releases/latest" data-ko="데스크톱 앱 다운로드">Download the desktop app</a>
-            <a class="link" id="readme-link" href="https://github.com/sbluemin/fleet-harness#readme" data-href-en="https://github.com/sbluemin/fleet-harness#readme" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/README.ko.md" data-ko="README 읽기">Read the README</a>
-            <a class="link" id="changelog-link" href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.ko.md" data-ko="변경 기록 보기">Read the changelog</a>
+            </ul>
+            <ol>
+              <li data-ko-html='<code>fleet console</code>이 출력한 주소를 여세요.'>Open the address that <code>fleet console</code> prints.</li>
+              <li data-ko-html='<b>모델 → 공급자 연결</b>에서 로그인하세요.'>Go to <b>Models → Provider connections</b> and sign in.</li>
+              <li data-ko-html='<b>+ → 새 사령관</b>을 누르세요. 대화 옆의 폴더 단추를 누르고 <b>작전 구역 추가</b>에서 프로젝트 폴더를 고른 다음, 첫 부탁을 보내세요.'>Select <b>+ → New Commodore</b>. To add your project, select the folder button beside the chat, then <b>Add Theater</b>. Now send your first request.</li>
+            </ol>
           </div>
+        </div>
+        <div>
+          <img class="shot start__shot" src="assets/start-en.webp" data-src-ko="assets/start-ko.webp" width="920" height="864" loading="lazy" decoding="async"
+             alt="Admiral asking the person to pick Claude, Codex or Antigravity on first launch"
+             data-alt-ko="처음 실행했을 때 제독이 Claude, Codex, Antigravity 중 하나를 골라 달라고 묻는 화면">
+          <h3 style="margin-top: var(--s-6);" data-ko="첫 부탁">Your first request</h3>
+          <p style="margin-top: var(--s-3);" data-ko="“내 프로젝트 살펴봐 줘”로 시작해 보세요. 무언가를 바꿀 때는 어떤 증거를 보고 싶은지도 말하세요.">Try “Take a look at my project.” When you’re ready to change something, say what proof you want:</p>
+          <blockquote class="ask" data-ko="고객이 주문 내역을 CSV 파일로 내려받을 수 있게 해 줘. 화면에 들어간 버튼이랑 테스트 결과를 보고 확정할게.">Let customers download their orders as a CSV file. I want to see the button on the page and a passing test before I sign off.</blockquote>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="bg-band" id="faq" aria-labelledby="faq-h">
+  <section id="more" aria-labelledby="more-h">
     <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-4">
-          <h2 id="faq-h" data-ko="자주 묻는 질문">Frequently asked questions</h2>
-          <p><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/fleet-development-reference.md" data-ko="개발 참고서 읽기">Read development reference</a></p>
-        </div>
-        <div class="faq span-6 start-7">
-          <div class="faq__item">
-            <h3 data-ko="어떤 CLI가 필요한가요?">Which CLI do I need?</h3>
-            <p data-ko="Claude Code, Codex, Antigravity(agy) 중 하나 이상이 필요합니다. macOS와 Windows에서는 모델 → CLI 런타임에서 설치할 수 있습니다.">You need at least one of Claude Code, Codex, or Antigravity (agy). On macOS and Windows, install it from Models → CLI runtimes.</p>
-          </div>
-          <div class="faq__item">
-            <h3 data-ko="데스크톱 앱은 어디에서 쓸 수 있나요?">Where can I run Fleet Desktop?</h3>
-            <p data-ko="macOS와 Windows x64용 설치 파일을 제공합니다. Linux에서는 브라우저로 콘솔을 여세요.">Installers are available for macOS and Windows x64. On Linux, use Console in a browser.</p>
-          </div>
-          <div class="faq__item">
-            <h3 data-ko="여러 에이전트가 동시에 앱을 쓸 수 있나요?">Can agents use apps at the same time?</h3>
-            <p data-ko="네. 서로 다른 앱을 동시에 다룰 수 있습니다. 설정 → 컴퓨터 사용은 기본으로 켜져 있고 목표마다 승인이 필요합니다.">Yes, agents can work in different apps at once. Computer Use is on by default and needs permission for each Objective. Manage it in Settings → Computer Use.</p>
-          </div>
-          <div class="faq__item">
-            <h3 data-ko="연결 링크를 다시 쓸 수 있나요?">Can I reuse a pairing link?</h3>
-            <p data-ko="아니요. 한 번 사용하거나 15분이 지나면 콘솔에서 새 링크를 발급받으세요.">No. Create a new link in Console after one use or 15 minutes.</p>
-          </div>
-        </div>
-      </div>
+      <h2 id="more-h" data-ko="더 필요할 때">When you need more</h2>
+      <ul class="more">
+        <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#follow-the-work" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#follow-the-work" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md#진행-상황-보기" data-ko="여러 목표를 한눈에 보기">Follow several objectives</a></li>
+        <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#discuss-a-plan-with-several-commodores" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#discuss-a-plan-with-several-commodores" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md#여러-사령관과-논의하기" data-ko="사령관 여럿과 계획 논의하기">Ask several Commodores to discuss a plan</a></li>
+        <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#browser-and-apps" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#browser-and-apps" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md#브라우저와-다른-앱" data-ko="에이전트가 브라우저나 다른 앱을 쓰게 하기">Let agents use a browser or other apps</a></li>
+        <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#other-computers" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#other-computers" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md#다른-컴퓨터" data-ko="SSH로 연결한 서버나 WSL에서 일하기">Work on a server over SSH, or in WSL</a></li>
+        <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#models-and-accounts" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md#models-and-accounts" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md#모델과-계정" data-ko="모델과 계정 고르기">Choose models and accounts</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="ground-surface" id="notes" aria-labelledby="notes-h">
+    <div class="wrap grid">
+      <div class="span-5"><h2 id="notes-h" data-ko="알아 둘 점">Good to know</h2></div>
+      <dl class="notes span-7">
+        <div><dt data-ko="내 데이터">Your data</dt><dd data-ko-html='대화와 기억, 설정은 플릿을 실행하는 컴퓨터의 <code>~/.fleet</code>에 저장됩니다. 에이전트가 다루는 내용은 내가 고른 AI 공급자에게 전송됩니다.'>Fleet keeps conversations, memory and settings in <code>~/.fleet</code> on the computer it runs on. The content your agents work with goes to the AI provider you choose.</dd></div>
+        <div><dt data-ko="네트워크">Network</dt><dd data-ko="원격 접속을 켜기 전에는 같은 컴퓨터에서만 접속할 수 있습니다.">Fleet accepts connections only from the same computer until you turn on Remote access.</dd></div>
+        <div><dt data-ko="닫기와 종료">Closing and quitting</dt><dd data-ko-html='브라우저 탭이나 앱 창을 닫아도 에이전트는 계속 일합니다. 앱을 종료하거나 <code>fleet console stop</code>을 실행하면 멈춥니다.'>Agents keep working after you close the browser tab or app window. Quitting the app stops them, and so does <code>fleet console stop</code>.</dd></div>
+        <div><dt data-ko="업데이트">Updates</dt><dd data-ko-html='터미널로 설치했다면 <code>fleet update</code>를 실행하세요.'>Run <code>fleet update</code> if you installed from the terminal.</dd></div>
+      </dl>
     </div>
   </section>
 </main>
 
-<!-- 11. FOOTER.CLOSING (dealt: close-word + footer-columns) -->
-<footer class="footer closing" id="contact" aria-labelledby="close-h">
+<footer class="foot">
   <div class="wrap">
-    <div class="closing__cta close--word">
-      <div class="section-head--split">
-        <div>
-          <h2 id="close-h" data-ko="사령관에게 첫 목표를 맡기세요">Start your first Objective</h2>
-          <p class="t-lead" data-ko="프로젝트 폴더를 추가하고 원하는 결과를 알려 주세요.">Add your project folder and describe the result you want.</p>
-        </div>
-        <a class="btn btn--primary" href="#install" data-ko-html='Fleet Console 받기<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg>'>Get Fleet Console<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-      </div>
-      <p class="close__word" aria-hidden="true">Fleet</p>
-    </div>
-    <div class="closing__links">
-      <div class="grid">
-        <div class="span-4 stack-4">
-          <a class="nav__logo" href="#top">
-            <svg class="fleet-mark" viewBox="0 0 32 32" aria-hidden="true">
-              <path d="M7 5H26L22.6 8.8L26 12.6H12V25.5L7 28Z" fill="currentColor"/>
-              <path d="M14 15.2H23.6L21.2 20.4H14Z" fill="var(--accent)"/>
-            </svg>
-            Fleet
-          </a>
-          <p class="footer__lede" data-ko="내 컴퓨터에서 쓰는 코딩 에이전트 콘솔">A local console for coding agents.</p>
-        </div>
-        <div class="span-2 footer__col">
-          <h3 data-ko="콘솔">Console</h3>
-          <ul>
-            <li><a href="#command" data-ko="사령관">Commodores</a></li>
-            <li><a href="#surfaces" data-ko="워크스페이스">Workspaces</a></li>
-            <li><a href="#install" data-ko="설치">Install</a></li>
-          </ul>
-        </div>
-        <div class="span-2 footer__col">
-          <h3 data-ko="기능">Features</h3>
-          <ul>
-            <li><a href="#companion" data-ko="컴패니언">Companion</a></li>
-            <li><a href="#runtime" data-ko="도구와 모델">Tools and models</a></li>
-          </ul>
-        </div>
-        <div class="span-2 footer__col">
-          <h3 data-ko="문서">Docs</h3>
-          <ul>
-            <li><a href="https://github.com/sbluemin/fleet-harness#readme" data-ko="README (EN)">README (EN)</a></li>
-            <li><a href="https://github.com/sbluemin/fleet-harness/blob/canary/README.ko.md" data-ko="README (KO)">README (KO)</a></li>
-            <li><a href="https://github.com/sbluemin/fleet-harness/blob/canary/runtime/fleet-desktop/README.md" data-ko="데스크톱 가이드">Desktop guide</a></li>
-          </ul>
-        </div>
-        <div class="span-2 footer__col">
-          <h3 data-ko="저장소">Project</h3>
-          <ul>
-            <li><a href="https://github.com/sbluemin/fleet-harness" data-ko="GitHub 저장소">GitHub</a></li>
-            <li><a href="https://github.com/sbluemin/fleet-harness/releases/latest" data-ko="릴리스">Releases</a></li>
-            <li><a href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.ko.md" data-ko="변경 기록">Changelog</a></li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer__legal">
-        <span>&copy; 2026 Fleet · MIT</span>
-        <div class="socials"></div>
-        <span class="credits" data-ko="화면은 격리된 데모 Console에서 촬영했습니다. 제품명과 로고는 각 소유자의 상표입니다.">Captured from an isolated demo Console. Product names and logos are trademarks of their owners.</span>
-      </div>
-    </div>
+    <p data-ko="MIT 라이선스. 화면은 모두 예시 데이터로 찍었습니다.">MIT license. Screenshots show Fleet with sample data.</p>
+    <ul>
+      <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/docs/guide.ko.md" data-ko="사용 안내서">User guide</a></li>
+      <li><a class="link" href="https://github.com/sbluemin/fleet-harness#readme" data-href-en="https://github.com/sbluemin/fleet-harness#readme" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/README.ko.md" data-ko="README">README</a></li>
+      <li><a class="link" href="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-en="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.md" data-href-ko="https://github.com/sbluemin/fleet-harness/blob/canary/CHANGELOG.ko.md" data-ko="변경 기록">Changelog</a></li>
+      <li><a class="link" href="https://github.com/sbluemin/fleet-harness/issues" data-ko="문제 알리기">Report a problem</a></li>
+      <li><a class="link" href="https://github.com/sbluemin/fleet-harness">GitHub</a></li>
+    </ul>
   </div>
 </footer>
+
 
 <script>
 (function () {
@@ -446,14 +328,8 @@
   var asked = params.get('lang');
   var lang = asked === 'ko' ? 'ko' : 'en';
 
-  var TITLES = {
-    en: 'Fleet · A local console for coding agents',
-    ko: 'Fleet · 내 컴퓨터에서 쓰는 코딩 에이전트 콘솔'
-  };
-  var DESCS = {
-    en: 'Run Claude Code, Codex, or Antigravity on your computer. Assign work to agents and review the results together in Fleet.',
-    ko: '내 컴퓨터에서 Claude Code, Codex, Antigravity로 작업하세요. 여러 에이전트에게 일을 나눠 맡기고 한곳에서 결과를 검토할 수 있습니다.'
-  };
+  var TITLES = { en: 'Fleet · Hand coding work to AI agents', ko: 'Fleet · 코딩은 AI 에이전트에게 맡기세요' };
+  var DESCS = { en: 'Hand coding work to Claude Code, Codex or Antigravity agents on your computer, then check the evidence before you call it done.', ko: '내 컴퓨터의 Claude Code, Codex, Antigravity 에이전트에게 코딩을 맡기고 증거를 보고 확정하세요.' };
 
   function applyLang(next, updateUrl) {
     lang = next;
@@ -475,6 +351,17 @@
     document.querySelectorAll('img[data-alt-ko]').forEach(function (img) {
       if (img.dataset.altEn === undefined) img.dataset.altEn = img.alt;
       img.alt = lang === 'ko' ? img.dataset.altKo : img.dataset.altEn;
+    });
+
+    document.querySelectorAll('img[data-src-ko]').forEach(function (img) {
+      if (img.dataset.srcEn === undefined) { img.dataset.srcEn = img.getAttribute('src'); img.dataset.srcsetEn = img.getAttribute('srcset') || ''; }
+      if (img.dataset.srcsetEn) img.setAttribute('srcset', lang === 'ko' ? img.dataset.srcsetKo : img.dataset.srcsetEn);
+      img.setAttribute('src', lang === 'ko' ? img.dataset.srcKo : img.dataset.srcEn);
+    });
+
+    document.querySelectorAll('source[data-srcset-ko]').forEach(function (source) {
+      if (source.dataset.srcsetEn === undefined) source.dataset.srcsetEn = source.getAttribute('srcset');
+      source.setAttribute('srcset', lang === 'ko' ? source.dataset.srcsetKo : source.dataset.srcsetEn);
     });
 
     document.querySelectorAll('a[data-href-ko]').forEach(function (a) {

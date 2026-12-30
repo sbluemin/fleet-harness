@@ -5,151 +5,126 @@
 <h1 align="center">Fleet</h1>
 
 <p align="center">
-  Run coding agents on your own machine. Give them a goal and review their work in one place.
+  <b>Hand coding work to AI agents. Check the evidence before you call it done.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/sbluemin/fleet-harness/releases/latest"><img src="https://img.shields.io/github/v/release/sbluemin/fleet-harness?style=flat-square&color=c9a455&label=release" alt="Latest release"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-5c9e92?style=flat-square" alt="MIT license"></a>
   <a href="https://sbluemin.github.io/fleet-harness/"><img src="https://img.shields.io/badge/site-sbluemin.github.io-2b2f38?style=flat-square" alt="Project site"></a>
-  <img src="https://img.shields.io/badge/node-20.19%2B-3b5998?style=flat-square" alt="Node.js 20.19+">
-  <img src="https://img.shields.io/badge/desktop-macOS%20%7C%20Windows-4a5568?style=flat-square" alt="Desktop for macOS and Windows">
 </p>
 
 <p align="center">
   <b>English</b> · <a href="README.ko.md">한국어</a>
 </p>
 
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#accounts-and-models">Accounts and models</a> ·
-  <a href="#remote-access">Remote access</a> ·
-  <a href="#documentation">Documentation</a>
-</p>
+Fleet is an app for running Claude Code, Codex and Antigravity agents on your computer. You ask for a result. Fleet passes it to the agent in charge of that project and brings the work back with screenshots or test results attached.
+
+It’s for people who use coding agents on more than one project and don’t want to watch every session. Questions and finished work that need you wait in one list, **My turn**.
 
 <p align="center">
-  <img src=".github/commodore.webp" alt="Atlas reporting buoy status beside the Goals panel in Fleet Console" width="100%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/hero-en-phone.webp">
+    <img src="docs/assets/hero-en.webp" alt="A finished objective in Fleet. Both success criteria have evidence, and the Complete button is waiting for the person." width="100%" />
+  </picture>
 </p>
 
-## Quick start
+## How work moves
 
-Fleet needs at least one agent CLI on the host computer. Choose Claude Code, Codex, or Antigravity (`agy`). On macOS and Windows, you can install a CLI from Models → CLI runtimes.
+**You → Admiral → Commodore → Commander → Commodore’s review → You**
+
+**1. You ask Admiral.** Say what you want and what you need to see before you sign off. Admiral suggests one of your Commodores and waits for your approval.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/ask-en-phone.webp">
+    <img src="docs/assets/ask-en.webp" alt="Admiral suggests giving the CSV download request to Atlas and shows an Approve and send button" width="85%" />
+  </picture>
+</p>
+
+**2. A Commander does the work.** The Commodore in charge of the project sets the success criteria and starts a Commander. The Commander attaches evidence to each criterion.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/work-en-phone.webp">
+    <img src="docs/assets/work-en.webp" alt="The Commander reports that the button is on the page. One of two success criteria has evidence." width="85%" />
+  </picture>
+</p>
+
+**3. You check the result.** The Commodore reviews the evidence first and can close the objective itself. If you want the final say, ask for it in your request. The result then waits in My turn, where you complete it or return it.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/review-en-phone.webp">
+    <img src="docs/assets/review-en.webp" alt="The evidence viewer showing the orders page with its new Download CSV button" width="85%" />
+  </picture>
+</p>
+
+### Who does what
+
+- **Admiral**: Takes any request, suggests who should handle it and reports back.
+- **Commodore**: Stays in charge of a project or another area of your work. Each one has its own folders and memory. You can message a Commodore directly.
+- **Commander**: Reports to a Commodore and works on one objective at a time. Other agents can join as members to share the work.
+
+## Get started
+
+You need an account with Claude, Codex or Antigravity. One is enough. An Anthropic API key works too.
+
+> [!IMPORTANT]
+> Agents edit files and run commands in the folders you give them without asking each time. Start with a project you keep in Git.
 
 ### Desktop app
 
-Download [Fleet Console Desktop for macOS or Windows](https://github.com/sbluemin/fleet-harness/releases/latest). On first launch, the app sets up Node.js and starts your local Console.
+1. Download the [latest release](https://github.com/sbluemin/fleet-harness/releases/latest). Choose the `.dmg` for a Mac with Apple silicon or the `.exe` for Windows x64. There is no app for Intel Macs.
+2. Install and open the app, called **Fleet Console**. The first launch sets up everything it needs, including Node.js.
+3. Follow Admiral. Pick an AI and sign in, name your first Commodore, then send your first request. If the AI’s command-line tool is missing, Fleet installs it.
+4. Choose your project folder when Fleet asks for it. It works in that folder, not in a copy.
+
+<p align="center">
+  <img src="docs/assets/start-en.webp" alt="Admiral asking the person to pick Claude, Codex or Antigravity on first launch" width="420" />
+</p>
 
 ### Terminal and browser
 
-With Node.js 20.19 or later, run these commands and open the address printed by `fleet console`.
+Use this on Linux, or if you prefer a browser. You need Node.js 20.19 or later and the command-line tool for your AI: [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://developers.openai.com/codex/cli) or [Antigravity](https://antigravity.google/docs).
 
 ```bash
 npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz
 fleet console
 ```
 
-### Your first Objective
+1. Open the address that `fleet console` prints.
+2. Go to **Models → Provider connections** and sign in.
+3. Select **+ → New Commodore**. To add your project, select the folder button beside the chat, then **Add Theater**. Now send your first request.
 
-1. Open Models in the sidebar. Connect your account under Provider connections and add a model to the routing pool.
-2. Create or select a Commodore and add your project folder as a Theater. Each Commodore keeps its own folders and memory.
-3. Describe the outcome you want. For example, “Keep each buoy on the map when it goes offline. Test it with the North Sound data.”
+### Your first request
 
-## Features
+Try “Take a look at my project.” When you’re ready to change something, say what proof you want:
 
-### Objectives
+> Let customers download their orders as a CSV file. I want to see the button on the page and a passing test before I sign off.
 
-A Commander splits each Objective into up to 50 missions and assigns them to agents. Review the plan, progress, and results beside the conversation.
+## When you need more
 
-Select a Commander in the sidebar to open the Objective panel. Select the same row again to open chat.
+- [Follow several objectives](docs/guide.md#follow-the-work) or [ask several Commodores to discuss a plan](docs/guide.md#discuss-a-plan-with-several-commodores)
+- [Let agents use a browser or other apps](docs/guide.md#browser-and-apps)
+- [Work on a server over SSH, or in WSL](docs/guide.md#other-computers)
+- [Choose models and accounts](docs/guide.md#models-and-accounts)
 
-<p align="center">
-  <img src=".github/objective.webp" alt="Mission progress and test results for the North Sound buoy map" width="100%" />
-</p>
+## Good to know
 
-### The World
-
-Meet your Commodores in a 3D village. Open the Quest Board to see which Objectives are in progress.
-
-Turn on The World in Settings → Experiments.
-
-<p align="center">
-  <img src=".github/world.webp" alt="A Commodore exploring a snow-covered village in The World" width="100%" />
-</p>
-
-### Desktop Companion
-
-See what needs your approval, answer or review, hand off work, and plan an operation from your desktop without opening the main window. Commodores and Objectives open in Fleet Console.
-
-In Fleet Desktop, turn on Desktop Companion in Settings → Experiments. This also enables The World. The default chat shortcut is `Alt+Shift+M`.
-
-<p align="center">
-  <img src=".github/companion.webp" alt="Admiral asking how to display offline buoys in Desktop Companion" width="100%" />
-</p>
-
-### Network
-
-Search a Commodore’s memory to find a past decision. Follow its source back to the original Objective conversation.
-
-<p align="center">
-  <img src=".github/neural-atlas.webp" alt="Atlas’s memory map linking a buoy’s last known position to field notes" width="100%" />
-</p>
-
-### TaskForce
-
-Bring Commodores from different projects into one discussion. Once you agree on a plan, turn it into an Objective.
-
-<p align="center">
-  <img src=".github/taskforce.webp" alt="Three Commodores discussing how to mark an offline buoy on the map" width="100%" />
-</p>
-
-### Fleet Browser and Computer Use
-
-In Fleet Desktop, type `@` in chat to point an agent to a browser tab. Each Commodore has its own tabs. Sign-ins are shared.
-
-Computer Use lets agents work in different apps at the same time on macOS and Windows. It’s on by default, but each Objective needs permission. Manage it in Settings → Computer Use.
-
-<p align="center">
-  <img src=".github/browser.webp" alt="The @ menu in chat beside a buoy map in Fleet Browser" width="100%" />
-</p>
-
-## Accounts and models
-
-Use the role recommendations in Models to choose a model and reasoning effort, or let Fleet choose automatically.
-
-- Claude Code and Codex use a separate CLI home per account. Antigravity uses one dedicated home.
-- Anthropic API keys go to a separate, signed-out Claude Code session through the launch environment. Fast mode is disabled.
-- Fleet doesn’t import sign-ins or plugins from your personal CLI home. After upgrading, sign in again for each subscription account.
-
-Switching accounts or providers starts a new CLI conversation, as does restarting Console. Fleet keeps your history and Objective boards.
-
-## Remote access
-
-Console listens on localhost by default. It stores sessions, memory, and settings under `~/.fleet` on the host computer.
-
-To pair Fleet Desktop or the Fleet app on iOS or Android, turn on Remote access in Settings. Browsers can only open a local Console.
-
-On your phone, choose **Scan QR code** in Fleet and scan the code shown on your computer. You can also choose a QR image or paste the single-use `fleet://join?code=...` link into Fleet on mobile or Desktop within 15 minutes. The app checks the TLS certificate fingerprint before sending the pairing request.
-
-## CLI reference
-
-```bash
-fleet models [--json]  # List models (read-only, edit in Models)
-fleet console          # Start local Console server (start | stop | restart | status)
-fleet update           # Update Fleet Console (add --check to inspect without installing)
-fleet status           # Check local Console server status
-```
+- **Your data.** Fleet keeps conversations, memory and settings in `~/.fleet` on the computer it runs on. The content your agents work with goes to the AI provider you choose.
+- **Network.** Fleet accepts connections only from the same computer until you turn on [Remote access](docs/guide.md#other-computers).
+- **Closing and quitting.** Agents keep working after you close the browser tab or app window. Quitting the app stops them, and so does `fleet console stop`.
+- **Updates.** Run `fleet update` if you installed from the terminal.
 
 ## Documentation
 
-- [Project Website](https://sbluemin.github.io/fleet-harness/)
-- [Console Guide](runtime/fleet-console/README.md)
-- [Desktop Guide](runtime/fleet-desktop/README.md)
-- [Fleet Development Reference](docs/fleet-development-reference.md)
+- [User guide](docs/guide.md)
 - [Changelog](CHANGELOG.md)
-- [Latest Release](https://github.com/sbluemin/fleet-harness/releases/latest)
+- [Report a problem](https://github.com/sbluemin/fleet-harness/issues)
+- For developers: [Console](runtime/fleet-console/README.md) · [Desktop](runtime/fleet-desktop/README.md) · [Development reference](docs/fleet-development-reference.md)
 
-<sub>Screenshots show Fleet running with sample data.</sub>
+<sub>Screenshots show Fleet with sample data.</sub>
 
 ## License
 
