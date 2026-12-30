@@ -134,6 +134,7 @@ export interface MeadowSceneHandle {
   syncPondFish(speciesIds: readonly string[]): void;
   /** 마을별 바이옴(벚꽃/단풍/설원·성채/초원) 국지 낙화·낙엽·눈송이·민들레 파티클을 동기화한다. */
   syncVillageBiomeParticles(villages: readonly VillageBiomeParticleTarget[]): void;
+  raycastGround(raycaster: Raycaster): Vector3 | null;
   getGroundHeight(x: number, z: number): number;
   /** 좌표가 수면 위(지역 연못·습지·온천·바다·시냇물)이면 수면 높이 y를, 아니면 `null`을 반환한다. */
   getWaterLevel(x: number, z: number): number | null;

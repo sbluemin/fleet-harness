@@ -90,6 +90,7 @@ export interface OperationFlagFxInput {
 }
 
 export interface LandingPreviewInput {
+  readonly guideFrom?: Vector3 | null;
   readonly x: number;
   readonly z: number;
   /** 선택적 지면 높이. 미지정 시 `getGroundHeight(x, z)`를 자동 샘플링한다. */
@@ -1650,13 +1651,15 @@ export function createLivingWorkflowFx(
   // 10. 별빛 비행(`F`) 중 지면/마을 호버 유성 착지 예고 링 + 별빛 낙하 비콘 (0-GC)
   const landingPreviewGroup = new Group();
   landingPreviewGroup.visible = false;
+  const guideMat = createFxMaterial(0.92, NormalBlending, 0xffb321);
+  guideMat.depthTest = false;
+  const guideDots = addInstances(opTrajGeo, guideMat, 24, 12);
   const landingRingGeo = new PlaneGeometry(6.4, 6.4);
   landingRingGeo.rotateX(-Math.PI * 0.5);
+  // 눈밭에서도 색이 날아가지 않고 돌출된 바위 너머로 보정된 착지점을 읽을 수 있게 한다.
   const landingRingMat = new ShaderMaterial({
-    ...ADDITIVE_FX,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    ...DOUBLE_SIDED_FX,
+    depthTest: false,
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: 0 },
@@ -1666,7 +1669,8 @@ export function createLivingWorkflowFx(
     fragmentShader: LANDING_PREVIEW_RING_FRAGMENT,
   });
   const landingRingMesh = new Mesh(landingRingGeo, landingRingMat);
-  landingRingMesh.position.y = 0.14;
+  const landingUp = new Vector3(0, 1, 0);
+  const landingNormal = new Vector3();
   landingRingMesh.frustumCulled = false;
   landingRingMesh.renderOrder = 11;
 
@@ -1783,13 +1787,6 @@ export function createLivingWorkflowFx(
 
   const landingPreviewState = {
     active: false,
-    targetX: 0,
-    targetY: 0,
-    targetZ: 0,
-    currentX: 0,
-    currentY: 0,
-    currentZ: 0,
-    hasExplicitY: false,
     targetScale: 1.0,
     currentScale: 1.0,
     opacity: 0,
@@ -2270,25 +2267,36 @@ export function createLivingWorkflowFx(
   function setLandingPreview(position: LandingPreviewInput | null): void {
     if (!position) {
       landingPreviewState.active = false;
+      guideDots.visible = false;
       return;
     }
     const nextY = position.y !== undefined ? position.y : getGroundHeight(position.x, position.z);
     const nextScale = position.scale !== undefined ? Math.max(0.45, Math.min(2.2, position.scale)) : 1.0;
     const nextAccent = position.accentHex ?? 0xfde047;
-    const wasHidden = landingPreviewState.opacity <= 0.01;
-
     landingPreviewState.active = true;
-    landingPreviewState.targetX = position.x;
-    landingPreviewState.targetY = nextY;
-    landingPreviewState.targetZ = position.z;
-    landingPreviewState.hasExplicitY = position.y !== undefined;
     landingPreviewState.targetScale = nextScale;
-
-    if (wasHidden) {
-      landingPreviewState.currentX = position.x;
-      landingPreviewState.currentY = nextY;
-      landingPreviewState.currentZ = position.z;
-      landingPreviewState.currentScale = nextScale;
+    if (landingPreviewState.opacity <= 0.01) landingPreviewState.currentScale = nextScale;
+    // 비탈에서 링만 기울인다. 빛기둥은 수직으로 두고, 중심은 보간 없이 클릭 목적지에 고정한다.
+    const { x, z } = position;
+    landingPreviewGroup.position.set(x, nextY, z);
+    landingNormal.set(
+      getGroundHeight(x - 0.5, z) - getGroundHeight(x + 0.5, z),
+      1,
+      getGroundHeight(x, z - 0.5) - getGroundHeight(x, z + 0.5),
+    ).normalize();
+    landingRingMesh.quaternion.setFromUnitVectors(landingUp, landingNormal);
+    const from = position.guideFrom;
+    guideDots.visible = !!from;
+    if (from) {
+      const end = landingPreviewGroup.position;
+      const count = Math.min(24, Math.ceil(from.distanceTo(end) / 0.65));
+      for (let i = 0; i < count; i++) {
+        tmpPos.lerpVectors(from, end, i / count);
+        tmpMat.makeScale(0.6, 0.6, 0.6).setPosition(tmpPos);
+        guideDots.setMatrixAt(i, tmpMat);
+      }
+      guideDots.count = count;
+      guideDots.instanceMatrix.needsUpdate = true;
     }
     if (landingPreviewState.accentHex !== nextAccent) {
       landingPreviewState.accentHex = nextAccent;
@@ -3574,29 +3582,17 @@ export function createLivingWorkflowFx(
       opTrajInst.visible = false;
     }
 
-    // 10) 별빛 비행(`F`) 유성 착지 예고 링 갱신 (0-GC 부드러운 위치 추적 + 페이드 인/아웃)
+    // 10) 별빛 비행(`F`) 유성 착지 예고 링 갱신 (페이드 인/아웃)
     const targetPreviewOpacity = landingPreviewState.active ? 1.0 : 0.0;
     const opacitySpeed = landingPreviewState.active ? 14.0 : 10.5;
     landingPreviewState.opacity +=
       (targetPreviewOpacity - landingPreviewState.opacity) * (1 - Math.exp(-safeDt * opacitySpeed));
     if (landingPreviewState.opacity > 0.005) {
-      const followAlpha = 1 - Math.exp(-safeDt * 24.0);
-      landingPreviewState.currentX += (landingPreviewState.targetX - landingPreviewState.currentX) * followAlpha;
-      landingPreviewState.currentZ += (landingPreviewState.targetZ - landingPreviewState.currentZ) * followAlpha;
-      const resolvedY = landingPreviewState.hasExplicitY
-        ? landingPreviewState.targetY
-        : getGroundHeight(landingPreviewState.currentX, landingPreviewState.currentZ);
-      landingPreviewState.currentY += (resolvedY - landingPreviewState.currentY) * followAlpha;
       landingPreviewState.currentScale +=
         (landingPreviewState.targetScale - landingPreviewState.currentScale) * (1 - Math.exp(-safeDt * 12.0));
 
       const breath = 1.0 + Math.sin(elapsed * 4.2) * 0.045;
       const ringScale = landingPreviewState.currentScale * breath;
-      landingPreviewGroup.position.set(
-        landingPreviewState.currentX,
-        landingPreviewState.currentY,
-        landingPreviewState.currentZ,
-      );
       landingRingMesh.scale.set(ringScale, 1.0, ringScale);
       landingBeamMesh.scale.set(landingPreviewState.currentScale, 1.0, landingPreviewState.currentScale);
       landingRingMat.uniforms["uTime"]!.value = elapsed;
@@ -3907,6 +3903,8 @@ export function createLivingWorkflowFx(
     fwRocketInst.dispose();
     fwSparkInst.dispose();
     opTrajInst.dispose();
+    guideDots.dispose();
+    guideMat.dispose();
     memoryFireflyInst.dispose();
     memoryBookmarkInst.dispose();
     memoryWindowGlowInst.dispose();

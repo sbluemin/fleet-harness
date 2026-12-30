@@ -1,5 +1,6 @@
 import { Group } from "three";
 import { type RegionStage, type RegionStageContext } from "../region-contract.js";
+import { indexAlpineSurface } from "./alpine-ground-pick.js";
 import { addMountain } from "./alpine-cliffs.js";
 import { createAlpineSolidMaterial } from "./alpine-materials.js";
 import { addFoothill } from "./alpine-foothill.js";
@@ -20,9 +21,14 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   ice.addArch();
   addLightsAndFlags();
   const updateWaterAndTrail = ice.addWater();
+  const snow = ice.groundSurfaces.map(indexAlpineSurface);
 
   return {
     root,
+    raycastGround(raycaster, hits) {
+      for (const pick of mountain.surfaces) pick(raycaster, hits);
+      for (const pick of snow) pick(raycaster, hits);
+    },
     update(frame) {
       nearDrawnAt.set(ctx, frame.elapsed);
       if (mountain.group.children.length) mountainDrawnAt.set(ctx, frame.elapsed);
@@ -47,6 +53,11 @@ export function createAlpineFar(ctx: RegionStageContext): RegionStage {
 
   return {
     root,
+    raycastGround(raycaster, hits) {
+      if (mountain.group.visible) {
+        for (const pick of mountain.surfaces) pick(raycaster, hits);
+      }
+    },
     update(frame) {
       // 근경이 켜지는 거리(120)보다 안쪽에서 바꿔 빈 순간이 생기지 않게 한다.
       const showFar = frame.edgeDistance > 100;

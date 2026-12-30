@@ -1143,6 +1143,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const { sample: sampleClueConditions, control: clueControl, clue, invitation } = useCollectionClue(store);
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const lastHoverPickRef = useRef(0);
+  const flightPickRef = useRef<{
+    x: number;
+    y: number;
+    picked: ReturnType<WorldRuntimeHandle["pickFlightLandingAt"]>;
+    playerX: number;
+    playerY: number;
+    playerZ: number;
+  } | null>(null);
+
   const nextPropCheck = useRef(0);
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
@@ -1158,6 +1169,37 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     playerWorldPosRef.current.x = px;
     playerWorldPosRef.current.z = pz;
     if (overviewModeRef.current) {
+      const hover = flightPickRef.current;
+      if (hover && !pointerDownRef.current && now - lastHoverPickRef.current >= HOVER_PICK_THROTTLE_MS
+        && (Math.hypot(px - hover.playerX, pz - hover.playerZ) > 0.35
+          || Math.abs(positions.playerWorldY - hover.playerY) > 1)) {
+        lastHoverPickRef.current = now;
+        hover.playerX = px;
+        hover.playerY = positions.playerWorldY;
+        hover.playerZ = pz;
+        const picked = runtimeRef.current?.pickFlightLandingAt(hover.x, hover.y) ?? null;
+        hover.picked = picked;
+        runtimeRef.current?.setLandingPreview(picked);
+        const hitDistrict = picked?.district ?? null;
+        const hitVillage = hitDistrict
+          ? villagesRef.current.find((v) => v.id === hitDistrict.villageId) ?? null
+          : picked?.village ?? null;
+        if (hitVillage) {
+          const actor = actorsRef.current.find(
+            (a) => a.role === "commodore" && a.commodoreId === hitVillage.commodoreId,
+          ) ?? null;
+          const rootRect = rootRef.current?.getBoundingClientRect();
+          setSkyHoverTarget({
+            village: hitVillage,
+            district: hitDistrict,
+            actor,
+            x: rootRect ? hover.x - rootRect.left : hover.x,
+            y: rootRect ? hover.y - rootRect.top : hover.y,
+          });
+        } else if (skyHoverTargetRef.current !== null) {
+          setSkyHoverTarget(null);
+        }
+      }
       const nextArea = resolveWorldPlaceLabel(px, pz, villagesRef.current, getWorldT(deps.commodore.language()));
       if (nextArea !== flightAreaLabelRef.current) {
         flightAreaLabelRef.current = nextArea;
@@ -2166,7 +2208,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
         },
         onNearActorChanged: (id) => setNearWorldActor(id),
-        onOverviewAutoExit: () => setOverviewMode(false),
+        onOverviewAutoExit: () => {
+          // Q로 이미 접지했다. 급강하 대기 배너를 띄우지 않는다.
+          prevFlightBannerOverviewRef.current = false;
+          setOverviewMode(false);
+        },
         onCampfireStandUp: () => setSittingAtCampfire(false),
         onActivitySeatChange: (seat) => {
           setActiveActivitySeat(seat);
@@ -2523,6 +2569,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     const wasOverview = prevFlightBannerOverviewRef.current;
     prevFlightBannerOverviewRef.current = store.overviewMode;
+    flightPickRef.current = null;
     runtimeRef.current?.setOverviewMode(store.overviewMode);
     if (store.overviewMode && !wasOverview) {
       const origin = resolveWorldPlaceLabel(
@@ -4494,9 +4541,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, showLandedFlightNav, showTravelingFlightNav, snapshot.actors.length, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
-  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
-  const lastHoverPickRef = useRef(0);
-
   const handleCanvasPointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     pointerDownRef.current = { x: e.clientX, y: e.clientY };
@@ -4543,13 +4587,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       syncHoveredActor(null);
       syncPlayerHover(false);
       if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
+      flightPickRef.current = null;
       runtimeRef.current?.setLandingPreview(null);
       return;
     }
-    const now = performance.now();
-    if (now - lastHoverPickRef.current < HOVER_PICK_THROTTLE_MS) return;
-    lastHoverPickRef.current = now;
-
     // 하늘 비행(`overviewMode`) 중 공중 호버 스캔 카드 & 3D 유성 착지 예고 링 갱신 (#11)
     if (snap.overviewMode) {
       if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
@@ -4557,58 +4598,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       syncPlayerHover(false);
       if (snap.skyQuickMenu) {
         if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
+        flightPickRef.current = null;
         runtimeRef.current?.setLandingPreview(null);
         return;
       }
-      const hitDistrict = runtimeRef.current?.pickDistrictAt(e.clientX, e.clientY) ?? null;
-      const hitVillage = hitDistrict
-        ? villagesRef.current.find((v) => v.id === hitDistrict.villageId) ?? null
-        : runtimeRef.current?.pickVillageAt(e.clientX, e.clientY) ?? null;
-      if (hitVillage) {
-        const actor = actorsRef.current.find(
-          (a) => a.role === "commodore" && a.commodoreId === hitVillage.commodoreId,
-        ) ?? null;
-        const rootRect = rootRef.current?.getBoundingClientRect();
-        setSkyHoverTarget({
-          village: hitVillage,
-          district: hitDistrict,
-          actor,
-          x: rootRect ? e.clientX - rootRect.left : e.clientX,
-          y: rootRect ? e.clientY - rootRect.top : e.clientY,
-        });
-        if (hitDistrict) {
-          runtimeRef.current?.setLandingPreview({
-            x: hitDistrict.x,
-            z: hitDistrict.z,
-            scale: 1.15,
-          });
-        } else {
-          const entryDist = Math.max(2.35, Math.min(hitVillage.radius - 2.65, hitVillage.radius * 0.42));
-          runtimeRef.current?.setLandingPreview({
-            x: hitVillage.x + Math.cos(hitVillage.gateAngle) * entryDist,
-            z: hitVillage.z + Math.sin(hitVillage.gateAngle) * entryDist,
-            scale: 1.35,
-          });
-        }
-      } else {
-        if (skyHoverTargetRef.current !== null) {
-          setSkyHoverTarget(null);
-        }
-        const groundPt = runtimeRef.current?.pickGroundPointAt(e.clientX, e.clientY) ?? null;
-        if (groundPt) {
-          runtimeRef.current?.setLandingPreview({
-            x: groundPt.x,
-            z: groundPt.z,
-            scale: 1.0,
-          });
-        } else {
-          runtimeRef.current?.setLandingPreview(null);
-        }
-      }
+      // 클릭 직전 같은 좌표로 오는 이동 이벤트는 화면에 보이는 착지점을 그대로 둔다.
+      const last = flightPickRef.current;
+      if (last && last.x === e.clientX && last.y === e.clientY) return;
+      flightPickRef.current = {
+        x: e.clientX, y: e.clientY, picked: null,
+        playerX: Infinity, playerY: Infinity, playerZ: Infinity,
+      };
       return;
     }
 
     if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
+
+    const now = performance.now();
+    if (now - lastHoverPickRef.current < HOVER_PICK_THROTTLE_MS) return;
+    lastHoverPickRef.current = now;
 
     // 캐릭터 3D 호버 판정 (공유 SDF 외곽 아웃라인 · 커서 피드백, NPC 우선 → 제독 → 구역)
     const hitActorId = runtimeRef.current?.pickActorAt(e.clientX, e.clientY) ?? null;
@@ -4654,6 +4662,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [syncHoveredActor, syncPlayerHover]);
 
   const handleCanvasPointerLeave = useCallback(() => {
+    flightPickRef.current = null;
     if (getWorldStoreSnapshot().hoveredDistrictId !== null) {
       setHoveredDistrict(null);
     }
@@ -4672,6 +4681,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleCanvasPointerUp = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
     const start = pointerDownRef.current;
     pointerDownRef.current = null;
+    const hover = flightPickRef.current;
+    flightPickRef.current = null;
     const snap = getWorldStoreSnapshot();
     if (!start || snap.lifecycle !== "open") return;
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 6) return;
@@ -4720,46 +4731,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         openQuestBoard();
         return;
       }
-      const hitVillage = runtimeRef.current?.pickVillageAt(e.clientX, e.clientY) ?? null;
-      if (hitVillage) {
-        showTravelingFlightNav({
-          originLabel: takeoffOriginLabelRef.current,
-          destinationLabel: hitVillage.label,
-          fromSky: true,
-        });
-        runtimeRef.current?.diveToPoint(hitVillage.x, hitVillage.z, {
-          lookAtX: hitVillage.x,
-          lookAtZ: hitVillage.z,
-        });
+      const picked = hover?.picked && hover.x === e.clientX && hover.y === e.clientY
+        ? hover.picked
+        : runtimeRef.current?.pickFlightLandingAt(e.clientX, e.clientY);
+      if (picked) {
+        const { village, district, landing } = picked;
+        const parent = district ? villagesRef.current.find((v) => v.id === district.villageId) : null;
+        const destinationLabel = village?.label ?? (district
+          ? (parent ? `${parent.label} · ${district.label}` : district.label)
+          : resolveWorldPlaceLabel(landing.x, landing.z, villagesRef.current, getWorldT(deps.commodore.language())));
+        showTravelingFlightNav({ originLabel: takeoffOriginLabelRef.current, destinationLabel, fromSky: true });
+        runtimeRef.current?.diveToPoint(landing);
         setOverviewMode(false);
-        return;
-      }
-      const hitFlightDistrict = runtimeRef.current?.pickDistrictAt(e.clientX, e.clientY) ?? null;
-      if (hitFlightDistrict) {
-        const parentVillage = villagesRef.current.find((v) => v.id === hitFlightDistrict.villageId) ?? null;
-        showTravelingFlightNav({
-          originLabel: takeoffOriginLabelRef.current,
-          destinationLabel: parentVillage ? `${parentVillage.label} · ${hitFlightDistrict.label}` : hitFlightDistrict.label,
-          fromSky: true,
-        });
-        runtimeRef.current?.diveToPoint(hitFlightDistrict.x, hitFlightDistrict.z, {
-          lookAtX: hitFlightDistrict.x,
-          lookAtZ: hitFlightDistrict.z,
-        });
-        setOverviewMode(false);
-        return;
-      }
-      const groundPt = runtimeRef.current?.pickGroundPointAt(e.clientX, e.clientY) ?? null;
-      if (groundPt) {
-        const dest = resolveWorldPlaceLabel(groundPt.x, groundPt.z, villagesRef.current, getWorldT(deps.commodore.language()));
-        showTravelingFlightNav({
-          originLabel: takeoffOriginLabelRef.current,
-          destinationLabel: dest,
-          fromSky: true,
-        });
-        runtimeRef.current?.diveToPoint(groundPt.x, groundPt.z);
-        setOverviewMode(false);
-        return;
       }
       return;
     }

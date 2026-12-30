@@ -1,4 +1,4 @@
-import type { Color, Group, Material, MeshStandardMaterial, Object3D, Texture, Vector3 } from "three";
+import type { Color, Group, Intersection, Material, MeshStandardMaterial, Object3D, Raycaster, Texture, Vector3 } from "three";
 import type { WorldGraphicsQuality } from "../../../shared/world-types.js";
 import type { WorldAssetRegistry } from "../world-asset-registry.js";
 
@@ -161,6 +161,8 @@ export interface RegionFrame {
 }
 
 export interface RegionStage {
+  /** 땅 메쉬를 덮는 실제 착지 표면. 건물·나무 같은 소품은 제외한다. */
+  raycastGround?(raycaster: Raycaster, hits: Intersection[]): void;
   /** 원점이 지역 중심(y = 0)인 그룹. 배치는 틀이 한다. */
   readonly root: Group;
   update?(frame: RegionFrame): void;

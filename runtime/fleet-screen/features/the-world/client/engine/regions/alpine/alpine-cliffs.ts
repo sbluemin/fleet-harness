@@ -1,4 +1,5 @@
 import { Group, Mesh, MeshStandardMaterial, SRGBColorSpace, TextureLoader } from "three";
+import { indexAlpineSurface } from "./alpine-ground-pick.js";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { loadNavalModel } from "../naval-base/load-model.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
@@ -62,6 +63,7 @@ function createRidgeMaterial(ledges: MeshStandardMaterial | null) {
  */
 export function addMountain(root: Group, near: boolean) {
   const group = new Group();
+  const surfaces: ReturnType<typeof indexAlpineSurface>[] = [];
   root.add(group);
   const url = near
     ? worldAsset("regions/alpine/mountain.glb.gz")
@@ -98,6 +100,7 @@ export function addMountain(root: Group, near: boolean) {
       mesh.material.dispose();
       mesh.material = ledges && mesh.name === "Ledges" ? ledges : ridge;
       mesh.receiveShadow = true;
+      surfaces.push(indexAlpineSurface(mesh));
       // 큰 그림자는 산 본체만 드리운다. 길가의 작은 눈턱 밑 그늘은 정점에 구웠다.
       mesh.castShadow = near && mesh.material === ridge;
     });
@@ -107,6 +110,7 @@ export function addMountain(root: Group, near: boolean) {
 
   return {
     group,
+    surfaces,
     dispose() {
       disposed = true;
       ridge.map?.dispose();

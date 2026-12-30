@@ -1,4 +1,4 @@
-import type { Object3D, Scene } from "three";
+import type { Intersection, Object3D, Scene } from "three";
 
 import { distanceToBrookEdge } from "./brook-geometry.js";
 import { getUnitGeometries } from "./instanced-buckets.js";
@@ -175,6 +175,7 @@ export function createMeadowScene(
   setupRegionStages(ctx);
   setupPropBatches(ctx);
   setupSightCulling(ctx);
+  const groundHits: Intersection[] = [];
   mountSceneRoot(ctx);
   if (rangeSpanFor() !== undefined) ctx.range.farTreeModels = createFarTreeModels(ctx);
 
@@ -232,6 +233,16 @@ export function createMeadowScene(
     syncPondFish: (speciesIds) => syncPondFish(ctx, speciesIds),
     syncVillageBiomeParticles(villages) {
       syncVillageBiomeParticlesInternal(ctx, villages);
+    },
+    raycastGround(raycaster) {
+      groundHits.length = 0;
+      ctx.terrain.terrainTiles.raycast(raycaster, groundHits);
+      ctx.regions.regionStages.raycastGround(raycaster, groundHits);
+      let first: Intersection | undefined;
+      for (const hit of groundHits) {
+        if (!first || hit.distance < first.distance) first = hit;
+      }
+      return first?.point ?? null;
     },
     getGroundHeight: (x, z) => getGroundHeight(ctx, x, z),
     getWaterLevel: (x, z) => getWaterLevel(ctx, x, z),
