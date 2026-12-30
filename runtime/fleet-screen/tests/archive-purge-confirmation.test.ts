@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import { ApiError } from "../features/execution/client/objective-records.js";
 import { type ObjectiveDescription, type ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../core/client/src/runtime/fleet.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 
 vi.mock("../core/client/src/integration/feature-registry.js", () => ({ useFeatureRegistry: () => ({ archiveSections: [] }) }));
 const mocks = vi.hoisted(() => ({ fetchArchive: vi.fn(), preview: vi.fn(), purge: vi.fn(), undo: vi.fn(), restore: vi.fn(), saveSetting: vi.fn() }));
@@ -34,8 +36,8 @@ describe("archive destructive action safeguards", () => {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
     const onPurged = vi.fn(); const onRefused = vi.fn();
-    await act(async () => { root.render(createElement(ArchivePurgeButton, {
-      targetId: "root", title: "root", currentRevision: props.currentRevision, preview: async () => confirmation,
+    await act(async () => { root.render(createElement(ArchivePurgeButton<ObjectivePurgeConfirmation, unknown>, {
+      title: "root", currentRevision: props.currentRevision, preview: async () => confirmation,
       purge: props.purge, onStart: vi.fn(), onRefused, onPurged,
     })); });
     cleanup = () => { act(() => root.unmount()); container.remove(); };
@@ -121,16 +123,16 @@ describe("archive destructive action safeguards", () => {
     const repeated = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
     await act(async () => { deleteButton.dispatchEvent(repeated); });
     expect(repeated.defaultPrevented).toBe(true); expect(pending).toBe(false);
-    await act(async () => { deleteButton.click(); await refreshObjectiveArchive(); });
+    await act(async () => { deleteButton.click(); await refreshObjectiveArchive(null); });
     expect(mocks.purge, document.querySelector(".archive-sheet")?.textContent ?? "").toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(row("a").querySelector(".archive-sheet-undo"));
-    await act(async () => { (document.activeElement as HTMLButtonElement).click(); await refreshObjectiveArchive(); });
+    await act(async () => { (document.activeElement as HTMLButtonElement).click(); await refreshObjectiveArchive(null); });
     expect(document.activeElement).toBe(row("a").querySelector(".archive-sheet-restore"));
     const again = await revealDelete();
     await act(async () => { again.click(); });
-    await act(async () => { row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!.click(); await refreshObjectiveArchive(); });
+    await act(async () => { row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!.click(); await refreshObjectiveArchive(null); });
     // 서버 만료 사건으로 줄이 사라지는 경계. 만료 시간과 디스크 무결성은 host 대표 시험이 맡는다.
-    await act(async () => { entries.shift(); pending = false; revision += 1; await refreshObjectiveArchive(); });
+    await act(async () => { entries.shift(); pending = false; revision += 1; await refreshObjectiveArchive(null); });
     expect(document.activeElement).toBe(row("b").querySelector(".archive-sheet-restore"));
     const nextRepeat = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
     await act(async () => { document.activeElement!.dispatchEvent(nextRepeat); });
@@ -142,17 +144,64 @@ describe("archive destructive action safeguards", () => {
       entries.splice(entries.indexOf(entry), 1); revision += 1;
       return { rootObjectiveId: id, objectiveRecords: [{ ...entry.objectiveRecord, ...({ restoredDormant: true }) }] };
     });
-    await act(async () => { row("b").querySelector<HTMLButtonElement>(".archive-sheet-restore")!.click(); await refreshObjectiveArchive(); });
+    await act(async () => { row("b").querySelector<HTMLButtonElement>(".archive-sheet-restore")!.click(); await refreshObjectiveArchive(null); });
     expect(document.querySelector(".archive-sheet")).not.toBeNull();
     expect(document.activeElement).toBe(row("c").querySelector(".archive-sheet-restore"));
     expect(row("b").querySelector(".archive-sheet-open")).not.toBeNull();
+  });
+
+  it("lists every machine's archive together and restores and deletes each objective only on the machine that keeps it", async () => {
+    for (const mock of Object.values(mocks)) mock.mockReset();
+    const store = (id: string, kind: "home" | "remote") => createServerStore({
+      connection: createFakeServerConnection({ id, kind, label: id, accessPath: kind === "home" ? "loopback" : "ssh", status: "open" }), screenStorage: testStorage!.storage,
+    });
+    const machines = [store("home", "home"), store("build-box", "remote")];
+    const unbind = bindFleetForTest(machines);
+    // One moment for all of them: the list is newest first, and reads can straddle a millisecond.
+    const archivedAt = Date.now();
+    const kept = new Map(machines.map((server) => [server.id, ["1", "2"].map((n) => `${server.id}-${n}`)]));
+    mocks.fetchArchive.mockImplementation(async (_theater: undefined, _signal: undefined, server: ServerStore) => ({
+      total: 2, revision: server.id === "home" ? 3 : 8,
+      entries: kept.get(server.id)!.map((id) => ({ location: "archived", rootObjectiveId: id, archivedAt,
+        objectiveRecord: { id, commodoreId: `c-${server.id}`, theaterId: "theater", title: id, ts: { createdAt: 1, updatedAt: 1 } } })),
+    }));
+    mocks.preview.mockImplementation(async (id: string, _signal: undefined, server: ServerStore) => ({ targetId: id, objectiveIds: [id], revision: server.id === "home" ? 3 : 8 }));
+    mocks.purge.mockImplementation(async (confirmation: ObjectivePurgeConfirmation) => ({ objectiveIds: confirmation.objectiveIds, purgeId: confirmation.targetId, purgeAt: Date.now() + 10_000, revision: 9 }));
+    mocks.restore.mockImplementation(async (id: string, _signal: undefined, server: ServerStore) => {
+      kept.set(server.id, kept.get(server.id)!.filter((item) => item !== id));
+      return { rootObjectiveId: id, objectiveRecords: [] };
+    });
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    cleanup = () => { act(() => root.unmount()); container.remove(); unbind(); for (const server of machines) server.dispose(); };
+    await act(async () => { root.render(createElement(ArchiveContent, { deps: { commodores: [] } })); });
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-objective-id="${id}"]`)!;
+    const pick = async (...ids: string[]) => { for (const id of ids) await act(async () => { row(id).querySelector<HTMLButtonElement>('[role="checkbox"]')!.click(); }); };
+    const footer = (name: string) => container.querySelector<HTMLButtonElement>(`.archive-sheet-selection ${name}`)!;
+    const sentTo = (mock: typeof mocks.purge) => mock.mock.calls.map((call) => [typeof call[0] === "string" ? call[0] : (call[0] as ObjectivePurgeConfirmation).targetId, (call[2] as ServerStore).id]);
+    expect(container.querySelectorAll(".archive-sheet-item")).toHaveLength(4);
+    expect(row("build-box-1").textContent).toContain("build-box");
+    // Each machine keeps its own retention.
+    expect(container.querySelectorAll(".archive-retention")).toHaveLength(2);
+
+    await pick("home-1", "build-box-1");
+    await act(async () => { footer(".archive-sheet-purge").click(); });
+    expect(mocks.purge).not.toHaveBeenCalled();
+    await act(async () => { footer(".archive-sheet-purge").click(); });
+    expect(sentTo(mocks.purge)).toEqual([["home-1", "home"], ["build-box-1", "build-box"]]);
+    expect(container.querySelectorAll(".archive-sheet-undo")).toHaveLength(2);
+
+    await pick("home-2", "build-box-2");
+    await act(async () => { footer(".archive-sheet-restore").click(); });
+    expect(sentTo(mocks.restore)).toEqual([["home-2", "home"], ["build-box-2", "build-box"]]);
+    expect(container.querySelectorAll(".archive-sheet-open")).toHaveLength(2);
   });
 
   it("blocks invalid custom retention days and requires confirmation when items would be deleted immediately", async () => {
     mocks.saveSetting.mockReset().mockResolvedValue(true);
     const DAY = 86_400_000;
     const now = Date.now();
-    hydrateGlobalSettings({ archiveRetentionDays: 30 } as never);
+    hydrateGlobalSettings({ archiveRetentionDays: 30 } as never, null);
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
     const onOpenChange = vi.fn();
@@ -191,12 +240,12 @@ describe("archive destructive action safeguards", () => {
     await act(async () => { confirmBox.click(); });
     expect(applyBtn().getAttribute("aria-disabled")).toBeNull();
     await act(async () => { applyBtn().click(); });
-    expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", 14);
+    expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", 14, null);
   });
 
   it("blocks enabling or changing retention while archive snapshot is unloaded, but still allows turning it off", async () => {
     mocks.saveSetting.mockReset().mockResolvedValue(true);
-    hydrateGlobalSettings({ archiveRetentionDays: 30 } as never);
+    hydrateGlobalSettings({ archiveRetentionDays: 30 } as never, null);
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
     cleanup = () => { act(() => root.unmount()); container.remove(); };
@@ -219,6 +268,6 @@ describe("archive destructive action safeguards", () => {
     await act(async () => { chips[0]!.click(); });
     expect(applyBtn().getAttribute("aria-disabled")).toBeNull();
     await act(async () => { applyBtn().click(); });
-    expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", null);
+    expect(mocks.saveSetting).toHaveBeenCalledExactlyOnceWith("archiveRetentionDays", null, null);
   });
 });

@@ -4,7 +4,7 @@ import { createServerBucket } from "../../../../core/client/src/runtime/server-b
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /**
- * 사이드바에서 지휘관 목록이 펼쳐진 사령관 묶음 — 서버별 저장소(`server.storage`)에 기억해 새로고침·재시작·서버 전환 뒤에도 유지한다.
+ * 사이드바에서 지휘관 목록이 펼쳐진 사령관 묶음 — 서버별 저장소(`server.storage`)에 기억해 새로고침·재시작 뒤에도 유지한다.
  * 다른 사령관으로 옮겨도 이미 펼친 목록은 유지하고(`noteCommanderNavigated`), 자기 대화가 서 있는 활성 사령관을 다시 누르면(`reselectCommander`) 그 사령관만 접거나 펼친다.
  * 저장이 막히면 이번 화면에서만 기억한다.
  */
@@ -60,16 +60,6 @@ const commanderExpansionBucket = createServerBucket<CommanderExpansionBucket>({
   dispose: disposeBucket,
 });
 
-function resolveBucket(target?: ServerStore | null): CommanderExpansionBucket {
-  return commanderExpansionBucket.current(target);
-}
-
-commanderExpansionBucket.subscribeActive((nextStore, reason, previousStore) => {
-  if (reason !== "initial" && previousStore !== nextStore) {
-    emitOpen();
-  }
-});
-
 function subscribeOpen(listener: () => void): () => void {
   openListeners.add(listener);
   return () => { openListeners.delete(listener); };
@@ -91,9 +81,9 @@ function commitOpen(bucket: CommanderExpansionBucket, next: ReadonlySet<string>)
  */
 export function noteCommanderNavigated(
   commodoreId: string,
-  server?: ServerStore | null,
+  server: ServerStore | null,
 ): void {
-  const bucket = resolveBucket(server);
+  const bucket = commanderExpansionBucket.of(server);
   if (bucket.open.has(commodoreId)) return;
   commitOpen(bucket, new Set([...bucket.open, commodoreId]));
 }
@@ -104,9 +94,9 @@ export function noteCommanderNavigated(
  */
 export function reselectCommander(
   commodoreId: string,
-  server?: ServerStore | null,
+  server: ServerStore | null,
 ): void {
-  const bucket = resolveBucket(server);
+  const bucket = commanderExpansionBucket.of(server);
   const next = new Set(bucket.open);
   if (next.has(commodoreId)) next.delete(commodoreId);
   else next.add(commodoreId);
@@ -114,23 +104,18 @@ export function reselectCommander(
 }
 
 /** 그 사령관의 목록을 펼친다 — 다른 사령관은 건드리지 않는다. */
-export function ensureCommanderExpanded(commodoreId: string, server?: ServerStore | null): void {
-  const bucket = resolveBucket(server);
+export function ensureCommanderExpanded(commodoreId: string, server: ServerStore | null): void {
+  const bucket = commanderExpansionBucket.of(server);
   if (bucket.open.has(commodoreId)) return;
   commitOpen(bucket, new Set([...bucket.open, commodoreId]));
 }
 
-export function readCommanderExpanded(server?: ServerStore | null): ReadonlySet<string> {
-  return resolveBucket(server).open;
+export function readCommanderExpanded(server: ServerStore | null): ReadonlySet<string> {
+  return commanderExpansionBucket.of(server).open;
 }
 
-/** `server` 를 주면 화면의 서버가 아니어도 그 서버에서 펼쳐 둔 목록을 읽는다. */
-export function useCommanderExpanded(server?: ServerStore | null): ReadonlySet<string> {
-  const active = commanderExpansionBucket.useActive();
-  const bucket = server ? commanderExpansionBucket.forServer(server) : active;
-  const getSnapshot = useCallback(
-    () => bucket.open,
-    [bucket],
-  );
+export function useCommanderExpanded(): ReadonlySet<string> {
+  const bucket = commanderExpansionBucket.use();
+  const getSnapshot = useCallback(() => bucket.open, [bucket]);
   return useSyncExternalStore(subscribeOpen, getSnapshot, getSnapshot);
 }

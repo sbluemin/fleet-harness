@@ -23,7 +23,7 @@ import { createObjectiveArchiveCoordinator } from "../../../features/objectives/
 import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/objectives/host/archive/objective-archive-routes.js";
 import { createAvatarRouter, createAvatarStore, forgetAvatars, pruneAvatars } from "../../../features/commodore/host/avatars.js";
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { createFleetSidebarHandler, createWorkbench, createWorkbenchRoutes } from "../../../features/workbench/host/index.js";
+import { createFleetSidebarHandlers, createWorkbench, createWorkbenchRoutes, type FleetSidebarHandlers } from "../../../features/workbench/host/index.js";
 import type { ConsolePathPort } from "../../../features/commodore/host/theaters/path-port.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -138,6 +138,7 @@ import { createConsoleFailureLog } from "./failure-log.js";
 import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js";
 import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/workbench/shared/sidebar";
+import { FLEET_SIDEBAR_PATH } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { upgradeConsoleData } from "./data-upgrade.js";
 import { ensureConsoleServerId } from "./server-id.js";
 import { createAntigravityQuotaCacheStore } from "../../../features/quota/host/antigravity-cache.js";
@@ -596,7 +597,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const consoleSettingsStore = createConsoleSettingsStore({ file: durablePaths.file("settings") });
   const antigravityQuotaCache = createAntigravityQuotaCacheStore({ file: () => durablePaths.file("antigravityQuota") });
   const avatarStore = createAvatarStore(() => durablePaths.file("avatars"));
-  const workbench = createWorkbench({ file: () => durablePaths.file("workbench"), events: { publish: (channel, payload) => publishPluginEvent(channel, payload) } });
+  let fleetSidebarHandlers: FleetSidebarHandlers | undefined;
+  const workbench = createWorkbench({ file: () => durablePaths.file("workbench"), oldSidebarFile: () => durablePaths.file("workbenchOldSidebar"), events: { publish: (channel, payload) => publishPluginEvent(channel, payload) } });
   const agentOptions = createAgentOptionsService(consoleSettingsStore);
   const tryServeStaticConsole = createStaticConsoleHandler(release.packageRoot, {
     getActiveTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
@@ -2262,8 +2264,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     return false;
   }
 
-  const handleFleetSidebar = createFleetSidebarHandler({ workbench, http: { readJsonBody, writeJson }, security: { isTerminalAuthorized } });
-
   function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     let pathname = getPathname(req);
     /**
@@ -2322,11 +2322,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       machineRelay.handleRequest(req, res, pathname);
       return;
     }
-    if (pathname === UNIFIED_SIDEBAR_PATH) {
-      const current = listenerForRequest(req);
-      // 통합 배치는 이 콘솔을 집으로 보는 Desktop의 것이다. 원격 리스너에 열면 그 머신의 배치가 된다.
-      if (!current || current.audience !== "local") { writeJson(res, 404, { error: "not_found" }); return; }
-      void handleFleetSidebar(req, res);
+    if (pathname === UNIFIED_SIDEBAR_PATH || pathname === FLEET_SIDEBAR_PATH) {
+      // 함대의 배치는 이 컴퓨터의 화면과, 이 콘솔에 직접 짝지은 기기에만 준다. 메인을 거쳐 온 요청에는 이 머신이 함대의 메인이 아니다.
+      const local = listener?.audience === "local";
+      const handle = pathname === UNIFIED_SIDEBAR_PATH ? local && fleetSidebarHandlers?.computer : !local && !isRelayedRequest(req) && fleetSidebarHandlers?.device;
+      if (!handle) { writeJson(res, 404, { error: "not_found" }); return; }
+      void handle(req, res);
       return;
     }
     if (pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
@@ -3777,6 +3778,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(routePath, (context) => context.pathname === routePath ? route.handler(context) : false);
         executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Commodore", gate: "origin-write", transport: "http" });
       }
+      fleetSidebarHandlers = createFleetSidebarHandlers({
+        workbench, rows: commodore.sidebarRows, describeRowError: commodoreErrorResponse, http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
+      });
       const workbenchRoutes = createWorkbenchRoutes({
         workbench, rows: commodore.sidebarRows, snapshot: commodore.listSnapshot,
         canWriteConversation: (key) => key.startsWith("session:commodore:commodore:") ? writableCommodore(key.slice("session:commodore:commodore:".length)) : key.startsWith("operation:") ? writableObjectiveAppearance(key.slice("operation:".length)) : true,

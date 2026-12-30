@@ -3,6 +3,7 @@ import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@f
 import qrcode from "qrcode-generator";
 
 import { fetchRemoteAccessStatus } from "../../settings/client/global-settings-api.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
 import type { RemoteAccessLink } from "./contracts.js";
 
@@ -35,6 +36,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
   readonly openerRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
+  const machine = useMachine();
   const layerId = usePopupLayerId();
   const [remainingMs, setRemainingMs] = useState(() => Math.max(0, link.expiresAt - Date.now()));
   const [phase, setPhase] = useState<PairPhase>(() => (link.expiresAt <= Date.now() ? "expired" : "waiting"));
@@ -109,7 +111,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
     let stopped = false;
 
     const poll = () => {
-      void fetchRemoteAccessStatus(controller.signal)
+      void fetchRemoteAccessStatus(controller.signal, machine)
         .then((status) => {
           if (stopped) return;
           if (status.links.some((entry) => entry.id === link.id)) {
@@ -146,7 +148,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [link.expiresAt, link.id, phase]);
+  }, [link.expiresAt, link.id, machine, phase]);
 
   const copy = () => {
     void navigator.clipboard.writeText(link.link).then(() => setCopied(true)).catch(() => setCopied(false));

@@ -1,9 +1,9 @@
 import * as React from "react";
 
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import {
-  isConnectionSwitchedError,
   isNoActiveConnectionError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
@@ -34,8 +34,8 @@ class TerminalModelAuthApiError extends Error {
   }
 }
 
-async function fetchModelAuthState(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ModelAuthState> {
-  const response = await requestServer("/api/v1/model-auth/state", { signal }, targetStore);
+async function fetchModelAuthState(signal: AbortSignal | undefined, server: ServerStore | null): Promise<ModelAuthState> {
+  const response = await requestTo(server, "/api/v1/model-auth/state", { signal });
   await assertOk(response);
   return assertModelAuthState(await response.json(), response.status);
 }
@@ -43,28 +43,24 @@ async function fetchModelAuthState(signal?: AbortSignal, targetStore?: ServerSto
 async function signInModelProvider(
   provider: string,
   apiKey: string,
-  signal?: AbortSignal,
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
 ): Promise<ModelAuthMutationResult> {
-  const response = await requestServer(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
+  const response = await requestTo(server, `/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey }),
-    signal,
-  }, targetStore);
+  });
   await assertOk(response);
   return assertMutationResult(await response.json(), response.status);
 }
 
 async function signOutModelProvider(
   provider: string,
-  signal?: AbortSignal,
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
 ): Promise<ModelAuthMutationResult> {
-  const response = await requestServer(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
+  const response = await requestTo(server, `/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
     method: "DELETE",
-    signal,
-  }, targetStore);
+  });
   await assertOk(response);
   return assertMutationResult(await response.json(), response.status);
 }
@@ -125,7 +121,10 @@ interface ModelAuthStoreState {
 interface ModelAuthBucket {
   snapshot: ModelAuthStoreState;
   requestGeneration: number;
+  readonly listeners: Set<Listener>;
 }
+
+type Listener = () => void;
 
 function createInitialSnapshot(): ModelAuthStoreState {
   return {
@@ -141,51 +140,43 @@ const modelAuthBucket = createServerBucket<ModelAuthBucket>({
   create: () => ({
     snapshot: createInitialSnapshot(),
     requestGeneration: 0,
+    listeners: new Set(),
   }),
   dispose: (bucket) => {
     bucket.requestGeneration += 1;
     bucket.snapshot = createInitialSnapshot();
+    bucket.listeners.clear();
   },
 });
 
-type Listener = () => void;
-
-const listeners = new Set<Listener>();
-
-function emit(): void {
-  for (const listener of [...listeners]) listener();
-}
-
-modelAuthBucket.subscribeActive((_, reason) => {
-  if (reason === "initial") return;
-  emit();
-});
-
+/** 가장 가까운 `MachineScope`의 자격. */
 export function useModelAuthStore(): ModelAuthStoreState {
-  const activeServer = useOptionalActiveServerStore();
-  const read = () => modelAuthBucket.current(activeServer).snapshot;
-  return React.useSyncExternalStore(subscribe, read, read);
+  const machine = useMachine();
+  const on = React.useCallback((listener: Listener) => subscribe(listener, machine), [machine]);
+  const read = React.useCallback(() => getModelAuthStoreState(machine), [machine]);
+  return React.useSyncExternalStore(on, read, read);
 }
 
-export function getModelAuthStoreState(targetStore?: ServerStore | null): ModelAuthStoreState {
-  return modelAuthBucket.current(targetStore).snapshot;
+export function getModelAuthStoreState(server: ServerStore | null): ModelAuthStoreState {
+  return modelAuthBucket.of(server).snapshot;
 }
 
-export function subscribe(listener: Listener): () => void {
+export function subscribe(listener: Listener, server: ServerStore | null): () => void {
+  const { listeners } = modelAuthBucket.of(server);
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-export async function loadModelAuth(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<void> {
-  const { server: originStore, bucket } = modelAuthBucket.resolve(targetStore);
+export async function loadModelAuth(signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  const bucket = modelAuthBucket.of(server);
   const generation = ++bucket.requestGeneration;
   setBucketSnapshot(bucket, { loading: true, error: null });
   try {
-    const state = await fetchModelAuthState(signal, originStore);
+    const state = await fetchModelAuthState(signal, server);
     if (generation !== bucket.requestGeneration) return;
     setBucketSnapshot(bucket, { loading: false, state, error: null });
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       if (generation === bucket.requestGeneration) setBucketSnapshot(bucket, { loading: false, error: null });
       return;
     }
@@ -194,18 +185,18 @@ export async function loadModelAuth(signal?: AbortSignal, targetStore?: ServerSt
   }
 }
 
-export async function signInModel(provider: string, apiKey: string, targetStore?: ServerStore | null): Promise<boolean> {
-  const { server: originStore, bucket } = modelAuthBucket.resolve(targetStore);
+export async function signInModel(provider: string, apiKey: string, server: ServerStore | null): Promise<boolean> {
+  const bucket = modelAuthBucket.of(server);
   const generation = ++bucket.requestGeneration;
   setBucketSnapshot(bucket, { busyProvider: provider, error: null });
   try {
-    const result = await signInModelProvider(provider, apiKey, undefined, originStore);
+    const result = await signInModelProvider(provider, apiKey, server);
     if (generation !== bucket.requestGeneration) return true;
     setBucketSnapshot(bucket, { state: result.state, busyProvider: null, error: null });
-    await refreshLaunchMetadata(originStore);
+    await refreshLaunchMetadata(server);
     return true;
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       if (generation === bucket.requestGeneration) setBucketSnapshot(bucket, { busyProvider: null, error: null });
       return false;
     }
@@ -215,18 +206,18 @@ export async function signInModel(provider: string, apiKey: string, targetStore?
   }
 }
 
-export async function signOutModel(provider: string, targetStore?: ServerStore | null): Promise<boolean> {
-  const { server: originStore, bucket } = modelAuthBucket.resolve(targetStore);
+export async function signOutModel(provider: string, server: ServerStore | null): Promise<boolean> {
+  const bucket = modelAuthBucket.of(server);
   const generation = ++bucket.requestGeneration;
   setBucketSnapshot(bucket, { busyProvider: provider, error: null });
   try {
-    const result = await signOutModelProvider(provider, undefined, originStore);
+    const result = await signOutModelProvider(provider, server);
     if (generation !== bucket.requestGeneration) return true;
     setBucketSnapshot(bucket, { state: result.state, busyProvider: null, error: null });
-    await refreshLaunchMetadata(originStore);
+    await refreshLaunchMetadata(server);
     return true;
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       if (generation === bucket.requestGeneration) setBucketSnapshot(bucket, { busyProvider: null, error: null });
       return false;
     }
@@ -236,9 +227,9 @@ export async function signOutModel(provider: string, targetStore?: ServerStore |
   }
 }
 
-async function refreshLaunchMetadata(originStore: ServerStore | null): Promise<void> {
+async function refreshLaunchMetadata(server: ServerStore | null): Promise<void> {
   try {
-    hydrateAgentClis(await fetchAgentState(undefined, originStore), originStore);
+    hydrateAgentClis(await fetchAgentState(undefined, server), server);
   } catch {
     // A later bootstrap refreshes metadata if this best-effort request fails.
   }
@@ -246,7 +237,7 @@ async function refreshLaunchMetadata(originStore: ServerStore | null): Promise<v
 
 function setBucketSnapshot(bucket: ModelAuthBucket, patch: Partial<ModelAuthStoreState>): void {
   bucket.snapshot = { ...bucket.snapshot, ...patch };
-  emit();
+  for (const listener of [...bucket.listeners]) listener();
 }
 
 function toErrorMessage(error: unknown): string {

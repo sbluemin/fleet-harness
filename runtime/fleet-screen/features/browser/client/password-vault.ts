@@ -1,5 +1,5 @@
 import { normalizeBrowserPasswordOrigin } from "@fleet-console/protocol/desktop/browser-passwords";
-import { requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 /** 설정 화면이 다루는 비밀번호 메타데이터. 원문은 여기 담지 않는다. */
@@ -31,41 +31,41 @@ export class PasswordVaultError extends Error {
 
 const ROOT = "/api/v1/browser/passwords";
 
-export async function loadPasswordVault(targetStore?: ServerStore | null): Promise<PasswordVaultView> {
-  return asVault(await send("GET", ROOT, undefined, targetStore));
+export async function loadPasswordVault(server: ServerStore | null): Promise<PasswordVaultView> {
+  return asVault(await send("GET", ROOT, undefined, server));
 }
 
-export async function savePasswordOffer(enabled: boolean, targetStore?: ServerStore | null): Promise<boolean> {
-  const body = await send("POST", `${ROOT}/settings`, { enabled }, targetStore);
+export async function savePasswordOffer(enabled: boolean, server: ServerStore | null): Promise<boolean> {
+  const body = await send("POST", `${ROOT}/settings`, { enabled }, server);
   return record(body)?.offerToSave === true;
 }
 
 /** 호출한 쪽이 화면을 떠날 때 이 문자열을 버려야 한다. 이 모듈은 보관하지 않는다. */
-export async function revealSavedPassword(id: string, targetStore?: ServerStore | null): Promise<string> {
-  const body = await send("POST", `${ROOT}/reveal`, { id }, targetStore);
+export async function revealSavedPassword(id: string, server: ServerStore | null): Promise<string> {
+  const body = await send("POST", `${ROOT}/reveal`, { id }, server);
   const password = record(body)?.password;
   if (typeof password !== "string" || password.length === 0) throw new PasswordVaultError("browser_request_failed");
   return password;
 }
 
-export async function copySavedPassword(id: string, targetStore?: ServerStore | null): Promise<void> {
-  await send("POST", `${ROOT}/copy`, { id }, targetStore);
+export async function copySavedPassword(id: string, server: ServerStore | null): Promise<void> {
+  await send("POST", `${ROOT}/copy`, { id }, server);
 }
 
-export async function saveSavedPassword(input: { readonly origin: string; readonly username: string; readonly password: string }, targetStore?: ServerStore | null): Promise<void> {
-  await send("POST", `${ROOT}/save`, input, targetStore);
+export async function saveSavedPassword(input: { readonly origin: string; readonly username: string; readonly password: string }, server: ServerStore | null): Promise<void> {
+  await send("POST", `${ROOT}/save`, input, server);
 }
 
-export async function updateSavedPassword(input: { readonly id: string; readonly username: string; readonly origin?: string; readonly password?: string }, targetStore?: ServerStore | null): Promise<void> {
-  await send("POST", `${ROOT}/update`, input, targetStore);
+export async function updateSavedPassword(input: { readonly id: string; readonly username: string; readonly origin?: string; readonly password?: string }, server: ServerStore | null): Promise<void> {
+  await send("POST", `${ROOT}/update`, input, server);
 }
 
-export async function deleteSavedPassword(id: string, targetStore?: ServerStore | null): Promise<void> {
-  await send("POST", `${ROOT}/delete`, { id }, targetStore);
+export async function deleteSavedPassword(id: string, server: ServerStore | null): Promise<void> {
+  await send("POST", `${ROOT}/delete`, { id }, server);
 }
 
-export async function removeNeverSaveOrigin(origin: string, targetStore?: ServerStore | null): Promise<readonly string[]> {
-  const body = await send("DELETE", `${ROOT}/never-save`, { origin }, targetStore);
+export async function removeNeverSaveOrigin(origin: string, server: ServerStore | null): Promise<readonly string[]> {
+  const body = await send("DELETE", `${ROOT}/never-save`, { origin }, server);
   const origins = record(body)?.neverSaveOrigins;
   return Array.isArray(origins) ? origins.filter((item): item is string => typeof item === "string") : [];
 }
@@ -90,13 +90,13 @@ export function passwordOriginDraft(raw: string): string | null {
   return normalizeBrowserPasswordOrigin(`https://${trimmed}`);
 }
 
-async function send(method: string, path: string, body?: unknown, targetStore?: ServerStore | null): Promise<unknown> {
-  const response = await requestServer(path, {
+async function send(method: string, path: string, body: unknown, server: ServerStore | null): Promise<unknown> {
+  const response = await requestTo(server, path, {
     method,
     cache: "no-store",
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
-  }, targetStore);
+  });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const code = record(data)?.error;

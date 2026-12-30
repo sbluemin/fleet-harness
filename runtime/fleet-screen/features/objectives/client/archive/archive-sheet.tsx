@@ -1,23 +1,25 @@
 import { SwarmGlyph } from "../swarm-glyph.js";
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { isDomElement, PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveDescription, type ObjectivePendingPurge, type ObjectivePurgeConfirmation, type ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveArchiveSnapshot, type ObjectiveDescription, type ObjectivePendingPurge, type ObjectivePurgeConfirmation, type ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { ARCHIVE_RETENTION_MAX_DAYS, ARCHIVE_RETENTION_MIN_DAYS, type ArchiveRetentionDays } from "../../../../core/client/src/integration/types.js";
 
 import { closeSettingsModal, getSettingsSurfaceIntent, SettingsSectionEscape } from "../../../settings/client/settings-door.js";
-import { loadGlobalSettings, setGlobalSettingsField, useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, loadGlobalSettings, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
 import { useSettingsRevealKey } from "../../../settings/client/settings-search-index.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
-import { observeArchiveSection, openRestoredObjective, refreshObjectiveArchive, useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
+import { observeArchiveSection, openRestoredObjective, refreshObjectiveArchive, useFleetArchives } from "../../../../core/client/src/integration/objective-archive.js";
 import { fetchObjectiveRecords } from "../../../../core/client/src/integration/api.js";
-import { getState, hydrateObjectiveRecords } from "../../../../core/client/src/integration/store.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { getServerConsoleState, hydrateServerObjectiveRecords } from "../../../../core/client/src/integration/store.js";
+import { MachineChip } from "../../../../core/client/src/chrome/components/machine-chip.js";
+import { machineLabelOf, useShownMachineLabel } from "../../../../core/client/src/runtime/machine-label.js";
+import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { useArchiveSections } from "./archive-entry.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 
@@ -94,7 +96,7 @@ function expiryBadgeOf(archivedAt: number, now: number, days: ArchiveRetentionDa
 }
 
 /**
- * 보관함 상단 자동 정리 정책 바·인라인 드로어. 고르기는 이 화면의 초안일 뿐이고, 서버 정책은 「적용」이
+ * 보관함 상단 자동 정리 정책 바·인라인 드로어. 가장 가까운 `MachineScope`의 머신 것 하나이고, 머신이 둘 이상이면 이름을 함께 적는다. 고르기는 이 화면의 초안일 뿐이고, 서버 정책은 「적용」이
  * 서버 응답을 받은 뒤에만 바뀐 것으로 말한다 — 스토어는 저장 중 값을 낙관적으로 얹으므로 저장 중에는 값 대신
  * 「저장 중」을 보인다. 실제 삭제는 서버의 주기 확인이 맡고, 여기서는 아무것도 지우지 않는다.
  */
@@ -102,7 +104,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   readonly open: boolean;
   readonly children?: ReactNode;
   readonly onOpenChange: (open: boolean) => void;
-  /** 자동 정리 대상(모든 사령관의 보관 루트 중 삭제 보류가 아닌 것)의 보관 시각. */
+  /** 자동 정리 대상(그 머신의 보관 루트 중 삭제 보류가 아닌 것)의 보관 시각. */
   readonly archivedAts: readonly number[];
   /** 보관 목록 스냅숏이 실제로 로드됐는지. 미로드·실패 상태에서는 즉시 삭제 영향을 계산할 수 없으므로 켜기·기간 변경을 막는다. */
   readonly archiveLoaded?: boolean;
@@ -110,6 +112,8 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   readonly onPreviewDaysChange?: (days: ArchiveRetentionDays | undefined) => void;
 }) {
   const t = useT();
+  const machine = useMachine();
+  const machineLabel = useShownMachineLabel(machine);
   const settings = useGlobalSettingsStore();
   const saving = settings.savingFields.has("archiveRetentionDays");
   const saved = settings.state?.archiveRetentionDays ?? null;
@@ -189,10 +193,10 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   const apply = async () => {
     if (applyBlocked) return;
     setResult(null);
-    const ok = await setGlobalSettingsField("archiveRetentionDays", draftDays);
+    const ok = await setGlobalSettingsField("archiveRetentionDays", draftDays, machine);
     // 실패는 「저장 안 됨」이 아니다 — 서버가 기록한 뒤 응답만 잃었을 수 있다. 스토어의 되돌림을 믿지 않고
     // 서버 값을 다시 읽어 요약이 실제 정책을 말하게 한다. 재조회까지 실패하면 실패 안내만 남는다.
-    if (!ok) { setUncertainSave(true); await loadGlobalSettings(); }
+    if (!ok) { setUncertainSave(true); await loadGlobalSettings(undefined, machine); }
     else setUncertainSave(false);
     setResult(ok ? "saved" : "failed");
     if (ok) {
@@ -201,6 +205,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
     }
   };
 
+  const named = (text: string) => machineLabel ? `${machineLabel} · ${text}` : text;
   const summary = saving ? t("archive.retention.saving")
     : uncertain ? t("archive.retention.summaryUncertain")
     : saved === null ? t("archive.retention.summaryOff") : t("archive.retention.summaryOn", { days: saved });
@@ -215,7 +220,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
 
   return <section className={`archive-retention${open ? " is-open" : ""}`} data-settings-item="archive-retention" aria-labelledby={titleId}>
     <div className="archive-retention-row">
-      {unavailable ? <span id={titleId} className="archive-retention-summary" aria-live="polite">{t("archive.retention.unavailable")}</span> : (
+      {unavailable ? <span id={titleId} className="archive-retention-summary" aria-live="polite">{named(t("archive.retention.unavailable"))}</span> : (
         <button
           ref={toggleRef}
           type="button"
@@ -227,7 +232,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
           onClick={() => { if (!saving) { setResult(null); onOpenChange(!open); } }}
         >
           <span className="archive-retention-dot" aria-hidden="true" />
-          <span id={titleId} className="archive-retention-summary" aria-live="polite">{summary}</span>
+          <span id={titleId} className="archive-retention-summary" aria-live="polite">{named(summary)}</span>
           <span className="archive-retention-toggle-action">{t(open ? "archive.retention.close" : "archive.retention.change")}</span>
         </button>
       )}
@@ -367,17 +372,36 @@ function ArchiveCommodoreAvatar({ id, label }: { readonly id: string; readonly l
 }
 
 const LOCALE_TAG: Readonly<Record<ConsoleLocale, string>> = { en: "en-US", ko: "ko-KR" };
+/** 보관 항목 하나와 그것을 보관한 머신. 복원과 삭제는 이 머신으로 보낸다. */
+interface ArchivedEntry {
+  readonly server: ServerStore | null;
+  readonly entry: ObjectiveDescription;
+}
 interface ArchiveCluster {
+  readonly server: ServerStore | null;
   readonly rootId: string;
   readonly root: ObjectiveDescription;
   readonly members: readonly string[];
   readonly archivedAt: number;
 }
-function clustersOf(entries: readonly ObjectiveDescription[]): readonly ArchiveCluster[] {
-  return entries.map((root) => ({ rootId: root.objectiveRecord.id, root,
+/** 목표 id는 함대에서 하나뿐이라 여러 머신의 것을 한 목록에 섞어도 겹치지 않는다. */
+function clustersOf(entries: readonly ArchivedEntry[]): readonly ArchiveCluster[] {
+  return entries.map(({ server, entry: root }) => ({ server, rootId: root.objectiveRecord.id, root,
     members: (root.objectiveRecord.sessions ?? []).map((child) => readObjectiveLaunch(child).sessionName ?? child.id.slice(0, 8)),
     archivedAt: root.archivedAt ?? 0,
   })).sort((a, b) => b.archivedAt - a.archivedAt);
+}
+/** 고른 목표를 머신마다 나눈다. 요청 하나는 한 머신의 것만 싣는다. */
+function byMachine(clusters: readonly ArchiveCluster[]): readonly { readonly server: ServerStore | null; readonly ids: readonly string[] }[] {
+  const groups = new Map<ServerStore | null, string[]>();
+  for (const { server, rootId } of clusters) groups.set(server, [...groups.get(server) ?? [], rootId]);
+  return [...groups].map(([server, ids]) => ({ server, ids }));
+}
+/** 머신마다 저장된 자동 정리 기간. 스냅숏이 문자열이라 다른 설정이 바뀌어도 다시 그리지 않는다. */
+function useRetentionDays(servers: readonly (ServerStore | null)[]): (server: ServerStore | null) => ArchiveRetentionDays {
+  const read = () => JSON.stringify(servers.map((server) => getGlobalSettingsStoreState(server).state?.archiveRetentionDays ?? null));
+  const days = JSON.parse(useSyncExternalStore(subscribeGlobalSettings, read, read)) as readonly ArchiveRetentionDays[];
+  return (server) => days[servers.indexOf(server)] ?? null;
 }
 function dayKeyOf(at: number): string {
   const date = new Date(at);
@@ -466,11 +490,12 @@ function Highlight({ text, query }: { readonly text: string; readonly query: str
 
 export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveContentDeps; readonly onClose?: () => void }) {
   const dismiss = onClose ?? closeSettingsModal;
-  const activeServer = useOptionalActiveServerStore();
   const t = useT();
   const locale = useConsoleLocale();
-  const archive = useObjectiveArchive();
-  const settings = useGlobalSettingsStore();
+  const archives = useFleetArchives();
+  const servers = useMemo(() => archives.map(({ server }) => server), [archives]);
+  const manyMachines = servers.length > 1;
+  const savedRetention = useRetentionDays(servers);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [target, setTarget] = useState(() => getSettingsSurfaceIntent().archiveTarget);
@@ -484,10 +509,11 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   // 복원 기록은 열린 시트 수명만 가진다. 원본 위치·날짜를 보존하고 다시 열면 사라진다.
-  const [restored, setRestored] = useState<readonly ObjectiveDescription[]>([]);
+  const [restored, setRestored] = useState<readonly ArchivedEntry[]>([]);
   const [notice, setNotice] = useState<CoreMessageKey | null>(null);
-  const [retentionOpen, setRetentionOpen] = useState(false);
-  useSettingsRevealKey("archive-retention", () => setRetentionOpen(true));
+  // 자동 정리 기간은 머신마다 따로다. 한 번에 하나만 펼치고, 미리 보기는 그 머신의 줄에만 비친다.
+  const [retentionMachine, setRetentionMachine] = useState<{ readonly server: ServerStore | null } | null>(null);
+  useSettingsRevealKey("archive-retention", () => setRetentionMachine({ server: servers[0] ?? null }));
   const [previewRetentionDays, setPreviewRetentionDays] = useState<ArchiveRetentionDays | undefined>(undefined);
   const [clock, setClock] = useState(Date.now());
   // 확정 응답의 영수증 — 뒤따르는 목록 새로고침이 실패해도 유예 동안 되돌리기를 보여 준다.
@@ -496,16 +522,20 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const focusRequest = useRef<{ id: string; index: number; kind: "next" | "restore" | "undo" } | null>(null);
   const lastFocused = useRef<{ id: string; index: number } | null>(null);
 
-  const savedRetention = settings.state?.archiveRetentionDays ?? null;
-  const effectiveRetentionDays: ArchiveRetentionDays = retentionOpen && previewRetentionDays !== undefined ? previewRetentionDays : savedRetention;
+  const retentionOf = (server: ServerStore | null): ArchiveRetentionDays =>
+    retentionMachine?.server === server && previewRetentionDays !== undefined ? previewRetentionDays : savedRetention(server);
+  const retentionOn = servers.some((server) => retentionOf(server) !== null);
 
   // 제공자 계약은 Theater만 안다. 사령관 소유권으로 추정하지 않고 별도의 「기타 보관」에 둔다.
   const theaterIds = [...new Set([...deps.commodores.flatMap((owner) => owner.theaters.map((theater) => theater.theaterId))])];
   const archiveSections = useArchiveSections(query, theaterIds);
   const other = archiveSections.filter((entry) => entry.count > 0);
   const sections = scope === "" || scope === "other" ? other : [];
-  const restoredIds = new Set(restored.map((entry) => entry.objectiveRecord.id));
-  const entries = [...(archive.snapshot?.entries ?? []).filter((entry) => !restoredIds.has(entry.objectiveRecord.id)), ...restored];
+  const restoredIds = new Set(restored.map(({ entry }) => entry.objectiveRecord.id));
+  const entries: readonly ArchivedEntry[] = [
+    ...archives.flatMap(({ server, archive }) => (archive.snapshot?.entries ?? []).filter((entry) => !restoredIds.has(entry.objectiveRecord.id)).map((entry) => ({ server, entry }))),
+    ...restored,
+  ];
   const allClusters = clustersOf(entries);
   const owners = [...deps.commodores];
   // 목록과 보관 스냅숏의 갱신 순서가 달라도 항목을 숨기거나 Theater에 소유권을 넘기지 않는다.
@@ -515,20 +545,20 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   }
   const ownerOf = (cluster: ArchiveCluster) => owners.find((owner) => owner.commodoreId === cluster.root.objectiveRecord.commodoreId);
   const theaterLabelOf = (cluster: ArchiveCluster) => ownerOf(cluster)?.theaters.find((theater) => theater.theaterId === cluster.root.objectiveRecord.theaterId)?.label;
-  const pendingOf = (id: string) => archive.snapshot?.pendingPurges?.find((batch) => batch.objectiveIds.includes(id))
+  const pendingOf = (id: string) => archives.flatMap(({ archive }) => archive.snapshot?.pendingPurges ?? []).find((batch) => batch.objectiveIds.includes(id))
     ?? receipts.find((entry) => entry.until > clock && entry.batch.objectiveIds.includes(id))?.batch;
 
   const matchesText = (cluster: ArchiveCluster) => {
     const node = cluster.root.objectiveRecord;
     if (target) return node.id === target.id;
-    const haystack = [node.title, ownerOf(cluster)?.label, theaterLabelOf(cluster), ...cluster.members].filter(Boolean).join(" ");
+    const haystack = [node.title, ownerOf(cluster)?.label, theaterLabelOf(cluster), manyMachines && cluster.server ? machineLabelOf(cluster.server) : null, ...cluster.members].filter(Boolean).join(" ");
     return haystack.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   };
   // 유예·복원 후에도 같은 위치에서 되돌리기·열기를 제공한다. 선택 대상에서만 제외한다.
   const matchesAge = (cluster: ArchiveCluster) => {
     if (ageFilter === "all") return true;
     if (ageFilter === "old30") return cluster.archivedAt < clock - 30 * RETENTION_DAY_MS;
-    if (ageFilter === "expiring") return expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) !== null;
+    if (ageFilter === "expiring") return expiryBadgeOf(cluster.archivedAt, clock, retentionOf(cluster.server)) !== null;
     return true;
   };
   const matches = (cluster: ArchiveCluster) => matchesText(cluster) && matchesAge(cluster);
@@ -548,21 +578,30 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const matchingCount = scopedGroups.reduce((sum, group) => sum + group.count, 0);
   const allMatchingCount = groups.reduce((sum, group) => sum + group.count, 0);
   const selectable = clusters.filter((cluster) => !restoredIds.has(cluster.rootId) && !pendingOf(cluster.rootId));
-  const selectedIds = selectable.filter((cluster) => selected.has(cluster.rootId)).map((cluster) => cluster.rootId);
+  const selectedClusters = selectable.filter((cluster) => selected.has(cluster.rootId));
+  const selectedIds = selectedClusters.map((cluster) => cluster.rootId);
   const scopedActive = allClusters.filter((cluster) => (!scope || cluster.root.objectiveRecord.commodoreId === scope)
     && !restoredIds.has(cluster.rootId) && !pendingOf(cluster.rootId) && matchesText(cluster));
   const old = scopedActive.filter((cluster) => cluster.archivedAt < clock - 30 * RETENTION_DAY_MS);
-  const expiringCount = effectiveRetentionDays === null ? 0 : scopedActive.filter((cluster) => expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) !== null).length;
+  const expiringCount = !retentionOn ? 0 : scopedActive.filter((cluster) => expiryBadgeOf(cluster.archivedAt, clock, retentionOf(cluster.server)) !== null).length;
   const selectedOwners = groups.map((group) => ({ label: group.owner.label, count: group.clusters.filter((cluster) => selectedIds.includes(cluster.rootId)).length })).filter((group) => group.count > 0);
-  // 자동 정리는 화면의 검색·범위와 무관하게 모든 사령관의 보관 루트가 대상이다(삭제 보류 중인 묶음은 서버도 건너뛴다).
-  const retentionTargets = (archive.snapshot?.entries ?? []).filter((entry) => !restoredIds.has(entry.objectiveRecord.id) && !pendingOf(entry.objectiveRecord.id)).map((entry) => entry.archivedAt ?? Number.NaN);
+  // 자동 정리는 화면의 검색·범위와 무관하게 그 머신의 모든 보관 루트가 대상이다(삭제 보류 중인 묶음은 서버도 건너뛴다).
+  const retentionTargets = (snapshot: ObjectiveArchiveSnapshot | null) => (snapshot?.entries ?? [])
+    .filter((entry) => !restoredIds.has(entry.objectiveRecord.id) && !pendingOf(entry.objectiveRecord.id)).map((entry) => entry.archivedAt ?? Number.NaN);
+  const anyPending = archives.some(({ archive }) => archive.snapshot?.pendingPurges?.length);
+  const loading = archives.some(({ archive }) => archive.loading && archive.snapshot === null);
+  const failed = archives.some(({ archive }) => archive.error && archive.snapshot === null);
+  const refreshError = archives.some(({ archive }) => archive.error);
 
-  useEffect(() => observeArchiveSection(activeServer), [activeServer]);
   useEffect(() => {
-    if (ageFilter === "expiring" && effectiveRetentionDays === null) setAgeFilter("all");
-  }, [ageFilter, effectiveRetentionDays]);
+    const offs = servers.map(observeArchiveSection);
+    return () => { for (const off of offs) off(); };
+  }, [servers.map((server) => server?.id ?? "").join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!archive.snapshot?.pendingPurges?.length && !receipts.length) return;
+    if (ageFilter === "expiring" && !retentionOn) setAgeFilter("all");
+  }, [ageFilter, retentionOn]);
+  useEffect(() => {
+    if (!anyPending && !receipts.length) return;
     setClock(Date.now());
     const timer = setInterval(() => {
       const now = Date.now();
@@ -570,7 +609,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
       setReceipts((previous) => previous.some((entry) => entry.until <= now) ? previous.filter((entry) => entry.until > now) : previous);
     }, 1000);
     return () => clearInterval(timer);
-  }, [archive.snapshot?.pendingPurges, receipts.length]);
+  }, [anyPending, receipts.length]);
   // 스냅숏·다른 창의 변경으로 사라진 줄의 초점도 삭제 단추로 보내지 않는다.
   useLayoutEffect(() => {
     let request = focusRequest.current;
@@ -580,7 +619,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     const row = rows.find((item) => item.dataset.objectiveId === request!.id);
     let target: HTMLElement | null = null;
     if (request.kind !== "next") target = row?.querySelector<HTMLElement>(request.kind === "undo" ? ".archive-sheet-undo" : ".archive-sheet-restore") ?? null;
-    if (request.kind !== "next" && row && !target && !archive.error) return;
+    if (request.kind !== "next" && row && !target && !refreshError) return;
     if (!target) {
       const next = rows.slice(request.index + (row ? 1 : 0)).find((item) => item.querySelector(".archive-sheet-restore:not([aria-disabled])"));
       const previous = rows.slice(0, request.index).reverse().find((item) => item.querySelector(".archive-sheet-restore:not([aria-disabled])"));
@@ -600,7 +639,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const sectionEscape = useContext(SettingsSectionEscape);
   const escape = () => {
     if (batchArmed) setBatchArmed(false);
-    else if (retentionOpen) setRetentionOpen(false);
+    else if (retentionMachine) setRetentionMachine(null);
     else if (selectedIds.length) clearSelection();
     else if (query) { changeQuery(""); searchRef.current?.focus(); }
     else if (ageFilter !== "all") changeAgeFilter("all");
@@ -629,55 +668,87 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     }
     setSelected(next);
   };
-  const open = (id: string) => {
-    if (!openRestoredObjective(id)) { setNotice("archive.notice.restoreFailed"); return; }
+  const open = ({ rootId, server }: ArchiveCluster) => {
+    if (!openRestoredObjective(rootId, server)) { setNotice("archive.notice.restoreFailed"); return; }
     dismiss();
   };
-  const restore = async (ids: readonly string[]) => {
-    if (busyRef.current) return;
-    const originStore = activeServer ?? getActiveServer();
+  const restore = async (targets: readonly ArchiveCluster[]) => {
+    if (busyRef.current || !targets[0]) return;
     busyRef.current = true; setBusy(true); setBatchArmed(false); setNotice(null);
-    const before = entries.filter((entry) => ids.includes(entry.objectiveRecord.id));
-    const index = clusters.findIndex((cluster) => cluster.rootId === ids[0]);
-    try {
-      const result = ids.length === 1
-        ? await restoreObjectiveCluster(ids[0]!, undefined, originStore)
-        : await restoreArchivedObjectiveRecords(await previewObjectiveBatch(ids, undefined, originStore), undefined, originStore);
-      if (originStore !== getActiveServer()) return;
-      hydrateObjectiveRecords([...getState().objectiveRecords.filter((node) => !ids.includes(node.id)), ...result.objectiveRecords]);
-      setRestored((previous) => [...previous, ...before]);
+    const first = targets[0].rootId;
+    const index = clusters.findIndex((cluster) => cluster.rootId === first);
+    const failures: unknown[] = [];
+    // 한 머신이 거절해도 다른 머신의 것은 복원한다.
+    const machines = await Promise.all(byMachine(targets).map(async ({ server, ids }) => {
+      try {
+        const result = ids.length === 1
+          ? await restoreObjectiveCluster(ids[0]!, undefined, server)
+          : await restoreArchivedObjectiveRecords(await previewObjectiveBatch(ids, undefined, server), undefined, server);
+        if (server) hydrateServerObjectiveRecords(server, [...getServerConsoleState(server).objectiveRecords.filter((node) => !ids.includes(node.id)), ...result.objectiveRecords]);
+        return { server, ids };
+      } catch (error) {
+        failures.push(error);
+        return { server, ids: [] };
+      }
+    }));
+    const done = new Set(machines.flatMap(({ ids }) => ids));
+    if (done.size > 0) {
+      setRestored((previous) => [...previous, ...entries.filter(({ entry }) => done.has(entry.objectiveRecord.id))]);
       clearSelection();
-      focusRequest.current = { id: ids[0]!, index, kind: "next" };
-      await fetchObjectiveRecords(null).then((records) => { if (originStore === getActiveServer()) hydrateObjectiveRecords(records); }).catch(() => {});
-      if (originStore === getActiveServer()) await refreshObjectiveArchive();
-    } catch (error) {
-      if (originStore !== getActiveServer()) return;
-      setNotice(error instanceof ApiError && error.message === "restore_parent_missing" ? "archive.notice.restoreParentMissing" : "archive.notice.restoreFailed");
-      void refreshObjectiveArchive();
-    } finally { busyRef.current = false; setBusy(false); }
+      focusRequest.current = { id: first, index, kind: "next" };
+    }
+    if (failures.length > 0) {
+      setNotice(failures.some((error) => error instanceof ApiError && error.message === "restore_parent_missing") ? "archive.notice.restoreParentMissing" : "archive.notice.restoreFailed");
+    }
+    await Promise.all(machines.map(async ({ server, ids }) => {
+      if (server && ids.length > 0) await fetchObjectiveRecords(null, undefined, server).then((records) => hydrateServerObjectiveRecords(server, records)).catch(() => {});
+      await refreshObjectiveArchive(server);
+    }));
+    busyRef.current = false; setBusy(false);
   };
-  const purged = async (id: string, result: unknown) => {
-    const receipt = receiptOf(result);
-    if (receipt) setReceipts((previous) => [...previous.filter((entry) => entry.batch.purgeId !== receipt.purgeId), { batch: receipt, until: Date.now() + OBJECTIVE_PURGE_GRACE_MS }]);
+  const purged = async (id: string, results: readonly MachinePurge[]) => {
+    const until = Date.now() + OBJECTIVE_PURGE_GRACE_MS;
+    const batches = results.flatMap(({ result }) => receiptOf(result) ?? []);
+    setReceipts((previous) => [...previous.filter((entry) => !batches.some((batch) => batch.purgeId === entry.batch.purgeId)), ...batches.map((batch) => ({ batch, until }))]);
+    if (results.some(({ failed }) => failed)) setNotice("archive.notice.purgeFailed");
     clearSelection();
     focusRequest.current = { id, index: clusters.findIndex((cluster) => cluster.rootId === id), kind: "undo" };
-    await refreshObjectiveArchive();
+    await Promise.all(results.map(({ server }) => refreshObjectiveArchive(server)));
   };
-  const undo = async (batch: ObjectivePendingPurge, id: string) => {
+  const undo = async (batch: ObjectivePendingPurge, { rootId: id, server }: ArchiveCluster) => {
     if (busyRef.current) return;
-    const originStore = activeServer ?? getActiveServer();
     busyRef.current = true; setBusy(true); setBatchArmed(false);
     try {
-      await undoObjectivePurge(batch.purgeId, undefined, originStore);
-      if (originStore !== getActiveServer()) return;
+      await undoObjectivePurge(batch.purgeId, undefined, server);
       setReceipts((previous) => previous.filter((entry) => entry.batch.purgeId !== batch.purgeId));
       focusRequest.current = { id, index: clusters.findIndex((cluster) => cluster.rootId === id), kind: "restore" };
-      await refreshObjectiveArchive();
+      await refreshObjectiveArchive(server);
     } catch {
-      if (originStore !== getActiveServer()) return;
-      setNotice("archive.notice.undoFailed"); void refreshObjectiveArchive();
+      setNotice("archive.notice.undoFailed"); void refreshObjectiveArchive(server);
     }
     finally { busyRef.current = false; setBusy(false); }
+  };
+  /** 삭제 확정에 쓰는 요청 — 머신마다 나눠 미리 보고, 그 판 그대로일 때만 각 머신에 지우게 한다. */
+  const purgeOf = (targets: readonly ArchiveCluster[]) => {
+    const groups = byMachine(targets);
+    const revisionOf = (server: ServerStore | null) => archives.find((item) => item.server === server)?.archive.revision ?? -1;
+    return {
+      currentRevision: revisionKey(groups.map(({ server }) => revisionOf(server))),
+      preview: async () => {
+        const confirmations = await Promise.all(groups.map(async ({ server, ids }) => ({
+          server, confirmation: ids.length === 1 ? await previewObjectivePurge(ids[0]!, undefined, server) : await previewObjectiveBatch(ids, undefined, server),
+        })));
+        return { revision: revisionKey(confirmations.map(({ confirmation }) => confirmation.revision)), confirmations };
+      },
+      purge: async ({ confirmations }: { readonly confirmations: readonly { readonly server: ServerStore | null; readonly confirmation: ObjectivePurgeConfirmation }[] }): Promise<readonly MachinePurge[]> => {
+        const settled = await Promise.allSettled(confirmations.map(({ server, confirmation }) => purgeArchivedObjectiveRecords(confirmation, undefined, server)));
+        const failure = settled.find((item) => item.status === "rejected");
+        // 모두 거절됐을 때만 실패다. 일부만 지웠으면 지운 것의 되돌리기를 세우고 실패를 함께 알린다.
+        if (failure && settled.every((item) => item.status === "rejected")) throw failure.reason;
+        return settled.map((item, index) => ({ server: confirmations[index]!.server, failed: item.status === "rejected", result: item.status === "fulfilled" ? item.value : null }));
+      },
+      onRefused: (message: CoreMessageKey) => { setNotice(message); for (const { server } of groups) void refreshObjectiveArchive(server); },
+    };
   };
   const selectAll = () => {
     if (busyRef.current) return;
@@ -720,7 +791,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   ];
   const ageOptions = [
     { value: "all", label: t("archive.filterAll") },
-    ...(effectiveRetentionDays === null ? [] : [{ value: "expiring", label: t("archive.filterExpiring", { count: expiringCount }) }]),
+    ...(!retentionOn ? [] : [{ value: "expiring", label: t("archive.filterExpiring", { count: expiringCount }) }]),
     { value: "old30", label: t("archive.filterOld30", { count: old.length }) },
   ];
   const dateFormat = new Intl.DateTimeFormat(LOCALE_TAG[locale], { month: "short", day: "numeric", weekday: "short" });
@@ -729,18 +800,20 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
 
   return (
     <div ref={panelRef} className="archive-sheet" tabIndex={-1} onKeyDownCapture={handleKeyDown}>
-      <ArchiveRetention
-        open={retentionOpen}
-        onOpenChange={setRetentionOpen}
-        archivedAts={retentionTargets}
-        archiveLoaded={archive.snapshot !== null}
-        onPreviewDaysChange={setPreviewRetentionDays}
-      >
-        {expiringCount > 0 ? <button type="button" className="archive-sheet-expiring" aria-pressed={ageFilter === "expiring"}
-          onClick={() => changeAgeFilter(ageFilter === "expiring" ? "all" : "expiring")}>
-          {t("archive.filterExpiring", { count: expiringCount })}
-        </button> : null}
-      </ArchiveRetention>
+      {archives.map(({ server, archive }, index) => <MachineScope key={server?.id ?? "unbound"} machine={server}>
+        <ArchiveRetention
+          open={retentionMachine !== null && retentionMachine.server === server}
+          onOpenChange={(next) => { setPreviewRetentionDays(undefined); setRetentionMachine(next ? { server } : null); }}
+          archivedAts={retentionTargets(archive.snapshot)}
+          archiveLoaded={archive.snapshot !== null}
+          onPreviewDaysChange={setPreviewRetentionDays}
+        >
+          {index === 0 && expiringCount > 0 ? <button type="button" className="archive-sheet-expiring" aria-pressed={ageFilter === "expiring"}
+            onClick={() => changeAgeFilter(ageFilter === "expiring" ? "all" : "expiring")}>
+            {t("archive.filterExpiring", { count: expiringCount })}
+          </button> : null}
+        </ArchiveRetention>
+      </MachineScope>)}
       <div className="archive-sheet-toolbar" data-settings-item="archive-search">
         <div className="archive-sheet-tools">
           <div className="archive-sheet-search-box">
@@ -770,7 +843,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
       {notice ? <p className="archive-sheet-notice" role="status">{t(notice)}</p> : null}
       <div className="archive-sheet-body">
         {clusters.length === 0 && sections.length === 0 ? <div className="archive-sheet-empty" role="status">
-          {archive.loading && archive.snapshot === null ? t("archive.loading") : archive.error && archive.snapshot === null ? t("archive.loadFailed") : query.trim() ?
+          {loading ? t("archive.loading") : failed ? t("archive.loadFailed") : query.trim() ?
             <p>{t("archive.noMatches", { query })}</p> : ageFilter !== "all" ?
             <p>{t("archive.noFilterMatches")}</p> : <><strong>{t("archive.emptyTitle")}</strong><p>{t("archive.emptyGuide")}</p><p>{t("archive.emptyDormant")}</p></>}
         </div> : null}
@@ -790,8 +863,8 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
               const isRestored = restoredIds.has(cluster.rootId);
               const pending = pendingOf(cluster.rootId);
               const isSelected = selectedIds.includes(cluster.rootId);
-              const badge = !isRestored && !pending ? expiryBadgeOf(cluster.archivedAt, clock, effectiveRetentionDays) : null;
-              const willPurge = retentionOpen && badge?.kind === "due";
+              const badge = !isRestored && !pending ? expiryBadgeOf(cluster.archivedAt, clock, retentionOf(cluster.server)) : null;
+              const willPurge = retentionMachine?.server === cluster.server && badge?.kind === "due";
               const index = clusters.indexOf(cluster);
               return <article key={cluster.rootId} data-objective-id={cluster.rootId} className={`archive-sheet-item${isSelected ? " is-selected" : ""}${isRestored ? " is-restored" : ""}${pending ? " is-pending" : ""}${willPurge ? " is-will-purge" : ""}`}
                 aria-label={node.title} onFocus={() => { lastFocused.current = { id: cluster.rootId, index }; }}>
@@ -805,6 +878,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
                     <time title={fullDateFormat.format(archived)}>{day} {timeFormat.format(archived)}</time>
                     <span title={cluster.members.join(", ")}>{t(cluster.members.length === 1 ? "archive.oneSession" : "archive.sessionCount", { count: cluster.members.length })}</span>
                     {theaterLabel ? <span><Highlight text={theaterLabel} query={query} /></span> : null}
+                    <MachineChip server={cluster.server} lead />
                     {badge ? <span className={badge.kind === "due" ? "is-due" : "is-soon"}>{badge.kind === "due" ? t("archive.expiryDue") : t("archive.expiryHours", { hours: badge.hours })}</span> : null}
                   </span>
                 </button>
@@ -812,15 +886,12 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
                   {isSelected ? <button type="button" className="archive-sheet-skip" onClick={() => {
                     batchRestoreRef.current?.focus();
                   }}>{t("archive.selectionActions")}</button> : null}
-                  {isRestored ? <><span>{t("archive.restored")}</span><span aria-hidden="true">·</span><button type="button" className="archive-sheet-open" onClick={() => open(cluster.rootId)}>{t("archive.open")}</button></> : pending ?
-                    <><span>{t("archive.pending", { seconds: Math.max(0, Math.ceil((pending.purgeAt - clock) / 1000)) })}</span><button type="button" className="archive-sheet-undo" aria-disabled={busy || undefined} onClick={() => { void undo(pending, cluster.rootId); }}>{t("archive.undo")}{pending.objectiveIds.length > 1 ? ` (${pending.objectiveIds.length})` : ""}</button></> :
-                    <><button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore([cluster.rootId]); }}>{t("archive.restore")}</button>
+                  {isRestored ? <><span>{t("archive.restored")}</span><span aria-hidden="true">·</span><button type="button" className="archive-sheet-open" onClick={() => open(cluster)}>{t("archive.open")}</button></> : pending ?
+                    <><span>{t("archive.pending", { seconds: Math.max(0, Math.ceil((pending.purgeAt - clock) / 1000)) })}</span><button type="button" className="archive-sheet-undo" aria-disabled={busy || undefined} onClick={() => { void undo(pending, cluster); }}>{t("archive.undo")}{pending.objectiveIds.length > 1 ? ` (${pending.objectiveIds.length})` : ""}</button></> :
+                    <><button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore([cluster]); }}>{t("archive.restore")}</button>
                       <ArchiveMore title={node.title}>
-                        <ArchivePurgeButton targetId={cluster.rootId} title={node.title} currentRevision={archive.revision}
-                          preview={(id) => previewObjectivePurge(id, undefined, activeServer ?? getActiveServer())}
-                          purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
-                          disabled={busy}
-                          onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { void purged(cluster.rootId, result); }} />
+                        <ArchivePurgeButton title={node.title} {...purgeOf([cluster])} disabled={busy}
+                          onStart={() => setNotice(null)} onPurged={(result) => { void purged(cluster.rootId, result); }} />
                       </ArchiveMore></>}
                 </div>
               </article>;
@@ -845,17 +916,24 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
         {ageFilter !== "old30" && shownSelection.count < selectable.length ? (
           <button type="button" className="archive-sheet-deselect" onClick={() => { selectAll(); batchRestoreRef.current?.focus(); }}>{t("archive.selectAll")}</button>
         ) : null}
-        <button ref={batchRestoreRef} type="button" className="archive-sheet-restore" aria-disabled={busy || selectionPresence.closing || undefined} onClick={() => { if (!selectionPresence.closing && selectedIds.length > 0) void restore(selectedIds); }}>{t("archive.restoreAll")}</button>
-        <ArchivePurgeButton targetId="batch" title={t("archive.selected", { count: shownSelection.count })} currentRevision={archive.revision}
-          preview={() => previewObjectiveBatch(selectedIds, undefined, activeServer ?? getActiveServer())}
-          purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
+        <button ref={batchRestoreRef} type="button" className="archive-sheet-restore" aria-disabled={busy || selectionPresence.closing || undefined} onClick={() => { if (!selectionPresence.closing && selectedIds.length > 0) void restore(selectedClusters); }}>{t("archive.restoreAll")}</button>
+        <ArchivePurgeButton title={t("archive.selected", { count: shownSelection.count })} {...purgeOf(selectedClusters)}
           armed={batchArmed} onArm={() => setBatchArmed(true)} onDisarm={() => setBatchArmed(false)} armedLabel={t("archive.purgeBatchArmed", { count: shownSelection.count })} disabled={busy || selectionPresence.closing}
-          onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { if (selectedIds[0]) void purged(selectedIds[0], result); }} />
+          onStart={() => setNotice(null)} onPurged={(result) => { if (selectedIds[0]) void purged(selectedIds[0], result); }} />
         <button type="button" className="archive-sheet-deselect" onClick={() => { if (!selectionPresence.closing) clearSelection(); }}>{t("archive.deselect")}</button>
       </footer> : null}
     </div>
   );
 }
+
+interface MachinePurge {
+  readonly server: ServerStore | null;
+  readonly failed: boolean;
+  readonly result: ObjectivePurgeResult | null;
+}
+
+/** 여러 머신의 보관함 판을 하나로 견준다. 아직 모르는 판이 있으면 null이다. */
+const revisionKey = (revisions: readonly number[]): string | null => revisions.some((revision) => revision < 0) ? null : revisions.join(",");
 
 /** 확정 응답에 보류 영수증이 있으면 꺼낸다. */
 function receiptOf(result: unknown): ObjectivePendingPurge | null {
@@ -865,15 +943,15 @@ function receiptOf(result: unknown): ObjectivePendingPurge | null {
 }
 
 /** 두 번 눌러 확정하며, 첫 누름의 revision과 서버가 preview한 대상 집합을 끝까지 검증한다. */
-export function ArchivePurgeButton({ targetId, title, currentRevision, preview, purge, onStart, onRefused, onPurged, armed, onArm, onDisarm, armedLabel, disabled }: {
-  readonly targetId: string;
+export function ArchivePurgeButton<C extends { readonly revision: string | number | null }, R>({ title, currentRevision, preview, purge, onStart, onRefused, onPurged, armed, onArm, onDisarm, armedLabel, disabled }: {
   readonly title: string;
-  readonly currentRevision: number;
-  readonly preview: (objectiveId: string) => Promise<ObjectivePurgeConfirmation>;
-  readonly purge: (confirmation: ObjectivePurgeConfirmation) => Promise<ObjectivePurgeResult | unknown>;
+  /** 아직 모르면 null이다. */
+  readonly currentRevision: C["revision"] | null;
+  readonly preview: () => Promise<C>;
+  readonly purge: (confirmation: C) => Promise<R>;
   readonly onStart: () => void;
   readonly onRefused: (notice: CoreMessageKey) => void;
-  readonly onPurged: (result: unknown) => void;
+  readonly onPurged: (result: R) => void;
   readonly armed?: boolean;
   readonly onArm?: () => void;
   readonly onDisarm?: () => void;
@@ -902,23 +980,17 @@ export function ArchivePurgeButton({ targetId, title, currentRevision, preview, 
       setLocalArmed(true); onArm?.(); return;
     }
     disarm(); busyRef.current = true; setBusy(true); onStart();
-    const originStore = getActiveServer();
     let notice: CoreMessageKey | null = null;
-    let result: unknown;
+    let done: { readonly result: R } | null = null;
     try {
-      const confirmation = await preview(targetId);
-      if (originStore !== getActiveServer()) {
-        busyRef.current = false; setBusy(false);
-        return;
-      }
-      if ((revisionRef.current >= 0 && revisionRef.current !== confirmation.revision) || armRevision.current !== confirmation.revision) notice = "archive.notice.purgeStale";
-      else result = await purge(confirmation);
+      const confirmation = await preview();
+      if ((revisionRef.current !== null && revisionRef.current !== confirmation.revision) || armRevision.current !== confirmation.revision) notice = "archive.notice.purgeStale";
+      else done = { result: await purge(confirmation) };
     } catch (error) {
       notice = error instanceof ApiError && error.message === "archive_revision_conflict" ? "archive.notice.purgeStale" : "archive.notice.purgeFailed";
     }
     busyRef.current = false; setBusy(false);
-    if (originStore !== getActiveServer()) return;
-    if (notice) onRefused(notice); else onPurged(result);
+    if (done) onPurged(done.result); else onRefused(notice ?? "archive.notice.purgeFailed");
   };
   return <button type="button" onBlur={() => { if (isArmed) disarm(); }} className={`archive-sheet-purge${isArmed ? " is-armed" : ""}`} onClick={() => { void run(); }}
     onKeyDown={(event) => {

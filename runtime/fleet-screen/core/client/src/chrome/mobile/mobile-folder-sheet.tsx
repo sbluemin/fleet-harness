@@ -3,13 +3,55 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FailureNotice } from "../../../../../features/execution/client/components/failure-notice.js";
 
 import { ApiError, listTheaterFolders, type TheaterFolderListResponse } from "../../integration/api.js";
-import { describeTheaterFolderFailure } from "../../integration/failure-notices.js";
+import { describeTheaterFolderFailure, describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { useT } from "../../i18n/index.js";
+import { getFleetLead } from "../../runtime/fleet.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { MachineChip } from "../components/machine-chip.js";
 import { MobileIcon } from "./mobile-icons.js";
+import { readCommodoreList, refreshCommodoreList, serverOfCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { MobileSheet } from "./mobile-sheet.js";
+import { pushMobileSheet, setMobileListTheater } from "./mobile-store.js";
+import { showMobileToast } from "./mobile-toast.js";
 import "./mobile-home.css";
 
+/** 그 사령관의 머신에서 폴더를 골라 작전 구역으로 더한다. */
+export function openAddTheaterSheet(commodoreId: string, t: ReturnType<typeof useT>, onAdded?: () => void): void {
+  pushMobileSheet({
+    kind: "custom",
+    render: (dismiss) => (
+      <MobileFolderSheet
+        initialCommodoreId={commodoreId}
+        onClose={dismiss}
+        onConfirm={(path) => {
+          dismiss();
+          void addCommodoreTheater(commodoreId, path, t).then((added) => { if (added) onAdded?.(); });
+        }}
+      />
+    ),
+  });
+}
+
+/** 작전 구역을 그 사령관의 머신에 더하고 결과를 알린다. 더했으면 참이다. */
+export async function addCommodoreTheater(commodoreId: string, path: string, t: ReturnType<typeof useT>): Promise<boolean> {
+  const server = serverOfCommodore(commodoreId);
+  try {
+    const theaterId = await addCommodoreTheaterFromPath(commodoreId, path, server);
+    if (!theaterId) return false;
+    await refreshCommodoreList(server);
+    setMobileListTheater({ commodoreId, theaterId });
+    const label = readCommodoreList(server).find((row) => row.commodoreId === commodoreId)?.theaters.find((row) => row.theaterId === theaterId)?.label;
+    if (label) showMobileToast(t("mobile.toast.theaterAdded", { name: label }));
+    return true;
+  } catch (error) {
+    showMobileToast(describeTheaterRegistrationError(error, t));
+    return false;
+  }
+}
+
 export interface FolderTargetCommodore {
+  readonly server: ServerStore;
   readonly commodoreId: string;
   readonly label: string;
 }
@@ -44,25 +86,33 @@ export function MobileFolderSheet({
     return commodores[0]!.commodoreId;
   });
 
+  // 폴더는 고른 사령관이 사는 머신의 것이다. 사령관이 없으면 대표의 폴더를 보인다.
+  const server = (selectedCommodoreId ? serverOfCommodore(selectedCommodoreId) : null) ?? getFleetLead();
+  const requestRef = useRef(0);
   const load = async (path: string | null, signal?: AbortSignal, clearJump = false) => {
+    const request = ++requestRef.current;
     setLoading(true);
     setFailureCode(null);
     setQuery("");
     setPicked(null);
     try {
-      setListing(await listTheaterFolders(path, signal));
+      const next = await listTheaterFolders(path, signal, server);
+      if (request !== requestRef.current) return;
+      setListing(next);
       if (clearJump) setJump("");
     }
     catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (request !== requestRef.current || (error instanceof DOMException && error.name === "AbortError")) return;
       setFailureCode(error instanceof ApiError ? error.message : "");
-    } finally { setLoading(false); }
+    } finally { if (request === requestRef.current) setLoading(false); }
   };
   useEffect(() => {
     const controller = new AbortController();
+    setListing(null);
     void load(null, controller.signal);
     return () => controller.abort();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 머신이 바뀔 때만 처음부터 읽는다.
+  }, [server]);
 
   const entries = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -112,7 +162,7 @@ export function MobileFolderSheet({
                 aria-pressed={selectedCommodoreId === commodore.commodoreId}
                 onClick={() => setSelectedCommodoreId(commodore.commodoreId)}
               >
-                {commodore.label}
+                {commodore.label}<MachineChip server={commodore.server} />
               </button>
             ))}
           </div>

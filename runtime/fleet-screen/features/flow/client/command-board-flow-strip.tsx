@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { DispatchFlowBlock, formatTimeRange } from "../../execution/client/agent/chat/group/dispatch-flow.js";
 import type { DispatchFlowGroup } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
 import { getGroupT } from "../../execution/client/agent/chat/group/group-chat-i18n.js";
@@ -22,7 +21,7 @@ export function ObjectiveFlowStrip({ groups, commodoreId, objectiveId, language,
   openLabel?: string | undefined;
 }) {
   const gt = getGroupT(language);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objectiveId), server);
   const { flowOpen } = useSyncExternalStore(drawer.subscribe, drawer.read, drawer.read);
   const bodyId = useId();

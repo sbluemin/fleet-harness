@@ -571,7 +571,8 @@ describe("console agent observability", () => {
       expect(fs.readFileSync(path.join(theater, ".fleet", "worktrees", "kept", "marker"), "utf8")).toBe(JSON.stringify("keep worktree"));
       expect(fs.readFileSync(keptFile, "utf8")).toBe(keptBefore);
       const workbench = JSON.parse(fs.readFileSync(path.join(directory, "workbench.json"), "utf8"));
-      expect(workbench.sidebar).toEqual({ order: [keptOwner], sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [keptOwner]: activeId }, unsectionedCollapsed: false });
+      const keptRow = { consoleId: "home", commodoreId: keptOwner };
+      expect(workbench.fleetSidebar).toEqual({ v: 1, seeded: true, order: [keptRow], sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: [{ ...keptRow, sectionId: activeId }], unsectionedCollapsed: false });
       const avatars = JSON.parse(fs.readFileSync(path.join(directory, "commodore", "avatars.json"), "utf8")).avatars;
       expect(Object.keys(avatars).sort()).toEqual([`objective:${keptId}`, `theater:commodore:${keptOwner}`].sort());
       expect(Object.keys(workbench.conversations)).toEqual([`session:commodore:commodore:${keptOwner}`]);

@@ -1,4 +1,4 @@
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { followupGate, isFollowupSelectable, requestFollowupFocus, setFollowupOpen } from "./followups.js";
 import { openObjectiveDetail } from "./unified-detail-nav.js";
@@ -19,7 +19,7 @@ import { commodoreAliasOf, commodoreBoardOf, commodoreRevision, livePersonHolds,
 import { openFollowups } from "./followups.js";
 import { getT } from "./i18n/index.js";
 import { isDueDateOverdue, localTodayIso, subscribeLocalToday } from "./local-date.js";
-import { viewedCommodoreId, findAnyObjective, finishedObjectivesRevision, focusObjective, listedObjectiveSummaries, objectivesApi, openObjectiveFromCluster, objectiveRecordSummaries, post, readAllTheaters, readBoard, runtimeHydration, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveView, upsertObjectiveLocally } from "./objectives-state.js";
+import { viewedCommodoreId, findAnyObjective, finishedObjectivesRevision, focusObjective, listedObjectiveSummaries, openObjectiveFromCluster, objectiveRecordSummaries, post, readAllTheaters, readBoard, runtimeHydration, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveView, upsertObjectiveLocally } from "./objectives-state.js";
 
 /**
  * 목표 → 호스트 묶음 서술자.
@@ -110,10 +110,9 @@ function latestAct(objective: Objective) {
  * 줄 둘째 줄의 출처 — 사람이 아닌 손이 더한 목표면 그 손(사람은 기본 주인이라 적지 않고, 후속은 `followup` 이 원천을 말한다),
  * 그리고 마지막으로 손댄 이와 그 행위·때. 사령관의 손은 brass 글자로만 선다.
  */
-function provenanceOf(objective: Objective, now: number, aliasOverride?: string | null): ObjectiveClusterRowProvenance[] {
+function provenanceOf(objective: Objective, now: number, alias: string | null): ObjectiveClusterRowProvenance[] {
   const out: ObjectiveClusterRowProvenance[] = [];
-  // 출처 줄의 사령관 이름 — 별칭이 있으면 별칭을, 없으면 지금처럼 역할 이름(「사령관」)을 쓴다.
-  const alias = aliasOverride === undefined ? commodoreAliasOf(objective.commodoreId) : aliasOverride;
+  // 출처 줄의 사령관 이름은 별칭이 있으면 별칭, 없으면 역할 이름(「사령관」)이다.
   const added = objective.addedBy;
   if (added && !objective.origin) {
     if (!("kind" in added)) out.push({ objectiveId: added.objectiveId, text: (locale) => { const t = getT(locale); return t("objectives.prov.addedBy", { who: added.title ?? t("objectives.actor.agent") }); } });
@@ -153,7 +152,7 @@ function personZoneOf(objective: Objective): Pick<ObjectiveClusterRow, "personTu
  * 사이드바 줄 — 정리한(removed) 목표만 빼고 선다. 완료는 보관하지 않으므로 완료한 목표도 사람이 보관하기 전까지 「완료」 글리프 줄로
  * 제자리에 남는다(서버가 완료 목표의 이름·그룹 편집을 거절하므로 그 둘은 싣지 않는다). 보관은 아래 archive 규칙 그대로다.
  */
-export function objectiveSidebarRow(objective: Objective, order: number, fold: readonly string[], commanderActivity: ObjectiveStartActivity, selected: boolean, originTitle: string | null | undefined, board: CommodoreBoard = NO_COMMODORE, stalled = false, now = Date.now(), alias?: string | null): ObjectiveClusterRow | null {
+export function objectiveSidebarRow(objective: Objective, order: number, fold: readonly string[], commanderActivity: ObjectiveStartActivity, selected: boolean, originTitle: string | null | undefined, board: CommodoreBoard = NO_COMMODORE, stalled = false, now = Date.now(), alias: string | null = null, server: ServerStore | null = null): ObjectiveClusterRow | null {
   if (objective.removed) return null;
   const done = !!objective.done;
   const provenance = provenanceOf(objective, now, alias);
@@ -177,10 +176,10 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
     ...(provenance.length ? { provenance } : {}),
     ...rowNotes(objective, board, stalled),
     ...(selected ? { selected: true } : {}),
-    ...(review ? { review: (language: "en" | "ko") => reviewObjective(objective, language) } : {}),
-    ...(done ? {} : { rename: (title: string) => renameObjective(objective, title) }),
+    ...(review ? { review: (language: "en" | "ko") => reviewObjective(objective, language, server) } : {}),
+    ...(done ? {} : { rename: (title: string) => renameObjective(objective, title, server) }),
     // Objective 이 아직 없는 목표도 폰 목록 메뉴의 「보관」으로 보관함에 보낸다 — 뿌리가 선 줄은 호스트가 그 Objective 을 보관한다.
-    ...(objective.hasSession ? {} : { archive: () => archiveObjective(objective) }),
+    ...(objective.hasSession ? {} : { archive: () => archiveObjective(objective, server) }),
   };
 }
 
@@ -188,37 +187,33 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
  * 시작 전 목표의 「보관」 — 지우지 않고(restorable) 휴면 지휘관으로 보관함에 넣는다. 복원하면 휴면 지휘관 줄로 돌아온다. 보관 DTO(archived)는
  * upsert 가 활성 목록에서 거둔다. 영구 삭제는 보관함의 유예 있는 purge 경로만 쓴다.
  */
-function archiveObjective(objective: Objective): void {
-  const api = objectivesApi();
-  if (!api) return;
-  void post<{ objective: Objective; deleted: boolean }>(api, "/objective/archive", { objectiveId: objective.id, restorable: true })
-    .then((result) => { if (result?.objective) upsertObjectiveLocally(result.objective); })
+function archiveObjective(objective: Objective, server: ServerStore | null): void {
+  void post<{ objective: Objective; deleted: boolean }>(server, "/objective/archive", { objectiveId: objective.id, restorable: true })
+    .then((result) => { if (result?.objective) upsertObjectiveLocally(result.objective, server); })
     .catch(() => undefined);
 }
 
 /** 줄 제목을 고쳤을 때 — 상세 머리의 제목과 같은 `/objective/patch` 경로이며, 비었거나 그대로면 보내지 않는다. */
-function renameObjective(objective: Objective, title: string): void {
+function renameObjective(objective: Objective, title: string, server: ServerStore | null): void {
   const next = title.trim();
-  const api = objectivesApi();
-  if (api && next && next !== objective.title) void post(api, "/objective/patch", { objectiveId: objective.id, patch: { title: next } }).catch(() => undefined);
+  if (next && next !== objective.title) void post(server, "/objective/patch", { objectiveId: objective.id, patch: { title: next } }).catch(() => undefined);
 }
 
 /** 검토 대기 글리프 — 열린 후속 후보가 있으면 표면에서 고르게 하고, 없으면 바로 완료한다(목록 칸의 고리와 같은 동작). */
-function reviewObjective(objective: Objective, language: "en" | "ko"): void {
+function reviewObjective(objective: Objective, language: "en" | "ko", server: ServerStore | null): void {
   if (openFollowups(objective).length > 0) {
     // 후보 칸은 그 목표의 구성원 채팅 입력창 위에 선다 — 가운데 칸이 다른 대화여도 그 지휘관 대화부터 연다.
-    if (listedObjectiveSummaries().some((summary) => summary.id === objective.id)) focusObjective(objective.id);
-    openObjectiveFromCluster(objective.theaterId, objective.id);
+    if (listedObjectiveSummaries(server).some((summary) => summary.id === objective.id)) focusObjective(objective.id, server);
+    openObjectiveFromCluster(objective.theaterId, objective.id, server);
     if (isFollowupSelectable(objective)) {
-      setFollowupOpen(objective.id, true);
-      requestFollowupFocus(objective.id);
+      setFollowupOpen(objective.id, true, server);
+      requestFollowupFocus(objective.id, server);
     } else if (followupGate(objective) === "criteria") {
-      openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId });
+      openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, server });
     }
     return;
   }
-  const api = objectivesApi();
-  if (api) void post(api, "/objective/complete", { objectiveId: objective.id, language }).catch(() => undefined);
+  void post(server, "/objective/complete", { objectiveId: objective.id, language }).catch(() => undefined);
 }
 
 const sameInputs = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((value, i) => value === b[i]);
@@ -237,7 +232,7 @@ function projectObjective(objective: Objective, listed: ReadonlyMap<string, Cons
   return cluster;
 }
 
-export function clustersOf(objectives: readonly Objective[], activity: Map<string, string>, selectedOf: (objective: Objective) => boolean = () => false, boardOf: (theaterId: string) => CommodoreBoard = () => NO_COMMODORE, observe: BoardObserver = () => null, now = Date.now(), listed?: ReadonlyMap<string, ConsoleObjectiveSummary>, server: ServerStore | null = getActiveServer()): ObjectiveCluster[] {
+export function clustersOf(objectives: readonly Objective[], activity: Map<string, string>, selectedOf: (objective: Objective) => boolean = () => false, boardOf: (theaterId: string) => CommodoreBoard = () => NO_COMMODORE, observe: BoardObserver = () => null, now = Date.now(), listed?: ReadonlyMap<string, ConsoleObjectiveSummary>, server: ServerStore | null = null): ObjectiveCluster[] {
   const out: ObjectiveCluster[] = [];
   const stalled = new Set(stalledObjectives(objectives, observe, now));
   const orderIn = new Map<string, number>();
@@ -280,14 +275,14 @@ function clusterOf(objective: Objective, activity: Map<string, string>, order: n
   const fold = [...new Set([...(activity.has(commander) ? [commander] : []), ...liveMembers.map((entry) => entry.objectiveId), ...objective.missions.flatMap((mission) => { const objectiveId = live(mission.objectiveId); return objectiveId ? [objectiveId] : []; })])];
   const commanderActivity = activity.get(commander) as ObjectiveStartActivity;
   const started = isObjectiveStarted(objective, commanderActivity);
-  const row = objectiveSidebarRow(objective, order, fold, commanderActivity, selected, origin, board, stalled, now, alias);
+  const row = objectiveSidebarRow(objective, order, fold, commanderActivity, selected, origin, board, stalled, now, alias, server);
   // 임무나 떠 있는 구성원이 있는 목표의 지휘관 Objective 이 살아 있으면 묶음이 선다.
   const openDetail = () => {
-    openObjectiveFromCluster(objective.theaterId, objective.id);
+    openObjectiveFromCluster(objective.theaterId, objective.id, server);
     // 대화 중심 화면 — 시작 전 목표는 가운데 칸에 시작 화면으로 선다(활성 Objective 이 비고 세 영역이 이 목표를 가리킨다).
-    if (row?.glyph === "fresh") openFreshConversation(objective.id);
+    if (row?.glyph === "fresh") openFreshConversation(objective.id, server);
   };
-  const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective, server), alias);
+  const conversation = objectiveConversation(objective, server, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective, server), alias);
   const structured = (objective.missions.length > 0 || liveMembers.length > 0) && activity.has(commander) && started;
   if (!structured) {
     // 완료한 목표도 줄이 있다 — 보관하기 전까지 줄에서 대화(지휘관과의 메시지·범위 넓히기)를 다시 연다. 보관된 완료 목표는 아래 doneStandInCluster 가 맡는다.
@@ -349,8 +344,8 @@ function clusterOf(objective: Objective, activity: Map<string, string>, order: n
     const missionId = objectiveId
       ? objectiveId.startsWith("mission:") ? objectiveId.slice("mission:".length) : representative.get(objectiveId)
       : undefined;
-    if (missionId) openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId });
-    else openObjectiveFromCluster(objective.theaterId, objective.id);
+    if (missionId) openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId, server });
+    else openObjectiveFromCluster(objective.theaterId, objective.id, server);
   };
   return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, executionMode: objective.executionMode, title: objective.title, root: commander, members, conversation, open, ...(row ? { row } : {}) };
 }
@@ -396,25 +391,22 @@ const STALL_TICK_MS = 5 * 60_000;
 
 /** 마지막 계산과 그 입력 — 호스트는 렌더마다(끌기·캔버스 이동의 매 프레임) 스냅숏을 읽으므로, 입력이 같으면 다시 셈하지 않는다. */
 interface ClusterMemo { cached: readonly ObjectiveCluster[]; inputs: readonly unknown[] }
-const createMemo = (): ClusterMemo => ({ cached: [], inputs: [] });
-const activeMemo = createMemo();
-/** 더 월드가 읽는 보고 있지 않은 머신의 것. */
-const serverMemos = new WeakMap<ServerStore, ClusterMemo>();
+const memos = createServerBucket<ClusterMemo>({ key: "objectives:clusters", create: () => ({ cached: [], inputs: [] }) });
 
 /**
  * 보관된 완료 목표의 대화 서술자 — 줄·뿌리 없이 대화(명부·보드 동작)만 싣는다. 지휘관 Objective 이 보관돼 활동이 없으므로 명부는 모두 닫힌
  * 것으로 센다. 가운데 칸의 완료 화면 입력창이 이 서술자의 보드 동작(지휘관에게만 가는 메시지·범위 넓히기 칩)을 읽는다.
  */
 function doneStandInCluster(objective: Objective, server: ServerStore | null): ObjectiveCluster {
-  const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective, server), commodoreAliasOf(objective.commodoreId, server));
+  const conversation = objectiveConversation(objective, server, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective, server), commodoreAliasOf(objective.commodoreId, server));
   return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, executionMode: objective.executionMode, title: objective.title, avatarObjectiveId: objective.id, members: [], conversation };
 }
 
 export const objectivesClusterSource: ObjectiveClusterSource = {
-  subscribe: (listener, server) => {
+  subscribe: (listener) => {
     const offObjective = subscribeObjective(listener);
     const offView = subscribeObjectiveView(listener);
-    const offCommodore = subscribeCommodore(listener, server);
+    const offCommodore = subscribeCommodore(listener);
     const offFresh = subscribeFreshConversation(listener);
     // 가운데 칸의 완료 화면이 보는 보관된 목표 — 끝난 목표를 읽어 오면 그 입력창의 대화를 세운다.
     const offFinished = subscribeFinishedObjectivesStore(listener);
@@ -422,17 +414,13 @@ export const objectivesClusterSource: ObjectiveClusterSource = {
     const stallTick = setInterval(listener, STALL_TICK_MS);
     return () => { offObjective(); offView(); offCommodore(); offFresh(); offFinished(); offToday(); clearInterval(stallTick); };
   },
-  get: (target) => {
-    const server = target ?? getActiveServer();
-    // 화면의 서버를 이름으로 물어도 화면이 읽는 것과 같은 결과를 준다.
-    const own = !target || target === getActiveServer();
-    let memo = own ? activeMemo : serverMemos.get(target!);
-    if (!memo) serverMemos.set(target!, memo = createMemo());
+  get: (server) => {
+    const memo = memos.of(server);
     const { cached } = memo;
     const summaries = objectiveRecordSummaries(server);
     const theaterStates = readAllTheaters(server);
-    const commodoreId = own ? viewedCommodoreId() : null;
-    const selected = own ? freshConversationObjectiveId() : null;
+    const commodoreId = viewedCommodoreId();
+    const selected = freshConversationObjectiveId();
     // 기한 지남은 날짜로, 정체는 시간으로 판정하므로 날·정체 점검 간격이 바뀌면 다시 셈한다.
     const now = Date.now();
     // 런타임 축이 수화되기 전(pending)과 끊긴 동안(degraded)의 요약 활동은 관측이 아니라 폴백(ended·idle)이다 — 「모름」을

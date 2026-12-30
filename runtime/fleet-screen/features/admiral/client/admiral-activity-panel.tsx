@@ -1,5 +1,5 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { ExecutionMode, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
@@ -15,15 +15,11 @@ import {
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { linkAdmiralReport } from "./admiral-report-reply.js";
 import { useLiveObjectiveRows } from "../../commodore/client/use-live-objective-rows.js";
 import {
-  findAnyObjective,
-  findFinishedObjective,
   finishedObjectivesRevision,
   subscribeFinishedObjectivesStore,
-  useAllObjectives,
 } from "../../objectives/client/objectives-state.js";
 import { KeyedAvatar } from "../../commodore/client/avatars/avatars.js";
 import { InPlaceNavigationContext } from "../../workbench/client/conversation/in-place-navigation.js";
@@ -32,7 +28,6 @@ import { ActivityObjectiveRow } from "../../commodore/client/activity-objective-
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
-import { useTaskforces } from "../../commodore/client/taskforce/state.js";
 import {
   ObjectivePanelBody,
   ObjectivePanelShell,
@@ -45,7 +40,6 @@ import { ObjectiveSectionFold, ObjectiveStatusSection } from "../../commodore/cl
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
-  ADMIRAL_CONNECTION_CHANGED,
   acknowledgeAdmiral,
   closeAdmiralRailDrawer,
   fetchAdmiralTaskHistory,
@@ -62,7 +56,9 @@ import {
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
 import { useAdmiralOperationAdvance } from "./admiral-operation-hold.js";
-import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
+import { findFleetObjective, FleetScope, fleetObjectives, fleetTaskforces } from "../../../core/client/src/integration/fleet-read.js";
+import { getFleetMachines, useFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
 import { machineText } from "./machines.js";
 import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { admiralReportLines, admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
@@ -113,7 +109,8 @@ const DELEGATION_STATUS_RANK: Readonly<Record<AdmiralDelegationStatus, number>> 
   cancelled: 1,
 };
 
-type LiveObjective = ReturnType<typeof useAllObjectives>[number];
+type LiveObjective = Objective;
+const readFinishedRevision = (): number => getFleetMachines().reduce((sum, server) => sum + finishedObjectivesRevision(server), 0);
 
 export interface ResolvedTaskObjective {
   readonly executionMode?: ExecutionMode | undefined;
@@ -187,7 +184,7 @@ function resolveObjectiveSummary(
   commodoreObjectiveMap: ReadonlyMap<string, AdmiralCommodoreObjectiveSummary>,
   liveObjectivesById: ReadonlyMap<string, LiveObjective>,
 ): ResolvedTaskObjective {
-  const live = liveObjectivesById.get(base.objectiveId) ?? findFinishedObjective(base.objectiveId);
+  const live = liveObjectivesById.get(base.objectiveId) ?? findFleetObjective(base.objectiveId)?.item;
   const summary = commodoreObjectiveMap.get(base.objectiveId);
   const ownerId = live?.commodoreId ?? base.commodoreId ?? summary?.commodoreId;
   if (live) {
@@ -556,24 +553,28 @@ function AdvanceWaveAction({ task, language }: { readonly task: AdmiralTask; rea
  * 작전은 제목·상태·시간 한 줄로 접혀 있고 누른 자리에서 하나씩 펼쳐진다. 정할 것과 단추는 접혀 있어도 보인다.
  * 기본 목록은 24시간 지난 완료·취소 및 정리된 태스크를 숨기고, 검색 시 전체 기록을 노출한다.
  */
-export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
+export function AdmiralActivityPanel(props: AdmiralActivityPanelProps) {
+  return <FleetScope><ActivityPanel {...props} /></FleetScope>;
+}
+
+function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
   const here = useContext(InPlaceNavigationContext);
   const isEmbedded = embeddedOpen !== undefined;
   const snap = useAdmiralSettled();
   const state = snap.state;
-  const consoleState = useConsoleState();
-  const liveObjectiveRowsById = useLiveObjectiveRows(consoleState);
-  const liveTaskforces = useTaskforces();
+  const lead = useFleetLead();
+  const liveObjectives = useLiveObjectiveRows(useFleetMachines());
+  const liveTaskforces = fleetTaskforces.use();
   const taskforceMembersById = useMemo(
-    () => new Map(liveTaskforces.map((tf) => [tf.id, tf.members] as const)),
+    () => new Map(liveTaskforces.map(({ item }) => [item.id, item.members] as const)),
     [liveTaskforces],
   );
-  const allLiveObjectives = useAllObjectives();
+  const allLiveObjectives = fleetObjectives.use();
   const finishedRevision = useSyncExternalStore(
     subscribeFinishedObjectivesStore,
-    finishedObjectivesRevision,
+    readFinishedRevision,
     () => 0,
   );
   const { isDrawer: isDrawerViewportRaw, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
@@ -600,7 +601,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const searchSeqRef = useRef(0);
-  const prevConnectionEpochRef = useRef(snap.connectionEpoch);
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   /** 펼친 작전은 하나뿐이다. */
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
@@ -614,7 +614,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const lastObjectiveRowRef = useRef<string | null>(null);
 
   const panel = useObjectivePanelList(
-    String(snap.connectionEpoch), expandedObjectiveId, railVisible, lastObjectiveRowRef, "data-admiral-objective-item", "origin",
+    "admiral", expandedObjectiveId, railVisible, lastObjectiveRowRef, "data-admiral-objective-item", "origin",
   );
   const { listRef: listContainerRef, stageRef: embeddedSurfaceRef } = panel;
 
@@ -641,28 +641,11 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     }
   }, [isSearching]);
 
-  // 연결 전환 시 검색어·원격 과거 검색 결과와 진행 중 요청을 모두 초기화한다.
-  useEffect(() => {
-    if (prevConnectionEpochRef.current === snap.connectionEpoch) return;
-    prevConnectionEpochRef.current = snap.connectionEpoch;
-    searchSeqRef.current += 1;
-    setQuery("");
-    setHistorySearchTasks([]);
-    setHistorySearchDelegations([]);
-    setHistoryNextOffset(undefined);
-    setHistoryLoading(false);
-    setHistoryLoadingMore(false);
-    setOpenTaskId(null);
-    setRevealedTaskId(null);
-    setExpandedObjectiveId(null);
-  }, [snap.connectionEpoch]);
+  useEffect(() => { setRevealedPast(null); }, [clearedThrough]);
 
-  useEffect(() => { setRevealedPast(null); }, [snap.connectionEpoch, clearedThrough]);
-
-  // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전·clear·연결 전환 유출을 차단한다.
+  // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전과 clear 뒤에 온 응답은 버린다.
   useEffect(() => {
     const seq = ++searchSeqRef.current;
-    const epoch = snap.connectionEpoch;
     if (!trimmedQuery) {
       setHistorySearchTasks([]);
       setHistorySearchDelegations([]);
@@ -676,14 +659,14 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     const timer = window.setTimeout(() => {
       void fetchAdmiralTaskHistory({ query: trimmedQuery, offset: 0 })
         .then((page) => {
-          if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+          if (seq !== searchSeqRef.current) return;
           setHistorySearchTasks(page?.tasks ?? []);
           setHistorySearchDelegations(page?.delegations ?? []);
           setHistoryNextOffset(page?.nextOffset);
           setHistoryLoading(false);
         })
         .catch(() => {
-          if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+          if (seq !== searchSeqRef.current) return;
           setHistorySearchTasks([]);
           setHistorySearchDelegations([]);
           setHistoryNextOffset(undefined);
@@ -694,17 +677,16 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       window.clearTimeout(timer);
       searchSeqRef.current += 1;
     };
-  }, [trimmedQuery, snap.connectionEpoch, clearedThrough]);
+  }, [trimmedQuery, clearedThrough]);
 
   const handleLoadMoreHistory = useCallback(() => {
     if (!trimmedQuery || historyNextOffset === undefined || historyLoading || historyLoadingMore) return;
     const seq = searchSeqRef.current;
-    const epoch = snap.connectionEpoch;
     const offset = historyNextOffset;
     setHistoryLoadingMore(true);
     void fetchAdmiralTaskHistory({ query: trimmedQuery, offset })
       .then((page) => {
-        if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+        if (seq !== searchSeqRef.current) return;
         if (page) {
           setHistorySearchTasks((prev) => {
             const seen = new Set(prev.map((item) => item.id));
@@ -723,10 +705,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
         setHistoryLoadingMore(false);
       })
       .catch(() => {
-        if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+        if (seq !== searchSeqRef.current) return;
         setHistoryLoadingMore(false);
       });
-  }, [trimmedQuery, historyNextOffset, historyLoading, historyLoadingMore, snap.connectionEpoch]);
+  }, [trimmedQuery, historyNextOffset, historyLoading, historyLoadingMore]);
 
   const delegationsById = useMemo(() => {
     const map = new Map<string, AdmiralDelegation>();
@@ -750,7 +732,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [state?.commodores]);
 
   const liveObjectivesById = useMemo(
-    () => new Map(allLiveObjectives.map((obj) => [obj.id, obj] as const)),
+    () => new Map(allLiveObjectives.map(({ item }) => [item.id, item] as const)),
     [allLiveObjectives],
   );
 
@@ -771,7 +753,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setRecallFailedTaskId(null);
     try {
       const res = await recallAdmiralOperation(taskId);
-      if (!res.ok && res.error !== ADMIRAL_CONNECTION_CHANGED) setRecallFailedTaskId(taskId);
+      if (!res.ok) setRecallFailedTaskId(taskId);
     } finally {
       setRecallingTaskId(null);
     }
@@ -987,8 +969,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [uncoverChat]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
-    // 다른 머신의 목표는 이 콘솔에 보드가 없다.
-    if (jumpToMachine({ objectiveId })) return;
     stopFollowRef.current?.();
     lastObjectiveRowRef.current = objectiveId;
     setExpandedObjectiveId(objectiveId);
@@ -1033,7 +1013,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason !== "escape") return;
-      if (getContextRailState().flyout !== null) {
+      if (getContextRailState(lead).flyout !== null) {
         setContextFlyout(null);
         return;
       }
@@ -1315,7 +1295,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                           >
                             <ol className="admiral-objective-row-list side-bar-group-chips">
                               <ActivityObjectiveRow
-                                liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
+                                liveItem={liveObjectives.rows.get(objective.objectiveId) ?? null}
                                 objectiveId={objective.objectiveId}
                                 title={objective.title || t("admiral.rail.action.openObjective")}
                                 executionMode={objective.executionMode}
@@ -1382,7 +1362,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   };
 
   const handleOpenSheetCommodore = () => {
-    const owner = expandedObjectiveId && findAnyObjective(expandedObjectiveId)?.commodoreId;
+    const owner = expandedObjectiveId && findFleetObjective(expandedObjectiveId)?.item.commodoreId;
     if (!owner) return;
     if (isDrawerViewport) closeAdmiralRailDrawer();
     openCommodoreConversation(owner);
@@ -1411,6 +1391,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       widthKey={ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY}
       testId="admiral-activity-panel"
       renderBody={() => (
+        // 펼친 목표는 그 목표의 머신에서 읽는다. 제독이 맡긴 일은 어느 머신에나 있다.
+        <MachineScope machine={(expandedObjectiveId && findFleetObjective(expandedObjectiveId)?.server) || lead}>
         <ObjectivePanelBody
           panel={panel}
           coverSearch={{ stageClass: "admiral-activity-stage", listClass: "admiral-pane" }}
@@ -1442,7 +1424,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             onOpenObjective: here ? () => {
               if (!expandedObjectiveId) return;
               uncoverChat();
-              here.openObjective(expandedObjectiveId, findAnyObjective(expandedObjectiveId)?.commodoreId);
+              here.openObjective(expandedObjectiveId, findFleetObjective(expandedObjectiveId)?.item.commodoreId);
             } : nav ? null : undefined,
             onSelectObjective: handleSelectRelatedObjective,
           })}
@@ -1531,6 +1513,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             </>
           )}
         />
+        </MachineScope>
       )}
     />
   );

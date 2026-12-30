@@ -10,11 +10,14 @@ import { connectCommodoreConversation } from "../commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isCommanderObjectivePanelVisible, resetObjectivePanelStore } from "../commodore-objective-panel-store.js";
 import { installCommodoreState } from "../commodore-state.js";
 import type { GlobalSettingsState } from "../../../../core/client/src/integration/types.js";
-import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../../core/client/src/runtime/fleet.js";
+import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { hydrateGlobalSettings } from "../../../settings/client/global-settings-store.js";
 import type { ConversationSurfaceContext } from "../../../workbench/shared/conversation-surfaces.js";
+import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreClientDeps } from "../deps.js";
+import { replaceCommodoreList } from "../commodore-list.js";
 import { installTaskforces } from "./state.js";
 import { connectTaskforceRoundtable, TaskforceBody, taskforceConversationSurface } from "./taskforce.js";
 import { setTaskforceActivityFilter, setTaskforceActivitySearchQuery, resetTaskforceActivityPanelForTest } from "./taskforce-activity-panel-store.js";
@@ -46,7 +49,7 @@ function makeSettings(commodoreChatWidth: GlobalSettingsState["commodoreChatWidt
   } as unknown as GlobalSettingsState;
 }
 
-function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = "full", entries: TaskforceLedgerEntry[] = []) {
+function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = "full", entries: TaskforceLedgerEntry[] = [], onRequest?: (path: string, init?: RequestInit) => Response | null) {
   let settings = makeSettings(initialWidth);
   const testStorage = bindTestStorage();
   cleanups.push(() => testStorage.unbind());
@@ -62,35 +65,33 @@ function setupHarness(initialWidth: GlobalSettingsState["commodoreChatWidth"] = 
         return Response.json({ state: settings });
       }
       if (path === "/api/v1/settings/global") return Response.json(settings);
-      return Response.json({});
+      if (path.endsWith("/taskforce/read")) return Response.json({ taskforce: room, entries, hasMore: false });
+      if (path.endsWith("/commodore/transcript")) return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      return onRequest?.(path, init) ?? Response.json({});
     },
   });
+  const members = [...new Set(entries.flatMap(({ speaker }) => speaker.kind === "commodore" ? [speaker.commodoreId] : []))];
+  const room = { id: "tf-1", name: "TF", topic: "", members, chain: { count: 0, limit: 5, paused: false } };
   const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
   cleanups.push(() => server.dispose());
-  cleanups.push(bindActiveServerForTest(server));
+  cleanups.push(bindFleetForTest(server));
   const fakeSlots = createFakeScreenSlots();
   cleanups.push(bindScreenSlotsForTest(fakeSlots.slots));
   const deps = {
-    api: {
-      fetch: async () => Response.json({
-        taskforce: { id: "tf-1", name: "TF", topic: "", members: entries.flatMap(({ speaker }) => speaker.kind === "commodore" ? [speaker.commodoreId] : []), chain: { count: 0, limit: 5, paused: false } },
-        entries,
-        hasMore: false,
-      }),
-    },
     consoleEvents: { subscribe: () => () => {} },
-    experiments: { read: () => ({}), subscribe: () => () => {} },
     consoleState: { subscribe: () => () => {} },
     chat: { Conversation: AgentConversation },
   } as unknown as CommodoreClientDeps;
   cleanups.push(installTaskforces(deps));
-  hydrateGlobalSettings(settings);
+  hydrateGlobalSettings(settings, server);
+  replaceCommodoreList(members.map((commodoreId) => ({ commodoreId, label: commodoreId, theaters: [], active: true, run: { phase: "idle", totals: EMPTY_RUN_TOTALS } })), server);
 
   mountNode = document.createElement("div");
   document.body.append(mountNode);
   root = createRoot(mountNode);
   return {
     deps,
+    server,
     getSettings: () => settings,
   };
 }
@@ -106,7 +107,7 @@ afterEach(() => {
 it("opens a reply tag on its Commander with the reporting owner without rerouting board actions", async () => {
   const first = "11111111-1111-4111-8111-111111111111";
   const owner = "22222222-2222-4222-8222-222222222222";
-  const { deps } = setupHarness("full", [
+  const { deps, server } = setupHarness("full", [
     { seq: 1, at: 1, speaker: { kind: "commodore", commodoreId: first }, mentions: [], text: "", actions: [{ kind: "add", objectiveId: "other", title: "Other" }] },
     {
       seq: 2,
@@ -161,7 +162,7 @@ it("opens a reply tag on its Commander with the reporting owner without reroutin
 
   act(() => goalButtons[0]!.click());
   expect(onOpenBoardAction).toHaveBeenCalledTimes(1);
-  expect(open).toHaveBeenCalledWith("objective-fresh", expect.objectContaining({ commodoreId: owner, objectiveId: "goal" }));
+  expect(open).toHaveBeenCalledWith("objective-fresh", expect.objectContaining({ commodoreId: owner, objectiveId: "goal" }), server);
   expect(isCommanderObjectivePanelVisible(isCurrentObjectivePanelDrawerLayout())).toBe(true);
 });
 
@@ -276,11 +277,16 @@ describe("taskforce chat width", () => {
     const atlasId = "11111111-1111-4111-8111-111111111111";
     const vegaId = "22222222-2222-4222-8222-222222222222";
     const lyraId = "33333333-3333-4333-8333-333333333333";
-    const { deps } = setupHarness("full", [
+    const { deps, server } = setupHarness("full", [
       { seq: 1, at: 1, speaker: { kind: "commodore", commodoreId: atlasId }, mentions: [], text: "Atlas update" },
       { seq: 2, at: 2, speaker: { kind: "commodore", commodoreId: vegaId }, mentions: [], text: "Vega update" },
       { seq: 3, at: 3, speaker: { kind: "commodore", commodoreId: lyraId }, mentions: [], text: "" },
-    ]);
+    ], (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as { commodoreId?: string; objectiveId?: string } : {};
+      if (path.endsWith("/objectives/state")) return Response.json({ objectives: seededObjectives.filter((item) => item.commodoreId === body.commodoreId), launch: { available: true } });
+      if (path.endsWith("/objective/get")) return Response.json({ objective: seededObjectives.find((item) => item.id === body.objectiveId) });
+      return path.includes("/objectives/") ? Response.json({ objectives: [] }) : null;
+    });
     const makeObjective = (overrides: Partial<Objective> & { readonly id: string; readonly commodoreId: string; readonly title: string }): Objective => ({
       id: overrides.id,
       commodoreId: overrides.commodoreId,
@@ -365,22 +371,6 @@ describe("taskforce chat width", () => {
       installCommodoreState(deps),
       resetTaskforceActivityPanelForTest,
       installObjectiveState({
-        api: {
-          fetch: async (path: string, init?: RequestInit) => {
-            const body = init?.body ? JSON.parse(String(init.body)) as { commodoreId?: string; objectiveId?: string } : {};
-            if (path.endsWith("/state")) {
-              return Response.json({
-                objectives: seededObjectives.filter((item) => item.commodoreId === body.commodoreId),
-                launch: { available: true },
-              });
-            }
-            if (path.endsWith("/objective/get")) {
-              const found = seededObjectives.find((item) => item.id === body.objectiveId);
-              return found ? Response.json({ objective: found }) : new Response(null, { status: 404 });
-            }
-            return Response.json({ objectives: [] });
-          },
-        },
         consoleEvents: { subscribe: () => () => {} },
         consoleState: {
           getState: () => ({ objectiveRecords: [], objectiveRecordNotifications: {}, objectiveRecordRuntime: {} }),
@@ -391,7 +381,7 @@ describe("taskforce chat width", () => {
         navigation: { openObjective: () => {}, openCommodore: () => {} },
       } as never),
     );
-    for (const obj of seededObjectives) upsertObjectiveLocally(obj);
+    for (const obj of seededObjectives) upsertObjectiveLocally(obj, server);
 
     const ctx: ConversationSurfaceContext = {
       params: { taskforceId: "tf-1" },

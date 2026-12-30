@@ -3,6 +3,9 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { getT } from "../core/client/src/i18n/index.js";
+import { bindFleetForTest, createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
 import { projectObjectiveConversation } from "../features/flow/client/command-board-conversation.js";
 import {
@@ -26,6 +29,19 @@ import {
   type CommandBoardColumnId,
   type CommandBoardOpenAsk,
 } from "../features/flow/client/command-board-data.js";
+
+/** 가짜 콘솔 하나를 함대로 묶고 사령관 상태를 세운다. */
+function mountConsole(onRequest: (path: string, init?: RequestInit) => Promise<Response>) {
+  const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+  const connection = createFakeServerConnection({ onRequest: (path, init) => onRequest(path.replace(/^\/api\/v1/, ""), init) });
+  const server = createServerStore({ connection, screenStorage: storage });
+  const offs = [
+    bindFleetForTest(server),
+    installCommodoreState({ consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never),
+    () => server.dispose(), () => storage.dispose(),
+  ];
+  return { server, cleanup: () => { for (const off of offs) off(); } };
+}
 
 function makeCard(
   id: string,
@@ -229,25 +245,19 @@ describe("command board unified triage contract", () => {
 
   it("returns exact turn receipts across out-of-order same-text dispatches and undefined when missing", async () => {
     const pending: Array<(response: Response) => void> = [];
-    const cleanup = installCommodoreState({
-      api: {
-        fetch: (path: string, init: RequestInit) => {
-          expect(path).toBe("/commodore/message");
-          const objectiveId = `obj-${pending.length + 1}`;
-          expect(JSON.parse(String(init.body))).toMatchObject({
-            commodoreId: "comm-a", text: objectiveId === "obj-3" ? "￼ 누락" : "￼ 동일 지시",
-            references: [objectiveId], threadObjectiveId: objectiveId,
-          });
-          return new Promise<Response>((resolve) => { pending.push(resolve); });
-        },
-      },
-      consoleEvents: { subscribe: () => () => undefined },
-      experiments: { read: () => null, subscribe: () => () => undefined },
-    } as never);
+    const { server, cleanup } = mountConsole((path, init) => {
+      if (path !== "/commodore/message") return Promise.resolve(Response.json({ error: "not_found" }, { status: 404 }));
+      const objectiveId = `obj-${pending.length + 1}`;
+      expect(JSON.parse(String(init!.body))).toMatchObject({
+        commodoreId: "comm-a", text: objectiveId === "obj-3" ? "￼ 누락" : "￼ 동일 지시",
+        references: [objectiveId], threadObjectiveId: objectiveId,
+      });
+      return new Promise<Response>((resolve) => { pending.push(resolve); });
+    });
     try {
-      const first = dispatchObjectivePrompt("comm-a", "obj-1", "동일 지시");
-      const second = dispatchObjectivePrompt("comm-a", "obj-2", "동일 지시");
-      const missing = dispatchObjectivePrompt("comm-a", "obj-3", "누락");
+      const first = dispatchObjectivePrompt("comm-a", "obj-1", "동일 지시", server);
+      const second = dispatchObjectivePrompt("comm-a", "obj-2", "동일 지시", server);
+      const missing = dispatchObjectivePrompt("comm-a", "obj-3", "누락", server);
       pending[1]?.(Response.json({ commodoreId: "comm-a", entry: { kind: "message", seq: 42, at: 20_000, text: "동일 지시" } }));
       pending[0]?.(Response.json({ commodoreId: "comm-a", entry: { kind: "message", seq: 41, at: 10_000, text: "동일 지시" } }));
       pending[2]?.(Response.json({ commodoreId: "comm-a" }));
@@ -261,28 +271,22 @@ describe("command board unified triage contract", () => {
 
   it("sends one unreferenced prompt per unique commodore on dispatchBatchDonePrompt", async () => {
     const sent: Array<{ commodoreId: string; text: string; references?: unknown }> = [];
-    const cleanup = installCommodoreState({
-      api: {
-        fetch: (path: string, init: RequestInit) => {
-          expect(path).toBe("/commodore/message");
-          const body = JSON.parse(String(init.body)) as { commodoreId: string; text: string; references?: unknown };
-          sent.push(body);
-          return Promise.resolve(Response.json({
-            commodoreId: body.commodoreId,
-            entry: { kind: "message", seq: sent.length, at: 1_000 * sent.length, text: body.text },
-          }));
-        },
-      },
-      consoleEvents: { subscribe: () => () => undefined },
-      experiments: { read: () => null, subscribe: () => () => undefined },
-    } as never);
+    const { server, cleanup } = mountConsole((path, init) => {
+      if (path !== "/commodore/message") return Promise.resolve(Response.json({ error: "not_found" }, { status: 404 }));
+      const body = JSON.parse(String(init!.body)) as { commodoreId: string; text: string; references?: unknown };
+      sent.push(body);
+      return Promise.resolve(Response.json({
+        commodoreId: body.commodoreId,
+        entry: { kind: "message", seq: sent.length, at: 1_000 * sent.length, text: body.text },
+      }));
+    });
     try {
       const items: CommandBoardCardItem[] = [
         ...Array.from({ length: 15 }, (_, i) => makeCard(`a-${i + 1}`, "done", { commodoreId: "comm-a" })),
         makeCard("b-1", "done", { commodoreId: "comm-b" }),
         makeCard("b-2", "done", { commodoreId: "comm-b" }),
       ];
-      const count = await dispatchBatchDonePrompt(batchDoneTargets(items, getT("ko")), "완료된 목표들을 보관 처리해 줘.");
+      const count = await dispatchBatchDonePrompt(batchDoneTargets(items.map((item) => ({ ...item, server })), getT("ko")), "완료된 목표들을 보관 처리해 줘.");
       expect(count).toBe(2);
       expect(sent).toHaveLength(2);
       expect(sent.map((r) => r.commodoreId)).toEqual(["comm-a", "comm-b"]);

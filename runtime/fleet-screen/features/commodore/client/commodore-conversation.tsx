@@ -1,4 +1,4 @@
-import { readSidebarLayout, subscribeSidebar } from "../../workbench/client/sidebar/sidebar-state.js";
+import { readSidebarPlacement, subscribeSidebarPlacement } from "../../workbench/client/sidebar/unified-sidebar.js";
 import { commodoreSectionName } from "../../workbench/client/sidebar/sidebar-commands.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
@@ -38,7 +38,7 @@ import { openCommanderConversation } from "../../objectives/client/commanders/co
 import { useCommandBoardAsk } from "../../flow/client/command-board-store.js";
 import { useConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "./theaters/theater-inbox/store.js";
-import { setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
+import { serverOfCommodore, setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
 import {
   COMMODORE_SURFACE_ID,
   COMMODORE_UUID,
@@ -623,7 +623,7 @@ export function buildCommodoreAvatarHeaderConfig(
   const t = getT(language);
   const { view } = readCommodore(commodoreId);
   const label = commodoreName(commodoreId, t);
-  const section = commodoreSectionName(readSidebarLayout(), commodoreId);
+  const section = commodoreSectionName(readSidebarPlacement(), commodoreId);
   return {
     context: commodoreContextSession(commodoreId, label, view?.run?.context, t),
     section,
@@ -706,7 +706,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const offBoard = subscribeObjective(listener);
     const offFinished = subscribeFinishedObjectivesStore(listener);
     const offList = subscribeCommodoreList(listener);
-    const offSidebar = subscribeSidebar(listener);
+    const offSidebar = subscribeSidebarPlacement(listener);
     // 지도 모드 전환과 목표 패널 토글도 머리·스테이지 다시 그리기가 알아야 한다.
     const offMapMode = subscribeCommodoreMapMode(listener);
     const offObjectivePanel = subscribeObjectivePanel(listener);
@@ -717,7 +717,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const params = readParams(ctx.params);
     if (!params) return null;
     // 플릿 브라우저의 주석·스크린샷은 이 대화의 사령관 입력창에 붙는다 — 읽기 전용(보관) 대화에는 입력창이 없다.
-    return { scopeId: `commodore:${params.commodoreId}`, ...(params.readOnly ? {} : { attach: (files: readonly File[]) => attachToCommodoreComposer(params.commodoreId, files) }) };
+    return { scopeId: `commodore:${params.commodoreId}`, ...(params.readOnly ? {} : { attach: (files: readonly File[]) => attachToCommodoreComposer(params.commodoreId, files, serverOfCommodore(params.commodoreId)) }) };
   },
   // 목표에서 연 읽기 전용 기록에는 엣지 스택이 없으므로 기존 머리 줄 전환을 유지한다.
   toolbarTail: (ctx) => {
@@ -747,7 +747,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   sidePanelOpen: (ctx) => {
     const params = readParams(ctx.params);
     if (!params || params.readOnly || readCommodoreMapMode(params.commodoreId) === "map") return false;
-    return isObjectivePanelDockedOpen(params.commodoreId, hasActiveCommanderSession(readTheater(params.commodoreId).objectives));
+    return isObjectivePanelDockedOpen(params.commodoreId, hasActiveCommanderSession(readTheater(params.commodoreId, serverOfCommodore(params.commodoreId)).objectives));
   },
   // 소유 사령관의 도구 문맥과 대화 탐색 목록을 함께 쓴다.
   commodoreId: (ctx) => {

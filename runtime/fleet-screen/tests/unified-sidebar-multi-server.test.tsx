@@ -8,6 +8,8 @@ import {
   UNIFIED_SIDEBAR_PATH,
   type UnifiedSidebarLayout,
 } from "@fleet-console/protocol/desktop/console-section";
+import { applySidebarCommand, FLEET_SIDEBAR_PATH, fleetSidebarPlacement } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
+import { SIDEBAR_API_PATH, SIDEBAR_CHANNEL, type SidebarCommand } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 
 import { ADMIRAL_DEFAULT_COORDINATES, EMPTY_ADMIRAL_RUN_TOTALS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { openAdmiralConversation, readAdmiralSnapshot } from "../features/admiral/client/admiral-state.js";
@@ -15,11 +17,14 @@ import { equipWorldProp, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWor
 import type { ManagedServerState, MountScreen, ServerSetupControls, ServerSetupJob } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
-import { setConnectionState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState, setServerConnectionState, openObjectiveSearch } from "../core/client/src/integration/store.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { MachineStage, readFleetCommodores, sendToWorldCommodore } from "../core/client/src/integration/world-fleet.js";
-import { isServerWatched } from "../core/client/src/runtime/server-watch.js";
+import { getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { stopCommodore } from "../features/commodore/client/commodore-state.js";
+import { approvalItems } from "../features/execution/client/approval/store.js";
+import { getConversationMachine, moveConversation } from "../core/client/src/runtime/conversation-machine.js";
+import { useMachine } from "../core/client/src/runtime/machine-scope.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import {
@@ -29,6 +34,7 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { refreshCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
+import { openCommanderConversation } from "../features/objectives/client/commanders/commander-navigation.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
 import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/flow/client/command-board-data.js";
 import { isCommandBoardOpen, openWholeCommandBoard } from "../features/flow/client/command-board-store.js";
@@ -42,6 +48,8 @@ const HOME_OBJECTIVE_ID = "11111111-3333-4111-8111-111111111111";
 
 const REMOTE_MACHINE_ID = "rec-macos-27-shared";
 const REMOTE_COMMODORE_ID = "22222222-1111-4222-8222-222222222222";
+// A deleted Commodore stays out of every list for the rest of the session, so its id is not reused below.
+const DELETED_COMMODORE_ID = "66666666-1111-4222-8222-666666666666";
 const GONE_COMMODORE_ID = "55555555-1111-4222-8222-555555555555";
 const REMOTE_THEATER_ID = "22222222-2222-4222-8222-222222222222";
 const REMOTE_OBJECTIVE_ID = "22222222-3333-4222-8222-222222222222";
@@ -65,6 +73,7 @@ interface FakeUnifiedServerSeed {
   readonly machineId?: string;
   readonly kind: "home" | "remote";
   /** Defaults to a machine of this fleet (WSL by id, otherwise SSH). "remote" is another fleet, reached by an access link. */
+  readonly fleetId?: string;
   readonly accessPath?: "wsl" | "ssh" | "remote";
   readonly label: string;
   readonly status?: "open" | "connecting" | "reconnecting" | "closed" | "unauthorized" | "incompatible";
@@ -76,7 +85,8 @@ interface FakeUnifiedServerSeed {
     readonly preview?: string;
   }[];
   readonly initialUnifiedLayout?: UnifiedSidebarLayout | null;
-  readonly supportUnifiedEndpoint?: boolean;
+  /** `whole`: up to 1.390.0, only whole layouts. `none`: from before the fleet's placement, only the Console's own sidebar. */
+  readonly oldCore?: "whole" | "none";
   readonly unifiedGetStatus?: () => number;
   readonly includeRemoteAccess?: boolean;
   /** HTTP status of the next commodore/list answer (defaults to 200). */
@@ -84,6 +94,10 @@ interface FakeUnifiedServerSeed {
   /** This Console's own Admiral says this. */
   readonly admiralSays?: string;
   readonly theWorld?: boolean;
+  /** Boards and records of the seeded Commodores. Records wait for `recordsReady` when it is given. */
+  readonly objectives?: readonly { readonly commodoreId: string; readonly id: string; readonly title: string }[];
+  readonly recordsReady?: Promise<void>;
+  readonly taskforce?: { readonly id: string; readonly name: string };
 }
 
 function makeFakeServer(seed: FakeUnifiedServerSeed): {
@@ -91,13 +105,25 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
   readonly captured: CapturedRequest[];
   readonly savedLayouts: UnifiedSidebarLayout[];
   getStoredLayout: () => UnifiedSidebarLayout | null;
+  /** Another screen changed it. */
+  setStoredLayout: (layout: UnifiedSidebarLayout) => void;
 } {
   const captured: CapturedRequest[] = [];
   const savedLayouts: UnifiedSidebarLayout[] = [];
   let storedLayout: UnifiedSidebarLayout | null = seed.initialUnifiedLayout ?? null;
-  const supportUnified = seed.supportUnifiedEndpoint ?? (seed.kind === "home");
+  const layoutPath = seed.kind === "home" ? UNIFIED_SIDEBAR_PATH : FLEET_SIDEBAR_PATH;
+  let created = 0;
+  const readLayout = () => storedLayout ?? { v: 1 as const, seeded: true, sections: [], membership: [], order: commodores.map((c) => ({ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: c.id })), unsectionedCollapsed: false };
+  const save = (layout: UnifiedSidebarLayout) => { storedLayout = layout; savedLayouts.push(layout); };
 
   const commodores = [...seed.commodores];
+  const objectives = [...seed.objectives ?? []];
+  const boardObjective = (item: { readonly commodoreId: string; readonly id: string; readonly title: string }) => ({
+    ...item, theaterId: "th", createdAt: 1, archived: false, hasSession: true, recorded: true, removed: null, done: null, executionMode: "members",
+    commander: { sessionName: item.id, model: null, effort: null, started: true }, note: "", attachments: [], results: [], planning: false, criteriaOpen: false,
+    dueDate: null, today: false, addedBy: null, requestSource: { kind: "direct" }, commenced: true, stoppedAt: null, awaitingHandoff: false, awaitingReview: false, handoff: null,
+    extensions: [], extensionActive: false, criteria: [], criteriaProposals: [], members: [], missions: [], decisions: [], consultations: [], followups: [], followupBatches: [], personHolds: [], merged: [],
+  });
   let createdSeq = 0;
 
   const buildCommodoreList = () => commodores.map((c) => ({
@@ -116,6 +142,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
   const connection = createFakeServerConnection({
     id: seed.id,
     ...(seed.machineId !== undefined ? { machineId: seed.machineId } : {}),
+    ...(seed.fleetId !== undefined ? { fleetId: seed.fleetId } : {}),
     kind: seed.kind,
     accessPath: seed.accessPath ?? (seed.kind === "home" ? "loopback" : seed.id === WSL_CONNECTION_ID ? "wsl" : "ssh"),
     label: seed.label,
@@ -125,31 +152,40 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
       const body = typeof init?.body === "string" ? init.body : "";
       captured.push({ method, path: reqPath, body });
 
-      if (reqPath === UNIFIED_SIDEBAR_PATH) {
-        if (!supportUnified) {
-          return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
-        }
-        if (method === "GET") {
-          const overrideStatus = seed.unifiedGetStatus?.();
-          if (overrideStatus !== undefined && overrideStatus !== 200) {
-            return new Response(JSON.stringify({ error: "temporary_unavailable" }), { status: overrideStatus });
-          }
+      if (reqPath.split("?")[0] === UNIFIED_SIDEBAR_PATH || reqPath === FLEET_SIDEBAR_PATH) {
+        const overrideStatus = method === "GET" ? seed.unifiedGetStatus?.() ?? 200 : 200;
+        if (overrideStatus !== 200) return new Response(JSON.stringify({ error: "temporary_unavailable" }), { status: overrideStatus });
+        if (reqPath.split("?")[0] !== layoutPath || seed.oldCore === "none") return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        const wrote = method === "POST" ? JSON.parse(body) as { layout?: UnifiedSidebarLayout; revision?: string; command?: SidebarCommand } : null;
+        if (seed.oldCore === "whole") {
+          if (wrote && !wrote.layout) return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400 });
+          if (wrote?.layout) save(wrote.layout);
           return new Response(JSON.stringify({ v: 1, layout: storedLayout }), { status: 200 });
         }
-        if (method === "POST") {
-          const parsed = JSON.parse(body) as { layout?: UnifiedSidebarLayout };
-          if (parsed.layout) {
-            storedLayout = parsed.layout;
-            savedLayouts.push(parsed.layout);
-          }
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        const answer = (status = 200) => new Response(JSON.stringify(seed.kind === "home" ? { v: 1, layout: readLayout(), revision: JSON.stringify(readLayout()) } : fleetSidebarPlacement(readLayout())), { status });
+        if (wrote?.layout) {
+          if (wrote.revision !== JSON.stringify(readLayout())) return answer(409);
+          save(wrote.layout);
+        } else if (wrote) {
+          const next = wrote.command && applySidebarCommand(readLayout(), wrote.command, () => `created-${++created}`);
+          if (!next) return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400 });
+          save(next);
         }
+        return answer();
+      }
+      if (reqPath === SIDEBAR_API_PATH && method === "POST") {
+        const next = applySidebarCommand(readLayout(), JSON.parse(body) as SidebarCommand, () => `created-${++created}`);
+        if (!next) return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400 });
+        save(next);
+        const { order, ...sidebarLayout } = fleetSidebarPlacement(next);
+        return new Response(JSON.stringify({ commodores: buildCommodoreList(), order, sidebarLayout }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/roster" || reqPath === "/api/v1/console-roster") {
         return new Response(JSON.stringify({
           v: 1,
           more: 0,
           sections: [],
+          ...(seed.taskforce ? { taskforces: [{ ...seed.taskforce, topic: "Topic", members: [], lastSeq: 0, counts: { person: 0, commodore: 0 }, judging: [] }] } : {}),
           commodores: commodores.map((c) => ({
             id: c.id,
             name: c.name,
@@ -216,7 +252,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
         return new Response(JSON.stringify({
           commodores: buildCommodoreList(),
           order: commodores.map((c) => c.id),
-          layout: { sections: [], unsectioned: commodores.map((c) => c.id) },
+          ...(seed.oldCore === "none" ? { sidebarLayout: fleetSidebarPlacement(readLayout()), order: fleetSidebarPlacement(readLayout()).order } : {}),
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/state") {
@@ -273,13 +309,30 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
         return new Response(JSON.stringify({ entries: [], hasMore: false, clearedThrough: 0 }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/state") {
-        return new Response(JSON.stringify({ objectives: [], launch: { available: true } }), { status: 200 });
+        const { commodoreId } = JSON.parse(body) as { commodoreId: string };
+        return new Response(JSON.stringify({ objectives: objectives.filter((item) => item.commodoreId === commodoreId).map(boardObjective), launch: { available: true } }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/objective/get") {
+        const found = objectives.find((item) => item.id === (JSON.parse(body) as { objectiveId: string }).objectiveId);
+        return found ? new Response(JSON.stringify({ objective: boardObjective(found) }), { status: 200 }) : new Response(JSON.stringify({ error: "unknown_objective" }), { status: 404 });
+      }
+      if (reqPath.endsWith("/archive") && method === "POST") {
+        const id = reqPath.split("/").at(-2)!;
+        const at = objectives.findIndex((item) => item.id === id);
+        if (at >= 0) objectives.splice(at, 1);
+        return new Response(JSON.stringify({ rootObjectiveId: id, objectiveIds: [id], archivedAt: 1, revision: 1 }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/taskforce/list") {
+        return new Response(JSON.stringify({ taskforces: [] }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/records/archive") {
         return new Response(JSON.stringify({ entries: [] }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/records") {
-        return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        const list = () => new Response(JSON.stringify({ objectiveRecords: objectives.map(({ id, commodoreId, title }) => ({
+          id, commodoreId, theaterId: "th", title, ts: { createdAt: 1, updatedAt: 1 }, sessions: [],
+        })) }), { status: 200 });
+        return seed.recordsReady ? seed.recordsReady.then(list) : list();
       }
       if (reqPath === "/api/v1/agent/state") {
         return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
@@ -305,6 +358,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
     captured,
     savedLayouts,
     getStoredLayout: () => storedLayout,
+    setStoredLayout: (layout) => { storedLayout = layout; },
   };
 }
 
@@ -331,6 +385,7 @@ function installDomStubs(): () => void {
       clearRect() {}, fillRect() {}, strokeRect() {}, beginPath() {}, closePath() {},
       moveTo() {}, lineTo() {}, arc() {}, fill() {}, stroke() {}, save() {}, restore() {},
       scale() {}, translate() {}, setTransform() {}, drawImage() {},
+      createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }),
       getImageData: () => ({ data: new Uint8ClampedArray(4) }),
       putImageData() {}, createImageData: () => ({ data: new Uint8ClampedArray(4) }),
       font: "", fillStyle: "", strokeStyle: "", textBaseline: "alphabetic", globalAlpha: 1,
@@ -377,6 +432,13 @@ async function flushUi(ms = 400): Promise<void> {
     await preloadObjectiveRecordsDesktop();
     await vi.advanceTimersByTimeAsync(ms);
   });
+}
+
+/** The one row whose conversation is open. */
+function currentRow(): string | undefined {
+  const rows = document.querySelectorAll<HTMLElement>("aside.objective-records-side-bar .side-bar-theater-section--active");
+  expect(rows.length).toBeLessThanOrEqual(1);
+  return rows[0]?.dataset.commodoreId;
 }
 
 describe("unified Desktop sidebar across connected servers (ext3 regression)", () => {
@@ -572,7 +634,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // Home received POST /api/v1/desktop/unified-sidebar with updated membership; remote received 0.
     expect(homeServer.savedLayouts.length).toBeGreaterThanOrEqual(1);
     expect(homeServer.savedLayouts.at(-1)!.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
-    expect(remoteServer.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
+    expect(remoteServer.captured.filter((r) => r.path.startsWith(UNIFIED_SIDEBAR_PATH))).toHaveLength(0);
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
 
     // 2. Collapse "플릿" and reorder "플릿 메타" up -> both persist via home POST in serial order.
@@ -626,9 +688,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(homeServer.savedLayouts.length).toBeGreaterThan(savesBeforeCreate);
     expect(homeServer.savedLayouts.at(-1)!.order.some((row) => row.consoleId === REMOTE_MACHINE_ID && row.commodoreId !== REMOTE_COMMODORE_ID)).toBe(true);
 
-    // 4. Click remote commodore -> switches server and opens it with zero reload; click home -> switches back zero reload.
+    // 4. Click remote commodore -> opens it at once with zero reload; click home -> opens that one, zero reload.
     (window as { __ext3DocMarker?: string }).__ext3DocMarker = "no-reload-alive";
-    remoteServer.captured.length = 0;
     const activateRemote = root.querySelector<HTMLButtonElement>(
       `[data-commodore-id="${REMOTE_COMMODORE_ID}"] .side-bar-theater-activate`,
     );
@@ -641,8 +702,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const activeRemoteRow = root.querySelector<HTMLElement>(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
     expect(activeRemoteRow?.classList.contains("side-bar-theater-section--active")).toBe(true);
 
-    // Switch back to home commodore with zero reload.
-    homeServer.captured.length = 0;
     const activateHome = root.querySelector<HTMLButtonElement>(
       `[data-commodore-id="${HOME_COMMODORE_ID}"] .side-bar-theater-activate`,
     );
@@ -650,7 +709,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activateHome!.click(); });
     await flushUi(600);
     expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-alive");
-    expect(homeServer.captured.some((req) => req.path === "/api/v1/commodore/state" && req.body.includes(HOME_COMMODORE_ID))).toBe(true);
+    expect(currentRow()).toBe(HOME_COMMODORE_ID);
+    // Each machine was only ever asked about its own Commodore.
+    expect(homeServer.captured.some((req) => req.path === "/api/v1/commodore/state" && req.body.includes(REMOTE_COMMODORE_ID))).toBe(false);
 
     // 5. Remote disconnects (reconnecting): remote rows stay dimmed with the machine named, and saved section membership survives. The app menu lists no consoles.
     act(() => { remoteServer.connection.status.set("reconnecting"); });
@@ -676,7 +737,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const remoteServer = makeFakeServer({
       id: REMOTE_MACHINE_ID, machineId: REMOTE_MACHINE_ID, kind: "remote", label: "build-box",
       commodores: [
-        { id: REMOTE_COMMODORE_ID, name: "Same Name", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID },
+        { id: DELETED_COMMODORE_ID, name: "Same Name", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID },
         { id: GONE_COMMODORE_ID, name: "Other", theaterId: "th-other", objectiveId: "obj-other" },
       ],
     });
@@ -705,14 +766,14 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     remoteServer.connection.status.set("closed");
     await flushUi(300);
-    const offItems = await openRowMenu(REMOTE_COMMODORE_ID);
+    const offItems = await openRowMenu(DELETED_COMMODORE_ID);
     expect(labels(offItems)).toEqual(homeItems);
     expect(labels(offItems.filter((item) => item.disabled))).toEqual(["Commodore settings", "Add Theater", "Delete commodore"]);
     await closeMenu();
 
     remoteServer.connection.status.set("open");
     await flushUi(600);
-    const remoteItems = await openRowMenu(REMOTE_COMMODORE_ID);
+    const remoteItems = await openRowMenu(DELETED_COMMODORE_ID);
     expect(labels(remoteItems)).toEqual(homeItems);
     expect(remoteItems.some((item) => item.disabled)).toBe(false);
 
@@ -722,7 +783,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect([...document.querySelectorAll(".taskforce-dialog .taskforce-member strong")].map((name) => name.textContent)).toEqual(["Same Name"]);
     await closeMenu();
 
-    const deleteItem = (await openRowMenu(REMOTE_COMMODORE_ID)).find((item) => item.textContent === "Delete commodore")!;
+    const deleteItem = (await openRowMenu(DELETED_COMMODORE_ID)).find((item) => item.textContent === "Delete commodore")!;
     act(() => { deleteItem.click(); });
     await flushUi(300);
     const dialog = () => document.querySelector<HTMLElement>(".commodore-delete")!;
@@ -740,10 +801,64 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const deletes = (server: typeof homeServer) => server.captured.filter((request) => request.path.startsWith("/api/v1/commodore/delete"));
     expect(deletes(homeServer)).toEqual([]);
     const removed = deletes(remoteServer).filter((request) => request.path === "/api/v1/commodore/delete");
-    expect(removed.map((request) => (JSON.parse(request.body) as { commodoreId: string }).commodoreId)).toEqual([REMOTE_COMMODORE_ID]);
+    expect(removed.map((request) => (JSON.parse(request.body) as { commodoreId: string }).commodoreId)).toEqual([DELETED_COMMODORE_ID]);
     expect(document.querySelector(".commodore-delete")).toBeNull();
-    expect(root.querySelector(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).toBeNull();
+    expect(root.querySelector(`[data-commodore-id="${DELETED_COMMODORE_ID}"]`)).toBeNull();
     expect(root.querySelector(`[data-commodore-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
+  });
+
+  it("opens any machine's objective at once, marks only that one, archives it where it lives, and keeps every machine's rooms after a reload", async () => {
+    // Wide enough that the open conversation does not fold the sidebar to its narrow column.
+    vi.stubGlobal("innerWidth", 2_400);
+    let recordsArrive!: () => void;
+    const recordsReady = new Promise<void>((resolve) => { recordsArrive = resolve; });
+    const home = makeFakeServer({ id: "home", kind: "home", label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      objectives: [{ commodoreId: HOME_COMMODORE_ID, id: HOME_OBJECTIVE_ID, title: "Home goal" }] });
+    const ssh = makeFakeServer({ id: "ssh-box", kind: "remote", label: "build-box",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "SSH Commodore", theaterId: WSL_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }],
+      objectives: [{ commodoreId: WSL_COMMODORE_ID, id: WSL_OBJECTIVE_ID, title: "SSH goal" }], recordsReady,
+      // The machine tells its room in the roster, and its own list has not caught up.
+      taskforce: { id: "room-1", name: "SSH room" } });
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, ssh.connection], home: home.connection,
+      withWindow: true, withManage: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(600);
+    const sshServer = () => serverOfCommodore(WSL_COMMODORE_ID)!;
+    const goal = (id: string) => root.querySelector<HTMLButtonElement>(`[data-side-bar-chip-id="${id}"] .side-bar-cluster-row-main`);
+    const marked = () => [...root.querySelectorAll(".side-bar-cluster-row--active .side-bar-cluster-row-title")].map((title) => title.textContent);
+    expect(root.querySelector('[data-commodore-id="taskforce:room-1"]')?.textContent).toContain("SSH room");
+
+    // Before the machine's records arrive the goal waits in the stage, and opens when they do.
+    act(() => { openCommanderConversation(WSL_COMMODORE_ID, WSL_OBJECTIVE_ID); });
+    await flushUi(100);
+    expect(getServerConsoleState(sshServer()).activeObjectiveId).toBeNull();
+    recordsArrive();
+    await flushUi(600);
+    expect(getServerConsoleState(sshServer()).activeObjectiveId).toBe(WSL_OBJECTIVE_ID);
+    expect(marked()).toEqual(["SSH goal"]);
+
+    // Another machine's Commodore opens and takes the only mark along.
+    act(() => { root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .side-bar-theater-activate`)!.click(); });
+    await flushUi(300);
+    act(() => { goal(HOME_OBJECTIVE_ID)!.click(); });
+    await flushUi(300);
+    expect(marked()).toEqual(["Home goal"]);
+    expect(getServerConsoleState(sshServer()).activeObjectiveId).toBeNull();
+
+    // Archiving another machine's goal goes to the machine it lives on.
+    act(() => { openObjectiveSearch("SSH goal"); });
+    await vi.waitFor(async () => { await flushUi(20); expect(document.querySelector("#objective-search-input")).not.toBeNull(); });
+    act(() => { document.querySelector("#objective-search-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+    await vi.waitFor(async () => { await flushUi(20); expect(document.querySelector(".objective-search-actions")).not.toBeNull(); });
+    act(() => { [...document.querySelectorAll<HTMLButtonElement>(".objective-search-action")].at(-1)!.click(); });
+    await flushUi(300);
+    const archives = (server: typeof home) => server.captured.filter(({ method, path }) => method === "POST" && path.endsWith("/archive")).map(({ path }) => path.split("/").at(-2));
+    expect(archives(ssh)).toEqual([WSL_OBJECTIVE_ID]);
+    expect(archives(home)).toEqual([]);
+    expect(marked()).toEqual(["Home goal"]);
   });
 
   it("keeps commodore-list loading, failure, and empty recovery apart, keeps the home failure bar informational and opens WSL details from the machine list without switching, and keeps the app menu to Help and Settings", async () => {
@@ -829,7 +944,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(stoppedWslNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
     const menu = openConsoleMenu(root);
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
-    expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(menu.textContent).not.toMatch(/Start|Restart|No commodores/);
     expect(bundle.managed!.runCalls).toEqual([]);
@@ -903,25 +1017,19 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(surface.dataset.serverId).toBe(WSL_CONNECTION_ID);
     act(() => surface.querySelector<HTMLButtonElement>("[data-action=local-tools]")!.click());
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
-    expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe("home");
+    expect(currentRow()).not.toBe(WSL_COMMODORE_ID);
 
-    // After switching successfully, a failed roster refresh still offers the WSL dialog.
+    // With a WSL Commodore open, a failed list refresh of that machine takes nothing away.
     act(() => { root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .side-bar-theater-activate`)!.click(); });
     await flushUi(600);
-    expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe(WSL_CONNECTION_ID);
+    expect(currentRow()).toBe(WSL_COMMODORE_ID);
     wslListStatus = 503;
-    await act(async () => { await refreshCommodoreList(); });
-    const wslBar = root.querySelector<HTMLButtonElement>('button.sidebar-roster-failure-bar[data-console-kind="wsl"]');
-    expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
-    act(() => { wslBar!.click(); });
-    expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
-    // Away from home, the app menu offers the way back.
-    const wslMenu = openConsoleMenu(root);
-    expect(wslMenu.querySelector('[data-action="manage-console"]')).not.toBeNull();
-    expect(wslMenu.querySelector('[data-action="return-home"]')).not.toBeNull();
+    await act(async () => { await refreshCommodoreList(getConversationMachine()); });
+    // Its list could not be read again, and the row and the open talk stay.
+    expect(currentRow()).toBe(WSL_COMMODORE_ID);
   });
 
-  it("keeps 1-server Desktop unified while leaving Browser and remote-only (home:null) unchanged", async () => {
+  it("draws the fleet's one placement in the Desktop, the browser and another fleet, and follows what another screen changes there", async () => {
     const homeLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -931,7 +1039,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       unsectionedCollapsed: false,
     };
 
-    // (1) 1-server Desktop -> unified.active === true (reads home unifiedSidebar)
+    // (1) 1-server Desktop reads the home placement on this computer.
     const desktopHome = makeFakeServer({
       id: "home",
       machineId: UNIFIED_SIDEBAR_HOME,
@@ -951,11 +1059,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     act(() => { activeHandle = mountScreen(root, desktopBundle.slots); });
     await flushUi(500);
-    expect(desktopHome.captured.some((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH)).toBe(true);
+    expect(desktopHome.captured.some((r) => r.method === "GET" && r.path.startsWith(UNIFIED_SIDEBAR_PATH))).toBe(true);
     expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).not.toBeNull();
     act(() => { activeHandle!.unmount(); activeHandle = null; });
 
-    // (2) Browser (manage: null, 1 server) -> 0 unified-sidebar calls, local commodoreSidebar path
+    // (2) A browser on this computer reads the same one.
     const browserHome = makeFakeServer({
       id: "local",
       kind: "home",
@@ -974,43 +1082,60 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     act(() => { activeHandle = mountScreen(root, browserBundle.slots); });
     await flushUi(500);
-    expect(browserHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
-    expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).toBeNull();
-    expect(root.querySelector(`[data-theater-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
+    expect(root.querySelector(`[data-sidebar-section="sec-fleet"] [data-theater-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
     act(() => { activeHandle!.unmount(); activeHandle = null; });
 
-    // (3) Remote-only (home: null) -> OFF
-    const remoteA = makeFakeServer({
-      id: "rem-a",
-      kind: "remote",
-      label: "Remote A",
-      commodores: [{ id: HOME_COMMODORE_ID, name: "원격 A", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
-      supportUnifiedEndpoint: true,
-      initialUnifiedLayout: homeLayout,
+    // (3) Another fleet of two machines, reached by an access link. Its placement is read and changed there, one command at a time.
+    const lead = makeFakeServer({
+      id: "lead", kind: "remote", accessPath: "remote", label: "Harbor",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Lead", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: {
+        ...homeLayout, sections: [...homeLayout.sections, { id: "sec-meta", name: "Meta", collapsed: false }],
+        membership: [...homeLayout.membership, { consoleId: "far", commodoreId: REMOTE_COMMODORE_ID, sectionId: "sec-meta" }],
+        order: [{ consoleId: "far", commodoreId: REMOTE_COMMODORE_ID }, ...homeLayout.order],
+      },
     });
-    const remoteB = makeFakeServer({
-      id: "rem-b",
-      kind: "remote",
-      label: "Remote B",
-      commodores: [{ id: REMOTE_COMMODORE_ID, name: "원격 B", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    const machine = makeFakeServer({
+      id: "lead/far", kind: "remote", accessPath: "ssh", fleetId: "lead", label: "Far",
+      commodores: [
+        { id: REMOTE_COMMODORE_ID, name: "Far One", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID },
+        { id: GONE_COMMODORE_ID, name: "Not placed yet", theaterId: "th-new", objectiveId: "obj-new" },
+      ],
     });
-    const remoteOnlyBundle = createFakeScreenSlots({
-      connections: [remoteA.connection, remoteB.connection],
-      home: null,
-      withWindow: false,
-      withManage: true,
-      popupRoot: document.body,
-      routeBase: "",
+    const otherBundle = createFakeScreenSlots({
+      connections: [lead.connection, machine.connection], home: null, withWindow: false, withManage: true, popupRoot: document.body, routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
-    act(() => { activeHandle = mountScreen(root, remoteOnlyBundle.slots); });
+    act(() => { activeHandle = mountScreen(root, otherBundle.slots); });
     await flushUi(500);
-    expect(remoteA.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH), "home:null must not fetch unified-sidebar").toHaveLength(0);
-    expect(root.querySelector('[data-sidebar-section="sec-fleet"]'), "home:null must keep unified sidebar off").toBeNull();
+    const rowsIn = (section: string) => [...root.querySelectorAll<HTMLElement>(`[data-sidebar-section="${section}"] [data-commodore-id]`)].map((row) => row.dataset.commodoreId);
+    const head = (section: string) => root.querySelector<HTMLButtonElement>(`[data-sidebar-section="${section}"] .workbench-sidebar-section-head`)!;
+    expect(rowsIn("sec-meta")).toEqual([REMOTE_COMMODORE_ID]);
+    expect(rowsIn("")).toEqual([GONE_COMMODORE_ID]);
+    act(() => { head("sec-meta").click(); });
+    // The screen shows the change before the answer.
+    expect(head("sec-meta").getAttribute("aria-expanded")).toBe("false");
+    await flushUi(300);
+    expect(lead.getStoredLayout()?.sections[1]?.collapsed).toBe(true);
+    // Nobody but the fleet's own Desktop writes a whole layout, and this screen never asks the door of that computer.
+    expect(lead.captured.filter((r) => r.method === "POST" && r.path === FLEET_SIDEBAR_PATH).map((r) => JSON.parse(r.body))).toEqual([{ command: { op: "collapse", sectionId: "sec-meta", collapsed: true } }]);
+    expect([...lead.captured, ...machine.captured].filter((r) => r.path.startsWith(UNIFIED_SIDEBAR_PATH))).toHaveLength(0);
+
+    // A phone moves a row there and a section goes away. This screen follows, and a change that no longer fits goes back.
+    lead.setStoredLayout({ ...lead.getStoredLayout()!, sections: [{ id: "sec-fleet", name: "플릿", collapsed: false }], membership: [{ consoleId: "far", commodoreId: REMOTE_COMMODORE_ID, sectionId: "sec-fleet" }] });
+    act(() => { head("sec-meta").click(); });
+    await flushUi(300);
+    expect(head("sec-meta")).toBeNull();
+    expect(root.querySelector(".side-bar-theater-error")).not.toBeNull();
+    lead.setStoredLayout({ ...lead.getStoredLayout()!, unsectionedCollapsed: true });
+    act(() => { lead.connection.emitEvent(SIDEBAR_CHANNEL, JSON.stringify({ op: "changed" })); });
+    await flushUi(300);
+    expect(rowsIn("sec-fleet")).toEqual([REMOTE_COMMODORE_ID]);
+    expect(head("").getAttribute("aria-expanded")).toBe("false");
     act(() => { activeHandle!.unmount(); activeHandle = null; });
   });
 
-  it("flushes unsaved unified sidebar edits in one POST after home reconnects from closed", async () => {
+  it("sends unsaved sidebar changes in order after home reconnects from closed", async () => {
     const initialLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -1089,7 +1214,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { moveTarget!.click(); });
     await flushUi(150);
 
-    // Also collapse "플릿" while home is still closed so multiple offline edits coalesce into one POST of the latest layout.
+    // Also collapse "플릿" while home is still closed so more than one change waits.
     const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head');
     expect(fleetHead).not.toBeNull();
     act(() => { fleetHead!.click(); });
@@ -1098,10 +1223,10 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // Zero POSTs while home is closed.
     expect(home.savedLayouts.length).toBe(postsWhileClosedBefore);
 
-    // Reopen home -> flushes the latest unsaved layout in a single POST.
+    // Reopen home -> each waiting change is sent once.
     act(() => { home.connection.status.set("open"); });
     await flushUi(400);
-    expect(home.savedLayouts.length).toBe(postsWhileClosedBefore + 1);
+    expect(home.savedLayouts.length).toBe(postsWhileClosedBefore + 2);
     const persisted = home.getStoredLayout();
     expect(persisted?.membership).toContainEqual({
       consoleId: REMOTE_MACHINE_ID,
@@ -1111,7 +1236,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(persisted?.sections.find((s) => s.id === "sec-fleet")?.collapsed).toBe(true);
   });
 
-  it("retries initial unified-sidebar GET after transient 503 and loads user sections on 200 while pinning 404 as unsupported", async () => {
+  it("retries initial unified-sidebar GET after transient 503 and loads user sections on 200, and keeps working with older homes", async () => {
     const initialLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -1158,7 +1283,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi(500);
 
-    const unifiedGets = () => home.captured.filter((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH);
+    const unifiedGets = () => home.captured.filter((r) => r.method === "GET" && r.path.startsWith(UNIFIED_SIDEBAR_PATH));
     const getsWhile503 = unifiedGets().length;
     expect(getsWhile503).toBeGreaterThanOrEqual(1);
     expect(getsWhile503).toBeLessThanOrEqual(3);
@@ -1176,35 +1301,28 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).not.toBeNull();
     expect(root.querySelector(`[data-sidebar-section="sec-fleet"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
 
-    // 404 (truly unsupported older home Console) stays permanently unsupported and does not retry on later signals.
-    act(() => { activeHandle!.unmount(); activeHandle = null; });
-    const oldHome = makeFakeServer({
-      id: "home-404",
-      machineId: UNIFIED_SIDEBAR_HOME,
-      kind: "home",
-      label: "Old Home",
-      commodores: [{ id: HOME_COMMODORE_ID, name: "옛 집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
-      supportUnifiedEndpoint: false,
-    });
-    const oldBundle = createFakeScreenSlots({
-      connections: [oldHome.connection, remote.connection],
-      home: oldHome.connection,
-      withWindow: true,
-      withManage: true,
-      popupRoot: document.body,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-    act(() => { activeHandle = mountScreen(root, oldBundle.slots); });
-    await flushUi(500);
-    const oldGets = () => oldHome.captured.filter((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH);
-    expect(oldGets()).toHaveLength(1);
-    act(() => {
-      oldHome.connection.status.set("reconnecting");
-      oldHome.connection.status.set("open");
-    });
-    await flushUi(300);
-    expect(oldGets()).toHaveLength(1);
+    // A home from before the placements were merged takes only whole layouts. One from before that keeps its own sidebar, and other machines' rows stand after it.
+    for (const oldCore of ["whole", "none"] as const) {
+      act(() => { activeHandle!.unmount(); activeHandle = null; });
+      const oldHome = makeFakeServer({
+        id: `home-${oldCore}`, machineId: UNIFIED_SIDEBAR_HOME, kind: "home", label: "Old Home", oldCore,
+        commodores: [{ id: HOME_COMMODORE_ID, name: "옛 집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+        initialUnifiedLayout: oldCore === "whole" ? initialLayout : { ...initialLayout, membership: initialLayout.membership.slice(0, 1), order: initialLayout.order.slice(0, 1) },
+      });
+      const oldBundle = createFakeScreenSlots({
+        connections: [oldHome.connection, remote.connection], home: oldHome.connection, withWindow: true, withManage: true, popupRoot: document.body, routeBase: "",
+        storageInitial: { "fleet-console.locale": "en" },
+      });
+      act(() => { activeHandle = mountScreen(root, oldBundle.slots); });
+      await flushUi(500);
+      const rows = [...root.querySelectorAll<HTMLElement>("[data-sidebar-section] [data-commodore-id]")].map((row) => [row.closest<HTMLElement>("[data-sidebar-section]")!.dataset.sidebarSection, row.dataset.commodoreId]);
+      expect(rows, oldCore).toEqual([["sec-fleet", HOME_COMMODORE_ID], [oldCore === "whole" ? "sec-fleet" : "", REMOTE_COMMODORE_ID]]);
+      act(() => { root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head')!.click(); });
+      await flushUi(300);
+      expect(oldHome.savedLayouts, oldCore).toHaveLength(1);
+      expect(oldHome.getStoredLayout()?.sections[0]?.collapsed).toBe(true);
+      expect(root.querySelector(".side-bar-theater-error"), oldCore).toBeNull();
+    }
   });
 
   it("lists only remote consoles in Remote Access settings with canary unreachable status/buttons and keeps Open switching alive", async () => {
@@ -1300,7 +1418,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(400);
 
     expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-settings-open");
-    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe(REMOTE_MACHINE_ID);
+    expect(getFleetLead()?.id).toBe(REMOTE_MACHINE_ID);
   });
 
   it("shows ScreenMachineNotices for stopped WSL (0 auto-start) and stopped remotes, and isolates non-home failure inside ConversationStage while keeping local shell and sidebar active", async () => {
@@ -1386,8 +1504,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     await flushUi(500);
 
-    // 1) Startup fallback: booted onto home instead of stopped remote, and 0 WSL auto-starts occurred.
-    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
+    // 1) A stopped WSL is never started on its own.
     expect(bundle.managed!.runCalls).toEqual([]);
     expect(wslStopped.connection.requests).toEqual([]);
 
@@ -1409,7 +1526,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     const closedNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-closed"]');
     expect(closedNotice?.querySelector('[data-action="reconnect"]')).not.toBeNull();
-    expect(closedNotice?.querySelector('[data-action="open-server"]')).not.toBeNull();
     expect(closedNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
 
     const unauthNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-unauth"]');
@@ -1420,12 +1536,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(incompatNotice?.querySelector('[data-action="check-again"]')).not.toBeNull();
     expect(incompatNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
 
-    // 3) Switch to open remote, then transition it to closed / unauthorized / incompatible:
+    // 3) Open the remote Commodore, then transition its machine it to closed / unauthorized / incompatible:
     //    Local shell (<App />) and unified sidebar stay mounted, NOT inert, NO root stop overlay,
     //    and ConversationStage renders scoped recovery card without exposing remote conversation body!
-    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    act(() => { root.querySelector<HTMLButtonElement>(`[data-commodore-id="${REMOTE_COMMODORE_ID}"] .side-bar-theater-activate`)!.click(); });
     await flushUi(400);
-    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe(REMOTE_MACHINE_ID);
+    expect(currentRow()).toBe(REMOTE_COMMODORE_ID);
     expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
 
     for (const stoppedStatus of ["closed", "unauthorized", "incompatible"] as const) {
@@ -1451,12 +1567,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       expect(stageCard?.querySelectorAll(".screen-server-add-actions")).toHaveLength(1);
     }
 
-    // Clicking a home commodore in the still-active left sidebar seamlessly returns to home!
+    // Clicking a home commodore opens it at once.
     const homeRowBtn = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .side-bar-theater-activate`);
     expect(homeRowBtn).not.toBeNull();
     act(() => { homeRowBtn!.click(); });
     await flushUi(400);
-    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
+    expect(currentRow()).toBe(HOME_COMMODORE_ID);
     expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
   });
 
@@ -1485,7 +1601,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(machine?.textContent).toContain("Update required");
     act(() => { machine!.querySelector("button")!.click(); });
     await flushUi(300);
-    expect(root.querySelector(".screen-status-card h1")?.textContent).toBe("fleet-ux-probe");
+    expect(document.querySelector<HTMLElement>(".console-management")?.dataset.serverId).toBe(WSL_CONNECTION_ID);
   });
 
   it("shows fleets in the name bar only from the second one, keeps their lists apart, and offers machines and fleets in their own places", async () => {
@@ -1539,7 +1655,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     await flushUi(400);
 
-    const activeId = () => root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId;
     const row = (id: string) => root.querySelector<HTMLElement>(`aside.objective-records-side-bar [data-theater-id="${id}"], aside.objective-records-side-bar [data-commodore-id="${id}"]`);
     const nameBar = () => root.querySelector<HTMLButtonElement>("button.fleet-name");
     const plusItems = () => {
@@ -1562,28 +1677,26 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // With a name bar, connecting a fleet lives in its menu, not in the app menu.
     expect(openConsoleMenu(root).querySelector('[data-action="connect-fleet"]')).toBeNull();
 
-    // 2) Another machine of the same fleet keeps the list and the bar.
-    act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
+    // 2) Opening another machine's Commodore keeps the list and the bar.
+    act(() => { row(WSL_COMMODORE_ID)!.querySelector<HTMLButtonElement>(".side-bar-theater-activate")!.click(); });
     await flushUi(300);
     expect(nameBar()?.textContent).toContain("This computer fleet");
     expect(row(HOME_COMMODORE_ID)).not.toBeNull();
-    expect(openConsoleMenu(root).querySelector('[data-action="return-home"]')).not.toBeNull();
 
     // 3) The other fleet replaces the whole list, and a machine cannot be added to it from here.
     openFleet(REMOTE_MACHINE_ID);
     await flushUi(400);
-    expect(activeId()).toBe(REMOTE_MACHINE_ID);
+    expect(getFleetLead()?.id).toBe(REMOTE_MACHINE_ID);
     expect(nameBar()?.textContent).toContain("Studio Mac fleet");
     expect(row(REMOTE_COMMODORE_ID)).not.toBeNull();
     expect(row(HOME_COMMODORE_ID)).toBeNull();
     expect(row(WSL_COMMODORE_ID)).toBeNull();
     expect(plusItems()).toHaveLength(2);
-    expect(openConsoleMenu(root).querySelector('[data-action="return-home"]')).toBeNull();
 
-    // 4) Coming back lands on the machine last seen there. Manage reaches rename and disconnect of the other fleet.
+    // 4) Coming back shows the talk that was open there. Manage reaches rename and disconnect of the other fleet.
     openFleet("home");
     await flushUi(400);
-    expect(activeId()).toBe(WSL_CONNECTION_ID);
+    expect(currentRow()).toBe(WSL_COMMODORE_ID);
     act(() => { nameBar()!.click(); });
     act(() => { document.querySelector<HTMLButtonElement>(`[data-fleet-id="${REMOTE_MACHINE_ID}"] .fleet-menu-more`)!.click(); });
     const surface = document.querySelector<HTMLElement>(".console-management")!;
@@ -1631,7 +1744,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(300);
     menu = openConsoleMenu(root);
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
-    expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="connect-fleet"]')).toBeNull();
   });
 
@@ -1652,7 +1764,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { testMount = mountScreenForTest(root, bundle.slots); activeHandle = testMount; });
     await flushUi(500);
     const says = () => readAdmiralSnapshot().transcript.map((entry) => "text" in entry ? entry.text : "").join();
-    const active = () => testMount.servers.activeId.get();
+    const active = () => getConversationMachine()?.id;
     const portal = () => root.querySelector<HTMLButtonElement>(".the-world-portal-btn");
     const openSsh = async () => {
       act(() => { root.querySelector<HTMLElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] button`)!.click(); });
@@ -1672,7 +1784,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { home.connection.emitEvent("admiral", JSON.stringify({ op: "transcript", entry: { kind: "text", seq: 2, at: 2, text: "News from home" } })); });
     expect(says()).toBe("Home Admiral here,News from home");
 
-    // 2) The row opens the home World over the SSH Commodore. The screen stays on that machine, before and after.
+    // 2) The row opens the home World over the SSH Commodore. The open talk stays, before and after.
     act(() => { portal()!.click(); });
     expect(active()).toBe("ssh-box");
     expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
@@ -1688,11 +1800,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("News from home");
 
     // 4) A fleet reached by an access link has its own Admiral, and no World until it turns one on.
-    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    act(() => { testMount.servers.openFleet(REMOTE_MACHINE_ID); });
     await flushUi(400);
     expect(says()).toBe("Studio Admiral here");
     expect(portal()).toBeNull();
-    act(() => { testMount.servers.select("home"); });
+    act(() => { testMount.servers.openFleet("home"); });
     await flushUi(300);
     expect(says()).toContain("Home Admiral here");
     expect(portal()).not.toBeNull();
@@ -1728,12 +1840,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(500);
     act(() => { gone.connection.status.set("closed"); });
     const servers = { home, ssh, other };
-    const active = () => testMount.servers.activeId.get();
+    const active = () => getConversationMachine()?.id;
+    const open = (id: string) => { act(() => { moveConversation(testMount.servers.get(id)); }); };
+    const measured = () => sent("/api/v1/the-world/metrics");
     const row = (id: string) => root.querySelector<HTMLElement>(`[data-commodore-id="${id}"] button`)!;
     const sent = (path: string) => Object.entries(servers).flatMap(([name, { captured }]) => captured.filter((request) => request.path === path).map(() => name));
     const world = readFleetCommodores;
     const { commodore } = await loadFeatureRegistry();
-    expect(isServerWatched(testMount.servers.get("ssh-box")!)).toBe(false);
+    // Only the World needs folder sizes, so nothing asks for them before it opens.
+    expect(measured()).toEqual([]);
 
     // Opening the World gathers this fleet's machines, home first, and never another fleet's.
     act(() => { root.querySelector<HTMLButtonElement>(".the-world-portal-btn")!.click(); });
@@ -1741,6 +1856,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(world().map(({ commodoreId, machine }) => [commodoreId, machine?.offline])).toEqual([[HOME_COMMODORE_ID, undefined], [WSL_COMMODORE_ID, false], [GONE_COMMODORE_ID, true]]);
     expect(serverOfCommodore(GONE_COMMODORE_ID)?.id).toBe("gone-box");
     expect(active()).toBe("home");
+    expect(measured()).toContain("ssh");
 
     // Going back and forth never takes the World down, nor moves the list under the pointer.
     const list = root.querySelector<HTMLElement>(".objective-records-side-bar-chips")!;
@@ -1750,15 +1866,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(list.scrollTop).toBe(120);
     expect(getWorldStoreSnapshot().lifecycle).not.toBe("suspended");
 
-    // A word, a stop and an approval reach their own machine, whichever machine the screen is on or moves to meanwhile.
+    // A word, a stop and an approval reach their own machine, whichever machine's talk is open or opens meanwhile.
     const approve = (id: string) => JSON.stringify({ requests: [{ id, type: "commodore.description", status: "pending", createdAt: 1, payload: {} }] });
     act(() => { home.connection.emitEvent("approval:state", approve("ask-home")); ssh.connection.emitEvent("approval:state", approve("ask-ssh")); });
     const { answerApprovalInWorld, toggleCommodoreRoutineInWorld } = await import("../core/client/src/integration/world-bridge.js");
     for (const [here, there] of [["home", "ssh-box"], ["ssh-box", "home"]] as const) {
-      act(() => { testMount.servers.select(here); });
+      open(here);
       const words = [sendToWorldCommodore(commodore, WSL_COMMODORE_ID, "to ssh"), sendToWorldCommodore(commodore, HOME_COMMODORE_ID, "to home"),
         answerApprovalInWorld("ask-ssh", "approve"), toggleCommodoreRoutineInWorld(WSL_COMMODORE_ID, "routine", true).catch(() => undefined)];
-      act(() => { testMount.servers.select(there); });
+      open(there);
       await act(async () => { await Promise.all(words); });
     }
     const bodies = (server: typeof home, path: string) => server.captured.filter((request) => request.path === path).map(({ body }) => (JSON.parse(body) as { text?: string }).text);
@@ -1773,35 +1889,36 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(worldWrites(ssh)).toEqual([{ commodoreId: WSL_COMMODORE_ID, giftHat: "crown" }]);
     expect(worldWrites(home)).toEqual([]);
 
-    // A stop pressed inside the World's conversation goes where the conversation is, even right after the screen moved on.
+    // A stop pressed inside the World's conversation goes where that Commodore lives, and the talk left open in the console stays.
     const panel = document.createElement("div");
     document.body.appendChild(panel);
     const panelRoot = createRoot(panel);
-    act(() => { testMount.servers.select("home"); });
-    act(() => { panelRoot.render(<MachineStage server={testMount.servers.get("ssh-box")}><button type="button" onClick={() => { void stopCommodore(WSL_COMMODORE_ID).catch(() => undefined); }}>stop</button></MachineStage>); });
-    expect(active()).toBe("ssh-box");
-    act(() => { testMount.servers.select("home"); });
-    expect(panel.querySelector("[inert]")).not.toBeNull();
-    act(() => { panel.querySelector("button")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); panel.querySelector("button")!.click(); });
+    const Stop = () => {
+      const machine = useMachine();
+      return <button type="button" onClick={() => { void stopCommodore(WSL_COMMODORE_ID, machine).catch(() => undefined); }}>stop</button>;
+    };
+    open("home");
+    act(() => { panelRoot.render(<MachineStage server={testMount.servers.get("ssh-box")}><Stop /></MachineStage>); });
+    act(() => { panel.querySelector("button")!.click(); });
     await flushUi(50);
     expect(sent("/api/v1/commodore/stop")).toEqual(["ssh"]);
+    expect(active()).toBe("home");
     act(() => { panelRoot.unmount(); panel.remove(); });
 
     // A machine that drops keeps its Commodore in place and only loses its state.
-    act(() => { testMount.servers.select("home"); ssh.connection.status.set("closed"); });
+    act(() => { ssh.connection.status.set("closed"); });
     await flushUi(100);
     expect(world().map(({ commodoreId, machine }) => [commodoreId, machine?.offline])).toEqual([[HOME_COMMODORE_ID, undefined], [WSL_COMMODORE_ID, true], [GONE_COMMODORE_ID, true]]);
     act(() => { ssh.connection.status.set("open"); });
     await flushUi(300);
 
-    // Closing the World lets every other machine go: its news changes nothing and asks for nothing.
+    // Leaving the World comes back to the talk that was open, and every machine's news keeps arriving.
+    open("ssh-box");
     await act(async () => { suspendTheWorld(); });
     await flushUi(300);
-    expect(isServerWatched(testMount.servers.get("ssh-box")!)).toBe(false);
-    const before = ssh.captured.filter(({ path }) => path !== "/api/v1/commodore/roster").length;
-    act(() => { ssh.connection.emitEvent("commodore", JSON.stringify({ op: "run", commodoreId: WSL_COMMODORE_ID, theaterIds: [HOME_THEATER_ID], run: { phase: "turn", totals: { session: 0, costUsd: 0, actions: 0 } } })); });
-    await flushUi(800);
-    expect(ssh.captured.filter(({ path }) => path !== "/api/v1/commodore/roster").length).toBe(before);
+    expect(active()).toBe("ssh-box");
+    act(() => { ssh.connection.emitEvent("approval:state", approve("ask-later")); });
+    expect(approvalItems(testMount.servers.get("ssh-box")).map(({ id }) => id)).toEqual(["ask-later"]);
     expect(other.captured.some(({ path }) => path.startsWith("/api/v1/the-world"))).toBe(false);
     act(() => { unloadAllTheWorlds(); });
   });
@@ -1832,31 +1949,31 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     };
     expect(names()).toEqual(["Home Commodore", "SSH Commodore"]);
 
-    // The same board stands wherever the screen is, and each goal goes home with its Commodore even if the screen moves meanwhile.
+    // The same board stands whichever machine's talk is open, and each goal goes home with its Commodore even if another talk opens meanwhile.
+    const open = (id: string) => { act(() => { moveConversation(testMount.servers.get(id)); }); };
     const said = (server: typeof home) => server.captured.filter(({ path }) => path === "/api/v1/commodore/message").map(({ body }) => (JSON.parse(body) as { text: string }).text);
     for (const [here, there] of [["home", "ssh-box"], ["ssh-box", "home"]] as const) {
-      act(() => { testMount.servers.select(here); });
+      open(here);
       await flushUi(200);
       expect(isCommandBoardOpen()).toBe(true);
       for (const [index, text] of ["to home", "to ssh"].entries()) {
         const targets = batchDoneTargets([{ commodoreId: [HOME_COMMODORE_ID, WSL_COMMODORE_ID][index], title: text, server: testMount.servers.get(["home", "ssh-box"][index]!) }] as never, ((key: string) => key) as never);
         const sending = dispatchBatchDonePrompt(targets, "Tidy up");
-        act(() => { testMount.servers.select(there); });
+        open(there);
         await act(async () => { await sending; });
-        act(() => { testMount.servers.select(here); });
+        open(here);
       }
     }
     expect(said(home)).toEqual(["Tidy up\nto home", "Tidy up\nto home"]);
     expect(said(ssh)).toEqual(["Tidy up\nto ssh", "Tidy up\nto ssh"]);
 
-    // Another fleet starts from its own closed Flow, holds only its own Commodores, and lets the machine go.
-    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    // Another fleet starts from its own closed Flow, and holds only its own Commodores.
+    act(() => { testMount.servers.openFleet(REMOTE_MACHINE_ID); });
     await flushUi(300);
     expect(isCommandBoardOpen()).toBe(false);
     act(() => { openWholeCommandBoard(); });
     await flushUi(400);
     expect(names()).toEqual(["Remote Commodore"]);
-    expect(isServerWatched(testMount.servers.get("ssh-box")!)).toBe(false);
     expect(said(other)).toEqual([]);
   });
 
@@ -1933,7 +2050,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       expect(notice!.querySelector('[data-action="managed-start"]') !== null).toBe(entry.expectStartButton);
     }
 
-    // Active managed console disconnected during restarting -> info banner instead of red disconnected banner.
+    // This fleet's own console disconnected during restarting -> info banner instead of red disconnected banner.
     act(() => {
       wsl.connection.status.set("open");
       setManagedStates(bundle.managed!, [
@@ -1942,21 +2059,18 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       ]);
     });
     await flushUi(200);
-    act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
-    await flushUi(300);
-
     act(() => {
-      setConnectionState("offline");
+      setServerConnectionState(testMount.servers.get("home")!, "offline");
       setManagedStates(bundle.managed!, [
-        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
-        [WSL_CONNECTION_ID, { lifecycle: "starting", phase: "restarting", actions: [] }],
+        ["home", { lifecycle: "starting", phase: "restarting", actions: [] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", phase: null, actions: ["restart", "stop"] }],
       ]);
     });
     await flushUi(100);
 
     const infoBanner = root.querySelector<HTMLElement>(".console-link-banner.console-link-banner--info");
     expect(infoBanner).not.toBeNull();
-    expect(infoBanner!.textContent).toContain("fleet-ux-probe를 재시작하는 중이에요. 다시 켜지면 이어서 연결해요.");
+    expect(infoBanner!.textContent).toContain("재시작하는 중이에요. 다시 켜지면 이어서 연결해요.");
     expect(infoBanner!.querySelector("button")).toBeNull();
 
     // Outside restarting (ordinary disconnect while running) -> standard disconnected banner with reconnect button.

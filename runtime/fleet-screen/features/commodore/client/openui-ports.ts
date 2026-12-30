@@ -1,7 +1,7 @@
 import { cleanLabel, commodoreHeading, objectiveHeading } from "../../objectives/client/openui-labels.js";
 import { useMemo } from "react";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { useAvatarToneOf } from "./avatars/avatar-accent.js";
 import { finishedObjectives, readTheater } from "./board.js";
@@ -15,7 +15,7 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
   // 목록 도착·삭제·아바타 변경 때 렌더 판정도 갱신하고, 클릭 시에는 캐시된 목록이 아닌 현재 목록을 다시 확인한다.
   const index = useCommodoreObjectiveIndex(theaterId);
   const commodores = useCommodoreList();
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const toneOf = useAvatarToneOf();
   return useMemo(() => {
     const accepts = (target: OpenUIOpenTarget) => target.kind === "commodore"

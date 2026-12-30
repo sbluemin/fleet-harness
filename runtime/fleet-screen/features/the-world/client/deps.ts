@@ -4,10 +4,9 @@ import type { ComponentType, ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
-import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
+import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type {
-  WorldActorConversationState,
   WorldActorSpec,
   WorldAdmiralLiveState,
   WorldApprovalDecision,
@@ -98,13 +97,14 @@ export interface WorldMessageResult {
   readonly error?: string | undefined;
 }
 
-/** 월드는 함대에 하나고, 그 안에는 모든 머신의 사령관이 선다. 화면이 어느 머신을 보든 월드는 그대로다. */
-export interface WorldFleetPort {
-  /** 월드를 열 수 있는가. 대표가 끊겼으면 그 연결 상태를 보이고 `false`를 돌려준다. */
-  readonly open: () => boolean;
-  /** 월드가 직접 읽지 않는 머신에 사람을 기다리는 사령관이 있는가. */
-  readonly isWaiting: () => boolean;
+/** 월드에 선 모든 머신의 목표 묶음을 하나로 이은 것. */
+export interface WorldClusterSource {
   readonly subscribe: (listener: () => void) => () => void;
+  readonly get: () => readonly ObjectiveCluster[];
+}
+
+/** 월드는 함대에 하나고, 그 안에는 모든 머신의 사령관이 선다. */
+export interface WorldFleetPort {
   /** 안쪽이 대표의 월드와 모든 머신의 얼굴·목표를 읽게 감싼다. */
   readonly Scope: ComponentType<{ readonly children: ReactNode }>;
   /** 닿는 머신이 다 모였는가. 오래 걸리면 기다리지 않고 참이 된다. */
@@ -118,7 +118,7 @@ export interface TheWorldCoreDeps {
   readonly commodore: CommodoreClientHost;
   readonly readCommodores: () => readonly WorldCommodoreRow[];
   readonly subscribeCommodores: (listener: () => void) => () => void;
-  readonly clusters: ObjectiveClusterSource;
+  readonly clusters: WorldClusterSource;
   readonly readObjectiveRecords: () => readonly ObjectiveRecord[];
   readonly readOwnObjectiveRuntime?: () => Readonly<Record<string, ObjectiveRuntimeState>>;
   readonly subscribeObjectiveRecords: (listener: () => void) => () => void;
@@ -160,7 +160,6 @@ export interface TheWorldBridgeDeps {
     actors: readonly WorldActorSpec[],
     missions?: readonly WorldMissionItem[],
   ) => WorldQuestBoardData;
-  readonly useActorConversation: (actor: WorldActorSpec) => WorldActorConversationState;
   readonly openCreateCommodore: () => void;
   readonly openApprovals: () => void;
   readonly closeApprovals?: (() => void) | undefined;

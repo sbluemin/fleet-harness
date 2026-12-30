@@ -36,8 +36,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly completedSection?: "rule" | "label";
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
   readonly heading?: ReactNode;
-  /** 화면의 상태 대신 명부가 보낸 줄을 그린다. 정렬과 표시 대상은 보낸 머신이 같은 판정으로 정했다. */
-  readonly roster?: { readonly entries: readonly RosterEntry[]; readonly more: number; readonly onOpen: (objectiveId: string) => void } | null;
+  /** 그 머신의 목표를 다 읽기 전에는 명부가 보낸 줄을 그린다. 정렬과 표시 대상은 보낸 머신이 같은 판정으로 정했다. */
+  readonly roster?: { readonly entries: readonly RosterEntry[]; readonly more: number } | null;
 }) {
   const t = useT();
   const { sorted } = useCommanderRows(commodoreId, selectedId);
@@ -47,10 +47,9 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   const groups = useMemo(() => (dividerMode !== "none" ? groupObjectiveCardRows(sorted) : null), [dividerMode, sorted]);
   const rows = roster ? roster.entries.map((entry) => entry.item) : groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
   const focus = useCallback((id: string, _opener: HTMLElement | undefined, item: SideBarRowItem) => {
-    if (roster) roster.onOpen(id);
-    else if (onSelect) onSelect(item);
+    if (onSelect) onSelect(item);
     else openCommanderConversation(commodoreId, id);
-  }, [commodoreId, onSelect, roster]);
+  }, [commodoreId, onSelect]);
   if (activeOnly && rows.length === 0) return null;
   const presentations = roster ? new Map(roster.entries.map((entry) => [entry.item, entry.presentation])) : null;
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {

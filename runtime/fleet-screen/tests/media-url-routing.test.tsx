@@ -4,12 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  bindActiveServerForTest,
-  bindTestStorage,
-  createFakeServerConnection,
-  type BoundTestStorage,
-} from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { commodoreConversationEntries } from "../features/commodore/client/commodore-chat.js";
 import { ChatDispatchAttachments } from "../features/execution/client/agent/chat/chat-dispatch-attachments.js";
@@ -66,7 +61,7 @@ function bindPrefixedServer(options: {
   });
   const prefixedConn = { ...conn, mediaUrl: options.mediaUrl };
   const server = createServerStore({ connection: prefixedConn, screenStorage: testStorage!.storage });
-  const unbind = bindActiveServerForTest(server);
+  const unbind = bindFleetForTest(server);
   cleanups.push(() => { unbind(); server.dispose(); });
   return { conn, server };
 }
@@ -158,7 +153,7 @@ describe("document media URL routing through serverMediaUrl", () => {
       { path: "notes/report.md", kind: "text", bytes: 100, modifiedAt: 1 },
     ];
     const requestedPaths: string[] = [];
-    bindPrefixedServer({
+    const { server } = bindPrefixedServer({
       id: "srv-remote",
       mediaUrl: (path) => `/s/srv-remote${path}`,
       onRequest: (path) => {
@@ -191,12 +186,12 @@ describe("document media URL routing through serverMediaUrl", () => {
       ],
     } as unknown as Objective;
 
-    upsertObjectiveLocally(objective);
-    cleanups.push(() => removeObjectiveLocally(objective.id));
+    upsertObjectiveLocally(objective, server);
+    cleanups.push(() => removeObjectiveLocally(objective.id, server));
 
     // 1) A single attachment has no strip; its full-size image uses serverMediaUrl.
     act(() => {
-      openAttachmentViewer(objective.id, "att-1");
+      openAttachmentViewer(objective.id, "att-1", null, { server });
       root!.render(createElement(UnifiedMediaViewerHost, { language: "en" }));
     });
     const attSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
@@ -206,14 +201,14 @@ describe("document media URL routing through serverMediaUrl", () => {
     expect(document.body.querySelector(".media-viewer-edit")).toBeNull();
 
     // 2) Shared folder mode: image <img> and <a download> use serverMediaUrl; text file requests raw contract path via serverRequest.
-    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "captures/ui.png"); });
+    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "captures/ui.png", null, { server }); });
     const sharedImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(sharedImgSrcs).toEqual([
       "/s/srv-remote/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
       "/s/srv-remote/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
     ]);
 
-    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "bundle.zip"); });
+    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "bundle.zip", null, { server }); });
     const downloadLinks = [...document.body.querySelectorAll<HTMLAnchorElement>(".media-viewer a[download]")];
     expect(downloadLinks).toHaveLength(1);
     for (const link of downloadLinks) {
@@ -221,14 +216,14 @@ describe("document media URL routing through serverMediaUrl", () => {
       expect(link.hasAttribute("download")).toBe(true);
     }
 
-    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "notes/report.md"); });
+    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "notes/report.md", null, { server }); });
     await vi.waitFor(() => {
       expect(requestedPaths).toContain("/api/v1/objectives/shared/file?objectiveId=op-media-1&path=notes%2Freport.md");
     });
 
     // 3) Sealed evidence mode: PNG <img> uses serverMediaUrl; text/plain uses raw contract path via serverRequest.
     const onSelectResult = vi.fn();
-    act(() => { openResultViewer(objective.id, "res-img", null, { onSelectResult }); });
+    act(() => { openResultViewer(objective.id, "res-img", null, { onSelectResult, server }); });
     const resImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(resImgSrcs).toEqual([
       "/s/srv-remote/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
@@ -266,7 +261,7 @@ describe("document media URL routing through serverMediaUrl", () => {
       expect(safeExternalResultUrl(bad), `expected reject for ${bad}`).toBeNull();
     }
 
-    bindPrefixedServer({ id: "srv-remote", mediaUrl: (path) => `/s/srv-remote${path}` });
+    const { server } = bindPrefixedServer({ id: "srv-remote", mediaUrl: (path) => `/s/srv-remote${path}` });
     const objective: Objective = {
       id: "op-result-url-sec",
       commodoreId: "comm-1",
@@ -338,12 +333,12 @@ describe("document media URL routing through serverMediaUrl", () => {
       ],
     } as unknown as Objective;
 
-    upsertObjectiveLocally(objective);
-    cleanups.push(() => removeObjectiveLocally(objective.id));
+    upsertObjectiveLocally(objective, server);
+    cleanups.push(() => removeObjectiveLocally(objective.id, server));
 
     // Safe PR -> renders external <a href> with target="_blank".
     act(() => {
-      openResultViewer(objective.id, "pr-ok");
+      openResultViewer(objective.id, "pr-ok", null, { server });
       root!.render(createElement(UnifiedMediaViewerHost, { language: "en" }));
     });
     const okPrLink = document.body.querySelector<HTMLAnchorElement>(".media-viewer-external a.objectives-result-title");
@@ -352,21 +347,21 @@ describe("document media URL routing through serverMediaUrl", () => {
 
     // Rejected PRs (relative /s/... and same-origin) -> plain text span, zero <a>.
     for (const [id, label] of [["pr-relay", "Relay PR"], ["pr-same-origin", "Same Origin PR"]] as const) {
-      act(() => { openResultViewer(objective.id, id); });
+      act(() => { openResultViewer(objective.id, id, null, { server }); });
       const card = document.body.querySelector<HTMLElement>(".media-viewer-external")!;
       expect(card.querySelector("a")).toBeNull();
       expect(card.querySelector("span.objectives-result-title")?.textContent).toContain(label);
     }
 
     // Safe Artifact -> renders external <a href> with target="_blank".
-    act(() => { openResultViewer(objective.id, "art-ok"); });
+    act(() => { openResultViewer(objective.id, "art-ok", null, { server }); });
     const okArtLink = document.body.querySelector<HTMLAnchorElement>(".objectives-viewer-artifact a");
     expect(okArtLink?.getAttribute("href")).toBe("https://claude.ai/public/artifacts/safe-id");
     expect(okArtLink?.getAttribute("target")).toBe("_blank");
 
     // Rejected Artifacts (javascript: and /s/...) -> plain text only, zero <a>.
     for (const [id, rawUrl] of [["art-bad-js", "javascript:alert(1)"], ["art-bad-relay", "/s/srv-other/api/v1/secret"]] as const) {
-      act(() => { openResultViewer(objective.id, id); });
+      act(() => { openResultViewer(objective.id, id, null, { server }); });
       const artCard = document.body.querySelector<HTMLElement>(".objectives-viewer-artifact")!;
       expect(artCard.querySelector("a")).toBeNull();
       expect(artCard.textContent).toContain(rawUrl);

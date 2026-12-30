@@ -1,21 +1,22 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { getServerConsoleState, getState, subscribe, subscribeServerConsoleState } from "../integration/store.js";
-import { useOtherServer } from "../runtime/other-server.js";
+import { getChromeState, getServerConsoleState, subscribeChromeState, subscribeServerConsoleState, type ChromeState } from "../integration/store.js";
+import { useMachine } from "../runtime/machine-scope.js";
 import { subscribeViewedTheater } from "../integration/viewed-theater.js";
 import { theaterLabelOrNull } from "../../../../features/commodore/client/theater-owner.js";
 import type { ConsoleState } from "../integration/types.js";
 
+/** 가장 가까운 `MachineScope`의 머신이 가진 상태. 감싼 것이 없으면 함대의 대표다. */
 export function useConsoleState(): ConsoleState {
-  return useSyncExternalStore(subscribe, getState, getState);
+  const machine = useMachine();
+  const on = useCallback((listener: () => void) => subscribeServerConsoleState(machine, listener), [machine]);
+  const read = useCallback(() => getServerConsoleState(machine), [machine]);
+  return useSyncExternalStore(on, read, read);
 }
 
-/** `ServerScope` 안에서는 그 머신의 상태를 읽는다. */
-export function useScopedConsoleState(): ConsoleState {
-  const other = useOtherServer();
-  const on = useCallback((listener: () => void) => other ? subscribeServerConsoleState(other, listener) : subscribe(listener), [other]);
-  const read = useCallback(() => other ? getServerConsoleState(other) : getState(), [other]);
-  return useSyncExternalStore(on, read, read);
+/** 테마와 열린 창처럼 어느 머신의 것도 아닌 상태. */
+export function useChromeState(): ChromeState {
+  return useSyncExternalStore(subscribeChromeState, getChromeState, getChromeState);
 }
 
 /**

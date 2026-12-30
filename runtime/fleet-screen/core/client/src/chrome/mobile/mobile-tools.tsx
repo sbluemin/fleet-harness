@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FeatureErrorBoundary, ChevronGlyph } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -7,17 +7,11 @@ import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/models/clien
 import { collectPluginSettingsSections } from "../../../../../features/settings/client/sections.js";
 import { CommandBoardGlyph, MobileCommandBoard } from "../../../../../features/flow/client/command-board.js";
 import { useCommandBoardCounts } from "../../../../../features/flow/client/command-board-data.js";
-import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
-
-import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { useExpandedSurfaceDescriptors, useFeatureRegistry } from "../../integration/feature-registry.js";
-import { useObjectiveArchive } from "../../integration/objective-archive.js";
-import { standOn } from "../../integration/fleet-machines.js";
-import { focusObjective, getState, subscribe } from "../../integration/store.js";
+import { getObjectiveArchiveState, subscribeObjectiveArchive } from "../../integration/objective-archive.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
-import { getViewedCommodoreId, getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { getViewedCommodoreId, getViewedTheaterId, useViewedCommodoreId, useViewedTheaterId } from "../../integration/viewed-theater.js";
 import { SurfacePane } from "../expanded-surface/layer.js";
 import { closeExpandedSurface, useExpandedSurfaces } from "../expanded-surface/store.js";
 import { useRailEntries } from "../pane/pane-registry.js";
@@ -38,10 +32,12 @@ import {
   useMobileDestinationBindings,
   useMobileDestinationTrailing,
 } from "./mobile-destinations.js";
+import { useEachMachine } from "./mobile-fleet.js";
 import { MobileFoldWidth, MobileSplitRailHead } from "./mobile-fold-list.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
-import { MobilePluginScreen } from "./mobile-plugin-screen.js";
+import { openBoardObjective } from "./mobile-consoles.js";
+import { MobilePluginScreen, MobileToolScope } from "./mobile-plugin-screen.js";
 import { MobileSearchScreen } from "./mobile-search-screen.js";
 import { MobileEmbeddedSettingsSection, openMobileSettings } from "./mobile-settings-page.js";
 import {
@@ -80,11 +76,11 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
 } {
   const t = useT();
   const capabilities = useHostCapabilities();
-  const theaterId = useSyncExternalStore(subscribe, () => getViewedTheaterId());
+  const theaterId = useViewedTheaterId();
   const registry = useFeatureRegistry();
   const attentionRows = useMobileAttentionRows();
-  const archiveTotal = useObjectiveArchive().total;
-  const boardCounts = useCommandBoardCounts(true);
+  const archiveTotal = useEachMachine(subscribeObjectiveArchive, getObjectiveArchiveState).reduce((sum, { value }) => sum + value.total, 0);
+  const boardCounts = useCommandBoardCounts();
   const allSettingsSections = collectPluginSettingsSections(registry.providers, language, t, "mobile");
   const settingsRows = allSettingsSections.filter((section) => section.mobile?.pluginRow !== undefined);
   const modelsSection = allSettingsSections.find((section) => section.id === MODELS_SETTINGS_SECTION_ID && section.mobile?.pluginRow === undefined);
@@ -324,7 +320,7 @@ export function MobileTools({
   if (isSplit) {
     return <MobileToolsSplitPane theme={theme} language={language} active={active} />;
   }
-  return <MobileToolsSinglePane theme={theme} language={language} />;
+  return <MobileOpenToolScope><MobileToolsSinglePane theme={theme} language={language} /></MobileOpenToolScope>;
 }
 
 function MobileToolsSplitPane({
@@ -337,8 +333,6 @@ function MobileToolsSplitPane({
   readonly active: boolean;
 }) {
   const t = useT();
-  const consoleState = useConsoleState();
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const selection = useMobileMoreSelection();
   const { cards, attentionCount } = useMoreToolCards(language, true);
   const effectiveKey = resolveEffectiveMoreSelection(selection, cards, attentionCount);
@@ -363,14 +357,12 @@ function MobileToolsSplitPane({
   }
 
   if (effectiveKey === "core:attention") {
-    return <MobileAttentionScreen key={`${activeServerKey}:attention`} embedded />;
+    return <MobileAttentionScreen embedded />;
   }
 
   if (effectiveKey === "core:archive") {
     return (
       <MobileArchiveScreen
-        key={`${activeServerKey}:archive`}
-        state={consoleState}
         embedded
         onOpenSearch={() => setMobileMoreSelection("core:search:archive")}
       />
@@ -380,8 +372,7 @@ function MobileToolsSplitPane({
   if (effectiveKey === "core:search:archive") {
     return (
       <MobileSearchScreen
-        key={`${activeServerKey}:search:archive`}
-        state={consoleState}
+        key="search:archive"
         scope="archive"
         embedded
         active={active}
@@ -391,14 +382,13 @@ function MobileToolsSplitPane({
   }
 
   if (effectiveKey === "core:command-board") {
-    return <EmbeddedCommandBoard key={`${activeServerKey}:command-board`} />;
+    return <EmbeddedCommandBoard />;
   }
 
   if (effectiveKey === "core:search") {
     return (
       <MobileSearchScreen
-        key={`${activeServerKey}:search`}
-        state={consoleState}
+        key="search"
         embedded
         onBack={() => setMobileMoreSelection(resolveDefaultMoreSelection(cards, attentionCount))}
       />
@@ -409,7 +399,7 @@ function MobileToolsSplitPane({
     const sectionId = effectiveKey.slice("settings:".length);
     return (
       <MobileEmbeddedSettingsSection
-        key={`${activeServerKey}:settings:${sectionId}`}
+        key={`settings:${sectionId}`}
         sectionId={sectionId}
         title={selectedCard?.title ?? t("mobile.home.settings")}
       />
@@ -420,7 +410,7 @@ function MobileToolsSplitPane({
     const entryId = effectiveKey.slice("dest:".length);
     return (
       <MobilePluginScreen
-        key={`${activeServerKey}:dest:${entryId}`}
+        key={`dest:${entryId}`}
         entryId={entryId}
         theme={theme}
         language={language}
@@ -434,14 +424,16 @@ function MobileToolsSplitPane({
   if (effectiveKey.startsWith("rail:")) {
     const entryId = effectiveKey.slice("rail:".length);
     return (
-      <EmbeddedRailTool
-        key={`${activeServerKey}:rail:${entryId}`}
-        entryId={entryId}
-        title={selectedCard?.title ?? t("mobile.list.more")}
-        theme={theme}
-        language={language}
-        active={active}
-      />
+      <MobileToolScope entryId={entryId}>
+        <EmbeddedRailTool
+          key={`rail:${entryId}`}
+          entryId={entryId}
+          title={selectedCard?.title ?? t("mobile.list.more")}
+          theme={theme}
+          language={language}
+          active={active}
+        />
+      </MobileToolScope>
     );
   }
 
@@ -463,19 +455,7 @@ function EmbeddedCommandBoard() {
   return (
     <MobileCommandBoard
       initialCommodoreId={null}
-      onOpenObjective={(item) => {
-        // 돌아올 자리도 옮겨 간 머신의 화면에 적는다.
-        standOn(item.server);
-        setMobileReturnDestination({ kind: "plugins" });
-        const record = getState().objectiveRecords.find((entry) => entry.id === item.id && entry.commodoreId === item.commodoreId);
-        if (record) {
-          setMobileDestination({ kind: "home" });
-          focusObjective(record.id);
-        } else {
-          setMobileDestination({ kind: "home" });
-          openCommanderOnPhone(item.commodoreId, item.id);
-        }
-      }}
+      onOpenObjective={(item) => openBoardObjective(item, { kind: "plugins" })}
     />
   );
 }
@@ -496,7 +476,7 @@ function EmbeddedRailTool({
   const capabilities = useHostCapabilities();
   const bindings = useRailEntries();
   const binding = bindings.find((item) => item.entry.id === entryId);
-  const theaterId = useSyncExternalStore(subscribe, () => getViewedTheaterId());
+  const theaterId = useViewedTheaterId();
   const commodoreId = useViewedCommodoreId();
   const descriptors = useExpandedSurfaceDescriptors();
   const { instances } = useExpandedSurfaces();
@@ -577,10 +557,20 @@ function EmbeddedRailTool({
   );
 }
 
+/** 열어 둔 도구가 있으면 그 도구가 다루는 머신으로, 없으면 대표로 감싼다. */
+function MobileOpenToolScope({ children }: { readonly children: ReactNode }) {
+  const tool = useMobileTool();
+  const bindings = useRailEntries();
+  const { instances } = useExpandedSurfaces();
+  const surfaceId = tool?.kind === "surface" ? instances.find((item) => item.instanceId === tool.instanceId)?.surfaceId : undefined;
+  const entryId = tool === null ? null : tool.kind === "rail" ? tool.id : bindings.find((item) => item.entry.surfaceId === surfaceId)?.entry.id ?? "";
+  return <MobileToolScope entryId={entryId}>{children}</MobileToolScope>;
+}
+
 function MobileToolsSinglePane({ theme, language }: { readonly theme: ConsoleTheme; readonly language: "ko" | "en" }) {
   const t = useT();
   const capabilities = useHostCapabilities();
-  const theaterId = useSyncExternalStore(subscribe, () => getViewedTheaterId());
+  const theaterId = useViewedTheaterId();
   const commodoreId = useViewedCommodoreId();
   const tool = useMobileTool();
   const bindings = useRailEntries();

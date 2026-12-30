@@ -1,30 +1,53 @@
-import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { subscribeViewedTheater, useViewedCommodoreId, useViewedTheaterId } from "../../integration/viewed-theater.js";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
-import { subscribe } from "../../integration/store.js";
 import { useExpandedSurfaceDescriptors } from "../../integration/feature-registry.js";
 import { SurfacePane } from "../expanded-surface/layer.js";
 import { closeExpandedSurface, getExpandedSurfaceState, useExpandedSurfaces } from "../expanded-surface/store.js";
 import { isKnownTheater, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
+import { serverOfCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { getFleetLead } from "../../runtime/fleet.js";
+import { MachineScope } from "../../runtime/machine-scope.js";
+import { machineOfGoal } from "./mobile-fleet.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { RailSurface } from "../pane/rail-surface.js";
 import { closeRailPanel, useRailActivePanelId } from "../rail/rail-store.js";
 import { getPaneStoreSnapshot, useRailPanes } from "../pane/pane-store.js";
-import { getMobileDestination, setMobileDestination } from "./mobile-store.js";
+import { getMobileDestination, setMobileDestination, useMobileDestination } from "./mobile-store.js";
 import { MobileBarContext, useClaimMobileBar, useMobilePluginBar } from "./mobile-bar-context.js";
 import "../../styles/rail.css";
+
+/** 사령관이나 목표를 다루는 도구를 그 사령관의 머신으로 감싼다. 함대 전체를 다루는 엔트리와 `null`은 대표를 쓴다. */
+export function MobileToolScope({ entryId, children }: { readonly entryId: string | null; readonly children: ReactNode }) {
+  const destination = useMobileDestination();
+  const params = destination.kind === "plugin" && destination.entryId === entryId ? destination.params : undefined;
+  const viewedCommodoreId = useViewedCommodoreId();
+  const bindings = useRailEntries();
+  const fleetWide = entryId === null || bindings.find((item) => item.entry.id === entryId)?.entry.scope === "fleet";
+  const commodoreId = params?.commodoreId ?? viewedCommodoreId;
+  const read = () => (params?.objectiveId ? machineOfGoal(params.objectiveId) : null)
+    ?? (commodoreId && !fleetWide ? serverOfCommodore(commodoreId) : null)
+    ?? getFleetLead();
+  return <MachineScope machine={useSyncExternalStore(subscribeViewedTheater, read, read)}>{children}</MachineScope>;
+}
 
 /**
  * 플러그인이 홈 바로가기로 올린 화면. 본문은 엔트리의 primary 페인 그대로 — 호스트는 한 장씩 보여 주고
  * (상세 페인이 서면 그 장만), 상단 막대는 호스트가 그린다. 페인은 `ctx.mobileBar`로 제목·깊이·⋮ 항목만 선언한다.
  * 컨테이너의 `data-host-surface="mobile-screen"`은 플러그인 CSS가 「시트」와 「전체 화면」을 가르는 공개 신호다.
  */
-export function MobilePluginScreen({ entryId, theme, language, active = true, passive = false, embedded = false }: {
+export function MobilePluginScreen(props: MobilePluginScreenProps) {
+  // 사령관 대화는 셸의 대화 자리가 이미 그 머신으로 감쌌다.
+  if (props.entryId === "commodore") return <PluginScreen {...props} />;
+  return <MobileToolScope entryId={props.entryId}><PluginScreen {...props} /></MobileToolScope>;
+}
+
+interface MobilePluginScreenProps {
   readonly entryId: string;
   readonly theme: ConsoleTheme;
   readonly language: "ko" | "en";
@@ -34,11 +57,13 @@ export function MobilePluginScreen({ entryId, theme, language, active = true, pa
   readonly passive?: boolean;
   /** True when embedded in the 2-pane split More right pane (root leading button opens drawer). */
   readonly embedded?: boolean;
-}) {
+}
+
+function PluginScreen({ entryId, theme, language, active = true, passive = false, embedded = false }: MobilePluginScreenProps) {
   const capabilities = useHostCapabilities();
   const bindings = useRailEntries();
   const binding = bindings.find((item) => item.entry.id === entryId);
-  const theaterId = useSyncExternalStore(subscribe, () => getViewedTheaterId());
+  const theaterId = useViewedTheaterId();
   const commodoreId = useViewedCommodoreId();
   // 사령관 페인의 정체는 UUID다. 첫 폴더 추가로 Theater 문맥이 달라져도 설정의 깊이를 재마운트로 잃지 않는다.
   const paneTheaterId = entryId === "commodore" ? null : theaterId;
@@ -52,7 +77,7 @@ export function MobilePluginScreen({ entryId, theme, language, active = true, pa
   // 주소의 Theater가 아직 상태에 없으면(첫 로드에서 Theater 목록이 오기 전) 아래 열기를 미룬다. 그때 열면 착지가 Theater를
   // 찾지 못해(not_found) 아무것도 열지 않고 효과도 다시 돌지 않아, 새로고침·딥링크가 실어 온 params가 버려진다.
   // 한 번 서면 그대로 둔다 — 재연결로 목록이 잠시 비어도 화면을 닫았다 다시 열지 않는다.
-  const addressTheaterKnown = useSyncExternalStore(subscribe, () => {
+  const addressTheaterKnown = useSyncExternalStore(subscribeViewedTheater, () => {
     const current = getMobileDestination();
     const params = current.kind === "plugin" && current.entryId === entryId ? current.params : undefined;
     const addressed = params?.theaterId;
@@ -155,9 +180,9 @@ function MobileSurfaceScreen({
   readonly embedded?: boolean;
 }) {
   const capabilities = useHostCapabilities();
-  const theaterId = useSyncExternalStore(subscribe, () => getViewedTheaterId());
+  const theaterId = useViewedTheaterId();
   const commodoreId = useViewedCommodoreId();
-  const theaterLabel = useSyncExternalStore(subscribe, () => theaterLabelOf(null, getViewedTheaterId(), ""));
+  const theaterLabel = theaterLabelOf(null, theaterId, "");
   const descriptors = useExpandedSurfaceDescriptors();
   const { instances } = useExpandedSurfaces();
   const instance = instances.find((item) => item.surfaceId === surfaceId);

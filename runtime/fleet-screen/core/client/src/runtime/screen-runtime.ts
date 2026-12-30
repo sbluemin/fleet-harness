@@ -6,7 +6,7 @@ import type { ScreenStorage } from "./screen-storage.js";
  * `mountScreen`이 소유하는 호스트 자리(`ScreenSlots`)·저장소(`ScreenStorage`) 정식 접근자
  * (`core/client/src/runtime/screen-runtime.ts`).
  *
- * `server-bucket.ts`의 `bindActiveServerController`와 대칭되는 마운트 소유 호스트 포트다.
+ * `fleet.ts`의 `bindFleet`과 대칭되는 마운트 소유 호스트 포트다.
  * 단순한 "과도기 이름만 바꾼 전역"이 아니라 아래 수명·소유 규칙을 강제한다:
  *
  * 1. **단일 소유자**: 제품 경로에서는 오직 `mountScreen`만이 `bindScreenRuntimeHost({ slots, storage })`로

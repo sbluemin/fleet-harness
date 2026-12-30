@@ -135,7 +135,7 @@ export function CustomMcpForm({ t, titleId, entry, errorWord, onCancel, onSave }
   return (
     <form className="commodore-mcp-form" onSubmit={submit} noValidate aria-labelledby={titleId}>
       <header className="commodore-stage-head-main">
-        <h1 id={titleId} className="commodore-stage-title">{title}</h1>
+        <h1 id={titleId} className="machine-stage-title">{title}</h1>
         <p className="commodore-stage-lede">{t("commodore.plugins.custom.lede")}</p>
       </header>
       <label className="commodore-mcp-field"><span>{t("commodore.plugins.custom.name")}</span>

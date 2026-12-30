@@ -1,27 +1,19 @@
-import { useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 
 import { useT } from "../../../core/client/src/i18n/index.js";
-import { readFleetBook, subscribeFleetBook } from "../../../core/client/src/integration/fleet-machines.js";
-import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { useManagedServer } from "../../../core/client/src/runtime/managed-server.js";
 import { useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
-import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { CommodoreAvatar } from "../../commodore/client/commodore-avatar.js";
-import { AvatarBookScope } from "../../commodore/client/avatars/avatar-events.js";
 import { MachineGlyph, machineTag, unifiedMachineTone } from "../../workbench/client/sidebar/machine-mark.js";
 import { resolveStoreMachineId } from "../../workbench/client/sidebar/unified-sidebar.js";
 import type { CommandBoardCommodore } from "./command-board-data.js";
 
-/** 어느 머신의 사령관이든 제 얼굴로 서게 한다. */
-export function FlowFleetScope({ children }: { readonly children: ReactNode }) {
-  const book = useSyncExternalStore(subscribeFleetBook, readFleetBook, readFleetBook);
-  return <AvatarBookScope.Provider value={book}>{children}</AvatarBookScope.Provider>;
-}
-
 /** 사령관의 상태와 모자는 그 사령관이 사는 머신에서 읽는다. */
 export function BoardCommodoreAvatar({ commodore, ...props }: { readonly commodore: CommandBoardCommodore } & Omit<ComponentProps<typeof CommodoreAvatar>, "commodoreId" | "label" | "decorative">) {
-  return <ServerScope server={commodore.server}><CommodoreAvatar commodoreId={commodore.id} label="" decorative {...props} /></ServerScope>;
+  return <MachineScope machine={commodore.server}><CommodoreAvatar commodoreId={commodore.id} label="" decorative {...props} /></MachineScope>;
 }
 
 /** 이어지지 않은 머신의 이름과 상태. */

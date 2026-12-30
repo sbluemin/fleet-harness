@@ -3,6 +3,7 @@ import {
   type OpenLinkGesture,
 } from "@fleet-console/link/core";
 
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getBrowserEngineSnapshot } from "./browser-engine.js";
 import { openBrowserLink } from "./browser-surface.js";
@@ -21,7 +22,7 @@ export interface OtherLinkAvailability {
 }
 
 export function readOtherLinkAvailability(): OtherLinkAvailability {
-  const engine = getBrowserEngineSnapshot();
+  const engine = getBrowserEngineSnapshot(getFleetLead());
   const remote = engine?.surfaceMode === "remote";
   return {
     canOffer: remote ? engine.available : engine === null || engine.available,
@@ -36,8 +37,8 @@ export function openOtherSurfaceLink(url: string, _gesture: OpenLinkGesture): bo
   const availability = readOtherLinkAvailability();
   if (availability.viewOnly || !availability.canOffer) return false;
   // 원격 Desktop 은 플릿 브라우저로 연다. 웹은 위에서 떨어지고, viewer 는 viewOnly 로 막힌다.
-  if (getBrowserEngineSnapshot()?.surfaceMode === "remote") {
-    void openBrowserLink(url);
+  if (getBrowserEngineSnapshot(getFleetLead())?.surfaceMode === "remote") {
+    void openBrowserLink(url, undefined, getFleetLead());
     return true;
   }
   slots.shell.openExternal(url);

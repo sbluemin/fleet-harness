@@ -1,57 +1,70 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import { StandInComposer } from "../../../../features/execution/client/agent/chat/group/index.js";
 import { measureOf } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
 import { useGroupClusters, useParticipantContexts } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { commanderLive, FreshObjectiveBody } from "../../../../features/objectives/client/fresh-conversation.js";
 import { getT } from "../../../../features/objectives/client/i18n/index.js";
-import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../../features/objectives/client/objectives-state.js";
+import { subscribeObjectiveOrFinished } from "../../../../features/objectives/client/objectives-state.js";
 import { KeyedAvatar, objectiveRecordMongleState } from "../../../../features/commodore/client/avatars/avatars.js";
 import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
 import { useConsoleState } from "../hooks/use-store.js";
+import { findFleetObjective, fleetRecords } from "../integration/fleet-read.js";
+import { MachineScope } from "../runtime/machine-scope.js";
+import type { ServerStore } from "../runtime/server-store.js";
 
 /** 제독 대화창에서 말하는 지휘관 하나. 시작 전이거나 보관된 목표도 같은 자리에 선다. */
 export interface CompanionCommander {
   readonly objectiveId: string;
+  /** 그 목표가 사는 머신. */
+  readonly server: ServerStore;
   readonly commodoreId: string | null;
   readonly title: string;
   readonly mode: ExecutionMode | undefined;
-  readonly state: MongleState;
+  readonly done: boolean;
 }
 
-/** 지금 말하는 지휘관. */
+/** 지금 말하는 지휘관. 함대의 어느 머신에 있든 찾는다. */
 export function useCompanionCommander(objectiveId: string | null, language: "en" | "ko"): CompanionCommander | null {
-  const state = useConsoleState();
-  const clusters = useGroupClusters();
+  const records = fleetRecords.use();
   const current = useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => objectiveId ? findAnyObjective(objectiveId) : null,
+    () => objectiveId ? findFleetObjective(objectiveId)?.item ?? null : null,
     () => null,
   );
   return useMemo(() => {
     if (!objectiveId) return null;
-    const record = state.objectiveRecords.find(({ id }) => id === objectiveId);
+    const record = records.find(({ item }) => item.id === objectiveId);
+    const server = findFleetObjective(objectiveId)?.server ?? record?.server;
+    if (!server) return null;
     return {
       objectiveId,
-      commodoreId: current?.commodoreId ?? record?.commodoreId ?? null,
-      title: current?.title || record?.title || getT(language)("objectives.commander.title"),
-      mode: current?.executionMode ?? record?.executionMode,
-      state: commanderLive(objectiveId) ? objectiveRecordMongleState(objectiveId, state, clusters) : current?.done ? "done" : "fresh",
+      server,
+      commodoreId: current?.commodoreId ?? record?.item.commodoreId ?? null,
+      title: current?.title || record?.item.title || getT(language)("objectives.commander.title"),
+      mode: current?.executionMode ?? record?.item.executionMode,
+      done: Boolean(current?.done),
     };
-  }, [clusters, current, language, objectiveId, state]);
+  }, [current, language, objectiveId, records]);
 }
 
-export function CommanderFace({ commander, size }: { readonly commander: CompanionCommander; readonly size: number }) {
+export function CommanderFace(props: { readonly commander: CompanionCommander; readonly size: number }) {
+  return <MachineScope machine={props.commander.server}><OwnCommanderFace {...props} /></MachineScope>;
+}
+
+function OwnCommanderFace({ commander: { objectiveId, server, title, done }, size }: { readonly commander: CompanionCommander; readonly size: number }) {
+  const state = useConsoleState();
+  const clusters = useGroupClusters();
   return (
     <KeyedAvatar
-      avatarKey={objectiveRecordAvatarKey(commander.objectiveId)}
+      avatarKey={objectiveRecordAvatarKey(objectiveId)}
       role="commander"
-      state={commander.state}
-      activityObjectiveId={commander.objectiveId}
+      state={commanderLive(objectiveId, server) ? objectiveRecordMongleState(objectiveId, state, clusters) : done ? "done" : "fresh"}
+      activityObjectiveId={objectiveId}
       size={size}
-      label={commander.title}
+      label={title}
       decorative
       figure={size >= 80}
     />
@@ -79,7 +92,7 @@ export function FreshCommanderBody({ objectiveId, language, onGone }: {
 }): ReactNode {
   const archived = useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => Boolean(findAnyObjective(objectiveId)?.archived),
+    () => Boolean(findFleetObjective(objectiveId)?.item.archived),
     () => false,
   );
   return (

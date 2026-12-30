@@ -4,11 +4,10 @@ import type { ClientConsoleEventsCapability } from "../../workbench/shared/navig
 import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreEvent, CommodoreStateChange } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getFleetMachines } from "../../../core/client/src/runtime/fleet-lead.js";
-import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
+import { getFleetLead, getFleetMachines, subscribeFleet } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { commodoreReads } from "./commodore-reads.js";
 import { fetchCommodores } from "./theaters-api.js";
 import { adoptSidebar } from "../../workbench/client/sidebar/sidebar-state.js";
@@ -18,7 +17,7 @@ import { SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/f
 /**
  * 사령관 목록 — `fetchCommodores()` 와 commodore SSE 의 state/run 이 다시 읽게 한다.
  * 섹션 루프의 원천은 Theater 목록이 아니라 이 목록이다.
- * 서버별 상태(`commodore:list`)는 `ServerStore.retain`과 `server.storage`(`c:<id>:fleet.mobile.commodore`)에 분리 보관한다.
+ * 머신마다 따로 두고(`ServerStore.retain`), 읽는 쪽이 머신을 댄다. 사령관 id는 함대에서 하나뿐이라 id만으로 머신을 찾을 수 있다.
  */
 
 export const COMMODORE_LIST_RETAIN_KEY = "commodore:list";
@@ -31,13 +30,8 @@ interface CommodoreListBucket {
   lastRefreshSucceeded: boolean;
   /** 마지막 목록 읽기가 실패해 지금 보이는 목록을 믿을 수 없다 — 빈 목록(성공)과 가른다. 다음 성공 또는 전체 목록 교체에서 풀린다. */
   failed: boolean;
-  zoneCommodoreId: string | null;
-  mobileCommodoreId: string | null;
   refreshFlight: Promise<void> | null;
   refreshAgain: boolean;
-  inflightSwitchEpoch: number;
-  completedSwitchEpoch: number;
-  reconnectedSwitchEpoch: number;
   /** 사령관마다 마지막으로 받은 `run` — 계열(`step`)과 나머지를 따로 둔다. */
   readonly lastRuns: Map<string, { readonly rest: string; readonly step: string | null }>;
   /** 목록을 읽기 전에 명부로만 아는 사령관. */
@@ -46,164 +40,122 @@ interface CommodoreListBucket {
   disposed: boolean;
 }
 
-function readSavedMobileCommodore(server: ServerStore | null): string | null {
-  if (!server) return null;
-  try { return server.storage.get(MOBILE_COMMODORE_KEY); } catch { return null; }
-}
-
-function saveMobileCommodore(bucket: CommodoreListBucket, server: ServerStore | null, commodoreId: string | null): void {
-  bucket.mobileCommodoreId = commodoreId;
-  if (!server) return;
-  try {
-    server.storage.set(MOBILE_COMMODORE_KEY, commodoreId);
-  } catch { /* 저장소를 쓸 수 없어도 이번 화면의 선택은 유지한다. */ }
-}
-
-function createCommodoreListBucket(server: ServerStore | null): CommodoreListBucket {
-  return {
+const buckets = createServerBucket<CommodoreListBucket>({
+  key: COMMODORE_LIST_RETAIN_KEY,
+  create: () => ({
     commodores: [],
     loaded: false,
     lastRefreshSucceeded: false,
     failed: false,
-    zoneCommodoreId: null,
-    mobileCommodoreId: readSavedMobileCommodore(server),
     refreshFlight: null,
     refreshAgain: false,
-    inflightSwitchEpoch: -1,
-    completedSwitchEpoch: -1,
-    reconnectedSwitchEpoch: -1,
     lastRuns: new Map(),
     rosterIds: [],
     listeners: new Set(),
     disposed: false,
-  };
-}
-
-function disposeCommodoreListBucket(bucket: CommodoreListBucket): void {
-  bucket.disposed = true;
-  bucket.commodores = [];
-  bucket.loaded = false;
-  bucket.lastRefreshSucceeded = false;
-  bucket.failed = false;
-  bucket.zoneCommodoreId = null;
-  bucket.mobileCommodoreId = null;
-  bucket.refreshFlight = null;
-  bucket.refreshAgain = false;
-  bucket.inflightSwitchEpoch = -1;
-  bucket.completedSwitchEpoch = -1;
-  bucket.reconnectedSwitchEpoch = -1;
-  bucket.lastRuns.clear();
-  bucket.rosterIds = [];
-  bucket.listeners.clear();
-}
-
-const activeListeners = new Set<() => void>();
-const buckets = createServerBucket<CommodoreListBucket>({
-  key: COMMODORE_LIST_RETAIN_KEY,
-  create: createCommodoreListBucket,
-  dispose: disposeCommodoreListBucket,
+  }),
+  dispose: (bucket) => {
+    bucket.disposed = true;
+    bucket.commodores = [];
+    bucket.loaded = false;
+    bucket.lastRefreshSucceeded = false;
+    bucket.failed = false;
+    bucket.refreshFlight = null;
+    bucket.refreshAgain = false;
+    bucket.lastRuns.clear();
+    bucket.rosterIds = [];
+    bucket.listeners.clear();
+  },
 });
-let lastNotifiedServer: ServerStore | null | undefined = undefined;
-let activeServerWatcherInstalled = false;
-let listSwitchEpoch = 0;
 
-function ensureActiveServerWatcher(): void {
-  if (activeServerWatcherInstalled) return;
-  activeServerWatcherInstalled = true;
-  subscribeActiveServer(
-    (active) => {
-      if (active !== lastNotifiedServer) {
-        notifyCommodoreListActiveServerChanged();
-      }
-    },
-    { immediate: false },
-  );
-}
+/** 머신을 가리지 않고 듣는 구독자. */
+const listeners = new Set<() => void>();
 
-function resolveBucket(target?: ServerStore | null): { readonly bucket: CommodoreListBucket; readonly server: ServerStore | null } {
-  ensureActiveServerWatcher();
-  return buckets.resolve(target);
-}
-
-function emitBucket(bucket: CommodoreListBucket, server: ServerStore | null): void {
+function emitBucket(bucket: CommodoreListBucket): void {
   if (bucket.disposed) return;
-  const isActive = server === getActiveServer();
-  if (isActive) lastNotifiedServer = server;
-  const notified = new Set<() => void>();
-  for (const listener of [...bucket.listeners]) {
-    notified.add(listener);
-    listener();
-  }
-  if (isActive) {
-    for (const listener of [...activeListeners]) {
-      if (!notified.has(listener)) listener();
-    }
-  }
+  for (const listener of new Set([...bucket.listeners, ...listeners])) listener();
 }
 
-/** 활성 서버 전환 시 사령관 목록 구독자를 깨워 새 서버의 보존 목록을 즉시 읽게 한다. */
-export function notifyCommodoreListActiveServerChanged(): void {
-  lastNotifiedServer = getActiveServer();
-  for (const listener of [...activeListeners]) listener();
+/** 화면에 하나뿐인 선택. 어느 머신의 사령관이든 고를 수 있어 함대 대표에 둔다. */
+interface CommodoreSelection {
+  zoneCommodoreId: string | null;
+  mobileCommodoreId: string | null;
+}
+const selections = createServerBucket<CommodoreSelection>({
+  key: "commodore:selection",
+  create: (lead) => {
+    let saved: string | null = null;
+    try { saved = lead?.storage.get(MOBILE_COMMODORE_KEY) ?? null; } catch { /* 저장소를 쓸 수 없으면 고른 것 없이 시작한다. */ }
+    return { zoneCommodoreId: null, mobileCommodoreId: saved };
+  },
+});
+const selection = (): CommodoreSelection => selections.of(getFleetLead());
+
+function emitSelection(): void {
+  for (const listener of [...listeners]) listener();
 }
 
-function forgetMissingMobileCommodore(bucket: CommodoreListBucket, server: ServerStore | null): void {
-  if (bucket.mobileCommodoreId !== null && !bucket.commodores.some((row) => row.commodoreId === bucket.mobileCommodoreId)) {
-    saveMobileCommodore(bucket, server, null);
-  }
+function saveMobileCommodore(commodoreId: string | null): void {
+  selection().mobileCommodoreId = commodoreId;
+  try {
+    getFleetLead()?.storage.set(MOBILE_COMMODORE_KEY, commodoreId);
+  } catch { /* 저장소를 쓸 수 없어도 이번 화면의 선택은 유지한다. */ }
 }
 
-function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
-  ensureActiveServerWatcher();
-  activeListeners.add(listener);
-  const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
-  bucket?.listeners.add(listener);
-  return () => {
-    activeListeners.delete(listener);
-    bucket?.listeners.delete(listener);
-  };
+/** 함대의 목록을 모두 읽었는데도 없는 사령관이면 폰의 선택을 거둔다. 아직 못 읽은 머신의 사령관은 남긴다. */
+function forgetMissingMobileCommodore(): void {
+  if (selection().mobileCommodoreId === null || readMobileCommodoreId() !== null) return;
+  if (listedServers().every((server) => { const bucket = buckets.of(server); return bucket.loaded && !bucket.failed; })) saveMobileCommodore(null);
 }
+
+const listedServers = (): readonly (ServerStore | null)[] => getFleetLead() ? getFleetMachines() : [null];
 
 function useCommodoreListSelector<T>(select: (bucket: CommodoreListBucket) => T): T {
-  const contextServer = useOptionalActiveServerStore();
-  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
-  const getSnapshot = useCallback(() => select(resolveBucket(contextServer ?? undefined).bucket), [contextServer, select]);
+  const bucket = buckets.of(useMachine());
+  const subscribe = useCallback((listener: () => void) => {
+    bucket.listeners.add(listener);
+    return () => { bucket.listeners.delete(listener); };
+  }, [bucket]);
+  const getSnapshot = () => select(bucket);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 const selectCommodores = (bucket: CommodoreListBucket): readonly ConsoleCommodoreSummary[] => bucket.commodores;
 const selectLoaded = (bucket: CommodoreListBucket): boolean => bucket.loaded;
 const selectFailed = (bucket: CommodoreListBucket): boolean => bucket.loaded && bucket.failed;
-const selectZoneCommodore = (bucket: CommodoreListBucket): string | null => bucket.zoneCommodoreId;
-const selectMobileCommodoreId = (bucket: CommodoreListBucket): string | null => (
-  bucket.commodores.some((row) => row.commodoreId === bucket.mobileCommodoreId) ? bucket.mobileCommodoreId : null
-);
 
-export function readCommodoreList(targetServer?: ServerStore | null): readonly ConsoleCommodoreSummary[] {
-  return resolveBucket(targetServer).bucket.commodores;
+export function readCommodoreList(server: ServerStore | null): readonly ConsoleCommodoreSummary[] {
+  return buckets.of(server).commodores;
 }
+
+/** 함대의 모든 머신에서 읽어 둔 사령관. */
+export const readFleetCommodores = (): readonly ConsoleCommodoreSummary[] => listedServers().flatMap((server) => readCommodoreList(server));
 
 /** 그 사령관이 사는 머신. 지금 보는 함대에서만 찾고, 없으면 `null`이다. 목록을 읽기 전에 끊긴 머신의 사령관은 적어 둔 명부로 찾는다. */
 export function serverOfCommodore(commodoreId: string): ServerStore | null {
   const machines = getFleetMachines();
   return machines.find((server) => readCommodoreList(server).some((row) => row.commodoreId === commodoreId))
-    ?? machines.find((server) => { const { bucket } = resolveBucket(server); return !bucket.loaded && bucket.rosterIds.includes(commodoreId); })
+    ?? machines.find((server) => { const bucket = buckets.of(server); return (!bucket.loaded || bucket.failed) && bucket.rosterIds.includes(commodoreId); })
     ?? null;
 }
 
 /** 목록을 읽지 못한 머신에 사는 사령관. 명부로만 아는 사령관도 제 머신을 찾게 한다. */
 export function noteRosterCommodores(server: ServerStore, commodoreIds: readonly string[]): void {
-  resolveBucket(server).bucket.rosterIds = commodoreIds;
+  buckets.of(server).rosterIds = commodoreIds;
 }
 
-export function commodoreListLoaded(targetServer?: ServerStore | null): boolean {
-  return resolveBucket(targetServer).bucket.loaded;
+/** 마지막 읽기가 실패했다. */
+export function commodoreListFailed(server: ServerStore | null): boolean {
+  return selectFailed(buckets.of(server));
 }
 
-/** `targetServer`를 주면 화면의 서버가 무엇이든 그 서버의 목록이 바뀔 때 부른다. */
-export function subscribeCommodoreList(listener: () => void, targetServer?: ServerStore): () => void {
-  ensureActiveServerWatcher();
-  const target = targetServer ? resolveBucket(targetServer).bucket.listeners : activeListeners;
+export function commodoreListLoaded(server: ServerStore | null): boolean {
+  return buckets.of(server).loaded;
+}
+
+/** `server`를 주면 그 머신의 목록이 바뀔 때만 부른다. 생략하면 어느 머신의 목록이든, 고른 사령관이 바뀌어도 부른다. */
+export function subscribeCommodoreList(listener: () => void, server?: ServerStore | null): () => void {
+  const target = server === undefined ? listeners : buckets.of(server).listeners;
   target.add(listener);
   return () => { target.delete(listener); };
 }
@@ -214,57 +166,61 @@ export function useCommodoreList(): readonly ConsoleCommodoreSummary[] {
 
 /** 사령관 한 명의 선물 모자만 읽는다. 목록의 다른 값이 바뀌어도 아바타를 다시 그리지 않는다. */
 export function useCommodoreGiftHat(commodoreId: string | null | undefined): NonNullable<ConsoleCommodoreSummary["world"]>["giftHat"] {
-  const select = useCallback(
-    (bucket: CommodoreListBucket) => (commodoreId ? bucket.commodores.find((row) => row.commodoreId === commodoreId)?.world?.giftHat : undefined),
-    [commodoreId],
-  );
-  return useCommodoreListSelector(select);
+  return useCommodoreListSelector((bucket) => (commodoreId ? bucket.commodores.find((row) => row.commodoreId === commodoreId)?.world?.giftHat : undefined));
+}
+
+function subscribeSelection(listener: () => void): () => void {
+  const offs = [subscribeCommodoreList(listener), subscribeFleet(listener)];
+  return () => { for (const off of offs) off(); };
 }
 
 /** 작전 구역 Theater 탭이 어느 사령관을 보는지. Inbox 의 theaterId 와 별개다. */
 export function setZoneCommodore(commodoreId: string | null): void {
-  const { bucket, server } = resolveBucket();
-  if (bucket.zoneCommodoreId === commodoreId) return;
-  bucket.zoneCommodoreId = commodoreId;
-  emitBucket(bucket, server);
+  if (selection().zoneCommodoreId === commodoreId) return;
+  selection().zoneCommodoreId = commodoreId;
+  emitSelection();
 }
 
 export function readZoneCommodore(): string | null {
-  return resolveBucket().bucket.zoneCommodoreId;
+  return selection().zoneCommodoreId;
 }
 
 export function useZoneCommodore(): string | null {
-  return useCommodoreListSelector(selectZoneCommodore);
+  return useSyncExternalStore(subscribeSelection, readZoneCommodore, readZoneCommodore);
 }
 
 export function selectMobileCommodore(commodoreId: string | null): void {
-  const { bucket, server } = resolveBucket();
-  if (bucket.mobileCommodoreId === commodoreId) return;
-  saveMobileCommodore(bucket, server, commodoreId);
-  emitBucket(bucket, server);
+  if (selection().mobileCommodoreId === commodoreId) return;
+  saveMobileCommodore(commodoreId);
+  emitSelection();
 }
 
 export function readMobileCommodoreId(): string | null {
   // 목록 확인 전의 저장값을 목적지 주소로 옮기지 않는다. 삭제된 사령관이 주소로 되살아날 수 있다.
-  return selectMobileCommodoreId(resolveBucket().bucket);
+  const { mobileCommodoreId } = selection();
+  return mobileCommodoreId !== null && readFleetCommodores().some((row) => row.commodoreId === mobileCommodoreId) ? mobileCommodoreId : null;
 }
 
 export function useMobileCommodoreSelection(): string | null {
-  return useCommodoreListSelector(selectMobileCommodoreId);
+  return useSyncExternalStore(subscribeSelection, readMobileCommodoreId, readMobileCommodoreId);
 }
 
-export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[], targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
-  if (bucket.disposed) return;
+function adoptCommodores(bucket: CommodoreListBucket, server: ServerStore | null, next: readonly ConsoleCommodoreSummary[]): void {
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
-  commodoreReads.current(server).list(bucket.commodores);
-  forgetMissingMobileCommodore(bucket, server);
+  commodoreReads.of(server).list(bucket.commodores);
   bucket.loaded = true;
   bucket.failed = false;
-  emitBucket(bucket, server);
+  forgetMissingMobileCommodore();
 }
 
-function noteLastMessage(bucket: CommodoreListBucket, server: ServerStore | null, commodoreId: string, last: CommodoreLastMessage | null): void {
+export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[], server: ServerStore | null): void {
+  const bucket = buckets.of(server);
+  if (bucket.disposed) return;
+  adoptCommodores(bucket, server, next);
+  emitBucket(bucket);
+}
+
+function noteLastMessage(bucket: CommodoreListBucket, commodoreId: string, last: CommodoreLastMessage | null): void {
   if (!last || bucket.disposed) return;
   let changed = false;
   const next = bucket.commodores.map((row) => {
@@ -274,25 +230,19 @@ function noteLastMessage(bucket: CommodoreListBucket, server: ServerStore | null
   });
   if (!changed) return;
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
-  emitBucket(bucket, server);
+  emitBucket(bucket);
 }
 
-/**
- * 진행 중인 사령관 목록 갱신이 끝날 때까지 기다려 최신 목록 성공 여부를 돌려준다.
- * 추가 HTTP 요청을 일으키지 않으며, 같은 전환에서 이미 완료된 성공 갱신이 있으면 그대로 `true`를 돌려준다.
- */
-export async function waitForInflightCommodoreListRefresh(targetServer?: ServerStore | null): Promise<boolean> {
-  const { bucket } = resolveBucket(targetServer);
-  if (bucket.disposed) return false;
-  if (bucket.refreshFlight) {
-    await bucket.refreshFlight;
-    return !bucket.disposed && bucket.lastRefreshSucceeded;
-  }
-  return listSwitchEpoch > 0 && bucket.completedSwitchEpoch === listSwitchEpoch && bucket.lastRefreshSucceeded;
+/** 진행 중인 목록 갱신이 끝날 때까지 기다려, 방금 읽은 목록을 믿을 수 있는지 돌려준다. 추가 HTTP 요청은 일으키지 않는다. */
+export async function waitForInflightCommodoreListRefresh(server: ServerStore | null): Promise<boolean> {
+  const bucket = buckets.of(server);
+  if (bucket.disposed || !bucket.refreshFlight) return false;
+  await bucket.refreshFlight;
+  return !bucket.disposed && bucket.lastRefreshSucceeded;
 }
 
-export function refreshCommodoreList(targetServer?: ServerStore | null): Promise<void> {
-  const { bucket, server } = resolveBucket(targetServer);
+export function refreshCommodoreList(server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
   if (bucket.disposed) return Promise.resolve();
   if (bucket.refreshFlight) {
     bucket.refreshAgain = true;
@@ -304,40 +254,23 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
   void (async (): Promise<void> => {
     do {
       bucket.refreshAgain = false;
-      if (bucket.disposed || !isServerLive(server)) return;
-      const attemptSwitchEpoch = listSwitchEpoch;
-      bucket.inflightSwitchEpoch = attemptSwitchEpoch;
-      let switchedAway = false;
       try {
         const result = await fetchCommodores(undefined, server);
-        if (bucket.disposed || !isServerLive(server)) return;
-        bucket.commodores = result.commodores.filter((row) => !wasCommodoreRemoved(row.commodoreId));
-        commodoreReads.current(server).list(bucket.commodores);
+        if (bucket.disposed) return;
+        adoptCommodores(bucket, server, result.commodores);
         adoptSidebar({ layout: result.sidebarLayout ?? EMPTY_SIDEBAR_LAYOUT, order: result.order ?? [] }, server);
         bucket.lastRefreshSucceeded = true;
-        bucket.failed = false;
-        bucket.completedSwitchEpoch = attemptSwitchEpoch;
-        forgetMissingMobileCommodore(bucket, server);
-      } catch (error) {
-        if (isConnectionSwitchedError(error) || bucket.disposed) {
-          switchedAway = true;
-          return;
-        }
+      } catch {
+        if (bucket.disposed) return;
+        // 목록이 비어도 기록의 commodoreId 로 섹션은 남는다.
+        bucket.loaded = true;
         bucket.lastRefreshSucceeded = false;
         bucket.failed = true;
-        // 목록이 비어도 기록의 commodoreId 로 섹션은 남는다.
-      } finally {
-        if (!switchedAway && !bucket.disposed) {
-          bucket.loaded = true;
-          emitBucket(bucket, server);
-        }
       }
+      emitBucket(bucket);
     } while (bucket.refreshAgain);
   })().finally(() => {
-    if (bucket.refreshFlight === flight) {
-      bucket.refreshFlight = null;
-      bucket.inflightSwitchEpoch = -1;
-    }
+    if (bucket.refreshFlight === flight) bucket.refreshFlight = null;
     resolveFlight();
   });
   return flight;
@@ -371,24 +304,17 @@ function isStepOnlyRun(bucket: CommodoreListBucket, event: Extract<CommodoreEven
 }
 
 export function installCommodoreList(events: ClientConsoleEventsCapability): () => void {
-  const initial = resolveBucket();
-  if (initial.server === null || initial.server.connection.status.get() === "open") {
-    void refreshCommodoreList(initial.server);
-  }
-  const offSwitch = subscribeActiveServer((_store, reason) => {
-    if (reason === "switch") listSwitchEpoch += 1;
-  }, { immediate: false });
-  const off = events.subscribe(COMMODORE_CHANNEL, (payload, origin) => {
-    const { bucket, server } = resolveBucket(origin);
+  const off = events.subscribe(COMMODORE_CHANNEL, (payload, server) => {
+    const bucket = buckets.of(server);
     if (bucket.disposed) return;
     const event = payload as CommodoreEvent | null;
     if (event?.op === "removed") {
-      commodoreReads.current(server).clear(event.commodoreId);
+      commodoreReads.of(server).clear(event.commodoreId);
       bucket.lastRuns.delete(event.commodoreId);
       bucket.commodores = bucket.commodores.filter((row) => row.commodoreId !== event.commodoreId);
-      if (bucket.zoneCommodoreId === event.commodoreId) bucket.zoneCommodoreId = null;
-      if (bucket.mobileCommodoreId === event.commodoreId) saveMobileCommodore(bucket, server, null);
-      emitBucket(bucket, server);
+      if (selection().zoneCommodoreId === event.commodoreId) selection().zoneCommodoreId = null;
+      if (selection().mobileCommodoreId === event.commodoreId) saveMobileCommodore(null);
+      emitBucket(bucket);
       void refreshCommodoreList(server);
     }
     // TF 삭제는 호스트가 순서·소속에서 id를 걷는다 — 목록 응답의 order를 다시 읽는다.
@@ -402,7 +328,7 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
           const nextRows = bucket.commodores.slice();
           nextRows[idx] = nextWorld ? { ...current, world: nextWorld } : { ...current, world: undefined };
           bucket.commodores = nextRows;
-          emitBucket(bucket, server);
+          emitBucket(bucket);
         }
       }
     }
@@ -410,33 +336,18 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
       void refreshCommodoreList(server);
     }
     // 대화의 마지막 말은 목록을 다시 읽지 않고 그 행만 갈아 끼운다 — 기록 줄은 턴마다 여럿 온다.
-    if (event?.op === "state" && event.change === "clear") commodoreReads.current(server).clear(event.commodoreId);
+    if (event?.op === "state" && event.change === "clear") commodoreReads.of(server).clear(event.commodoreId);
     if (event?.op === "transcript") {
-      if (isCountableCommodoreReply(event.entry)) commodoreReads.current(server).record(event.commodoreId, event.entry.seq);
-      noteLastMessage(bucket, server, event.commodoreId, commodoreLastMessage(event.entry));
+      if (isCountableCommodoreReply(event.entry)) commodoreReads.of(server).record(event.commodoreId, event.entry.seq);
+      noteLastMessage(bucket, event.commodoreId, commodoreLastMessage(event.entry));
     }
-  }, { watched: true });
-  const offReconnect = events.onReconnect?.((origin) => {
-    const { bucket, server } = resolveBucket(origin);
-    if (bucket.disposed || (server !== null && server.connection.status.get() !== "open")) return;
-    if (server !== getActiveServer()) { void refreshCommodoreList(server); return; }
-    const alreadyFreshInThisSwitch = listSwitchEpoch > 0
-      && bucket.reconnectedSwitchEpoch !== listSwitchEpoch
-      && (
-        (bucket.refreshFlight !== null && bucket.inflightSwitchEpoch === listSwitchEpoch)
-        || bucket.completedSwitchEpoch === listSwitchEpoch
-      );
-    bucket.reconnectedSwitchEpoch = listSwitchEpoch;
-    if (alreadyFreshInThisSwitch) return;
-    void refreshCommodoreList(server);
-  }, { watched: true });
-  const offSidebar = events.subscribe(SIDEBAR_CHANNEL, (_payload, origin) => {
-    const { bucket, server } = resolveBucket(origin);
-    if (!bucket.disposed && (server === null || server.connection.status.get() === "open")) {
-      void refreshCommodoreList(server);
-    }
-  }, { watched: true });
-  return () => { offSwitch(); off(); offSidebar(); offReconnect?.(); };
+  });
+  const reread = (server: ServerStore): void => {
+    if (server.connection.status.get() === "open") void refreshCommodoreList(server);
+  };
+  const offReconnect = events.onReconnect?.(reread);
+  const offSidebar = events.subscribe(SIDEBAR_CHANNEL, (_payload, server) => { reread(server); });
+  return () => { off(); offSidebar(); offReconnect?.(); };
 }
 
 /** 섹션 머리 이름. 별칭, 없으면 첫 Theater 이름, 없으면 현지화된 fallback. 서버 label 의 영문 Commodore 는 쓰지 않는다. */
@@ -499,7 +410,7 @@ export function useCommodoreListLoaded(): boolean {
   return useCommodoreListSelector(selectLoaded);
 }
 
-/** 지금 콘솔의 사령관 목록을 마지막에 읽지 못했는가 — 사령관이 없는 빈 목록이면 거짓이다. */
+/** 이 머신의 사령관 목록을 마지막에 읽지 못했는가 — 사령관이 없는 빈 목록이면 거짓이다. */
 export function useCommodoreListFailed(): boolean {
   return useCommodoreListSelector(selectFailed);
 }

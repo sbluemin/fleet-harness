@@ -5,16 +5,8 @@ import {
   isLegacyServerStorageKey,
   migrateLegacyServerStorage,
 } from "@fleet-console/screen/storage";
-import {
-  bindActiveServerForTest,
-  bindTestStorage,
-  createFakeDeviceStorage,
-  createFakeScreenSlots,
-  createFakeServerConnection,
-  createFakeSocket,
-  createSocketOpenError,
-} from "../core/client/src/runtime/fake-slots.js";
-import { requestServer } from "../core/client/src/runtime/server-bucket.js";
+import { bindTestStorage, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection, createFakeSocket, createSocketOpenError } from "../core/client/src/runtime/fake-slots.js";
+import { requestTo } from "../core/client/src/runtime/fleet.js";
 import { NoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
 import {
   ConnectionClosedError,
@@ -38,7 +30,6 @@ import {
 describe("fleet-screen Commit 1 runtime contracts", () => {
   afterEach(() => {
     vi.useRealTimers();
-    bindActiveServerForTest(null);
   });
 
   it("halts closed connections silently without contacting the server and recovers only on user reopen()", async () => {
@@ -226,45 +217,15 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     storage.dispose();
   });
 
-  it("pins in-flight requestServer calls to their originating server across switch and preserves Socket v0.24 buffering", async () => {
-    let resolvePending!: (response: Response) => void;
-    const connA = createFakeServerConnection({
-      id: "srv-a",
-      onRequest: () => new Promise<Response>((resolve) => { resolvePending = resolve; }),
-    });
-    const connB = createFakeServerConnection({ id: "srv-b" });
+  it("sends nothing without a connection and preserves Socket v0.24 buffering", async () => {
+    await expect(requestTo(null, "/api/v1/status")).rejects.toBeInstanceOf(NoActiveConnectionError);
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
-    const storeA = createServerStore({ connection: connA, screenStorage: storage });
-    const storeB = createServerStore({ connection: connB, screenStorage: storage });
-
-    await expect(requestServer("/api/v1/status")).rejects.toBeInstanceOf(NoActiveConnectionError);
-
-    bindActiveServerForTest(storeA);
-    const inFlight = requestServer("/api/v1/objectives/records");
-    const streamA = storeA.events();
-    expect(streamA.state.get()).toBe("open");
-
-    // Switch active server before Server A responds: A's stream stays owned by A, B receives only B's requests
-    bindActiveServerForTest(storeB);
-    expect(streamA.state.get()).toBe("open");
-    streamA.close();
-    expect(streamA.state.get()).toBe("closed");
-    expect(connA.openStreams.size).toBe(0);
-
-    resolvePending(new Response(JSON.stringify({ from: "alpha" }), { status: 200 }));
-    const resA = await inFlight;
-    expect(await resA.json()).toEqual({ from: "alpha" });
-    expect(connA.requests).toHaveLength(1);
-
-    const resB = await requestServer("/api/v1/status");
-    expect(resB.status).toBe(200);
-    expect(connB.requests).toHaveLength(1);
 
     // Socket v0.24: grant pass-through, pre-attach binary/text frame + close buffering, and refusal errors
     const preBufferedSock = createFakeSocket();
     const binaryChunk = new Uint8Array([0x1b, 0x5b, 0x48]).buffer;
-    const connC = createFakeServerConnection({
-      id: "srv-c",
+    const conn = createFakeServerConnection({
+      id: "srv-a",
       onSocket: (_kind, fields) => {
         if (fields.objectiveId === "o1") throw createSocketOpenError("refused", "chat_not_active");
         preBufferedSock.receive(binaryChunk);
@@ -273,8 +234,8 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
         return { socket: preBufferedSock, grant: { role: "control", generation: 1001, cli: "claude", commodoreId: "c1", theaterId: "t1" } };
       },
     });
-    const storeC = createServerStore({ connection: connC, screenStorage: storage });
-    const opened = await storeC.socket("chat", { objectiveId: "obj-1" });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+    const opened = await store.socket("chat", { objectiveId: "obj-1" });
     expect(opened.grant).toEqual({ role: "control", generation: 1001, cli: "claude", commodoreId: "c1", theaterId: "t1" });
     const received: Array<string | ArrayBuffer> = [];
     let closedEvt: { readonly code: number; readonly reason: string } | null = null;
@@ -285,12 +246,10 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(received[1]).toBe(JSON.stringify({ type: "input", held: true }));
     expect(closedEvt).toEqual({ code: 1000, reason: "eof" });
 
-    const refused = await storeC.socket("chat", { objectiveId: "o1" }).catch((err: unknown) => err);
+    const refused = await store.socket("chat", { objectiveId: "o1" }).catch((err: unknown) => err);
     expect(isSocketOpenError(refused) && refused.kind === "refused" && refused.code === "chat_not_active").toBe(true);
 
-    storeA.dispose();
-    storeB.dispose();
-    storeC.dispose();
+    store.dispose();
     storage.dispose();
   });
 

@@ -71,22 +71,9 @@ export function isConnectionStoppedError(error: unknown): error is ConnectionClo
   return error instanceof ConnectionClosedError || error instanceof ConnectionUnavailableError;
 }
 
-export class ConnectionSwitchedError extends Error {
-  readonly connectionId: string;
-  constructor(connectionId: string) {
-    super(`Active connection switched away from ${connectionId}`);
-    this.name = "ConnectionSwitchedError";
-    this.connectionId = connectionId;
-  }
-}
-
-export function isConnectionSwitchedError(error: unknown): error is ConnectionSwitchedError {
-  return error instanceof ConnectionSwitchedError;
-}
-
 export class NoActiveConnectionError extends Error {
   constructor() {
-    super("No active server connection is bound");
+    super("No server connection is bound");
     this.name = "NoActiveConnectionError";
   }
 }
@@ -269,7 +256,7 @@ export interface ServerStore {
   /**
    * 연결 객체에 묶인 통합 실시간 이벤트 스트림(연결당 단일 `"events"` WebSocket 공유).
    * - 멈춤 상태(`closed`/`unauthorized`/`incompatible`)를 넘어 살아남으며 `open` 복귀 시 연결 구현이 스스로 다시 연다.
-   * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`(서버 전환 등)에서만 닫힌다.
+   * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`에서만 닫힌다.
    */
   events(): ServerEventStream;
   /**
@@ -554,16 +541,24 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
   };
 }
 
+/** 이 연결이 든 함대의 대표 연결 id. 어느 머신이 어느 함대에 드는지는 여기서만 정한다. */
+export function fleetIdOf(connection: ServerConnection, home: ServerConnection | null): string {
+  if (connection.fleetId !== undefined) return connection.fleetId;
+  if (home !== null && (connection.accessPath === "wsl" || connection.accessPath === "ssh")) return home.id;
+  return connection.id;
+}
+
 export interface ServerStoreRegistry {
   /** 현재 부착된 모든 서버 스토어 목록(`connections.all` 순서를 따른다). */
   readonly all: SlotValue<readonly ServerStore[]>;
-  /** 현재 화면이 보이고 있는 서버의 연결 id. 연결이 0개면 null. */
-  readonly activeId: SlotValue<string | null>;
+  /** 이 화면이 선 함대의 대표 연결 id. 다른 함대에 갈 때만 바뀐다. 연결이 0개면 null. */
+  readonly leadId: SlotValue<string | null>;
   /** 모든 서버 요청·스트림의 우선순위를 조율하는 요청 문(`request-order.md`). */
   readonly requestGate: RequestGate;
   get(connectionId: string): ServerStore | null;
-  getActive(): ServerStore | null;
-  select(connectionId: string): void;
+  getLead(): ServerStore | null;
+  /** 이 연결이 든 함대로 간다. 이미 그 함대면 아무 일도 없다. */
+  openFleet(connectionId: string): void;
   disposeAll(): void;
 }
 
@@ -579,17 +574,22 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
   const requestGate = options.requestGate ?? createRequestGate();
   const storesById = new Map<string, ServerStore>();
   const allListeners = new Set<() => void>();
-  const activeListeners = new Set<() => void>();
+  const leadListeners = new Set<() => void>();
 
   let orderedStores: readonly ServerStore[] = [];
-  let currentActiveId: string | null = null;
+  let currentLeadId: string | null = null;
   let disposed = false;
 
   const emitAll = (): void => {
     for (const listener of allListeners) listener();
   };
-  const emitActive = (): void => {
-    for (const listener of activeListeners) listener();
+  const emitLead = (): void => {
+    for (const listener of leadListeners) listener();
+  };
+
+  const leadIdOf = (list: readonly ServerConnection[], connection: ServerConnection): string => {
+    const id = fleetIdOf(connection, connections.home ?? null);
+    return list.some((candidate) => candidate.id === id) ? id : connection.id;
   };
 
   const pickFallbackId = (list: readonly ServerConnection[], allowPreferred: boolean): string | null => {
@@ -648,20 +648,21 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
       nextOrdered.push(store);
     }
 
-    if (listChanged) {
-      orderedStores = nextOrdered;
-      emitAll();
-    }
+    if (listChanged) orderedStores = nextOrdered;
 
-    const nextActive = currentActiveId !== null && presentIds.has(currentActiveId)
-      ? currentActiveId
+    const candidate = currentLeadId !== null && presentIds.has(currentLeadId)
+      ? currentLeadId
       : pickFallbackId(list, initial);
-
-    if (nextActive !== currentActiveId) {
-      currentActiveId = nextActive;
-      requestGate.setActiveServer(nextActive);
-      emitActive();
+    const picked = list.find((connection) => connection.id === candidate);
+    // 대표가 나중에 목록에 들어오면(중계로 닿는 함대) 그 대표로 맞춘다.
+    const nextLead = picked ? leadIdOf(list, picked) : null;
+    const leadChanged = nextLead !== currentLeadId;
+    if (leadChanged) {
+      currentLeadId = nextLead;
+      requestGate.setFront(nextLead === null ? [] : [nextLead]);
     }
+    if (listChanged) emitAll();
+    if (leadChanged) emitLead();
   };
 
   syncConnections(true);
@@ -677,26 +678,29 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
         return () => { allListeners.delete(listener); };
       },
     },
-    activeId: {
-      get: () => currentActiveId,
+    leadId: {
+      get: () => currentLeadId,
       subscribe(listener: () => void): () => void {
-        activeListeners.add(listener);
-        return () => { activeListeners.delete(listener); };
+        leadListeners.add(listener);
+        return () => { leadListeners.delete(listener); };
       },
     },
     requestGate,
     get(connectionId: string): ServerStore | null {
       return storesById.get(connectionId) ?? null;
     },
-    getActive(): ServerStore | null {
-      return currentActiveId === null ? null : (storesById.get(currentActiveId) ?? null);
+    getLead(): ServerStore | null {
+      return currentLeadId === null ? null : (storesById.get(currentLeadId) ?? null);
     },
-    select(connectionId: string): void {
-      if (disposed || !storesById.has(connectionId) || currentActiveId === connectionId) return;
-      currentActiveId = connectionId;
-      requestGate.setActiveServer(connectionId);
-      screenStorage.device.set(ACTIVE_CONNECTION_STORAGE_KEY, connectionId);
-      emitActive();
+    openFleet(connectionId: string): void {
+      const store = disposed ? undefined : storesById.get(connectionId);
+      if (!store) return;
+      const nextLead = leadIdOf(connections.all.get(), store.connection);
+      if (currentLeadId === nextLead) return;
+      currentLeadId = nextLead;
+      requestGate.setFront([nextLead]);
+      screenStorage.device.set(ACTIVE_CONNECTION_STORAGE_KEY, nextLead);
+      emitLead();
     },
     disposeAll(): void {
       if (disposed) return;
@@ -705,10 +709,10 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
       for (const store of storesById.values()) store.dispose();
       storesById.clear();
       orderedStores = [];
-      currentActiveId = null;
+      currentLeadId = null;
       requestGate.dispose();
       allListeners.clear();
-      activeListeners.clear();
+      leadListeners.clear();
     },
   };
 }

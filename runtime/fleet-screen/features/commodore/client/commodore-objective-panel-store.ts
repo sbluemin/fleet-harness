@@ -17,8 +17,6 @@ import {
   getOptionalScreenStorage,
   subscribeScreenRuntimeHost,
 } from "../../../core/client/src/runtime/screen-runtime.js";
-import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import {
   getConversationStageLeft,
   getConversationStageWidth,
@@ -46,11 +44,11 @@ import { subscribeCommodorePruned } from "./commodore-state.js";
 /**
  * 목표 패널 UI 상태 저장소:
  * - Console 기기 공통 영속 UI 설정(`dockedOpen`, `sectionCollapsed`, `filter`, `filterOpen`, 너비는 `OBJECTIVE_PANEL_WIDTH_KEY`)은
- *   `storage.device`에 저장·구독되어 사령관 전환·재진입·새로고침·서버 전환 뒤에도 유지된다.
+ *   `storage.device`에 저장·구독되어 어느 머신의 사령관을 열어도, 새로고침 뒤에도 유지된다.
  * - Console 공통 세션 일시 UI 상태(`sessionDockedFallback`, `drawerOpen`)는
- *   메모리에서만 공유되며 서버 전환 시 초기화된다.
+ *   메모리에서만 공유된다.
  * - 사령관·목표별 내용 상태(`expandedObjectiveId`, `readWatermarks`, `searchQuery`, `searchSectionOverrides`)는 사령관별로 분리 보관되며
- *   사령관 삭제·서버 전환 시 정리된다.
+ *   사령관을 지우면 정리된다.
  */
 
 export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
@@ -276,6 +274,7 @@ interface ObjectiveDetailReturnContext {
   readonly onReturn: () => void;
 }
 let detailReturnContext: ObjectiveDetailReturnContext | null = null;
+/** 사령관 id는 함대에서 하나뿐이라, 다른 머신의 사령관을 보고 와도 그대로 남는다. */
 const commodoreData = new Map<string, CommodoreObjectiveData>();
 const snapshotCache = new Map<string, CommodoreObjectivePanelSnapshot>();
 const listeners = new Set<() => void>();
@@ -454,34 +453,6 @@ function pruneCommodore(commodoreId: string): boolean {
   return deleted;
 }
 
-function resetServerScopedState(): void {
-  detailReturnContext = null;
-  const hadData = commodoreData.size > 0;
-  const hadEphemeral =
-    sharedUi.drawerOpen
-    || sharedUi.sessionDockedFallback !== null;
-  const hadCommanderEphemeral =
-    commanderUi.drawerOpen || commanderUi.detailFocus !== null;
-  if (!hadData && !hadEphemeral && !hadCommanderEphemeral) return;
-  commodoreData.clear();
-  snapshotCache.clear();
-  if (hadEphemeral) {
-    sharedUi = {
-      ...sharedUi,
-      drawerOpen: false,
-      sessionDockedFallback: null,
-    };
-  }
-  if (hadCommanderEphemeral) {
-    commanderUi = {
-      ...commanderUi,
-      drawerOpen: false,
-      detailFocus: null,
-    };
-  }
-  emit();
-}
-
 subscribeCommodorePruned((commodoreId) => {
   if (pruneCommodore(commodoreId)) emit();
 });
@@ -493,14 +464,6 @@ subscribeCommodoreLifecycle((event) => {
     if (pruneCommodore(theaterId)) changed = true;
   }
   if (changed) emit();
-});
-
-subscribeActiveServer((_store, reason) => {
-  if (reason === "switch") resetServerScopedState();
-}, { immediate: false });
-
-registerConnectionSwitchReset("commodore:objective-panel", () => {
-  resetServerScopedState();
 });
 
 /** 진행 중 지휘관 세션 판정 — `commodore-context-rail.tsx`와 동일한 조건을 공유한다. */

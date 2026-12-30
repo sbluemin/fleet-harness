@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openChatFile } from "../core/client/src/integration/chat-file.js";
-import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import type { PaneDescriptor } from "../features/workbench/shared/pane.js";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
 import { createHostCapabilities, createHostPaneTargetPorts } from "../core/client/src/integration/feature-capabilities.js";
 import { landPaneTarget, type PaneTargetBinding } from "../core/client/src/chrome/pane/pane-target.js";
 import { getPaneStoreSnapshot, __resetPaneStoreForTests } from "../core/client/src/chrome/pane/pane-store.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
-import { getState, setState, setActiveObjective, applyObjectiveRemoved } from "../core/client/src/integration/store.js";
+import { setActiveObjective, applyServerObjectiveRemoved, getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 import { prepareCommodoreRemovalStage } from "../core/client/src/integration/commodore-deletion.js";
 import { bindConsoleNavigate } from "../core/client/src/integration/console-location.js";
 import { searchRailPanels } from "../core/client/src/integration/objective-search.js";
@@ -25,16 +26,22 @@ import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/sha
 // 이 대표 경로는 SDK 요청과 팔레트가 같은 저장소 경계에서 주소를 보존하는지 확인한다.
 // 파일을 읽으려는 요청이 대화를 닫거나 설정 포커스 요청을 남기지 않는지도 같은 경계에서 확인한다.
 let testStorage: BoundTestStorage | null = null;
-beforeEach(() => { testStorage = bindTestStorage(); });
-afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConversationSurface(); closeTheaterInbox(); replaceCommodoreList([]); setZoneCommodore(null); testStorage?.unbind(); testStorage = null; });
+let machine: ServerStore;
+let unbindFleet: () => void;
+beforeEach(() => {
+  testStorage = bindTestStorage();
+  machine = createServerStore({ connection: createFakeServerConnection(), screenStorage: testStorage.storage });
+  unbindFleet = bindFleetForTest(machine);
+});
+afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConversationSurface(); closeTheaterInbox(); replaceCommodoreList([], machine); setZoneCommodore(null); unbindFleet(); machine.dispose(); testStorage?.unbind(); testStorage = null; });
 
 it("lands SDK and palette targets in the requested Theater with a fresh request id", async () => {
   const unbind = bindConsoleNavigate(() => undefined);
-  replaceCommodoreList([{ commodoreId: "owner", label: "owner", theaters: [{ theaterId: "b", label: "b", status: "available" as const }, { theaterId: "a", label: "a", status: "available" as const }], active: false, run: { phase: "off" as const, totals: EMPTY_RUN_TOTALS } }]);
+  replaceCommodoreList([{ commodoreId: "owner", label: "owner", theaters: [{ theaterId: "b", label: "b", status: "available" as const }, { theaterId: "a", label: "a", status: "available" as const }], active: false, run: { phase: "off" as const, totals: EMPTY_RUN_TOTALS } }], machine);
   const pane: PaneDescriptor = { id: "file-doc", role: "detail", mounts: ["rail"], title: () => "File", render: () => null };
   const bindings: PaneTargetBinding[] = [{ entry: { id: "files", title: "Files", icon: null, panes: [pane.id], handles: { openFile: () => ({ paneId: pane.id }) } }, panes: [pane] }];
   const host = createHostCapabilities(undefined, { railBindings: bindings });
-  openConversationSurface("conversation", { theaterId: "b", commodoreId: "owner" });
+  openConversationSurface("conversation", { theaterId: "b", commodoreId: "owner" }, machine);
   const conversation = getConversationSurface();
   expect(conversation).not.toBeNull();
   try {
@@ -84,82 +91,82 @@ it("reads an unregistered objective theater as the owning commodore's registered
   const commodore = (commodoreId: string, theaterIds: readonly string[]) => ({
     commodoreId, label: commodoreId, theaters: theaterIds.map((theaterId) => ({ theaterId, label: theaterId, status: "available" as const })), active: false, run: { phase: "off" as const, totals: EMPTY_RUN_TOTALS },
   });
-  setState({ activeObjectiveId: null, objectiveRecords: [] });
+  setServerConsoleState(machine, { activeObjectiveId: null, objectiveRecords: [] });
   replaceCommodoreList([
     commodore("owner-a", ["shared"]),
     commodore("owner-b", ["shared"]),
     commodore("owner-c", ["shared", "other"]),
-  ]);
-  openConversationSurface("objective-fresh", { objectiveId: "stored", theaterId: "9c56bd5e5148", commodoreId: "owner-a" });
+  ], machine);
+  openConversationSurface("objective-fresh", { objectiveId: "stored", theaterId: "9c56bd5e5148", commodoreId: "owner-a" }, machine);
   expect(getViewedTheaterId()).toBe("shared");
   // 시작 전 목표 표면은 params.commodoreId를 실어도 사령관 대화로 오인하지 않는다.
   expect(isCommodoreConversationSelected("owner-a")).toBe(false);
-  openConversationSurface("commodore", { commodoreId: "owner-a" });
+  openConversationSurface("commodore", { commodoreId: "owner-a" }, machine);
   expect(isCommodoreConversationSelected("owner-a")).toBe(true);
-  openConversationSurface("objective-fresh", { objectiveId: "stored-b", theaterId: "9c56bd5e5148", commodoreId: "owner-b" });
+  openConversationSurface("objective-fresh", { objectiveId: "stored-b", theaterId: "9c56bd5e5148", commodoreId: "owner-b" }, machine);
   expect(getViewedTheaterId()).toBe("shared");
-  openConversationSurface("objective-fresh", { objectiveId: "ambiguous", theaterId: "9c56bd5e5148", commodoreId: "owner-c" });
+  openConversationSurface("objective-fresh", { objectiveId: "ambiguous", theaterId: "9c56bd5e5148", commodoreId: "owner-c" }, machine);
   expect(getViewedTheaterId()).toBeNull();
-  openConversationSurface("objective-fresh", { objectiveId: "picked", theaterId: "other", commodoreId: "owner-c" });
+  openConversationSurface("objective-fresh", { objectiveId: "picked", theaterId: "other", commodoreId: "owner-c" }, machine);
   expect(getViewedTheaterId()).toBe("other");
-  openConversationSurface("objective-fresh", { objectiveId: "foreign", theaterId: "other", commodoreId: "owner-a" });
+  openConversationSurface("objective-fresh", { objectiveId: "foreign", theaterId: "other", commodoreId: "owner-a" }, machine);
   expect(getViewedTheaterId()).toBeNull();
-  openConversationSurface("objective-fresh", { objectiveId: "hash", theaterId: "9c56bd5e5148", commodoreId: "owner-a" });
+  openConversationSurface("objective-fresh", { objectiveId: "hash", theaterId: "9c56bd5e5148", commodoreId: "owner-a" }, machine);
   expect(getViewedTheaterId()).toBe("shared");
   closeConversationSurface();
   const stored = { id: "stored-record", commodoreId: "owner-a", theaterId: "9c56bd5e5148", title: "Stored", ts: { createdAt: 1, updatedAt: 1 } };
-  setState({ objectiveRecords: [stored], activeObjectiveId: stored.id });
+  setServerConsoleState(machine, { objectiveRecords: [stored], activeObjectiveId: stored.id });
   expect(getViewedTheaterId()).toBe("shared");
   expect(isCommodoreConversationSelected("owner-a")).toBe(true);
 });
 
 // 기존 이동 검사는 삭제 뒤 늦게 실행되는 기본 선택이 다른 수신자를 활성화하는 경계를 지나지 않는다.
 it("keeps a deleted conversation's stage empty until an explicit conversation is opened", () => {
-  const before = getState();
+  const before = getServerConsoleState(machine);
   try {
-    setState({});
-    openConversationSurface("commodore", { commodoreId: "deleted-owner" });
+    setServerConsoleState(machine, {});
+    openConversationSurface("commodore", { commodoreId: "deleted-owner" }, machine);
     prepareCommodoreRemovalStage("deleted-owner");
     expect(getConversationSurface()).toBeNull();
     expect(isConversationStageEmpty()).toBe(true);
     // 이전 render의 effect나 기본 선택은 명시적으로 비운 무대를 다시 채우지 못한다.
     setActiveObjective("other-owner-objective", { fromStage: true });
-    expect(getState().activeObjectiveId).toBeNull();
+    expect(getServerConsoleState(machine).activeObjectiveId).toBeNull();
     setActiveObjective("chosen-objective");
     expect(isConversationStageEmpty()).toBe(false);
-    expect(getState().activeObjectiveId).toBe("chosen-objective");
+    expect(getServerConsoleState(machine).activeObjectiveId).toBe("chosen-objective");
 
     clearConversationStage();
-    openConversationSurface("commodore", { commodoreId: "chosen-owner" });
+    openConversationSurface("commodore", { commodoreId: "chosen-owner" }, machine);
     expect(isConversationStageEmpty()).toBe(false);
     // 보통 표면 닫기와 보관의 null 선택에는 삭제 전용 차단을 켜지 않는다.
     closeConversationSurface();
     setActiveObjective(null);
     setActiveObjective("remaining-objective", { fromStage: true });
-    expect(getState().activeObjectiveId).toBe("remaining-objective");
+    expect(getServerConsoleState(machine).activeObjectiveId).toBe("remaining-objective");
 
     const target = { id: "target-objective", commodoreId: "deleted-owner", theaterId: "a", title: "Target", ts: { createdAt: 1, updatedAt: 1 } };
     const other = { ...target, id: "other-objective", commodoreId: "other-owner", title: "Other" };
-    setState({ objectiveRecords: [target, other] });
+    setServerConsoleState(machine, { objectiveRecords: [target, other] });
     setActiveObjective(target.id);
     prepareCommodoreRemovalStage(other.commodoreId);
-    expect(getState().activeObjectiveId).toBe(target.id);
+    expect(getServerConsoleState(machine).activeObjectiveId).toBe(target.id);
     expect(isConversationStageEmpty()).toBe(false);
     // removing는 목표 제거 전 들어온다. 삭제 버튼을 누른 창이 아니어도 소유자를 잃기 전에 비운다.
     prepareCommodoreRemovalStage(target.commodoreId);
-    applyObjectiveRemoved(target.id);
+    applyServerObjectiveRemoved(machine, target.id);
     setActiveObjective(other.id, { fromStage: true });
-    expect(getState().objectiveRecords).toEqual([other]);
-    expect(getState().activeObjectiveId).toBeNull();
+    expect(getServerConsoleState(machine).objectiveRecords).toEqual([other]);
+    expect(getServerConsoleState(machine).activeObjectiveId).toBeNull();
     expect(isConversationStageEmpty()).toBe(true);
     // 사령관 삭제 신호 없는 보통 목표 제거는 기존 기본 선택을 그대로 허용한다.
-    setState({ objectiveRecords: [target, other] });
+    setServerConsoleState(machine, { objectiveRecords: [target, other] });
     setActiveObjective(target.id);
-    applyObjectiveRemoved(target.id);
+    applyServerObjectiveRemoved(machine, target.id);
     setActiveObjective(other.id, { fromStage: true });
-    expect(getState().activeObjectiveId).toBe(other.id);
+    expect(getServerConsoleState(machine).activeObjectiveId).toBe(other.id);
     expect(isConversationStageEmpty()).toBe(false);
-  } finally { resumeConversationStage(); setState(before); }
+  } finally { resumeConversationStage(); setServerConsoleState(machine, before); }
 });
 
 it("keeps file coordinates separate from schemes and absolute-path classification", () => {
@@ -175,17 +182,17 @@ it("keeps file coordinates separate from schemes and absolute-path classificatio
 it("never hands a remote or synthetic chat link to the local OS", async () => {
   const openLocalPath = vi.fn(async () => ({ ok: true as const }));
   const shell = { openLocalPath } as unknown as Parameters<typeof openChatFile>[3];
+  const connection = { kind: "remote" };
   const server = {
-    connection: { kind: "remote" },
+    connection,
     request: async () => Response.json({ kind: "document", canonicalPath: "/work/doc.pdf" }),
-  };
-  const servers = { active: () => server } as unknown as Parameters<typeof openChatFile>[2];
+  } as unknown as ServerStore;
   const request = { source: "agent-chat", objectiveId: "obj", theaterId: "t", path: "doc.pdf", pathKind: "theater-relative" } as const;
   const gesture = { type: "click", isTrusted: true, button: 0 } as MouseEvent;
-  expect(await openChatFile(request, gesture, servers, shell)).toEqual({ ok: false, reason: "local_only" });
-  server.connection.kind = "home";
-  expect(await openChatFile(request, new MouseEvent("click"), servers, shell)).toMatchObject({ ok: false });
+  expect(await openChatFile(request, gesture, server, shell)).toEqual({ ok: false, reason: "local_only" });
+  connection.kind = "home";
+  expect(await openChatFile(request, new MouseEvent("click"), server, shell)).toMatchObject({ ok: false });
   expect(openLocalPath).not.toHaveBeenCalled();
-  expect(await openChatFile(request, gesture, servers, shell)).toEqual({ ok: true });
+  expect(await openChatFile(request, gesture, server, shell)).toEqual({ ok: true });
   expect(openLocalPath).toHaveBeenCalledWith("/work/doc.pdf");
 });

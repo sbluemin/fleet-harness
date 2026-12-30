@@ -14,7 +14,7 @@ import { useAvatarAccent } from "../../../../../commodore/client/avatars/avatar-
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useConversationPresence } from "./conversation-presence.js";
-import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
@@ -194,7 +194,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   const relay = useRelayConversation();
   const entries = snapshot.entries;
   const commodoreKey = useCommodoreSpeakerKey();
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const activeSurface = useConversationSurface();
   const givenCommodoreId = React.useContext(ConversationCommodoreContext);
   const commanderId = snapshot.rootObjectiveId ?? snapshot.participants.find(({ speaker }) => speaker.kind === "commander" || speaker.kind === "objectiveRecord")?.speaker.objectiveId;
@@ -220,11 +220,11 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     }
     return null;
   }, [taskforceId, snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
-  const scrollBindingId = activeServer && scrollKey ? `${activeServer.id}\0${scrollKey}` : null;
+  const scrollBindingId = server && scrollKey ? `${server.id}\0${scrollKey}` : null;
   const appliedScrollBindingRef = React.useRef<string | null>(null);
   const pendingScrollRestoreRef = React.useRef<{ readonly snapshot: ScrollSnapshot; initialGrowth: string | null } | null>(null);
-  const activeServerRef = React.useRef<ServerStore | null>(activeServer);
-  activeServerRef.current = activeServer;
+  const serverRef = React.useRef<ServerStore | null>(server);
+  serverRef.current = server;
   const scrollKeyRef = React.useRef<string | null>(scrollKey);
   scrollKeyRef.current = scrollKey;
   const snapshotLoadingRef = React.useRef(snapshot.loading);
@@ -286,7 +286,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   const measuredHeightsRef = React.useRef<Map<string, number>>(new Map());
   const estimatedHeightCacheRef = React.useRef<Map<string, CachedEstimatedHeight>>(new Map());
   const rowElementsRef = React.useRef<Map<string, HTMLElement>>(new Map());
-  const conversationPresence = useConversationPresence(activeServer, presence, chatRef, rowElementsRef);
+  const conversationPresence = useConversationPresence(server, presence, chatRef, rowElementsRef);
   const elementKeyRef = React.useRef<WeakMap<Element, string>>(new WeakMap());
   const rowResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const lastAnchorRef = React.useRef<VisualAnchor | null>(null);
@@ -358,8 +358,8 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   }
 
   // 재진입 첫 렌더에서 저장된 스크롤 스냅숏을 바로 읽어 꼬리 대신 읽던 행 창부터 마운트한다.
-  const incomingSavedScroll = appliedScrollBindingRef.current !== scrollBindingId && activeServer && scrollKey
-    ? getServerScrollMemory(activeServer).read(scrollKey) ?? activeServer.conversations?.readPosition(scrollKey)
+  const incomingSavedScroll = appliedScrollBindingRef.current !== scrollBindingId && server && scrollKey
+    ? getServerScrollMemory(server).read(scrollKey) ?? server.conversations?.readPosition(scrollKey)
     : null;
   const restoreSnapshot = bindingSwitched ? incomingSavedScroll : pendingScrollRestoreRef.current?.snapshot ?? incomingSavedScroll;
 
@@ -451,7 +451,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       lastAnchorRef.current = arrived ? null : readCurrentVisualAnchor(log);
       setFollowing(log, arrived);
       syncWindowForScroll(log, arrived);
-      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, arrived);
+      saveScrollSnapshot(serverRef.current, scrollKeyRef.current, log, arrived);
     },
   });
   const beginSend = React.useCallback<typeof beginBubble>((capsule, animateOnEcho) => {
@@ -640,17 +640,17 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   // 스크롤 사건 뒤 가상 행이 교체되면 마지막으로 실제 보이는 행을 떠나기 직전에 다시 읽는다.
   React.useLayoutEffect(() => {
     const log = logRef.current;
-    if (!log || !activeServer || !scrollKey) return;
+    if (!log || !server || !scrollKey) return;
     const remember = () => {
-      if (activeServerRef.current !== activeServer || scrollKeyRef.current !== scrollKey || nearBottomRef.current) return;
-      saveScrollSnapshot(activeServer, scrollKey, log, false);
+      if (serverRef.current !== server || scrollKeyRef.current !== scrollKey || nearBottomRef.current) return;
+      saveScrollSnapshot(server, scrollKey, log, false);
     };
     window.addEventListener("pagehide", remember);
     return () => {
       window.removeEventListener("pagehide", remember);
       remember();
     };
-  }, [activeServer, scrollKey, saveScrollSnapshot]);
+  }, [server, scrollKey, saveScrollSnapshot]);
 
   const waitingForPage = React.useRef(false);
   const tryApplyPendingScrollRestore = React.useCallback((log: HTMLElement, loading: boolean, entryCount: number, currentGrowth: string): boolean => {
@@ -720,7 +720,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     const endAutoScroll = () => {
       if (!autoScrolling.current) return;
       autoScrolling.current = false;
-      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, logRef.current, nearBottomRef.current);
+      saveScrollSnapshot(serverRef.current, scrollKeyRef.current, logRef.current, nearBottomRef.current);
     };
     const release = (event: PointerEvent) => {
       if (scrollPointers.current.delete(event.pointerId)) markUserScroll();
@@ -745,7 +745,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
         pendingScrollRestoreRef.current = null;
         setFollowing(log, false);
         lastAnchorRef.current = readCurrentVisualAnchor(log);
-        saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+        saveScrollSnapshot(serverRef.current, scrollKeyRef.current, log, false);
         if (itemsRef.current.length > VIRTUALIZE_MIN_ITEMS && !findExpandedRef.current) {
           flushSync(() => {
             setFindExpanded(true);
@@ -863,14 +863,14 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     }
   }, [older, first, scrollBindingId, snapshot.loading]);
 
-  // 서버 전환 복귀 시 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
+  // 이 대화로 돌아오면 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
   React.useLayoutEffect(() => {
     const log = logRef.current;
     if (!log) return;
     if (appliedScrollBindingRef.current !== scrollBindingId) {
       appliedScrollBindingRef.current = scrollBindingId;
       restorePages.current = { count: 0, first: "" };
-      const saved = activeServer && scrollKey ? getServerScrollMemory(activeServer).read(scrollKey) ?? activeServer.conversations?.readPosition(scrollKey) : null;
+      const saved = server && scrollKey ? getServerScrollMemory(server).read(scrollKey) ?? server.conversations?.readPosition(scrollKey) : null;
       if (saved) {
         pendingScrollRestoreRef.current = { snapshot: saved, initialGrowth: null };
         setFollowing(log, saved.following);
@@ -891,7 +891,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     waitingForPage.current = !!(anchor && !snapshot.loading && !reveal && older && !keyToIndex.has(anchor)
       && (older.loading || (pages.count < 10 && (pages.count === 0 || pages.first !== (first ?? "")))));
     if (!waitingForPage.current) tryApplyPendingScrollRestore(log, snapshot.loading, entries.length, growth);
-  }, [activeServer, scrollKey, scrollBindingId, snapshot.loading, entries.length, growth, setFollowing, tryApplyPendingScrollRestore, first, keyToIndex, older, reveal]);
+  }, [server, scrollKey, scrollBindingId, snapshot.loading, entries.length, growth, setFollowing, tryApplyPendingScrollRestore, first, keyToIndex, older, reveal]);
 
   // 이전 쪽이 앞에 붙는 경우·가상 창 이동·동적 높이 보정에서 커밋 직후 보던 줄을 지킨다.
   React.useLayoutEffect(() => {
@@ -1149,7 +1149,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
           window.clearTimeout(fallback);
           if (!autoScrolling.current || revealed.current !== reveal.nonce || logRef.current !== log) return;
           autoScrolling.current = false;
-          saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+          saveScrollSnapshot(serverRef.current, scrollKeyRef.current, log, false);
         };
         const fallback = window.setTimeout(finish, 1200);
         log.addEventListener("scrollend", finish);
@@ -1166,7 +1166,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       if (revealedRange) setWindowRange(revealedRange);
       const anchor = readCurrentVisualAnchor(log);
       if (anchor) lastAnchorRef.current = anchor;
-      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, follow);
+      saveScrollSnapshot(serverRef.current, scrollKeyRef.current, log, follow);
     }
     if (reveal.smoothOnly) { reveal.applied?.(); return; }
     target.classList.remove("is-revealed");
@@ -1360,7 +1360,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
     log.scrollTop = maxScroll;
     programmaticTop.current = log.scrollTop;
-    saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, true);
+    saveScrollSnapshot(serverRef.current, scrollKeyRef.current, log, true);
   }
 
   return (
@@ -1474,7 +1474,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
           if (nextFollowing && gesture) {
             exitFindExpanded(log);
           }
-          saveScrollSnapshot(activeServer, scrollKey, log, nextFollowing, anchor);
+          saveScrollSnapshot(server, scrollKey, log, nextFollowing, anchor);
           syncWindowForScroll(log, nextFollowing);
         }}
       >

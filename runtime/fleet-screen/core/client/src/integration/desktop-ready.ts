@@ -1,5 +1,6 @@
 import { getScreenSlots } from "../runtime/screen-runtime.js";
-import { getState, subscribe } from "./store.js";
+import { getFleetLead } from "../runtime/fleet.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "./store.js";
 
 export interface AnnounceReadyOptions {
   readonly signalReady?: (() => void) | null;
@@ -16,7 +17,7 @@ const HIDDEN_RAF_FALLBACK_MS = 64;
 
 /**
  * 이 화면이 처음으로 의미 있는 프레임을 칠했을 때 `slots.shell.signalReady()`를 한 번 부른다(계약 6.2).
- * 반환 함수는 마운트 해제·서버 전환 시 대기 중인 구독과 프레임을 취소한다.
+ * 반환 함수는 마운트 해제나 다른 함대로 갈 때 대기 중인 구독과 프레임을 취소한다.
  */
 export function announceDesktopReady(options: AnnounceReadyOptions = {}): () => void {
   const signal = options.signalReady !== undefined
@@ -93,12 +94,12 @@ export function announceDesktopReady(options: AnnounceReadyOptions = {}): () => 
 
   const check = (): void => {
     if (announced || cancelled) return;
-    const state = getState();
+    const state = getServerConsoleState(getFleetLead());
     if (!state.bootstrapped || !state.objectiveRecordsHydrated) return;
     fire();
   };
 
-  unsubscribe = subscribe(check);
+  unsubscribe = subscribeServerConsoleState(getFleetLead(), check);
   check();
   return () => {
     cancelled = true;

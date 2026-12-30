@@ -1,9 +1,12 @@
+import { useCallback, useSyncExternalStore } from "react";
+
 import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
-import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeServerConsoleOpen } from "../../../core/client/src/integration/objective-records-sse.js";
+import { onEveryMachine } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionStoppedError, isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionStoppedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 import {
   PROVIDER_ORDER_DEFAULT,
@@ -45,125 +48,127 @@ export function storedToolbarProviders(value: unknown): readonly ProviderId[] {
   return Array.isArray(value) ? sanitizeProviderSet(value) : PROVIDER_ORDER_DEFAULT;
 }
 
-let setting: QuotaToolbarSetting = DEFAULT_SETTING;
-let persisted: QuotaToolbarSetting = DEFAULT_SETTING;
-/** 플러그인 문서 전체 — 다른 필드가 생겨도 이 쓰기가 지우지 않게 통째로 들고 있다가 덮어 쓴다. */
-let document_: Record<string, unknown> = {};
-let capability: ClientSettingsCapability | null = null;
-const listeners = new Set<() => void>();
-let writeChain: Promise<unknown> = Promise.resolve();
-/** 아직 끝나지 않은 쓰기 수 — 첫 읽기가 늦게 와도 사용자가 방금 고른 값을 덮지 않게. */
-let pendingWrites = 0;
-let switchGeneration = 0;
-
-function emit(): void {
-  for (const listener of listeners) listener();
+interface SettingBucket {
+  setting: QuotaToolbarSetting;
+  persisted: QuotaToolbarSetting;
+  /** 플러그인 문서 전체 — 다른 필드가 생겨도 이 쓰기가 지우지 않게 통째로 들고 있다가 덮어 쓴다. */
+  document: Record<string, unknown>;
+  writeChain: Promise<unknown>;
+  /** 아직 시작하지 않은 읽기가 줄에 있으면 겹쳐 읽지 않는다. */
+  readQueued: boolean;
+  /** 아직 끝나지 않은 쓰기 수 — 첫 읽기가 늦게 와도 사용자가 방금 고른 값을 덮지 않게. */
+  pendingWrites: number;
+  readonly listeners: Set<() => void>;
 }
 
-registerConnectionSwitchReset("quota:toolbar-setting", () => {
-  switchGeneration += 1;
-  setting = DEFAULT_SETTING;
-  persisted = DEFAULT_SETTING;
-  document_ = {};
-  pendingWrites = 0;
-  writeChain = Promise.resolve();
-  emit();
+const buckets = createServerBucket<SettingBucket>({
+  key: "quota:toolbar-setting",
+  create: () => ({
+    setting: DEFAULT_SETTING,
+    persisted: DEFAULT_SETTING,
+    document: {},
+    writeChain: Promise.resolve(),
+    readQueued: false,
+    pendingWrites: 0,
+    listeners: new Set(),
+  }),
+  dispose: (bucket) => bucket.listeners.clear(),
 });
+let capability: ClientSettingsCapability | null = null;
 
-function loadQuotaToolbarSetting(next: ClientSettingsCapability): void {
-  const capturedGeneration = switchGeneration;
-  const originStore = getActiveServer();
-  if (originStore !== null && !isServerBootAuthorized(originStore)) return;
+function show(bucket: SettingBucket, next: QuotaToolbarSetting): void {
+  bucket.setting = next;
+  for (const listener of [...bucket.listeners]) listener();
+}
+
+function loadQuotaToolbarSetting(server: ServerStore): void {
+  const source = capability;
+  const bucket = buckets.of(server);
+  if (!source || bucket.readQueued || !isServerBootAuthorized(server)) return;
+  bucket.readQueued = true;
   // 첫 읽기를 쓰기 줄의 맨 앞에 세운다 — 쓰기가 읽어 온 문서 위에 얹히고, 늦은 읽기가 새 값을 덮지 않는다.
-  const run = writeChain.then(() => next.read()).then((value) => {
-    if (capability !== next || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
-    document_ = value ?? {};
-    persisted = {
+  bucket.writeChain = bucket.writeChain.then(() => {
+    bucket.readQueued = false;
+    return source.read(server);
+  }).then((value) => {
+    bucket.document = value ?? {};
+    bucket.persisted = {
       toolbarProviders: storedToolbarProviders(value?.toolbarProviders),
       providerOrder: sanitizeProviderOrder(value?.providerOrder),
       hasPersonalOrder: Array.isArray(value?.providerOrder) && value.providerOrder.some(isProviderId),
       loaded: true,
     };
-    if (pendingWrites > 0) return;
-    setting = persisted;
-    emit();
+    if (bucket.pendingWrites === 0) show(bucket, bucket.persisted);
   }).catch((error: unknown) => {
     // 읽지 못해도 요약은 선다 — 기본(전부)으로 그리고, 다음 쓰기가 문서를 만든다.
-    if (capability !== next || capturedGeneration !== switchGeneration || originStore !== getActiveServer() || setting.loaded) return;
-    if (isConnectionSwitchedError(error) || isConnectionStoppedError(error) || isNoActiveConnectionError(error)) return;
-    persisted = { ...persisted, loaded: true };
-    if (pendingWrites > 0) return;
-    setting = persisted;
-    emit();
+    if (bucket.setting.loaded || isConnectionStoppedError(error) || isNoActiveConnectionError(error)) return;
+    bucket.persisted = { ...bucket.persisted, loaded: true };
+    if (bucket.pendingWrites === 0) show(bucket, bucket.persisted);
   });
-  writeChain = run.catch(() => undefined);
 }
 
+/** 함대의 머신마다 자기 문서를 읽고, 스트림이 다시 열리면 놓친 변경을 읽는다. */
 export function connectQuotaToolbarSetting(next: ClientSettingsCapability): () => void {
   capability = next;
-  loadQuotaToolbarSetting(next);
-  // 전환 reset이 loaded를 비우므로 재연결 알림으로 새 서버 문서를 다시 읽는다.
-  const offReconnect = subscribeConsoleReconnect(() => {
-    if (capability === next) loadQuotaToolbarSetting(next);
+  const offMachines = onEveryMachine((server) => {
+    loadQuotaToolbarSetting(server);
+    return subscribeServerConsoleOpen(server, () => loadQuotaToolbarSetting(server));
   });
   return () => {
-    offReconnect();
+    offMachines();
     if (capability === next) capability = null;
   };
 }
 
-export function getQuotaToolbarSetting(): QuotaToolbarSetting {
-  return setting;
+export function getQuotaToolbarSetting(server: ServerStore | null): QuotaToolbarSetting {
+  return buckets.of(server).setting;
 }
 
-export function subscribeQuotaToolbarSetting(listener: () => void): () => void {
+export function subscribeQuotaToolbarSetting(server: ServerStore | null, listener: () => void): () => void {
+  const { listeners } = buckets.of(server);
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
+/** 가장 가까운 `MachineScope`의 표시 설정. */
+export function useQuotaToolbarSetting(): QuotaToolbarSetting {
+  const machine = useMachine();
+  const subscribe = useCallback((listener: () => void) => subscribeQuotaToolbarSetting(machine, listener), [machine]);
+  const read = useCallback(() => getQuotaToolbarSetting(machine), [machine]);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
 /** 표시 순서를 바꾼다. 문서의 다른 필드(도구모음 선택 포함)는 그대로 둔다. */
-export function setQuotaProviderOrder(order: readonly ProviderId[]): Promise<void> {
+export function setQuotaProviderOrder(server: ServerStore | null, order: readonly ProviderId[]): Promise<void> {
   const providerOrder = sanitizeProviderOrder(order);
-  if (sameProviderOrder(providerOrder, setting.providerOrder)) return Promise.resolve();
-  return commitQuotaSetting({ providerOrder, hasPersonalOrder: true });
+  if (sameProviderOrder(providerOrder, buckets.of(server).setting.providerOrder)) return Promise.resolve();
+  return commitQuotaSetting(server, { providerOrder, hasPersonalOrder: true });
 }
 
 /** 명시적 복구에만 저장 순서를 지워 레일과 팝오버가 각각의 기본 순서로 돌아간다. */
-export function restoreQuotaProviderOrder(): Promise<void> {
-  if (!setting.hasPersonalOrder) return Promise.resolve();
-  return commitQuotaSetting({ providerOrder: PROVIDER_ORDER_DEFAULT, hasPersonalOrder: false });
+export function restoreQuotaProviderOrder(server: ServerStore | null): Promise<void> {
+  if (!buckets.of(server).setting.hasPersonalOrder) return Promise.resolve();
+  return commitQuotaSetting(server, { providerOrder: PROVIDER_ORDER_DEFAULT, hasPersonalOrder: false });
 }
 
-/**
- * 낙관 반영 후 저장한다. 실패하면 마지막으로 저장된 값으로 되돌린다. 쓰기는 한 줄로 세운다.
- * 표시 여부만 바꿔도 기본 순서가 개인 순서로 저장되지 않게, 요청한 필드만 최신 문서에 적용한다.
- */
-function commitQuotaSetting(
-  patch: Pick<QuotaToolbarSetting, "toolbarProviders"> | Pick<QuotaToolbarSetting, "providerOrder" | "hasPersonalOrder">,
-): Promise<void> {
-  pendingWrites += 1;
-  setting = { ...setting, ...patch, loaded: true };
-  emit();
-  const capturedGeneration = switchGeneration;
-  const run = writeChain.then(async () => {
-    if (capturedGeneration !== switchGeneration) return;
-    const nextDocument = { ...document_ };
-    if ("toolbarProviders" in patch) nextDocument.toolbarProviders = [...patch.toolbarProviders];
-    else if (patch.hasPersonalOrder) nextDocument.providerOrder = [...patch.providerOrder];
+/** 낙관 반영 후 저장한다. 실패하면 마지막으로 저장된 값으로 되돌린다. 쓰기는 한 줄로 세운다. */
+function commitQuotaSetting(server: ServerStore | null, patch: Pick<QuotaToolbarSetting, "providerOrder" | "hasPersonalOrder">): Promise<void> {
+  const bucket = buckets.of(server);
+  bucket.pendingWrites += 1;
+  show(bucket, { ...bucket.setting, ...patch, loaded: true });
+  const run = bucket.writeChain.then(async () => {
+    const nextDocument = { ...bucket.document };
+    if (patch.hasPersonalOrder) nextDocument.providerOrder = [...patch.providerOrder];
     else delete nextDocument.providerOrder;
     try {
-      await capability?.write(nextDocument);
-      if (capturedGeneration !== switchGeneration) return;
-      document_ = nextDocument;
-      persisted = { ...persisted, ...patch, loaded: true };
+      await capability?.write(server, nextDocument);
+      bucket.document = nextDocument;
+      bucket.persisted = { ...bucket.persisted, ...patch, loaded: true };
     } finally {
       // 나중에 누른 항목이 남아 있으면 그 낙관 상태를 유지한다. 마지막 쓰기 후 실패분만 되돌린다.
-      if (capturedGeneration === switchGeneration && --pendingWrites === 0) {
-        setting = persisted;
-        emit();
-      }
+      if (--bucket.pendingWrites === 0) show(bucket, bucket.persisted);
     }
   });
-  writeChain = run.catch(() => undefined);
+  bucket.writeChain = run.catch(() => undefined);
   return run;
 }

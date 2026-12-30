@@ -1,8 +1,9 @@
 import { isProviderId, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { createServerBucket, getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export interface ModelPoolModelSelection {
   readonly id: string;
@@ -69,32 +70,28 @@ class TerminalSettingsApiError extends Error {
 }
 
 export async function fetchSystemPromptSettings(
-  signal?: AbortSignal,
-  targetServer?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<SystemPromptSettingsState> {
-  const originServer = targetServer ?? getActiveServer();
-  const response = await requestServer("/api/v1/agent/settings", { signal }, originServer);
+  const response = await requestTo(server, "/api/v1/agent/settings", { signal });
   await assertOk(response);
   return assertSystemPromptSettingsState(await response.json(), response.status);
 }
 
 export async function saveSystemPromptSettings(
   settings: SystemPromptSettingsUpdate,
-  signal?: AbortSignal,
-  targetServer?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<SystemPromptSettingsState> {
-  const originServer = targetServer ?? getActiveServer();
-  const response = await requestServer("/api/v1/agent/settings", {
+  const response = await requestTo(server, "/api/v1/agent/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
     signal,
-  }, originServer);
+  });
   await assertOk(response);
   const state = assertSystemPromptSettingsState(await response.json(), response.status);
-  if (originServer === null || getActiveServer() === originServer) {
-    window.dispatchEvent(new Event(OBJECTIVE_CATALOG_CHANGED_EVENT));
-  }
+  window.dispatchEvent(new Event(OBJECTIVE_CATALOG_CHANGED_EVENT));
   return state;
 }
 
@@ -202,99 +199,61 @@ function disposeSystemPromptSettingsBucket(bucket: SystemPromptSettingsBucket): 
   bucket.listeners.clear();
 }
 
-const activeListeners = new Set<Listener>();
 const buckets = createServerBucket<SystemPromptSettingsBucket>({
   key: EXECUTION_SETTINGS_RETAIN_KEY,
   create: () => createSystemPromptSettingsBucket(),
   dispose: disposeSystemPromptSettingsBucket,
 });
-let activeWatcherInstalled = false;
 
-function ensureActiveServerWatcher(): void {
-  if (activeWatcherInstalled) return;
-  activeWatcherInstalled = true;
-  subscribeActiveServer(() => {
-    for (const listener of [...activeListeners]) listener();
-  }, { immediate: false });
-}
-
-function resolveBucket(
-  target?: ServerStore | null,
-): { readonly bucket: SystemPromptSettingsBucket; readonly server: ServerStore | null } {
-  ensureActiveServerWatcher();
-  return buckets.resolve(target);
-}
-
+/** 가장 가까운 `MachineScope`의 실행 설정. */
 export function useSystemPromptSettingsStore(): SystemPromptSettingsStoreState {
-  const contextServer = useOptionalActiveServerStore();
-  const subscribeActive = React.useCallback(
-    (listener: Listener) => {
-      ensureActiveServerWatcher();
-      activeListeners.add(listener);
-      const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
-      bucket?.listeners.add(listener);
-      return () => {
-        activeListeners.delete(listener);
-        bucket?.listeners.delete(listener);
-      };
-    },
-    [contextServer],
-  );
-  const getSnapshot = React.useCallback(
-    () => resolveBucket(contextServer ?? undefined).bucket.snapshot,
-    [contextServer],
-  );
-  return React.useSyncExternalStore(subscribeActive, getSnapshot, getSnapshot);
+  const machine = useMachine();
+  const subscribeMachine = React.useCallback((listener: Listener) => subscribe(listener, machine), [machine]);
+  const getSnapshot = React.useCallback(() => buckets.of(machine).snapshot, [machine]);
+  return React.useSyncExternalStore(subscribeMachine, getSnapshot, getSnapshot);
 }
 
-export function getSystemPromptSettingsStoreState(targetServer?: ServerStore | null): SystemPromptSettingsStoreState {
-  return resolveBucket(targetServer).bucket.snapshot;
+export function getSystemPromptSettingsStoreState(server: ServerStore | null): SystemPromptSettingsStoreState {
+  return buckets.of(server).snapshot;
 }
 
-export function subscribe(listener: Listener, targetServer?: ServerStore | null): () => void {
-  ensureActiveServerWatcher();
-  if (targetServer) {
-    const { bucket } = resolveBucket(targetServer);
-    bucket.listeners.add(listener);
-    return () => {
-      bucket.listeners.delete(listener);
-    };
-  }
-  activeListeners.add(listener);
+export function subscribe(listener: Listener, server: ServerStore | null): () => void {
+  const { listeners } = buckets.of(server);
+  listeners.add(listener);
   return () => {
-    activeListeners.delete(listener);
+    listeners.delete(listener);
   };
 }
 
-export async function loadSystemPromptSettings(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  const { bucket, server } = resolveBucket(targetServer);
+export async function loadSystemPromptSettings(signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
   if (bucket.disposed || signal?.aborted || bucket.savingFields.size > 0) return;
   const generation = ++bucket.loadGeneration;
-  setBucketSnapshot(bucket, server, { loading: true });
+  setBucketSnapshot(bucket, { loading: true });
   try {
     const state = await fetchSystemPromptSettings(signal, server);
     if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
     bucket.failedFields.clear();
-    setBucketSnapshot(bucket, server, { state, error: null });
+    setBucketSnapshot(bucket, { state, error: null });
   } catch (error) {
-    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration || isConnectionSwitchedError(error)) return;
-    setBucketSnapshot(bucket, server, { error: toErrorMessage(error) });
+    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
+    setBucketSnapshot(bucket, { error: toErrorMessage(error) });
   } finally {
-    if (!bucket.disposed && generation === bucket.loadGeneration) setBucketSnapshot(bucket, server, { loading: false });
+    if (!bucket.disposed && generation === bucket.loadGeneration) setBucketSnapshot(bucket, { loading: false });
   }
 }
 
 export async function setSystemPromptSettingsField<Field extends SystemPromptSettingsField>(
   field: Field,
   value: SystemPromptSettingsState[Field],
-  targetServer?: ServerStore | null,
+  server: ServerStore | null,
 ): Promise<boolean> {
-  const { bucket, server } = resolveBucket(targetServer);
+  const bucket = buckets.of(server);
   const current = bucket.snapshot.state;
   if (bucket.disposed || !current) return false;
   bucket.loadGeneration += 1;
   // 낙관 갱신은 조건 없이 즉시 선다 — 저장이 도는 중이어도 화면은 방금 누른 것을 보여 준다.
-  setBucketSnapshot(bucket, server, { state: { ...current, [field]: value }, loading: false, error: currentError(bucket) });
+  setBucketSnapshot(bucket, { state: { ...current, [field]: value }, loading: false, error: currentError(bucket) });
   if (bucket.savingFields.has(field)) {
     // 진행 중인 저장이 이 값을 이어 보낸다.
     bucket.pendingValues.set(field, value);
@@ -305,7 +264,7 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
   const rollback = current[field];
   bucket.savingFields.add(field);
   bucket.failedFields.delete(field);
-  setBucketSnapshot(bucket, server, {});
+  setBucketSnapshot(bucket, {});
 
   let sending: SystemPromptSettingsState[Field] | undefined = value;
   let ok = true;
@@ -325,16 +284,14 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
       // 전체 응답은 다른 필드의 낙관값과 카탈로그를 되감는다. 저장한 필드만 확정하되,
       // 그 사이 새 의도가 들어왔으면 서버가 확인해 준 이전 값으로 화면을 되돌리지 않는다.
       if (!bucket.pendingValues.has(field)) {
-        setBucketSnapshot(bucket, server, { state: { ...bucket.snapshot.state, [field]: state[field] }, error: currentError(bucket) });
+        setBucketSnapshot(bucket, { state: { ...bucket.snapshot.state, [field]: state[field] }, error: currentError(bucket) });
       }
     } catch (error) {
       ok = false;
       if (bucket.disposed || !bucket.snapshot.state) break;
-      if (!isConnectionSwitchedError(error)) {
-        bucket.failedFields.set(field, toErrorMessage(error));
-      }
+      bucket.failedFields.set(field, toErrorMessage(error));
       bucket.pendingValues.delete(field);
-      setBucketSnapshot(bucket, server, { state: { ...bucket.snapshot.state, [field]: rollback }, error: currentError(bucket) });
+      setBucketSnapshot(bucket, { state: { ...bucket.snapshot.state, [field]: rollback }, error: currentError(bucket) });
       break;
     }
     sending = bucket.pendingValues.has(field) ? bucket.pendingValues.get(field) as SystemPromptSettingsState[Field] : undefined;
@@ -343,7 +300,7 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
 
   if (!bucket.disposed) {
     bucket.savingFields.delete(field);
-    setBucketSnapshot(bucket, server, {});
+    setBucketSnapshot(bucket, {});
   }
   return ok;
 }
@@ -362,23 +319,10 @@ function currentError(bucket: SystemPromptSettingsBucket): string | null {
   return latest;
 }
 
-function setBucketSnapshot(
-  bucket: SystemPromptSettingsBucket,
-  server: ServerStore | null,
-  patch: Partial<SystemPromptSettingsStoreState>,
-): void {
+function setBucketSnapshot(bucket: SystemPromptSettingsBucket, patch: Partial<SystemPromptSettingsStoreState>): void {
   if (bucket.disposed) return;
   bucket.snapshot = { ...bucket.snapshot, ...patch, savingFields: new Set(bucket.savingFields) };
-  const notified = new Set<Listener>();
-  for (const listener of [...bucket.listeners]) {
-    notified.add(listener);
-    listener();
-  }
-  if (server === getActiveServer()) {
-    for (const listener of [...activeListeners]) {
-      if (!notified.has(listener)) listener();
-    }
-  }
+  for (const listener of [...bucket.listeners]) listener();
 }
 
 function toErrorMessage(error: unknown): string {

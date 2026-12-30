@@ -1,8 +1,10 @@
 // The backend API catalog: the one fetch that reads it and the store the Settings
 // surface subscribes to. The store was the fetch's only caller.
 
-import { useSyncExternalStore } from "react";
-import { createServerBucket, requestServer } from "../runtime/server-bucket.js";
+import { useCallback, useSyncExternalStore } from "react";
+import { requestTo } from "../runtime/fleet.js";
+import { useMachine } from "../runtime/machine-scope.js";
+import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import type { ApiCatalogEntry } from "./types.js";
 import { ApiError } from "./api.js";
@@ -17,8 +19,8 @@ interface ApiCatalogResponse {
   readonly routes: unknown;
 }
 
-export async function fetchApiCatalog(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ApiCatalogEntry[]> {
-  const response = await requestServer("/api/v1/settings/api-catalog", { signal }, targetStore);
+export async function fetchApiCatalog(signal: AbortSignal | undefined, server: ServerStore | null): Promise<readonly ApiCatalogEntry[]> {
+  const response = await requestTo(server, "/api/v1/settings/api-catalog", { signal });
   await assertOk(response);
   return assertApiCatalogResponse(await response.json(), response.status).routes;
 }
@@ -89,6 +91,7 @@ interface ApiCatalogStoreState {
 
 interface ApiCatalogBucket {
   snapshot: ApiCatalogStoreState;
+  readonly listeners: ReturnType<typeof createListenerSet>;
 }
 
 const INITIAL_CATALOG_SNAPSHOT: ApiCatalogStoreState = {
@@ -97,48 +100,39 @@ const INITIAL_CATALOG_SNAPSHOT: ApiCatalogStoreState = {
   error: null,
 };
 
-const listeners = createListenerSet();
 const buckets = createServerBucket<ApiCatalogBucket>({
   key: API_CATALOG_RETAIN_KEY,
-  create: () => ({ snapshot: INITIAL_CATALOG_SNAPSHOT }),
+  create: () => ({ snapshot: INITIAL_CATALOG_SNAPSHOT, listeners: createListenerSet() }),
   dispose: (bucket) => { bucket.snapshot = INITIAL_CATALOG_SNAPSHOT; },
 });
 
-function getBucket(targetStore?: ServerStore | null): ApiCatalogBucket {
-  return buckets.current(targetStore);
-}
-
+/** 가장 가까운 `MachineScope`의 API 목록. */
 export function useApiCatalogStore(): ApiCatalogStoreState {
-  return useSyncExternalStore(subscribe, getApiCatalogStoreState, getApiCatalogStoreState);
+  const machine = useMachine();
+  const subscribe = useCallback((listener: () => void) => buckets.of(machine).listeners.subscribe(listener), [machine]);
+  const read = useCallback(() => getApiCatalogStoreState(machine), [machine]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
-export function getApiCatalogStoreState(targetStore?: ServerStore | null): ApiCatalogStoreState {
-  return getBucket(targetStore).snapshot;
+export function getApiCatalogStoreState(server: ServerStore | null): ApiCatalogStoreState {
+  return buckets.of(server).snapshot;
 }
 
-export const subscribe = listeners.subscribe;
-
-/** 활성 서버가 바뀔 때 구독자가 새 서버의 API 카탈로그 스냅숏을 읽도록 깨운다. */
-export function notifyApiCatalogActiveServerChanged(): void {
-  listeners.emit();
-}
-
-export async function loadApiCatalog(signal?: AbortSignal): Promise<void> {
-  const targetStore = buckets.activeServer();
-  const bucket = getBucket(targetStore);
-  setBucketSnapshot(bucket, targetStore, { loading: true, error: null });
+export async function loadApiCatalog(signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
+  setBucketSnapshot(bucket, { loading: true, error: null });
   try {
-    const state = await fetchApiCatalog(signal, targetStore);
-    setBucketSnapshot(bucket, targetStore, { loading: false, state, error: null });
+    const state = await fetchApiCatalog(signal, server);
+    setBucketSnapshot(bucket, { loading: false, state, error: null });
   } catch (error) {
     if (signal?.aborted) return;
-    setBucketSnapshot(bucket, targetStore, { loading: false, error: toErrorMessage(error) });
+    setBucketSnapshot(bucket, { loading: false, error: toErrorMessage(error) });
   }
 }
 
-function setBucketSnapshot(bucket: ApiCatalogBucket, owner: ServerStore | null, patch: Partial<ApiCatalogStoreState>): void {
+function setBucketSnapshot(bucket: ApiCatalogBucket, patch: Partial<ApiCatalogStoreState>): void {
   bucket.snapshot = { ...bucket.snapshot, ...patch };
-  if (buckets.activeServer() === owner) listeners.emit();
+  bucket.listeners.emit();
 }
 
 function toErrorMessage(error: unknown): string {

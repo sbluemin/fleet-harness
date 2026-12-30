@@ -3,8 +3,7 @@ import { composerQuoteValues, normalizeComposerQuotes, type ComposerQuote, type 
 import { isChromeSendFailure } from "../../../browser/client/fleet-chrome-recovery.js";
 import type { ComposerAttachments } from "./attachment-store.js";
 import { CLIENT_SEND_HEADER, SEND_RECEIPT_PATH, type SendReceipt, type SendReceiptQuery } from "@fleet-console/protocol/features/execution/shared/send-receipt";
-import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 const destinations = ["/admiral/message", "/admiral/plan-say", "/commodore/message", "/objectives/commander/message", "/objectives/conversation/broadcast"];
@@ -323,8 +322,8 @@ export function messageDelivery(server: ServerStore | null, room: string): Messa
 const noop = () => () => {};
 const empty = () => null;
 export function useMessageDelivery(room: string | null, owner?: ServerStore | null) {
-  const active = useOptionalActiveServerStore() ?? getActiveServer();
-  const server = owner ?? active;
+  const machine = useMachine();
+  const server = owner ?? machine;
   const delivery = room ? messageDelivery(server, room) : undefined;
   const view = useSyncExternalStore(delivery?.subscribe ?? noop, delivery?.read ?? empty, empty);
   useEffect(() => {

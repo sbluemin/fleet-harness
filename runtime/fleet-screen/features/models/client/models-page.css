@@ -11,13 +11,10 @@
 .side-bar-nav-wrap.is-compact .models-nav-label { display: none; }
 .models-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; white-space: nowrap; transform: translateY(-50%); pointer-events: none; }
 
-/* ── 스테이지 셸 — 플러그인 스테이지와 같은 바탕·여백 ── */
-.models-stage { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--canvas-abyss); color: var(--text-primary); font-family: var(--font-ui); overflow: hidden; container: models / inline-size; word-break: keep-all; overflow-wrap: anywhere; }
-.models-stage-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: calc(var(--conversation-top-row, 52px) + var(--space-3)) max(var(--space-5), env(safe-area-inset-right)) max(var(--space-10), env(safe-area-inset-bottom)) max(var(--space-5), env(safe-area-inset-left)); }
-.models-stage-inner { width: 100%; max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+/* ── 스테이지 — 바탕·여백·머신 목록은 components/machine-list.css가 진다 ── */
+.models-stage-inner { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .models-stage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3);  }
 .models-stage-head-main { display: flex; flex: 1 1 280px; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.models-stage-title { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; line-height: 1.25; }
 .models-stage-lede { margin: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; word-break: keep-all; overflow-wrap: break-word; }
 
 .models-tools, .models-toolbar, .models-wait {
@@ -64,6 +61,7 @@
 .models-tab:hover { background: var(--wash-hover); color: var(--text-primary); }
 .models-tab[aria-selected="true"] { color: var(--text-primary); font-weight: var(--weight-bold); background: var(--wash-selected); }
 .models-tab:focus-visible { box-shadow: var(--focus-face); }
+.models-tab .machine-need-dot { margin: 0; }
 .models-panel { min-width: 0; }
 
 .models-note { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); }
@@ -148,9 +146,13 @@
 .models-stage .models-login-row[hidden] { display: none; }
 .models-stage .models-codex-accounts { flex-basis: calc(100% - 12px); margin-left: 12px; padding-left: 16px; border-left: 1px solid var(--hairline); }
 .models-stage .models-models .models-key-input:is(:hover:not(:disabled), :focus-visible) { background: var(--control-rest-hover); box-shadow: var(--field-focus-edge); }
-@container models (width < 860px) {
+@container machine-stage (width < 860px) {
   .models-grid { grid-template-columns: minmax(0, 1fr); }
   .models-add::before { inset: -18px 0 auto; height: 1px; width: auto; }
+}
+@container machine-stage (max-width: 940px) {
+  .has-machines .models-grid { grid-template-columns: minmax(0, 1fr); }
+  .has-machines .models-add::before { inset: -18px 0 auto; height: 1px; width: auto; }
 }
 @container models (max-width: 640px) {
   .models-stage-head .models-tools { flex: 1 1 100%; }
@@ -161,9 +163,9 @@
   .models-tools .commodore-stage-icon, .models-search { min-height: 40px; }
 }
 @container models (max-width: 490px) {
-  .models-stage-scroll { padding-inline: var(--space-4); }
-  .models-tabs { width: 100%; flex-wrap: nowrap; }
-  .models-tab { min-height: 40px; height: auto; padding: 4px 8px; line-height: 1.25; }
+  .machine-stage .models-stage-inner { padding-inline: var(--space-4); }
+  .models-tabs { width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .models-tab { flex: none; min-height: 40px; height: auto; padding: 4px 8px; line-height: 1.25; white-space: nowrap; }
   .models-recommendations.is-three-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .models-intel .commodore-pool-intel-row { grid-template-columns: minmax(0, 32%) minmax(0, 1fr) 2em; gap: 6px; }
   .models-add-row { gap: 5px; padding-inline: 2px; }

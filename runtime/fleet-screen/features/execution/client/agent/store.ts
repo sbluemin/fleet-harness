@@ -45,8 +45,8 @@ const agentStoreBucket = createServerBucket<AgentStoreBucket>({
   dispose: disposeBucket,
 });
 
-function getBucket(targetStore?: ServerStore | null): AgentStoreBucket {
-  return agentStoreBucket.current(targetStore);
+function getBucket(server: ServerStore | null): AgentStoreBucket {
+  return agentStoreBucket.of(server);
 }
 
 const listeners = new Set<Listener>();
@@ -57,22 +57,8 @@ function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-function emitAllSteps(): void {
-  for (const set of [...stepListeners.values()]) {
-    for (const listener of [...set]) listener();
-  }
-  for (const listener of [...allStepListeners]) listener();
-}
-
-// 활성 서버가 바뀌면 비-React 구독자(group-timeline-store, avatar-activity 등)가
-// 새 활성 서버의 버킷을 즉시 읽도록 알린다.
-agentStoreBucket.subscribeActive(() => {
-  emit();
-  emitAllSteps();
-}, { immediate: false });
-
-export function getAgentState(targetStore?: ServerStore | null): AgentClientState {
-  return getBucket(targetStore).state;
+export function getAgentState(server: ServerStore | null): AgentClientState {
+  return getBucket(server).state;
 }
 
 export function subscribe(listener: Listener): () => void {
@@ -82,18 +68,18 @@ export function subscribe(listener: Listener): () => void {
   };
 }
 
-export function setAgentState(patch: Partial<AgentClientState>, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function setAgentState(patch: Partial<AgentClientState>, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   bucket.state = { ...bucket.state, ...patch };
   emit();
 }
 
-export function hydrateAgentClis(agentClis: readonly AgentCliMetadata[], targetStore?: ServerStore | null): void {
-  setAgentState({ agentClis }, targetStore);
+export function hydrateAgentClis(agentClis: readonly AgentCliMetadata[], server: ServerStore | null): void {
+  setAgentState({ agentClis }, server);
 }
 
-export function hydrateSessions(sessions: readonly SessionInfo[], targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function hydrateSessions(sessions: readonly SessionInfo[], server: ServerStore | null): void {
+  const bucket = getBucket(server);
   const byId: Record<string, SessionInfo> = {};
   const byTurnState: Record<string, SessionInfo["turnState"]> = {};
   const nextIds = new Set<string>();
@@ -110,11 +96,11 @@ export function hydrateSessions(sessions: readonly SessionInfo[], targetStore?: 
     sessions: byId,
     sessionOrder: [...sessions].sort((a, b) => b.createdAt - a.createdAt).map((session) => session.sessionId),
     turnState: byTurnState,
-  }, targetStore);
+  }, server);
 }
 
-export function applySessionUpdate(incoming: SessionInfo, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function applySessionUpdate(incoming: SessionInfo, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   const session = splitSessionStep(bucket, incoming);
   // 지금 하는 일(step)만 바뀐 프레임은 세션 목록을 갈아 끼우지 않는다 — 목록을 구독하는 모든 표면이 다시 그려지지 않게,
   // 계열은 Objective 별 구독(`useSessionStep`)으로만 흐른다. Chat 턴 동안 이 프레임이 대부분이다.
@@ -125,11 +111,11 @@ export function applySessionUpdate(incoming: SessionInfo, targetStore?: ServerSt
     sessions: { ...bucket.state.sessions, [session.sessionId]: session },
     sessionOrder: known ? bucket.state.sessionOrder : [session.sessionId, ...bucket.state.sessionOrder],
     turnState: { ...bucket.state.turnState, [session.sessionId]: session.turnState },
-  }, targetStore);
+  }, server);
 }
 
-export function removeSession(sessionId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function removeSession(sessionId: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   setBucketSessionStep(bucket, sessionId, undefined, undefined);
   const { [sessionId]: _removed, ...sessions } = bucket.state.sessions;
   const { [sessionId]: _turnRemoved, ...turnState } = bucket.state.turnState;
@@ -138,11 +124,11 @@ export function removeSession(sessionId: string, targetStore?: ServerStore | nul
     sessionOrder: bucket.state.sessionOrder.filter((id) => id !== sessionId),
     activeSessionId: bucket.state.activeSessionId === sessionId ? null : bucket.state.activeSessionId,
     turnState,
-  }, targetStore);
+  }, server);
 }
 
-export function selectSession(sessionId: string | null, targetStore?: ServerStore | null): void {
-  setAgentState({ activeSessionId: sessionId }, targetStore);
+export function selectSession(sessionId: string | null, server: ServerStore | null): void {
+  setAgentState({ activeSessionId: sessionId }, server);
 }
 
 // ── 지금 하는 일(step) — 세션 목록과 따로 산다. 몽글 아바타만 Objective 하나씩 구독한다. ──
@@ -172,12 +158,12 @@ function splitSessionStep(bucket: AgentStoreBucket, incoming: SessionInfo): Sess
   return session;
 }
 
-export function getSessionStep(sessionId: string, targetStore?: ServerStore | null): SessionStep | undefined {
-  return getBucket(targetStore).steps.get(sessionId);
+export function getSessionStep(sessionId: string, server: ServerStore | null): SessionStep | undefined {
+  return getBucket(server).steps.get(sessionId);
 }
 
-export function getSessionStepDetail(sessionId: string, targetStore?: ServerStore | null): string | undefined {
-  return getBucket(targetStore).stepDetails.get(sessionId);
+export function getSessionStepDetail(sessionId: string, server: ServerStore | null): string | undefined {
+  return getBucket(server).stepDetails.get(sessionId);
 }
 
 export function subscribeSessionStep(sessionId: string, listener: Listener): () => void {

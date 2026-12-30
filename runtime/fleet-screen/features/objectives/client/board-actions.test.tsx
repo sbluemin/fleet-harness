@@ -20,7 +20,7 @@ describe("board actions at review", () => {
   // 목표 보드 입력창은 주행동 「완료」와 보조 「범위 넓히기」를 같은 칩 줄(메뉴 밖)에 세운다 — 사람이 넘긴 검토에서도 같다.
   for (const [name, personHolds] of [["a review nobody handed over", [] as ObjectivePersonHold[]], ["a review the Commodore handed to the person", [heldReview]]] as const) {
     it(`offers Complete and Extend scope outside the menu for ${name}`, () => {
-      const board = objectiveBoardActions(reviewObjective({ personHolds }));
+      const board = objectiveBoardActions(reviewObjective({ personHolds }), null);
       expect(board.suggestions.map((action) => action.id)).toEqual(["complete", "extend"]);
       expect(board.more).toBeUndefined();
       expect(board.suggestions[0]).toMatchObject({ emphasis: "review" });
@@ -31,7 +31,7 @@ describe("board actions at review", () => {
   }
 
   it("keeps Extend scope offered with the steering chip when edits wait for the Commander", () => {
-    const board = objectiveBoardActions(reviewObjective({ edited: { kinds: ["missions"], actors: [] } as unknown as Objective["edited"] }));
+    const board = objectiveBoardActions(reviewObjective({ edited: { kinds: ["missions"], actors: [] } as unknown as Objective["edited"] }), null);
     expect(board.suggestions.map((action) => action.id)).toEqual(["steer", "extend"]);
   });
 

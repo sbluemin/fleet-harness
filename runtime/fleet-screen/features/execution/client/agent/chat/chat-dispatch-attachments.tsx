@@ -9,8 +9,7 @@ import {
   openUnifiedViewer,
   resetUnifiedViewer,
 } from "../../../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { agentChatAttachmentPreviewUrl } from "../api.js";
 import { getT } from "../i18n/index.js";
@@ -21,8 +20,8 @@ const PREVIEW_PREFIXES = ["/api/v1/objectives/attachment/file?", "/api/v1/commod
 
 let chatAttachmentViewerSessionSeq = 0;
 
-function resolvePreviewMediaUrl(path: string, serverStore: ServerStore | null): string {
-  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
+function resolvePreviewMediaUrl(path: string, server: ServerStore | null): string {
+  return server?.mediaUrl(path) ?? path;
 }
 
 /**
@@ -42,15 +41,15 @@ export function ChatDispatchAttachments({
   readonly language: "en" | "ko";
   readonly hideLapsed?: boolean;
 }) {
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const t = getT(language);
   const ct = composerT(language);
   // 404는 "없는 첨부"가 아니라 "거둬진 첨부"다 — 같은 자리에 lapsed와 같은 말을 세운다.
   const [lapsed, setLapsed] = React.useState<readonly string[]>([]);
   const live = attachments.flatMap((attachment) => {
-    const image = "id" in attachment ? { id: attachment.id, src: agentChatAttachmentPreviewUrl(attachment.id, activeServer) }
+    const image = "id" in attachment ? { id: attachment.id, src: agentChatAttachmentPreviewUrl(attachment.id, server) }
       : "preview" in attachment && PREVIEW_PREFIXES.some((prefix) => attachment.preview.url.startsWith(prefix)) && !attachment.preview.url.includes("\\")
-        ? { id: attachment.preview.id, src: resolvePreviewMediaUrl(attachment.preview.url, activeServer) } : null;
+        ? { id: attachment.preview.id, src: resolvePreviewMediaUrl(attachment.preview.url, server) } : null;
     return image && !lapsed.includes(image.id) ? [image] : [];
   });
   const references = attachments.filter((attachment) => "reference" in attachment);
@@ -139,7 +138,7 @@ export function ReadMedia({ entry, language }: {
   readonly entry: Extract<GroupTimelineEntry, { kind: "message" }>;
   readonly language: "en" | "ko";
 }) {
-  const server = useOptionalActiveServerStore();
+  const server = useMachine();
   const t = getT(language);
   const [expanded, setExpanded] = React.useState(true);
   const [lapsed, setLapsed] = React.useState<readonly string[]>([]);

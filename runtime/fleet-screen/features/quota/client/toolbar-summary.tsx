@@ -16,7 +16,6 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { closeSettingsModal } from "../../settings/client/settings-door.js";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
-import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
@@ -43,8 +42,10 @@ import {
   windowLabel,
   type MeasuredQuotaWindow,
 } from "./quota-panel.js";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
-import { getQuotaToolbarSetting, setQuotaProviderOrder, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
+import { holdQuotaSummary, providerDtoOf, useQuotaSummary } from "./summary-store.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { setQuotaProviderOrder, useQuotaToolbarSetting } from "./toolbar-setting.js";
 
 /** 사용량 요약 — 데스크톱 사령관·지휘관 대화의 입력창 위 한 줄 오른쪽 끝에 선다. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
  * 경고·위험 압박에 들어간 공급자만 캡슐 안에 2층 퍼센트를 상시 표출한다. 호버 시 공유 글라이딩 카드로
@@ -391,9 +392,9 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
   // 레일 자리는 링 모양 그대로 세로로 서고, 공급자 사이에 짧은 디바이더를 둔다. 상세 카드·팝업은 레일 왼쪽으로 열린다.
   const inRail = placement === "rail";
   const placementClass = inCapsule ? " quota-toolbar-summary--capsule" : inRail ? " quota-toolbar-summary--rail" : "";
-  const { toolbarProviders: shown, providerOrder, loaded } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
-  const snapshot = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
-  const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
+  const { toolbarProviders: shown, providerOrder, loaded } = useQuotaToolbarSetting();
+  const snapshot = useQuotaSummary();
+  const machine = useMachine();
   const [active, setActive] = useState<{
     id: string;
     anchor: HTMLButtonElement;
@@ -401,14 +402,14 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
   } | null>(null);
   const open = active !== null;
   const { present, surfaceRef } = useAnchoredPopover({
-    active: inRail && loaded && api !== null ? active : null,
+    active: inRail && loaded && machine !== null ? active : null,
     side: "right",
     onSuperseded: () => setActive(null),
   });
   const popup = inRail ? present : active;
   useLayoutEffect(() => {
-    if (inRail && (!loaded || !api)) setActive(null);
-  }, [inRail, loaded, api]);
+    if (inRail && (!loaded || !machine)) setActive(null);
+  }, [inRail, loaded, machine]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [cardState, setCardState] = useState<{
     readonly ringKey: string;
@@ -617,9 +618,9 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
         snap.sourceId,
         snap.targetIndex,
       );
-      void setQuotaProviderOrder(nextOrder);
+      void setQuotaProviderOrder(machine, nextOrder);
     }
-  }, [detachDragListeners, releaseDragCapture, armSuppressClick]);
+  }, [detachDragListeners, releaseDragCapture, armSuppressClick, machine]);
 
   useEffect(() => () => {
     detachDragListeners();
@@ -703,7 +704,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
 
   const togglePopoverFor = (providerId: ProviderId | null, trigger: HTMLButtonElement, accountId: string | null = null) => {
     hideHover(true);
-    if (inRail && !api) return;
+    if (inRail && !machine) return;
     // 모든 링은 한 창을 토글한다. 다른 링으로 닫아도 처음 연 링이 접힘의 기준이다.
     setActive((current) => current ? null : {
       id: accountId ? `${providerId}:${accountId}` : providerId ?? "summary",
@@ -1037,9 +1038,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
           side={inRail}
         />
       ) : null}
-      {popup && api ? (
+      {popup && machine ? (
         <QuotaPopover
-          api={api}
           id={popoverId}
           anchorRef={summaryRef}
           placementAnchorRef={popoverAnchorRef}
@@ -1279,7 +1279,8 @@ function QuotaHoverCard({
 
 /** 링 요약이 서 있는 동안 요약 폴링을 쥔다. 글리프만 선 상태에서는 읽을 숫자가 없으니 묻지 않는다. */
 function QuotaSummaryHold() {
-  useEffect(() => holdQuotaSummary(), []);
+  const machine = useMachine();
+  useEffect(() => holdQuotaSummary(machine), [machine]);
   return null;
 }
 
@@ -1337,8 +1338,7 @@ function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readon
  * 자리는 호스트가 준 요약 줄의 화면 좌표로 잡고, 창 크기나 닻 상자가 바뀌면 다시 잡는다.
  * Console 어디든(팝업과 요약 자신은 빼고) 누르면 닫히고, Esc로 닫으면 포커스가 버튼으로 돌아간다.
  */
-function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, spotlightProvider, spotlightAccount, onClose }: {
-  readonly api: NonNullable<ReturnType<typeof getQuotaApi>>;
+function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, spotlightProvider, spotlightAccount, onClose }: {
   readonly id: string;
   readonly anchorRef: RefObject<HTMLElement | null>;
   readonly placementAnchorRef: RefObject<HTMLElement | null>;
@@ -1418,15 +1418,16 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
     onDismiss: (reason) => closeRef.current(reason === "escape"),
   });
 
+  const machine = useMachine();
   const openProviderModels = useCallback(() => {
     const win = getOwnerWindow(popoverRef.current) ?? window;
     closeRef.current(false);
+    chooseMachine(machine);
     openProviderConnections(win);
-  }, [popoverRef]);
+  }, [machine, popoverRef]);
 
   const panel = (
     <QuotaPanel
-      api={api}
       locale={locale}
       labelId={labelId}
       spotlightProvider={spotlightProvider}

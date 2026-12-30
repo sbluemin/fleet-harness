@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 
 import type { PersistentComponentContext } from "../../../../features/workbench/shared/surface-contracts.js";
@@ -7,7 +7,7 @@ import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
 import { useConsoleLocale } from "../i18n/index.js";
 import { useFeatureRegistry } from "./feature-registry.js";
-import { getState, subscribe } from "./store.js";
+import { useChromeState } from "../hooks/use-store.js";
 import { useViewMode } from "./view-mode-store.js";
 
 /**
@@ -27,7 +27,7 @@ export function PersistentPluginComponents() {
   useLocation();
   const language = useConsoleLocale();
   const mobile = useViewMode().effective === "mobile";
-  const theme = useSyncExternalStore(subscribe, () => getState().activeTheme, () => "dark" as const);
+  const theme = useChromeState().activeTheme;
   const layout = "desktop" as const;
   const context = useMemo<PersistentComponentContext>(() => ({ language, theme, layout }), [language, theme]);
 

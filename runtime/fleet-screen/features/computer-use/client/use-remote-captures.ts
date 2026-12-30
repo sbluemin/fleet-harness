@@ -1,8 +1,7 @@
 import { createRequestSignal } from "./capture-request-signal.js";
 import { useEffect, useState } from "react";
-import { getState, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
-import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
-import { requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { subscribeServerConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import {
   REMOTE_PREVIEW_STALE_MS,
@@ -36,38 +35,28 @@ interface TargetEntry {
  * 다중 창 미리보기 목록을 받는다.
  * 각 대상(`target.id`)은 단일 WS 위에서 독립된 세션·디코더·세대를 유지해 서로 프레임을 혼입하지 않는다.
  */
-export function useRemoteCaptures(
-  activeServer: ServerStore | null,
-  resolvedConnectionId: string | null,
-  serverCanFetch: boolean,
-): readonly Capture[] {
+export function useRemoteCaptures(server: ServerStore, enabled: boolean): readonly Capture[] {
   const [captures, setCaptures] = useState<readonly Capture[]>(EMPTY_CAPTURES);
 
   useEffect(() => {
-    if (!serverCanFetch) {
-      setCaptures(EMPTY_CAPTURES);
-      return undefined;
-    }
-    const originServer = activeServer;
+    if (!enabled) return undefined;
     let disposed = false;
     let sending = false;
     let entries = new Map<string, TargetEntry>();
 
-    const streamClient: RemoteStreamClient | null = originServer
-      ? createRemoteStreamClient({
-          openSocket: async () => {
-            const opened = await originServer.socket("remote-stream", {});
-            return opened.socket;
-          },
-        })
-      : null;
+    const streamClient: RemoteStreamClient = createRemoteStreamClient({
+      openSocket: async () => {
+        const opened = await server.socket("remote-stream", {});
+        return opened.socket;
+      },
+    });
 
     const releaseEntrySession = (entry: TargetEntry) => {
       entry.unsubscribeSession?.();
       entry.unsubscribeSession = null;
       if (entry.session !== null) {
         entry.session = null;
-        streamClient?.releaseTarget({ channel: "computer-use", targetId: entry.target.id });
+        streamClient.releaseTarget({ channel: "computer-use", targetId: entry.target.id });
       }
       entry.hasFrame = false;
       entry.lastFrameAt = null;
@@ -111,7 +100,7 @@ export function useRemoteCaptures(
     };
 
     const attachEntrySession = (entry: TargetEntry) => {
-      if (!streamClient || entry.session !== null || entry.target.minimized === true || !sending) return;
+      if (entry.session !== null || entry.target.minimized === true || !sending) return;
       const targetId = entry.target.id;
       const session = streamClient.acquireTarget({ channel: "computer-use", targetId });
       entry.session = session;
@@ -205,7 +194,7 @@ export function useRemoteCaptures(
 
     // 스트림이 먼저 말을 걸었는가. 늦게 돌아온 1회 조회가 더 새 상태를 되돌리지 않게 한다.
     let streamed = false;
-    const unsubscribe = subscribeConsoleChannel(REMOTE_PREVIEW_STATE_EVENT, (payload) => {
+    const unsubscribe = subscribeServerConsoleChannel(server, REMOTE_PREVIEW_STATE_EVENT, (payload) => {
       streamed = true;
       apply(payload);
     });
@@ -214,7 +203,7 @@ export function useRemoteCaptures(
     // 원격 full이 아니면(로컬 화면 404, monitoring 403) 아무것도 하지 않는다.
     const initial = new AbortController();
     const initialRequest = createRequestSignal(3000, initial.signal);
-    void requestServer(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: initialRequest.signal }, originServer)
+    void server.request(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: initialRequest.signal })
       .then(async (response) => {
         if (!response.ok) return;
         const body: unknown = await response.json();
@@ -224,25 +213,25 @@ export function useRemoteCaptures(
       .finally(initialRequest.dispose);
 
     const releaseOffline = () => {
-      if (getState().connection !== "offline") return;
+      if (getServerConsoleState(server).connection !== "offline") return;
       initial.abort();
       if (entries.size === 0) return;
       // 끊기면 다시 붙을 때 서버가 지금 상태를 다시 보낸다. 그 사이 낡은 화면을 남기지 않는다.
       clearAll();
       publish();
     };
-    const unsubscribeConnection = subscribeStore(releaseOffline);
+    const unsubscribeConnection = subscribeServerConsoleState(server, releaseOffline);
 
     return () => {
       disposed = true;
       initial.abort();
       clearAll();
-      streamClient?.dispose();
+      streamClient.dispose();
       unsubscribe();
       unsubscribeConnection();
       setCaptures(EMPTY_CAPTURES);
     };
-  }, [activeServer, resolvedConnectionId, serverCanFetch]);
+  }, [server, enabled]);
 
   return captures;
 }

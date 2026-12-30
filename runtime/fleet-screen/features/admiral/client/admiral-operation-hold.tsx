@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { ADMIRAL_CONNECTION_CHANGED, advanceAdmiralOperation } from "./admiral-state.js";
+import { advanceAdmiralOperation } from "./admiral-state.js";
 import { formatAdmiralAttentionReason, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
 interface AdmiralOperationHoldProps {
@@ -21,7 +21,7 @@ export function useAdmiralOperationAdvance({ task, language, onEnded }: AdmiralO
     setError(null);
     const res = await advanceAdmiralOperation(task.id);
     setBusy(false);
-    if (res.ok || res.error === ADMIRAL_CONNECTION_CHANGED) return;
+    if (res.ok) return;
     const ended = res.error === "operation_not_held" || res.error === "unknown_task";
     if (ended && onEnded) onEnded();
     else setError(t(ended ? "admiral.rail.holdNotHeld" : "admiral.rail.holdAdvanceFailed"));

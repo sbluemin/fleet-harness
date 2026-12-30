@@ -772,7 +772,8 @@ describe("world activity framework contracts", () => {
 
     const detach = connectWorldStoreEvents(
       {
-        subscribe(channel: string, listener: (payload: unknown) => void) {
+        subscribe(channel: string, onEvent: (payload: unknown, server: ServerStore) => void) {
+          const listener = (payload: unknown) => { onEvent(payload, fakeServer); };
           let set = channelListeners.get(channel);
           if (!set) {
             set = new Set();

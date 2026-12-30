@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopCompanionControls, FontSlot } from "../../../slots/index.js";
 import { mountScreen } from "../../../core/client/src/app/mount-screen.js";
 import {
-  bindActiveServerForTest,
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
   bindTestStorage,
@@ -19,6 +18,7 @@ import {
   type BoundTestStorage,
   type FakeSocketLike,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { createScreenStorage, LOCALE_STORAGE_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { getScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -123,7 +123,7 @@ describe("settings slot contracts (B2)", () => {
     expect(backend.map.get(LOCALE_STORAGE_KEY)).toBe("ko");
     expect(savedOnServer).toEqual(["ko"]);
 
-    // LanguageCard defaults to the bound ScreenStorage.device while routing PUT /api/v1/settings/global through active ServerStore.
+    // LanguageCard defaults to the bound ScreenStorage.device while routing PUT /api/v1/settings/global through the display settings owner.
     const requests: Array<{ readonly path: string; readonly method: string; readonly body: string }> = [];
     const conn = createFakeServerConnection({
       id: "srv-lang",
@@ -136,7 +136,7 @@ describe("settings slot contracts (B2)", () => {
     });
     const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindActiveServerForTest(server));
+    cleanups.push(bindFleetForTest(server));
 
     container = document.createElement("div");
     document.body.append(container);
@@ -181,7 +181,7 @@ describe("settings slot contracts (B2)", () => {
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => managedServer.dispose());
-    cleanups.push(bindActiveServerForTest(managedServer));
+    cleanups.push(bindFleetForTest(managedServer));
     expect(readNativeBrowserSettingsCapability()).toEqual({ hasNativePages: true, managedTarget: true });
 
     const unmanagedServer = createServerStore({
@@ -189,7 +189,7 @@ describe("settings slot contracts (B2)", () => {
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => unmanagedServer.dispose());
-    cleanups.push(bindActiveServerForTest(unmanagedServer));
+    cleanups.push(bindFleetForTest(unmanagedServer));
     expect(readNativeBrowserSettingsCapability()).toEqual({ hasNativePages: true, managedTarget: false });
   });
 
@@ -228,7 +228,7 @@ describe("settings slot contracts (B2)", () => {
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindActiveServerForTest(server));
+    cleanups.push(bindFleetForTest(server));
 
     const fake = createFakeScreenSlots();
     const listDeviceFonts = vi.fn<() => Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>>();
@@ -525,7 +525,7 @@ describe("settings slot contracts (B2)", () => {
 
     const serverA = makeRecordedServer("srv-remote-a");
     const serverB = makeRecordedServer("srv-remote-b");
-    const unbindA = bindActiveServerForTest(serverA.server);
+    const unbindA = bindFleetForTest(serverA.server);
     cleanups.push(unbindA);
 
     const fake = createFakeScreenSlots();
@@ -601,10 +601,10 @@ describe("settings slot contracts (B2)", () => {
     for (const [key, value] of deviceBackend.map.entries()) assertNoProbeIn(`${key}=${value}`, PROBES);
     for (const [key, value] of sessionBackend.map.entries()) assertNoProbeIn(`${key}=${value}`, PROBES);
 
-    // 3. Switching active server to Server B and re-assembling screen with the same persisted storage
+    // 3. Re-assembling the screen on Server B with the same persisted storage
     // does NOT revive the device font list from storage (must be requested again).
     unbindA();
-    cleanups.push(bindActiveServerForTest(serverB.server));
+    cleanups.push(bindFleetForTest(serverB.server));
     act(() => root!.unmount());
 
     // Simulate a fresh screen assembly on the same persisted device/session backends (memory cleared, slot in prompt).
@@ -764,7 +764,7 @@ describe("settings slot contracts (B2)", () => {
 
     // Simulate external server sync back to "ko" (hydrateGlobalSettings).
     await act(async () => {
-      hydrateGlobalSettings({ ...serverState, language: "ko" });
+      hydrateGlobalSettings({ ...serverState, language: "ko" }, getFleetLead());
       await Promise.resolve();
       await Promise.resolve();
     });

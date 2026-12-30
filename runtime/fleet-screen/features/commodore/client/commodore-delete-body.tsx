@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CommodoreDeletePreview } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
 import { CommodoreAvatar } from "./commodore-avatar.js";
-import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList } from "./commodore-list.js";
+import { commodoreSectionLabel, refreshCommodoreList, serverOfCommodore } from "./commodore-list.js";
 import { holdCommodoreDeletion, subscribeCommodoreLifecycle, type CommodoreDeletionNotice } from "./commodore-delete-events.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { useShownMachineLabel } from "../../../core/client/src/runtime/machine-label.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { deleteCommodore, previewCommodoreDeletion } from "./theaters-api.js";
 import { getT } from "./i18n/index.js";
@@ -26,14 +27,14 @@ export interface CommodoreDeleteFrame {
 
 /** 삭제 확인 상태를 대화상자 프레임에 싣는다. 프레임은 호스트가 가진다. */
 export interface CommodoreDeleteAdapter {
-  readonly preview: typeof previewCommodoreDeletion;
-  readonly remove: typeof deleteCommodore;
+  readonly preview: (input: Parameters<typeof previewCommodoreDeletion>[0], signal: AbortSignal) => Promise<CommodoreDeletePreview>;
+  readonly remove: (input: Parameters<typeof deleteCommodore>[0]) => ReturnType<typeof deleteCommodore>;
   readonly avatar: ReactNode;
 }
-export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = false, onClose, onComplete, renderFrame, onBackHandler, adapter }: {
+export function CommodoreDeleteFlow({ commodoreId, server: given, language, mobile = false, onClose, onComplete, renderFrame, onBackHandler, adapter }: {
   readonly adapter?: CommodoreDeleteAdapter;
   readonly commodoreId: string;
-  /** 그 사령관이 사는 머신. 생략하면 화면의 서버다. */
+  /** 그 사령관이 사는 머신. 생략하면 id로 찾는다. */
   readonly server?: ServerStore | null;
   readonly language: "en" | "ko";
   readonly mobile?: boolean;
@@ -44,14 +45,11 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
 }) {
   const t = getT(language);
   const questionId = useId(), promptId = useId();
-  // 열 때 정한 머신으로만 보낸다. 그 사이 화면이 다른 머신으로 옮겨 가면 늦은 응답은 버린다.
-  const [{ home, screen, elsewhere }] = useState(() => {
-    const active = adapter ? null : getActiveServer(), owner = adapter ? null : server ?? active;
-    return { home: owner, screen: active, elsewhere: owner !== active };
-  });
-  const left = useCallback(() => screen !== null && getActiveServer() !== screen, [screen]);
+  // 열 때 정한 머신으로만 보낸다.
+  const [home] = useState(() => adapter ? null : given ?? serverOfCommodore(commodoreId));
+  const machine = useShownMachineLabel(home);
   const [initial] = useState(() => {
-    const rows = adapter ? [] : home ? knownCommodores(home) : readCommodoreList(), index = rows.findIndex((row) => row.commodoreId === commodoreId);
+    const rows = home ? knownCommodores(home) : [], index = rows.findIndex((row) => row.commodoreId === commodoreId);
     return { row: rows[index], focusId: rows[index + 1]?.commodoreId ?? rows[index - 1]?.commodoreId ?? null };
   });
   const [preview, setPreview] = useState<{ data: CommodoreDeletePreview; language: "en" | "ko" } | null>(null);
@@ -72,7 +70,7 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
   const normalize = (text: string) => text.trim().normalize("NFC");
   const matched = !!preview && !loading && !loadFailed && !composing && normalize(value) === normalize(preview.data.confirmationAlias);
   const finish = useCallback((alreadyGone: boolean, warnings: readonly string[] = []) => {
-    if (finished.current || !mounted.current || left()) return;
+    if (finished.current || !mounted.current) return;
     finished.current = true;
     if (!adapter) {
       forgetCommodoreClient(commodoreId, [], home);
@@ -82,9 +80,9 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
     completeRef.current({ commodoreId, focusId: initial.focusId,
       message: alreadyGone ? t("commodore.delete.alreadyGone") : t("commodore.delete.done", { name: nameRef.current }),
       ...(warnings.length ? { warning: t("commodore.delete.partial") } : {}),
-      ...(elsewhere ? { elsewhere: true as const } : {}),
+      server: home,
     });
-  }, [commodoreId, initial.focusId, t, adapter, home, elsewhere, left]);
+  }, [commodoreId, initial.focusId, t, adapter, home]);
   const fetchPreview = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController(); request.current = controller;
@@ -93,28 +91,27 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
       const data = adapter
         ? await adapter.preview({ commodoreId, language }, controller.signal)
         : await previewCommodoreDeletion({ commodoreId, language }, controller.signal, home);
-      if (controller.signal.aborted || !mounted.current || left()) return;
+      if (controller.signal.aborted || !mounted.current) return;
       setPreview({ data, language }); setBlocked(false);
     } catch (failure) {
-      if (controller.signal.aborted || !mounted.current || left()) return;
+      if (controller.signal.aborted || !mounted.current) return;
       const code = failure instanceof Error ? failure.message : "";
       if (code === "unknown_commodore") { finish(true); return; }
       if (code === "commodore_deleting") { setBlocked(true); setError("inProgress"); }
       setLoadFailed(true);
     } finally { if (!controller.signal.aborted && mounted.current) setLoading(false); }
-  }, [commodoreId, language, finish, adapter, home, left]);
+  }, [commodoreId, language, finish, adapter, home]);
   useEffect(() => {
     mounted.current = true;
     const release = adapter ? () => {} : holdCommodoreDeletion(commodoreId);
     return () => { mounted.current = false; request.current?.abort(); release(); };
   }, [commodoreId, adapter]);
   useEffect(() => { void fetchPreview(); }, [fetchPreview]);
-  // 이 사건은 화면의 서버 것만 온다.
-  useEffect(() => adapter || elsewhere ? undefined : subscribeCommodoreLifecycle((event) => {
+  useEffect(() => adapter ? undefined : subscribeCommodoreLifecycle((event) => {
     if (event.commodoreId !== commodoreId) return;
     if (event.op === "removed") { gone.current = true; if (!busyRef.current) finish(true); }
     else if (event.op === "state" && event.change === "alias" && !busyRef.current) void fetchPreview();
-  }), [commodoreId, finish, fetchPreview, adapter, elsewhere]);
+  }), [commodoreId, finish, fetchPreview, adapter]);
   useLayoutEffect(() => {
     if (step === 2) input.current?.focus({ preventScroll: true });
     else if (!mobile) cancel.current?.focus({ preventScroll: true });
@@ -137,7 +134,7 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
         : await deleteCommodore({ commodoreId, language: preview.language, confirm: true, alias: preview.data.confirmationAlias }, home);
       finish(false, result.warnings);
     } catch (failure) {
-      if (!mounted.current || left()) return;
+      if (!mounted.current) return;
       const code = failure instanceof Error ? failure.message : "";
       if (gone.current || code === "unknown_commodore") { finish(true); return; }
       if (code === "commodore_deleting") { setBlocked(true); setError("inProgress"); }
@@ -161,7 +158,7 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
       {adapter?.avatar ?? <CommodoreAvatar commodoreId={commodoreId} state="idle" size={mobile ? 44 : 40} label="" decorative />}
       <div><p className="commodore-delete-question" id={questionId}>{t("commodore.delete.question", { name })}</p>
         {step === 1 ? <p className="commodore-delete-lead">{t("commodore.delete.lead")}</p> : null}
-        {elsewhere && home ? <p className="commodore-delete-lead">{home.connection.label.get()}</p> : null}
+        {machine ? <p className="commodore-delete-lead">{machine}</p> : null}
         <p className="commodore-delete-lead commodore-delete-irreversible">{t("commodore.delete.irreversible")}</p>
       </div>
     </div>
@@ -178,7 +175,7 @@ export function CommodoreDeleteFlow({ commodoreId, server, language, mobile = fa
       {loadFailed && !blocked ? <div className="commodore-delete-failed" role="alert"><span>{t("commodore.delete.loadFailed")}</span><button type="button" onClick={() => { void fetchPreview(); }}>{t("commodore.delete.retry")}</button></div> : null}
     </>}
   </>;
-  return renderFrame({ title: t("commodore.delete.title"), closeLabel: t("commodore.delete.cancel"), questionId, step, busy, body, footer, close, back });
+  return <MachineScope machine={home}>{renderFrame({ title: t("commodore.delete.title"), closeLabel: t("commodore.delete.cancel"), questionId, step, busy, body, footer, close, back })}</MachineScope>;
 }
 
 export function CommodoreDeleteBody({ preview: p, t }: { readonly preview: CommodoreDeletePreview; readonly t: T }) {

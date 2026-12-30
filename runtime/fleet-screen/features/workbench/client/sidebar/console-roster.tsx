@@ -1,23 +1,19 @@
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useMemo, type ComponentProps, type ReactNode } from "react";
 import { MONGLE_ACTIVITIES, commodoreAvatarKey, fallbackMongleBase, objectiveRecordAvatarKey, type AvatarBook, type MongleActivity } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { isIdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type { ConsoleRosterActivity, ConsoleRosterBoard, ConsoleRosterCommander, ConsoleRosterLook, ConsoleRosterRow, ConsoleRosterSummary, ConsoleRosterTaskforce } from "@fleet-console/protocol/desktop/console-section";
 import type { ObjectiveClusterRow } from "../../../objectives/shared/objective-clusters.js";
 import type { ServerAttentionSnapshot } from "../../../../core/client/src/runtime/server-attention.js";
-import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
-import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { CommodoreMark } from "../../../commodore/client/commodore-header.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { TaskforceStack } from "../../../commodore/client/taskforce/taskforce-stack.js";
-import { ComputerUseServerScope } from "../../../computer-use/client/computer-screen-share.js";
-import type { ObjectiveActivityVisual, ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
+import type { ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
 import { OBJECTIVE_HANDED_NOTE, OBJECTIVE_ROW_NOTES } from "../../../objectives/client/clusters.js";
 import { isDueDateOverdue } from "../../../objectives/client/local-date.js";
-import type { ConsoleState } from "../../../../core/client/src/integration/types.js";
 import { AvatarBookScope } from "../../../commodore/client/avatars/avatar-events.js";
-import { clusterWorkingMembers, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js";
+import { mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
-import { commanderObjectiveId, layoutCluster } from "../../../objectives/client/objective-clusters.js";
+import { layoutCluster } from "../../../objectives/client/objective-clusters.js";
 import { rosterActivityVisual } from "./objective-records-side-bar-store.js";
 import { ClusterAvatarComposite, type ClusterRowPresentation, type SideBarRowItem } from "./side-bar-cluster-row.js";
 import { TheaterSectionHeader } from "../../../commodore/client/theaters/theater-section-header.js";
@@ -74,7 +70,7 @@ export function rosterEntry(row: ConsoleRosterRow, { commodoreId, today, steps, 
     ...(row.notes ? { notes: row.notes.map((kind) => OBJECTIVE_ROW_NOTES[kind]) } : {}),
   };
   const layout = layoutCluster({
-    // 화면의 묶음 id 와 같다. 고른 머신의 상태로 넘어갈 때 줄이 다시 마운트되지 않는다.
+    // 화면의 묶음 id 와 같다. 보드를 다 읽어 넘어갈 때 줄이 다시 마운트되지 않는다.
     id: `objectives:${row.id}`, theaterId: "", commodoreId, title: row.title, executionMode: row.executionMode,
     ...(row.glyph === "fresh" ? { avatarObjectiveId: row.id } : { root: row.id }),
     members: members.map((member) => ({
@@ -105,21 +101,16 @@ export function rosterEntry(row: ConsoleRosterRow, { commodoreId, today, steps, 
   };
 }
 
-/** 줄 안쪽의 훅이 그 머신의 읽은 자리·도구 사용·얼굴을 읽게 한다. `store` 가 null 이면 화면의 서버 그대로다. */
-export function RosterScope({ store, use, roster, children }: {
-  readonly store: ServerStore | null;
-  readonly use: unknown;
-  readonly roster: ConsoleRosterSummary | null;
-  readonly children: ReactNode;
-}) {
-  const book = useMemo((): AvatarBook | null => store ? Object.fromEntries((roster?.commodores ?? []).flatMap(({ id, look }) =>
-    look ? [[commodoreAvatarKey(id), { base: look.base, tone: toneOf(look), origin: look.base }]] : [])) : null, [store, roster]);
-  return <ServerScope server={store}><ComputerUseServerScope server={store} use={use}><AvatarBookScope.Provider value={book}>{children}</AvatarBookScope.Provider></ComputerUseServerScope></ServerScope>;
+/** 명부로 그리는 동안 안쪽의 얼굴을 책 대신 그 명부에서 읽게 한다. */
+export function RosterFaces({ roster, children }: { readonly roster: ConsoleRosterSummary | null; readonly children: ReactNode }) {
+  const book = useMemo((): AvatarBook | null => roster ? Object.fromEntries(roster.commodores.flatMap(({ id, look }) =>
+    look ? [[commodoreAvatarKey(id), { base: look.base, tone: toneOf(look), origin: look.base }]] : [])) : null, [roster]);
+  return <AvatarBookScope.Provider value={book}>{children}</AvatarBookScope.Provider>;
 }
 
 type HeaderFrame = Pick<ComponentProps<typeof TheaterSectionHeader>, "accessory" | "active" | "dragging" | "dropTarget" | "dragOffsetY" | "menuTarget" | "onContextMenu" | "onPointerDragStart" | "unavailable" | "editingAvatar" | "avatarEditRequest" | "onFinishAvatarEdit">;
 
-/** 명부로 그리는 머리. 이름 변경은 그 머신을 고른 뒤에 한다. */
+/** 명부로 그리는 머리. 이름 변경은 그 머신의 목록을 읽은 뒤에 한다. */
 export function rosterHeader({ commodoreId, name, preview, look, board, run, taskforce, hat, outfit, language, frame, onOpen }: {
   readonly commodoreId: string;
   readonly name: string;
@@ -157,40 +148,4 @@ export function rosterHeader({ commodoreId, name, preview, look, board, run, tas
   return <TheaterSectionHeader {...shared} theater={{ ...head, id: commodoreId, commodore: { id: commodoreId } }} lastResponse={preview}
     showStatusLiveTick={board?.rows.some((row) => row.activity === "awaiting") ?? false}
     presentation={{ live: board ? board.face === "running" : run === "working", mark, needsRetry: board?.needsRetry === true, handoff: board?.handoff ? { reason: board.handoff, onOpen } : null }} />;
-}
-
-const signature = (face: string, decisions: number, rows: readonly (readonly unknown[])[]) => JSON.stringify([face, decisions, rows.map((row) => JSON.stringify(row)).sort()]);
-const resting = (activity: ObjectiveActivityVisual) => activity === "ended" ? "idle" : activity;
-
-/** 명부의 상태와 화면의 상태가 같은 말을 하는지 견주는 서명. 순서와 구성원의 얼굴은 넣지 않는다. */
-export function rosterSignature(board: ConsoleRosterBoard): string {
-  return signature(board.face, board.decisions, board.rows.map((row) => [row.id, row.title, row.glyph ?? null, resting(rosterActivityVisual(row.activity)), row.done, row.total, row.personTurnAt ?? null, row.due ?? null, row.notes ?? [], row.members?.length ?? 0]));
-}
-
-export function liveSignature(face: { readonly state: string; readonly decisions: number }, items: readonly SideBarRowItem[], state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords" | "objectiveRecordRuntime">): string {
-  return signature(face.state, face.decisions, items.map(({ row, anchor, layout: { cluster } }) => [
-    commanderObjectiveId(cluster), cluster.title.trim().slice(0, 120), row.glyph ?? null, resting(anchor?.status ?? "idle"), row.progress?.done ?? 0, row.progress?.total ?? 0,
-    row.personTurnAt ?? null, row.due?.date ?? null, row.notes?.map((note) => note.kind) ?? [], clusterWorkingMembers(cluster, cluster.root, state).length,
-  ]));
-}
-
-/** 새로 고른 머신의 상태가 명부와 같아지기를 기다리는 한도. 끝내 다르면 화면의 상태를 따른다. */
-const HANDOVER_MS = 4_000;
-
-/**
- * 고른 머신의 줄을 화면의 상태로 넘겨도 되는가. 고른 직후의 상태는 비었거나 지난 방문의 것이라, 명부와 같은 말을 할 때까지
- * 마지막 명부를 이어서 보인다. 견줄 명부가 없으면 바로 넘긴다.
- */
-export function useRosterHandover(standing: boolean, live: string | null, roster: string | null): boolean {
-  const [settled, setSettled] = useState(false);
-  const ready = standing && (roster === null || live === roster);
-  if (!standing && settled) setSettled(false);
-  if (ready && !settled) setSettled(true);
-  const waiting = standing && !settled && !ready;
-  useEffect(() => {
-    if (!waiting) return undefined;
-    const timer = setTimeout(() => setSettled(true), HANDOVER_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return standing && (settled || ready);
 }

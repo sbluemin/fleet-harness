@@ -11,6 +11,8 @@ import { TaskforceStack } from "../../../../features/commodore/client/taskforce/
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { AvatarContextPill } from "../../../../features/workbench/client/conversation/context-rail/avatar-context-pill.js";
 import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
+import { MachineChip } from "../chrome/components/machine-chip.js";
+import { MachineScope } from "../runtime/machine-scope.js";
 import { CommanderFace, type CompanionCommander } from "./companion-commander.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { matchesPartnerText, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
@@ -59,9 +61,13 @@ function CommodoreFace({ id, size, name }: { readonly id: string; readonly size:
   return <CommodoreAvatar commodoreId={id} state={useCommodoreMongleState(id)} size={size} label={name} decorative figure={size === AVATAR_PX} />;
 }
 
-/** 태스크포스는 겹쳐 선 여럿으로, 사령관은 한 명으로 보인다. */
+/** 태스크포스는 겹쳐 선 여럿으로, 사령관은 한 명으로 보인다. 상태는 그 상대의 머신에서 읽는다. */
 function PartnerFace({ partner, size }: { readonly partner: CompanionPartner; readonly size: number }) {
-  return partner.members ? <TaskforceStack members={partner.members} size={size} /> : <CommodoreFace id={partner.id} size={size} name={partner.name} />;
+  return (
+    <MachineScope machine={partner.server}>
+      {partner.members ? <TaskforceStack members={partner.members} size={size} /> : <CommodoreFace id={partner.id} size={size} name={partner.name} />}
+    </MachineScope>
+  );
 }
 
 /** 나는 그림의 틀. 몽글 하나는 그 캔버스, 태스크포스는 겹친 자리 전체다. */
@@ -230,7 +236,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
   readonly onClose: (refocus: boolean) => void;
 }) {
   const [order] = useState(() => orderPartners(partners).map(({ id }) => id));
-  const [drafts] = useState(() => partnersWithDrafts(order));
+  const [drafts] = useState(() => partnersWithDrafts(partners));
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<string | null | undefined>(undefined);
   const faceRef = useRef<HTMLDivElement | null>(null);
@@ -408,6 +414,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
                   {partner ? <PartnerFace partner={partner} size={32} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
                 </span>
                 <b>{partner?.name ?? admiralName}</b>
+                {partner ? <MachineChip server={partner.server} /> : null}
                 {partner?.members ? <span className="companion-partner-row-count">{text.people(partner.members.length)}</span> : null}
                 <span className="companion-partner-row-last">{partner?.last}</span>
                 <span key={note} className={`companion-partner-row-note${state ? ` is-${state}` : ""}`}>{note}</span>
@@ -568,6 +575,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           avatarKey={partnerId === null || memberSessions ? null : commander ? objectiveRecordAvatarKey(commander.objectiveId) : commodoreAvatarKey(partnerId)}
           titleTone={partnerId !== null}
           titleMark={commander ? <SwarmGlyph mode={commander.mode} /> : null}
+          titleEnd={<MachineChip server={(commander ?? partner)?.server ?? null} />}
         />
         {caller ? (
           <div

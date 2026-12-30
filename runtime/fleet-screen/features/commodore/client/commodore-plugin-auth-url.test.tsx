@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { bindScreenSlotsForTest } from "../../../core/client/src/runtime/screen-runtime.js";
-import { bindActiveServerController, createActiveServerController } from "../../../core/client/src/runtime/server-bucket.js";
+import { bindFleet } from "../../../core/client/src/runtime/fleet.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
 import { GlobalPluginsStage, safePluginAuthUrl } from "./commodore-plugins.js";
 import { installCommodoreState } from "./commodore-state.js";
@@ -99,13 +99,7 @@ function mountPluginsAuthHost(options: {
     connections: fake.slots.connections,
     screenStorage: testStorage.storage,
   });
-  const controller = createActiveServerController(registry);
-  const unbindController = bindActiveServerController(controller);
-  cleanups.push(() => {
-    unbindController();
-    controller.dispose();
-    registry.disposeAll();
-  });
+  cleanups.push(() => registry.disposeAll(), bindFleet(registry));
 
   const consoleEvents = {
     subscribe: () => () => {},
@@ -120,10 +114,6 @@ function mountPluginsAuthHost(options: {
     consoleState: {
       subscribe: () => () => {},
       getConnection: () => "live",
-    },
-    experiments: {
-      read: () => ({ commodore: true }),
-      subscribe: () => () => {},
     },
   } as unknown as CommodoreClientDeps));
   popupHost = document.createElement("div");

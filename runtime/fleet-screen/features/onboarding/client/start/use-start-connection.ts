@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { CliRuntimeItemDto } from "@fleet-console/protocol/features/models/shared/cli-runtimes";
 
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { isCliRuntimeInProgress, useCliRuntimesCommands, useCliRuntimesLive, type CliRuntimeClientErrorCode } from "../../../models/client/cli-runtimes-store.js";
 import { useCliAuth } from "../../../quota/client/cli-auth.js";
-import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins, type LoginState } from "../../../quota/client/provider-login.js";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, refreshAfterCliChange, subscribeQuotaApi, subscribeQuotaSummary } from "../../../quota/client/summary-store.js";
+import { cancelLogin, openExternal, resetLogin, startLogin, useLoginStates, type LoginState } from "../../../quota/client/provider-login.js";
+import { holdQuotaSummary, refreshAfterCliChange, useQuotaSummary } from "../../../quota/client/summary-store.js";
 import { START_PROVIDERS, type StartProvider } from "./start-progress.js";
 
 /**
@@ -30,7 +29,6 @@ export interface StartConnection {
   /** CLI에는 로그인돼 있지만 공급자가 이 계정을 받지 않는다. */
   readonly blocked: boolean;
   readonly login: LoginState;
-  readonly api: ReturnType<typeof getQuotaApi>;
   readonly pick: (provider: StartProvider) => void;
   /** 이미 연결된 공급자로 바로 넘어간다. */
   readonly adopt: (provider: StartProvider) => void;
@@ -44,15 +42,14 @@ export interface StartConnection {
 const IDLE: LoginState = { phase: "idle" };
 
 export function useStartConnection(): StartConnection {
-  const server = useOptionalActiveServerStore();
-  const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
-  const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
-  const { data: quota } = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
-  useEffect(() => holdQuotaSummary(), [server]);
+  const machine = useMachine();
+  const logins = useLoginStates();
+  const { data: quota } = useQuotaSummary();
+  useEffect(() => holdQuotaSummary(machine), [machine]);
   const runtimes = useCliRuntimesLive();
   const { run } = useCliRuntimesCommands();
-  const claude = useCliAuth("claude", api);
-  const antigravity = useCliAuth("antigravity", api);
+  const claude = useCliAuth("claude");
+  const antigravity = useCliAuth("antigravity");
   const [provider, setProvider] = useState<StartProvider | null>(null);
   const [phase, setPhase] = useState<StartConnectionPhase>("pick");
 
@@ -114,9 +111,9 @@ export function useStartConnection(): StartConnection {
   const done = provider !== null && phase === "login" && (login.phase === "signed_in" || (login.phase === "idle" && signedIn(provider) === true));
   useEffect(() => {
     if (!done || !provider) return;
-    if (provider === "codex") resetLogin(provider);
+    if (provider === "codex") resetLogin(machine, provider);
     setPhase("connected");
-  }, [done, provider]);
+  }, [done, machine, provider]);
 
   const auth = provider === "claude" ? claude.auth : provider === "antigravity" ? antigravity.auth : null;
   const refused = provider !== null && (quotaOf(provider) === "no_subscription" || (auth?.status === "signed_in" && !auth.busy && signedIn(provider) === false));
@@ -130,28 +127,28 @@ export function useStartConnection(): StartConnection {
     openExternal(login.url);
   }, [login]);
 
-  const live = useRef({ api, provider, phase });
-  live.current = { api, provider, phase };
+  const live = useRef({ machine, provider, phase });
+  live.current = { machine, provider, phase };
   const abandon = useCallback(() => {
     const now = live.current;
-    if (now.provider && now.phase === "login" && now.api) void cancelLogin(now.api, now.provider);
+    if (now.provider && now.phase === "login") void cancelLogin(now.machine, now.provider);
   }, []);
   useEffect(() => abandon, [abandon]);
 
   return {
-    phase, provider, ready, runtime, installError, blocked, login, api, pick,
+    phase, provider, ready, runtime, installError, blocked, login, pick,
     adopt: useCallback((id: StartProvider) => { setProvider(id); setPhase("connected"); }, []),
     retryInstall: useCallback(() => { if (provider) install(provider); }, [install, provider]),
     recheck: useCallback(() => {
       if (provider === "claude") refreshClaude();
       if (provider === "antigravity") refreshAntigravity();
-      if (api) refreshAfterCliChange(api);
-    }, [api, provider, refreshAntigravity, refreshClaude]),
+      refreshAfterCliChange(machine);
+    }, [machine, provider, refreshAntigravity, refreshClaude]),
     signIn: useCallback(() => {
-      if (!api || !provider) return;
-      resetLogin(provider);
-      void startLogin(api, provider);
-    }, [api, provider]),
+      if (!provider) return;
+      resetLogin(machine, provider);
+      void startLogin(machine, provider);
+    }, [machine, provider]),
     openSignInPage: useCallback(() => { if (login.phase === "pending" && login.url) openExternal(login.url); }, [login]),
     reset: useCallback(() => { abandon(); setProvider(null); setPhase("pick"); }, [abandon]),
   };

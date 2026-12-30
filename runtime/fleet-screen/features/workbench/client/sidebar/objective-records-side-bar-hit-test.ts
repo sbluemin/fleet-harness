@@ -41,20 +41,6 @@ export function theaterDropIndexFromPoint(
   return orderedTheaterIds.length;
 }
 
-export function reorderTheaterIds(
-  orderedTheaterIds: readonly string[],
-  sourceTheaterId: string,
-  dropIndex: number,
-): string[] {
-  const sourceIndex = orderedTheaterIds.indexOf(sourceTheaterId);
-  if (sourceIndex === -1) return [...orderedTheaterIds];
-  const next = orderedTheaterIds.filter((id) => id !== sourceTheaterId);
-  const adjusted = dropIndex > sourceIndex ? dropIndex - 1 : dropIndex;
-  const bounded = Math.max(0, Math.min(adjusted, next.length));
-  next.splice(bounded, 0, sourceTheaterId);
-  return next;
-}
-
 /**
  * 점이 요소 안 글자 위에 있는지 — 이름 칸은 줄 폭을 다 받아 늘어나 있으므로 칸이 아니라 글자가 그려진 자리로 판정한다.
  * 말줄임으로 칸 밖까지 이어지는 글자 자리는 칸에서 자른다.

@@ -4,7 +4,7 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/s
 import { CommodoreAvatar } from "../../commodore/client/commodore-avatar.js";
 import { useAvatarAccent } from "../../commodore/client/avatars/avatar-accent.js";
 import type { AdmiralAskLine } from "./admiral-answers.js";
-import { ADMIRAL_CONNECTION_CHANGED, retryAdmiralQuestion, setAdmiralError } from "./admiral-state.js";
+import { retryAdmiralQuestion, setAdmiralError } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
 /** 접어 둔 첫 답을 펴거나 다시 접는 단추. */
@@ -19,7 +19,7 @@ export function AdmiralRetryButton({ questionId, language }: { readonly question
   const retry = async () => {
     setBusy(true);
     const res = await retryAdmiralQuestion(questionId);
-    if (!res.ok && res.error !== ADMIRAL_CONNECTION_CHANGED) setAdmiralError(t("admiral.ask.retryFailed"));
+    if (!res.ok) setAdmiralError(t("admiral.ask.retryFailed"));
     setBusy(false);
   };
   return <button type="button" className="admiral-ask-side is-retry" disabled={busy} onClick={() => void retry()}>{t("admiral.ask.retry")}</button>;

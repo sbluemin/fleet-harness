@@ -1,9 +1,10 @@
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes, type ComposerQuoteItem } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
-import { getServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { getServerConsoleState, objectiveRecordsIncludingNested, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
+import type { ObjectiveRecord } from "../../../core/client/src/integration/types.js";
+import { onEveryMachine } from "../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { createComposerAttachments, type ComposerAttachmentNotice, type ComposerAttachmentRecord, type ComposerAttachments } from "./composer-primitives/attachment-store.js";
-import type { ClientConsoleStateCapability } from "../../workbench/shared/console-state.js";
 
 import { discardLaunchAttachment, messageAgentSession, uploadLaunchAttachment } from "./agent/api.js";
 
@@ -25,19 +26,16 @@ type ComposerDraftStore = ReturnType<typeof createComposerDraft>;
 
 interface ObjectiveViewStateBucket {
   readonly drafts: Map<string, ComposerDraftStore>;
-  liveObjectiveIds: ReadonlySet<string> | null;
 }
 
 function createBucket(): ObjectiveViewStateBucket {
   return {
     drafts: new Map(),
-    liveObjectiveIds: null,
   };
 }
 
 function disposeBucket(bucket: ObjectiveViewStateBucket): void {
-  bucket.liveObjectiveIds = null;
-  // 서버 스토어 해제(전환·언마운트)에서는 원격 DELETE를 보내지 않고 로컬 미리보기·상태만 비운다.
+  // 서버 스토어가 사라질 때는 원격 DELETE를 보내지 않고 로컬 미리보기·상태만 비운다.
   for (const draft of bucket.drafts.values()) draft.dispose({ remoteDiscard: false });
   bucket.drafts.clear();
 }
@@ -50,14 +48,14 @@ const objectiveViewStateBucket = createServerBucket<ObjectiveViewStateBucket>({
   dispose: disposeBucket,
 });
 
-function getBucket(targetStore?: ServerStore | null): ObjectiveViewStateBucket {
-  return objectiveViewStateBucket.current(targetStore);
+function getBucket(server: ServerStore | null): ObjectiveViewStateBucket {
+  return objectiveViewStateBucket.of(server);
 }
 
-function createComposerDraft(objectiveId: string, originatingStore: ServerStore | null) {
+function createComposerDraft(objectiveId: string, server: ServerStore | null) {
   const attachments: ComposerAttachments = createComposerAttachments({
-    upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
-    discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
+    upload: (file) => uploadLaunchAttachment(file, undefined, server),
+    discard: (id) => discardLaunchAttachment(id, undefined, server),
   });
   const quotes = createComposerQuotes();
   const selectionMemory: { current: { start: number; end: number; direction?: "forward" | "backward" | "none" } | null } = { current: null };
@@ -102,7 +100,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
       update({ sending: true, failed: false });
       try {
         // 인용은 문면 끝 줄로 합성된다 — 서버가 말풍선 문면에서 그 줄을 떼어 칩으로 기록한다(`splitQuotedPrompt`).
-        const queueId = await messageAgentSession(objectiveId, composeQuotedPrompt(text, composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, undefined, originatingStore, clientSendId);
+        const queueId = await messageAgentSession(objectiveId, composeQuotedPrompt(text, composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, undefined, server, clientSendId);
         if (disposed) return {};
         attachments.releaseSent(sentKeys);
         quotes.releaseSent(sentQuotes.map((quote) => quote.key));
@@ -132,37 +130,37 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
   };
 }
 
-export function getComposerDraft(objectiveId: string, targetStore?: ServerStore | null): ComposerDraftStore {
-  const { server: store, bucket } = objectiveViewStateBucket.resolve(targetStore);
+export function getComposerDraft(objectiveId: string, server: ServerStore | null): ComposerDraftStore {
+  const bucket = getBucket(server);
   let draft = bucket.drafts.get(objectiveId);
-  if (!draft) { draft = createComposerDraft(objectiveId, store); bucket.drafts.set(objectiveId, draft); }
+  if (!draft) { draft = createComposerDraft(objectiveId, server); bucket.drafts.set(objectiveId, draft); }
   return draft;
 }
 
-export function disposeObjectiveViewState(objectiveId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function disposeObjectiveViewState(objectiveId: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   bucket.drafts.get(objectiveId)?.dispose();
   bucket.drafts.delete(objectiveId);
 }
 
+/** 머신마다 목록에서 사라진 목표의 초안을 거둔다. */
 export function installObjectiveViewState(
-  consoleState: ClientConsoleStateCapability,
-  onLiveIds?: (liveIds: ReadonlySet<string>, activeStore: ServerStore | null) => void,
+  onLiveIds?: (liveIds: ReadonlySet<string>, server: ServerStore) => void,
 ): () => void {
-  const prune = () => {
-    const { server: activeStore, bucket } = objectiveViewStateBucket.resolve();
-    const ids = new Set(consoleState.getObjectiveRecords({ nested: true }).map((objectiveRecord) => objectiveRecord.id));
-    // 아직 수화되지 않은 서버의 첫 빈 목록으로는 전환 직후 초안을 지우지 않는다(자기 서버 수화 후나 기존 목록 변화에서만 정리).
-    if (bucket.liveObjectiveIds === null && activeStore !== null && !getServerConsoleState(activeStore).bootstrapped && ids.size === 0) return;
-    bucket.liveObjectiveIds = ids;
-    for (const id of [...bucket.drafts.keys()]) {
-      if (!ids.has(id)) disposeObjectiveViewState(id, activeStore);
-    }
-    onLiveIds?.(ids, activeStore);
-  };
-  const unsubscribe = consoleState.subscribe(prune);
-  prune();
-  return () => {
-    unsubscribe();
-  };
+  return onEveryMachine((server) => {
+    let roots: readonly ObjectiveRecord[] | null = null;
+    const prune = () => {
+      const state = getServerConsoleState(server);
+      // 아직 읽지 못한 목록으로는 초안을 지우지 않는다.
+      if (!state.objectiveRecordsHydrated || state.objectiveRecords === roots) return;
+      roots = state.objectiveRecords;
+      const ids = new Set(objectiveRecordsIncludingNested(state).map((record) => record.id));
+      for (const id of [...getBucket(server).drafts.keys()]) {
+        if (!ids.has(id)) disposeObjectiveViewState(id, server);
+      }
+      onLiveIds?.(ids, server);
+    };
+    prune();
+    return subscribeServerConsoleState(server, prune);
+  });
 }

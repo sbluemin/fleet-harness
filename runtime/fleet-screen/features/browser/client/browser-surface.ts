@@ -18,7 +18,10 @@ import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shar
 import type { PageSurface } from "../../../slots/index.js";
 import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { findServer } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import { serverOfCommodore } from "../../commodore/client/commodore-list.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { subscribeLiveConsoleReconnect, subscribeServerConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import {
@@ -44,14 +47,9 @@ const BROWSER_SURFACE_RETAIN_KEY = "browser-surface";
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOOP_UNSUBSCRIBE = () => undefined;
 
-/**
- * 현재 활성 서버의 기본 Fleet Browser 표면(`{ connectionId, surfaceId }`)을 한 곳에서 정한다.
- * 여러 서버가 붙을 때도 표면 식별은 `PageSurface.connectionId`로 구분한다.
- */
-export function resolveActiveBrowserPageSurface(): PageSurface | null {
-  const server = getActiveServer();
-  if (server === null) return null;
-  return createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
+/** 그 머신의 기본 Fleet Browser 표면. 창과 프로필은 머신마다 따로다. */
+export function browserPageSurfaceOf(server: ServerStore | null): PageSurface | null {
+  return server && createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
 }
 
 // ---------- C2: 다른 사령관 핸드오프 반환 뒤 대화 상단 복귀 스트립 ----------
@@ -103,7 +101,6 @@ export function useBrowserHandoffReturnStrip(): BrowserHandoffReturnStripState |
 }
 
 export function resetBrowserSurfaceStateForTests(): void {
-  surfaceBuckets.current()?.clearHandoffReturn("reset");
   if (returnStripState !== null) {
     returnStripState = null;
     notifyReturnStrip();
@@ -184,7 +181,7 @@ interface ServerBrowserSurfaceStore {
   readonly handoffReturnCue: BrowserHandoffReturnCue | null;
   readonly listeners: Set<() => void>;
   recordHandoffOpen(spaceId: string, tabId?: string): void;
-  clearHandoffReturn(reason: "manual-nav" | "surface-closed" | "executed" | "reset"): void;
+  clearHandoffReturn(reason: "manual-nav" | "surface-closed" | "executed"): void;
   ensureStarted(): void;
   dispose(): void;
 }
@@ -426,7 +423,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let disposed = false;
   let fetchGeneration = 0;
   let unsubscribeSse: (() => void) | null = null;
-  let unsubscribeActive: (() => void) | null = null;
   let unsubscribeStatus: (() => void) | null = null;
   let unsubscribeReconnect: (() => void) | null = null;
 
@@ -613,7 +609,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       }
     },
     clearHandoffReturn(reason) {
-      if (reason === "surface-closed" || reason === "reset") {
+      if (reason === "surface-closed") {
         pendingHandoffVisit = null;
       }
       if (handoffReturnCue === null) return;
@@ -633,10 +629,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       unsubscribeStatus = server.connection.status.subscribe(() => {
         if (server.connection.status.get() !== "open") invalidateTabs();
       });
-      unsubscribeActive = subscribeActiveServer((active) => {
-        if (active !== server) invalidateTabs();
-      }, { immediate: false });
-      // 비활성 중 놓친 브라우저 상태를 재연결·전환 단일 신호로 다시 읽는다.
+      // 끊긴 동안 놓친 브라우저 상태를 다시 읽는다.
       unsubscribeReconnect = subscribeLiveConsoleReconnect((store) => {
         if (disposed || store !== server) return;
         refreshState(false);
@@ -646,7 +639,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     dispose() {
       disposed = true;
       fetchGeneration += 1;
-      unsubscribeActive?.();
       unsubscribeStatus?.();
       unsubscribeSse?.();
       unsubscribeSse = null;
@@ -666,7 +658,7 @@ const surfaceBuckets = createServerBucket<ServerBrowserSurfaceStore | null>({
 });
 
 function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T, active = true): T {
-  const current = surfaceBuckets.useActive();
+  const current = surfaceBuckets.use();
   const store = active ? current : null;
 
   const subscribeMeta = React.useCallback(
@@ -706,7 +698,7 @@ function matchesSource(tab: RawBrowserTab, source: CapturedTab): boolean {
 
 export function useScreenshotTab(source: CapturedTab, commodoreId: string): string | null {
   const tabs = useServerBrowserMeta(selectTabs, EMPTY_TABS);
-  const server = getActiveServer();
+  const server = useMachine();
   const status = useOptionalSlotValue(server?.connection.status ?? null, null);
   if (status !== "open" || server?.id !== source.connectionId || source.spaceId !== commodoreBrowserSpaceId(commodoreId)) return null;
   const tab = tabs.find((item) => matchesSource(item, source));
@@ -715,16 +707,16 @@ export function useScreenshotTab(source: CapturedTab, commodoreId: string): stri
 
 /** 이벤트가 늦거나 요청 도중 탭이 바뀐 경우에도 양쪽에서 같은 문서를 확인해야 한다. */
 export async function confirmScreenshotTab(source: CapturedTab, commodoreId: string): Promise<boolean> {
-  const server = getActiveServer();
-  if (!server || server.id !== source.connectionId || source.spaceId !== commodoreBrowserSpaceId(commodoreId)) return false;
+  const server = findServer(source.connectionId);
+  if (!server || source.spaceId !== commodoreBrowserSpaceId(commodoreId)) return false;
   try {
     const response = await server.request(endpoint + "/state", { cache: "no-store" });
     if (!response.ok) return false;
     const state = await response.json() as BrowserMetaFrame;
     if (state.browserId !== BROWSER_GLOBAL_ID || !state.available || !Array.isArray(state.tabs)) return false;
-    return getActiveServer() === server && server.connection.status.get() === "open"
+    return server.connection.status.get() === "open"
       && readRawTabs(state.tabs, EMPTY_TABS, server, 0).some((tab) => matchesSource(tab, source))
-      && surfaceBuckets.current()?.tabs.some((tab) => matchesSource(tab, source)) === true;
+      && surfaceBuckets.of(server)?.tabs.some((tab) => matchesSource(tab, source)) === true;
   } catch {
     return false;
   }
@@ -789,7 +781,7 @@ const selectHandoffReturnCue = (store: ServerBrowserSurfaceStore): BrowserHandof
 /** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
 export function useBrowserSurface(): DesktopBrowserSurface | null {
   const pages = useOptionalScreenSlots()?.pages ?? null;
-  const activeStore = surfaceBuckets.useActive();
+  const activeStore = surfaceBuckets.use();
   const store = pages !== null ? activeStore : null;
 
   const presentation = usePagePresentation(pages, store?.surface ?? null);
@@ -808,10 +800,10 @@ export function useBrowserHandoffs(): readonly BrowserHandoffItem[] {
   return useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS);
 }
 
-/** 보고 있지 않은 머신에서 사람을 기다리는 핸드오프. 더 월드가 모든 머신의 것을 함께 보인다. */
-export const browserHandoffsOf = (server: ServerStore): readonly BrowserHandoffItem[] => surfaceBuckets.forServer(server)?.handoffs ?? EMPTY_HANDOFFS;
+/** 이 머신에서 사람을 기다리는 핸드오프. 내 차례와 더 월드가 모든 머신의 것을 함께 보인다. */
+export const browserHandoffsOf = (server: ServerStore): readonly BrowserHandoffItem[] => surfaceBuckets.of(server)?.handoffs ?? EMPTY_HANDOFFS;
 export function subscribeBrowserHandoffsOf(server: ServerStore, listener: () => void): () => void {
-  const store = surfaceBuckets.forServer(server);
+  const store = surfaceBuckets.of(server);
   if (!store) return NOOP_UNSUBSCRIBE;
   store.ensureStarted();
   store.listeners.add(listener);
@@ -828,6 +820,7 @@ export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserH
 /** C2: 타 사령관 핸드오프 반환 직후 원래 탭(또는 대화만 보기) 복귀 단서. 브라우저 표면이 닫히면 자동으로 비운다. */
 export function useBrowserHandoffReturnCue(): BrowserHandoffReturnCue | null {
   const cue = useServerBrowserMeta(selectHandoffReturnCue, null);
+  const store = surfaceBuckets.use();
   const surface = useBrowserSurface();
   const wasSurfaceOpenRef = React.useRef(surface !== null);
 
@@ -838,21 +831,20 @@ export function useBrowserHandoffReturnCue(): BrowserHandoffReturnCue | null {
     }
     if (wasSurfaceOpenRef.current) {
       wasSurfaceOpenRef.current = false;
-      surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
+      store?.clearHandoffReturn("surface-closed");
     }
-  }, [surface]);
+  }, [store, surface]);
 
   return cue;
 }
 
-async function openBrowserTabInternal(spaceId: string, tabId?: string): Promise<void> {
-  openBrowserWindow();
+async function openBrowserTabInternal(spaceId: string, tabId: string | undefined, server: ServerStore | null): Promise<void> {
+  openBrowserWindow(server);
   const pages = getScreenSlots()?.pages ?? null;
-  const surface = resolveActiveBrowserPageSurface();
+  const surface = browserPageSurfaceOf(server);
   if (pages !== null && surface !== null && spaceId) {
     selectBrowserSpaceForSurface(pages, surface, spaceId);
   }
-  const server = getActiveServer();
   if (server === null || !tabId) return;
   try {
     drainResponse(await server.request(`${endpoint}/tabs`, {
@@ -864,40 +856,40 @@ async function openBrowserTabInternal(spaceId: string, tabId?: string): Promise<
 }
 
 /** 지정한 스페이스와 탭으로 플릿 브라우저 창을 연다. */
-export async function openBrowserTab(spaceId: string, tabId?: string): Promise<void> {
-  surfaceBuckets.current()?.clearHandoffReturn("manual-nav");
-  await openBrowserTabInternal(spaceId, tabId);
+export async function openBrowserTab(spaceId: string, tabId: string | undefined, server: ServerStore | null): Promise<void> {
+  surfaceBuckets.of(server)?.clearHandoffReturn("manual-nav");
+  await openBrowserTabInternal(spaceId, tabId, server);
 }
 
 /** C1/C2: 핸드오프를 요청한 스페이스·탭을 즉시 열되, 열기 전 표시하던 탭·닫힘 배치를 기억한다. */
-export function openBrowserHandoffTab(spaceId: string, tabId?: string): Promise<void> {
-  const store = surfaceBuckets.current();
+export function openBrowserHandoffTab(spaceId: string, tabId: string | undefined, server: ServerStore | null): Promise<void> {
+  const store = surfaceBuckets.of(server);
   store?.ensureStarted();
   store?.recordHandoffOpen(spaceId, tabId);
-  return openBrowserTabInternal(spaceId, tabId);
+  return openBrowserTabInternal(spaceId, tabId, server);
 }
 
 /** C2: 기억한 이전 탭 또는 대화만 보기 배치로 돌아가고 단서를 비운다. */
-export async function executeBrowserHandoffReturn(): Promise<void> {
-  const store = surfaceBuckets.current();
+export async function executeBrowserHandoffReturn(server: ServerStore | null): Promise<void> {
+  const store = surfaceBuckets.of(server);
   const cue = store?.handoffReturnCue ?? null;
   if (!cue) return;
   store?.clearHandoffReturn("executed");
   if (cue.kind === "close") {
-    closeBrowserSurface();
+    closeBrowserSurface(server);
     return;
   }
-  await openBrowserTabInternal(cue.spaceId, cue.tabId);
+  await openBrowserTabInternal(cue.spaceId, cue.tabId, server);
 }
 
 /** C1: 핸드오프 대기 시간을 연장한다(기본 2분 = 120000ms). */
-export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000, server: ServerStore | null = getActiveServer()): Promise<boolean> {
+export async function extendBrowserHandoff(spaceId: string, extendMs: number | undefined, server: ServerStore | null): Promise<boolean> {
   if (server === null) return false;
   try {
     const response = await server.request(`${endpoint}/control`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ spaceId, action: "extend", extendMs }),
+      body: JSON.stringify({ spaceId, action: "extend", extendMs: extendMs ?? 120_000 }),
     });
     drainResponse(response);
     return response.ok;
@@ -907,7 +899,7 @@ export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000, 
 }
 
 /** C1/C2: 사람 조치를 마치고 에이전트에게 제어권을 돌려준다. */
-export async function returnBrowserHandoff(spaceId: string, outcome?: DesktopBrowserHandoffOutcome, server: ServerStore | null = getActiveServer()): Promise<boolean> {
+export async function returnBrowserHandoff(spaceId: string, outcome: DesktopBrowserHandoffOutcome | undefined, server: ServerStore | null): Promise<boolean> {
   if (server === null) return false;
   try {
     const response = await server.request(`${endpoint}/control`, {
@@ -922,37 +914,36 @@ export async function returnBrowserHandoff(spaceId: string, outcome?: DesktopBro
   }
 }
 
-/** 서버별 독립 창을 열거나 이미 열린 창을 앞으로 부른다. */
-export function openBrowserWindow(): void {
-  const surface = resolveActiveBrowserPageSurface();
+/** 그 머신의 독립 창을 열거나 이미 열린 창을 앞으로 부른다. */
+export function openBrowserWindow(server: ServerStore | null): void {
+  const surface = browserPageSurfaceOf(server);
   if (surface) getScreenSlots()?.pages?.openWindow(surface);
 }
 
-export function closeBrowserSurface(): void {
-  const surface = resolveActiveBrowserPageSurface();
+export function closeBrowserSurface(server: ServerStore | null): void {
+  const surface = browserPageSurfaceOf(server);
   if (!surface) return;
-  surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
+  surfaceBuckets.of(server)?.clearHandoffReturn("surface-closed");
   getScreenSlots()?.pages?.closeWindow(surface);
 }
 
 /**
- * 좌측 사이드바나 명령 팔레트(⌘K)에서 사령관·지휘관을 골랐을 때 플릿 브라우저를 그 사령관 스페이스로 옮긴다.
+ * 좌측 사이드바나 명령 팔레트(⌘K)에서 사령관·지휘관을 골랐을 때 그 사령관이 사는 머신의 플릿 브라우저를 그 사령관 스페이스로 옮긴다.
  * 창이 닫혀 있어도 `PageSlot.selectSpace`로 전달한다(닫혀 있으면 다음 열 때 그 스페이스로 연다).
  */
-export function selectBrowserSpaceForCommodore(commodoreId: string): void {
+export function selectBrowserSpaceForCommodore(commodoreId: string, server: ServerStore | null = serverOfCommodore(commodoreId)): void {
   if (!COMMODORE_UUID.test(commodoreId)) return;
   selectBrowserSpaceForSurface(
     getScreenSlots()?.pages ?? null,
-    resolveActiveBrowserPageSurface(),
+    browserPageSurfaceOf(server),
     commodoreBrowserSpaceId(commodoreId),
   );
 }
 
 /** 사령관과 열기는 항상 새 탭을 만든다. 기본 스페이스에서만 기존 빈 탭을 재사용한다. */
-export async function openBrowserLink(url: string, commodoreId?: string): Promise<void> {
-  const server = getActiveServer();
+export async function openBrowserLink(url: string, commodoreId: string | undefined, server: ServerStore | null): Promise<void> {
   if (server === null || (commodoreId !== undefined && !COMMODORE_UUID.test(commodoreId))) return;
-  openBrowserWindow();
+  openBrowserWindow(server);
   try {
     // 사람이 만든 탭은 서버가 바로 선택하고 Desktop은 그 탭의 스페이스를 따라간다.
     const spaceId = commodoreId === undefined ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : commodoreBrowserSpaceId(commodoreId);

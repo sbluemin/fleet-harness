@@ -4,16 +4,18 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/features/models/shared/quota";
 import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
+import { bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { CliAuthControls, QuotaPanel } from "./quota-panel.js";
 import { cancelLogin, getLoginStates } from "./provider-login.js";
 import { ProviderAccounts } from "./codex-accounts.js";
 import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
-import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, mergeAntigravityDto, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
+import { connectQuotaSummary, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, mergeAntigravityDto, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
 import { ringPresentationOf, toolbarReadings } from "./toolbar-summary.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,6 +36,24 @@ function baseSummary(antigravity?: ProviderDto, claude?: ProviderDto): QuotaSumm
   };
   if (antigravity !== undefined) providers.antigravity = antigravity;
   return { providers } as unknown as QuotaSummaryDto;
+}
+
+type Fetch = (path: string, init?: RequestInit) => Promise<Response>;
+const cleanups: Array<() => void> = [];
+let storage: ReturnType<typeof bindTestStorage>;
+
+function createMachine(id: string, fetch: Fetch): ServerStore {
+  const connection = createFakeServerConnection({ id, status: "open", onRequest: (path, init) => fetch(path.replace("/api/v1/", ""), init) });
+  const machine = createServerStore({ connection, screenStorage: storage.storage });
+  cleanups.push(() => machine.dispose());
+  return machine;
+}
+
+/** 이 응답을 주는 머신 하나로 된 함대를 묶는다. */
+function serve(fetch: Fetch): ServerStore {
+  const machine = createMachine("lead", fetch);
+  cleanups.push(bindFleetForTest(machine));
+  return machine;
 }
 
 function mount(node: ReactNode): { readonly root: Root; readonly host: HTMLDivElement } {
@@ -57,7 +77,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-04T00:00:00.000Z"));
-    resetUnmigratedStoresForConnectionSwitch();
+    storage = bindTestStorage();
   });
 
   afterEach(() => {
@@ -66,7 +86,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       root = null;
     }
     document.body.replaceChildren();
-    resetUnmigratedStoresForConnectionSwitch();
+    for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+    storage.unbind();
     vi.useRealTimers();
   });
 
@@ -83,13 +104,10 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         anthropic: { status: "ok", spend: { currency: "USD", basis: "fleet_measured", spent: "12.36", budget: "10", usedPercent: 123.6 } },
       },
     };
-    const api: ClientApiCapability = {
-      fetch: vi.fn(async () => jsonResponse(data)),
-      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
-    };
-    const disconnect = connectQuotaSummaryApi(api);
+    const machine = serve(vi.fn(async () => jsonResponse(data)));
+    const disconnect = connectQuotaSummary();
     try {
-      const mounted = mount(<QuotaPanel api={api} locale="en" labelId="quota" />);
+      const mounted = mount(<QuotaPanel locale="en" labelId="quota" />);
       root = mounted.root;
       await flushMicrotasks();
       const sections = mounted.host.querySelectorAll('[data-provider="antigravity"]');
@@ -107,7 +125,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         expect(budget.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
       }
       expect(budgets[0]?.querySelector(".quota-meter__percent")?.getAttribute("title")).toContain("0% left");
-      expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.map((w) => w.usedPercent))
+      expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "antigravity")?.windows?.map((w) => w.usedPercent))
         .toEqual([13.703924417495728, 52.19876766204834]);
     } finally {
       disconnect();
@@ -115,14 +133,14 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
   });
 
   it("keeps a rounded 100% distinct from an account at its limit", () => {
-    const api: ClientApiCapability = { fetch: vi.fn(), subscribe: vi.fn(), resync: vi.fn() };
+    const machine = serve(vi.fn());
     const t = getT("en");
     const mounted = mount(null);
     root = mounted.root;
     for (const [usedPercent, atLimit] of [[99.999999, false], [100, true]] as const) {
       const quota: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent }] };
       const accounts = { revision: 1, selectedId: "primary", rows: [{ id: "primary", primary: true, shortTag: "AB23", quota }] };
-      act(() => { mounted.root.render(<ProviderAccounts provider="codex" api={api} accounts={accounts} t={t} />); });
+      act(() => { mounted.root.render(<ProviderAccounts provider="codex" accounts={accounts} t={t} />); });
       expect(mounted.host.textContent).toContain("100%");
       expect(mounted.host.textContent?.includes(t("quota.accounts.limit"))).toBe(atLimit);
       const data = baseSummary(quota);
@@ -151,17 +169,13 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         fetchedAt: t0,
       } satisfies ProviderDto);
 
-    const api: ClientApiCapability = {
-      fetch: vi.fn(async (path: string, init?: RequestInit) => {
-        calls.push({ path, method: init?.method ?? "GET", body: init?.body });
-        if (path === "quota/antigravity/refresh") return nextAgyResponse();
-        return jsonResponse(baseSummary(undefined, { status: "ok", windows: [{ id: "session", usedPercent: claudeUsed }], fetchedAt: t0 }));
-      }),
-      subscribe: vi.fn(() => () => {}),
-      resync: vi.fn(),
-    };
+    const machine = serve(vi.fn(async (path: string, init?: RequestInit) => {
+      calls.push({ path, method: init?.method ?? "GET", body: init?.body });
+      if (path === "quota/antigravity/refresh") return nextAgyResponse();
+      return jsonResponse(baseSummary(undefined, { status: "ok", windows: [{ id: "session", usedPercent: claudeUsed }], fetchedAt: t0 }));
+    }));
 
-    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    const mounted = mount(createElement(QuotaPanel, { locale: "en", labelId: "q-title" }));
     root = mounted.root;
     await flushMicrotasks();
 
@@ -214,7 +228,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(agySection().querySelector(".quota-strip--error")).toBeNull();
 
     // Toolbar readings still surface the cached Antigravity window in stale state
-    const staleData = getQuotaSummarySnapshot().data;
+    const staleData = getQuotaSummarySnapshot(machine).data;
     const readings = toolbarReadings(staleData, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT);
     const agyReading = readings.find((r) => r.id === "antigravity")!;
     expect(agyReading.lines.map((line) => line.usedPercent)).toEqual([25]);
@@ -281,12 +295,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
         },
       ],
     };
-    const api: ClientApiCapability = {
-      fetch: vi.fn(async () => jsonResponse(baseSummary(agy))),
-      subscribe: vi.fn(() => () => {}),
-      resync: vi.fn(),
-    };
-    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-risk" }));
+    const machine = serve(vi.fn(async () => jsonResponse(baseSummary(agy))));
+    const mounted = mount(createElement(QuotaPanel, { locale: "en", labelId: "q-risk" }));
     root = mounted.root;
     await flushMicrotasks();
 
@@ -328,17 +338,14 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       };
     };
     const pending: ((response: Response) => void)[] = [];
-    const api: ClientApiCapability = {
-      fetch: (path) => path.endsWith("/auth")
-        ? Promise.resolve(jsonResponse({ provider: path.split("/")[1], status: "signed_in" }))
-        : new Promise<Response>((resolve) => pending.push(resolve)),
-      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
-    };
-    const reconnect = vi.spyOn(events, "subscribeConsoleReconnect");
-    const disconnect = connectQuotaSummaryApi(api);
-    const release = panel ? undefined : holdQuotaSummary();
+    const machine = serve((path) => path.endsWith("/auth")
+      ? Promise.resolve(jsonResponse({ provider: path.split("/")[1], status: "signed_in" }))
+      : new Promise<Response>((resolve) => pending.push(resolve)));
+    const reconnect = vi.spyOn(events, "subscribeLiveConsoleReconnect");
+    const disconnect = connectQuotaSummary();
+    const release = panel ? undefined : holdQuotaSummary(machine);
     try {
-      if (panel) root = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" })).root;
+      if (panel) root = mount(createElement(QuotaPanel, { locale: "en", labelId: "q-title" })).root;
       const reply = async (index: number, data: QuotaSummaryDto) => {
         await act(async () => { pending[index]!(jsonResponse(data)); });
       };
@@ -348,25 +355,25 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       }
       const old = initial ? 0 : 1;
       expect(pending).toHaveLength(old + 1); // 첫 조회 또는 이전 연결의 폴링이 아직 미완료다.
-      act(() => reconnect.mock.calls[0]![0]());
+      act(() => reconnect.mock.calls[0]![0](machine));
       expect(pending).toHaveLength(old + 2);
       const replyFromOldConnection = async () => {
-        const before = getQuotaSummarySnapshot();
+        const before = getQuotaSummarySnapshot(machine);
         vi.advanceTimersByTime(1000);
         await reply(old, summary(8, 91, 22));
-        expect(getQuotaSummarySnapshot()).toEqual(before); // checkedAt도 이전 응답으로 바뀌지 않는다.
+        expect(getQuotaSummarySnapshot(machine)).toEqual(before); // checkedAt도 이전 응답으로 바뀌지 않는다.
       };
       if (oldFirst) await replyFromOldConnection();
       await reply(old + 1, summary(revision, 1, 46));
-      expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 1, 46));
+      expect(getQuotaSummarySnapshot(machine).data).toEqual(summary(revision, 1, 46));
       if (!oldFirst) await replyFromOldConnection();
       if (panel) expect(document.querySelector('[data-provider="codex"]')?.textContent).toContain("46%");
-      const older = refreshAccountSummary(api, false);
-      const newer = refreshAccountSummary(api, false);
+      const older = refreshAccountSummary(machine, false);
+      const newer = refreshAccountSummary(machine, false);
       await reply(old + 3, summary(revision, 3, 65));
       await reply(old + 2, summary(revision, 2, 57));
       await Promise.all([older, newer]);
-      expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 3, 65));
+      expect(getQuotaSummarySnapshot(machine).data).toEqual(summary(revision, 3, 65));
     } finally {
       release?.();
       disconnect();
@@ -379,22 +386,19 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     let signedIn = true;
     let authRevision = "observed-a";
     let finishOldRefresh!: (response: Response) => void;
-    const api: ClientApiCapability = {
-      fetch: async (path, init) => {
-        if (path === "quota/antigravity/refresh") return new Promise((resolve) => { finishOldRefresh = resolve; });
-        if (init?.method === "POST") {
-          mutations.push([path, JSON.parse(String(init.body))]);
-          if (path === "quota/antigravity/logout") signedIn = false;
-        }
-        if (path === "quota/claude/auth") return jsonResponse({ provider: "claude", status: "signed_in" });
-        if (path.startsWith("quota/antigravity/")) return jsonResponse({ provider: "antigravity", ...(signedIn ? { status: "signed_in", authRevision } : { status: "signed_out" }) });
-        return jsonResponse(baseSummary(signedIn
-          ? { status: "ok", windows: [{ id: "session", usedPercent: 42 }] }
-          : { status: "signed_out" }, { status: "not_connected" }));
-      },
-      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
-    };
-    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    const machine = serve(async (path, init) => {
+      if (path === "quota/antigravity/refresh") return new Promise((resolve) => { finishOldRefresh = resolve; });
+      if (init?.method === "POST") {
+        mutations.push([path, JSON.parse(String(init.body))]);
+        if (path === "quota/antigravity/logout") signedIn = false;
+      }
+      if (path === "quota/claude/auth") return jsonResponse({ provider: "claude", status: "signed_in" });
+      if (path.startsWith("quota/antigravity/")) return jsonResponse({ provider: "antigravity", ...(signedIn ? { status: "signed_in", authRevision } : { status: "signed_out" }) });
+      return jsonResponse(baseSummary(signedIn
+        ? { status: "ok", windows: [{ id: "session", usedPercent: 42 }] }
+        : { status: "signed_out" }, { status: "not_connected" }));
+    });
+    const mounted = mount(createElement(QuotaPanel, { locale: "en", labelId: "q-title" }));
     root = mounted.root;
     await flushMicrotasks();
     const signOut = () => mounted.host.querySelector<HTMLButtonElement>('[data-provider="antigravity"] .quota-cli-logout')!.click();
@@ -415,8 +419,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(mutations).toEqual([["quota/antigravity/logout", { confirmed: true, authRevision: "observed-b" }]]);
     finishOldRefresh(jsonResponse({ status: "ok", windows: [{ id: "session", usedPercent: 79 }] }));
     await flushMicrotasks();
-    expect(getQuotaSummarySnapshot().data?.providers.antigravity).toEqual({ status: "signed_out" });
-    expect(getQuotaSummarySnapshot().data?.providers.claude.status).toBe("not_connected");
+    expect(getQuotaSummarySnapshot(machine).data?.providers.antigravity).toEqual({ status: "signed_out" });
+    expect(getQuotaSummarySnapshot(machine).data?.providers.claude.status).toBe("not_connected");
   });
 
   it("targets only the expired Claude home for reauthentication and logout, even when Codex has the same ID", async () => {
@@ -425,24 +429,21 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     const accounts = { revision: 1, selectedId: null, rows: [{ ...row, quota: { status: "signed_out" as const } }] };
     const codexAccounts = { revision: 1, selectedId: row.id, rows: [{ ...row, quota: providers.codex }] };
     const requests: [string, unknown][] = [];
-    const api: ClientApiCapability = {
-      fetch: async (path, init) => {
-        requests.push([path, JSON.parse(String(init?.body))]);
-        if (path === "quota/claude/start") return jsonResponse({
-          loginId: "one", userCode: "", verificationUri: "https://example.test/login", expiresAt: Date.now() + 60_000,
-        });
-        return jsonResponse({ providers, codexAccounts, claudeAccounts: { ...accounts, revision: 2, rows: [] } });
-      },
-      subscribe: vi.fn(), resync: vi.fn(),
-    };
-    const mounted = mount(<ProviderAccounts provider="claude" accounts={accounts} api={api} t={getT("en")} />);
+    const machine = serve(async (path, init) => {
+      requests.push([path, JSON.parse(String(init?.body))]);
+      if (path === "quota/claude/start") return jsonResponse({
+        loginId: "one", userCode: "", verificationUri: "https://example.test/login", expiresAt: Date.now() + 60_000,
+      });
+      return jsonResponse({ providers, codexAccounts, claudeAccounts: { ...accounts, revision: 2, rows: [] } });
+    });
+    const mounted = mount(<ProviderAccounts provider="claude" accounts={accounts} t={getT("en")} />);
     root = mounted.root;
     const actions = mounted.host.querySelectorAll<HTMLButtonElement>(".quota-account-actions button");
     act(() => actions[0]!.click());
     await flushMicrotasks();
-    expect(getLoginStates().claude).toMatchObject({ phase: "pending", userCode: "" });
-    cancelLogin(api, "claude");
-    expect(getLoginStates().claude.phase).toBe("idle");
+    expect(getLoginStates(machine).claude).toMatchObject({ phase: "pending", userCode: "" });
+    cancelLogin(machine, "claude");
+    expect(getLoginStates(machine).claude.phase).toBe("idle");
     act(() => actions[1]!.click());
     act(() => mounted.host.querySelector<HTMLButtonElement>(".quota-account-confirm .quota-account-choice")!.click());
     await flushMicrotasks();
@@ -451,7 +452,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       ["quota/claude/cancel", { loginId: "one" }],
       ["quota/claude/logout", { id: row.id }],
     ]);
-    expect(getQuotaSummarySnapshot().data).toMatchObject({ codexAccounts, claudeAccounts: { rows: [] } });
+    expect(getQuotaSummarySnapshot(machine).data).toMatchObject({ codexAccounts, claudeAccounts: { rows: [] } });
   });
 
   it("keeps the new Codex selection and refreshed Antigravity value when an older summary arrives last", async () => {
@@ -466,17 +467,14 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     let finishRead!: (res: Response) => void;
     let finishSwitch!: (res: Response) => void;
     let first = true;
-    const api: ClientApiCapability = {
-      fetch: async (path) => {
-        if (path === "quota/codex/select") return new Promise<Response>((resolve) => { finishSwitch = resolve; });
-        if (path === "quota/antigravity/refresh") return jsonResponse({ status: "ok", fetchedAt: 2500 });
-        if (!first) return new Promise<Response>((resolve) => { finishRead = resolve; });
-        first = false;
-        return jsonResponse(initial);
-      },
-      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
-    };
-    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    const machine = serve(async (path) => {
+      if (path === "quota/codex/select") return new Promise<Response>((resolve) => { finishSwitch = resolve; });
+      if (path === "quota/antigravity/refresh") return jsonResponse({ status: "ok", fetchedAt: 2500 });
+      if (!first) return new Promise<Response>((resolve) => { finishRead = resolve; });
+      first = false;
+      return jsonResponse(initial);
+    });
+    const mounted = mount(createElement(QuotaPanel, { locale: "en", labelId: "q-title" }));
     root = mounted.root;
     await flushMicrotasks();
     const toggle = mounted.host.querySelector<HTMLButtonElement>('[data-provider="codex"] button[aria-expanded]')!;
@@ -488,40 +486,31 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     await flushMicrotasks();
     finishRead(jsonResponse(initial));
     await flushMicrotasks();
-    expect(getQuotaSummarySnapshot().data).toMatchObject({
+    expect(getQuotaSummarySnapshot(machine).data).toMatchObject({
       codexAccounts: { selectedId: "other" }, providers: { codex: extra, antigravity: { fetchedAt: 2500 } },
     });
-    act(choose);
-    act(() => { resetUnmigratedStoresForConnectionSwitch(); });
-    finishSwitch(jsonResponse(initial));
-    await flushMicrotasks();
-    expect(getQuotaSummarySnapshot().data).toBeNull();
   });
 
-  it("preserves both summary and Antigravity updates across either response order, isolates GET failure, deduplicates in-flight POST, and drops late POST across server switch", async () => {
+  it("preserves both summary and Antigravity updates across either response order, isolates GET failure, deduplicates in-flight POST, and keeps a late POST on the machine it was sent to", async () => {
     const t1 = Date.now();
     let resolveSummary!: (res: Response) => void;
     let resolveAgyPost!: (res: Response) => void;
     let summaryCount = 0;
     let agyPostCount = 0;
 
-    const api: ClientApiCapability = {
-      fetch: vi.fn((path: string) => {
-        if (path === "quota/antigravity/refresh") {
-          agyPostCount += 1;
-          return new Promise<Response>((resolve) => { resolveAgyPost = resolve; });
-        }
-        summaryCount += 1;
-        if (summaryCount === 1) {
-          return Promise.resolve(jsonResponse(baseSummary({ status: "not_connected" })));
-        }
-        return new Promise<Response>((resolve) => { resolveSummary = resolve; });
-      }),
-      subscribe: vi.fn(() => () => {}),
-      resync: vi.fn(),
-    };
+    const machine = serve(vi.fn((path: string) => {
+      if (path === "quota/antigravity/refresh") {
+        agyPostCount += 1;
+        return new Promise<Response>((resolve) => { resolveAgyPost = resolve; });
+      }
+      summaryCount += 1;
+      if (summaryCount === 1) {
+        return Promise.resolve(jsonResponse(baseSummary({ status: "not_connected" })));
+      }
+      return new Promise<Response>((resolve) => { resolveSummary = resolve; });
+    }));
 
-    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    const mounted = mount(createElement(QuotaPanel, { locale: "en", labelId: "q-title" }));
     root = mounted.root;
     await flushMicrotasks();
 
@@ -533,7 +522,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(agySection().textContent).toContain("Reading Antigravity usage…");
     act(() => { globalRefresh.click(); });
     expect(agyPostCount).toBe(1);
-    expect(getAntigravityRefreshState().inFlight).toBe(true);
+    expect(getAntigravityRefreshState(machine).inFlight).toBe(true);
 
     resolveAgyPost(jsonResponse({
       status: "ok",
@@ -541,7 +530,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       fetchedAt: t1,
     } satisfies ProviderDto));
     await flushMicrotasks();
-    expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(25);
+    expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "antigravity")?.windows?.[0]?.usedPercent).toBe(25);
 
     // Slow GET resolves later with stale antigravity + updated claude(40%) — must keep both 25% and 40%
     const summaryOrderA = baseSummary(
@@ -550,8 +539,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     );
     resolveSummary(jsonResponse(summaryOrderA));
     await flushMicrotasks();
-    expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(25);
-    expect(providerDtoOf(getQuotaSummarySnapshot().data, "claude")?.windows?.[0]?.usedPercent).toBe(40);
+    expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "antigravity")?.windows?.[0]?.usedPercent).toBe(25);
+    expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "claude")?.windows?.[0]?.usedPercent).toBe(40);
 
     // 2. Order B: GET finishes FIRST, then POST finishes in the same microtask turn before passive effects flush
     act(() => { globalRefresh.click(); });
@@ -568,8 +557,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       fetchedAt: t1 + 1_000,
     } satisfies ProviderDto));
     await flushMicrotasks();
-    expect(providerDtoOf(getQuotaSummarySnapshot().data, "claude")?.windows?.[0]?.usedPercent).toBe(55);
-    expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(60);
+    expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "claude")?.windows?.[0]?.usedPercent).toBe(55);
+    expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "antigravity")?.windows?.[0]?.usedPercent).toBe(60);
     expect(mounted.host.querySelector<HTMLElement>('[data-provider="claude"]')?.textContent).toContain("55%");
     expect(agySection().textContent).toContain("60%");
 
@@ -583,27 +572,28 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       fetchedAt: t1 + 2_000,
     } satisfies ProviderDto));
     await flushMicrotasks();
-    expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(72);
+    expect(providerDtoOf(getQuotaSummarySnapshot(machine).data, "antigravity")?.windows?.[0]?.usedPercent).toBe(72);
     expect(agySection().textContent).toContain("72%");
 
-    // 4. Start another refresh, then switch servers before POST finishes -> late response must be dropped
+    // 4. 답이 오기 전에 다른 머신을 보여도, 늦은 답은 물어본 머신에만 쓰이고 돌아오면 바로 보인다.
+    const other = createMachine("other", () => new Promise<Response>(() => undefined));
     act(() => { globalRefresh.click(); });
     expect(agyPostCount).toBe(4);
-    act(() => { resetUnmigratedStoresForConnectionSwitch(); });
-    expect(getQuotaSummarySnapshot().data).toBeNull();
-    expect(getAntigravityRefreshState().inFlight).toBe(false);
-
+    act(() => { mounted.root.render(<MachineScope machine={other}><QuotaPanel locale="en" labelId="q-title" /></MachineScope>); });
+    expect(mounted.host.textContent).not.toContain("72%");
     resolveAgyPost(jsonResponse({
       status: "ok",
       windows: [{ id: "session", usedPercent: 99 }],
       fetchedAt: t1 + 10_000,
     } satisfies ProviderDto));
     await flushMicrotasks();
-    expect(getQuotaSummarySnapshot().data).toBeNull();
+    expect(getQuotaSummarySnapshot(other).data).toBeNull();
+    act(() => { mounted.root.render(<MachineScope machine={machine}><QuotaPanel locale="en" labelId="q-title" /></MachineScope>); });
+    expect(agySection().textContent).toContain("99%");
   });
 
   it("renders unified single-account rows in models layout without a Claude usage switch, and clears stale emails on auth transitions", async () => {
-    let claudeAuth: Record<string, unknown> = {
+    const claudeAuth: Record<string, unknown> = {
       provider: "claude",
       status: "signed_in",
       email: "claude-user@example.test",
@@ -618,15 +608,11 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       email: "agy-user@example.test",
       authRevision: "rev-a1",
     };
-    const api: ClientApiCapability = {
-      fetch: vi.fn(async (path: string) => {
-        if (path === "quota/claude/auth") return jsonResponse(claudeAuth);
-        if (path === "quota/antigravity/auth") return jsonResponse(agyAuth);
-        return jsonResponse(baseSummary());
-      }),
-      subscribe: vi.fn(() => () => {}),
-      resync: vi.fn(),
-    };
+    const machine = serve(vi.fn(async (path: string) => {
+      if (path === "quota/claude/auth") return jsonResponse(claudeAuth);
+      if (path === "quota/antigravity/auth") return jsonResponse(agyAuth);
+      return jsonResponse(baseSummary());
+    }));
     const claudeQuota: ProviderDto = {
       status: "ok",
       plan: "Claude Max",
@@ -644,8 +630,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     };
     const t = getT("en");
     const renderBoth = () => createElement("div", null,
-      createElement(CliAuthControls, { provider: "claude", api, status: "ok", quota: claudeQuota, layout: "models", t }),
-      createElement(CliAuthControls, { provider: "antigravity", api, status: "ok", quota: agyQuota, layout: "models", t }),
+      createElement(CliAuthControls, { provider: "claude", status: "ok", quota: claudeQuota, layout: "models", t }),
+      createElement(CliAuthControls, { provider: "antigravity", status: "ok", quota: agyQuota, layout: "models", t }),
     );
     const mounted = mount(renderBoth());
     root = mounted.root;
@@ -686,10 +672,9 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(agyRow().textContent).not.toContain("leaked@example.test");
     expect(agyRow().textContent).toContain("Sign in");
 
-    // Server switch clears cached auth and emails immediately.
-    claudeAuth = { provider: "claude", status: "unknown" };
-    agyAuth = { provider: "antigravity", status: "unknown" };
-    act(() => { resetUnmigratedStoresForConnectionSwitch(); });
+    // 다른 머신을 보이면 앞 머신의 이메일은 남지 않는다.
+    const other = createMachine("other", async () => jsonResponse({ provider: "claude", status: "unknown" }));
+    act(() => { mounted.root.render(<MachineScope machine={other}>{renderBoth()}</MachineScope>); });
     expect(mounted.host.textContent).not.toContain("claude-user@example.test");
     await flushMicrotasks();
     expect(mounted.host.textContent).not.toContain("claude-user@example.test");

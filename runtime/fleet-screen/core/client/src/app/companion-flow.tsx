@@ -1,4 +1,4 @@
-import { getState } from "../integration/store.js";
+import { getChromeState } from "../integration/store.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
@@ -180,7 +180,7 @@ export function CompanionFlow({ navigation, shown, onLeave }: {
       const root = rootRef.current;
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !root) return;
       const focused = document.activeElement;
-      if (getState().objectiveRecordSearchOpen || root.inert || focused !== null && focused !== document.body && !root.contains(focused) && !focused.matches(".companion-flow-admiral")) return;
+      if (getChromeState().objectiveRecordSearchOpen || root.inert || focused !== null && focused !== document.body && !root.contains(focused) && !focused.matches(".companion-flow-admiral")) return;
       if (getConsoleAreaPopupRoot()?.childElementCount || root.querySelector("[data-holds-escape]")) return;
       event.preventDefault();
       leave.current();

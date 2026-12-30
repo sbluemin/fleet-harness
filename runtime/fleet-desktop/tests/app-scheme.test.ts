@@ -517,7 +517,7 @@ function readFleetScreenRouteContract(): {
   const testDir = path.dirname(fileURLToPath(import.meta.url));
   const fleetScreenRoot = path.resolve(testDir, "../../fleet-screen");
   const appPath = path.join(fleetScreenRoot, "core/client/src/app/app.tsx");
-  const serverRoutePath = path.join(fleetScreenRoot, "core/client/src/runtime/server-route.ts");
+  const serverRoutePath = path.join(fleetScreenRoot, "core/client/src/runtime/fleet-route.ts");
 
   const appSource = ts.createSourceFile(appPath, fs.readFileSync(appPath, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const screenRouteMap: Record<string, string> = {};
@@ -636,7 +636,7 @@ function readFleetScreenRouteContract(): {
   );
   let defaultServerRoutePathname = "";
   const scanServerRoute = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "DEFAULT_SERVER_ROUTE" && node.initializer) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "DEFAULT_FLEET_ROUTE" && node.initializer) {
       const obj = unwrapExpression(node.initializer);
       if (ts.isObjectLiteralExpression(obj)) {
         for (const prop of obj.properties) {
@@ -709,7 +709,7 @@ describe("fleet-screen route & desktop entry URL allowlist drift guard", () => {
       expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${target}/sample`, "main")).toBe(true);
     }
 
-    // Default restored server route in fleet-screen server-route.ts must be allowed for "main"
+    // Default restored server route in fleet-screen fleet-route.ts must be allowed for "main"
     expect(contract.defaultServerRoutePathname).toMatch(/^\//u);
     expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${contract.defaultServerRoutePathname}`, "main")).toBe(true);
     expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${contract.defaultServerRoutePathname}?op=restored`, "main")).toBe(true);

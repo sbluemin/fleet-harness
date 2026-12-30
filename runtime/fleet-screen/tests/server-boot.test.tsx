@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { selectConsole } from "./console-menu.js";
+import { bindFleetForTest, getFleetLead, getFleetMachines, requestTo } from "../core/client/src/runtime/fleet.js";
+import { openFleet } from "./console-menu.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,12 +11,8 @@ import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
-import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
-import {
-  createFakeDeviceStorage,
-  createFakeScreenSlots,
-  createFakeServerConnection,
-} from "../core/client/src/runtime/fake-slots.js";
+import { getServerConsoleState, openKeyboardShortcuts, setServerConsoleState } from "../core/client/src/integration/store.js";
+import { createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import {
   useOptionalScreenSlots,
   useOptionalScreenStorage,
@@ -40,15 +37,9 @@ import {
   resetServerBootState,
   runServerBootHooks,
 } from "../core/client/src/runtime/server-boot.js";
-import {
-  bindActiveServerForTest,
-  createServerBucket,
-  getActiveServer,
-  requestServer,
-  subscribeActiveServer,
-} from "../core/client/src/runtime/server-bucket.js";
-import { createServerStore, isNoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
+import { getConversationMachine, moveConversation, onConversationMoved } from "../core/client/src/runtime/conversation-machine.js";
+import { chooseMachine, getChosenMachine } from "../core/client/src/runtime/machine-choice.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -77,7 +68,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     resetRegisteredServerBootHooksForTest();
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    setState({
+    setServerConsoleState(getFleetLead(), {
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
@@ -257,10 +248,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       const [alphaObjectivesStream] = [...connA.openStreams];
       expect(alphaObjectivesStream).not.toBeUndefined();
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
-      expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
+      expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
 
       // Select Closed Beta through the mount runtime
-      selectConsole(activeHandle, { id: "srv-closed-b" });
+      openFleet(activeHandle, { id: "srv-closed-b" });
 
       // Advance 10 full seconds (past the 6s cold-start status recheck timer too!)
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
@@ -274,7 +265,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connA.openStreams.size).toBe(1);
       expect(connA.openStreams.has(alphaObjectivesStream!)).toBe(true);
       // Zero data from Server A leaked into active state or DOM
-      expect(getState().objectiveRecords).toEqual([]);
+      expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
       expect(root.textContent).not.toContain("Alpha Secret Task");
       // Zero error toasts or notices
       expect(root.querySelector('[role="alert"]')).toBeNull();
@@ -291,7 +282,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(connA.openStreams.has(alphaObjectivesStream!)).toBe(true);
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
-      expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
+      expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
     } finally {
       if (activeHandle) {
         const handle = activeHandle;
@@ -390,17 +381,17 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     try {
       act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const storeA = getActiveServer()!;
+      const storeA = getFleetLead()!;
       expect(storeA.id).toBe("srv-late-a");
       expect(resolveAlphaRecords).toBeTypeOf("function");
 
-      const originatingPromise = requestServer("/api/v1/originating-in-flight-test", undefined, storeA);
+      const originatingPromise = requestTo(storeA, "/api/v1/originating-in-flight-test");
       expect(resolveAlphaOriginating).toBeTypeOf("function");
 
       // Switch Alpha -> Beta through the mount runtime BEFORE Alpha's boot snapshots and originating request resolve
-      selectConsole(activeHandle, { id: "srv-late-b" });
+      openFleet(activeHandle, { id: "srv-late-b" });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const storeB = getActiveServer()!;
+      const storeB = getFleetLead()!;
       expect(storeB.id).toBe("srv-late-b");
 
       // 1) core:sse stayed open on departed Alpha while agent handle switched away to Beta (1 handle remaining on Alpha)
@@ -423,11 +414,11 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       // 3) Alpha's late boot responses landed strictly in Alpha's bucket; Beta's bucket and active state are untouched
       expect(getServerConsoleState(storeA).objectiveRecords.map((r) => r.id)).toEqual(["late-alpha-obj"]);
       expect(getServerConsoleState(storeB).objectiveRecords).toEqual([]);
-      expect(getState().objectiveRecords).toEqual([]);
+      expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
 
-      // 4) Originating-server request completes cleanly for Alpha while new requestServer() routes to active Beta
+      // 4) Originating-server request completes cleanly for Alpha while a new one goes to Beta
       expect(await (await originatingPromise).json()).toEqual({ from: "alpha" });
-      const betaRes = await requestServer("/api/v1/status");
+      const betaRes = await requestTo(storeB, "/api/v1/status");
       expect((await betaRes.json()).name).toBe("Clean Beta");
     } finally {
       if (activeHandle) {
@@ -444,11 +435,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
   it("dismisses open modals/menus/toasts, applies inert/aria-hidden, suppresses global shortcuts, and keeps server switcher clickable when StoppedConnectionOverlay rises", async () => {
     vi.useFakeTimers();
 
-    const makeServer = (id: string, label: string, accessPath?: "ssh") => createFakeServerConnection({
+    const makeServer = (id: string, label: string) => createFakeServerConnection({
       id,
       kind: id === "srv-ov-a" ? "home" : "remote",
       label,
-      ...(accessPath ? { accessPath } : {}),
       status: "open",
       onRequest: (reqPath) => {
         if (reqPath === "/api/v1/settings/global") {
@@ -485,9 +475,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     const connA = makeServer("srv-ov-a", "Overlay Alpha");
     const connB = makeServer("srv-ov-b", "Overlay Beta");
-    const connMachine = makeServer("srv-ov-m", "build-server", "ssh");
     const bundle = createFakeScreenSlots({
-      connections: [connA, connB, connMachine],
+      connections: [connA, connB],
       home: connA,
       withManaged: true,
       routeBase: "",
@@ -535,7 +524,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         openKeyboardShortcuts();
       });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
-      expect(getState().keyboardShortcutsOpen).toBe(true);
+      expect(getServerConsoleState(getFleetLead()).keyboardShortcutsOpen).toBe(true);
       expect(root.querySelector(".console-shell > .app-toast-host")).not.toBeNull();
 
       // Transition to unauthorized -> StoppedConnectionOverlay rises with opaque scrim, NOT via PopupLayerSlot
@@ -555,7 +544,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
       // Open PopupPortal menu, modal, and toast host dismissed/suppressed
       expect(root.querySelector('[role="menu"]')).toBeNull();
-      expect(getState().keyboardShortcutsOpen).toBe(false);
+      expect(getServerConsoleState(getFleetLead()).keyboardShortcutsOpen).toBe(false);
       expect(root.querySelector(".console-shell > .app-toast-host")).toBeNull();
       for (const toastHost of root.querySelectorAll(".app-toast-host")) {
         expect(toastHost.textContent).toBe("");
@@ -565,12 +554,12 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
       });
-      expect(getState().objectiveRecordSearchOpen).toBe(false);
+      expect(getServerConsoleState(getFleetLead()).objectiveRecordSearchOpen).toBe(false);
 
       // A managed stop is not a lost link. Keep the offline transport constant and change only the supervisor state.
       act(() => {
         connA.status.set("reconnecting");
-        setState({ connection: "offline", connectionLostAt: Date.now() - 15_000 });
+        setServerConsoleState(getFleetLead(), { connection: "offline", connectionLostAt: Date.now() - 15_000 });
       });
       for (const lifecycle of ["stopped", "starting", "failed", "running"] as const) {
         act(() => { bundle.managed!.states.set(new Map([[connA.id, { lifecycle, actions: [] }]])); });
@@ -581,7 +570,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
       // Transition to closed while link banner is offline -> banner keeps status text but hides duplicate ReconnectButton (strictly 1 Reconnect button on screen)
       act(() => {
-        setState({ connection: "offline", connectionLostAt: Date.now() - 15_000 });
+        setServerConsoleState(getFleetLead(), { connection: "offline", connectionLostAt: Date.now() - 15_000 });
         connA.status.set("closed");
       });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
@@ -603,12 +592,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       // In-card server switcher sits inside the StoppedConnectionOverlay above inert App and stays clickable to jump straight to Beta
       const betaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-ov-b"]');
       expect(betaBtn).not.toBeNull();
-      // The home Console stopping must not strand the running machines of its own fleet.
-      expect(root.querySelector('.screen-status-switch-btn[data-server-id="srv-ov-m"]')?.textContent).toBe("build-server");
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
-      expect(getActiveServer()?.id).toBe("srv-ov-b");
+      expect(getFleetLead()?.id).toBe("srv-ov-b");
     } finally {
       if (activeHandle) {
         const handle = activeHandle;
@@ -672,12 +659,12 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     });
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
     const store = createServerStore({ connection: conn, screenStorage: storage });
-    const unbind = bindActiveServerForTest(store);
+    const unbind = bindFleetForTest(store);
     const longLivedCaller = new AbortController();
 
     try {
       for (let i = 0; i < 50; i += 1) {
-        const res = await requestServer(`/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
+        const res = await requestTo(store, `/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
         // Half read body, half inspect status and discard body — neither may leak abort listeners
         if (i % 2 === 0) await res.json();
       }
@@ -697,7 +684,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     }
   });
 
-  it("isolates router position per server (core:route) so Server B receives 0 requests containing Server A's objective/commodore ids and restores each server's route on return", async () => {
+  it("keeps a router position per fleet so Fleet B receives 0 requests containing Fleet A's objective/commodore ids and restores each fleet's route on return", async () => {
     vi.useFakeTimers();
 
     const makeServer = (id: string, label: string, version: string, objId: string, commId: string) => createFakeServerConnection({
@@ -770,19 +757,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       "/console/objectives?op=obj-alpha-secret&focus=alpha-view",
     );
 
-    // Register a (다) reset callback that synchronously fires transitional HTTP requests (mimicking
-    // objectives-state describe + objective-view-state attachment discard) — must hit NoActiveConnectionError
-    // and send 0 requests to Server B!
-    const resetErrors: unknown[] = [];
-    const unregisterResetProbe = registerConnectionSwitchReset("test:reset-probe-no-leak", () => {
-      void requestServer("/api/v1/objectives/records/obj-alpha-secret/describe").catch((err) => {
-        resetErrors.push(err);
-      });
-      void requestServer("/api/v1/agent/attachments/att-alpha-secret", { method: "DELETE" }).catch((err) => {
-        resetErrors.push(err);
-      });
-    });
-
     const connA = makeServer("srv-route-a", "Route Alpha", "0.11.0-alpha", "obj-alpha-secret", "comm-alpha-secret");
     const connB = makeServer("srv-route-b", "Route Beta", "0.11.1-beta", "obj-beta-only", "comm-beta-only");
     const bundle = createFakeScreenSlots({
@@ -819,25 +793,21 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     try {
       act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-      const initialShell = root.querySelector(".console-shell");
-      expect(initialShell).not.toBeNull();
       // Shared desktop path consumes one-shot `?op=obj-alpha-secret` into Server A's active objective
       // while keeping Server A's remaining route query (`?focus=alpha-view`).
-      expect(getState().activeObjectiveId).toBe("obj-alpha-secret");
+      expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-alpha-secret");
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("?focus=alpha-view");
 
       // Switch Alpha -> Beta through the shared mount runtime
-      selectConsole(activeHandle, { id: "srv-route-b" });
+      openFleet(activeHandle, { id: "srv-route-b" });
       await act(async () => { await vi.advanceTimersByTimeAsync(450); });
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("");
 
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-      expect(getActiveServer()?.id).toBe("srv-route-b");
-      expect(getState().activeObjectiveId).not.toBe("obj-alpha-secret");
-      // <App /> stays mounted (0 remounts)
-      expect(root.querySelector(".console-shell")).toBe(initialShell);
+      expect(getFleetLead()?.id).toBe("srv-route-b");
+      expect(getServerConsoleState(getFleetLead()).activeObjectiveId).not.toBe("obj-alpha-secret");
 
       // CRITICAL: ZERO requests on Server B may mention Server A's objective/commodore/attachment IDs
       const leakedRequestsToB = connB.requests.filter((req) => {
@@ -850,8 +820,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
           || bodyText.includes("att-alpha-secret");
       });
       expect(leakedRequestsToB).toEqual([]);
-      expect(resetErrors.length).toBeGreaterThanOrEqual(2);
-      expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
 
       // Navigate Server B to a distinct objectives query route
       act(() => { navigateConsoleRoute("/objectives", "?tab=beta-view"); });
@@ -860,24 +828,21 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(window.location.search).toBe("?tab=beta-view");
 
       // Return to Server A -> restores A's saved route and focused objective
-      selectConsole(activeHandle, { id: "srv-route-a" });
+      openFleet(activeHandle, { id: "srv-route-a" });
       await act(async () => { await vi.advanceTimersByTimeAsync(450); });
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("?focus=alpha-view");
-      expect(getState().activeObjectiveId).toBe("obj-alpha-secret");
+      expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-alpha-secret");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-      expect(root.querySelector(".console-shell")).toBe(initialShell);
 
       // Switch back to Server B -> restores B's saved /objectives?tab=beta-view route without leaking A's objective
-      selectConsole(activeHandle, { id: "srv-route-b" });
+      openFleet(activeHandle, { id: "srv-route-b" });
       await act(async () => { await vi.advanceTimersByTimeAsync(450); });
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("?tab=beta-view");
-      expect(getState().activeObjectiveId).not.toBe("obj-alpha-secret");
+      expect(getServerConsoleState(getFleetLead()).activeObjectiveId).not.toBe("obj-alpha-secret");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-      expect(root.querySelector(".console-shell")).toBe(initialShell);
     } finally {
-      unregisterResetProbe();
       if (activeHandle) {
         const handle = activeHandle;
         activeHandle = null;
@@ -889,248 +854,71 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     }
   });
 
-  it("notifies subscribeActiveServer on A -> B -> closed C -> reopened C -> A so long-lived streams (api.subscribe / agent events pattern) reopen cleanly with 0 opens on closed servers", () => {
+  it("follows the fleet lead with api.subscribe, opens nothing on a closed server and reopens when it comes back", () => {
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
     const connA = createFakeServerConnection({ id: "srv-sub-a", kind: "home", label: "Sub A", status: "open" });
-    const connB = createFakeServerConnection({ id: "srv-sub-b", kind: "remote", label: "Sub B", status: "open" });
-    const connC = createFakeServerConnection({ id: "srv-sub-c", kind: "remote", label: "Sub C", status: "closed" });
+    const connB = createFakeServerConnection({ id: "srv-sub-b", kind: "remote", label: "Sub B", status: "closed" });
     const storeA = createServerStore({ connection: connA, screenStorage: storage });
     const storeB = createServerStore({ connection: connB, screenStorage: storage });
-    const storeC = createServerStore({ connection: connC, screenStorage: storage });
-
-    const events: string[] = [];
     const received: string[] = [];
-
-    bindActiveServerForTest(storeA);
-    const offSub = subscribeActiveServer((store, reason) => {
-      events.push(`${store?.id ?? "null"}:${reason}`);
-    }, { immediate: false });
-    const caps = createClientCapabilities();
-    const stopApiSub = caps.api.subscribe("/agent/events", (msg) => {
-      received.push(String(msg.data));
-    });
-
-    // Initially open on A
-    expect(connA.openStreams.size).toBe(1);
+    bindFleetForTest(storeA);
+    const stop = createClientCapabilities().api.subscribe("/agent/events", (message) => { received.push(String(message.data)); });
     connA.emitEvent("message", "a-1");
-    expect(received).toEqual(["a-1"]);
 
-    // Switch A -> B: A's stream closes, B's stream opens
-    bindActiveServerForTest(storeB);
+    bindFleetForTest(storeB);
     expect(connA.openStreams.size).toBe(0);
+    expect(connB.openStreams.size).toBe(0);
+    connB.status.set("open");
     expect(connB.openStreams.size).toBe(1);
     connB.emitEvent("message", "b-1");
-    expect(received).toEqual(["a-1", "b-1"]);
+    connB.status.set("reconnecting");
+    connB.status.set("open");
+    expect(connB.openStreams.size).toBe(1);
 
-    // Switch B -> closed C: B's stream closes, C opens 0 streams
-    bindActiveServerForTest(storeC);
-    expect(connB.openStreams.size).toBe(0);
-    expect(connC.openStreams.size).toBe(0);
-
-    // Closed C transitions to open -> "reopened" fires and C opens stream
-    connC.status.set("open");
-    expect(connC.openStreams.size).toBe(1);
-    connC.emitEvent("message", "c-1");
-    expect(received).toEqual(["a-1", "b-1", "c-1"]);
-
-    // Transient open -> reconnecting -> open on C does NOT churn the stream
-    connC.status.set("reconnecting");
-    connC.status.set("open");
-    expect(events).toEqual(["srv-sub-b:switch", "srv-sub-c:switch", "srv-sub-c:reopened"]);
-
-    // Return C -> A: C closes, A REOPENS unified events handle and delivers live frames!
-    bindActiveServerForTest(storeA);
-    expect(connC.openStreams.size).toBe(0);
-    expect(connA.openStreams.size).toBe(1);
+    bindFleetForTest(storeA);
     connA.emitEvent("message", "a-2");
-    expect(received).toEqual(["a-1", "b-1", "c-1", "a-2"]);
-
-    // Direct storeA.events on active A also works and cleans up on close
-    const direct = storeA.events();
-    expect(connA.openStreams.size).toBe(2);
-    direct.close();
-    stopApiSub();
-    offSub();
+    expect(received).toEqual(["a-1", "b-1", "a-2"]);
+    stop();
     expect(connA.openStreams.size).toBe(0);
-    bindActiveServerForTest(null);
+    bindFleetForTest(null);
     storeA.dispose();
     storeB.dispose();
-    storeC.dispose();
     storage.dispose();
   });
 
-  it("delivers current active server immediately to late-imported modules and isolates createServerBucket writes without shadow variables", async () => {
-    const okJson = (body: unknown) => new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-    const makeConn = (id: string, kind: "home" | "remote", label: string, status: "open" | "closed") => createFakeServerConnection({
-      id,
-      kind,
-      label,
-      status,
-      onRequest: (reqPath) => {
-        if (reqPath === "/api/v1/settings/global") {
-          return okJson({
-            consolePortMode: "dynamic",
-            consoleStaticPort: null,
-            seenFeatureTours: ["commissioning"],
-            theme: "dark",
-            language: "en",
-          });
-        }
-        if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
-        if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
-        return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
-      },
-    });
-    const connA = makeConn("srv-late-a", "home", "Late A", "open");
-    const connB = makeConn("srv-late-b", "remote", "Late B", "closed");
-    const bundle = createFakeScreenSlots({
-      connections: [connA, connB],
-      home: connA,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-
-    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
-    const prevRangeRect = Range.prototype.getBoundingClientRect;
-    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
-    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      dispatchEvent: () => false,
-    }));
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    vi.stubGlobal("EventSource", class {
-      onmessage: ((e: MessageEvent) => void) | null = null;
-      onerror: (() => void) | null = null;
-      addEventListener() {}
-      removeEventListener() {}
-      close() {}
-    });
-
+  it("keeps one open conversation and one chosen machine per fleet, and falls back to the lead when a machine leaves", () => {
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const make = (id: string, options: { readonly kind?: "home" | "remote"; readonly fleetId?: string } = {}) =>
+      createServerStore({ connection: createFakeServerConnection({ id, kind: "remote", ...options }), screenStorage: storage });
+    const lead = make("lead", { kind: "home" });
+    const ssh = make("ssh", { fleetId: "lead" });
+    const other = make("other");
+    const moves: string[] = [];
+    const off = onConversationMoved((machine, previous) => { moves.push(`${previous.id}>${machine.id}`); });
     try {
-      // 1) Boot mountScreen FIRST (before any lazy-imported module registers)
-      await act(async () => {
-        activeHandle = mountScreenForTest(root, bundle.slots);
-        await Promise.resolve();
-      });
+      bindFleetForTest([lead, ssh]);
+      expect(getFleetMachines().map((server) => server.id)).toEqual(["lead", "ssh"]);
+      moveConversation(ssh);
+      moveConversation(ssh);
+      expect(getConversationMachine()).toBe(ssh);
+      // Opening a conversation does not move the machine picked for Models and Plugins.
+      expect(getChosenMachine()).toBe(lead);
+      chooseMachine(ssh);
+      // A server of another fleet is never a machine of this one.
+      moveConversation(other);
+      chooseMachine(other);
+      expect(getConversationMachine()).toBe(ssh);
+      expect(getChosenMachine()).toBe(ssh);
+      expect(moves).toEqual(["lead>ssh"]);
 
-      // 2) Simulate a module dynamically imported AFTER mountScreen bound srv-late-a (no server switch!)
-      const immediateEvents: string[] = [];
-      const deferredEvents: string[] = [];
-      const disposedIds: string[] = [];
-
-      const offImmediate = subscribeActiveServer((store, reason, previous) => {
-        immediateEvents.push(`${store?.id ?? "null"}:${reason}:${previous?.id ?? "null"}`);
-      });
-      const offDeferred = subscribeActiveServer((store, reason, previous) => {
-        deferredEvents.push(`${store?.id ?? "null"}:${reason}:${previous?.id ?? "null"}`);
-      }, { immediate: false });
-
-      // Immediate default notifies synchronously on registration with current active server
-      expect(immediateEvents).toEqual(["srv-late-a:initial:null"]);
-      expect(deferredEvents).toEqual([]);
-
-      // createServerBucket reads active server directly (no module shadow variable) and writes to srv-late-a, NOT unbound
-      const lateBucket = createServerBucket({
-        key: "test:late-import-clicks",
-        create: (server) => ({ serverId: server?.id ?? "unbound", clicked: false }),
-        dispose: (b) => { disposedIds.push(b.serverId); },
-      });
-
-      const activeA = lateBucket.activeServer();
-      expect(activeA?.id).toBe("srv-late-a");
-      expect(lateBucket.peek(activeA)).toBeUndefined();
-
-      // Non-React setter on single server writes into srv-late-a bucket, leaving unbound untouched
-      const resolved = lateBucket.resolve();
-      expect(resolved.server).toBe(activeA);
-      resolved.bucket.clicked = true;
-      expect(lateBucket.unbound.clicked).toBe(false);
-      expect(lateBucket.current().clicked).toBe(true);
-      expect(lateBucket.forServer(activeA!).clicked).toBe(true);
-      expect(lateBucket.peek(activeA)?.clicked).toBe(true);
-
-      // React component using bucket.useActive() sees the exact same srv-late-a bucket on a single server without switching
-      const readerHost = document.createElement("div");
-      document.body.appendChild(readerHost);
-      const readerRoot = createRoot(readerHost);
-      const LateReader = () => {
-        const b = lateBucket.useActive();
-        return <output data-late-read={`${b.serverId}:${String(b.clicked)}`} />;
-      };
-      try {
-        act(() => { readerRoot.render(<LateReader />); });
-        expect(readerHost.querySelector("output")?.getAttribute("data-late-read")).toBe("srv-late-a:true");
-      } finally {
-        act(() => { readerRoot.unmount(); });
-        readerHost.remove();
-      }
-
-      // ConsoleClientCapabilities.servers exposes active(), get(), all(), subscribeActive
-      const caps = createClientCapabilities();
-      expect(caps.servers.active()?.id).toBe("srv-late-a");
-      expect(caps.servers.get("srv-late-b")?.id).toBe("srv-late-b");
-      expect(caps.servers.all().map((s) => s.id)).toEqual(["srv-late-a", "srv-late-b"]);
-
-      // 3) During connection switch reset window, active() is suspended to null; afterwards switch delivers (next, "switch", prev)
-      const activeSeenDuringReset: Array<string | null> = [];
-      const unregisterReset = registerConnectionSwitchReset("test:late-import-reset-check", () => {
-        activeSeenDuringReset.push(getActiveServer()?.id ?? null);
-      });
-
-      try {
-        await act(async () => {
-          activeHandle!.servers.select("srv-late-b");
-          await Promise.resolve();
-        });
-
-        expect(activeSeenDuringReset).toEqual([null]);
-        expect(immediateEvents).toEqual([
-          "srv-late-a:initial:null",
-          "srv-late-b:switch:srv-late-a",
-        ]);
-        expect(deferredEvents).toEqual(["srv-late-b:switch:srv-late-a"]);
-
-        // srv-late-b gets its own fresh bucket while srv-late-a preserves clicked=true
-        expect(lateBucket.current().clicked).toBe(false);
-        expect(lateBucket.forServer(activeA!).clicked).toBe(true);
-
-        // Reopening closed srv-late-b emits "reopened" once, and open <-> reconnecting does not churn
-        act(() => {
-          connB.status.set("open");
-          connB.status.set("reconnecting");
-          connB.status.set("open");
-        });
-        expect(immediateEvents).toEqual([
-          "srv-late-a:initial:null",
-          "srv-late-b:switch:srv-late-a",
-          "srv-late-b:reopened:srv-late-b",
-        ]);
-      } finally {
-        unregisterReset();
-        offImmediate();
-        offDeferred();
-      }
-
-      // 4) Unmount disposes retained server buckets and resets active server to null
-      act(() => {
-        activeHandle!.unmount();
-        activeHandle = null;
-      });
-      expect(getActiveServer()).toBeNull();
-      expect(disposedIds).toEqual(expect.arrayContaining(["srv-late-a", "srv-late-b"]));
+      bindFleetForTest([lead]);
+      expect(getConversationMachine()).toBe(lead);
+      expect(getChosenMachine()).toBe(lead);
     } finally {
-      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
-      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
-      Range.prototype.getBoundingClientRect = prevRangeRect;
+      off();
+      bindFleetForTest(null);
+      for (const store of [lead, ssh, other]) store.dispose();
+      storage.dispose();
     }
   });
 

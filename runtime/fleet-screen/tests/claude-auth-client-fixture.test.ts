@@ -11,13 +11,12 @@ import type { LoginStart, LoginStatus } from "@fleet-console/protocol/features/m
 import type { QuotaSummaryDto } from "@fleet-console/protocol/features/models/shared/quota";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
-import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
-import { bindActiveServerForTest, createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
-import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { installCommodoreState, readCommodoreCliStatus } from "../features/commodore/client/commodore-state.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import { readCommodoreCliStatus } from "../features/commodore/client/commodore-state.js";
 import {
-  cancelLogin, disposeLogins, getLoginStates, openExternal, startLogin, submitLoginCode,
+  cancelLogin, getLoginStates, openExternal, startLogin, submitLoginCode,
 } from "../features/quota/client/provider-login.js";
 
 /**
@@ -60,6 +59,7 @@ function make(state: string): Fixture {
   return mod.createClaudeAuthFixture({ state, origin: ORIGIN, nativeFetch: sentinel });
 }
 let unbindServer: (() => void) | null = null;
+let server: ServerStore;
 function installOnPage(fixture: Fixture): void {
   fixture.install(window);
   globals.fetch = fixture.fetch;
@@ -70,11 +70,11 @@ function installOnPage(fixture: Fixture): void {
     onRequest: (route, init) => fixture.fetch(`${ORIGIN}${route}`, init),
   });
   const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
-  const store = createServerStore({ connection: conn, screenStorage: storage });
-  const unbind = bindActiveServerForTest(store);
+  server = createServerStore({ connection: conn, screenStorage: storage });
+  const unbind = bindFleetForTest(server);
   unbindServer = () => {
     unbind();
-    store.dispose();
+    server.dispose();
     storage.dispose();
   };
 }
@@ -85,16 +85,14 @@ async function call(fixture: Fixture, method: string, route: string, body?: unkn
   });
   return { status: response.status, json: await response.json() };
 }
-const client = () => createClientCapabilities().api;
-const loginState = () => getLoginStates().claude;
+const loginState = () => getLoginStates(server).claude;
 
-beforeEach(() => { sentinel.mockClear(); disposeLogins(); });
+beforeEach(() => { sentinel.mockClear(); });
 afterEach(() => {
   unbindServer?.();
   unbindServer = null;
   globals.fetch = originals.fetch;
   globals.open = originals.open;
-  disposeLogins();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -102,9 +100,8 @@ describe("claude auth page fixture with the real Console client", () => {
   it("missing: cli-status reads missing and the sign-in start is refused locally", async () => {
     const fixture = make("missing");
     installOnPage(fixture);
-    installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
-    expect(await readCommodoreCliStatus("c-1")).toBe("missing");
-    await startLogin(client(), "claude");
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("missing");
+    await startLogin(server, "claude");
     expect(loginState()).toMatchObject({ phase: "failed", reason: "failed" });
     expect(fixture.hits.map((hit) => `${hit.method} ${hit.path} ${hit.outcome} ${hit.status}`)).toEqual([
       "POST /api/v1/commodore/cli-status synthetic 200",
@@ -117,22 +114,21 @@ describe("claude auth page fixture with the real Console client", () => {
   it("signedout: the client reaches a pending card with the synthetic page, accepts only the fixed code, and cancel ends it", async () => {
     const fixture = make("signedout");
     installOnPage(fixture);
-    installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
-    expect(await readCommodoreCliStatus("c-1")).toBe("signedout");
-    await startLogin(client(), "claude");
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("signedout");
+    await startLogin(server, "claude");
     const pending = loginState();
     expect(pending).toMatchObject({ phase: "pending", url: mod.FIXTURE_LOGIN_URL, userCode: "", codeInUrl: false });
     expect(new URL(mod.FIXTURE_LOGIN_URL).hostname.endsWith(".invalid")).toBe(true);
-    expect(await submitLoginCode(client(), "claude", "real-looking#code")).toBe("invalid");
-    expect(await submitLoginCode(client(), "claude", mod.FIXTURE_CODE)).toBe("accepted");
+    expect(await submitLoginCode(server, "claude", "real-looking#code")).toBe("invalid");
+    expect(await submitLoginCode(server, "claude", mod.FIXTURE_CODE)).toBe("accepted");
     expect(loginState().phase).toBe("pending"); // signedout는 완료 신호를 주지 않는다.
-    expect(await readCommodoreCliStatus("c-1")).toBe("signedout");
-    cancelLogin(client(), "claude");
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("signedout");
+    void cancelLogin(server, "claude");
     expect(loginState().phase).toBe("idle");
     const id = (pending as { loginId: string }).loginId;
     await expect.poll(async () => (await call(fixture, "GET", `/api/v1/quota/claude/status?loginId=${id}`)).json).toEqual({ state: "cancelled" });
     expect((await call(fixture, "POST", "/api/v1/quota/claude/paste", { loginId: id, code: mod.FIXTURE_CODE })).status).toBe(409);
-    expect(await readCommodoreCliStatus("c-1")).toBe("signedout"); // 취소 뒤 성공 후속 없음
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("signedout"); // 취소 뒤 성공 후속 없음
     openExternal((pending as { url: string }).url);
     expect(fixture.opened).toEqual([mod.FIXTURE_LOGIN_URL]);
     expect(sentinel).not.toHaveBeenCalled();
@@ -141,13 +137,12 @@ describe("claude auth page fixture with the real Console client", () => {
   it("success: a fixed synthetic code moves the client to signed_in and cli-status to ready", async () => {
     const fixture = make("success");
     installOnPage(fixture);
-    installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
-    expect(await readCommodoreCliStatus("c-1")).toBe("signedout");
-    await startLogin(client(), "claude");
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("signedout");
+    await startLogin(server, "claude");
     expect(loginState().phase).toBe("pending");
-    expect(await submitLoginCode(client(), "claude", mod.FIXTURE_CODE)).toBe("accepted");
+    expect(await submitLoginCode(server, "claude", mod.FIXTURE_CODE)).toBe("accepted");
     await expect.poll(() => loginState().phase, { timeout: 8000 }).toBe("signed_in");
-    expect(await readCommodoreCliStatus("c-1")).toBe("ready");
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("ready");
     expect(sentinel).not.toHaveBeenCalled();
     // 코드·본문·쿼리는 어디에도 남지 않는다.
     expect(JSON.stringify(fixture.hits)).not.toContain(mod.FIXTURE_CODE);
@@ -158,11 +153,10 @@ describe("claude auth page fixture with the real Console client", () => {
   it("fail: a fixed synthetic code moves the client to failed and cli-status stays signedout", async () => {
     const fixture = make("fail");
     installOnPage(fixture);
-    installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
-    await startLogin(client(), "claude");
-    expect(await submitLoginCode(client(), "claude", mod.FIXTURE_CODE)).toBe("accepted");
+    await startLogin(server, "claude");
+    expect(await submitLoginCode(server, "claude", mod.FIXTURE_CODE)).toBe("accepted");
     await expect.poll(() => loginState().phase, { timeout: 8000 }).toBe("failed");
-    expect(await readCommodoreCliStatus("c-1")).toBe("signedout");
+    expect(await readCommodoreCliStatus("c-1", undefined, server)).toBe("signedout");
     expect(sentinel).not.toHaveBeenCalled();
   });
 

@@ -1,7 +1,7 @@
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { readTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
-import { getActiveServer } from "../runtime/server-bucket.js";
+import { getFleetLead } from "../runtime/fleet.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { getServerConsoleState, objectiveRecordsIncludingNested } from "./store.js";
@@ -18,6 +18,8 @@ export interface HistoryHit extends Line {
   id: string;
   kind: "admiral" | "commodore" | "taskforce" | "objective";
   label: string;
+  /** 이 대화가 있는 머신. */
+  server: ServerStore;
 }
 interface PageEntry {
   seq: number;
@@ -39,11 +41,11 @@ function displayLines(page: Page, group: boolean): Line[] {
   });
 }
 
-/** Keep search transient and scoped to the connection that started it. Never resume a session. */
+/** Search one machine. Keep it transient and never resume a session. Only the fleet lead keeps Admiral history. */
 export async function searchPaletteHistory(
-  server: ServerStore, query: string, admiral: string, signal: AbortSignal, publish: (hits: HistoryHit[]) => void,
+  server: ServerStore, query: string, admiral: string, signal: AbortSignal, publish: (hits: HistoryHit[]) => void, limit = 16,
 ) {
-  const current = () => !signal.aborted && server === getActiveServer() && isServerBootAuthorized(server);
+  const current = () => !signal.aborted && isServerBootAuthorized(server);
   const post = async <T>(path: string, body: unknown): Promise<T | null> => {
     if (!current()) return null;
     try {
@@ -58,15 +60,15 @@ export async function searchPaletteHistory(
   const records = objectiveRecordsIncludingNested(getServerConsoleState(server));
   const byId = new Map(records.map((row) => [row.id, row]));
   const searchObjectives = async () => {
-    for (let i = 0; current() && i < records.length && hits.length < 16; i += 12) {
+    for (let i = 0; current() && i < records.length && hits.length < limit; i += 12) {
       const ids = records.slice(i, i + 12).map((record) => record.id);
       const result = await post<{ hits: (Line & { id: string })[] }>("agent/history-search", { ids, query });
       if (!result || !Array.isArray(result.hits) || !current()) return;
       for (const hit of result.hits) {
         const record = byId.get(hit.id);
-        if (!record || hits.length >= 16) break;
+        if (!record || hits.length >= limit) break;
         const parent = record.parentObjectiveId && byId.get(record.parentObjectiveId);
-        hits.push({ ...hit, kind: "objective", label: parent ? parent.title + " › " + record.title : record.title });
+        hits.push({ ...hit, server, kind: "objective", label: parent ? parent.title + " › " + record.title : record.title });
       }
       if (result.hits.length) publish([...hits]);
     }
@@ -77,13 +79,13 @@ export async function searchPaletteHistory(
       id: row.commodoreId, kind: "commodore" as const, label: row.alias || row.label,
       path: "commodore/transcript", body: { commodoreId: row.commodoreId },
     })),
-    { id: "admiral", kind: "admiral", label: admiral, path: "admiral/transcript", body: {} },
+    ...(server === getFleetLead() ? [{ id: "admiral", kind: "admiral" as const, label: admiral, path: "admiral/transcript", body: {} }] : []),
     ...readTaskforces(server).map((row) => ({
       id: row.id, kind: "taskforce" as const, label: row.name, path: "taskforce/read", body: { taskforceId: row.id },
     })),
   ];
   const searchRooms = async () => {
-    while (current() && rooms.length && hits.length < 16) {
+    while (current() && rooms.length && hits.length < limit) {
       const room = rooms.shift()!;
       const page = await post<Page>(room.path, { ...room.body, before: room.before, limit: room.kind === "admiral" ? 100 : 250 });
       if (!page || !Array.isArray(page.entries) || !current()) continue;
@@ -91,12 +93,12 @@ export async function searchPaletteHistory(
       if (page.hasMore && before && before < (room.before ?? Infinity)) rooms.push({ ...room, before });
       const lines = displayLines(page, room.kind === "taskforce");
       const count = hits.length;
-      for (let i = lines.length - 1; i >= 0 && hits.length < 16 && hits.length < count + 4; i--) {
+      for (let i = lines.length - 1; i >= 0 && hits.length < limit && hits.length < count + 4; i--) {
         const line = lines[i]!;
         const offset = line.text.toLowerCase().indexOf(needle);
         if (offset < 0) continue;
         hits.push({
-          ...line, id: room.id, kind: room.kind, label: room.label,
+          ...line, server, id: room.id, kind: room.kind, label: room.label,
           text: line.text.slice(Math.max(0, offset - 320), offset + query.length + 480),
           previous: lines[i - 1]?.text.slice(-320), next: lines[i + 1]?.text.slice(0, 320),
         });

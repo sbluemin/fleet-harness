@@ -1,6 +1,7 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { objectiveRecordOrderFromNodes } from "../../../../core/client/src/integration/store.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../execution/client/objective-marks.js";
 import { useClusterIndex, type ClusterLayout } from "../objective-clusters.js";
@@ -21,7 +22,9 @@ function sameEntry(a: SideBarEntry | null, b: SideBarEntry | null): boolean {
 export function useCommanderRows(commodoreId: string, selectedId: string | null) {
   const state = useConsoleState();
   const clusterIndex = useClusterIndex();
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const machine = useMachine();
+  const readIdleArrivals = useCallback(() => getIdleArrivalIds(machine), [machine]);
+  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, readIdleArrivals, readIdleArrivals);
   // 같은 배치도 목록마다 선택·알림이 다를 수 있으므로 행은 목록 안에서만 공유한다.
   const previous = useMemo(() => new WeakMap<ClusterLayout, SideBarRowItem>(), []);
   const items = useMemo(() => {
@@ -33,6 +36,7 @@ export function useCommanderRows(commodoreId: string, selectedId: string | null)
       activeObjectiveId: selectedId,
       objectiveRecordNotifications: state.objectiveRecordNotifications,
       objectiveRecordRuntime: state.objectiveRecordRuntime,
+      idleArrivalIds,
     });
     return sideBarRowItems(entries, clusterIndex, new Set(records.map((objectiveRecord) => objectiveRecord.id)), commodoreId).map((item) => {
       const last = previous.get(item.layout);

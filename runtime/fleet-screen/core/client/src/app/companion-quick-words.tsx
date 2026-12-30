@@ -19,7 +19,7 @@ import {
   QUICK_ADMIRAL_BUBBLE_MAX,
   prepareQuickAdmiralMessages,
 } from "../../../../features/companion/client/quick-admiral-bubbles-model.js";
-import { useConsoleState } from "../hooks/use-store.js";
+import { useChromeState } from "../hooks/use-store.js";
 
 /** 카드 속 사령관과 목표는 채팅과 같이 이름을 풀고, 누르면 채팅이 그 상대로 펼쳐진다. */
 function QuickCards({ language, children }: { readonly language: AdmiralLanguage; readonly children: ReactNode }) {
@@ -71,7 +71,7 @@ export function CompanionQuickBubbles({
     if (openAdmiralConversation({ openMode: "chat" })) showOperation(taskId);
   }, [showOperation]);
   const messageContent = useAdmiralMessageContent({ transcript, live, state, lines, flow, goTo: goToMessage, openOperation, language });
-  const consoleTheme = useConsoleState().activeTheme;
+  const consoleTheme = useChromeState().activeTheme;
   const tone: "dark" | "light" = (theme ?? consoleTheme) === "light" ? "light" : "dark";
   const selectMessages = useMemo(
     () => prepareQuickAdmiralMessages(transcript, {

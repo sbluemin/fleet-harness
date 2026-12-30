@@ -43,10 +43,10 @@ import * as React from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { useComposerPlusMenu } from "../use-composer-plus-menu.js";
-import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
+import { findObjective, getChromeState, getServerConsoleState, subscribeChromeState, subscribeServerConsoleState } from "../../../../../../core/client/src/integration/store.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
-import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
-import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { revealContextCard } from "../../../../../workbench/client/conversation/context-rail/store.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../../../../workbench/client/conversation/conversation-composer-focus.js";
@@ -289,24 +289,24 @@ const groupDraftsBucket = createServerBucket<GroupDraftsBucket>({
   dispose: disposeGroupDraftsBucket,
 });
 
-function getGroupDraftsBucket(targetStore?: ServerStore | null): GroupDraftsBucket {
-  return groupDraftsBucket.current(targetStore);
+function getGroupDraftsBucket(server: ServerStore | null): GroupDraftsBucket {
+  return groupDraftsBucket.of(server);
 }
 
 /** 실행 기능이 소유하는 서버별 페이지 메모리 — 대화 본문이 내려가도 초안·업로드·전송은 같은 서버·루트에 남는다. */
-function createGroupDraft(originatingStore: ServerStore | null, rootObjectiveId: string) {
+function createGroupDraft(server: ServerStore | null, rootObjectiveId: string) {
   const attachments = createComposerAttachments({
-    upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
-    discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
+    upload: (file) => uploadLaunchAttachment(file, undefined, server),
+    discard: (id) => discardLaunchAttachment(id, undefined, server),
   });
   const selectionMemory: { current: { anchor: number; focus: number } | null } = { current: null };
   const key = "group:" + rootObjectiveId;
-  const saved = originatingStore?.conversations?.readDraft(key);
+  const saved = server?.conversations?.readDraft(key);
   const nodes = saved ? parseClipboardComposerNodes(saved) ?? [] : [];
   const empty: GroupComposerDraft = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
   let current: GroupComposerDraft = { ...empty, text: nodesToPlainText(nodes), nodes };
   const listeners = new Set<() => void>();
-  const unsubscribe = originatingStore?.conversations?.onReset(() => {
+  const unsubscribe = server?.conversations?.onReset(() => {
     selectionMemory.current = null;
     current = { ...empty, textRevision: current.textRevision + 1 };
     for (const listener of listeners) listener();
@@ -319,7 +319,7 @@ function createGroupDraft(originatingStore: ServerStore | null, rootObjectiveId:
     update: (patch: Partial<GroupComposerDraft>) => {
       if (patch.text !== undefined) selectionMemory.current = null;
       current = { ...current, ...patch };
-      if (patch.nodes !== undefined) originatingStore?.conversations?.saveDraft(key, current.nodes.length ? JSON.stringify(current.nodes) : null);
+      if (patch.nodes !== undefined) server?.conversations?.saveDraft(key, current.nodes.length ? JSON.stringify(current.nodes) : null);
       for (const listener of listeners) listener();
     },
     dispose: (options?: { readonly remoteDiscard?: boolean }) => {
@@ -333,19 +333,19 @@ function createGroupDraft(originatingStore: ServerStore | null, rootObjectiveId:
   };
 }
 
-export function getGroupComposerDraft(rootObjectiveId: string, targetStore?: ServerStore | null) {
-  const { server: store, bucket } = groupDraftsBucket.resolve(targetStore);
+export function getGroupComposerDraft(rootObjectiveId: string, server: ServerStore | null) {
+  const bucket = getGroupDraftsBucket(server);
   let draft = bucket.drafts.get(rootObjectiveId);
-  if (!draft) { draft = createGroupDraft(store, rootObjectiveId); bucket.drafts.set(rootObjectiveId, draft); }
+  if (!draft) { draft = createGroupDraft(server, rootObjectiveId); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
 }
 
 export function disposeGroupComposerDraft(
   rootObjectiveId: string,
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
   options?: { readonly remoteDiscard?: boolean },
 ): void {
-  const { server, bucket } = groupDraftsBucket.resolve(targetStore);
+  const bucket = getGroupDraftsBucket(server);
   server?.conversations?.saveDraft("group:" + rootObjectiveId, null);
   bucket.drafts.get(rootObjectiveId)?.dispose(options);
   bucket.drafts.delete(rootObjectiveId);
@@ -354,8 +354,8 @@ export function disposeGroupComposerDraft(
 
 const groupDraft = getGroupComposerDraft;
 
-function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
-  const bucket = getGroupDraftsBucket(targetStore);
+function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void, server: ServerStore | null): () => void {
+  const bucket = getGroupDraftsBucket(server);
   const set = bucket.focusListeners.get(rootObjectiveId) ?? new Set<() => void>();
   set.add(listener);
   bucket.focusListeners.set(rootObjectiveId, set);
@@ -363,9 +363,9 @@ function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void,
 }
 
 /** OpenUI 초안 단추가 그룹 입력창에 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다. */
-export function fillGroupComposerDraft(rootObjectiveId: string, text: string, targetStore?: ServerStore | null): void {
-  const bucket = getGroupDraftsBucket(targetStore);
-  const draft = groupDraft(rootObjectiveId, targetStore);
+export function fillGroupComposerDraft(rootObjectiveId: string, text: string, server: ServerStore | null): void {
+  const bucket = getGroupDraftsBucket(server);
+  const draft = groupDraft(rootObjectiveId, server);
   const current = draft.read();
   draft.update({ text, nodes: nodesFromPlainText(text), textRevision: current.textRevision + 1, notice: null });
   for (const listener of [...(bucket.focusListeners.get(rootObjectiveId) ?? [])]) listener();
@@ -383,16 +383,16 @@ export function addressGroupMember(rootObjectiveId: string, member: { id: string
 }
 
 /** 보내지 않은 말이나 첨부가 남은 지휘관 대화인가. 이번에 열지 않았어도 저장된 글을 본다. */
-export function hasGroupComposerDraft(rootObjectiveId: string, targetStore?: ServerStore | null): boolean {
-  const { server, bucket } = groupDraftsBucket.resolve(targetStore);
+export function hasGroupComposerDraft(rootObjectiveId: string, server: ServerStore | null): boolean {
+  const bucket = getGroupDraftsBucket(server);
   const draft = bucket.drafts.get(rootObjectiveId);
   return draft
     ? draft.read().text.trim().length > 0 || draft.attachments.read().items.length > 0
     : Boolean(server?.conversations?.readDraft("group:" + rootObjectiveId));
 }
 
-export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?: ServerStore | null): string {
-  return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
+export function readGroupComposerDraftText(rootObjectiveId: string, server: ServerStore | null): string {
+  return getGroupDraftsBucket(server).drafts.get(rootObjectiveId)?.read().text ?? "";
 }
 
 function GroupPluginIcon({ pluginId, fallbackUrl }: { readonly pluginId: string; readonly fallbackUrl?: string }) {
@@ -400,11 +400,9 @@ function GroupPluginIcon({ pluginId, fallbackUrl }: { readonly pluginId: string;
   return <ComposerPluginIcon iconUrl={fallbackUrl ?? catalogUrl} />;
 }
 
-function readCliModelForTarget(cliTarget: string | undefined): string | undefined {
+function readCliModelForTarget(cliTarget: string | undefined, server: ServerStore | null): string | undefined {
   if (!cliTarget) return undefined;
-  const records = getState();
-  const cliRecord = records.objectiveRecords.find((row) => row.id === cliTarget)
-    ?? records.nestedObjectiveRecords.find((row) => row.id === cliTarget);
+  const cliRecord = findObjective(cliTarget, getServerConsoleState(server));
   return cliRecord ? readObjectiveLaunch(cliRecord).model : undefined;
 }
 
@@ -418,14 +416,14 @@ function deliveryNodes({ text, data }: DeliveryDraft) {
 }
 
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const phone = useViewMode().effective === "mobile";
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
   const t = getGroupT(language);
   const cliT = getCommodoreT(language);
   const ct = composerT(language);
   const openChromeSettings = useOpenFleetChromeSettings();
-  const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
+  const draft = groupDraft(rootObjectiveId, server);
   const delivery = useMessageDelivery("group:" + rootObjectiveId);
   const { text, nodes, target: storedTarget, busy: draftBusy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const busy = draftBusy || !!delivery?.busy;
@@ -444,16 +442,16 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
 
   const cliTarget = !target ? rootObjectiveId : target.kind === "member" ? target.speaker.objectiveId : undefined;
   const cliModel = React.useSyncExternalStore(
-    subscribeConsole,
-    () => readCliModelForTarget(cliTarget),
+    React.useCallback((listener: () => void) => subscribeServerConsoleState(server, listener), [server]),
+    () => readCliModelForTarget(cliTarget, server),
     () => undefined,
   );
-  const cli = useCliStatusProbe(`${activeServer?.id ?? ""}:${cliTarget ?? ""}:${cliModel ?? ""}`, Boolean(actions && cliTarget), cliFailure,
-    () => fetchAgentCliStatus(cliTarget!, activeServer ?? getActiveServer()));
+  const cli = useCliStatusProbe(`${server?.id ?? ""}:${cliTarget ?? ""}:${cliModel ?? ""}`, Boolean(actions && cliTarget), cliFailure,
+    () => fetchAgentCliStatus(cliTarget!, server));
   const cliBlocked = Boolean(actions && cliTarget) && cliGateBlocks(cli.status);
   const attachmentSnap = useComposerAttachmentSnapshot(draft.attachments);
   const attachments = attachmentSnap.items;
-  const quoteStore = getComposerDraft(rootObjectiveId, activeServer ?? undefined).quotes;
+  const quoteStore = getComposerDraft(rootObjectiveId, server).quotes;
   const quotes = useComposerQuotes(quoteStore);
   const hasQuotes = quotes.length > 0;
   const attachmentInput = useComposerAttachmentInput(draft.attachments, {
@@ -502,8 +500,8 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const capsuleRef = React.useRef<HTMLDivElement | null>(null);
   const beginSend = React.useContext(SentBubbleContext);
 
-  const focusRequestId = React.useSyncExternalStore(subscribeConsole, () => {
-    const request = getState().keyboardFocusRequest;
+  const focusRequestId = React.useSyncExternalStore(subscribeChromeState, () => {
+    const request = getChromeState().keyboardFocusRequest;
     return request?.objectiveId === rootObjectiveId ? request.requestId : 0;
   }, () => 0);
   React.useEffect(() => {
@@ -538,7 +536,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   React.useEffect(() => claimComposerInbox(rootObjectiveId, (entry) => {
     draft.attachments.add(entry.files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"));
     editorRef.current?.focus();
-  }, activeServer ?? undefined), [rootObjectiveId, draft, ct, activeServer]);
+  }, server), [rootObjectiveId, draft, ct, server]);
 
   React.useEffect(() => subscribeGroupDraftFocus(rootObjectiveId, () => {
     if (phone) return;
@@ -546,7 +544,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       editorRef.current?.focus({ preventScroll: true });
       editorRef.current?.placeCaretAtEnd();
     });
-  }, activeServer ?? undefined), [rootObjectiveId, phone, activeServer]);
+  }, server), [rootObjectiveId, phone, server]);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
   const plusRootRef = React.useRef<HTMLSpanElement | null>(null);
@@ -635,7 +633,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   // chat-catalog (명령 · 스킬 · 에이전트) 지연 로드
   const [catalog, setCatalog] = React.useState<AgentChatCatalog | null>(null);
   const catalogLoadedRef = React.useRef<string | null>(null);
-  const catalogScope = `${activeServer?.id ?? ""}:${rootObjectiveId}`;
+  const catalogScope = `${server?.id ?? ""}:${rootObjectiveId}`;
   React.useEffect(() => {
     setCatalog(null);
     catalogLoadedRef.current = null;
@@ -644,16 +642,15 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   React.useEffect(() => {
     if (!deckOpen || !rootObjectiveId || catalogLoadedRef.current === catalogScope) return;
     const abort = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
-    void readAgentChatCatalog(rootObjectiveId, abort.signal, originStore)
+    void readAgentChatCatalog(rootObjectiveId, abort.signal, server)
       .then((value) => {
-        if (abort.signal.aborted || originStore !== (activeServer ?? getActiveServer())) return;
+        if (abort.signal.aborted) return;
         catalogLoadedRef.current = catalogScope;
         if (value) setCatalog(value);
       })
       .catch(() => {});
     return () => abort.abort();
-  }, [deckOpen, rootObjectiveId, catalogScope, activeServer]);
+  }, [deckOpen, rootObjectiveId, catalogScope, server]);
 
   const contextReferences = React.useMemo(() => extractContextReferences(nodes), [nodes]);
   const takenContextKeys = React.useMemo(() => {
@@ -980,7 +977,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       restore();
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       const code = error instanceof Error ? error.message : "";
-      if (await isChromeSendFailure(code, sentContextRefs, activeServer)) {
+      if (await isChromeSendFailure(code, sentContextRefs, server)) {
         setNotice({ tone: "warn", text: ct("composer.deck.chromeReferenceDisconnected"), action: "chromeSettings" });
         return;
       }
@@ -1334,6 +1331,7 @@ function GroupComposerDeck({
 
   const installedPlugins = useInstalledComposerPlugins("objective", atOpen);
   const tools = useComposerTools(commodoreId, atOpen);
+  const server = useMachine();
   const rawLaunchRoster = useModelRoster("launch");
   const deviceSettings = useDeviceDisplaySettingsStore();
   const activeTheme = deviceSettings.state?.theme ?? "dark";
@@ -1645,7 +1643,7 @@ function GroupComposerDeck({
       icon: <ComposerRefIcon name="sliders" />,
       onSelect: () => {
         clearTriggerRange();
-        revealContextCard(rootObjectiveId);
+        revealContextCard(rootObjectiveId, server);
       },
     });
 
@@ -1656,6 +1654,7 @@ function GroupComposerDeck({
     }
     return sections;
   }, [
+    server,
     slashOpen,
     board?.compact,
     busy,

@@ -5,21 +5,24 @@
 // 보관 노드를 섞지 않고 서버마다 자기 스냅숏만 든다. 수와 revision은 SSE(objectiveRecord:archive-changed)가
 // 알려 주고, 목록 본문은 시트가 열려 있을 때만 다시 읽는다.
 
-import { useSyncExternalStore } from "react";
-import { getState, requestObjectiveKeyboardFocus, setActiveObjective } from "./store.js";
+import { useMemo, useSyncExternalStore } from "react";
+import { getServerConsoleState, requestObjectiveKeyboardFocus, setActiveObjective } from "./store.js";
 import { closeConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 
 import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { fetchObjectiveArchive } from "../../../../features/execution/client/objective-records.js";
+import { getFleetMachines, subscribeFleet } from "../runtime/fleet.js";
+import { useMachine } from "../runtime/machine-scope.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
+import { memoize } from "./fleet-machines.js";
 import { createListenerSet } from "./listener-set.js";
-import { subscribeServerConsoleActiveOpen, subscribeServerConsoleChannel } from "./objective-records-sse.js";
+import { subscribeServerConsoleOpen, subscribeServerConsoleChannel } from "./objective-records-sse.js";
 
 export const OBJECTIVE_ARCHIVE_RETAIN_KEY = "core:archive";
 
-interface ArchiveState {
+export interface ArchiveState {
   readonly total: number;
   readonly revision: number;
   /** 마지막으로 읽은 목록. 시트를 한 번도 열지 않았으면 null. */
@@ -73,28 +76,45 @@ const buckets = createServerBucket<ArchiveBucket>({
   },
 });
 
-function getBucket(targetStore?: ServerStore | null): ArchiveBucket {
-  return buckets.current(targetStore);
-}
-
 function setBucketState(bucket: ArchiveBucket, next: Partial<ArchiveState>): void {
   bucket.state = { ...bucket.state, ...next };
-  if (bucket.server === buckets.activeServer()) listeners.emit();
+  listeners.emit();
 }
 
+/** 함대의 어느 머신이든 보관함이 바뀌면 부른다. */
 export const subscribeObjectiveArchive = listeners.subscribe;
 
-export function getObjectiveArchiveState(targetStore?: ServerStore | null): ArchiveState {
-  return getBucket(targetStore).state;
+export function getObjectiveArchiveState(server: ServerStore | null): ArchiveState {
+  return buckets.of(server).state;
 }
 
+/** 가장 가까운 `MachineScope`의 보관함. */
 export function useObjectiveArchive(): ArchiveState {
-  return useSyncExternalStore(subscribeObjectiveArchive, () => getObjectiveArchiveState(), () => getObjectiveArchiveState());
+  const machine = useMachine();
+  const read = () => getObjectiveArchiveState(machine);
+  return useSyncExternalStore(subscribeObjectiveArchive, read, read);
 }
 
-/** 활성 서버 전환 시 열려 있던 보관함 시트를 정리하고 구독자가 새 서버의 보관함 상태를 읽게 알린다. */
-export function notifyObjectiveArchiveActiveServerChanged(): void {
-  listeners.emit();
+export interface MachineArchive {
+  readonly server: ServerStore | null;
+  readonly archive: ArchiveState;
+}
+
+/** 연결 없는 단독 시험에서는 머신 없는 보관함 하나를 읽는다. */
+const archivedServers = (): readonly (ServerStore | null)[] => { const machines = getFleetMachines(); return machines.length > 0 ? machines : [null]; };
+
+/** 함대의 모든 머신의 보관함. 대표가 맨 앞이다. */
+export function useFleetArchives(): readonly MachineArchive[] {
+  const read = useMemo(() => {
+    const build = memoize(() => archivedServers().map((server): MachineArchive => ({ server, archive: getObjectiveArchiveState(server) })));
+    return () => build(archivedServers().flatMap((server) => [server, getObjectiveArchiveState(server)]));
+  }, []);
+  return useSyncExternalStore(subscribeFleetArchives, read, read);
+}
+
+function subscribeFleetArchives(listener: () => void): () => void {
+  const offs = [subscribeObjectiveArchive(listener), subscribeFleet(listener)];
+  return () => { for (const off of offs) off(); };
 }
 
 function refreshBucket(bucket: ArchiveBucket): Promise<void> {
@@ -106,20 +126,11 @@ function refreshBucket(bucket: ArchiveBucket): Promise<void> {
     return bucket.inflight;
   }
   setBucketState(bucket, { loading: true });
-  const runFetch = (): Promise<ObjectiveArchiveSnapshot> => {
-    if (!bucket.server) {
-      return fetchObjectiveArchive();
-    }
-    return bucket.server.request("/api/v1/objectives/records/archive").then(async (response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return await response.json() as ObjectiveArchiveSnapshot;
-    });
-  };
   bucket.inflight = (async () => {
     do {
       bucket.refetchAfterInflight = false;
       try {
-        const snapshot = await runFetch();
+        const snapshot = await fetchObjectiveArchive(undefined, undefined, bucket.server);
         setBucketState(bucket, { snapshot, total: snapshot.total, revision: snapshot.revision, loading: false, error: false });
       } catch (error: unknown) {
         if (isConnectionStoppedError(error)) {
@@ -140,24 +151,24 @@ function refreshBucket(bucket: ArchiveBucket): Promise<void> {
 }
 
 /** 보관 목록을 다시 읽는다. 겹친 요청은 하나로 모으고, 그 사이 바뀐 것이 있으면 한 번 더 읽는다. */
-export function refreshObjectiveArchive(targetStore?: ServerStore | null): Promise<void> {
-  return refreshBucket(getBucket(targetStore));
+export function refreshObjectiveArchive(server: ServerStore | null): Promise<void> {
+  return refreshBucket(buckets.of(server));
 }
 
 /** 설정의 보관함이 보이는 동안 해당 서버의 묶음 변경도 즉시 다시 읽는다. */
 export function observeArchiveSection(server: ServerStore | null): () => void {
-  const bucket = getBucket(server);
+  const bucket = buckets.of(server);
   bucket.viewers += 1;
   void refreshBucket(bucket);
   return () => { bucket.viewers -= 1; };
 }
 
 /** 명시적 열기는 그 Theater의 대화를 가운데에 세운다. 일반 focusObjective의 자동 Resume 제스처를 만들지 않는다. */
-export function openRestoredObjective(id: string): boolean {
-  const node = getState().objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id);
+export function openRestoredObjective(id: string, server: ServerStore | null): boolean {
+  const node = getServerConsoleState(server).objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id);
   if (!node) return false;
   closeConversationSurface();
-  setActiveObjective(node.id);
+  setActiveObjective(node.id, { server });
   requestObjectiveKeyboardFocus(node.id);
   return true;
 }
@@ -175,7 +186,7 @@ function readArchiveChanged(payload: unknown): { readonly revision: number; read
  */
 export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void {
   if (!isServerBootAuthorized(store)) return;
-  const bucket = getBucket(store);
+  const bucket = buckets.of(store);
   if (bucket.installed) return;
   bucket.installed = true;
   const onChanged = (payload: unknown) => {
@@ -189,13 +200,13 @@ export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void 
   const offCluster = subscribeServerConsoleChannel(store, OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
     if (bucket.viewers > 0) void refreshBucket(bucket);
   });
-  const offActiveOpen = subscribeServerConsoleActiveOpen(store, () => {
+  const offOpen = subscribeServerConsoleOpen(store, () => {
     void refreshBucket(bucket);
   });
   bucket.cleanup = () => {
     offChanged();
     offCluster();
-    offActiveOpen();
+    offOpen();
   };
   void refreshBucket(bucket);
 }

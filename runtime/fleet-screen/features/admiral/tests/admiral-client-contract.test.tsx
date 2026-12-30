@@ -47,7 +47,6 @@ import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admi
 import { AdmiralConversationBody } from "../client/admiral-conversation.js";
 import { AdmiralDeck } from "../client/deck/admiral-deck.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../client/i18n.js";
-import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { readAdmiralDraft } from "../client/admiral-draft.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
@@ -56,8 +55,11 @@ import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
 import { getGlobalSettingsStoreState, hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
-import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { ensureServerSseConnected } from "../../../core/client/src/integration/objective-records-sse.js";
+import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
+import { bindFleetForTest, bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { ADMIRAL_ACTIVITY_SECTIONS_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { getWorldStoreSnapshot, setAdmiralStyle } from "../../the-world/client/world-store.js";
 
@@ -87,40 +89,36 @@ function makeState(overrides: Partial<AdmiralStateView> = {}): AdmiralStateView 
 
 describe("admiral client state, ask answering, proactive report, and @-reference contracts", () => {
   const cleanups: (() => void)[] = [];
-  const priorSettings = getGlobalSettingsStoreState().state;
 
   afterEach(() => {
-    for (const fn of cleanups.splice(0)) fn();
-    if (priorSettings) hydrateGlobalSettings(priorSettings);
+    for (const fn of cleanups.splice(0).reverse()) fn();
   });
 
-  function setupHarness(
-    fetchImpl: (path: string, init?: RequestInit) => Promise<Response>,
-  ) {
-    hydrateGlobalSettings({
-      experiments: { admiral: true },
-    } as never);
-    let channelHandler: ((event: unknown) => void) | null = null;
-    const dispose = installAdmiralState({
-      api: {
-        fetch: (path: string, init?: RequestInit) => fetchImpl(path, init),
-      } as never,
-      consoleEvents: {
-        subscribe: (channel: string, handler: (event: unknown) => void) => {
-          if (channel === ADMIRAL_CHANNEL) channelHandler = handler;
-          return () => { if (channelHandler === handler) channelHandler = null; };
-        },
-      } as never,
-      models: {
-        read: () => null,
-        load: async () => null,
-        subscribe: () => () => undefined,
-      } as never,
-    });
-    cleanups.push(dispose);
-    return {
-      emit: (event: AdmiralEvent) => channelHandler?.(event),
-    };
+  type FetchImpl = (path: string, init?: RequestInit) => Promise<Response>;
+
+  /** 가짜 콘솔 하나. 제독의 요청은 `/api/v1`을 떼고 `fetchImpl`이 받는다. */
+  function createConsole(fetchImpl: FetchImpl, id = "home") {
+    const connection = createFakeServerConnection({ id, status: "open", onRequest: async (path, init) => path.endsWith("/message-receipt")
+      ? Response.json({ status: (JSON.parse(String(init!.body)) as { prepare?: boolean }).prepare ? "missing" : "accepted" })
+      : fetchImpl(path.replace(/^\/api\/v1/, ""), init) });
+    const server = createServerStore({ connection, screenStorage: getOptionalScreenStorage() ?? createScreenStorage({ backend: null }) });
+    cleanups.push(() => server.dispose());
+    return { server, emit: (event: unknown) => { for (const stream of connection.openStreams) (stream as unknown as { emit(channel: string, data: string): void }).emit(ADMIRAL_CHANNEL, JSON.stringify(event)); } };
+  }
+
+  /** 그 함대의 대표에 제독을 세운다. */
+  function mountAdmiral(server: ServerStore, experiments: Record<string, boolean> = { admiral: true }): void {
+    hydrateGlobalSettings({ experiments } as never, server);
+    const unbind = bindFleetForTest(server);
+    ensureServerSseConnected(server);
+    const dispose = installAdmiralState({ models: { read: () => null, load: async () => null, subscribe: () => () => undefined } as never });
+    cleanups.push(() => { dispose(); unbind(); });
+  }
+
+  function setupHarness(fetchImpl: FetchImpl) {
+    const { server, emit } = createConsole(fetchImpl);
+    mountAdmiral(server);
+    return { server, emit: (event: AdmiralEvent) => emit(event) };
   }
 
   it("wires POST /api/v1/admiral/answer-ask and refreshes state when an ask was already settled", async () => {
@@ -782,7 +780,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
 
     const baseNow = Date.now();
     const openObjectiveSpy = vi.fn();
-    const { emit } = setupHarness(async (path) => {
+    const { emit, server } = setupHarness(async (path) => {
       if (path === "/admiral/transcript") {
         return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
       }
@@ -808,7 +806,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       results: [],
       consultations: [],
       members: [],
-    } as never);
+    } as never, server);
 
     const activeTask: AdmiralTask = {
       id: "task-slide-active",
@@ -932,56 +930,35 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     let holdNextStyleGet = false;
     let releaseHeldStyleGet: (() => void) | null = null;
     const stylePosts: Record<string, unknown>[] = [];
-    let channelHandler: ((event: unknown) => void) | null = null;
-
-    hydrateGlobalSettings({
-      experiments: { theWorld: true },
-    } as never);
-
-    const dispose = installAdmiralState({
-      api: {
-        fetch: async (path: string, init?: RequestInit) => {
-          if (path === "/admiral/style" && (!init?.method || init.method === "GET")) {
-            if (holdNextStyleGet) {
-              holdNextStyleGet = false;
-              const snapshotResponse = { style: { ...serverStyle }, persisted: serverPersisted, updatedAt: 1000 };
-              await new Promise<void>((resolve) => {
-                releaseHeldStyleGet = resolve;
-              });
-              return Response.json(snapshotResponse);
-            }
-            return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 1000 });
-          }
-          if (path === "/admiral/style" && init?.method === "POST") {
-            const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-            stylePosts.push(body);
-            if (!(body.ifUnset === true && serverPersisted)) {
-              serverStyle = {
-                tone: (body.tone as AdmiralStyle["tone"] | undefined) ?? serverStyle.tone,
-                hat: (body.hat as AdmiralStyle["hat"] | undefined) ?? serverStyle.hat,
-                cape: (body.cape as AdmiralStyle["cape"] | undefined) ?? serverStyle.cape,
-                trail: (body.trail as AdmiralStyle["trail"] | undefined) ?? serverStyle.trail,
-              };
-              serverPersisted = true;
-            }
-            return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 2000 });
-          }
-          return Response.json({ error: "admiral_disabled" }, { status: 403 });
-        },
-      } as never,
-      consoleEvents: {
-        subscribe: (channel: string, handler: (event: unknown) => void) => {
-          if (channel === ADMIRAL_CHANNEL) channelHandler = handler;
-          return () => { if (channelHandler === handler) channelHandler = null; };
-        },
-      } as never,
-      models: {
-        read: () => null,
-        load: async () => null,
-        subscribe: () => () => undefined,
-      } as never,
+    const { server, emit } = createConsole(async (path, init) => {
+      if (path === "/admiral/style" && (!init?.method || init.method === "GET")) {
+        if (holdNextStyleGet) {
+          holdNextStyleGet = false;
+          const snapshotResponse = { style: { ...serverStyle }, persisted: serverPersisted, updatedAt: 1000 };
+          await new Promise<void>((resolve) => {
+            releaseHeldStyleGet = resolve;
+          });
+          return Response.json(snapshotResponse);
+        }
+        return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 1000 });
+      }
+      if (path === "/admiral/style" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        stylePosts.push(body);
+        if (!(body.ifUnset === true && serverPersisted)) {
+          serverStyle = {
+            tone: (body.tone as AdmiralStyle["tone"] | undefined) ?? serverStyle.tone,
+            hat: (body.hat as AdmiralStyle["hat"] | undefined) ?? serverStyle.hat,
+            cape: (body.cape as AdmiralStyle["cape"] | undefined) ?? serverStyle.cape,
+            trail: (body.trail as AdmiralStyle["trail"] | undefined) ?? serverStyle.trail,
+          };
+          serverPersisted = true;
+        }
+        return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 2000 });
+      }
+      return Response.json({ error: "admiral_disabled" }, { status: 403 });
     });
-    cleanups.push(dispose);
+    mountAdmiral(server, { theWorld: true });
 
     await vi.waitFor(() => {
       expect(readAdmiralStyle()).toEqual({ tone: "cerulean", hat: "explorer", cape: "forest", trail: "sakura" });
@@ -1036,7 +1013,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
 
     // Live SSE op: "style" updates both Console avatar and World store immediately
     act(() => {
-      channelHandler?.({
+      emit({
         op: "style",
         style: { tone: "plum", hat: "none", cape: "hero", trail: "rainbow" },
         persisted: true,
@@ -1077,7 +1054,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       expect(releaseHeldStyleGet).not.toBeNull();
     });
     act(() => {
-      channelHandler?.({
+      emit({
         op: "style",
         style: { tone: "teal", hat: "explorer", cape: "forest", trail: "stardust" },
         persisted: true,
@@ -1252,7 +1229,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     let approveFail: string | null = "approval_limit";
     let beforeReply = () => {};
 
-    const { emit } = setupHarness(async (path, init) => {
+    const { emit, server } = setupHarness(async (path, init) => {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
       if (path === "/admiral/transcript") {
         return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
@@ -1273,6 +1250,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       }
       return Response.json(makeState({ approvals: [approvalItem] }));
     });
+
+    await vi.waitFor(() => expect(readAdmiralSnapshot().state).not.toBeNull());
 
     // 1. op:"approvals" updates pending approvals and attention star
     emit({
@@ -1311,13 +1290,19 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     clearAdmiralLastRecall();
     expect(readAdmiralSnapshot().lastRecall).toBeNull();
 
-    // A reply that lands after switching Consoles never shows the previous Console's operations here.
-    beforeReply = resetUnmigratedStoresForConnectionSwitch;
-    for (const failure of [null, "unknown_approval"]) {
-      approveFail = failure;
-      expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: false, error: "admiral_connection_changed" });
-      expect(readAdmiralSnapshot()).toMatchObject({ state: null, error: null });
-    }
+    // A reply that lands after going to another fleet stays with the fleet it was asked in.
+    const elsewhere = createConsole(async () => Response.json({ error: "admiral_disabled" }, { status: 403 }), "other-fleet").server;
+    // The recall above reads the state again.
+    await new Promise((resolve) => setTimeout(resolve));
+    let comeBack = () => {};
+    beforeReply = () => { comeBack = bindFleetForTest(elsewhere); };
+    expect(await decideAdmiralApproval("apr-1", true)).toEqual({ ok: true });
+    expect(readAdmiralSnapshot()).toMatchObject({ state: null, error: null });
+    comeBack();
+    beforeReply = () => {};
+    const back = bindFleetForTest(server);
+    cleanups.push(back);
+    expect(readAdmiralSnapshot().state?.approvals).toEqual([]);
 
     // 4. commodore.errorCode.delegation_recalled resolves in both KO and EN
     expect(formatAdmiralAttentionReason("delegation_recalled", "ko")).toBe("제독의 위임이 거둬들여졌어요");
@@ -1702,20 +1687,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     cleanups.push(() => vi.unstubAllGlobals());
     const messages: Array<Record<string, unknown>> = [];
     let answer!: (ok: boolean) => void;
-    const storage = bindTestStorage();
-    const connection = createFakeServerConnection({ status: "open", onRequest: async (path, init) => {
-      const body = JSON.parse(String(init!.body));
-      if (path === "/api/v1/admiral/message-receipt") return Response.json({ status: body.prepare ? "missing" : "accepted" });
-      if (path !== ADMIRAL_API_PATHS.message) throw new Error("unexpected_request");
-      messages.push(body);
+    const { emit } = setupHarness(async (path, init) => {
+      if (path === "/admiral/transcript") return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      if (path !== "/admiral/message") return Response.json(makeState());
+      messages.push(JSON.parse(String(init!.body)));
       const ok = await new Promise<boolean>((resolve) => { answer = resolve; });
       if (!ok && messages.length === 1) throw new Error("lost_response");
       return ok ? Response.json({ ok: true }) : Response.json({ error: "admiral_stopping" }, { status: 409 });
-    } });
-    const server = createServerStore({ connection, screenStorage: storage.storage });
-    const unbind = bindActiveServerForTest(server);
-    const { emit } = setupHarness(async path => path === "/admiral/transcript"
-      ? Response.json({ entries: [], hasMore: false, clearedThrough: 0 }) : Response.json(makeState()));
+    });
     emit({ op: "state", state: makeState() });
     const host = document.createElement("div");
     const elsewhere = document.createElement("input");
@@ -1727,9 +1706,6 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       elsewhere.remove();
       readAdmiralDraft().set({ text: "", references: [] });
       readAdmiralDraft().attachments.discardAll();
-      unbind();
-      server.dispose();
-      storage.unbind();
     });
     await act(async () => { root.render(createElement(AdmiralConversationBody, { language: "ko" })); });
     const M = CONVERSATION_REFERENCE_MARK;

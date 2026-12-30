@@ -23,8 +23,10 @@ import { bytesLabel, groupSharedFolderEntries, sharedFolderPreviewable } from ".
 import { useSharedFolder } from "./shared-folder-count.js";
 import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { findServer } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { serverOfCommodore } from "../../commodore/client/commodore-list.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -33,8 +35,7 @@ import { NoteAttachments } from "./attachments.js";
 import { clearSelection, discardedFollowups, followupHoldRoute, isFollowupSelectable, newBatchId, openFollowups, pruneSelection, readBatches, readHistory, readSelectionRevs, steeredEdits, toggleFollowupSelection, useFollowupSelection } from "./followups.js";
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { detailTabOf, type DetailTab } from "./objectives-panel.js";
-import { loadObjective, findAnyObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { loadObjective, findAnyObjective, serverOfObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
 import "./mobile.css";
 
 /**
@@ -113,8 +114,9 @@ export type ObjectiveMobileRowValues = {
 let rowValueCache: { readonly objective: Objective | null; readonly records: readonly ConsoleObjectiveSummary[]; readonly locale: ConsoleLocale; readonly id: string; readonly value: ObjectiveMobileRowValues } | null = null;
 function readObjectiveMobileRowValues(objectiveId: string, locale: ConsoleLocale): ObjectiveMobileRowValues {
   // 보관된 완료 목표는 진행 보드에 없다 — 상세가 찾는 것과 같은 완료 저장소까지 본다.
-  const objective = objectiveOfObjective(objectiveId) ?? findAnyObjective(objectiveId);
-  const records = objectiveRecordSummaries();
+  const server = serverOfObjective(objectiveId);
+  const objective = objectiveOfObjective(objectiveId) ?? findAnyObjective(objectiveId, server);
+  const records = objectiveRecordSummaries(server);
   const hit = rowValueCache;
   if (hit && hit.objective === objective && hit.records === records && hit.locale === locale && hit.id === objectiveId) return hit.value;
   const t = getT(locale, true);
@@ -157,23 +159,19 @@ export function useObjectiveMobileRowValues(objectiveId: string, locale: Console
  */
 const isListedObjective = (objective: Objective) => !objective.removed && objective.recorded !== false;
 
-/**
- * 모든 Theater 에서 목표 하나 — 「확인 필요」에서 다른 Theater 의 목표로 와도 찾는다. 살아 있는 목록에 없으면 「보관한 완료 N」(보관된 완료 목표)에서 찾는다.
- * 같은 상태면 같은 참조.
- */
-const findObjective = findAnyObjective;
-const useObjective = (objectiveId: string) => useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
+/** 살아 있는 목록에 없으면 「보관한 완료 N」(보관된 완료 목표)에서 찾는다. 같은 상태면 같은 참조. */
+function useObjective(objectiveId: string): Objective | null {
+  const machine = useMachine();
+  const read = () => findAnyObjective(objectiveId, machine);
+  return useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
+}
+const machineOf = (commodoreId: string | null): ServerStore | null => commodoreId === null ? null : serverOfCommodore(commodoreId);
 
 // ── 「확인 필요」 행 ──
 
 const NO_ITEMS: readonly RailEntryAttentionItem[] = [];
 const MAX_ATTENTION_MEMO = 32;
 const attentionMemo = new Map<string, { readonly source: readonly Objective[]; readonly asks: readonly CommodoreAsk[]; readonly locale: ConsoleLocale; readonly answering: boolean; readonly items: readonly RailEntryAttentionItem[] }>();
-
-registerConnectionSwitchReset("objectives:mobile-memo", () => {
-  rowValueCache = null;
-  attentionMemo.clear();
-});
 
 /** 「확인 필요」 행의 갱신 신호 — 목표 상태와 사령관 상태(답하는 중 메모)가 모두 행을 바꾼다. */
 export function subscribeDecisionAttention(listener: () => void): () => void {
@@ -188,8 +186,9 @@ export function subscribeDecisionAttention(listener: () => void): () => void {
  * `commodoreId`는 호스트가 건넨 지금 화면의 사령관이다.
  */
 export function personTurnCount(commodoreId: string | null): number {
-  const holds = readBoard(commodoreId).objectives.reduce((count, objective) => count + (isListedObjective(objective) ? livePersonHolds(objective).length : 0), 0);
-  return holds + openAsks(commodoreId).length;
+  const server = machineOf(commodoreId);
+  const holds = readBoard(commodoreId, server).objectives.reduce((count, objective) => count + (isListedObjective(objective) ? livePersonHolds(objective).length : 0), 0);
+  return holds + openAsks(commodoreId, server).length;
 }
 
 /**
@@ -197,10 +196,11 @@ export function personTurnCount(commodoreId: string | null): number {
  * (데스크톱 「내 결정」 구역과 같은 판정 `personTurnAt`). 스냅샷이므로 같은 목록 상태·같은 언어면 같은 배열을 돌려준다.
  */
 export function decisionAttentionItems(commodoreId: string | null, locale: ConsoleLocale): readonly RailEntryAttentionItem[] {
-  const source = readBoard(commodoreId).objectives;
+  const server = machineOf(commodoreId);
+  const source = readBoard(commodoreId, server).objectives;
   const key = commodoreId ?? "";
-  const answering = commodoreId !== null && commodoreBoardOf(commodoreId).active;
-  const asks = openAsks(commodoreId);
+  const answering = commodoreId !== null && commodoreBoardOf(commodoreId, server).active;
+  const asks = openAsks(commodoreId, server);
   const hit = attentionMemo.get(key);
   if (hit && hit.source === source && hit.asks === asks && hit.locale === locale && hit.answering === answering) {
     attentionMemo.delete(key);
@@ -216,7 +216,7 @@ export function decisionAttentionItems(commodoreId: string | null, locale: Conso
       clusterId: objective.id,
       title: objective.title,
       reason: t("objectives.autonomy.note.handed"),
-      open: () => openObjectiveOnPhone(objective.id, objective.theaterId),
+      open: () => openObjectiveOnPhone(objective.id, objective.theaterId, server),
     })),
   ];
   attentionMemo.delete(key);
@@ -246,8 +246,9 @@ export function subscribeFinishedObjectives(listener: () => void): () => void {
 export function finishedObjectiveItems(commodoreId: string | null, locale: ConsoleLocale): readonly RailEntryFinishedItem[] {
   if (commodoreId === null) return [];
   const t = getT(locale, true);
-  const live = new Set(readBoard(commodoreId).objectives.map((objective) => objective.id));
-  return finishedObjectives(commodoreId)
+  const server = machineOf(commodoreId);
+  const live = new Set(readBoard(commodoreId, server).objectives.map((objective) => objective.id));
+  return finishedObjectives(commodoreId, server)
     .filter((objective) => isListedObjective(objective) && !!objective.done && !live.has(objective.id))
     .map((objective) => {
       // 구성원 수는 명단(roster) 그대로다 — 지휘관은 구성원이 아니다(보드·데이터와 같은 셈).
@@ -258,7 +259,7 @@ export function finishedObjectiveItems(commodoreId: string | null, locale: Conso
         title: objective.title,
         detail: total > 0 ? t("objectives.mobile.row.summary", { members, met: criteriaMet(objective), total }) : t("objectives.mobile.row.members", { members }),
         avatarObjectiveId: objective.id,
-        open: () => openObjectiveOnPhone(objective.id, objective.theaterId),
+        open: () => openObjectiveOnPhone(objective.id, objective.theaterId, server),
       };
     });
 }
@@ -274,20 +275,23 @@ export function MobileObjectiveScreen({ ctx }: { readonly ctx: PaneContext }) {
   const reveal = useReveal();
   const { panes } = ctx;
   // 보이는 목표는 페인 주소(params)가 든다 — 호스트가 목적지 주소에 옮겨 적어, 새로고침·딥링크에도 같은 목표가 선다.
-  // 착지는 reveal 로 오거나(시작 전 줄·질문 카드) 호스트가 대화 탭 대신 돌려준 `objectiveId` 로 온다 — 둘 다 `objectiveId` 하나로 고쳐 적는다.
   // primary params 는 화면을 닫아도 남는다(호스트 계약) — 새 착지의 reveal 이 아직 집히기 전이면 그것을 먼저 그려 옛 목표가 한 번 비치지 않게 한다.
-  const objectiveId = reveal?.objectiveId ?? ctx.params.objectiveId ?? ctx.params.objectiveId ?? "";
+  const objectiveId = reveal?.objectiveId ?? ctx.params.objectiveId ?? "";
   useEffect(() => {
     if (!reveal) return;
     const target = takeReveal();
-    if (target) panes.replaceParams({ objectiveId: target.objectiveId });
+    if (target) panes.replaceParams({ objectiveId: target.objectiveId, ...(target.server ? { machineId: target.server.id } : {}) });
   }, [reveal, panes]);
-  useEffect(() => {
-    if (ctx.params.objectiveId === undefined && ctx.params.objectiveId) panes.replaceParams({ objectiveId: ctx.params.objectiveId });
-  }, [ctx.params.objectiveId, ctx.params.objectiveId, panes]);
+  const readMachine = () => reveal?.server ?? serverOfObjective(objectiveId) ?? (ctx.params.machineId ? findServer(ctx.params.machineId) : null);
+  const machine = useSyncExternalStore(subscribeObjectiveOrFinished, readMachine, readMachine);
+  return <MachineScope machine={machine}><MobileObjectiveOnMachine ctx={ctx} objectiveId={objectiveId} /></MachineScope>;
+}
+
+function MobileObjectiveOnMachine({ ctx, objectiveId }: { readonly ctx: PaneContext; readonly objectiveId: string }) {
+  const machine = useMachine();
   // 보관된 끝난 목표로 착지했다면(「보관한 완료 N」 행·새로고침) 그 목록을 아직 읽지 않았을 수 있다.
-  const known = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId) !== null, () => findObjective(objectiveId) !== null);
-  useEffect(() => { if (objectiveId && !known) void loadObjective(objectiveId).catch(() => {}); }, [objectiveId, known, ctx.theaterId]);
+  const known = useObjective(objectiveId) !== null;
+  useEffect(() => { if (objectiveId && !known) void loadObjective(objectiveId, machine).catch(() => {}); }, [objectiveId, known, machine, ctx.theaterId]);
   // 시작 화면에서 개시해 지휘관 Objective 이 서면 그 대화로 넘긴다 — 보는 동안 새로 선 때만이다(이미 Objective 이 있는 목표로 착지했으면 그대로 둔다).
   const hasCommander = useObjectiveSummaries().some((objectiveRecord) => objectiveRecord.id === objectiveId);
   const seen = useRef<{ readonly id: string; readonly had: boolean } | null>(null);
@@ -295,14 +299,14 @@ export function MobileObjectiveScreen({ ctx }: { readonly ctx: PaneContext }) {
     if (!objectiveId) return;
     const previous = seen.current;
     seen.current = { id: objectiveId, had: hasCommander };
-    if (previous?.id === objectiveId && !previous.had && hasCommander && ctx.visible) focusObjective(objectiveId);
-  }, [objectiveId, hasCommander, ctx.visible]);
+    if (previous?.id === objectiveId && !previous.had && hasCommander && ctx.visible) focusObjective(objectiveId, machine);
+  }, [objectiveId, hasCommander, machine, ctx.visible]);
   return <MobileObjectiveDetail ctx={ctx} objectiveId={objectiveId} />;
 }
 
 /** 대화 주인 Objective 의 목표 — 지휘관 Objective 이면 그 목표, 구성원 Objective 이면 그 구성원이 속한 목표. 같은 상태면 같은 참조. */
 export function objectiveOfObjective(objectiveId: string): Objective | null {
-  for (const state of readAllTheaters()) {
+  for (const state of readAllTheaters(serverOfObjective(objectiveId))) {
     const found = state.objectives.find((objective) => isListedObjective(objective) && (objective.id === objectiveId || objective.members.some((member) => member.id === objectiveId)));
     if (found) return found;
   }
@@ -438,7 +442,7 @@ function scrollerOf(root: HTMLElement): HTMLElement {
 export function MobileConversationObjective({ ctx }: { readonly ctx: PaneContext }) {
   const objectiveId = ctx.params.objectiveId ?? "";
   const objective = useSyncExternalStore(subscribeObjective, () => objectiveOfObjective(objectiveId), () => objectiveOfObjective(objectiveId));
-  return <MobileObjectiveDetail ctx={ctx} objectiveId={objective?.id ?? ""} />;
+  return <MachineScope machine={serverOfObjective(objectiveId)}><MobileObjectiveDetail ctx={ctx} objectiveId={objective?.id ?? ""} /></MachineScope>;
 }
 
 /**
@@ -452,7 +456,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const language = ctx.language ?? "en";
   const objective = useObjective(objectiveId);
   const objectiveRecords = objectiveRecordIndex(useObjectiveSummaries());
-  const { mobileBar, visible, api } = ctx;
+  const { mobileBar, visible } = ctx;
+  const machine = useMachine();
   // 막대가 없으면 대화 정보 화면에 심긴 것이다 — 동작은 본문 맨 위 동작 줄로 그린다.
   const embedded = !mobileBar;
   const title = objective?.title ?? t("objectives.panel.title");
@@ -474,7 +479,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const reveal = useReveal();
   useEffect(() => { if (embedded && reveal && reveal.objectiveId === objectiveId) takeReveal(); }, [embedded, reveal, objectiveId]);
 
-  const launchAvailable = useSyncExternalStore(subscribeObjective, () => launchAvailableFor(objectiveId), () => launchAvailableFor(objectiveId));
+  const launchAvailable = useSyncExternalStore(subscribeObjective, () => launchAvailableFor(objectiveId, machine), () => launchAvailableFor(objectiveId, machine));
   const actions = objective ? objectiveActions(objective, objectiveRecords, t, launchAvailable) : null;
   const leave = useCallback((run: () => void) => {
     if (!mobileBar || section === null) { run(); return; }
@@ -485,10 +490,10 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       if (!embedded && objective?.commodoreId) {
         setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: objective.commodoreId } });
       }
-      focusObjective(targetId);
+      focusObjective(targetId, machine);
     });
-  }, [embedded, leave, objective?.commodoreId]);
-  const crew = useCrewActions(objective, objectiveRecords, t, api, language, say);
+  }, [embedded, leave, machine, objective?.commodoreId]);
+  const crew = useCrewActions(objective, objectiveRecords, t, machine, language, say);
   const sharedFolder = useSharedFolder(objective, visible);
   const sharedEntries = sharedFolder.list?.entries ?? [];
   const sharedGroups = groupSharedFolderEntries(sharedEntries);
@@ -501,8 +506,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   latest.current = { actions, objectiveId, say, language, t };
   const act = useCallback((path: string) => {
     const { objectiveId: id, say: speak, language: locale, t: translate } = latest.current;
-    void post(api, path, { objectiveId: id, language: locale }).catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
-  }, [api]);
+    void post(machine, path, { objectiveId: id, language: locale }).catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
+  }, [machine]);
   // 사람 동작 — 막대의 ⋮ 항목과 심긴 자리의 동작 줄이 같은 목록이다. 누르는 순간의 판정은 ref 로 읽는다.
   const personActions = useCallback((current: ObjectiveActions | null): MobileBarMenuItem[] => {
     if (!current) return [];
@@ -527,7 +532,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   // 완료한 목표는 보관하지 않으므로 사람이 따로 보관할 길을 ⋮ 에 둔다 — 이름 변경은 서버가 완료 목표에 거절하므로 「보관」만. 이미 보관된 목표는 뺀다.
   const archivable = tidy || (!embedded && !!objective?.done && !archived);
   const rename = useCallback(() => {
-    const current = findObjective(latest.current.objectiveId);
+    const current = findAnyObjective(latest.current.objectiveId, machine);
     if (!current || !settingsHost?.openInput) return;
     const { t: translate, say: speak } = latest.current;
     settingsHost.openInput({
@@ -536,21 +541,21 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       onSave: async (value) => {
         const next = value.trim();
         if (!next || next === current.title) return;
-        await post(api, "/objective/patch", { objectiveId: current.id, patch: { title: next } }).catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
+        await post(machine, "/objective/patch", { objectiveId: current.id, patch: { title: next } }).catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
       },
     });
-  }, [api, settingsHost]);
+  }, [machine, settingsHost]);
   const { rail } = ctx;
   const archive = useCallback(() => {
     const { objectiveId: id, say: speak, t: translate } = latest.current;
-    void post<{ objective: Objective; deleted: boolean }>(api, "/objective/archive", { objectiveId: id, restorable: true })
+    void post<{ objective: Objective; deleted: boolean }>(machine, "/objective/archive", { objectiveId: id, restorable: true })
       .then((result) => {
-        if (result?.objective) upsertObjectiveLocally(result.objective);
+        if (result?.objective) upsertObjectiveLocally(result.objective, machine);
         // 이 화면의 목표가 보관함으로 갔다 — 빈 화면을 남기지 않고 홈으로 돌아간다(폰 목적지 화면의 `rail.close`).
         rail.close("objectives");
       })
       .catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
-  }, [api, rail]);
+  }, [machine, rail]);
   const menuKey = actions ? `${actions.message ? 1 : 0}${actions.extend ? 1 : 0}${actions.complete ? 1 : 0}${actions.handOff ? 1 : 0}${actions.stop ? 1 : 0}${tidy ? 1 : 0}${archivable ? 1 : 0}` : "";
   useEffect(() => {
     if (!visible || !mobileBar) return;
@@ -578,23 +583,23 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   if (!objective || !actions) return <div ref={rootRef} className={rootClass} {...flow} />;
   const locale = language === "ko" ? "ko" : "en";
   const pickTab = (next: DetailTab) => {
-    if (embedded) patchOwnerView(objective.commodoreId, () => ({ detailTab: next }));
+    if (embedded) patchOwnerView(objective.commodoreId, () => ({ detailTab: next }), machine);
     else setSection(next);
   };
   // 동작 줄도 같다 — 모두 흐리면 줄을 세우지 않아 첫 시선이 누를 수 없는 단추에 가지 않게 한다.
   const embeddedActions = embedded ? personActions(actions) : [];
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
-  const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId) || t("objectives.actor.commodore")) : null;
+  const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId, machine) || t("objectives.actor.commodore")) : null;
   const heroStatus = objective.done ? t("objectives.mobile.state.done") : archived ? t("objectives.members.archived") : fresh ? t("objectives.state.fresh") : memberActivityWord(ownActivityOf(objectiveRecords, objective.id), t);
   const heroSubtitle = [commodoreName, heroStatus].filter(Boolean).join(" · ");
   const sharedCountText = sharedEntries.length > 0 ? t("objectives.results.count", { count: sharedEntries.length }) : null;
   const firstSharedPath = sharedOrdered[0]?.path ?? "";
   const overlays = (
     <>
-      {followupSheet && followupCount > 0 ? <FollowupSheet objective={objective} finish={actions.finish} t={t} api={api} language={language} onClose={() => setFollowupSheet(false)} /> : null}
-      {extendSheet ? <ExtendSheet t={t} objectiveId={objective.id} api={api} language={language} say={say} onClose={() => setExtendSheet(false)} /> : null}
-      {sheet ? <MessageSheet t={t} objectiveId={objective.id} recipients={actions.recipients} api={api} language={language} say={say} onClose={() => setSheet(false)} /> : null}
+      {followupSheet && followupCount > 0 ? <FollowupSheet objective={objective} finish={actions.finish} t={t} language={language} onClose={() => setFollowupSheet(false)} /> : null}
+      {extendSheet ? <ExtendSheet t={t} objectiveId={objective.id} language={language} say={say} onClose={() => setExtendSheet(false)} /> : null}
+      {sheet ? <MessageSheet t={t} objectiveId={objective.id} recipients={actions.recipients} language={language} say={say} onClose={() => setSheet(false)} /> : null}
       <PopupPortal open={toast !== null} mode="passive">
         {toast ? <div key={toast.at} className="objectives-m-toast" role="status">{toast.text}</div> : null}
       </PopupPortal>
@@ -612,7 +617,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
         </div>
       ) : null}
       {/* 지금 할 일(개시)은 목표 탭·단독 목표 화면에서만 보여, 구성원 탭 등 모든 탭 상단에 중복 노출되지 않게 한다. */}
-      {actions.commence && (!embedded || activeTab === "goal") ? <CommenceCard objective={objective} commence={actions.commence} t={t} language={language} api={api} say={say} /> : null}
+      {actions.commence && (!embedded || activeTab === "goal") ? <CommenceCard objective={objective} commence={actions.commence} t={t} language={language} say={say} /> : null}
     </>
   );
   if (!embedded && activeTab === null) {
@@ -629,13 +634,13 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
             <div className="objectives-m-rows">
               <DetailRow tab="goal" icon={<GoalIcon />} label={t("objectives.tabs.goal")} value={rows.goal} onOpen={pickTab} />
               <DetailRow tab="crew" icon={<CrewIcon />} label={t("objectives.tabs.crew")} value={rows.crew} onOpen={pickTab} />
-              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openResultViewer(objective.id, "", event.currentTarget)}>
+              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openResultViewer(objective.id, "", event.currentTarget, { server: machine })}>
                 <span className="objectives-m-prow-ic"><ResultsIcon /></span>
                 <span className="objectives-m-prow-lb">{t("objectives.results.title")}</span>
                 {rows.results ? <span className={`objectives-m-prow-val${rows.results.tone ? ` is-${rows.results.tone}` : ""}`}>{rows.results.text}</span> : null}
                 <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
               </button>
-              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, firstSharedPath, event.currentTarget)}>
+              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, firstSharedPath, event.currentTarget, { server: machine })}>
                 <span className="objectives-m-prow-ic"><FolderIcon /></span>
                 <span className="objectives-m-prow-lb">{t("objectives.shared.title")}</span>
                 {sharedCountText ? <span className="objectives-m-prow-val">{sharedCountText}</span> : null}
@@ -665,12 +670,12 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       <div className="objectives-m-pad">
         {attention}
         {activeTab === "goal" ? <>
-          <BriefCard objective={objective} t={t} language={language} api={api} say={say} />
+          <BriefCard objective={objective} t={t} language={language} say={say} />
           <CriteriaCard objective={objective} t={t} />
-          <ProposalsCard objective={objective} t={t} language={language} api={api} say={say} />
+          <ProposalsCard objective={objective} t={t} language={language} say={say} />
           <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
           <DecisionHistory objective={objective} t={t} />
-          <FollowupResults objective={objective} t={t} language={language} api={api} say={say} onOpenObjective={(targetId) => leave(() => openObjectiveOnPhone(targetId, objective.theaterId))} />
+          <FollowupResults objective={objective} t={t} language={language} say={say} onOpenObjective={(targetId) => leave(() => openObjectiveOnPhone(targetId, objective.theaterId, machine))} />
         </> : activeTab === "crew" ? <>
           <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} onOpenSession={openSession} />
           {/* 임무 — 구성원 탭 맨 아래. 폰은 그래프 대신 글 목록이다 — 머리는 맡은 사람(구성원이 없으면 지휘관), 끝남은 줄 끝의 체크가 말한다. */}
@@ -697,7 +702,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
                         {mission.title ? <span className="objectives-m-detail">{mission.text}</span> : null}
                         {latestLine ? <span className="objectives-m-mission-record">{latestLine}</span> : null}
                         {missionResults.length > 0 ? (
-                          <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultViewer(objective.id, missionResults[0]!.id, event.currentTarget)}>
+                          <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultViewer(objective.id, missionResults[0]!.id, event.currentTarget, { server: machine })}>
                             <ResultsIcon size={14} />
                             <span>{t("objectives.graph.results", { count: missionResults.length })}</span>
                           </button>
@@ -770,14 +775,14 @@ function followupNote(objective: Objective, finish: ObjectiveActions["finish"], 
  * 서버가 followup_changed 로 거절하고, 시트는 열린 채 띠와 같은 사유를 말한다(바뀐 후보의 선택은 풀려 다시 읽고 고른다).
  * 고를 수 없는 상태면 읽기·폐기만 하고 막힌 사정을 말한다.
  */
-function FollowupSheet({ objective, finish, t, api, language, onClose }: {
+function FollowupSheet({ objective, finish, t, language, onClose }: {
   readonly objective: Objective;
   readonly finish: ObjectiveActions["finish"];
   readonly t: T;
-  readonly api: PaneContext["api"];
   readonly language: ConsoleLocale;
   readonly onClose: () => void;
 }) {
+  const machine = useMachine();
   const sheet = useBottomSheet(onClose);
   const objectiveId = objective.id;
   const candidates = openFollowups(objective);
@@ -789,31 +794,31 @@ function FollowupSheet({ objective, finish, t, api, language, onClose }: {
   // 고른 후보가 고쳐져 선택이 풀렸다 — 사람이 모르고 0건으로 완료하지 않게, 다시 고르거나 닫을 때까지 시트에 한 줄 남긴다.
   const [revised, setRevised] = useState(false);
   // 이 시트가 마지막으로 본 선택(id → 고른 순간의 rev) — 다른 곳에서 먼저 풀어도 무엇이 풀렸는지 안다.
-  const seenRevs = useRef(new Map(readSelectionRevs(objectiveId)));
+  const seenRevs = useRef(new Map(readSelectionRevs(objectiveId, machine)));
   const idsKey = candidates.map((candidate) => `${candidate.id}:${candidate.rev}`).join(",");
   // 띠와 같다 — 목록에서 사라진 id 는 초안에서 거두고, rev 가 바뀐 id 는 선택을 풀어 고친 본문을 확인한 뒤 다시 고르게 한다.
   useEffect(() => {
     const openRevs = new Map(idsKey ? idsKey.split(",").map((entry) => { const at = entry.lastIndexOf(":"); return [entry.slice(0, at), Number(entry.slice(at + 1))] as const; }) : []);
     const changed = [...seenRevs.current].some(([id, rev]) => openRevs.has(id) && openRevs.get(id) !== rev);
-    pruneSelection(objectiveId, openRevs);
-    seenRevs.current = new Map(readSelectionRevs(objectiveId));
+    pruneSelection(objectiveId, openRevs, machine);
+    seenRevs.current = new Map(readSelectionRevs(objectiveId, machine));
     if (changed) setRevised(true);
   }, [objectiveId, idsKey]);
   // 선택이 바뀌면 본 선택도 따라간다 — 위 효과가 먼저 돌아 같은 커밋의 rev 변경을 놓치지 않는다.
-  useEffect(() => { seenRevs.current = new Map(readSelectionRevs(objectiveId)); }, [objectiveId, selection]);
+  useEffect(() => { seenRevs.current = new Map(readSelectionRevs(objectiveId, machine)); }, [objectiveId, selection]);
   const total = candidates.length;
   const picked = candidates.filter((candidate) => selection.has(candidate.id)).length;
   const submit = async () => {
     if (sending || !selectable) return;
     const live = new Set(candidates.map((candidate) => candidate.id));
-    const chosen = [...readSelectionRevs(objectiveId)].filter(([id]) => live.has(id));
+    const chosen = [...readSelectionRevs(objectiveId, machine)].filter(([id]) => live.has(id));
     setSending(true);
     setError(null);
     try {
-      await post(api, "/objective/complete", chosen.length === 0
+      await post(machine, "/objective/complete", chosen.length === 0
         ? { objectiveId, language }
         : { objectiveId, batchId: newBatchId(), followups: chosen.map(([id, rev]) => ({ id, rev })), language });
-      clearSelection(objectiveId);
+      clearSelection(objectiveId, machine);
       sheet.close();
     } catch (failure) {
       setError(bandFailure(t, failure, { message: false, talk: false }));
@@ -821,7 +826,7 @@ function FollowupSheet({ objective, finish, t, api, language, onClose }: {
   };
   const discard = (candidateId: string) => {
     setError(null);
-    void post(api, "/followup/discard", { objectiveId, candidateId, language }).catch((failure: unknown) => setError(bandFailure(t, failure, { message: false, talk: false })));
+    void post(machine, "/followup/discard", { objectiveId, candidateId, language }).catch((failure: unknown) => setError(bandFailure(t, failure, { message: false, talk: false })));
   };
   return (
     <BottomSheet sheet={sheet} t={t} title={t("objectives.followup.title")} busy={sending} focusOnOpen
@@ -840,7 +845,7 @@ function FollowupSheet({ objective, finish, t, api, language, onClose }: {
           idPrefix={`m-${objectiveId}`}
           openId={openId}
           onOpenChange={setOpenId}
-          onToggleCheck={(candidateId, checked) => { const rev = candidates.find((candidate) => candidate.id === candidateId)?.rev ?? 1; toggleFollowupSelection(objectiveId, candidateId, checked, rev); setError(null); setRevised(false); }}
+          onToggleCheck={(candidateId, checked) => { const rev = candidates.find((candidate) => candidate.id === candidateId)?.rev ?? 1; toggleFollowupSelection(objectiveId, candidateId, checked, rev, machine); setError(null); setRevised(false); }}
           onDiscard={discard}
         />
         <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />
@@ -856,14 +861,15 @@ function FollowupSheet({ objective, finish, t, api, language, onClose }: {
 // ── 개시 ──
 
 /** 목표가 속한 Theater 의 호스트가 Objective 을 띄울 수 있는가 — 데스크톱 띠의 launchAvailable 과 같은 값. */
-const launchAvailableFor = (objectiveId: string): boolean =>
-  readAllTheaters().find((state) => state.objectives.some((objective) => objective.id === objectiveId))?.launchAvailable ?? false;
+const launchAvailableFor = (objectiveId: string, server: ServerStore | null): boolean =>
+  readAllTheaters(server).find((state) => state.objectives.some((objective) => objective.id === objectiveId))?.launchAvailable ?? false;
 
 /**
  * 개시 카드 — 누름 한 번으로 데스크톱 입력창의 「개시」와 같은 `/commander/start` 를 보낸다(덧붙일 말 없이). 막혔으면 단추를 흐리게 두고
  * 그 아래에 이유를 말한다. 보낸 요청이 돌아올 때까지 단추를 잠가 두 번 보내지 않는다. 실패 문구는 띠와 같은 `bandFailure` 다.
  */
-function CommenceCard({ objective, commence, t, language, api, say }: { readonly objective: Objective; readonly commence: NonNullable<ObjectiveActions["commence"]>; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void }) {
+function CommenceCard({ objective, commence, t, language, say }: { readonly objective: Objective; readonly commence: NonNullable<ObjectiveActions["commence"]>; readonly t: T; readonly language: ConsoleLocale; readonly say: (text: string) => void }) {
+  const machine = useMachine();
   const [busy, setBusy] = useState(false);
   const members = objective.members.length;
   const desc = commence.reason ?? (commence.kind === "resume" ? t("objectives.start.resume")
@@ -871,7 +877,7 @@ function CommenceCard({ objective, commence, t, language, api, say }: { readonly
   const start = () => {
     if (busy || commence.reason) return;
     setBusy(true);
-    void post<{ failed?: readonly { role: string }[] }>(api, "/commander/start", { objectiveId: objective.id, language })
+    void post<{ failed?: readonly { role: string }[] }>(machine, "/commander/start", { objectiveId: objective.id, language })
       .then((result) => {
         const failed = result?.failed ?? [];
         if (failed.length) say(t("objectives.start.failedMembers", { count: failed.length, roles: failed.map((entry) => entry.role).join(", ") }));
@@ -897,7 +903,8 @@ function CommenceCard({ objective, commence, t, language, api, say }: { readonly
  * 후속 목표 — 데스크톱 목표 탭의 「후속 목표」 묶음과 같은 내용이다. 진행 중에는 모인 후보를 읽기만 하고(고르기·폐기는
  * 검토 대기의 시트), 완료 뒤에는 고른 후보의 생성 결과(다시 시도)와 남긴 후보를 보인다. 폰은 접지 않고 펼쳐 둔다.
  */
-function FollowupResults({ objective, t, language, api, say, onOpenObjective }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void; readonly onOpenObjective: (objectiveId: string) => void }) {
+function FollowupResults({ objective, t, language, say, onOpenObjective }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly say: (text: string) => void; readonly onOpenObjective: (objectiveId: string) => void }) {
+  const machine = useMachine();
   const [openId, setOpenId] = useState<string | null>(null);
   const open = openFollowups(objective);
   const batches = readBatches(objective);
@@ -928,7 +935,7 @@ function FollowupResults({ objective, t, language, api, say, onOpenObjective }: 
         historyTotal={history}
         language={language === "ko" ? "ko" : "en"}
         t={t}
-        onRetry={(batchId, candidateId) => { void post(api, "/followup/retry", { objectiveId: objective.id, batchId, candidateId, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }}
+        onRetry={(batchId, candidateId) => { void post(machine, "/followup/retry", { objectiveId: objective.id, batchId, candidateId, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }}
         onOpenObjective={onOpenObjective}
       />
     </section>
@@ -965,9 +972,9 @@ interface CrewActions {
   readonly memberState: (member: ObjectiveMember) => string;
 }
 
-function useCrewActions(objective: Objective | null, objectiveRecords: ObjectiveIndex, t: T, api: PaneContext["api"], language: ConsoleLocale, say: (text: string) => void): CrewActions {
+function useCrewActions(objective: Objective | null, objectiveRecords: ObjectiveIndex, t: T, machine: ServerStore | null, language: ConsoleLocale, say: (text: string) => void): CrewActions {
   const objectiveId = objective?.id ?? "";
-  const send = (path: string, body: Record<string, unknown>) => post<{ objective?: Objective }>(api, path, { objectiveId, ...body, language });
+  const send = (path: string, body: Record<string, unknown>) => post<{ objective?: Objective }>(machine, path, { objectiveId, ...body, language });
   const fail = (error: unknown) => say(launchFailure(t, error));
   const memberState = (member: ObjectiveMember) => (member.sessionName !== null ? activityOf(objectiveRecords, member.id) : "closed");
   return { send, fail, memberState };
@@ -1051,7 +1058,8 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
  * 첨부는 데스크톱과 같은 썸네일 띠를 본문 위에 세우고, 누르면 같은 결과물 창의 「브리핑」 모드로 연다.
  * 지우기도 데스크톱과 같은 뜻이다(끝나지 않은 목표에서만). 폰에는 붙이는 입구를 두지 않는다.
  */
-function BriefCard({ objective, t, language, api, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void }) {
+function BriefCard({ objective, t, language, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly say: (text: string) => void }) {
+  const machine = useMachine();
   const openBriefLink = useObjectiveBriefOpenLink();
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(true);
@@ -1131,7 +1139,7 @@ function BriefCard({ objective, t, language, api, say }: { readonly objective: O
     <section className="objectives-m-card objectives-m-brief-sec" aria-label={t("objectives.objective.memo")}>
       {brief || attached ? <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3> : null}
       <NoteAttachments objective={objective} t={t} touchable={!objective.done} error={null} sending={0}
-        onRemove={(attachment) => { void post(api, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
+        onRemove={(attachment) => { void post(machine, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
       {brief ? (
         <>
           <div ref={wrapRef} className="objectives-m-brief-wrap">
@@ -1210,8 +1218,8 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
   readonly sharedTruncated: boolean;
   readonly t: T;
 }) {
-  const activeServer = useOptionalActiveServerStore();
-  const resolveMedia = (path: string) => (activeServer ?? getActiveServer())?.mediaUrl(path) ?? path;
+  const machine = useMachine();
+  const resolveMedia = (path: string) => machine?.mediaUrl(path) ?? path;
   const hasResults = objective.results.length > 0;
   const hasShared = sharedOrdered.length > 0 || sharedFailed;
   if (!hasResults && !hasShared) return null;
@@ -1234,7 +1242,7 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
               const isImage = entry.kind === "evidence" && entry.mediaType !== "text/plain";
               const thumbSrc = isImage ? resolveMedia(resultFileUrl(objective.id, entry)) : null;
               return (
-                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" onClick={(event) => openResultViewer(objective.id, entry.id, event.currentTarget)}>
+                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" onClick={(event) => openResultViewer(objective.id, entry.id, event.currentTarget, { server: machine })}>
                   <ArtifactThumb src={thumbSrc} fallback={isImage ? <ImageIcon /> : <ResultsIcon />} />
                   <span className="objectives-m-tx">
                     <span className="objectives-m-row-title">{title}</span>
@@ -1280,7 +1288,7 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                   </a>
                 );
                 return (
-                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget)}>
+                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget, { server: machine })}>
                     {body}
                     <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
                   </button>
@@ -1302,7 +1310,8 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
  * `criteria_pending`으로 거부하므로, 폰에서도 이 카드로 풀 수 있어야 한다. 데스크톱 `ProposalRow`와 같은 경로(/criterion/*)이고
  * 어노테이션·기준 직접 편집은 데스크톱 목표 팝업에서, 「다시 구상」은 대화 입력창에서 한다.
  */
-function ProposalsCard({ objective, t, language, api, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void }) {
+function ProposalsCard({ objective, t, language, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly say: (text: string) => void }) {
+  const machine = useMachine();
   // 보낸 요청이 돌아올 때까지 모든 단추를 잠근다 — 두 번 눌러 이미 처리된 제안에 다시 보내지 않게.
   const [busy, setBusy] = useState(false);
   const proposals = objective.criteriaProposals;
@@ -1310,7 +1319,7 @@ function ProposalsCard({ objective, t, language, api, say }: { readonly objectiv
   const touchable = !objective.done;
   const send = (path: "/criterion/approve" | "/criterion/reject" | "/criterion/approve-all", proposalId?: string) => {
     setBusy(true);
-    void post(api, path, { objectiveId: objective.id, ...(proposalId ? { proposalId } : {}), language })
+    void post(machine, path, { objectiveId: objective.id, ...(proposalId ? { proposalId } : {}), language })
       .catch((error: unknown) => say(launchFailure(t, error)))
       .finally(() => setBusy(false));
   };
@@ -1555,14 +1564,14 @@ const HOW_KEYS: Readonly<Record<string, ObjectiveMessageKey>> = {
  * 「범위 넓히기」 하단 시트 — 한마디(필수)를 받아 `/objective/extend`로 보낸다. 보드 띠의 범위 넓히기와 같은 길이라, 사령관이 넘긴 검토면
  * 그 넘김이 「사람이 답함」으로 끝나고 새 계획 회차가 열린다. 실패하면 시트가 열린 채 사유를 말하고 글은 남는다.
  */
-function ExtendSheet({ t, objectiveId, api, language, say, onClose }: {
+function ExtendSheet({ t, objectiveId, language, say, onClose }: {
   readonly t: T;
   readonly objectiveId: string;
-  readonly api: PaneContext["api"];
   readonly language: ConsoleLocale;
   readonly say: (text: string) => void;
   readonly onClose: () => void;
 }) {
+  const machine = useMachine();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1574,7 +1583,7 @@ function ExtendSheet({ t, objectiveId, api, language, say, onClose }: {
     setSending(true);
     setError(null);
     try {
-      await post(api, "/objective/extend", { objectiveId, context: text.trim(), language });
+      await post(machine, "/objective/extend", { objectiveId, context: text.trim(), language });
       say(t("objectives.mobile.extend.sent"));
       sheet.close();
     } catch (failure) {
@@ -1607,15 +1616,15 @@ function ExtendSheet({ t, objectiveId, api, language, say, onClose }: {
  * 「메시지」 하단 시트 — 받는 사람 칩 줄 + 여러 줄 입력칸 + 「보내기」. 보드 띠의 메시지와 같은 `/commander/message`다.
  * 허용 요청을 기다리는 받는 이는 호스트가 거절하므로 보내기를 잠그고 그 사정을 한 줄로 보인다.
  */
-function MessageSheet({ t, objectiveId, recipients, api, language, say, onClose }: {
+function MessageSheet({ t, objectiveId, recipients, language, say, onClose }: {
   readonly t: T;
   readonly objectiveId: string;
   readonly recipients: readonly Recipient[];
-  readonly api: PaneContext["api"];
   readonly language: ConsoleLocale;
   readonly say: (text: string) => void;
   readonly onClose: () => void;
 }) {
+  const machine = useMachine();
   const [to, setTo] = useState(recipients[0]?.id ?? "");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -1632,7 +1641,7 @@ function MessageSheet({ t, objectiveId, recipients, api, language, say, onClose 
     setSending(true);
     setError(null);
     try {
-      await post(api, "/commander/message", { objectiveId, memberId: recipient.id === objectiveId ? null : recipient.id, text: text.trim(), language });
+      await post(machine, "/commander/message", { objectiveId, memberId: recipient.id === objectiveId ? null : recipient.id, text: text.trim(), language });
       say(t("objectives.message.sent", { role: recipient.role }));
       sheet.close();
     } catch (failure) {

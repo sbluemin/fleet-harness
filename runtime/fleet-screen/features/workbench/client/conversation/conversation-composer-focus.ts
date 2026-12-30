@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef } from "react";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
-import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /**
  * 가운데 대화 스테이지의 입력창 포커스 복귀 조정기.
@@ -102,9 +101,8 @@ const composerFocusBucket = createServerBucket<ComposerFocusBucket>({
   dispose: disposeBucket,
 });
 
-function resolveBucket(targetServer?: ServerStore | null): ComposerFocusBucket {
-  return composerFocusBucket.current(targetServer);
-}
+/** 대화 칸은 화면에 하나라 함대의 대표에 하나만 둔다. */
+const focusState = (): ComposerFocusBucket => composerFocusBucket.of(getFleetLead());
 
 function clearTransientEngagement(bucket: ComposerFocusBucket): void {
   bucket.gestureClearTimer = clearTimer(bucket.gestureClearTimer);
@@ -180,8 +178,8 @@ function schedulePendingFocusRetry(bucket: ComposerFocusBucket, conversationId: 
  * 지금 입력창에 입력 중이었는지 판정해 대화 키를 돌려준다.
  * 현재 포커스·포인터 클릭 제스처 시작 시점 포커스·단축키 시작 시점 포커스·팔레트 경유 포커스 순으로 확인한다.
  */
-export function getEngagedStageComposerConversationId(targetServer?: ServerStore | null): string | null {
-  const bucket = resolveBucket(targetServer);
+export function getEngagedStageComposerConversationId(): string | null {
+  const bucket = focusState();
   if (bucket.registered?.isFocused()) return bucket.registered.conversationId;
   if (bucket.gestureConversationId !== null) return bucket.gestureConversationId;
   if (bucket.shortcutConversationId !== null) return bucket.shortcutConversationId;
@@ -190,9 +188,9 @@ export function getEngagedStageComposerConversationId(targetServer?: ServerStore
 }
 
 /** 팔레트(⌘K)가 입력창에서 열려 다른 기능을 실행할 때, 복귀 대상 대화 키를 한 틱 동안 기록한다. */
-export function noteStageComposerReturnFromElement(element: Node | null, targetServer?: ServerStore | null): void {
+export function noteStageComposerReturnFromElement(element: Node | null): void {
   if (!element) return;
-  const bucket = resolveBucket(targetServer);
+  const bucket = focusState();
   const entry = bucket.registered;
   if (!entry || !entry.contains(element)) return;
   bucket.paletteConversationId = entry.conversationId;
@@ -200,8 +198,8 @@ export function noteStageComposerReturnFromElement(element: Node | null, targetS
 }
 
 /** 현재 스테이지가 플로우·더 월드·스테이지 뷰로 덮여 있는지 기록한다. */
-export function setStageComposerCovered(covered: boolean, targetServer?: ServerStore | null): void {
-  const bucket = resolveBucket(targetServer);
+export function setStageComposerCovered(covered: boolean): void {
+  const bucket = focusState();
   bucket.stageCovered = covered;
   if (covered) {
     bucket.pendingFocusConversationId = null;
@@ -210,15 +208,15 @@ export function setStageComposerCovered(covered: boolean, targetServer?: ServerS
 }
 
 /** 스테이지 오버레이로 떠날 때 돌아올 대화 키를 무장한다. */
-export function armStageComposerReturn(conversationId: string, targetServer?: ServerStore | null): void {
-  const bucket = resolveBucket(targetServer);
+export function armStageComposerReturn(conversationId: string): void {
+  const bucket = focusState();
   clearTransientEngagement(bucket);
   bucket.pendingReturnConversationId = conversationId;
 }
 
 /** 스테이지 오버레이에서 돌아올 때 같은 대화면 포커스를 복원하고, 아니면 무장을 비운다. */
-export function consumeStageComposerReturn(activeConversationId: string | null, targetServer?: ServerStore | null): boolean {
-  const bucket = resolveBucket(targetServer);
+export function consumeStageComposerReturn(activeConversationId: string | null): boolean {
+  const bucket = focusState();
   const target = bucket.pendingReturnConversationId;
   bucket.pendingReturnConversationId = null;
   if (target === null || activeConversationId === null || target !== activeConversationId) {
@@ -226,12 +224,12 @@ export function consumeStageComposerReturn(activeConversationId: string | null, 
     cancelPendingFrame(bucket);
     return false;
   }
-  return restoreStageComposerFocus(activeConversationId, targetServer);
+  return restoreStageComposerFocus(activeConversationId);
 }
 
 /** 대화가 바뀌거나 복귀 의미가 사라졌을 때 대기 중인 포커스 복원을 비운다. */
-export function clearStageComposerReturn(targetServer?: ServerStore | null): void {
-  const bucket = resolveBucket(targetServer);
+export function clearStageComposerReturn(): void {
+  const bucket = focusState();
   bucket.pendingReturnConversationId = null;
   bucket.pendingFocusConversationId = null;
   cancelPendingFrame(bucket);
@@ -241,8 +239,8 @@ export function clearStageComposerReturn(targetServer?: ServerStore | null): voi
  * 같은 대화가 스테이지에 가려지지 않고 열려 있으면 입력창으로 포커스를 되돌린다.
  * 입력창이 아직 리마운트 중이거나 `inert` 해제가 한 프레임 늦으면 다음 프레임까지 한 번 더 시도한다.
  */
-export function restoreStageComposerFocus(conversationId: string, targetServer?: ServerStore | null): boolean {
-  const bucket = resolveBucket(targetServer);
+export function restoreStageComposerFocus(conversationId: string): boolean {
+  const bucket = focusState();
   clearTransientEngagement(bucket);
   if (bucket.stageCovered) return false;
   const entry = bucket.registered;
@@ -259,7 +257,7 @@ export function restoreStageComposerFocus(conversationId: string, targetServer?:
 
 /** 목록 클릭으로 돌아온 대화만 대상으로 한다. 늦게 나타난 입력창에 초점을 넘기지 않는다. */
 export function focusStageDraft(conversationId: string): void {
-  const { registered, stageCovered } = resolveBucket();
+  const { registered, stageCovered } = focusState();
   if (!stageCovered && registered?.conversationId === conversationId && registered.hasDraftText?.()) {
     registered.focus();
   }
@@ -282,13 +280,12 @@ export function focusComposerDomElement(element: HTMLElement | null): boolean {
  */
 export function useRegisterStageComposer(registration: StageComposerRegistration | null): void {
   const conversationId = useContext(ConversationStageComposerContext);
-  const activeServer = useOptionalActiveServerStore();
   const registrationRef = useRef(registration);
   registrationRef.current = registration;
 
   useLayoutEffect(() => {
     if (conversationId === null || registrationRef.current === null) return undefined;
-    const bucket = resolveBucket(activeServer);
+    const bucket = focusState();
     const entry: StageComposerEntry = {
       conversationId,
       hasDraftText: () => registrationRef.current?.hasDraftText?.() ?? false,
@@ -371,22 +368,22 @@ export function useRegisterStageComposer(registration: StageComposerRegistration
         bucket.registered = null;
       }
     };
-  }, [conversationId, activeServer]);
+  }, [conversationId]);
 
   // 리마운트 직후 대기 중인 포커스 복원이 이 대화 대상이면 passive 단계(inert 해제 뒤)에 소비한다.
   useEffect(() => {
     if (conversationId === null) return;
-    const bucket = resolveBucket(activeServer);
+    const bucket = focusState();
     if (bucket.stageCovered || bucket.pendingFocusConversationId !== conversationId) return;
     const entry = bucket.registered;
     if (entry && entry.conversationId === conversationId && tryFocusEntry(entry)) {
       bucket.pendingFocusConversationId = null;
       cancelPendingFrame(bucket);
     }
-  }, [conversationId, activeServer]);
+  }, [conversationId]);
 }
 
 /** 테스트 격리용 초기화. */
-export function __resetConversationComposerFocusForTests(targetServer?: ServerStore | null): void {
-  disposeBucket(resolveBucket(targetServer));
+export function __resetConversationComposerFocusForTests(): void {
+  disposeBucket(focusState());
 }

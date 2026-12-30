@@ -208,7 +208,7 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
     return () => { opener?.focus?.({ preventScroll: true }); };
   }, []);
 
-  // Esc·막 누름은 닫힘 애니메이션을 유지하고, 서버 전환·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
+  // Esc·막 누름은 닫힘 애니메이션을 유지하고, 함대 이동·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
   usePopupDismiss({
     open: true,
     layerId,

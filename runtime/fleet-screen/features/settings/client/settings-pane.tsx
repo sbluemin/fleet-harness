@@ -5,6 +5,8 @@ import type { PaneContext, PaneDescriptor, PaneSearchProvider } from "../../work
 import type { RailEntryDescriptor } from "../../workbench/shared/rail.js";
 import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/types.js";
 
+import { getFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { ensureDisplaySettingsLoaded, getGlobalSettingsStoreState, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";
 import { getT, useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getBrowserEngineSnapshot, useBrowserEngine } from "../../browser/client/browser-engine.js";
@@ -105,7 +107,7 @@ const settingsSearchProvider: PaneSearchProvider = (request) => {
   const query = request.query.trim().toLowerCase();
   if (query === "") return Promise.resolve([]);
   const chips = buildChips(
-    buildCoreSettingsSections(t, getGlobalSettingsStoreState().state, browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state: getGlobalSettingsStoreState().state, engine: getBrowserEngineSnapshot() })),
+    buildCoreSettingsSections(t, getGlobalSettingsStoreState(getFleetLead()).state, browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state: getGlobalSettingsStoreState(getFleetLead()).state, engine: getBrowserEngineSnapshot(getFleetLead()) })),
     collectPluginSettingsSections(searchPluginsSnapshot, locale, t),
   );
   return Promise.resolve(chips
@@ -136,7 +138,7 @@ export const settingsPanes: readonly PaneDescriptor[] = [
     // 기본 상태의 설정이 늘 접힌 채로 열렸다. 등급표가 그 문턱들을 한곳에서 지킨다.
     widthClass: "broad",
     title: () => (locale: ConsoleLocale) => getT(locale)("settings.title"),
-    render: (ctx) => <SettingsPaneBody ctx={ctx} />,
+    render: (ctx) => <FleetLeadSettingsPane ctx={ctx} />,
     search: settingsSearchProvider,
   },
 ];
@@ -158,10 +160,16 @@ export function hostSectionOf(
   return requested;
 }
 
+/** 오른쪽 패널은 대화의 머신을 읽지만, 설정은 언제나 함대의 대표 것이다. */
+function FleetLeadSettingsPane({ ctx }: { readonly ctx: PaneContext }) {
+  return <MachineScope machine={useFleetLead()}><SettingsPaneBody ctx={ctx} /></MachineScope>;
+}
+
 function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
+  const lead = useMachine();
   const serverSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
   const state = serverSettings.state;
@@ -172,9 +180,9 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
   const [fades, setFades] = useState({ start: false, end: false });
 
   useEffect(() => {
-    void loadGlobalSettings(ctx.signal);
+    void loadGlobalSettings(ctx.signal, lead);
     void ensureDisplaySettingsLoaded(ctx.signal);
-  }, [ctx.signal]);
+  }, [ctx.signal, lead]);
 
   const engine = useBrowserEngine();
   const nativeBrowser = useNativeBrowserSettingsCapability();

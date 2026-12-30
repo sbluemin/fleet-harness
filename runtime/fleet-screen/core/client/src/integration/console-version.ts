@@ -1,7 +1,7 @@
 import { API_CONTRACT_PATH, judgeApiContract, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_UPDATE_CAPABILITY, isUpdateId, isUpdateVersion } from "@fleet-console/protocol/features/updates/shared/contract";
 import { parseApiContractInfo, REQUIRED_API_MINOR } from "../../../../connection/create-connection.js";
-import { getActiveServer } from "../runtime/server-bucket.js";
+import { getFleetLead } from "../runtime/fleet.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
@@ -35,7 +35,7 @@ export function observeConsoleVersion(version: string, reload = () => location.r
   verified = server.connection.contract.get()): boolean {
   const slots = getScreenSlots();
   if (!version || slots?.shell.screenSource !== "served" || slots.connections.home !== server.connection
-    || server !== getActiveServer() || !server.isOpen()) return false;
+    || server !== getFleetLead() || !server.isOpen()) return false;
   const doc = documentVersion(server);
   doc.source ??= server.connection.contract.get()?.server ?? null;
   doc.latest = version;

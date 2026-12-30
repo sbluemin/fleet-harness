@@ -8,14 +8,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { markServerSettingsBooted } from "../../../core/client/src/runtime/server-boot.js";
 import { setServerConsoleState } from "../../../core/client/src/integration/store.js";
 import {
-  bindActiveServerForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleet } from "../../../core/client/src/runtime/fleet.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
 import { ScreenRuntimeProvider } from "../../../core/client/src/runtime/screen-context.js";
-import { UpdateCurtain } from "./update-curtain.js";
 import { ConsoleManagementSurface } from "../../../core/client/src/chrome/components/console-management-surface.js";
 import { ConsoleUpdateNotice, UpdateNoticeBubble } from "../../../core/client/src/chrome/components/update-notice-bubble.js";
 import { getServerUpdateStore } from "./update-progress-store.js";
@@ -39,7 +38,7 @@ afterEach(() => {
 });
 
 describe("target-bound console update actions", () => {
-  it("requires separate consent after a switch and never substitutes this Desktop's WSL tools or another server", async () => {
+  it("requires separate consent per machine and never substitutes this Desktop's WSL tools or another server", async () => {
     const storage = bindTestStorage();
     cleanups.push(storage.unbind);
     const make = (id: string, legacy: boolean) => createFakeServerConnection({
@@ -55,7 +54,7 @@ describe("target-bound console update actions", () => {
     const fake = createFakeScreenSlots({ connections: [wsl, other], withManaged: true });
     fake.managed!.targets.set([wsl.id]);
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage.storage });
-    cleanups.push(() => servers.disposeAll());
+    cleanups.push(() => servers.disposeAll(), bindFleet(servers));
     for (const store of servers.all.get()) {
       markServerSettingsBooted(store);
       setServerConsoleState(store, { version: "1.0.0", channel: "stable", updateAvailable: true, latestVersion: "1.1.0",
@@ -67,7 +66,6 @@ describe("target-bound console update actions", () => {
     document.body.append(container);
     root = createRoot(container);
     const show = (id: string) => act(() => {
-      servers.select(id);
       root!.render(<ScreenRuntimeProvider value={{ slots: fake.slots, servers, storage: storage.storage }}>
         <UpdateNoticeBubble store={servers.get(id)!} onDismiss={() => {}} onEscape={() => {}} />
       </ScreenRuntimeProvider>);
@@ -126,8 +124,9 @@ describe("target-bound console update actions", () => {
     managed.states.set(new Map([[wsl.id, running]]));
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage.storage });
     const store = servers.get(wsl.id)!;
-    servers.select(wsl.id);
-    cleanups.push(() => servers.disposeAll(), bindActiveServerForTest(store));
+    // 대표가 아닌 머신의 읽기는 첫 화면을 그린 뒤에 나간다. 여기서는 기다리지 않게 앞에 세운다.
+    servers.requestGate.setFront([home.id, wsl.id]);
+    cleanups.push(() => servers.disposeAll(), bindFleet(servers));
     markServerSettingsBooted(store);
     setServerConsoleState(store, { version: server.version, channel: "stable", updateAvailable: true, latestVersion: "1.1.0",
       updateServerId: server.id, updatePolicy: policy });
@@ -136,7 +135,6 @@ describe("target-bound console update actions", () => {
     root = createRoot(container);
     act(() => root!.render(<ScreenRuntimeProvider value={{ slots: fake.slots, servers, storage: storage.storage }}>
       <ConsoleUpdateNotice suppressed={false} onEscape={() => {}} />
-      <UpdateCurtain store={store} />
       <ConsoleManagementSurface store={store} onClose={() => {}} />
     </ScreenRuntimeProvider>));
     const click = (selector: string) => act(async () => container!.querySelector<HTMLButtonElement>(selector)!.click());
@@ -150,12 +148,7 @@ describe("target-bound console update actions", () => {
     expect(container.querySelector(confirm)).toBeNull();
     const offered = { ...policy, offerId: crypto.randomUUID() };
     act(() => setServerConsoleState(store, { updatePolicy: offered }));
-    const pending = container.querySelector<HTMLButtonElement>(confirm)!;
-    act(() => {
-      servers.select(home.id);
-      pending.click();
-    });
-    act(() => servers.select(wsl.id));
+    expect(container.querySelector(confirm)).not.toBeNull();
     expect(container.textContent).toContain(operation.targetVersion);
     expect(updateRequests(wsl)).toHaveLength(0);
     // Reopen the same postponed offer in management and explicitly confirm it there.
@@ -166,22 +159,17 @@ describe("target-bound console update actions", () => {
     await click(".console-management .is-primary");
     expect(apply()).toHaveLength(1);
     expect(apply()[0]).toEqual({ offerId: offered.offerId, requestId: expect.any(String) });
-    expect(container.querySelector(".update-curtain")).not.toBeNull();
     vi.useFakeTimers();
     act(() => {
       wsl.status.set("reconnecting");
       managed.states.set(new Map([[wsl.id, { ...running, lifecycle: "failed", failure: "install", actions: ["start"] }]]));
     });
-    expect(container.querySelector(".update-curtain [role=alert]")).not.toBeNull();
-    await click(".update-curtain .wsl-update-actions button:first-child");
-    expect(servers.getActive()?.id).toBe(home.id);
     expect(managed.runCalls).toHaveLength(0);
-    act(() => servers.select(wsl.id));
     act(() => { vi.advanceTimersByTime(UPDATE_FAILED_CONSOLE_RETURN_MS); });
     expect(getServerUpdateStore(store).getSnapshot().silentPastReturn).toBe(true);
     expect(container.querySelector(".console-management [role=alert]")).not.toBeNull();
     expect(container.querySelector(".console-management [role=status]")).toBeNull();
-    await click(".update-curtain .is-primary");
+    await click(".console-management-actions button");
     expect(getServerUpdateStore(store).getSnapshot()).toMatchObject({ silentPastReturn: false, reconnecting: true, watching: true });
     expect(managed.runCalls).toEqual([{ target: wsl.id, action: "start" }]);
     recovered = true;

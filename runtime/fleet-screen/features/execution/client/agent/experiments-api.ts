@@ -1,4 +1,5 @@
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /** 서버 `server.ts`의 채널 이름과 같은 값 — 사용자 화면에 보내는 사건. */
 export const OBJECTIVE_REVEAL_EVENT_CHANNEL = "objective:reveal";
@@ -9,14 +10,14 @@ export interface ObjectiveReveal {
   readonly at: number;
 }
 
-const reveals = new Map<string, ObjectiveReveal>();
-const revealListeners = new Set<() => void>();
+export const OBJECTIVE_REVEALS_RETAIN_KEY = "execution:objective-reveals";
 
-registerConnectionSwitchReset("execution:objective-reveals", () => {
-  if (reveals.size === 0) return;
-  reveals.clear();
-  for (const listener of revealListeners) listener();
+const reveals = createServerBucket<Map<string, ObjectiveReveal>>({
+  key: OBJECTIVE_REVEALS_RETAIN_KEY,
+  create: () => new Map(),
+  dispose: (map) => { map.clear(); },
 });
+const revealListeners = new Set<() => void>();
 
 export function isObjectiveRevealEvent(value: unknown): value is ObjectiveReveal {
   if (!value || typeof value !== "object") return false;
@@ -24,18 +25,18 @@ export function isObjectiveRevealEvent(value: unknown): value is ObjectiveReveal
   return typeof record.objectiveId === "string" && typeof record.reason === "string" && typeof record.at === "number";
 }
 
-export function recordObjectiveReveal(event: ObjectiveReveal): void {
-  reveals.set(event.objectiveId, { objectiveId: event.objectiveId, reason: event.reason.slice(0, 200), at: event.at });
+export function recordObjectiveReveal(event: ObjectiveReveal, server: ServerStore | null): void {
+  reveals.of(server).set(event.objectiveId, { objectiveId: event.objectiveId, reason: event.reason.slice(0, 200), at: event.at });
   for (const listener of revealListeners) listener();
 }
 
-export function clearObjectiveReveal(objectiveId: string): void {
-  if (!reveals.delete(objectiveId)) return;
+export function clearObjectiveReveal(objectiveId: string, server: ServerStore | null): void {
+  if (!reveals.of(server).delete(objectiveId)) return;
   for (const listener of revealListeners) listener();
 }
 
-export function getObjectiveReveal(objectiveId: string): ObjectiveReveal | null {
-  return reveals.get(objectiveId) ?? null;
+export function getObjectiveReveal(objectiveId: string, server: ServerStore | null): ObjectiveReveal | null {
+  return reveals.of(server).get(objectiveId) ?? null;
 }
 
 export function subscribeObjectiveReveals(listener: () => void): () => void {

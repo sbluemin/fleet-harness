@@ -4,7 +4,7 @@ import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/setti
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { sanitizeCommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { ApiError } from "../../../core/client/src/integration/api.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
@@ -12,11 +12,10 @@ import { isValidRemoteAccessId, isValidRemoteAccessState, isValidRemoteFingerpri
 import { drainResponse } from "../../../connection/response-body.js";
 
 export async function fetchGlobalSettingsState(
-  signal?: AbortSignal,
-  targetServer?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<GlobalSettingsState> {
-  const originServer = targetServer ?? getActiveServer();
-  const response = await requestServer("/api/v1/settings/global", { signal }, originServer);
+  const response = await requestTo(server, "/api/v1/settings/global", { signal });
   await assertOk(response);
   const payload = await response.json() as Partial<GlobalSettingsState>;
   return assertGlobalSettingsState(payload, response.status);
@@ -24,15 +23,15 @@ export async function fetchGlobalSettingsState(
 
 export async function updateGlobalSettings(
   patch: Partial<GlobalSettingsState>,
-  signal?: AbortSignal,
-  targetServer?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<GlobalSettingsMutationResult> {
-  const response = await requestServer("/api/v1/settings/global", {
+  const response = await requestTo(server, "/api/v1/settings/global", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
     signal,
-  }, targetServer);
+  });
   await assertOk(response);
   const payload = await response.json() as { readonly state?: unknown };
   if (!payload || typeof payload !== "object" || !("state" in payload)) {
@@ -41,26 +40,26 @@ export async function updateGlobalSettings(
   return { state: assertGlobalSettingsState(payload.state, response.status) };
 }
 
-export async function fetchRemoteAccessStatus(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<RemoteAccessStatus> {
-  const response = await requestServer("/api/v1/access-links", { signal }, targetServer);
+export async function fetchRemoteAccessStatus(signal: AbortSignal | undefined, server: ServerStore | null): Promise<RemoteAccessStatus> {
+  const response = await requestTo(server, "/api/v1/access-links", { signal });
   await assertOk(response);
   const payload = await response.json();
   if (!isRemoteAccessStatus(payload)) throw new ApiError(response.status, "Invalid remote access status response");
   return payload;
 }
 
-export async function revokeRemoteAccessLink(id: string, signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  await assertRevoked(await requestServer(`/api/v1/access-links/${encodeURIComponent(id)}`, { method: "DELETE", signal }, targetServer));
+export async function revokeRemoteAccessLink(id: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  await assertRevoked(await requestTo(server, `/api/v1/access-links/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
 }
 
 /** 지금 붙어 있는 접속만 끊는다. 그 기기는 여전히 페어링되어 있어 스스로 다시 붙을 수 있다. */
-export async function revokeRemoteAccessSession(handle: string, signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  await assertRevoked(await requestServer(`/api/v1/access-sessions/${encodeURIComponent(handle)}`, { method: "DELETE", signal }, targetServer));
+export async function revokeRemoteAccessSession(handle: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  await assertRevoked(await requestTo(server, `/api/v1/access-sessions/${encodeURIComponent(handle)}`, { method: "DELETE", signal }));
 }
 
 /** 페어링을 거둔다. 새 액세스 링크 없이는 다시 붙지 못한다. */
-export async function revokeRemoteAccessDevice(id: string, signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  await assertRevoked(await requestServer(`/api/v1/paired-devices/${encodeURIComponent(id)}`, { method: "DELETE", signal }, targetServer));
+export async function revokeRemoteAccessDevice(id: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  await assertRevoked(await requestTo(server, `/api/v1/paired-devices/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
 }
 
 /**
@@ -73,8 +72,8 @@ async function assertRevoked(response: Response): Promise<void> {
   drainResponse(response);
 }
 
-export async function rotateRemoteIdentity(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  const response = await requestServer("/api/v1/remote-identity/rotations", { method: "POST", signal }, targetServer);
+export async function rotateRemoteIdentity(signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  const response = await requestTo(server, "/api/v1/remote-identity/rotations", { method: "POST", signal });
   await assertOk(response);
   drainResponse(response);
 }
@@ -142,10 +141,10 @@ function isNonEmptyString(value: unknown): value is string {
 
 export async function createRemoteAccessLink(
   access: RemoteAccessClass,
-  signal?: AbortSignal,
-  targetServer?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<RemoteAccessLink> {
-  const response = await requestServer(`/api/v1/access-links?access=${access}`, { method: "POST", signal }, targetServer);
+  const response = await requestTo(server, `/api/v1/access-links?access=${access}`, { method: "POST", signal });
   await assertOk(response);
   const payload = await response.json();
   if (!isRemoteAccessLink(payload)) throw new ApiError(response.status, "Invalid remote access link response");

@@ -1,3 +1,4 @@
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useCommodoreUnread } from "./commodore-unread.js";
@@ -150,12 +151,13 @@ export function CommodoreChatPane({
   const onLinkClick = useMemo(() => chooseLink ? createChatLinkInterceptor(chooseLink, () => false) : undefined, [chooseLink]);
   noteCommodoreLanguage(language);
 
+  const server = useMachine();
   const { view, entries, admiral, live, hasMore, transcriptLoaded, transcriptError, clearedAt } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const resolvedName = useCommodoreName(commodoreId, t);
   const hasAuthoritativeName = Boolean(
     view?.state.alias
-    || readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias,
+    || readCommodoreList(server).find((row) => row.commodoreId === commodoreId)?.alias,
   );
   const title = hasAuthoritativeName ? resolvedName : (displayLabel ?? resolvedName);
 
@@ -184,9 +186,9 @@ export function CommodoreChatPane({
 
   useEffect(() => {
     if (!autoLoad) return;
-    void loadCommodore(commodoreId);
-    if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
-  }, [autoLoad, commodoreId]);
+    void loadCommodore(commodoreId, false, server);
+    if (transcriptNeeded(commodoreId, server)) void loadTranscript(commodoreId, { server });
+  }, [autoLoad, commodoreId, server]);
 
   const splitActive = separateObjectives && !readOnly;
 
@@ -244,7 +246,7 @@ export function CommodoreChatPane({
   const readOlder = useCallback(() => {
     if (loadingOlder) return;
     setLoadingOlder(true);
-    void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
+    void loadTranscript(commodoreId, { older: true, server }).finally(() => setLoadingOlder(false));
   }, [commodoreId, loadingOlder]);
 
   let target: string | null = null;
@@ -282,13 +284,13 @@ export function CommodoreChatPane({
     [reveal, target, onConsumeReveal],
   );
 
-  const messageContent = useMemo(() => readOnly ? undefined : commodoreMessageContent(commodoreId), [commodoreId, readOnly]);
+  const messageContent = useMemo(() => readOnly ? undefined : commodoreMessageContent(commodoreId, server), [commodoreId, readOnly, server]);
   const sendOpenUI = useCallback((text: string) => {
-    void messageCommodore(commodoreId, text).catch(() => undefined);
-  }, [commodoreId]);
+    void messageCommodore(commodoreId, text, undefined, undefined, { server }).catch(() => undefined);
+  }, [commodoreId, server]);
   const draftOpenUI = useCallback((text: string) => {
-    fillCommodoreComposerDraft(commodoreId, text);
-  }, [commodoreId]);
+    fillCommodoreComposerDraft(commodoreId, text, { server });
+  }, [commodoreId, server]);
 
   // 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
   const navigation = useContext(CommodoreLinkNavigation);
@@ -402,7 +404,7 @@ export function CommodoreChatPane({
     action: (id, answers) => {
       if (answers?.length) {
         return <AskCorrection key={id} answers={answers} t={t}
-          send={text => messageCommodore(commodoreId, text)} onFailed={fail} />;
+          send={text => messageCommodore(commodoreId, text, undefined, undefined, { server })} onFailed={fail} />;
       }
       const ask = view?.state.asks?.find(row => row.id === id);
       if (!ask || ask.settled) return null;

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import type { ConsoleRosterCommodore } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterFace, consoleRosterPreview, type RosterCommodoreEntry } from "./roster.js";
 import type { SidebarRows, Workbench } from "../../workbench/host/index.js";
+import { taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import os from "node:os";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createFleetPluginAuth } from "./fleet-plugin-auth.js";
@@ -413,11 +414,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     try { return taskforce.store.availableTaskforces(onSkipped); }
     catch { return undefined; }
   };
-  /** 왼쪽 목록에 서는 행 전부. 사령관 다음에 단체방이 만든 순서로 선다. */
+  /** 왼쪽 목록에 서는 행 전부를 배치가 쓰는 이름으로. 사령관 다음에 단체방이 만든 순서로 선다. */
   const rowIds = (tfIds: readonly string[] = taskforceIds() ?? []): readonly string[] => {
     const createdAt = (id: string): number => { try { return taskforce.store.read(id)?.createdAt ?? 0; } catch { return 0; /* 읽을 수 없는 TF는 맨 앞으로 */ } };
     const times = new Map(tfIds.map((id) => [id, createdAt(id)]));
-    return [...entities.ids(), ...[...tfIds].sort((a, b) => times.get(a)! - times.get(b)! || (a < b ? -1 : a > b ? 1 : 0))];
+    return [...entities.ids(), ...[...tfIds].sort((a, b) => times.get(a)! - times.get(b)! || (a < b ? -1 : a > b ? 1 : 0)).map(taskforceRowId)];
   };
   const orderedIds = (ids: readonly string[] = rowIds()): readonly string[] => deps.workbench.sidebar.order(ids);
   /** 더 월드 마을 자리 번호가 없는 사령관에게 목록 순서대로 빈 번호를 준다. 실패해도 생성과 기동을 막지 않는다. */
@@ -439,9 +440,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     announceOrder() {
       const first = orderedIds().find((id) => entities.dirOf(id) !== null);
       const state = first ? store.read(first) : null;
-      if (!first || !state) return false;
-      emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
-      return true;
+      if (first && state) emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
     },
   };
   const commodoreDeletion = deps.deletion ? createCommodoreDeletion({ ownership, store, supervisor, host: deps.deletion, consoleDataDir: deps.paths.consoleDataDir, summary,

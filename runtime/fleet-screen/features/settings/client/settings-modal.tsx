@@ -18,7 +18,8 @@ import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-
 import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import {
   getEngagedStageComposerConversationId,
   restoreStageComposerFocus,
@@ -120,7 +121,6 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
-  const activeServer = useOptionalActiveServerStore();
   const slots = useOptionalScreenSlots();
   const serverSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
@@ -144,7 +144,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadGlobalSettings(controller.signal);
+    void loadGlobalSettings(controller.signal, getFleetLead());
     void ensureDisplaySettingsLoaded(controller.signal);
     return () => {
       controller.abort();
@@ -162,14 +162,14 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     const screenDoc = typeof document !== "undefined" ? document : null;
     const active = popupDoc?.activeElement ?? screenDoc?.activeElement ?? null;
     const returnTo = active instanceof HTMLElement ? active : null;
-    const engaged = getEngagedStageComposerConversationId(activeServer);
+    const engaged = getEngagedStageComposerConversationId();
     setEngagedConversationId(engaged);
     if (getSettingsSurfaceIntent().searchQuery !== undefined) searchInputRef.current?.focus();
     else navRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
     return () => {
       // 연 쪽이 대화를 말했으면(복구 바로가기) 그 대화가 우선이다 — 버튼이 입력창 포커스를 가져간 뒤에 열렸을 수 있다.
       const returnComposerConversationId = getSettingsSurfaceIntent().returnConversationId ?? engaged;
-      if (returnComposerConversationId !== null && restoreStageComposerFocus(returnComposerConversationId, activeServer)) {
+      if (returnComposerConversationId !== null && restoreStageComposerFocus(returnComposerConversationId)) {
         return;
       }
       const target = returnTo?.isConnected && returnTo.offsetParent !== null
@@ -179,7 +179,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
       target.ownerDocument.defaultView?.focus?.();
       target.focus({ preventScroll: true });
     };
-  }, [activeServer]);
+  }, []);
 
   const engine = useBrowserEngine();
   const nativeBrowser = useNativeBrowserSettingsCapability();

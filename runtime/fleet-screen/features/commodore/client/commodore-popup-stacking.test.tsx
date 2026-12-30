@@ -4,22 +4,9 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
-import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-
-vi.mock("../../workbench/client/sidebar/unified-sidebar.js", () => ({
-  useUnifiedSidebar: () => ({
-    active: true,
-    layout: null,
-    machines: [
-      { consoleId: "home", home: true, label: "Home", address: null, status: "ready", creatable: true },
-      { consoleId: "remote-1", home: false, label: "Studio Mac", address: "studio.local", status: "ready", creatable: true },
-    ],
-    rows: [],
-    run: () => {},
-    createCommodore: async () => ({ v: 1 as const, request: "noop", consoleId: "home", ok: false as const, reason: "unsupported" as const }),
-  }),
-}));
 
 import { CommodoreCreateDialog } from "./commodore-create-modal.js";
 import { CommodoreDeleteDialog } from "./commodore-delete-modal.js";
@@ -29,6 +16,8 @@ import { __resetStageViewStoreForTests, isStageViewOpen } from "../../workbench/
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { installCommodoreState, loadCommodore } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";
+import { hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
+import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { TaskforceCreateDialog } from "./taskforce/taskforce.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -95,24 +84,17 @@ function pressEscape() {
   });
 }
 
-function installFakeCommodoreDeps(request: (path: string, init?: RequestInit) => Promise<Response>) {
+function bindMachines(...options: readonly NonNullable<Parameters<typeof createFakeServerConnection>[0]>[]) {
+  const testStorage = bindTestStorage();
+  const servers = options.map((option) => createServerStore({ connection: createFakeServerConnection({ status: "open", ...option }), screenStorage: testStorage.storage }));
+  cleanups.push(() => testStorage.unbind(), ...servers.map((server) => () => server.dispose()), bindFleetForTest(servers));
+  return servers;
+}
+
+function installFakeCommodoreDeps() {
   return installCommodoreState({
-    api: {
-      fetch: (path: string, init?: RequestInit) => request(path, init),
-      url: (path: string) => path,
-    },
-    consoleEvents: {
-      subscribe: () => () => {},
-      onReconnect: () => () => {},
-    },
-    consoleState: {
-      subscribe: () => () => {},
-      getConnection: () => "live",
-    },
-    experiments: {
-      read: () => ({ commodore: true }),
-      subscribe: () => () => {},
-    },
+    consoleEvents: { subscribe: () => () => {}, onReconnect: () => () => {} },
+    consoleState: {},
   } as unknown as CommodoreClientDeps);
 }
 
@@ -193,6 +175,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
 
     it(`closes CommodoreCreateMachineSelect before CommodoreCreateDialog on scrim click (${mode})`, () => {
       const { fake, wrap, hostContainer } = setupHost(withProvider);
+      bindMachines({ id: "home", kind: "home" }, { id: "remote-1", kind: "remote", fleetId: "home", label: "Studio Mac" });
       const onClose = vi.fn();
 
       function Harness() {
@@ -315,11 +298,8 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
           return Response.json({});
         },
       });
-      const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
-      cleanups.push(() => server.dispose());
-      cleanups.push(bindActiveServerForTest(server));
 
-      cleanups.push(installFakeCommodoreDeps((path, init) => conn.request(path, init)));
+      cleanups.push(installFakeCommodoreDeps());
 
       await act(async () => {
         root!.render(wrap(
@@ -366,10 +346,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
 
     it(`routes CommodoreRoutines context menu through popup-layer and restores focus on Escape (${mode})`, async () => {
       const { fake, wrap, hostContainer } = setupHost(withProvider);
-      const testStorage = bindTestStorage();
-      cleanups.push(() => testStorage.unbind());
-
-      const conn = createFakeServerConnection({
+      const [server] = bindMachines({
         id: "srv-p2b-routines",
         kind: "home",
         status: "open",
@@ -395,15 +372,13 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
           return Response.json({});
         },
       });
-      const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
-      cleanups.push(() => server.dispose());
-      cleanups.push(bindActiveServerForTest(server));
 
-      cleanups.push(installFakeCommodoreDeps((path, init) => conn.request(path, init)));
+      cleanups.push(installFakeCommodoreDeps());
 
       await act(async () => {
         root!.render(wrap(<CommodoreRoutines commodoreId="cmd-r1" language="en" />));
-        await loadCommodore("cmd-r1", true);
+        hydrateGlobalSettings({ experiments: { commodore: true } } as GlobalSettingsState, server!);
+        await loadCommodore("cmd-r1", true, server);
       });
 
       const row = mountNode!.querySelector<HTMLElement>(".commodore-routines-row");

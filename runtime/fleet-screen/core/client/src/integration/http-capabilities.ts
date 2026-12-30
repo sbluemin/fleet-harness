@@ -1,28 +1,23 @@
 import { assertObjectiveRecord, ApiError } from "../../../../features/execution/client/objective-records.js";
 import { getScreenStorage } from "../runtime/screen-runtime.js";
-import {
-  getBoundActiveServerAccess,
-  type ActiveServerAccess,
-} from "../runtime/server-bucket.js";
-import { NoActiveConnectionError, type ServerStore } from "../runtime/server-store.js";
+import { getFleetLead, requestTo, subscribeFleetLead } from "../runtime/fleet.js";
+import { isServerBootAuthorized } from "../runtime/server-boot.js";
+import type { ServerStore } from "../runtime/server-store.js";
 import type { ServerEventStream } from "../../../../slots/index.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 
 
+/** `server`를 주면 그 서버에만 묶인다. 생략하면 부를 때의 함대 대표다. */
 export function createClientCapabilities(
   resync: () => void = () => undefined,
-  servers: ActiveServerAccess = getBoundActiveServerAccess(),
+  server?: ServerStore,
 ): ConsoleClientCapabilities {
   const disposables = new Set<() => void>();
-  const requestOnActive = (path: string, init?: RequestInit): Promise<Response> => {
-    const store = servers.active();
-    if (!store) return Promise.reject(new NoActiveConnectionError());
-    return store.request(path, init);
-  };
+  const target = (): ServerStore | null => server ?? getFleetLead();
+  const request = (path: string, init?: RequestInit): Promise<Response> => requestTo(target(), path, init);
   return {
-    servers,
     api: {
-      fetch: (path, init) => requestOnActive(resolveApiPath(path), init).then(assertSafeResponse),
+      fetch: (path, init) => request(resolveApiPath(path), init).then(assertSafeResponse),
       subscribe: (path, onMessage) => {
         resolveApiPath(path);
         let disposed = false;
@@ -36,27 +31,31 @@ export function createClientCapabilities(
           currentStream = null;
         };
 
+        let offStatus: (() => void) | null = null;
         const attach = (): void => {
           if (disposed) return;
           detach();
-          const active = servers.active();
-          const status = active?.connection.status.get();
-          if (!active || (status !== "open" && status !== "reconnecting")) return;
-          const stream = active.events();
+          const store = target();
+          if (!store || !isServerBootAuthorized(store)) return;
+          const stream = store.events();
           currentStream = stream;
           currentOff = stream.on("message", (data) => {
-            if (disposed || currentStream !== stream || servers.active() !== active) return;
+            if (disposed || currentStream !== stream) return;
             onMessage({ data } as MessageEvent);
           });
         };
-
-        const offSwitch = servers.subscribeActive(() => {
+        const follow = (): void => {
+          offStatus?.();
+          offStatus = target()?.subscribeStatus(() => { if (currentStream === null) attach(); }) ?? null;
           attach();
-        });
+        };
+        const offLead = server ? null : subscribeFleetLead(follow);
+        follow();
         const cleanup = () => {
           if (disposed) return;
           disposed = true;
-          offSwitch();
+          offLead?.();
+          offStatus?.();
           detach();
         };
         disposables.add(cleanup);
@@ -142,7 +141,7 @@ export function createClientCapabilities(
       create: async (input) => {
         // 부르는 쪽이 자기 문맥의 사령관을 싣는다 — Theater 에서 주인을 찾지 않는다.
         if (!input.commodoreId) throw new Error("commodore_required");
-        const response = await requestOnActive("/api/v1/objectives/records", {
+        const response = await request("/api/v1/objectives/records", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
@@ -152,7 +151,7 @@ export function createClientCapabilities(
         return assertObjectiveRecord(payload.objectiveRecord);
       },
       rename: async (objectiveId, title) => {
-        const response = await requestOnActive(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
+        const response = await request(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title }),
@@ -182,11 +181,11 @@ export function createClientCapabilities(
 
 const serverApis = new WeakMap<ServerStore, ConsoleClientCapabilities["api"]>();
 
-/** 화면의 서버가 무엇이든 이 서버로 보내는 요청. */
+/** 이 서버로 보내는 요청. */
 export function apiOfServer(server: ServerStore): ConsoleClientCapabilities["api"] {
   let api = serverApis.get(server);
   if (!api) {
-    api = createClientCapabilities(undefined, { ...getBoundActiveServerAccess(), active: () => server, subscribeActive: () => () => undefined }).api;
+    api = createClientCapabilities(undefined, server).api;
     serverApis.set(server, api);
   }
   return api;

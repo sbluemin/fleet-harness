@@ -1,17 +1,14 @@
 /**
- * 클라이언트 모듈 수준 스토어 3분류 표 (`design.md` 1.5절).
+ * 클라이언트 모듈 수준 스토어의 분류표.
  *
- * 모든 모듈 수준 클라이언트 스토어·상태 파일은 아래 셋 중 정확히 하나에 속한다:
- * - `"per-server"` (`(가)`): `ServerStore.retain(retainKey, ...)`로 서버별 독립 인스턴스 보유.
- * - `"device"` (`(나)`): 기기 설정·창 배치·일시 크롬·런타임 컨테이너 등 서버와 무관한 단일 상태.
- * - `"reset-on-switch"` (`(다)`): 아직 서버별로 가르지 않은 기능 스토어. 활성 서버 전환 시
- *   `resetUnmigratedStoresForConnectionSwitch()`가 동기적으로 비운다(이전 서버 자료 노출 금지).
+ * - `"per-server"`: 자료를 그 서버의 `ServerStore.retain(retainKey, ...)`에 둔다. 함대에 하나인 것은 대표의 서버에 둔다.
+ * - `"device"`: 창 배치, 일시적인 창, 런타임 그릇처럼 어느 서버의 것도 아닌 하나뿐인 상태.
  *
- * 강제 시험(`tests/store-classification.test.ts`)이 `core/client/src`와 `features/*\/client`의
- * 모든 스토어·상태 모듈이 이 표에 빠짐없이 등록됐는지, 빠지거나 낡은 경로가 없는지 검사한다.
+ * 서버의 자료를 모듈 변수 하나에 두고 비워 쓰지 않는다. 모든 머신의 자료가 함께 살아 있어야 한다.
+ * 강제 시험(`tests/store-classification.test.ts`)이 빠지거나 낡은 경로를 막는다.
  */
 
-export type ClientStoreCategory = "per-server" | "device" | "reset-on-switch";
+export type ClientStoreCategory = "per-server" | "device";
 export type ClientStoreOwner = "skeleton" | "feature-a" | "feature-b";
 
 export interface ClientStoreClassificationEntry {
@@ -19,8 +16,8 @@ export interface ClientStoreClassificationEntry {
   readonly path: string;
   readonly category: ClientStoreCategory;
   readonly owner: ClientStoreOwner;
-  /** `category === "per-server"`일 때 `ServerStore.retain(...)` 키. */
-  readonly retainKey?: string;
+  /** `category === "per-server"`일 때 `ServerStore.retain(...)` 키. 한 파일이 여럿을 두면 모두 적는다. */
+  readonly retainKey?: string | readonly string[];
   readonly note?: string;
 }
 
@@ -36,7 +33,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "core/client/src/app/companion-chat-target.ts": "제독 대화창 대상 스토어 팩토리(인스턴스는 별도 창과 콘솔 호스트가 소유)",
   "core/client/src/runtime/fake-slots.ts": "단위 시험용 가짜 자리 팩토리",
   "core/client/src/runtime/conversation-resume.ts": "ServerStore가 소유하는 탭별 대화 복원 팩토리(모듈 상태 없음)",
-  "core/client/src/runtime/server-bucket.ts": "활성 서버와 서버별 버킷의 접근자(서버 자료 없음, 머신 목록 변화만 전달)",
+  "core/client/src/runtime/server-bucket.ts": "서버별 버킷 팩토리(모듈 상태 없음)",
   "core/client/src/runtime/request-gate.ts": "ServerStoreRegistry가 소유하는 HTTP 요청 문 인스턴스 팩토리",
   "features/commodore/client/commodore-map/webgl/map-webgl-renderer.ts": "지도 WebGL 렌더러 클래스(모듈 전역 스토어 아님)",
   "features/execution/client/agent/chat/chat-store.ts": "모듈 가변 상태 없는 채팅 소켓 훅·세션 팩토리",
@@ -45,11 +42,11 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "features/the-world/client/village-aura-state.ts": "마을 작업 상태 오라 순수 팔레트·분류 유틸리티(모듈 가변 상태 없음)",
   "features/commodore/client/taskforce/room-members.ts": "머신마다의 목록을 읽어 방의 성원을 모으는 훅(값은 각 서버의 상점이 보유하고, 여기에는 구독자 집합만 있음)",
   "features/flow/client/command-board-fleet.ts": "머신마다의 상점을 읽어 모으는 훅(값은 각 서버의 상점이 보유하고, 여기에는 바뀌지 않은 결과의 재사용만 있음)",
+  "features/onboarding/client/seen-store.ts": "본 안내를 그 서버의 설정에 덧붙이는 함수(모듈 상태 없음)",
   "features/updates/client/release-state.ts": "릴리스 노트 키 순수 계산 함수(상태는 core:console-state 보유)",
 };
 
 export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntry[] = [
-  // ── (가) 코어 서버 범위 — 뼈대 개발 소유 (ServerStore.retain 분리 완료) ───────────────
   { path: "core/client/src/integration/store.ts", category: "per-server", owner: "skeleton", retainKey: "core:console-state" },
   { path: "core/client/src/runtime/server-presence.ts", category: "per-server", owner: "skeleton", retainKey: "presence:v1" },
   { path: "core/client/src/integration/objective-records-sse.ts", category: "per-server", owner: "skeleton", retainKey: "core:sse" },
@@ -65,18 +62,23 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/integration/palette-recent.ts", category: "per-server", owner: "skeleton", retainKey: "core:palette-recent" },
   { path: "core/client/src/runtime/scroll-memory.ts", category: "per-server", owner: "skeleton", retainKey: "core:scroll-memory" },
   { path: "core/client/src/runtime/server-attention.ts", category: "per-server", owner: "skeleton", retainKey: "core:attention" },
-  { path: "core/client/src/runtime/server-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
+  { path: "core/client/src/runtime/conversation-machine.tsx", category: "per-server", owner: "skeleton", retainKey: "workbench:conversation-machine", note: "연 대화의 머신. 대표에 하나" },
+  { path: "core/client/src/runtime/machine-choice.ts", category: "per-server", owner: "skeleton", retainKey: "core:machine-choice", note: "모델·플러그인에서 고른 머신. 대표에 하나" },
+  { path: "core/client/src/runtime/fleet-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
   { path: "core/client/src/integration/console-version.ts", category: "per-server", owner: "skeleton", retainKey: "core:served-version" },
   { path: "core/client/src/integration/world-bridge.tsx", category: "per-server", owner: "skeleton", retainKey: "core:world-metrics" },
   { path: "features/remote-access/client/remote-hosts.ts", category: "per-server", owner: "skeleton", retainKey: "remote-access:hosts" },
 
-  // ── (가) 기능 서버 범위 — 이미 ServerStore.retain 분리 완료 ───────────────────────────
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
   { path: "features/commodore/client/commodore-inbox-section.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:drafts" },
   { path: "features/workbench/client/sidebar/sidebar-state.ts", category: "per-server", owner: "feature-b", retainKey: "workbench:sidebar" },
-  { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
+  { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: ["commodore:list", "commodore:selection"] },
   { path: "features/commodore/client/commodore-person-inbox.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:decision-return" },
   { path: "features/commodore/client/commodore-plugins.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:plugins-catalog" },
+  { path: "features/commodore/client/plugin-auth.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:plugin-auth" },
+  { path: "features/commodore/client/plugin-update-notice.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:plugin-updates" },
+  { path: "features/computer-use/client/computer-screen-share.tsx", category: "per-server", owner: "feature-b", retainKey: "computer-use:share" },
+  { path: "features/objectives/client/clusters.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:clusters" },
   { path: "features/commodore/client/commodore-state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:state" },
   { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
   { path: "features/commodore/client/taskforce/taskforce.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforce-image-payloads" },
@@ -90,7 +92,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
-  { path: "features/execution/client/agent/index.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:launch-attachment-origins" },
   { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
   { path: "features/execution/client/approval/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:approvals" },
   { path: "features/execution/client/objective-marks.ts", category: "per-server", owner: "feature-a", retainKey: "execution:marks" },
@@ -108,10 +109,10 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workbench/client/sidebar/objective-records-side-bar-store.ts", category: "per-server", owner: "feature-a", retainKey: "workbench:sidebar-activity", note: "2층 분리: 폭·수동 접힘은 storage.device, 활동 전이 기준선은 workspace:sidebar-activity" },
   { path: "features/commodore/client/theaters/theater-inbox/store.ts", category: "per-server", owner: "feature-a", retainKey: "commodore:theater-inbox" },
 
-  // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
   { path: "core/client/src/runtime/companion-entry-guide.ts", category: "device", owner: "skeleton", note: "데스크톱 컴패니언 최초 진입·복귀 1회 안내 확인 상태(storage.device)" },
   { path: "core/client/src/runtime/screen-runtime.ts", category: "device", owner: "skeleton", note: "mountScreen 소유 호스트 포트(ScreenSlots·ScreenStorage) 정식 접근자" },
-  { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "다중 서버 도착 이동·서버 추가 모달 일시 UI 상태" },
+  { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "서버 추가 모달 일시 UI 상태" },
+  { path: "core/client/src/runtime/fleet.ts", category: "device", owner: "skeleton", note: "마운트가 묶는 함대 접근자" },
   { path: "core/client/src/runtime/server-store.ts", category: "device", owner: "skeleton", note: "ServerStoreRegistry (모든 서버 인스턴스의 컨테이너)" },
   { path: "core/client/src/runtime/layout-policy.ts", category: "device", owner: "skeleton", note: "slots.shell.layout 반응형 배치 정책" },
   { path: "core/client/src/integration/desktop-shell.ts", category: "device", owner: "skeleton", note: "slots.shell.appVersion·window 어댑터" },
@@ -126,7 +127,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/rail/objective-tabs.ts", category: "device", owner: "skeleton", note: "현재 마운트된 대화 화면의 레일 탭 등록부" },
   { path: "core/client/src/chrome/media-viewer/unified-media-viewer-store.ts", category: "device", owner: "skeleton", note: "일시적 공용 전체 확대 뷰어 상태(전환 시 닫음)" },
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
-  { path: "features/objectives/client/commodore-host.ts", category: "device", owner: "feature-a", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
+  { path: "features/objectives/client/commodore-host.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:commodore-revision", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
   { path: "features/objectives/client/local-date.ts", category: "device", owner: "feature-a", note: "기기 로컬 달력 날짜(YYYY-MM-DD) 자정·창 복귀 구독" },
   { path: "features/objectives/client/unified-detail-nav.ts", category: "device", owner: "feature-a", note: "사령관 공용 목표 상세 패널 열기 브리지 핸들러 등록" },
   { path: "features/settings/client/device-fonts.ts", category: "device", owner: "feature-b", note: "기기 설치 글꼴 캐시" },
@@ -135,69 +136,28 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/models/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결·CLI 런타임) 요청 — 일시적 화면 이동 상태" },
   { path: "features/workbench/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·대화 전환 시 닫음)" },
 
-  // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 A 소유, M3·M4 이관 예정) ──
-  { path: "features/models/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('models:model-roster') 등록" },
-  { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-timeline') 등록" },
-  { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
-  { path: "features/objectives/client/shared-folder-count.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:shared-folder-count') 등록" },
-  { path: "features/quota/client/cli-auth.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:cli-auth') 등록" },
-  { path: "features/quota/client/provider-login.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:provider-login') 등록" },
-  { path: "features/quota/client/summary-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:summary') 등록" },
-  { path: "features/quota/client/toolbar-setting.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:toolbar-setting') 등록" },
-  { path: "features/commodore/client/avatars/avatar-events.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('commodore:avatar-book') 등록" },
-  { path: "features/workbench/client/conversation/conversation-slots.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workbench:conversation-slots') 등록(거울 3종만 초기화)" },
+  { path: "features/models/client/model-roster-store.ts", category: "per-server", owner: "feature-a", retainKey: "models:model-roster" },
+  { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:group-timeline" },
+  { path: "features/execution/client/agent/experiments-api.ts", category: "per-server", owner: "feature-a", retainKey: "execution:objective-reveals" },
+  { path: "features/objectives/client/shared-folder-count.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:shared-folder-count" },
+  { path: "features/quota/client/cli-auth.ts", category: "per-server", owner: "feature-a", retainKey: "quota:cli-auth" },
+  { path: "features/quota/client/provider-login.ts", category: "per-server", owner: "feature-a", retainKey: "quota:provider-login" },
+  { path: "features/quota/client/summary-store.ts", category: "per-server", owner: "feature-a", retainKey: "quota:summary" },
+  { path: "features/quota/client/toolbar-setting.ts", category: "per-server", owner: "feature-a", retainKey: "quota:toolbar-setting" },
+  { path: "features/commodore/client/avatars/avatar-events.ts", category: "per-server", owner: "feature-a", retainKey: "commodore:avatar-book" },
+  { path: "features/workbench/client/conversation/conversation-slots.ts", category: "per-server", owner: "feature-a", retainKey: "workbench:conversation-slots", note: "거울 3종만 초기화" },
   { path: "features/workbench/client/sidebar/unified-sidebar.ts", category: "per-server", owner: "feature-a", retainKey: "workbench:fleet-sidebar", note: "homeStore.retain('workbench:fleet-sidebar') 다중 서버 통합 배치 컨트롤러" },
 
-  // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/admiral/client/admiral-decision-dock.tsx", category: "per-server", owner: "feature-b", retainKey: "admiral:ask-drafts", note: "제독 질문에 아직 보내지 않은 답" },
   { path: "features/commodore/client/commodore-reads.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:reply-reads", note: "대화창끼리 공유하는 사령관 답변 읽음 위치" },
   { path: "features/admiral/client/admiral-draft.ts", category: "per-server", owner: "feature-b", retainKey: "admiral:draft", note: "제독 입력창에 쓰던 글·참조·첨부" },
-  { path: "features/admiral/client/admiral-state.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('admiral:state') 등록" },
-  { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
-  { path: "features/browser/client/fleet-chrome-card.tsx", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:fleet-chrome') 등록" },
-  { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },
-  { path: "features/commodore/client/commodore-conversation-nav.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:conversation-nav') 등록(일시 턴 드러내기·설정 팝오버 요청)" },
-  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
-  { path: "features/commodore/client/commodore-objective-panel-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:objective-panel') 등록(사령관 목표 패널 열림·펼침·읽음 상태)" },
-  { path: "features/commodore/client/taskforce/taskforce-activity-panel-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:taskforce-activity-panel') 등록(태스크포스 활동 패널 열림·펼침·검색 상태)" },
-  { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:global-plugins') 등록" },
-  { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('onboarding:seen') 등록(재시도 취소)" },
+  { path: "features/admiral/client/admiral-state.ts", category: "per-server", owner: "feature-b", retainKey: "admiral:state" },
+  { path: "features/browser/client/browser-engine.ts", category: "per-server", owner: "feature-b", retainKey: "browser:engine" },
+  { path: "features/browser/client/fleet-chrome-card.tsx", category: "per-server", owner: "feature-b", retainKey: "browser:fleet-chrome" },
+  { path: "features/browser/client/suggestion-settings.ts", category: "per-server", owner: "feature-b", retainKey: "browser:suggestion-settings" },
+  { path: "features/commodore/client/commodore-conversation-nav.ts", category: "device", owner: "feature-b", note: "일시 턴 드러내기·설정 팝오버·질문 초점 요청" },
+  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "device", owner: "feature-b", note: "사령관 id별 지도·대화 보기" },
+  { path: "features/commodore/client/commodore-objective-panel-store.ts", category: "device", owner: "feature-b", note: "사령관 id별 목표 패널 열림·펼침·읽음" },
+  { path: "features/commodore/client/taskforce/taskforce-activity-panel-store.ts", category: "device", owner: "feature-b", note: "태스크포스 id별 활동 패널 열림·펼침·검색" },
+  { path: "features/commodore/client/global-plugins.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:global-plugins" },
 ];
-
-export type ConnectionSwitchResetFn = () => void;
-
-const switchResetRegistry = new Map<string, ConnectionSwitchResetFn>();
-
-/**
- * 아직 `(다)`(미분리) 상태인 기능 스토어가 활성 서버 전환 시 동기 초기화를 등록하는 창구.
- * 해당 스토어가 `(가)`(`ServerStore.retain`)로 이관되면 등록을 지우고 표의 `category`를 `"per-server"`로 옮긴다.
- */
-export function registerConnectionSwitchReset(key: string, reset: ConnectionSwitchResetFn): () => void {
-  switchResetRegistry.set(key, reset);
-  return () => {
-    if (switchResetRegistry.get(key) === reset) switchResetRegistry.delete(key);
-  };
-}
-
-export function listRegisteredConnectionSwitchResets(): readonly string[] {
-  return [...switchResetRegistry.keys()];
-}
-
-/**
- * 활성 서버가 바뀔 때 동기적으로 호출한다.
- * 등록된 모든 `(다)` 미분리 스토어 초기화 콜백을 실행해 직전 서버의 자료가 새 서버 화면에 비치지 않게 막는다.
- */
-export function resetUnmigratedStoresForConnectionSwitch(): void {
-  for (const [key, reset] of [...switchResetRegistry]) {
-    try {
-      reset();
-    } catch (error) {
-      console.error(`[fleet-screen] connection-switch reset "${key}" failed`, error);
-    }
-  }
-}
-
-/** 테스트 전용 — 동적으로 등록한 전환 초기화 콜백을 비운다. */
-export function clearRegisteredConnectionSwitchResetsForTest(): void {
-  switchResetRegistry.clear();
-}

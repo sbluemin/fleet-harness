@@ -26,18 +26,12 @@ import { criterionSealed,
   type PersonHoldTarget,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
+import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { bandReason } from "./board-action-reasons.js";
 import { livePersonHolds } from "./board-commodore.js";
 import {
-  commodoreAliasOf,
-  commodoreRevision,
-  loadCommodoreHost,
-  openAsks,
   openCommodoreConversation,
-  subscribeCommodore,
 } from "./commodore-host.js";
 import { DecisionList } from "./decisions.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
@@ -52,7 +46,6 @@ import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import {
   findAnyObjective,
   loadObjective,
-  objectivesApi,
   subscribeObjectiveOrFinished,
   useObjectiveSummaries,
   writeObjective,
@@ -104,14 +97,12 @@ export function resumeReviewKey(
 export interface DecisionPacketProps {
   /** 보드 검토 대기함(triageItems)의 순서를 그대로 전달받는다(별도 경쟁 정렬 없음). */
   readonly entries: readonly DecisionPacketObjectiveEntry[];
-  /** 보드 검토 대기함(triageAsks, I1 selectTriageOpenAsks)에서 이미 필터링된 열린 사령관 질문 목록. 주어지면 자체 수집 대신 그대로 사용한다. */
-  readonly asks?: readonly DecisionPacketAskEntry[];
+  /** 보드 검토 대기함(triageAsks, I1 selectTriageOpenAsks)에서 이미 필터링된 열린 사령관 질문 목록. */
+  readonly asks: readonly DecisionPacketAskEntry[];
   /** 보드 필터 상태 변화 식별 키(필터 전환을 처리 완료로 오인하지 않도록 구분). */
   readonly filterKey?: string;
-  /** 현재 보드 필터 기준 가시 사령관 목록(asks 미전달 시 commodore-host openAsks 폴백 경계). */
+  /** 현재 보드 필터 기준 가시 사령관 목록. */
   readonly commodoreIds: readonly string[];
-  /** 사령관 id -> 표시 이름 맵. */
-  readonly commodoreNames: ReadonlyMap<string, string>;
   readonly language: ConsoleLocale;
   /** 특정 목표 카드에서 바로 패킷으로 진입할 때 초기 포커스할 목표 id. */
   readonly focusObjectiveId?: string | null;
@@ -121,8 +112,8 @@ export interface DecisionPacketProps {
   readonly resume?: DecisionPacketResume;
   /** 선택적 사령관 아바타 렌더러(workspace/commodore 직접 import 회피). */
   readonly renderCommodoreMark?: (commodoreId: string) => ReactNode;
-  /** 그 사령관이 사는 머신. 항목마다 그 머신에서 읽고 답한다. 생략하면 화면의 서버다. */
-  readonly serverOf?: (commodoreId: string) => ServerStore | null;
+  /** 그 사령관이 사는 머신. 항목마다 그 머신에서 읽고 답한다. */
+  readonly serverOf: (commodoreId: string) => ServerStore | null;
   /** 전체 카드 뒷면 시트 열기. */
   readonly onOpenCardSheet: (objectiveId: string) => void;
   /** 지휘관 대화 열기. */
@@ -242,7 +233,7 @@ function resultDisplayName(result: ObjectiveResult, untitled: string): string {
   return untitled;
 }
 
-async function objectivePost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>, server: ServerStore | undefined): Promise<void> {
+async function objectivePost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>, server: ServerStore | null): Promise<void> {
   await writeObjective(path, { objectiveId, language, ...body }, server);
 }
 
@@ -252,7 +243,7 @@ function DirectCriteriaAction({ objective, language }: {
   readonly language: ConsoleLocale;
 }) {
   const t = getT(language);
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
@@ -352,7 +343,7 @@ export function DirectReviewAction({ objective, language, summaryShown = false }
   readonly language: ConsoleLocale;
 }) {
   const t = getT(language);
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const review = reviewInfo(objective);
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
@@ -441,7 +432,6 @@ export function DecisionPacket({
   asks,
   filterKey,
   commodoreIds,
-  commodoreNames,
   language,
   focusObjectiveId = null,
   focusNonce = 0,
@@ -458,37 +448,11 @@ export function DecisionPacket({
 }: DecisionPacketProps) {
   const t = useMemo(() => getT(language), [language]);
   const now = useNow();
-  const contextServer = useOptionalActiveServerStore();
 
-  // 사령관 호스트의 openAsks 구독 + 미적재 사령관 수화(외부 asks 미전달 시 폴백)
-  const commRev = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
   const commodoreIdsKey = useMemo(() => commodoreIds.join(","), [commodoreIds]);
   const effectiveFilterKey = filterKey ?? commodoreIdsKey;
 
-  useEffect(() => {
-    if (asks !== undefined) return;
-    for (const id of commodoreIds) {
-      if (id) void loadCommodoreHost(id);
-    }
-  }, [asks, commodoreIds, commodoreIdsKey]);
-
-  const askItems = useMemo<readonly DecisionPacketAskEntry[]>(() => {
-    if (asks !== undefined) {
-      return asks.filter((item) => !item.ask.settled);
-    }
-    void commRev;
-    const out: DecisionPacketAskEntry[] = [];
-    for (const cid of commodoreIds) {
-      const openList = openAsks(cid);
-      if (openList.length === 0) continue;
-      const name = commodoreNames.get(cid) ?? commodoreAliasOf(cid) ?? cid;
-      for (const ask of openList) {
-        if (ask.settled) continue;
-        out.push({ commodoreId: cid, commodoreName: name, ask });
-      }
-    }
-    return out.sort((a, b) => a.ask.at - b.ask.at || (a.ask.id < b.ask.id ? -1 : a.ask.id > b.ask.id ? 1 : 0));
-  }, [asks, commRev, commodoreIds, commodoreNames]);
+  const askItems = useMemo(() => asks.filter((item) => !item.ask.settled), [asks]);
 
   // 대기 목록과 같은 순서로 미답 질문을 먼저 보여 준다.
   const steps = useMemo<readonly PacketStep[]>(() => [
@@ -526,12 +490,12 @@ export function DecisionPacket({
   const currentStep = currentIndex >= 0 ? steps[currentIndex] ?? null : null;
   const currentStepKey = currentStep?.key ?? null;
   const currentObjectiveId = currentStep?.kind === "objective" ? currentStep.entry.id : null;
-  const serverOfStep = (step: PacketStep | null | undefined): ServerStore | undefined => {
+  const serverOfStep = (step: PacketStep | null | undefined): ServerStore | null => {
     const owner = step?.kind === "objective" ? step.entry.commodoreId : step?.item.commodoreId;
-    return (owner && serverOf?.(owner)) || contextServer || undefined;
+    return owner ? serverOf(owner) : null;
   };
-  const currentServer = serverOfStep(currentStep);
-  const objectiveSummaries = useObjectiveSummaries(currentServer);
+  const stepServer = serverOfStep(currentStep);
+  const objectiveSummaries = useObjectiveSummaries(stepServer);
 
   // 패킷 항목이 바뀔 때만(자동 전환·이전/다음·완료 화면 전환) 스크롤 컨테이너를 최상단으로 복원한다.
   // 초기 마운트는 건드리지 않아 보드↔대화 왕복 스크롤 복원(#3115)과 충돌하지 않는다.
@@ -550,8 +514,8 @@ export function DecisionPacket({
 
   // 현재 표시 목표 실시간 구독 + 전체 데이터 수화(results·consultations·decisions·followups·criteriaProposals)
   const readLiveObjective = useCallback(
-    () => (currentObjectiveId ? findAnyObjective(currentObjectiveId, currentServer) : null),
-    [currentObjectiveId, currentServer],
+    () => (currentObjectiveId ? findAnyObjective(currentObjectiveId, stepServer) : null),
+    [currentObjectiveId, stepServer],
   );
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLiveObjective, readLiveObjective);
 
@@ -560,16 +524,16 @@ export function DecisionPacket({
     [currentIndex, steps],
   );
   const nextObjectiveId = nextObjectiveStep?.kind === "objective" ? nextObjectiveStep.entry.id : null;
-  const nextServer = serverOfStep(nextObjectiveStep);
+  const nextStepServer = serverOfStep(nextObjectiveStep);
 
   useEffect(() => {
-    if (!currentObjectiveId || !objectivesApi()) return;
-    void loadObjective(currentObjectiveId, currentServer).catch(() => undefined);
+    if (!currentObjectiveId) return;
+    void loadObjective(currentObjectiveId, stepServer).catch(() => undefined);
     // 다음 목표 항목도 미리 수화해 연속 전환 지연을 줄인다.
     if (nextObjectiveId && nextObjectiveId !== currentObjectiveId) {
-      void loadObjective(nextObjectiveId, nextServer).catch(() => undefined);
+      void loadObjective(nextObjectiveId, nextStepServer).catch(() => undefined);
     }
-  }, [currentObjectiveId, currentServer, nextObjectiveId, nextServer]);
+  }, [currentObjectiveId, stepServer, nextObjectiveId, nextStepServer]);
 
   // 항목 전환 시 펼침 토글 초기화
   useEffect(() => {
@@ -821,9 +785,9 @@ export function DecisionPacket({
     const summary = askOneLineSummary(ask);
     const reasonText = ask.reason.trim();
     const showReason = Boolean(reasonText && reasonText !== summary);
-    const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId, currentServer) : null;
+    const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId, stepServer) : null;
     return (
-      <ServerScope server={currentServer ?? null}><section
+      <MachineScope machine={stepServer}><section
         className={`objectives-packet${closing ? " is-closing" : ""}`}
         data-motion-state={closing ? "closing" : "open"}
         data-decision-packet-step={currentStep.key}
@@ -891,7 +855,7 @@ export function DecisionPacket({
             </button>
           </div>
         </div>
-      </section></ServerScope>
+      </section></MachineScope>
     );
   }
 
@@ -973,7 +937,7 @@ export function DecisionPacket({
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
 
   return (
-    <ServerScope server={currentServer ?? null}><section
+    <MachineScope machine={stepServer}><section
       className={`objectives-packet${closing ? " is-closing" : ""}`}
       data-motion-state={closing ? "closing" : "open"}
       data-decision-packet-step={currentStep.key}
@@ -1126,7 +1090,7 @@ export function DecisionPacket({
                 <button
                   type="button"
                   className="objectives-packet-link-btn"
-                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget, { server: currentServer })}
+                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget, { server: stepServer })}
                 >
                   <span>{t("objectives.packet.openEvidence")}</span>
                   <ExternalGlyph />
@@ -1280,7 +1244,7 @@ export function DecisionPacket({
                       key={result.id}
                       type="button"
                       className="objectives-packet-evidence-btn"
-                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: currentServer })}
+                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: stepServer })}
                     >
                       <span className="objectives-packet-evidence-info">
                         <span className="objectives-packet-evidence-name">{title}</span>
@@ -1379,7 +1343,7 @@ export function DecisionPacket({
                 memberMark={memberMarkOf}
                 onOpenResults={(missionId, opener) => {
                   const first = results.find((result) => result.sourceMissionId === missionId) ?? results[0];
-                  if (first && objective) openResultViewer(objective.id, first.id, opener, { server: currentServer });
+                  if (first && objective) openResultViewer(objective.id, first.id, opener, { server: stepServer });
                 }}
               />
               {decisions.length > MAX_COMPACT_DECISIONS ? (
@@ -1482,6 +1446,6 @@ export function DecisionPacket({
           ) : null}
         </section>
       </article>
-    </section></ServerScope>
+    </section></MachineScope>
   );
 }

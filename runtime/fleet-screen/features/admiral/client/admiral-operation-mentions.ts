@@ -30,7 +30,7 @@ function toMentions(tasks: readonly AdmiralTask[], delegations: readonly Admiral
 
 /** 제독 입력창의 `@` 작전 목록. */
 export function useAdmiralOperationMentions(language: AdmiralLanguage): OperationMentionSource {
-  const { state, connectionEpoch } = useAdmiralSettled();
+  const { state } = useAdmiralSettled();
   const tasks = state?.tasks;
   const delegations = state?.delegations;
   const [now, setNow] = useState(Date.now);
@@ -45,10 +45,9 @@ export function useAdmiralOperationMentions(language: AdmiralLanguage): Operatio
       .sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || compareTasksNewestFirst(a, b)),
     delegations ?? [], language,
   ), [tasks, delegations, now, language]);
-  // 서버를 바꾸면 앞 서버에서 찾은 작전을 버리고 다시 찾는다.
   const search = useCallback(async (query: string) => {
     const page = await fetchAdmiralTaskHistory({ query });
     return page ? toMentions(page.tasks, page.delegations, language) : [];
-  }, [language, connectionEpoch]);
+  }, [language]);
   return useMemo(() => ({ recent, search }), [recent, search]);
 }

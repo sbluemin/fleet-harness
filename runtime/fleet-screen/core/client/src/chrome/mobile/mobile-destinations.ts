@@ -5,14 +5,16 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { RailEntryAttentionItem, RailEntryDestinationTrailingValue } from "../../../../../features/workbench/shared/rail.js";
 
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../../features/computer-use/client/computer-screen-share.js";
-import { useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { SETTINGS_RAIL_ENTRY_ID } from "../../../../../features/settings/client/settings-pane.js";
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { approvalItems, approvalTick, subscribeApprovals } from "../../../../../features/execution/client/approval/store.js";
 import { objectiveRecordClusterId } from "../../integration/feature-registry-context.js";
 import type { ObjectiveRecord, ConsoleState } from "../../integration/types.js";
+import { useFleetLead } from "../../runtime/fleet.js";
+import type { ServerStore } from "../../runtime/server-store.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
+import { useFleetCommodores, useFleetConsoleStates } from "./mobile-fleet.js";
 
 /**
  * 폰 홈(사령관 목록·바로가기 시트·「확인 필요」)은 화면이 명시한 사령관, 없으면 기기에 기억한 선택을 쓴다.
@@ -124,92 +126,93 @@ function visible(binding: RailEntryBinding): boolean {
 
 // ── 확인 필요 ────────────────────────────────────────────────────────────
 
-export type MobileAttentionRow =
-  | { readonly kind: "objectiveRecord"; readonly key: string; readonly objectiveRecord: ObjectiveRecord; readonly request?: ObjectiveUseRequest }
-  | { readonly kind: "plugin"; readonly key: string; readonly entryId: string; readonly item: RailEntryAttentionItem; readonly clusterId?: string }
-  | { readonly kind: "approval"; readonly key: string; readonly title: string; readonly detail: string; readonly expiresAt?: number }
+/** 행마다 그 일이 있는 머신을 든다. 답과 이동은 그 머신으로 간다. */
+export type MobileAttentionRow = { readonly key: string; readonly server: ServerStore | null } & (
+  | { readonly kind: "objectiveRecord"; readonly objectiveRecord: ObjectiveRecord; readonly request?: ObjectiveUseRequest }
+  | { readonly kind: "plugin"; readonly entryId: string; readonly item: RailEntryAttentionItem; readonly clusterId?: string }
+  | { readonly kind: "approval"; readonly title: string; readonly detail: string; readonly expiresAt?: number }
+);
 
 /**
- * 「확인 필요」의 행: 범위 안에서 사람을 기다리는 Objective(허용 요청·질문·권한은 모두 활동 `awaiting`으로 모인다)과
+ * 「확인 필요」의 행: 함대의 모든 머신에서 사람을 기다리는 Objective(허용 요청·질문·권한은 모두 활동 `awaiting`으로 모인다)과
  * 플러그인이 `attention.items`로 올린 일. 플러그인 항목의 갱신은 각 엔트리의 `attention.subscribe`를 따른다.
- * 범위는 기본이 지금 Theater이고, `commodoreId`를 주면 그 사령관이 소유한 Objective이다. 플러그인에는 사령관 UUID를 문맥으로 넘긴다 —
- * 주지 않으면 폰 홈이 가리키는 사령관(`mobileHomeCommodoreId`)이다.
+ * `commodoreId`를 주면 그 사령관이 소유한 것만 모은다. 플러그인에는 사령관 UUID를 문맥으로 넘긴다.
  */
-export function useMobileAttention(state: ConsoleState, commodoreId?: string): { readonly rows: readonly MobileAttentionRow[]; readonly pluginCounts: ReadonlyMap<string, number> } {
+export function useMobileAttention(commodoreId?: string): readonly MobileAttentionRow[] {
   const bindings = useRailEntries();
   const locale = useConsoleLocale();
   const t = useT();
-  const commodores = useCommodoreList();
+  const lead = useFleetLead();
+  const states = useFleetConsoleStates();
+  const commodores = useFleetCommodores();
   const useRequests = useAllObjectiveUseRequests();
   const approvalVersion = useSyncExternalStore(subscribeApprovals, approvalTick, approvalTick);
-  // commodoreId가 생략되면(홈·전체 확인 필요) 모든 사령관을 가로질러 모아, 사령관마다 들어가지 않아도 한눈에 본다.
-  const scopeCommodores = useMemo<readonly (string | null)[]>(() => {
-    if (commodoreId !== undefined) return [commodoreId];
-    if (commodores.length > 0) return commodores.map((item) => item.commodoreId);
-    const fallback = mobileHomeCommodoreId();
-    return fallback ? [fallback] : [];
-  }, [commodoreId, commodores]);
+  const scope = useMemo(
+    () => commodores.filter(({ item }) => commodoreId === undefined || item.commodoreId === commodoreId),
+    [commodoreId, commodores],
+  );
+  const version = () => [null, ...scope.map(({ item }) => item.commodoreId)].map((id) => attentionVersion(bindings, id, locale)).join("||");
   // 엔트리마다 구독을 모아 하나의 틱으로 묶는다 — 갱신 신호가 오면 아래 스냅샷을 다시 읽는다.
   const tick = useSyncExternalStore(
     (listener) => {
       const disposers = bindings.flatMap((binding) => binding.entry.attention ? [binding.entry.attention.subscribe(listener)] : []);
       return () => { for (const dispose of disposers) dispose(); };
     },
-    () => scopeCommodores.map((id) => attentionVersion(bindings, id, locale)).join("||"),
-    () => scopeCommodores.map((id) => attentionVersion(bindings, id, locale)).join("||"),
+    version,
+    version,
   );
   return useMemo(() => {
     // 허용 요청이 걸린 Objective이 먼저(남은 시간이 짧은 순), 그다음 그 밖의 입력 대기.
-    const inScope = commodoreId === undefined
-      ? state.objectiveRecords
-      : state.objectiveRecords.filter((objectiveRecord) => objectiveRecord.commodoreId === commodoreId);
-    const requested = inScope
-      .map((objectiveRecord) => ({ objectiveRecord, request: useRequests.filter((item) => item.objectiveId === objectiveRecord.id).sort((a, b) => a.expiresAt - b.expiresAt)[0] }))
-      .filter((item): item is { objectiveRecord: ObjectiveRecord; request: ObjectiveUseRequest } => item.request !== undefined)
-      .sort((a, b) => a.request.expiresAt - b.request.expiresAt);
-    const requestedIds = new Set(requested.map((item) => item.objectiveRecord.id));
-    const waiting = inScope.filter((objectiveRecord) => !requestedIds.has(objectiveRecord.id) && resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime) === "awaiting");
+    const requested: { readonly server: ServerStore; readonly objectiveRecord: ObjectiveRecord; readonly request: ObjectiveUseRequest }[] = [];
+    const waiting: { readonly server: ServerStore; readonly objectiveRecord: ObjectiveRecord }[] = [];
+    for (const { server, value: state } of states) {
+      for (const objectiveRecord of state.objectiveRecords) {
+        if (commodoreId !== undefined && objectiveRecord.commodoreId !== commodoreId) continue;
+        const request = useRequests.filter((item) => item.objectiveId === objectiveRecord.id).sort((a, b) => a.expiresAt - b.expiresAt)[0];
+        if (request) requested.push({ server, objectiveRecord, request });
+        else if (resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime) === "awaiting") waiting.push({ server, objectiveRecord });
+      }
+    }
+    requested.sort((a, b) => a.request.expiresAt - b.request.expiresAt);
     const rows: MobileAttentionRow[] = [
-      ...requested.map(({ objectiveRecord, request }): MobileAttentionRow => ({ kind: "objectiveRecord", key: `op:${objectiveRecord.id}`, objectiveRecord, request })),
-      ...waiting.map((objectiveRecord): MobileAttentionRow => ({ kind: "objectiveRecord", key: `op:${objectiveRecord.id}`, objectiveRecord })),
-      ...approvalAttentionRows(t, state, commodoreId),
+      ...requested.map(({ server, objectiveRecord, request }): MobileAttentionRow => ({ kind: "objectiveRecord", key: `op:${objectiveRecord.id}`, server, objectiveRecord, request })),
+      ...waiting.map(({ server, objectiveRecord }): MobileAttentionRow => ({ kind: "objectiveRecord", key: `op:${objectiveRecord.id}`, server, objectiveRecord })),
+      ...states.flatMap(({ server, value }) => approvalAttentionRows(t, server, value, commodoreId)),
     ];
-    const pluginCounts = new Map<string, number>();
     const seenKeys = new Set<string>();
     for (const binding of bindings) {
       const attention = binding.entry.attention;
       if (!attention) continue;
-      const targets: readonly (string | null)[] = binding.entry.scope === "fleet" ? [null] : scopeCommodores;
-      let totalCount = 0;
-      for (const scopeCommodore of targets) {
-        totalCount += Math.max(0, Math.floor(attention.count(scopeCommodore)));
-        for (const item of attention.items?.(scopeCommodore, locale) ?? []) {
+      const targets: readonly { readonly id: string | null; readonly server: ServerStore | null }[] = binding.entry.scope === "fleet"
+        ? [{ id: null, server: lead }]
+        : scope.map(({ server, item }) => ({ id: item.commodoreId, server }));
+      for (const { id, server } of targets) {
+        for (const item of attention.items?.(id, locale) ?? []) {
           const key = `plugin:${binding.entry.id}:${item.id}`;
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
           const clusterId = item.clusterId !== undefined && binding.pluginId !== undefined ? objectiveRecordClusterId(binding.pluginId, item.clusterId) : undefined;
-          rows.push({ kind: "plugin", key, entryId: binding.entry.id, item, clusterId });
+          rows.push({ kind: "plugin", key, server, entryId: binding.entry.id, item, clusterId });
         }
       }
-      if (totalCount > 0) pluginCounts.set(binding.entry.id, totalCount);
     }
-    return { rows, pluginCounts };
+    return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick는 플러그인 상태 변화를 알리는 신호다.
-  }, [approvalVersion, bindings, commodoreId, locale, scopeCommodores, state.objectiveRecordRuntime, state.objectiveRecords, t, tick, useRequests]);
+  }, [approvalVersion, bindings, commodoreId, lead, locale, scope, states, t, tick, useRequests]);
 }
 
-function approvalAttentionRows(t: (key: "approval.computerTitle" | "approval.descTitle" | "approval.until") => string, state: ConsoleState, commodoreId: string | undefined): MobileAttentionRow[] {
+function approvalAttentionRows(t: (key: "approval.computerTitle" | "approval.descTitle" | "approval.until") => string, server: ServerStore, state: ConsoleState, commodoreId: string | undefined): MobileAttentionRow[] {
   const rows: MobileAttentionRow[] = [];
-  for (const item of approvalItems()) {
+  for (const item of approvalItems(server)) {
     if (item.type === "computer.use") {
       const objectiveId = typeof item.payload.objectiveId === "string" ? item.payload.objectiveId : "";
       const record = state.objectiveRecords.find((entry) => entry.id === objectiveId);
       if (commodoreId !== undefined && record?.commodoreId !== commodoreId) continue;
-      rows.push({ kind: "approval", key: `approval:${item.id}`, title: t("approval.computerTitle"), detail: t("approval.until"), ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}) });
+      rows.push({ kind: "approval", key: `approval:${item.id}`, server, title: t("approval.computerTitle"), detail: t("approval.until"), ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}) });
     } else {
       const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : "";
       if (commodoreId !== undefined && targetId !== commodoreId) continue;
-      rows.push({ kind: "approval", key: `approval:${item.id}`, title: t("approval.descTitle"), detail: t("approval.until") });
+      rows.push({ kind: "approval", key: `approval:${item.id}`, server, title: t("approval.descTitle"), detail: t("approval.until") });
     }
   }
   return rows;

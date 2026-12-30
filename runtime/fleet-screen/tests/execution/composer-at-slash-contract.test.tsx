@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  bindActiveServerForTest,
+  bindFleetForTest,
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
   createFakeScreenSlots,
@@ -13,7 +13,7 @@ import { createServerStore } from "../../core/client/src/runtime/server-store.js
 import { createScreenStorage } from "../../core/client/src/runtime/screen-storage.js";
 import { publishBrowserEngine, readBrowserEngineBody } from "../../features/browser/client/browser-engine.js";
 import { resetBrowserSurfaceStateForTests } from "../../features/browser/client/browser-surface.js";
-import { connectObjectiveRecordsSse } from "../../core/client/src/integration/objective-records-sse.js";
+import { ensureServerSseConnected } from "../../core/client/src/integration/objective-records-sse.js";
 import { bindViewModeLayoutPolicy } from "../../core/client/src/integration/view-mode-store.js";
 import { CommodoreComposer } from "../../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../../features/commodore/client/i18n/index.js";
@@ -245,7 +245,7 @@ describe("unified @ and / composer contracts", () => {
   });
 
   it("keeps a disconnected Fleet Chrome reachable from @ and a stale chip, routing both to Settings → Browser without a chip", async () => {
-    const { bindActiveServerForTest, bindScreenSlotsForTest, createFakeServerConnection } = await import("../../core/client/src/runtime/fake-slots.js");
+    const { bindFleetForTest, bindScreenSlotsForTest, createFakeServerConnection } = await import("../../core/client/src/runtime/fake-slots.js");
     const { createServerStore } = await import("../../core/client/src/runtime/server-store.js");
     const { closeSettingsModal, getSettingsModalSnapshot, getSettingsSurfaceIntent } = await import("../../features/settings/client/settings-door.js");
     const { ChatReferenceText } = await import("../../features/execution/client/agent/chat/chat-reference.js");
@@ -263,7 +263,7 @@ describe("unified @ and / composer contracts", () => {
         : new Response(null, { status: 404 }),
     });
     const store = createServerStore({ connection, screenStorage: storage });
-    const unbindServer = bindActiveServerForTest(store);
+    const unbindServer = bindFleetForTest(store);
     cleanups.push(() => { closeSettingsModal(); unbindServer(); store.dispose(); unbindSlots(); unbindStorage(); storage.dispose(); });
     const flush = async () => { for (let i = 0; i < 6; i += 1) await act(async () => { await Promise.resolve(); }); };
 
@@ -347,7 +347,7 @@ describe("unified @ and / composer contracts", () => {
       return Response.json({ error: "chrome_disconnected" }, { status: 409 });
     } });
     const server = createServerStore({ connection, screenStorage: storage });
-    const unbind = bindActiveServerForTest(server);
+    const unbind = bindFleetForTest(server);
     const draft = getGroupComposerDraft(id, server);
     const quotes = getComposerDraft(id, server).quotes;
     const delivery = messageDelivery(server, "group:" + id)!;
@@ -490,8 +490,8 @@ describe("unified @ and / composer contracts", () => {
       },
     });
     const store = createServerStore({ connection, screenStorage: storage });
-    const unbindServer = bindActiveServerForTest(store);
-    publishBrowserEngine(readBrowserEngineBody(browserState)!);
+    const unbindServer = bindFleetForTest(store);
+    publishBrowserEngine(readBrowserEngineBody(browserState, store)!, store);
     cleanups.push(() => {
       unbindServer();
       store.dispose();
@@ -639,7 +639,7 @@ describe("unified @ and / composer contracts", () => {
     await flush();
     act(() => { commHost.querySelector<HTMLButtonElement>('[data-deck-item-id="tab:tab-doc-2"]')!.click(); });
     const original = browserState.tabs[0]!;
-    act(() => { connectObjectiveRecordsSse({ snapshotsAlreadyRefreshed: true }); });
+    act(() => { ensureServerSseConnected(store); });
     const publish = (state: object) => act(() => connection.emitEvent("browser:state", JSON.stringify({ ...browserState, ...state })));
     publish({ tabs: [{ ...original, title: "Invoice", documentId: "second" }] });
     expect(commField.textContent).toContain("Invoice");
@@ -798,7 +798,7 @@ describe("unified @ and / composer contracts", () => {
     const storage = createScreenStorage({ backend: null });
     const store = createServerStore({ connection: conn, screenStorage: storage });
     cleanups.push(bindScreenStorageForTest(storage));
-    cleanups.push(bindActiveServerForTest(store));
+    cleanups.push(bindFleetForTest(store));
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -879,7 +879,7 @@ describe("unified @ and / composer contracts", () => {
     const storage = createScreenStorage({ backend: null });
     const store = createServerStore({ connection: conn, screenStorage: storage });
     cleanups.push(bindScreenStorageForTest(storage));
-    cleanups.push(bindActiveServerForTest(store));
+    cleanups.push(bindFleetForTest(store));
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -1036,7 +1036,7 @@ describe("unified @ and / composer contracts", () => {
     });
     expect(run).toHaveBeenNthCalledWith(1, "steer", "ㄱ");
     expect(field.textContent).toBe("ㄱ");
-    expect(getGroupComposerDraft(objId).read().text).toBe("ㄱ");
+    expect(getGroupComposerDraft(objId, null).read().text).toBe("ㄱ");
 
     // 2. Deferred composing word + held -> full composing word sent and preserved in DOM
     act(() => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
@@ -1048,7 +1048,7 @@ describe("unified @ and / composer contracts", () => {
     });
     expect(run).toHaveBeenNthCalledWith(2, "steer", "가나다");
     expect(field.textContent).toBe("가나다");
-    expect(getGroupComposerDraft(objId).read().text).toBe("가나다");
+    expect(getGroupComposerDraft(objId, null).read().text).toBe("가나다");
 
     // 3. Done -> settle clears both draft store and DOM
     await act(async () => {
@@ -1056,7 +1056,7 @@ describe("unified @ and / composer contracts", () => {
       await Promise.resolve();
     });
     expect(run).toHaveBeenNthCalledWith(3, "steer", "가나다");
-    expect(getGroupComposerDraft(objId).read().text).toBe("");
+    expect(getGroupComposerDraft(objId, null).read().text).toBe("");
     expect(field.textContent).toBe("");
   });
 });

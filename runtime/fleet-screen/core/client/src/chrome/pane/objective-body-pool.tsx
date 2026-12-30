@@ -6,10 +6,15 @@ import { findAgentObjectiveKind } from "../../../../../features/execution/shared
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveKindDescriptor, ObjectiveRenderContext, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
-import { createHostCapabilities } from "../../integration/feature-capabilities.js";
+import { useConsoleState } from "../../hooks/use-store.js";
+import { fetchObjectiveRecords } from "../../integration/api.js";
+import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
+import { hydrateServerObjectiveRecords, objectiveRecordsIncludingNested } from "../../integration/store.js";
+import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import { useT } from "../../i18n/index.js";
-import type { ObjectiveGeometry, ObjectiveRecord } from "../../integration/types.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../integration/types.js";
+import { useFleetMachines } from "../../runtime/fleet.js";
+import { MachineScope, useMachine } from "../../runtime/machine-scope.js";
 
 export interface ObjectiveBodyConfig {
   readonly active: boolean;
@@ -83,37 +88,22 @@ export function ObjectiveBodySlot({ objectiveId, config, className = "" }: {
   return <div className={className} ref={attach} data-objective-body-slot={objectiveId} />;
 }
 
-export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capabilities, defaultConfig, releaseParkedBodies, children }: {
+/**
+ * 함대의 모든 머신의 대화 본문을 한곳에서 그린다. 본문마다 그 목표가 사는 머신으로 감싸므로, 다른 머신의 대화로 옮겨도
+ * 슬롯에 서는 본문만 바뀐다. `children`은 다시 서지 않는다.
+ */
+export function ObjectiveBodyPool({ objectiveRecordKinds, defaultConfig, releaseParkedBodies, children }: {
   readonly releaseParkedBodies: boolean;
-  readonly objectiveRecords: readonly ObjectiveRecord[];
   readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
-  readonly capabilities: ReturnType<typeof createHostCapabilities>;
-  readonly defaultConfig: (objectiveRecord: ObjectiveRecord) => ObjectiveBodyConfig;
+  readonly defaultConfig: (objectiveRecord: ObjectiveRecord, state: ConsoleState) => ObjectiveBodyConfig;
   readonly children: ReactNode;
 }) {
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const prevServerKeyRef = useRef(activeServerKey);
+  const machines = useFleetMachines();
   const configsRef = useRef(new Map<string, ObjectiveBodyConfig>());
   const slotsRef = useRef(new Map<string, HTMLDivElement>());
+  const shownRef = useRef(new Set<string>());
   const lastVisibleSizesRef = useRef(new Map<string, ObjectiveBodySize>());
   const lastVisibleZoomsRef = useRef(new Map<string, number>());
-  if (prevServerKeyRef.current !== activeServerKey) {
-    prevServerKeyRef.current = activeServerKey;
-    configsRef.current.clear();
-    slotsRef.current.clear();
-    lastVisibleSizesRef.current.clear();
-    lastVisibleZoomsRef.current.clear();
-  }
-  useEffect(() => {
-    if (lastVisibleSizesRef.current.size === 0 && lastVisibleZoomsRef.current.size === 0) return;
-    const liveIds = new Set(objectiveRecords.map((record) => record.id));
-    for (const id of lastVisibleSizesRef.current.keys()) {
-      if (!liveIds.has(id)) lastVisibleSizesRef.current.delete(id);
-    }
-    for (const id of lastVisibleZoomsRef.current.keys()) {
-      if (!liveIds.has(id)) lastVisibleZoomsRef.current.delete(id);
-    }
-  }, [objectiveRecords]);
   const [, setSlotRevision] = useState(0);
   const parkingRef = useRef<HTMLDivElement | null>(null);
   const attachParking = useCallback((element: HTMLDivElement | null) => {
@@ -131,8 +121,10 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
     attach(objectiveId, slot, lastVisibleSize, lastVisibleZoom) {
       const previous = slotsRef.current.get(objectiveId) ?? null;
       if (previous === slot) return;
-      if (slot) slotsRef.current.set(objectiveId, slot);
-      else {
+      if (slot) {
+        slotsRef.current.set(objectiveId, slot);
+        shownRef.current.add(objectiveId);
+      } else {
         slotsRef.current.delete(objectiveId);
         configsRef.current.delete(objectiveId);
         if (lastVisibleSize) lastVisibleSizesRef.current.set(objectiveId, lastVisibleSize);
@@ -142,41 +134,80 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
     },
   }), []);
 
+  const stores: PoolStores = { configs: configsRef.current, slots: slotsRef.current, shown: shownRef.current, sizes: lastVisibleSizesRef.current, zooms: lastVisibleZoomsRef.current };
   return (
     <PoolRegistryContext.Provider value={registry}>
       {children}
       <div className="objective-body-parking" ref={attachParking} aria-hidden="true" inert>
-        {objectiveRecords.map((objectiveRecord) => {
-          const descriptor = findAgentObjectiveKind(objectiveRecordKinds);
-          if (!descriptor?.render) return null;
-          const config = configsRef.current.get(objectiveRecord.id) ?? defaultConfig(objectiveRecord);
-          const parked = !slotsRef.current.has(objectiveRecord.id);
-          // 지금 슬롯에 선 본문만 둔다. releaseParkedBodies가 false일 때만 portal을 보존한다.
-          if (releaseParkedBodies && parked) return null;
-          const lastVisibleZoom = lastVisibleZoomsRef.current.get(objectiveRecord.id);
-          const bodyConfig = parked && lastVisibleZoom !== undefined
-            ? { ...config, zoom: lastVisibleZoom }
-            : config;
-          const lastVisibleSize = lastVisibleSizesRef.current.get(objectiveRecord.id);
-          const parkingWidth = lastVisibleSize?.width ?? config.geometry.width;
-          const parkingHeight = lastVisibleSize?.height ?? config.geometry.height;
-          return (
-            <PooledObjectiveBody
-              key={`${activeServerKey}:${objectiveRecord.id}`}
-              objectiveRecord={objectiveRecord}
-              descriptor={descriptor}
-              config={bodyConfig}
-              capabilities={capabilities}
-              slot={slotsRef.current.get(objectiveRecord.id) ?? parkingRef.current}
-              parked={parked}
-              parkingWidth={parkingWidth}
-              parkingHeight={parkingHeight}
+        {machines.map((machine) => (
+          <MachineScope key={machine.id} machine={machine}>
+            <MachineBodies
+              stores={stores}
+              parking={parkingRef.current}
+              objectiveRecordKinds={objectiveRecordKinds}
+              defaultConfig={defaultConfig}
+              releaseParkedBodies={releaseParkedBodies}
             />
-          );
-        })}
+          </MachineScope>
+        ))}
       </div>
     </PoolRegistryContext.Provider>
   );
+}
+
+interface PoolStores {
+  readonly configs: ReadonlyMap<string, ObjectiveBodyConfig>;
+  readonly slots: ReadonlyMap<string, HTMLDivElement>;
+  /** 한 번이라도 슬롯에 선 목표. */
+  readonly shown: Set<string>;
+  readonly sizes: Map<string, ObjectiveBodySize>;
+  readonly zooms: Map<string, number>;
+}
+
+/** 한 머신의 목표 본문. 그 머신의 상태와 능력만 읽는다. */
+function MachineBodies({ stores, parking, objectiveRecordKinds, defaultConfig, releaseParkedBodies }: {
+  readonly stores: PoolStores;
+  readonly parking: HTMLDivElement | null;
+  readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
+  readonly defaultConfig: (objectiveRecord: ObjectiveRecord, state: ConsoleState) => ObjectiveBodyConfig;
+  readonly releaseParkedBodies: boolean;
+}) {
+  const state = useConsoleState();
+  const machine = useMachine();
+  const { configs, slots, shown, sizes, zooms } = stores;
+  const capabilities = useHostCapabilities(() => {
+    if (machine) void fetchObjectiveRecords(null, undefined, machine).then((records) => hydrateServerObjectiveRecords(machine, records)).catch(() => {});
+  });
+  const objectiveRecords = useMemo(() => objectiveRecordsIncludingNested(state), [state.objectiveRecords, state.nestedObjectiveRecords]); // eslint-disable-line react-hooks/exhaustive-deps -- 두 목록만 읽는다.
+  const knownRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const live = new Set(objectiveRecords.map((record) => record.id));
+    for (const id of knownRef.current) if (!live.has(id)) { shown.delete(id); sizes.delete(id); zooms.delete(id); }
+    knownRef.current = live;
+  }, [objectiveRecords, shown, sizes, zooms]);
+  const descriptor = findAgentObjectiveKind(objectiveRecordKinds);
+  if (!descriptor?.render) return null;
+  return objectiveRecords.map((objectiveRecord) => {
+    const parked = !slots.has(objectiveRecord.id);
+    // 슬롯에 선 본문만 둔다. releaseParkedBodies가 false면 한 번 선 본문도 남긴다.
+    if (parked && (releaseParkedBodies || !shown.has(objectiveRecord.id))) return null;
+    const config = configs.get(objectiveRecord.id) ?? defaultConfig(objectiveRecord, state);
+    const lastVisibleZoom = zooms.get(objectiveRecord.id);
+    const lastVisibleSize = sizes.get(objectiveRecord.id);
+    return (
+      <PooledObjectiveBody
+        key={objectiveRecord.id}
+        objectiveRecord={objectiveRecord}
+        descriptor={descriptor}
+        config={parked && lastVisibleZoom !== undefined ? { ...config, zoom: lastVisibleZoom } : config}
+        capabilities={capabilities}
+        slot={slots.get(objectiveRecord.id) ?? parking}
+        parked={parked}
+        parkingWidth={lastVisibleSize?.width ?? config.geometry.width}
+        parkingHeight={lastVisibleSize?.height ?? config.geometry.height}
+      />
+    );
+  });
 }
 
 function sameBodyConfig(previous: ObjectiveBodyConfig | undefined, next: ObjectiveBodyConfig): boolean {

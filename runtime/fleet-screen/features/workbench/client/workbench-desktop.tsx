@@ -1,60 +1,57 @@
 import type { CommodoreAliasEditor } from "../shared/console-state.js";
 import { useViewedTheaterId } from "../../../core/client/src/integration/viewed-theater.js";
 import { useDesktopConversationAddress } from "../../../core/client/src/integration/conversation-address.js";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 
 import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../core/client/src/integration/active-objective-surface.js";
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
 import { addCommodoreTheaterFromPath } from "../../commodore/client/theaters-api.js";
-import { refreshCommodoreList, readCommodoreList } from "../../commodore/client/commodore-list.js";
-import { createHostCapabilities } from "../../../core/client/src/integration/feature-capabilities.js";
+import { readFleetCommodores, refreshCommodoreList, serverOfCommodore } from "../../commodore/client/commodore-list.js";
+import { useHostCapabilities } from "../../../core/client/src/integration/use-host-capabilities.js";
+import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { ConversationScope, getConversationMachine } from "../../../core/client/src/runtime/conversation-machine.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
 import { ObjectiveRecordsSideBar } from "./sidebar/objective-records-side-bar.js";
 import { useSideBarFollowedInset } from "./sidebar/side-bar-motion.js";
+import { readSidebarPlacement } from "./sidebar/unified-sidebar.js";
 import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-records-side-bar-store.js";
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { nextObjectiveId, objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
-import type { ConsoleState } from "../../../core/client/src/integration/types.js";
+import { getServerConsoleState, nextObjectiveId, objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationStage, SideBarRosterFailureBar, ConversationWorldLayer } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
 import { focusConversationObjective } from "../../objectives/client/commanders/commander-navigation.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 
-const STABLE_RAIL_API: ClientApiCapability = createHostCapabilities().api;
 // 부유 크롬 카드의 가장자리 인셋(12px) + 카드와 아레나 사이 숨(12px). 카드 자신의 폭에 더해
 // 아레나 인셋이 된다 — CSS의 카드 인셋(var(--space-3))과 한 값이어야 한다.
 const CHROME_FLOAT_GUTTER = 24;
 
 export interface ObjectiveRecordsDesktopProps {
   readonly aliasEditor: CommodoreAliasEditor;
-  readonly state: ConsoleState;
   readonly language: "en" | "ko";
   readonly deletionToast?: ReactNode;
   readonly mutationError: { readonly retry: () => void } | null;
-  readonly runMutation: (task: () => Promise<void>, rollback: () => Promise<void>) => void;
-  readonly refreshObjectiveRecords: () => Promise<void>;
   readonly onClose: (objectiveId: string) => void;
 }
 
-export function ObjectiveRecordsDesktop({
-  aliasEditor,
-  state,
-  language,
-  deletionToast,
-  mutationError,
-  runMutation,
-  refreshObjectiveRecords,
-  onClose,
-}: ObjectiveRecordsDesktopProps) {
-  useDesktopConversationAddress(state);
-  const viewedTheaterId = useViewedTheaterId();
-  const registry = useFeatureRegistry();
+/** 지금 연 목표. 연 대화의 머신에서 읽는다. */
+const openObjectiveId = (): string | null => getServerConsoleState(getConversationMachine()).activeObjectiveId;
+
+/** 한 사령관의 목표를 사이드바에 보이는 순서로. 목표는 그 사령관이 사는 머신에 있다. */
+function objectiveOrderOf(commodoreId: string): readonly string[] {
+  const { objectiveRecords } = getServerConsoleState(serverOfCommodore(commodoreId));
+  // 목표 폴더와 등록 작전 구역의 ID는 다를 수 있다. 사이드바처럼 사령관 소유권으로 묶는다.
+  return objectiveRecordOrderFromNodes(objectiveRecords.filter((record) => record.commodoreId === commodoreId));
+}
+
+export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, mutationError, onClose }: ObjectiveRecordsDesktopProps) {
+  useDesktopConversationAddress();
   const t = useT();
 
   // ── 아레나 인셋 ─────────────────────────────────────────────────────────────
@@ -81,9 +78,6 @@ export function ObjectiveRecordsDesktop({
     bottom: 0,
   }), [followedSideBarInset, railOccupiedPx]);
 
-  const stateRef = useRef(state);
-  stateRef.current = state;
-
   // Alt+좌우는 사이드바 표시 순서로 대화를 옮긴다.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -106,12 +100,9 @@ export function ObjectiveRecordsDesktop({
       if (arrowAction === null) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const snapshot = stateRef.current;
-      // 목표 폴더와 등록 작전 구역의 ID는 다를 수 있다. 사이드바처럼 사령관 소유권으로 묶는다.
-      const order = readCommodoreList().flatMap(({ commodoreId }) =>
-        objectiveRecordOrderFromNodes(snapshot.objectiveRecords.filter((record) => record.commodoreId === commodoreId)),
-      );
-      const nextId = nextObjectiveId(order, snapshot.activeObjectiveId, arrowAction === "focus-next" ? 1 : -1);
+      // 배치에 아직 없는 사령관은 목록에서처럼 뒤에 선다.
+      const commodoreIds = [...new Set([...readSidebarPlacement().order, ...readFleetCommodores().map((row) => row.commodoreId)])];
+      const nextId = nextObjectiveId(commodoreIds.flatMap(objectiveOrderOf), openObjectiveId(), arrowAction === "focus-next" ? 1 : -1);
       if (nextId) focusConversationObjective(nextId);
     };
     window.addEventListener("keydown", handler, true);
@@ -122,15 +113,13 @@ export function ObjectiveRecordsDesktop({
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
-      if (stateRef.current.activeObjectiveId === null) return;
+      if (openObjectiveId() === null) return;
       if (!shouldReleaseActiveObjective(event.target)) return;
       clearActiveObjective();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, []);
-
-  const toolsContext = useRailPanelContext(viewedTheaterId, STABLE_RAIL_API);
 
   const handleAddTheater = useCallback(async (commodoreId: string, path: string, server: ServerStore | null) => {
     await addCommodoreTheaterFromPath(commodoreId, path, server);
@@ -139,7 +128,6 @@ export function ObjectiveRecordsDesktop({
 
   const sideBarChrome = (
     <ObjectiveRecordsSideBar
-      objectiveRecords={state.objectiveRecords}
       clampAlias={aliasEditor.clamp}
       onAddTheater={handleAddTheater}
       topStripTrailing={<ConversationSideBarActions />}
@@ -161,23 +149,55 @@ export function ObjectiveRecordsDesktop({
       </div>
     </div>
   );
-
   return (
     <div className="console-body is-conversation">
       <ConversationShellHost />
       {mutationErrorBanner}
       {sideBarChrome}
-      <ConversationStage
-        state={state}
-        insets={conversationInsets}
-        language={language}
-        objectiveRecordKinds={registry.objectiveRecordKinds}
-        onClose={onClose}
-        toolContext={toolsContext}
-      />
+      <ConversationScope>
+        <ConversationArea insets={conversationInsets} language={language} onClose={onClose} />
+      </ConversationScope>
       <ConversationWorldLayer insets={conversationInsets} />
       {toastRegion}
-      <ConversationRightRail theaterId={viewedTheaterId} api={STABLE_RAIL_API} header={<ConversationPanelHeader context={toolsContext} />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />
+      <ConversationScope>
+        <ConversationPanel />
+      </ConversationScope>
     </div>
   );
+}
+
+/** 도구 목록이 바뀌어도 같은 객체다. 새 객체를 주면 열린 도구가 처음부터 다시 읽는다. */
+function useMachineApi() {
+  const machine = useMachine();
+  const { api } = useHostCapabilities();
+  return machine ? apiOfServer(machine) : api;
+}
+
+/** 가운데 대화 칸. 안쪽은 모두 그 대화의 머신을 읽는다. */
+function ConversationArea({ insets, language, onClose }: {
+  readonly insets: ArenaInsets;
+  readonly language: "en" | "ko";
+  readonly onClose: (objectiveId: string) => void;
+}) {
+  const state = useConsoleState();
+  const registry = useFeatureRegistry();
+  const toolContext = useRailPanelContext(useViewedTheaterId(), useMachineApi());
+  return (
+    <ConversationStage
+      state={state}
+      insets={insets}
+      language={language}
+      objectiveRecordKinds={registry.objectiveRecordKinds}
+      onClose={onClose}
+      toolContext={toolContext}
+    />
+  );
+}
+
+/** 오른쪽 패널. 틀과 열린 도구는 함대에 하나이고, 내용은 그 대화의 머신에서 읽는다. */
+function ConversationPanel() {
+  const theaterId = useViewedTheaterId();
+  const api = useMachineApi();
+  const toolContext = useRailPanelContext(theaterId, api);
+  return <ConversationRightRail theaterId={theaterId} api={api} header={<ConversationPanelHeader context={toolContext} />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />;
 }

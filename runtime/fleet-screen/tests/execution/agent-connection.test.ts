@@ -1,31 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../core/client/src/runtime/fleet.js";
 import { createServerStore } from "../../core/client/src/runtime/server-store.js";
 import { applyRuntime, clearSessionActivity, startAgentConnection } from "../../features/execution/client/agent/connection.js";
-import { applySessionUpdate, getAgentState, hydrateSessions, setAgentState } from "../../features/execution/client/agent/store.js";
+import { applySessionUpdate, getAgentState, hydrateSessions } from "../../features/execution/client/agent/store.js";
 import {
-  applyObjectiveRemoved,
-  getState as getConsoleState,
-  hydrateObjectiveRecords,
+  applyServerObjectiveRemoved,
+  getServerConsoleState,
+  hydrateServerObjectiveRecords,
   ownObjectiveRuntime,
   pruneRemovedCommodoreTheater,
   setActiveObjective,
   setObjectiveRuntime,
 } from "../../core/client/src/integration/store.js";
-import type { ClientObjectiveRuntimeCapability, ObjectiveRuntimeState } from "../../features/execution/shared/client-contract.js";
 
 let testStorage: BoundTestStorage | null = null;
 const cleanups: Array<() => void> = [];
 
 beforeEach(() => {
   testStorage = bindTestStorage();
-  setAgentState({ connection: "connecting", connectionError: null, agentClis: [], sessions: {} });
 });
 
 afterEach(() => {
@@ -34,251 +32,103 @@ afterEach(() => {
   testStorage = null;
 });
 
-function createRuntimeSpy(): {
-  readonly runtime: ClientObjectiveRuntimeCapability;
-  readonly hydrations: Array<{ readonly state: string; readonly error?: string }>;
-  readonly states: Map<string, ObjectiveRuntimeState>;
-} {
-  const hydrations: Array<{ readonly state: string; readonly error?: string }> = [];
-  const states = new Map<string, ObjectiveRuntimeState>();
-  const runtime: ClientObjectiveRuntimeCapability = {
-    set(id, state) { states.set(id, state); },
-    clear(id) { states.delete(id); },
-    setHydration(state, error) { hydrations.push(error !== undefined ? { state, error } : { state }); },
-  };
-  return { runtime, hydrations, states };
+function agentServer(id: string, options: { readonly kind?: "home" | "remote"; readonly status?: "open" | "closed"; readonly sessionId?: string } = {}) {
+  const calls = { state: 0, sessions: 0 };
+  const conn = createFakeServerConnection({
+    id,
+    kind: options.kind ?? "home",
+    ...(options.kind === "remote" ? { accessPath: "ssh" as const } : {}),
+    status: options.status ?? "open",
+    onRequest: (path) => {
+      if (path === "/api/v1/agent/state") {
+        calls.state += 1;
+        return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+      }
+      if (path === "/api/v1/agent/sessions") {
+        calls.sessions += 1;
+        const sessions = options.sessionId ? [{ sessionId: options.sessionId, cwdLabel: id, status: "live", turnState: "idle", createdAt: 100 }] : [];
+        return new Response(JSON.stringify({ sessions }), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  const store = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+  cleanups.push(() => store.dispose());
+  return { conn, store, calls, hydration: () => getServerConsoleState(store).objectiveRecordRuntimeHydration };
 }
 
+const attention = (sessionId: string, reason: string) => JSON.stringify({
+  session: { sessionId, cwdLabel: "repo", status: "live", turnState: "running", createdAt: 200 },
+  reason,
+});
+
 describe("startAgentConnection stream lifecycle", () => {
-  it("drives connecting/live and hydration over serverEvents, resyncs on reconnect, and drops ConnectionSwitchedError silently", async () => {
-    let stateCalls = 0;
-    let sessionCalls = 0;
-    let holdSecondResync: ((res: Response) => void) | null = null;
-
-    const connA = createFakeServerConnection({
-      id: "srv-a",
-      kind: "home",
-      status: "open",
-      onRequest: (path) => {
-        if (path === "/api/v1/agent/state") {
-          stateCalls += 1;
-          if (stateCalls === 3) {
-            return new Promise<Response>((resolve) => { holdSecondResync = resolve; });
-          }
-          return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
-        }
-        if (path === "/api/v1/agent/sessions") {
-          sessionCalls += 1;
-          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
-        }
-        return new Response(null, { status: 404 });
-      },
-    });
-    const storeA = createServerStore({ connection: connA, screenStorage: testStorage!.storage });
-    const unbindA = bindActiveServerForTest(storeA);
-    cleanups.push(() => { unbindA(); storeA.dispose(); });
-
-    const { runtime, hydrations, states } = createRuntimeSpy();
-    const notifications = { emit: vi.fn(), dismiss: vi.fn() };
-    const dispose = startAgentConnection({
-      objectiveRecords: { getObjectiveRecords: () => [], subscribe: () => () => {} } as never,
-      notifications,
-      runtime,
-      refreshObjectiveRecords: vi.fn(),
-    });
+  it("drives connecting/live and hydration over serverEvents and resyncs on reconnect", async () => {
+    const { conn, store, calls, hydration } = agentServer("srv-a");
+    cleanups.push(bindFleetForTest(store));
+    const dispose = startAgentConnection();
     cleanups.push(dispose);
 
     // 1) Initial open opens one event stream handle and resyncs snapshots -> live + ready.
-    expect(connA.openStreams.size).toBe(1);
-    const [stream] = [...connA.openStreams];
-    expect(stream).toBeDefined();
-    await vi.waitFor(() => {
-      expect(getAgentState().connection).toBe("live");
-    });
-    expect(getAgentState().connectionError).toBeNull();
-    expect(hydrations.at(-1)).toEqual({ state: "ready" });
-    expect(stateCalls).toBe(1);
-    expect(sessionCalls).toBe(1);
+    expect(conn.openStreams.size).toBe(1);
+    const [stream] = [...conn.openStreams];
+    await vi.waitFor(() => expect(getAgentState(store).connection).toBe("live"));
+    expect(getAgentState(store).connectionError).toBeNull();
+    expect(hydration()).toBe("ready");
+    expect(calls).toEqual({ state: 1, sessions: 1 });
 
     // 2) Named console events update sessions/runtime and drop idle_prompt attention.
-    const liveSession = {
-      sessionId: "op-1",
-      cwdLabel: "repo",
-      status: "live",
-      turnState: "running",
-      createdAt: 100,
-    };
-    connA.emitEvent("session:updated", JSON.stringify({ session: liveSession }));
-    expect(states.get("op-1")).toMatchObject({ lifecycle: "live", activity: "running" });
-
-    connA.emitEvent("session:attention", JSON.stringify({ session: liveSession, reason: "idle_prompt" }));
-    expect(states.get("op-1")).toMatchObject({ lifecycle: "live", activity: "running" });
-
-    connA.emitEvent("session:attention", JSON.stringify({ session: liveSession, reason: "permission_prompt" }));
-    expect(states.get("op-1")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
+    conn.emitEvent("session:updated", JSON.stringify({ session: { sessionId: "op-1", cwdLabel: "repo", status: "live", turnState: "running", createdAt: 100 } }));
+    expect(ownObjectiveRuntime(store)["op-1"]).toMatchObject({ lifecycle: "live", activity: "running" });
+    conn.emitEvent("session:attention", attention("op-1", "idle_prompt"));
+    expect(ownObjectiveRuntime(store)["op-1"]).toMatchObject({ lifecycle: "live", activity: "running" });
+    conn.emitEvent("session:attention", attention("op-1", "permission_prompt"));
+    expect(ownObjectiveRuntime(store)["op-1"]).toMatchObject({ lifecycle: "live", activity: "awaiting" });
 
     // 3) Stream drop -> connecting + degraded; stream reconnect -> resyncs snapshots over the SAME stream -> live + ready.
     stream!.state.set("connecting");
-    expect(getAgentState().connection).toBe("connecting");
-    expect(hydrations.at(-1)).toEqual({ state: "degraded" });
-
+    expect(getAgentState(store).connection).toBe("connecting");
+    expect(hydration()).toBe("degraded");
     stream!.state.set("open");
-    await vi.waitFor(() => expect(stateCalls).toBe(2));
-    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
-    expect(connA.openStreams.size).toBe(1);
-    expect(hydrations.at(-1)).toEqual({ state: "ready" });
-
-    // 4) Switching active server while resync is in flight discards ConnectionSwitchedError without leaking connectionError.
-    stream!.state.set("connecting");
-    stream!.state.set("open");
-    await vi.waitFor(() => expect(holdSecondResync).not.toBeNull());
-    const hydrationsBeforeSwitch = hydrations.length;
-
-    const connB = createFakeServerConnection({
-      id: "srv-b",
-      kind: "remote",
-      status: "open",
-      onRequest: (path) => {
-        if (path === "/api/v1/agent/state") return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
-        if (path === "/api/v1/agent/sessions") return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
-        return new Response(null, { status: 404 });
-      },
-    });
-    const storeB = createServerStore({ connection: connB, screenStorage: testStorage!.storage });
-    const unbindB = bindActiveServerForTest(storeB);
-    cleanups.push(() => { unbindB(); storeB.dispose(); });
-
-    holdSecondResync!(new Response(JSON.stringify({ agentClis: [] }), { status: 200 }));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(getAgentState().connectionError).toBeNull();
-    expect(hydrations.slice(hydrationsBeforeSwitch).every((entry) => entry.error === undefined)).toBe(true);
-    expect(connA.openStreams.size).toBe(0);
+    await vi.waitFor(() => expect(calls.state).toBe(2));
+    await vi.waitFor(() => expect(getAgentState(store).connection).toBe("live"));
+    expect(conn.openStreams.size).toBe(1);
+    expect(hydration()).toBe("ready");
 
     dispose();
+    expect(conn.openStreams.size).toBe(0);
   });
 
-  it("reopens /api/v1/agent/events across A -> B -> A within the 2-stream budget and stays silent on closed servers until open", async () => {
-    const makeAgentServer = (id: string, kind: "home" | "remote", status: "open" | "closed", sessionId: string) => {
-      let stateCalls = 0;
-      let sessionCalls = 0;
-      const conn = createFakeServerConnection({
-        id,
-        kind,
-        status,
-        onRequest: (path) => {
-          if (path === "/api/v1/agent/state") {
-            stateCalls += 1;
-            return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
-          }
-          if (path === "/api/v1/agent/sessions") {
-            sessionCalls += 1;
-            return new Response(JSON.stringify({
-              sessions: [{
-                sessionId,
-                cwdLabel: id,
-                status: "live",
-                turnState: "idle",
-                createdAt: 100,
-              }],
-            }), { status: 200 });
-          }
-          return new Response(null, { status: 404 });
-        },
-      });
-      const store = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-      cleanups.push(() => store.dispose());
-      return {
-        conn,
-        store,
-        get stateCalls() { return stateCalls; },
-        get sessionCalls() { return sessionCalls; },
-      };
-    };
+  it("follows every machine of the fleet at once, keeps their sessions apart, and stays silent on a closed machine until it opens", async () => {
+    const lead = agentServer("srv-a", { sessionId: "op-alpha" });
+    const other = agentServer("srv-b", { kind: "remote", sessionId: "op-beta" });
+    const closed = agentServer("srv-closed", { kind: "remote", status: "closed", sessionId: "op-closed" });
+    cleanups.push(bindFleetForTest([lead.store, other.store, closed.store]));
+    cleanups.push(startAgentConnection());
 
-    const serverA = makeAgentServer("srv-a", "home", "open", "op-alpha");
-    const serverB = makeAgentServer("srv-b", "remote", "open", "op-beta");
-    const serverClosed = makeAgentServer("srv-closed", "remote", "closed", "op-closed");
+    await vi.waitFor(() => expect(getAgentState(lead.store).connection).toBe("live"));
+    await vi.waitFor(() => expect(getAgentState(other.store).connection).toBe("live"));
+    expect(Object.keys(getAgentState(lead.store).sessions)).toEqual(["op-alpha"]);
+    expect(Object.keys(getAgentState(other.store).sessions)).toEqual(["op-beta"]);
 
-    // Simulate background objective consumer already holding one handle on A & B.
-    const objStreamA = serverA.store.events();
-    const objStreamB = serverB.store.events();
-    cleanups.push(() => { objStreamA.close(); objStreamB.close(); });
+    other.conn.emitEvent("session:attention", attention("op-beta", "permission_prompt"));
+    expect(ownObjectiveRuntime(other.store)["op-beta"]).toMatchObject({ lifecycle: "live", activity: "awaiting" });
+    expect(ownObjectiveRuntime(lead.store)["op-beta"]).toBeUndefined();
 
-    let unbind = bindActiveServerForTest(serverA.store);
-    cleanups.push(() => unbind());
-
-    const { runtime, states } = createRuntimeSpy();
-    const notifications = { emit: vi.fn(), dismiss: vi.fn() };
-    const dispose = startAgentConnection({
-      objectiveRecords: { getObjectiveRecords: () => [] } as never,
-      notifications,
-      runtime,
-      refreshObjectiveRecords: vi.fn(),
-    });
-    cleanups.push(dispose);
-
-    // 1. On Server A: 2 stream handles open (objectives + agent sharing one WS), snapshots synced.
-    expect(serverA.conn.openStreams.size).toBe(2);
-    expect(serverB.conn.openStreams.size).toBe(1);
-    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
-    expect(getAgentState().sessions["op-alpha"]).toBeDefined();
-
-    // 2. Switch A -> B: A closes its agent handle (1 left), B opens agent handle (2 total) and resyncs.
-    unbind();
-    unbind = bindActiveServerForTest(serverB.store);
-
-    expect(serverA.conn.openStreams.size).toBe(1);
-    expect(serverB.conn.openStreams.size).toBe(2);
-    await vi.waitFor(() => expect(serverB.sessionCalls).toBe(1));
-    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
-
-    serverB.conn.emitEvent("session:attention", JSON.stringify({
-      session: { sessionId: "op-beta", cwdLabel: "srv-b", status: "live", turnState: "running", createdAt: 200 },
-      reason: "permission_prompt",
-    }));
-    expect(states.get("op-beta")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
-
-    // 3. Switch B -> A: B closes agent handle (1 left), A REOPENS agent handle (2 total) and receives live events again!
-    unbind();
-    unbind = bindActiveServerForTest(serverA.store);
-
-    expect(serverB.conn.openStreams.size).toBe(1);
-    expect(serverA.conn.openStreams.size).toBe(2);
-    await vi.waitFor(() => expect(serverA.sessionCalls).toBe(2));
-    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
-
-    serverA.conn.emitEvent("session:attention", JSON.stringify({
-      session: { sessionId: "op-alpha", cwdLabel: "srv-a", status: "live", turnState: "running", createdAt: 300 },
-      reason: "permission_prompt",
-    }));
-    expect(states.get("op-alpha")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
-
-    // 4. Switch A -> Closed Server C: 0 handles and 0 HTTP calls while closed; opens automatically when status becomes open.
-    unbind();
-    unbind = bindActiveServerForTest(serverClosed.store);
-
-    expect(serverA.conn.openStreams.size).toBe(1);
-    expect(serverClosed.conn.openStreams.size).toBe(0);
-    expect(serverClosed.stateCalls).toBe(0);
-    expect(serverClosed.sessionCalls).toBe(0);
-
-    serverClosed.conn.status.set("open");
-    expect(serverClosed.conn.openStreams.size).toBe(1);
-    await vi.waitFor(() => expect(serverClosed.sessionCalls).toBe(1));
-    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
-
-    dispose();
+    expect(closed.conn.openStreams.size).toBe(0);
+    expect(closed.calls).toEqual({ state: 0, sessions: 0 });
+    closed.conn.status.set("open");
+    await vi.waitFor(() => expect(getAgentState(closed.store).connection).toBe("live"));
+    expect(closed.calls.sessions).toBe(1);
   });
 
   it("prunes objectiveRecordRuntime, nestedBodySelection, agent turnState, and lastActivityBucket when objectives or sessions disappear", () => {
     const conn = createFakeServerConnection({ id: "srv-m5", kind: "home", status: "open" });
     const store = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
     cleanups.push(() => store.dispose());
-    const unbind = bindActiveServerForTest(store);
-    cleanups.push(unbind);
+    cleanups.push(bindFleetForTest(store));
 
-    hydrateObjectiveRecords([
+    hydrateServerObjectiveRecords(store, [
       {
         id: "root-1",
         type: "agent",
@@ -310,25 +160,25 @@ describe("startAgentConnection stream lifecycle", () => {
     setObjectiveRuntime("root-2", { lifecycle: "live", activity: "idle" });
     setObjectiveRuntime("root-3", { lifecycle: "live", activity: "idle" });
     setActiveObjective("child-1");
-    expect(getConsoleState().nestedBodySelection["root-1"]).toBe("child-1");
+    expect(getServerConsoleState(store).nestedBodySelection["root-1"]).toBe("child-1");
 
     // 1. Removing root-1 prunes root-1 and child-1 from raw & derived runtime + nestedBodySelection.
-    applyObjectiveRemoved("root-1");
-    expect(ownObjectiveRuntime()["root-1"]).toBeUndefined();
-    expect(ownObjectiveRuntime()["child-1"]).toBeUndefined();
-    expect(getConsoleState().objectiveRecordRuntime["root-1"]).toBeUndefined();
-    expect(getConsoleState().objectiveRecordRuntime["child-1"]).toBeUndefined();
-    expect(getConsoleState().nestedBodySelection["root-1"]).toBeUndefined();
+    applyServerObjectiveRemoved(store, "root-1");
+    expect(ownObjectiveRuntime(store)["root-1"]).toBeUndefined();
+    expect(ownObjectiveRuntime(store)["child-1"]).toBeUndefined();
+    expect(getServerConsoleState(store).objectiveRecordRuntime["root-1"]).toBeUndefined();
+    expect(getServerConsoleState(store).objectiveRecordRuntime["child-1"]).toBeUndefined();
+    expect(getServerConsoleState(store).nestedBodySelection["root-1"]).toBeUndefined();
 
     // 2. Pruning a removed commodore theater clears its objectives from runtime.
-    pruneRemovedCommodoreTheater("cmd-2", "th-2");
-    expect(ownObjectiveRuntime()["root-2"]).toBeUndefined();
-    expect(getConsoleState().objectiveRecordRuntime["root-2"]).toBeUndefined();
+    pruneRemovedCommodoreTheater("cmd-2", "th-2", store);
+    expect(ownObjectiveRuntime(store)["root-2"]).toBeUndefined();
+    expect(getServerConsoleState(store).objectiveRecordRuntime["root-2"]).toBeUndefined();
 
     // 3. Re-hydration prunes disappeared objectives while keeping surviving ones.
-    hydrateObjectiveRecords([]);
-    expect(ownObjectiveRuntime()["root-3"]).toBeUndefined();
-    expect(getConsoleState().objectiveRecordRuntime["root-3"]).toBeUndefined();
+    hydrateServerObjectiveRecords(store, []);
+    expect(ownObjectiveRuntime(store)["root-3"]).toBeUndefined();
+    expect(getServerConsoleState(store).objectiveRecordRuntime["root-3"]).toBeUndefined();
 
     // 4. hydrateSessions prunes stale turnState keys and clearSessionActivity clears lastActivityBucket.
     applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1 }, store);
@@ -337,9 +187,7 @@ describe("startAgentConnection stream lifecycle", () => {
     expect(getAgentState(store).turnState["stale-sess"]).toBeUndefined();
     expect(getAgentState(store).turnState["live-sess"]).toBe("ended");
 
-    const { runtime } = createRuntimeSpy();
-    const notifications = { emit: vi.fn(), dismiss: vi.fn() };
-    applyRuntime({ objectiveRecords: { getObjectiveRecords: () => [] } as never, notifications, runtime, refreshObjectiveRecords: vi.fn() }, "ephemeral-1", { lifecycle: "live", activity: "running" }, store);
+    applyRuntime("ephemeral-1", { lifecycle: "live", activity: "running" }, store);
     expect(store.getRetained<Map<string, unknown>>("execution:agent-connection")?.has("ephemeral-1")).toBe(true);
     clearSessionActivity("ephemeral-1", store);
     expect(store.getRetained<Map<string, unknown>>("execution:agent-connection")?.has("ephemeral-1")).toBe(false);

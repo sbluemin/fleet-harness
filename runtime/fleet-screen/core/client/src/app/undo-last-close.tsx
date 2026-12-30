@@ -4,10 +4,10 @@ import { ApiError, undoObjectiveArchive } from "../../../../features/execution/c
 import { Toast } from "../chrome/components/toast.js";
 import { useT, type CoreMessageKey } from "../i18n/index.js";
 import { fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";
+import type { ServerStore } from "../runtime/server-store.js";
 import { appendPendingUndo, archiveUndo, deletionUndo, latestPendingUndo, undoCountdownSeconds, type PendingUndo } from "../integration/deletion-undo.js";
 import type { ArchiveOutcome } from "../integration/objective-actions.js";
-import { hydrateObjectiveRecords, hydrateServerObjectiveRecords } from "../integration/store.js";
-import type { ServerStore } from "../runtime/server-store.js";
+import { hydrateServerObjectiveRecords } from "../integration/store.js";
 
 const UNDO_WINDOW_MS = 8_000;
 const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
@@ -19,34 +19,21 @@ export interface UndoLastClose {
   /** 보관·되돌리기가 거절됐을 때의 짧은 안내 — 조용히 삼키지 않는다. */
   readonly notice: CoreMessageKey | null;
   readonly dismissNotice: () => void;
-  readonly enqueueDeletion: (deletion: DeferredDeletionReceipt | null) => void;
+  readonly enqueueDeletion: (deletion: DeferredDeletionReceipt | null, server: ServerStore | null) => void;
   readonly enqueueArchive: (outcome: ArchiveOutcome) => void;
   readonly undo: () => void;
   readonly canUndo: () => boolean;
   readonly lastKind: () => PendingUndo["kind"] | null;
 }
 
-/** 토스트와 ⌘Z가 되돌리는 보관과 삭제. 콘솔과 컴패니언이 함께 쓴다. 서버를 바꾸면 비운다. */
-export function useUndoLastClose(activeServer: ServerStore | null): UndoLastClose {
-  const serverKey = activeServer?.id ?? null;
-  const activeServerRef = useRef(activeServer);
-  activeServerRef.current = activeServer;
-  const [undoServerKey, setUndoServerKey] = useState(serverKey);
+/** 토스트와 ⌘Z가 되돌리는 보관과 삭제. 콘솔과 컴패니언이 함께 쓴다. 되돌리는 요청은 그 일이 있던 머신으로 보내므로 다른 대화로 옮겨도 남는다. */
+export function useUndoLastClose(): UndoLastClose {
   const [pendingUndos, setPendingUndos] = useState<readonly PendingUndo[]>([]);
   const [clock, setClock] = useState(Date.now());
   const [notice, setNotice] = useState<{ readonly key: CoreMessageKey; readonly nonce: number } | null>(null);
   const pendingUndosRef = useRef(pendingUndos);
+  pendingUndosRef.current = pendingUndos;
   const inFlightRef = useRef(false);
-  if (undoServerKey !== serverKey) {
-    setUndoServerKey(serverKey);
-    if (pendingUndos.length > 0) setPendingUndos([]);
-    if (notice !== null) setNotice(null);
-    pendingUndosRef.current = [];
-    inFlightRef.current = false;
-  } else {
-    pendingUndosRef.current = pendingUndos;
-  }
-  const sameServer = undoServerKey === serverKey;
 
   useEffect(() => {
     if (pendingUndos.length === 0) return;
@@ -88,13 +75,13 @@ export function useUndoLastClose(activeServer: ServerStore | null): UndoLastClos
     });
   }, []);
 
-  const enqueueDeletion = useCallback((deletion: DeferredDeletionReceipt | null) => {
-    if (deletion) enqueue(deletionUndo(deletion));
+  const enqueueDeletion = useCallback((deletion: DeferredDeletionReceipt | null, server: ServerStore | null) => {
+    if (deletion) enqueue(deletionUndo(deletion, server));
   }, [enqueue]);
 
   // 보관은 한 번에 끝난다 — 되돌리기 창은 토스트가 보이는 동안만이고, 그 뒤 복원은 보관함에서 한다.
   const enqueueArchive = useCallback((outcome: ArchiveOutcome) => {
-    if (outcome.ok) enqueue(archiveUndo(outcome.receipt, Date.now() + UNDO_WINDOW_MS));
+    if (outcome.ok) enqueue(archiveUndo(outcome.receipt, Date.now() + UNDO_WINDOW_MS, outcome.server));
     else setNotice({ key: "chrome.toast.archiveFailed", nonce: Date.now() });
   }, [enqueue]);
 
@@ -103,21 +90,15 @@ export function useUndoLastClose(activeServer: ServerStore | null): UndoLastClos
     const entry = latestPendingUndo(pendingUndosRef.current, Date.now());
     if (!entry) return;
     inFlightRef.current = true;
-    const originServer = activeServerRef.current;
+    const { server } = entry;
     const request = entry.kind === "archive"
-      ? undoObjectiveArchive({ targetId: entry.receipt.targetId, archiveId: entry.receipt.archiveId })
-      : restoreDeletion(entry.deletion.deletionId, undefined, originServer);
+      ? undoObjectiveArchive({ targetId: entry.receipt.targetId, archiveId: entry.receipt.archiveId }, undefined, server)
+      : restoreDeletion(entry.deletion.deletionId, undefined, server);
     void request
-      .then(() => Promise.allSettled([fetchObjectiveRecords(null, undefined, originServer).then((records) => {
-        if (originServer) hydrateServerObjectiveRecords(originServer, records);
-        else hydrateObjectiveRecords(records);
-      })]))
-      .then(() => {
-        if (originServer && activeServerRef.current !== originServer) return;
-        drop(entry.key);
-      })
+      .then(() => fetchObjectiveRecords(null, undefined, server)
+        .then((records) => { if (server) hydrateServerObjectiveRecords(server, records); }, () => undefined))
+      .then(() => drop(entry.key))
       .catch((error: unknown) => {
-        if (originServer && activeServerRef.current !== originServer) return;
         if (entry.kind === "archive") {
           // 다른 창에서 이미 복원·재보관·삭제됐다면 이 되돌리기는 더 이상 가리킬 것이 없다 — 사실대로 알리고 내린다.
           drop(entry.key);
@@ -127,11 +108,7 @@ export function useUndoLastClose(activeServer: ServerStore | null): UndoLastClos
         }
         if (entry.expiresAt <= Date.now()) drop(entry.key);
       })
-      .finally(() => {
-        if (!originServer || activeServerRef.current === originServer) {
-          inFlightRef.current = false;
-        }
-      });
+      .finally(() => { inFlightRef.current = false; });
   }, [drop]);
 
   const canUndo = useCallback(() => pendingUndosRef.current.some((entry) => entry.expiresAt > Date.now()), []);
@@ -139,9 +116,9 @@ export function useUndoLastClose(activeServer: ServerStore | null): UndoLastClos
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   return {
-    active: sameServer ? latestPendingUndo(pendingUndos, clock) : null,
+    active: latestPendingUndo(pendingUndos, clock),
     clock,
-    notice: sameServer ? notice?.key ?? null : null,
+    notice: notice?.key ?? null,
     dismissNotice,
     enqueueDeletion,
     enqueueArchive,

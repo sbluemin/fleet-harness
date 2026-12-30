@@ -664,7 +664,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       return normalized;
     }, [scanIconSlots, evaluateTrigger]);
 
-    // 바깥 값 변경(초안 복원·전송 후 비우기·서버 전환 등)만 DOM 을 재구축한다.
+    // 바깥 값 변경(초안 복원·전송 후 비우기·대화 전환 등)만 DOM 을 재구축한다.
     useLayoutEffect(() => {
       const root = rootRef.current;
       if (!root) return;

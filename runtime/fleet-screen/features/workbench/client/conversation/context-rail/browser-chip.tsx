@@ -5,8 +5,8 @@ import {
   parseFleetBrowserDeepLink,
 } from "@fleet-console/protocol/desktop/browser-surface";
 import { useConsoleLocale, useT } from "../../../../../core/client/src/i18n/index.js";
-import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine, type BrowserExecutionHost } from "../../../../browser/client/browser-engine.js";
 import {
   openBrowserWindow,
@@ -47,6 +47,7 @@ export interface BrowserRailChipModel {
  */
 export function useBrowserRailChip(): BrowserRailChipModel {
   const t = getBrowserT(useConsoleLocale());
+  const server = useMachine();
   const engine = useBrowserEngine();
   const surface = useBrowserSurface();
   const driving = useBrowserDriving();
@@ -76,7 +77,7 @@ export function useBrowserRailChip(): BrowserRailChipModel {
     executionStatus: engine?.executionHost.status ?? null,
     toggle: () => {
       if (desktopEntry || unavailable) return;
-      openBrowserWindow();
+      openBrowserWindow(server);
     },
   };
 }
@@ -149,7 +150,7 @@ export function BrowserDesktopEntryPanel({
 }) {
   const t = getBrowserT(useConsoleLocale());
   const coreT = useT();
-  const contextServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const isConnected = executionStatus === "connected";
   const isDisconnected = executionStatus === "manager_disconnected";
   const deepLinkUrl = React.useMemo(
@@ -188,7 +189,6 @@ export function BrowserDesktopEntryPanel({
     if (openingRef.current) return;
     openingRef.current = true;
     setFeedback({ kind: "opening", message: t("terminal.browser.desktopEntry.opening") });
-    const server = contextServer ?? getActiveServer();
     const payload = parseFleetBrowserDeepLink(deepLinkUrl) ?? {};
     const fallback = () => {
       if (!mountedRef.current) return;
@@ -217,7 +217,7 @@ export function BrowserDesktopEntryPanel({
       openingRef.current = false;
       fallback();
     });
-  }, [contextServer, deepLinkUrl, isConnected, onTriggerDeepLink, t, triggerDeepLink]);
+  }, [deepLinkUrl, isConnected, onTriggerDeepLink, server, t, triggerDeepLink]);
 
   const stepTitle = isConnected
     ? t("terminal.browser.desktopEntry.switchTitle")

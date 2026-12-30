@@ -63,6 +63,8 @@ export interface MultiServerDescriptor {
   readonly labelFixed?: boolean;
   /** `ssh` stands for a machine the app manages, so it joins the home fleet. Otherwise a non-home server is another fleet. */
   readonly accessPath?: "ssh" | "remote";
+  /** The server this machine is reached through, as on a phone. It joins that server's fleet. */
+  readonly fleetId?: string;
   readonly detail?: string | null;
   readonly mark?: MultiServerMark | null;
   readonly closed?: boolean;
@@ -242,6 +244,7 @@ function parseDescriptor(value: unknown): MultiServerDescriptor | null {
     label: value.label,
     labelFixed: value.labelFixed === true,
     ...(value.accessPath === "ssh" ? { accessPath: "ssh" as const } : {}),
+    ...(typeof value.fleetId === "string" ? { fleetId: value.fleetId } : {}),
     detail: typeof value.detail === "string" ? value.detail : null,
     mark,
     closed: value.closed === true,
@@ -339,6 +342,7 @@ export function createMultiServerSlots(
       id: descriptor.id,
       kind: descriptor.kind,
       accessPath: descriptor.accessPath ?? (descriptor.kind === "home" ? "loopback" : "remote"),
+      ...(descriptor.fleetId !== undefined ? { fleetId: descriptor.fleetId } : {}),
       label,
       detail,
       mark,

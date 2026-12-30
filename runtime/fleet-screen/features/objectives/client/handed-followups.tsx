@@ -10,7 +10,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, newBatchId, openFollowups } from "./followups.js";
@@ -30,7 +30,7 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
   /** 다른 곳에서 먼저 끝난 후속을 처리했다 — 카드는 곧 걷히므로 부르는 표면이 말한다. */
   readonly onEnded?: (() => void) | undefined;
 }) {
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const read = () => findAnyObjective(objectiveId, server);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   const t = getT(language);

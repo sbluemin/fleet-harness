@@ -4,17 +4,15 @@ import { useObjectiveClusters } from "../../../../../features/objectives/client/
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
-
-import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
 
 import { useT } from "../../i18n/index.js";
-import { standOn } from "../../integration/fleet-machines.js";
-import { selectNestedBody, focusObjective, getState } from "../../integration/store.js";
-import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
+import { selectNestedBody, setActiveObjective } from "../../integration/store.js";
+import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
+import type { ObjectiveRecord } from "../../integration/types.js";
+import { useFleetLead } from "../../runtime/fleet.js";
+import { MachineScope, useMachine } from "../../runtime/machine-scope.js";
+import { useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/flow/client/command-board.js";
-import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MOBILE_MOTION_MS, isMobileReducedMotion, spawnFrozenExitGhost } from "./mobile-motion.js";
@@ -22,7 +20,7 @@ import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
 import { MobileTabPager, type PrimaryTabIndex } from "./mobile-tab-pager.js";
 import { MobileMoreSplitRail, MobileTools } from "./mobile-tools.js";
-import { getMobileDestination, setMobileDestination, setMobileMoreSelection, setMobileReturnDestination, setMobileTool, useMobileDestination, useMobileTool, type MobileDestination } from "./mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileMoreSelection, setMobileTool, useMobileDestination, useMobileTool, type MobileDestination } from "./mobile-store.js";
 import { openMobileConversation, openMobileDrawer, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useRailEntries } from "../pane/pane-registry.js";
@@ -34,8 +32,9 @@ import { MobileAttentionScreen } from "./mobile-attention-screen.js";
 import { MobileConversationInfo } from "./mobile-conversation-info.js";
 import { MobileHome } from "./mobile-home.js";
 import { MobileFoldList, MobileFoldWidth } from "./mobile-fold-list.js";
-import { openMobileHomeCommodore, useMobileConsoleArrival, useMobileConsolesSeamless, useMobileFirstPaintSignal } from "./mobile-consoles.js";
-import { readMobileCommodoreId, useCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
+import { openBoardObjective, openMobileHomeCommodore, useMobileFirstPaintSignal, useMobileHasOtherConsoles } from "./mobile-consoles.js";
+import { ConversationConnection, FleetAvatarClaims, useConsoleStateOf, useConversationPlace, useFleetCommodores, type ConversationOwner } from "./mobile-fleet.js";
+import { readMobileCommodoreId, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
@@ -50,12 +49,11 @@ function detailDepth(dest: MobileDestination): number {
   return 0;
 }
 
-function detailIdentity(dest: MobileDestination, serverKey: string): string | null {
-  if (dest.kind === "attention") return `${serverKey}:attention`;
-  if (dest.kind === "command-board") return `${serverKey}:command-board:${dest.commodoreId ?? ""}`;
-  if (dest.kind === "archive") return `${serverKey}:archive`;
-  if (dest.kind === "search") return `${serverKey}:search:${dest.scope ?? "all"}`;
-  if (dest.kind === "plugin" && dest.entryId !== "commodore") return `${serverKey}:plugin:${dest.entryId}`;
+function detailIdentity(dest: MobileDestination): string | null {
+  if (dest.kind === "attention" || dest.kind === "archive") return dest.kind;
+  if (dest.kind === "command-board") return `command-board:${dest.commodoreId ?? ""}`;
+  if (dest.kind === "search") return `search:${dest.scope ?? "all"}`;
+  if (dest.kind === "plugin" && dest.entryId !== "commodore") return `plugin:${dest.entryId}`;
   return null;
 }
 
@@ -63,81 +61,67 @@ function detailIdentity(dest: MobileDestination, serverKey: string): string | nu
  * `/objectives` 안의 화면. 홈은 대화 목록이고 — 열린 Objective이 `?op=` 한 곳에 있으면 그 Objective 화면이 홈 자리에 선다.
  * 그 밖의 화면(확인 필요, 검색, 플러그인 목록, 플러그인이 올린 목적지)은 고른 목적지가 정한다. 다른 목적지로 갔다 돌아와도
  * 열린 Objective은 그 자리에 그대로 있다.
+ *
+ * 화면의 틀은 함대의 대표가 가지고, 대화 자리만 그 대화가 사는 머신으로 감싼다.
  */
-export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveRecordRuntime, objectiveRecordRuntimeHydration, objectiveRecordNotifications: _objectiveRecordNotifications, theme, language, objectiveRecordKinds, capabilities, onSelectObjective, onCloseObjective }: {
-  readonly objectiveRecords: readonly ObjectiveRecord[];
-  readonly activeObjectiveId: string | null;
-  readonly objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>;
-  readonly objectiveRecordRuntimeHydration: ObjectiveRuntimeHydration;
-  readonly objectiveRecordNotifications: Readonly<Record<string, ObjectiveNotification>>;
+export function MobileShell({ theme, language, onCloseObjective }: {
   readonly theme: ConsoleTheme;
   readonly language: "en" | "ko";
-  readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
-  readonly capabilities: ReturnType<typeof createHostCapabilities>;
-  readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onCloseObjective: (objectiveId: string) => void;
 }) {
   const t = useT();
+  const capabilities = useHostCapabilities();
   const activeTool = useMobileTool();
   const destination = useMobileDestination();
-  const consoleState = useConsoleState();
-  const commodores = useCommodoreList();
-  // 심리스 콘솔 도착(계약 6절·r1) — 문서 적재 때 실려 온 사령관(·목표)을 한 번 연다.
-  useMobileConsoleArrival();
-  const seamless = useMobileConsolesSeamless();
-  const activeServerStore = useOptionalActiveServerStore();
-  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  const activeServerOffline = activeServerStatus === "reconnecting" || activeServerStatus === "closed";
-  const activeServerKey = activeServerStore?.id ?? "__standalone__";
-  const showHome = commodores.length > 0 || seamless || activeServerOffline;
-  const [trackedServerKey, setTrackedServerKey] = useState(activeServerKey);
+  const lead = useFleetLead();
+  const leadState = useConsoleStateOf(lead);
+  const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, null);
+  const leadOffline = leadStatus === "reconnecting" || leadStatus === "closed";
+  const commodores = useFleetCommodores();
+  const hasOtherConsoles = useMobileHasOtherConsoles();
+  const showHome = commodores.length > 0 || hasOtherConsoles || leadOffline;
+  const selectedCommodoreId = useMobileCommodoreSelection();
   const [selectedObjectiveId, setSelectedObjectiveId] = useState(() => readMobileObjectiveId());
-  const effectiveSelectedObjectiveId = trackedServerKey === activeServerKey ? selectedObjectiveId : readMobileObjectiveId();
-  if (trackedServerKey !== activeServerKey) {
-    setTrackedServerKey(activeServerKey);
-    if (selectedObjectiveId !== effectiveSelectedObjectiveId) {
-      setSelectedObjectiveId(effectiveSelectedObjectiveId);
-    }
-  }
-  const selectedObjective = objectiveRecords.find((objectiveRecord) => objectiveRecord.id === effectiveSelectedObjectiveId) ?? null;
+  const pageCommodoreId = destination.kind === "plugin" && destination.entryId === "commodore" ? destination.params?.commodoreId ?? null : null;
+  const commodoreTargetId = pageCommodoreId ?? selectedCommodoreId;
+  // 주소는 id만 든다. 그 대화가 어느 머신에 사는지는 여기서 찾는다.
+  const conversationOwner = useMemo((): ConversationOwner | null => selectedObjectiveId !== null
+    ? { kind: "objective", id: selectedObjectiveId }
+    : commodoreTargetId !== null ? { kind: "commodore", id: commodoreTargetId } : null, [commodoreTargetId, selectedObjectiveId]);
+  const { machine: conversationMachine, waiting: conversationWaiting } = useConversationPlace(conversationOwner);
+  const conversationState = useConsoleStateOf(conversationMachine);
+  const { activeObjectiveId, objectiveRecordRuntime, objectiveRecordRuntimeHydration } = conversationState;
+  const selectedObjective = conversationState.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === selectedObjectiveId) ?? null;
   // 지휘관 화면은 고른 구성원의 본문을 보인다 — 데스크톱 지휘관 패널과 같은 원천(코어의 부모 관계 + 본문 선택)이다.
-  const chosenBody = selectedObjective ? consoleState.nestedBodySelection[selectedObjective.id] : undefined;
+  const chosenBody = selectedObjective ? conversationState.nestedBodySelection[selectedObjective.id] : undefined;
   const bodyNode = chosenBody && selectedObjective
-    ? consoleState.nestedObjectiveRecords.find((candidate) => candidate.id === chosenBody && candidate.parentObjectiveId === selectedObjective.id) ?? null
+    ? conversationState.nestedObjectiveRecords.find((candidate) => candidate.id === chosenBody && candidate.parentObjectiveId === selectedObjective.id) ?? null
     : null;
 
   useEffect(() => {
     const onPopState = () => {
       const objectiveId = readMobileObjectiveId();
       setSelectedObjectiveId(objectiveId);
-      onSelectObjective(objectiveId);
+      setActiveObjective(objectiveId);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [onSelectObjective]);
+  }, []);
 
-  // 주소의 `?op=`가 없는 Objective을 가리키면 목록으로 돌린다 — 단 Objective 목록이 아직 오기 전이면 새로고침이 보던 대화를 잃지 않게 기다린다.
-  const objectiveRecordsHydrated = consoleState.objectiveRecordsHydrated;
+  // 주소의 `?op=`가 없는 Objective을 가리키면 목록으로 돌린다 — 단 그 머신의 목록이 아직 오기 전이면 새로고침이 보던 대화를 잃지 않게 기다린다.
   useEffect(() => {
-    if (effectiveSelectedObjectiveId === null || selectedObjective || !objectiveRecordsHydrated) return;
+    if (selectedObjectiveId === null || selectedObjective || conversationWaiting) return;
     // 그 대화의 정보 화면이 서 있었으면(완료로 지휘관이 보관됨 등) 함께 접는다 — 주소에 `?dest=info`가 남으면 다음 뒤로가 아무 일 없이 소모된다.
     if (getMobileDestination().kind === "info") setMobileDestination({ kind: "home" });
     replaceMobileObjectiveId(null);
     setSelectedObjectiveId(null);
-    onSelectObjective(null);
-  }, [onSelectObjective, objectiveRecordsHydrated, selectedObjective, effectiveSelectedObjectiveId]);
+    setActiveObjective(null);
+  }, [conversationWaiting, selectedObjective, selectedObjectiveId]);
 
+  const openObjectiveId = selectedObjective?.id ?? null;
   useEffect(() => {
-    if (!selectedObjective) return;
-    onSelectObjective(selectedObjective.id);
-  }, [onSelectObjective, selectedObjective]);
-
-  // 열린 Objective은 데스크톱 대화 칸의 주인과 같은 자리(`conversation-slots`)에 선다 — 구성원 탭 같은 대화 탭(대화 정보 화면이 읽는다)이
-  // 이 주인과 묶음을 읽는다.
-  const clusters = useObjectiveClusters();
-  useEffect(() => { publishConversationClusters(clusters); }, [clusters]);
-  useEffect(() => { publishConversationSubject(selectedObjective); }, [selectedObjective]);
-  useEffect(() => () => publishConversationSubject(null), []);
+    if (selectedObjective) setActiveObjective(selectedObjective.id);
+  }, [selectedObjective]);
 
   const closeObjectiveRef = useRef<(objectiveId: string) => void>(() => undefined);
   const closeObjective = (objectiveId: string) => {
@@ -148,17 +132,16 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     if (destination.kind === "info") setMobileDestination({ kind: "home" });
     replaceMobileObjectiveId(null);
     setSelectedObjectiveId(null);
-    onSelectObjective(null);
+    setActiveObjective(null);
     onCloseObjective(objectiveId);
   };
   closeObjectiveRef.current = closeObjective;
-  const selectedIdForCallbacks = selectedObjective?.id ?? null;
   const handleActivateSelected = useCallback(() => {
-    if (selectedIdForCallbacks) onSelectObjective(selectedIdForCallbacks);
-  }, [onSelectObjective, selectedIdForCallbacks]);
+    if (openObjectiveId) setActiveObjective(openObjectiveId);
+  }, [openObjectiveId]);
   const handleCloseSelected = useCallback(() => {
-    if (selectedIdForCallbacks) closeObjectiveRef.current(selectedIdForCallbacks);
-  }, [selectedIdForCallbacks]);
+    if (openObjectiveId) closeObjectiveRef.current(openObjectiveId);
+  }, [openObjectiveId]);
 
   // r7 — 실제 compact 화면이 커밋된 뒤 셸에 한 번 알린다(빈 MobileEmptyHome 상태에서는 보내지 않는다).
   const paintedKind = destination.kind === "plugin"
@@ -169,13 +152,12 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   const hasGenuineContent = destination.kind !== "home"
     || selectedObjective !== null
     || showHome
-    || consoleState.bootstrapped;
+    || leadState.bootstrapped;
   useMobileFirstPaintSignal({ ready: hasGenuineContent, kind: paintedKind });
 
   const commodorePage = destination.kind === "plugin" && destination.entryId === "commodore";
   const admiralPage = destination.kind === "admiral";
   const taskforcePage = destination.kind === "taskforce";
-  const selectedCommodoreId = useMobileCommodoreSelection();
   const bindings = useRailEntries();
   const shownDestinations = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
   const featuredDestination = featuredDestinationBinding(shownDestinations);
@@ -226,7 +208,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
 
   // ── Primary 3-tab index & keep-mounted neighbor state ───────────────────
   const infoOpen = destination.kind === "info" && selectedObjective !== null;
-  const currentDetailKey = isSplit && !isNonMenuPluginDetail ? null : detailIdentity(destination, activeServerKey);
+  const currentDetailKey = isSplit && !isNonMenuPluginDetail ? null : detailIdentity(destination);
   const currentDetailDepth = isSplit && !isNonMenuPluginDetail ? 0 : detailDepth(destination);
 
   const livePrimaryTab: PrimaryTabIndex | null = showNav
@@ -246,11 +228,6 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   useEffect(() => {
     setVisitedTabs((prev) => (prev.has(activeTab) ? prev : new Set(prev).add(activeTab)));
   }, [activeTab]);
-  useEffect(() => {
-    setVisitedTabs(new Set([activeTab]));
-    setDragNeighborTab(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset keep-mounted tabs cleanly on server change
-  }, [activeServerKey]);
 
   // ── Bottom nav live indicator sync (zero React re-renders during drag) ──
   const navRef = useRef<HTMLElement>(null);
@@ -294,32 +271,29 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
 
   // ── Detail push/pop transition tracking (frozen-clone exit avoids ghost back-layers) ─
   const detailNode: ReactNode = currentDetailKey === null ? null
-    : destination.kind === "attention" ? <MobileAttentionScreen key={activeServerKey} />
-    : destination.kind === "command-board" ? <MobileCommandBoardScreen key={activeServerKey} commodoreId={destination.commodoreId ?? null} />
-    : destination.kind === "archive" ? <MobileArchiveScreen key={activeServerKey} state={consoleState} />
-    : destination.kind === "search" ? <MobileSearchScreen key={`${activeServerKey}:${destination.scope ?? "all"}`} state={consoleState} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />
-    : destination.kind === "plugin" ? <MobilePluginScreen key={`${activeServerKey}:${destination.entryId}`} entryId={destination.entryId} theme={theme} language={language} />
+    : destination.kind === "attention" ? <MobileAttentionScreen />
+    : destination.kind === "command-board" ? <MobileCommandBoardScreen commodoreId={destination.commodoreId ?? null} />
+    : destination.kind === "archive" ? <MobileArchiveScreen />
+    : destination.kind === "search" ? <MobileSearchScreen key={destination.scope ?? "all"} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />
+    : destination.kind === "plugin" ? <MobilePluginScreen key={destination.entryId} entryId={destination.entryId} theme={theme} language={language} />
     : null;
 
   const stageRef = useRef<HTMLDivElement>(null);
   const detailLayerRef = useRef<HTMLDivElement>(null);
   const detailGhostCancelRef = useRef<(() => void) | null>(null);
-  const committedDetailRef = useRef<{ readonly key: string | null; readonly depth: number; readonly serverKey: string }>({
+  const committedDetailRef = useRef<{ readonly key: string | null; readonly depth: number }>({
     key: currentDetailKey,
     depth: currentDetailDepth,
-    serverKey: activeServerKey,
   });
-  const latestDetailRef = useRef<{ readonly key: string | null; readonly depth: number; readonly serverKey: string }>({
+  const latestDetailRef = useRef<{ readonly key: string | null; readonly depth: number }>({
     key: currentDetailKey,
     depth: currentDetailDepth,
-    serverKey: activeServerKey,
   });
-  latestDetailRef.current = { key: currentDetailKey, depth: currentDetailDepth, serverKey: activeServerKey };
+  latestDetailRef.current = { key: currentDetailKey, depth: currentDetailDepth };
 
   // Purely derived from committed state (never mutating refs or calling setState during render).
   const committedDetail = committedDetailRef.current;
-  const sameDetailServer = committedDetail.serverKey === activeServerKey;
-  const detailEnterMode: "push" | "pop" | "none" = !sameDetailServer || currentDetailKey === null || committedDetail.key === currentDetailKey
+  const detailEnterMode: "push" | "pop" | "none" = currentDetailKey === null || committedDetail.key === currentDetailKey
     ? "none"
     : committedDetail.key !== null && currentDetailDepth < committedDetail.depth
       ? "pop"
@@ -331,13 +305,9 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     const layer = detailLayerRef.current;
     const stage = stageRef.current;
     const prev = committedDetailRef.current;
-    committedDetailRef.current = { key: currentDetailKey, depth: currentDetailDepth, serverKey: activeServerKey };
+    committedDetailRef.current = { key: currentDetailKey, depth: currentDetailDepth };
 
-    if (prev.serverKey !== activeServerKey) {
-      detailGhostCancelRef.current?.();
-      detailGhostCancelRef.current = null;
-      setBaseReturning(false);
-    } else if (prev.key !== currentDetailKey) {
+    if (prev.key !== currentDetailKey) {
       const poppedToBase = prev.key !== null && currentDetailKey === null;
       const pushed = currentDetailKey !== null && (prev.key === null || currentDetailDepth >= prev.depth);
       if (pushed) {
@@ -352,10 +322,8 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     if (!currentDetailKey || !layer || !stage) return;
     const mountedKey = currentDetailKey;
     const mountedDepth = currentDetailDepth;
-    const mountedServerKey = activeServerKey;
     return () => {
       const next = latestDetailRef.current;
-      if (next.serverKey !== mountedServerKey) return;
       if (next.key === mountedKey) return;
       const isPop = next.key === null || next.depth < mountedDepth;
       if (!isPop) return;
@@ -367,12 +335,12 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
         MOBILE_MOTION_MS.pop,
       );
     };
-  }, [currentDetailKey, currentDetailDepth, activeServerKey]);
+  }, [currentDetailKey, currentDetailDepth]);
 
   useEffect(() => () => {
     detailGhostCancelRef.current?.();
     detailGhostCancelRef.current = null;
-  }, [activeServerKey]);
+  }, []);
 
   useEffect(() => {
     if (!baseReturning) return;
@@ -384,7 +352,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   // ── Conversation info push/pop overlay over MobileSessionView ───────────
   const infoNode: ReactNode = infoOpen && selectedObjective ? (
     <MobileConversationInfo
-      key={`${activeServerKey}:${selectedObjective.id}`}
+      key={selectedObjective.id}
       objectiveRecord={selectedObjective}
       bodyOwner={bodyNode ?? selectedObjective}
       onArchive={() => { rememberArchivedTitle(selectedObjective.id, selectedObjective.title); closeObjective(selectedObjective.id); }}
@@ -392,12 +360,11 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   ) : null;
   const infoLayerRef = useRef<HTMLDivElement>(null);
   const infoGhostCancelRef = useRef<(() => void) | null>(null);
-  const latestInfoRef = useRef<{ readonly open: boolean; readonly hasObjective: boolean; readonly serverKey: string }>({
+  const latestInfoRef = useRef<{ readonly open: boolean; readonly hasObjective: boolean }>({
     open: infoOpen,
     hasObjective: selectedObjective !== null,
-    serverKey: activeServerKey,
   });
-  latestInfoRef.current = { open: infoOpen, hasObjective: selectedObjective !== null, serverKey: activeServerKey };
+  latestInfoRef.current = { open: infoOpen, hasObjective: selectedObjective !== null };
 
   useLayoutEffect(() => {
     const layer = infoLayerRef.current;
@@ -407,10 +374,8 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
       infoGhostCancelRef.current = null;
     }
     if (!infoOpen || !layer || !container) return;
-    const mountedServerKey = activeServerKey;
     return () => {
       const next = latestInfoRef.current;
-      if (next.serverKey !== mountedServerKey) return;
       if (next.open || !next.hasObjective) return;
       infoGhostCancelRef.current?.();
       infoGhostCancelRef.current = spawnFrozenExitGhost(
@@ -420,30 +385,29 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
         MOBILE_MOTION_MS.pop,
       );
     };
-  }, [infoOpen, activeServerKey]);
+  }, [infoOpen]);
 
   useEffect(() => () => {
     infoGhostCancelRef.current?.();
     infoGhostCancelRef.current = null;
-  }, [activeServerKey]);
+  }, []);
 
   // ── Tab 1 sub-transition (Commodore <-> Objective) & Fold right-pane swap ─
   const convIdentity = admiralPage
     ? "admiral"
     : selectedObjective
       ? `obj:${selectedObjective.id}`
-      : (owner ?? selectedCommodoreId) ? `cm:${owner ?? selectedCommodoreId}` : "empty";
+      : commodoreTargetId ? `cm:${commodoreTargetId}` : "empty";
   const convWrapRef = useRef<HTMLDivElement>(null);
-  const prevConvRef = useRef<{ readonly id: string; readonly isObj: boolean; readonly serverKey: string }>({
+  const prevConvRef = useRef<{ readonly id: string; readonly isObj: boolean }>({
     id: convIdentity,
     isObj: selectedObjective !== null,
-    serverKey: activeServerKey,
   });
   useEffect(() => {
     const prev = prevConvRef.current;
     const isObj = selectedObjective !== null;
-    prevConvRef.current = { id: convIdentity, isObj, serverKey: activeServerKey };
-    if (prev.serverKey !== activeServerKey || prev.id === convIdentity || prev.id === "empty" || convIdentity === "empty") return;
+    prevConvRef.current = { id: convIdentity, isObj };
+    if (prev.id === convIdentity || prev.id === "empty" || convIdentity === "empty") return;
     const node = convWrapRef.current;
     if (!node || typeof node.animate !== "function") return;
     const reduced = isMobileReducedMotion();
@@ -467,41 +431,39 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
         { duration: MOBILE_MOTION_MS.pop, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       );
     }
-  }, [activeServerKey, activeTab, convIdentity, selectedObjective, split]);
+  }, [activeTab, convIdentity, selectedObjective, split]);
 
   const selectConversation = (id: string) => {
-    const target = commodores.find((item) => item.commodoreId === id);
+    const target = commodores.find(({ item }) => item.commodoreId === id);
     if (!target) return;
     if (readMobileObjectiveId() !== null) closeMobileObjective(false);
-    openMobileHomeCommodore(target);
+    openMobileHomeCommodore(target.item);
     // 같은 목적지 안에서는 페인을 다시 마운트하지 않으므로 현재 페인의 수신자도 바꾼다.
     if (commodorePage) capabilities.rail.open("commodore", { commodoreId: id });
   };
 
   // ── Build the 3 primary tab panes ───────────────────────────────────────
-  const homePane = showHome ? <MobileHome key={`home:${activeServerKey}`} state={consoleState} /> : <MobileEmptyHome />;
+  const homePane = showHome ? <MobileHome /> : <MobileEmptyHome />;
 
   const otherPluginMounted = (destination.kind === "plugin" && destination.entryId !== "commodore") || activeTool !== null;
-  const hasCommodoreTarget = (owner ?? selectedCommodoreId) !== null;
+  // 다른 머신의 사령관이면 그 머신을 찾은 뒤에 세운다. 먼저 세우면 대표에서 없는 사령관을 읽는다.
+  const hasCommodoreTarget = commodoreTargetId !== null && !conversationWaiting;
   const mountCommodoreTab = !otherPluginMounted && hasCommodoreTarget && (
     activeTab === 1 || visitedTabs.has(1) || dragNeighborTab === 1
   );
 
   const conversationBody: ReactNode = admiralPage ? (
-    <MobileAdmiralScreen key={`${activeServerKey}:admiral`} active={admiralPage && activeTab === 1 && currentDetailKey === null} />
+    <MobileAdmiralScreen active={admiralPage && activeTab === 1 && currentDetailKey === null} />
   ) : selectedObjective ? (
     <>
       <div className={`mobile-session-under${infoOpen ? " is-under-info" : ""}`}>
         <MobileSessionView
-          key={`${activeServerKey}:${selectedObjective.id}`}
+          key={selectedObjective.id}
           objectiveRecord={selectedObjective}
           theme={theme}
           language={language}
-          objectiveRecordKinds={objectiveRecordKinds}
-          capabilities={capabilities}
           active={activeObjectiveId === selectedObjective.id && activeTab === 1 && currentDetailKey === null}
           runtimeState={pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, selectedObjective.id)}
-          objectiveRecordRuntime={objectiveRecordRuntime}
           onActivate={handleActivateSelected}
           onClose={handleCloseSelected}
           bodyObjective={bodyNode ? { objectiveRecord: bodyNode, runtimeState: pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, bodyNode.id), onClose: () => selectNestedBody(selectedObjective.id, null) } : null}
@@ -518,7 +480,6 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   ) : mountCommodoreTab ? (
     // 태스크포스 뒤에 남은 대화 탭은 레일을 열어 현재 목적지를 덮어쓰면 안 된다.
     <MobilePluginScreen
-      key={`${activeServerKey}:commodore`}
       entryId="commodore"
       theme={theme}
       language={language}
@@ -527,14 +488,26 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     />
   ) : (activeTab === 1 || dragNeighborTab === 1) ? (
     <div className="mobile-tab-empty-conv">
-      <p>{t(isSplit ? "mobile.split.selectConversation" : "mobile.home.noCommodore")}</p>
+      <p>{t(conversationWaiting ? "common.loading" : isSplit ? "mobile.split.selectConversation" : "mobile.home.noCommodore")}</p>
       {!isSplit ? <button type="button" className="mobile-pill-secondary" onClick={openMobileDrawer}>{t("mobile.list.shortcutsAria")}</button> : null}
     </div>
   ) : null;
 
   const conversationPane = (
     <div ref={convWrapRef} className="mobile-conv-pane-wrap">
-      {conversationBody}
+      {admiralPage ? conversationBody : (
+        <MachineScope machine={conversationMachine}>
+          <ConversationPublisher objectiveRecord={selectedObjective} />
+          <ConversationConnection
+            machine={conversationMachine}
+            active={(commodorePage || destination.kind === "home" || destination.kind === "info") && activeTab === 1 && currentDetailKey === null}
+            leading={isSplit ? "menu" : "back"}
+            onBack={openMobileHome}
+          >
+            {conversationBody}
+          </ConversationConnection>
+        </MachineScope>
+      )}
     </div>
   );
 
@@ -542,7 +515,6 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   const detailActive = currentDetailKey !== null;
   const morePane = mountMoreTab ? (
     <MobileTools
-      key={`tools:${activeServerKey}`}
       theme={theme}
       language={language}
       active={activeTab === 2 && !detailActive}
@@ -553,6 +525,8 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   const hideNavFade = showNav && (isSplit || (activeTab === 1 && (admiralPage || selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
 
   return (
+    <MachineScope machine={lead}>
+    <FleetAvatarClaims />
     <main
       className="mobile-shell"
       data-active-tab={showNav ? activeTab : undefined}
@@ -563,8 +537,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
       {split ? (
         <div key="split-rail" className="mobile-split-rail-slot">
           <MobileFoldList
-            key={`roster:${activeServerKey}`}
-            selectedId={admiralPage ? null : (owner ?? selectedCommodoreId)}
+            selectedId={admiralPage ? null : (owner ?? commodoreTargetId)}
             selectedTaskforceId={taskforcePage ? destination.id : null}
             selectedAdmiral={admiralPage}
             onSelect={selectConversation}
@@ -572,7 +545,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
             onSelectAdmiral={openMobileAdmiral}
             hidden={activeTab === 2}
           />
-          {activeTab === 2 ? <MobileMoreSplitRail key={`more:${activeServerKey}`} language={language} /> : null}
+          {activeTab === 2 ? <MobileMoreSplitRail language={language} /> : null}
         </div>
       ) : null}
       <div key="shell-content" className="mobile-shell-content">
@@ -616,7 +589,18 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
         </nav>
       ) : null}
     </main>
+    </MachineScope>
   );
+}
+
+/** 열린 Objective은 데스크톱 대화 칸의 주인과 같은 자리(`conversation-slots`)에 선다. 구성원 탭 같은 대화 탭이 이 주인과 묶음을 읽는다. */
+function ConversationPublisher({ objectiveRecord }: { readonly objectiveRecord: ObjectiveRecord | null }) {
+  const machine = useMachine();
+  const clusters = useObjectiveClusters();
+  useEffect(() => { publishConversationClusters(clusters, machine); }, [clusters, machine]);
+  useEffect(() => { publishConversationSubject(objectiveRecord); }, [objectiveRecord]);
+  useEffect(() => () => publishConversationSubject(null), []);
+  return null;
 }
 
 /**
@@ -633,19 +617,7 @@ function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: strin
   return (
     <MobileCommandBoard
       initialCommodoreId={commodoreId}
-      onOpenObjective={(item) => {
-        // 돌아올 자리도 옮겨 간 머신의 화면에 적는다.
-        standOn(item.server);
-        setMobileReturnDestination(commodoreId ? { kind: "command-board", commodoreId } : { kind: "command-board" });
-        const record = getState().objectiveRecords.find((entry) => entry.id === item.id && entry.commodoreId === item.commodoreId);
-        if (record) {
-          setMobileDestination({ kind: "home" });
-          focusObjective(record.id);
-        } else {
-          setMobileDestination({ kind: "home" });
-          openCommanderOnPhone(item.commodoreId, item.id);
-        }
-      }}
+      onOpenObjective={(item) => openBoardObjective(item, commodoreId ? { kind: "command-board", commodoreId } : { kind: "command-board" })}
     />
   );
 }
@@ -656,9 +628,7 @@ function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: strin
  */
 function MobileEmptyHome() {
   const t = useT();
-  const state = useConsoleState();
-  const commodores = useCommodoreList();
-  const firstRun = state.bootstrapped && commodores.length === 0;
+  const firstRun = useConsoleState().bootstrapped;
   useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true });
   if (!firstRun) return null;
   return (

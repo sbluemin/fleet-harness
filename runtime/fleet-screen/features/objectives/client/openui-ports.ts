@@ -3,22 +3,17 @@ import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../
 import { cleanLabel, objectiveHeading } from "./openui-labels.js";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { goToObjective } from "./fresh-conversation.js";
-import { findAnyObjective, findFinishedObjective, viewedCommodoreId } from "./objectives-state.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { findAnyObjective, viewedCommodoreId } from "./objectives-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "./objective-status-chip.js";
-
-/** 기록 토큰과 같은 착지 — 완료로 보관된 목표는 읽어 둔 끝난 목표에서 완료를 읽는다. */
-function openListedObjective(theaterId: string, objectiveId: string): void {
-  const live = findAnyObjective(objectiveId);
-  goToObjective(objectiveId, theaterId, !!(live ?? findFinishedObjective(objectiveId))?.done);
-}
 
 const isKoreanLocale = () => typeof document !== "undefined" && /^ko\b/i.test(document.documentElement.lang);
 
 /** 목표가 하나로 정해진 표면에서만 mission:N을 해석한다. 사령관 대화의 포트는 Console 의 commodore 기능이 따로 둔다. */
-export function objectiveOpenUIPort(theaterId: string, objective?: Objective, openObjective?: (id: string) => void): OpenUIOpenPort {
-  const resolveParent = () => (objective ? findAnyObjective(objective.id) ?? objective : undefined);
+export function objectiveOpenUIPort(theaterId: string, server: ServerStore | null, objective?: Objective, openObjective?: (id: string) => void): OpenUIOpenPort {
+  const resolveParent = () => (objective ? findAnyObjective(objective.id, server) ?? objective : undefined);
   const mission = (number: number) => resolveParent()?.missions[number - 1];
-  const resolveObjective = (id: string) => findAnyObjective(id) ?? findFinishedObjective(id);
+  const resolveObjective = (id: string) => findAnyObjective(id, server);
   const accepts = (target: OpenUIOpenTarget) => {
     if (target.kind === "objective") {
       const ownerId = objective?.commodoreId ?? viewedCommodoreId();
@@ -83,11 +78,11 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
     resolve,
     open: (target) => {
       if (!accepts(target)) return;
-      if (target.kind === "objective") { if (openObjective) openObjective(target.id); else openListedObjective(theaterId, target.id); }
+      if (target.kind === "objective") { if (openObjective) openObjective(target.id); else goToObjective(target.id, theaterId, server); }
       else if (target.kind === "mission" && objective) {
         const found = mission(target.number);
         if (!found) return;
-        openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId: found.id });
+        openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId: found.id, server });
       }
     },
   };

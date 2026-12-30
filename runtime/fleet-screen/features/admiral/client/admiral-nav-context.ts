@@ -1,5 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { jumpToAdmiralTarget } from "./machines.js";
+import { createContext, useContext, type ReactNode } from "react";
 
 /**
  * 제독 대화(`AdmiralConversationBody`)·활동 패널(`AdmiralActivityPanel`)·질문 도크(`useAdmiralDecisionDock`)가
@@ -27,13 +26,4 @@ export interface AdmiralNavigationOverrides {
 
 export const AdmiralNavigationContext = createContext<AdmiralNavigationOverrides | null>(null);
 
-export function useAdmiralNavigation(): AdmiralNavigationOverrides | null {
-  const overrides = useContext(AdmiralNavigationContext);
-  return useMemo(() => overrides && {
-    ...overrides,
-    // 다른 머신의 것은 부르는 자리가 월드든 별도 창이든 그 머신으로 건너가 연다.
-    ...(overrides.openCommodore ? { openCommodore: (id, options) => { if (!jumpToAdmiralTarget({ commodoreId: id, objectiveId: options?.objectiveId }, true)) overrides.openCommodore!(id, options); } } satisfies AdmiralNavigationOverrides : {}),
-    ...(overrides.openObjective ? { openObjective: (id, owner) => { if (!jumpToAdmiralTarget({ objectiveId: id, commodoreId: owner }, true)) overrides.openObjective!(id, owner); } } satisfies AdmiralNavigationOverrides : {}),
-    ...(overrides.openTaskforce ? { openTaskforce: (id) => { if (!jumpToAdmiralTarget({ taskforceId: id }, true)) overrides.openTaskforce!(id); } } satisfies AdmiralNavigationOverrides : {}),
-  }, [overrides]);
-}
+export const useAdmiralNavigation = (): AdmiralNavigationOverrides | null => useContext(AdmiralNavigationContext);

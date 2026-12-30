@@ -9,16 +9,15 @@ import {
 } from "@fleet-console/ui/popup-layer";
 
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { avatarBookOf, claimMongleLooks, drawMongleBase, loadAvatarBookOf, resolveMongleLook, setMongleLook, subscribeAvatarBooks, useAvatarBook, useMongleLook } from "./avatar-events.js";
+import { avatarBookOf, claimMongleLooks, drawMongleBase, resolveMongleLook, setMongleLook, subscribeAvatarBooks, useAvatarBook, useMongleLook } from "./avatar-events.js";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { MonglePlacement } from "../../../character/portrait/mongle-renderer.js";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import { MongleAvatarPicker, type MongleAvatarPickerLabels, type MongleAvatarPreviewState } from "./mongle-avatar-picker.js";
 import { IDENTITY_TONES, type IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
-import { useConsoleState, useScopedConsoleState } from "../../../../core/client/src/hooks/use-store.js";
-import { useOtherServer, useOtherServerValue } from "../../../../core/client/src/runtime/other-server.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
@@ -139,6 +138,7 @@ export function useAvatarClaims(): void {
   const state = useConsoleState();
   const commodores = useCommodoreList();
   const commodoresLoaded = useCommodoreListLoaded();
+  const server = useMachine();
   const book = useAvatarBook();
   const groups = useMemo(() => avatarClaimGroups(commodores.map((row) => row.commodoreId), state), [commodores, state.objectiveRecords, state.nestedObjectiveRecords]);
   const signature = groups.map((group) => group.join(",")).join("|");
@@ -147,15 +147,15 @@ export function useAvatarClaims(): void {
     if (groups.every((group) => group.every((key) => book[key]))) return;
     // 전환 직후 아바타 책이 사령관 목록보다 먼저 도착할 때 삭제된 사령관에 헛된 PUT을 보내지 않게 목록 정착을 기다린다.
     const timer = setTimeout(() => {
-      void claimMongleLooks(groups);
+      void claimMongleLooks(groups, server);
     }, CLAIM_SETTLE_MS);
     return () => { clearTimeout(timer); };
     // 책이 바뀔 때마다가 아니라 묶음이 바뀌거나 수화가 끝났을 때만 — 배정 응답이 다시 이 효과를 부르지 않게 한다.
-  }, [signature, book === null, commodoresLoaded, state.objectiveRecordsHydrated]);
+  }, [signature, server, book === null, commodoresLoaded, state.objectiveRecordsHydrated]);
 }
 
 /** 편집기의 「다시 뽑기」가 피할 형제 키. */
-function siblingKeysOf(state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords">, key: string, server?: ServerStore | null): string[] {
+function siblingKeysOf(state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords">, key: string, server: ServerStore | null): string[] {
   return avatarClaimGroups(readCommodoreList(server).map((row) => row.commodoreId), state).find((group) => group.includes(key))?.filter((candidate) => candidate !== key) ?? [];
 }
 
@@ -248,7 +248,7 @@ interface AvatarEditorSession {
   readonly avatarKey: string;
   readonly role: MongleRole;
   readonly look: ReturnType<typeof resolveMongleLook>;
-  /** 고칠 얼굴을 읽었다. 화면의 서버가 아닌 머신은 책을 먼저 받는다. */
+  /** 고칠 얼굴을 읽었다. 처음 뽑힌 캐릭터까지 아는 그 머신의 책을 받은 뒤다. */
   readonly ready: boolean;
   readonly draft: Draft | null;
   readonly busy: boolean;
@@ -262,18 +262,16 @@ interface AvatarEditorSession {
   readonly revert: () => Promise<void>;
 }
 
-const readOtherBook = (server: ServerStore) => loadAvatarBookOf(server).then(() => true);
-
 function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: MongleState): AvatarEditorSession {
-  const consoleState = useScopedConsoleState();
-  // 다른 머신의 얼굴은 명부로 그리지만, 고칠 때는 처음 뽑힌 캐릭터까지 아는 그 머신의 책을 읽는다.
-  const other = useOtherServer();
-  const ready = useOtherServerValue(other, readOtherBook) !== null || other === null;
-  const scoped = useAvatarBook();
-  const readTheirs = () => (other && ready ? avatarBookOf(other) : null);
-  const book = useSyncExternalStore(subscribeAvatarBooks, readTheirs, readTheirs) ?? scoped;
+  const consoleState = useConsoleState();
+  const server = useMachine();
+  // 명부의 얼굴로 그리던 자리도, 고칠 때는 처음 뽑힌 캐릭터까지 아는 그 머신의 책을 읽는다.
+  const shown = useAvatarBook();
+  const readOwn = () => avatarBookOf(server);
+  const own = useSyncExternalStore(subscribeAvatarBooks, readOwn, readOwn);
+  const ready = own !== null || shown === null;
+  const book = own ?? shown;
   const look = resolveMongleLook(book, avatarKey);
-  const server = useOptionalActiveServerStore();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -292,7 +290,7 @@ function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: Mong
     begin: () => setDraft({ base: look.base, tone: look.tone, dirty: false, previewState: state === "running" || state === "awaiting" || state === "unseen" || state === "ended" ? state : "idle" }),
     discard: () => setDraft(null),
     update: setDraft,
-    reroll: () => { if (draft) setDraft({ ...draft, base: drawMongleBase(book, siblingKeysOf(consoleState, avatarKey, server ?? undefined), draft.base), tone: null, dirty: true }); },
+    reroll: () => { if (draft) setDraft({ ...draft, base: drawMongleBase(book, siblingKeysOf(consoleState, avatarKey, server), draft.base), tone: null, dirty: true }); },
     apply: async () => {
       if (!draft) return false;
       const previous = { base: look.base, tone: look.tone };

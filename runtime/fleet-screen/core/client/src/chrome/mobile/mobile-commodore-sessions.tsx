@@ -1,32 +1,26 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useSyncExternalStore } from "react";
 import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
-import { useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { CommandBoardGlyph } from "../../../../../features/flow/client/command-board.js";
 import { isNotStartedRow, useCommanderRows } from "../../../../../features/objectives/client/commanders/commander-rows.js";
-import { readCommodoreList, refreshCommodoreList, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
-import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
-import { useConsoleState } from "../../hooks/use-store.js";
+import { useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { useT } from "../../i18n/index.js";
-import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
-import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
-import { getActiveServer } from "../../runtime/server-bucket.js";
+import { getViewedTheaterId } from "../../integration/viewed-theater.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason } from "./mobile-attention.js";
 import { MobileArchivedFinished } from "./mobile-archived-finished.js";
 import { MobileCommanderList } from "./mobile-commander-list.js";
 import { attentionMovesFirst, entryIconOf, useMobileAttention } from "./mobile-destinations.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
-import { MobileFolderSheet } from "./mobile-folder-sheet.js";
+import { openAddTheaterSheet } from "./mobile-folder-sheet.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMarkedRow } from "./mobile-row-mark.js";
-import { getMobileListTheater, openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, subscribeMobileState } from "./mobile-store.js";
-import { showMobileToast } from "./mobile-toast.js";
+import { getMobileListTheater, openMobilePluginDestination, setMobileDestination, setMobileListTheater, subscribeMobileState } from "./mobile-store.js";
 import "./mobile-home.css";
 
 /** 사령관 세부 첫 화면의 「확인 필요 N」 수 — 플러그인 항목과 사람을 기다리는 세션을 모두 센다. */
 export function useMobileCommodoreAttentionCount(commodoreId: string): number {
-  return useMobileAttention(useConsoleState(), commodoreId).rows.length;
+  return useMobileAttention(commodoreId).length;
 }
 
 /**
@@ -35,10 +29,9 @@ export function useMobileCommodoreAttentionCount(commodoreId: string): number {
  */
 export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commodoreId: string; readonly leave: (run: () => void) => void }) {
   const t = useT(true);
-  const state = useConsoleState();
   const bindings = useRailEntries();
   const clusterIndex = useClusterIndex();
-  const { rows } = useMobileAttention(state, commodoreId);
+  const rows = useMobileAttention(commodoreId);
   const commanderRows = useCommanderRows(commodoreId, null);
   // 폰은 사령관의 직접 질문만 띠에 두고, 시작 전·진행·검토·완료 지휘관은 고정 정렬 하나의 목록으로 보여 준다.
   const sorted = commanderRows.sorted.filter((item) => !item.row.commodore);
@@ -57,37 +50,7 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
   const selectedTheaterId = activeListTheater?.commodoreId === commodoreId && theaters.some((item) => item.theaterId === activeListTheater.theaterId)
     ? activeListTheater.theaterId
     : theaters.find((item) => item.status === "available")?.theaterId ?? null;
-  const openAddTheater = () => {
-    pushMobileSheet({
-      kind: "custom",
-      render: (dismiss) => (
-        <MobileFolderSheet
-          onClose={dismiss}
-          onConfirm={(path) => {
-            dismiss();
-            const originServer = getActiveServer();
-            void (async () => {
-              try {
-                const theaterId = await addCommodoreTheaterFromPath(commodoreId, path, originServer);
-                if (!theaterId) return;
-                await refreshCommodoreList(originServer);
-                if (originServer !== null && getActiveServer() !== originServer) return;
-                setMobileListTheater({ commodoreId, theaterId });
-                const label = readCommodoreList(originServer).find((row) => row.commodoreId === commodoreId)?.theaters.find((row) => row.theaterId === theaterId)?.label;
-                if (label) showMobileToast(t("mobile.toast.theaterAdded", { name: label }));
-              } catch (error) {
-                if (originServer === null || getActiveServer() === originServer) {
-                  showMobileToast(describeTheaterRegistrationError(error, t));
-                }
-              }
-            })();
-          }}
-        />
-      ),
-    });
-  };
-  // 지휘관 얼굴은 몽글 아바타다 — 아직 모습이 없는 키를 한 번 묶음째 뽑아 저장한다.
-  useAvatarClaims();
+  const openAddTheater = () => openAddTheaterSheet(commodoreId, t);
   return (
     <div className="mobile-commodore-sessions">
       <section className="mobile-home-sessions-theaters" aria-label={t("theaterInbox.theaters.page")}>
@@ -130,7 +93,7 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
                 </span>
               </button>
             ) : (
-            <button type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(() => { if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, commodoreId, getViewedCommodoreId()); row.item.open(); })}>
+            <button type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(() => { if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, getViewedTheaterId(), commodoreId); row.item.open(); })}>
               <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
               <span className="mobile-conv-row-copy">
                 <span className="mobile-conv-row-top"><span className="mobile-conv-row-title"><SwarmGlyph mode={row.clusterId ? clusterIndex.layouts.get(row.clusterId)?.cluster.executionMode : undefined} />{row.item.title}</span></span>

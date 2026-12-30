@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { useConsoleUpdateAction } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
+import { useFleetMachines } from "../../runtime/fleet.js";
+import { useOptionalScreenSlots } from "../../runtime/screen-context.js";
+import type { ServerStore } from "../../runtime/server-store.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
-import { useUpdateSignals } from "./update-notice-bubble.js";
+import { useFleetUpdates, useUpdateSignals } from "./update-notice-bubble.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { FEATURE_CARDS } from "../../../../../features/onboarding/client/feature-cards.js";
@@ -29,11 +31,12 @@ const GITHUB_LATEST_RELEASE_URL = "https://github.com/sbluemin/fleet-harness/rel
 /** 도움말 메뉴 — 도구모음의 한 칸이다. 상단 바에서는 아래로, 독의 메뉴 항목에서는 호스트와 같이 옆으로 열린다. */
 export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readonly menuItem?: boolean; readonly sideSubmenuGroup?: SideSubmenuGroup } = {}) {
   const state = useConsoleState();
+  const updates = useFleetUpdates();
   return (
     <HelpMenu
       menuItem={menuItem}
       sideSubmenuGroup={sideSubmenuGroup}
-      updateAvailable={state.updateAvailable}
+      updateAvailable={updates.some((entry) => entry.state.updateAvailable)}
       // 새로고침/언어 전환 실패는 이미 표시 중인 노트를 버리지 않는다. 남은 노트가 있으면
       // Help 진입도 열어 두어 inline 오류를 보고 다시 시도할 수 있어야 한다.
       releaseDisabled={state.releaseNotesLoading || state.releaseNotes.length === 0}
@@ -48,8 +51,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup
   readonly updateAvailable: boolean;
 }) {
   const t = useT();
-  const store = useOptionalActiveServerStore();
-  const activeServerKey = store?.id ?? "__standalone__";
+  const machines = useFleetMachines();
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -64,17 +66,13 @@ function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup
     group: menuItem === true ? sideSubmenuGroup : undefined,
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  useEffect(() => {
-    setOpen(false);
-    setShortcutsOpen(false);
-  }, [activeServerKey]);
   // 메뉴가 열릴 때마다 셸 스냅샷을 다시 읽는다 — 느린 핸드오프에서는 버전이 첫 읽기 뒤에 도착한다.
   const [opens, setOpens] = useState(0);
   useEffect(() => { if (open) setOpens((count) => count + 1); }, [open]);
   const { shell, shellUpdate, updateReady } = useUpdateSignals(opens, updateAvailable);
 
   // 메뉴 항목일 때는 옆 서브메뉴가 키·바깥 누름을 맡는다. 도구모음 칩은 아래로 열리는 판 그대로다.
-  // 위치·모양·여는 방식은 바꾸지 않고 팝업 층에만 등록해 LIFO Esc와 서버 전환·정지 덮개의 `dismissAllLayers`를 따른다.
+  // 위치·모양·여는 방식은 바꾸지 않고 팝업 층에만 등록해 LIFO Esc와 정지 덮개의 `dismissAllLayers`를 따른다.
   useMenuButtonKeyboard(rootRef, triggerRef, menuRef, menuItem === true ? false : open, setOpen, false, false);
   usePopupDismiss({
     open,
@@ -107,7 +105,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFleetAtAGlance(); }}><FleetGlanceGlyph /><span>{t("chrome.system.fleetAtAGlance")}</span></button>
       {FEATURE_CARDS.length > 0 ? <button type="button" role="menuitem" onClick={() => { setOpen(false); openFeatureCardsReplay(); }}><FeatureCardsGlyph /><span>{t("chrome.system.featureCardsReplay")}</span></button> : null}
       <div className="command-band-system-menu-divider" role="separator" />
-      {store && <ConsoleVersionRow key={store.id} store={store} />}
+      {machines.map((machine) => <ConsoleVersionRow key={machine.id} store={machine} />)}
       {shell.desktopVersion ? <DesktopVersionRow version={shell.desktopVersion} update={shellUpdate} /> : null}
       <div className="command-band-system-menu-divider" role="separator" />
       <GithubLinks />
@@ -116,7 +114,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup
   </span>;
 }
 
-function ConsoleVersionRow({ store }: { store: NonNullable<ReturnType<typeof useOptionalActiveServerStore>> }) {
+function ConsoleVersionRow({ store }: { store: ServerStore }) {
   const action = useConsoleUpdateAction(store);
   return <>
     <button type="button" role="menuitem" className={`command-band-version-row command-band-version-row--${action.armed ? "warn" : "info"}`}

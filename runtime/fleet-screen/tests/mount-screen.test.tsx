@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { act } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const appMock = vi.hoisted(() => ({
   useRealApp: false,
-  renders: [] as Array<{ readonly connectionId?: string | null; readonly hasManaged: boolean }>,
+  renders: [] as Array<{ readonly leadId: string | null; readonly hasManaged: boolean }>,
   mounts: 0,
   unmounts: 0,
   registry: null as import("../core/client/src/runtime/server-store.js").ServerStoreRegistry | null,
@@ -31,18 +32,20 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
   const { useEffect } = await import("react");
   const { useConsoleState } = await import("../core/client/src/hooks/use-store.js");
+  const { useFleetLead } = await import("../core/client/src/runtime/fleet.js");
   const { useOptionalServerRegistry } = await import("../core/client/src/runtime/screen-context.js");
   return {
     ...actual,
-    App: (props: { readonly managed?: unknown; readonly connectionId?: string | null; readonly stopOverlayOpen?: boolean }) => {
-      appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
+    App: (props: { readonly managed?: unknown; readonly stopOverlayOpen?: boolean }) => {
+      const leadId = useFleetLead()?.id ?? null;
+      appMock.renders.push({ leadId, hasManaged: Boolean(props.managed) });
       appMock.registry = useOptionalServerRegistry();
       useEffect(() => {
         appMock.mounts += 1;
         return () => { appMock.unmounts += 1; };
       }, []);
       if (appMock.useRealApp) {
-        return <actual.App managed={props.managed as never} connectionId={props.connectionId} stopOverlayOpen={props.stopOverlayOpen} />;
+        return <actual.App managed={props.managed as never} stopOverlayOpen={props.stopOverlayOpen} />;
       }
       const location = useLocation();
       const consoleState = useConsoleState();
@@ -50,7 +53,7 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
       return (
         <div
           data-testid="real-app-mount"
-          data-connection-id={props.connectionId ?? ""}
+          data-fleet-lead={leadId ?? ""}
           data-pathname={location.pathname}
         >
           {linkDown ? <div className="console-link-banner" role="status">reconnecting</div> : null}
@@ -112,22 +115,22 @@ import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-st
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
-import {
-  createFakeScreenSlots,
-  createFakeServerConnection,
-} from "../core/client/src/runtime/fake-slots.js";
+import { createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import {
   getScreenStorage,
   isScreenStorageNotBoundError,
 } from "../core/client/src/runtime/screen-runtime.js";
-import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
+
 import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workbench/client/conversation/stage-view-store.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
 import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/flow/client/command-board-store.js";
 import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
 import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
+import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { connectTaskforceConversation } from "../features/commodore/client/taskforce/nav.js";
-import { getState, setState } from "../core/client/src/integration/store.js";
+import { REQUEST_GATE_FIRST_PAINT_QUIET_MS } from "../core/client/src/runtime/request-gate.js";
+import { getConversationMachine } from "../core/client/src/runtime/conversation-machine.js";
+import { getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -180,7 +183,7 @@ describe("mountScreen thin vertical slice", () => {
     document.documentElement.removeAttribute("style");
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    setState({
+    setServerConsoleState(getFleetLead(), {
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
@@ -292,7 +295,7 @@ describe("mountScreen thin vertical slice", () => {
     const targetCommodoreId = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b";
     const targetObjectiveId = "obj-target-1";
     act(() => {
-      setState({
+      setServerConsoleState(getFleetLead(), {
         objectiveRecords: [{
           id: targetObjectiveId,
           commodoreId: targetCommodoreId,
@@ -305,20 +308,20 @@ describe("mountScreen thin vertical slice", () => {
           ts: { createdAt: 1, updatedAt: 1 },
         } as never],
       });
-      openConversationSurface("commodore", { commodoreId: targetCommodoreId });
+      openConversationSurface("commodore", { commodoreId: targetCommodoreId }, getFleetLead());
     });
     expect(getConversationSurface()?.surfaceId).toBe("commodore");
     act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
     expect(getActiveStageViewId()).toBeNull();
     expect(getConversationSurface()).toBeNull();
-    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(targetObjectiveId);
 
     act(() => { openCommandBoard(); });
     expect(isCommandBoardOpen()).toBe(true);
     act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
     // Flow is the chat window's page, so the center can move without closing it.
     expect(isCommandBoardOpen()).toBe(true);
-    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(targetObjectiveId);
 
     unmountActive();
     closeCommandBoard();
@@ -326,8 +329,10 @@ describe("mountScreen thin vertical slice", () => {
     __resetStageViewStoreForTests();
   });
 
-  it("handles shell.onBrowserOpenHandoff by exiting overlays, focusing the conversation, selecting its browser space, and opening the browser pane", async () => {
-    const bundle = createFakeScreenSlots({ withPages: true });
+  it("handles shell.onBrowserOpenHandoff by exiting overlays, focusing the conversation, and opening the browser of the machine that sent it", async () => {
+    const home = createFakeServerConnection();
+    const sender = createFakeServerConnection({ id: "srv-ssh", kind: "remote", accessPath: "ssh" });
+    const bundle = createFakeScreenSlots({ connections: [home, sender], withPages: true });
     let handoff: Parameters<NonNullable<typeof bundle.slots.shell.onBrowserOpenHandoff>>[0] | null = null;
     mount({
       ...bundle.slots,
@@ -344,11 +349,18 @@ describe("mountScreen thin vertical slice", () => {
 
     const targetCommodoreId = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b";
     const targetObjectiveId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    const homeConnectionId = bundle.slots.connections.home!.id;
-    const browserSurface = { connectionId: homeConnectionId, surfaceId: "global" };
+    const machine = appMock.registry!.get(sender.id)!;
+    const browserSurface = { connectionId: sender.id, surfaceId: "global" };
+
+    // The machine that sent it is enough: nothing of it has been read yet.
+    act(() => { handoff!({ connectionId: sender.id, commodoreId: targetCommodoreId }); });
+    expect(bundle.pages!.openedWindows).toEqual([browserSurface]);
+    expect(bundle.pages!.selectedSpaces.at(-1)?.surface).toEqual(browserSurface);
+    closeConversationSurface();
 
     act(() => {
-      setState({
+      replaceCommodoreList([{ commodoreId: targetCommodoreId, label: "Sender", theaters: [] } as never], machine);
+      setServerConsoleState(machine, {
         objectiveRecords: [{
           id: targetObjectiveId,
           commodoreId: targetCommodoreId,
@@ -364,28 +376,39 @@ describe("mountScreen thin vertical slice", () => {
       openCommandBoard();
     });
     expect(isCommandBoardOpen()).toBe(true);
-    expect(bundle.pages!.openedWindows).toEqual([]);
 
     act(() => {
       handoff!({
-        connectionId: homeConnectionId,
+        connectionId: sender.id,
         commodoreId: targetCommodoreId,
         objectiveId: targetObjectiveId,
       });
     });
 
     expect(isCommandBoardOpen()).toBe(true);
-    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(getServerConsoleState(machine).activeObjectiveId).toBe(targetObjectiveId);
     expect(bundle.pages!.selectedSpaces.at(-1)).toEqual({
       surface: browserSurface,
       spaceId: `commodore:${targetCommodoreId}`,
     });
-    expect(bundle.pages!.openedWindows).toEqual([browserSurface]);
+    expect(bundle.pages!.openedWindows).toEqual([browserSurface, browserSurface]);
 
     unmountActive();
     closeCommandBoard();
     closeConversationSurface();
     __resetStageViewStoreForTests();
+  });
+
+  it("covers the screen for a stopped lead only when no other machine of the fleet is reachable", async () => {
+    const home = createFakeServerConnection({ status: "closed" });
+    const box = createFakeServerConnection({ id: "srv-ssh", kind: "remote", accessPath: "ssh" });
+    mount(createFakeScreenSlots({ connections: [home, box] }).slots);
+    await flushUi();
+    expect(root.querySelector('[data-testid="real-app-mount"]')).not.toBeNull();
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+    act(() => { box.status.set("closed"); });
+    expect(root.querySelector('[data-screen-state="closed"]')).not.toBeNull();
+    unmountActive();
   });
 
   it("reads real theme CSS tokens as sRGB hex (#rrggbb/#rrggbbaa) and skips or omits unset tokens", async () => {
@@ -504,7 +527,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(readStoredOuterWidth(null)).toBe(412);
     expect(getStoredPaneWidth("files")).toBe(360);
     expect(getRailStoreSnapshot().activePanelId).toBe("git");
-    expect(getState().notificationPreferences.globalMute).toBe(true);
+    expect(getServerConsoleState(getFleetLead()).notificationPreferences.globalMute).toBe(true);
     expect(localGetSpy).not.toHaveBeenCalled();
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(bundle.storage.reads.length).toBeGreaterThan(0);
@@ -748,22 +771,22 @@ describe("mountScreen thin vertical slice", () => {
     expect(conn.reopenCalls).toBe(2);
     expect(conn.status.get()).toBe("connecting");
 
-    // 5) open => mounts real App with managed + connectionId and opens SSE stream
+    // 5) open => mounts real App with managed in its fleet and opens SSE stream
     act(() => { conn.status.set("open"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     const mountedApp = root.querySelector('[data-testid="real-app-mount"]');
     expect(mountedApp).not.toBeNull();
     expect(root.querySelector(".screen-server-bar")).toBeNull();
-    expect(mountedApp?.getAttribute("data-connection-id")).toBe("srv-1");
+    expect(mountedApp?.getAttribute("data-fleet-lead")).toBe("srv-1");
     expect(mountedApp?.getAttribute("data-pathname")).toBe("/objectives");
-    expect(appMock.renders.at(-1)).toEqual({ connectionId: "srv-1", hasManaged: true });
+    expect(appMock.renders.at(-1)).toEqual({ leadId: "srv-1", hasManaged: true });
     expect(conn.openStreams.size).toBeGreaterThan(0);
     expect(bundle.shell.appearances.length).toBeGreaterThanOrEqual(1);
 
     // Mount-local monitoring_read_only notice (no window CustomEvent needed)
     const dispatchSpy = vi.spyOn(window, "dispatchEvent");
     await act(async () => {
-      await getActiveServer()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
+      await getFleetLead()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
     });
     expect(root.querySelector(".screen-readonly-notice")?.textContent).toContain("read-only (monitoring)");
     expect(dispatchSpy.mock.calls.some(([ev]) => ev.type === "fleet-screen:monitoring-readonly")).toBe(false);
@@ -787,21 +810,31 @@ describe("mountScreen thin vertical slice", () => {
     popupRoot.remove();
   });
 
-  it("keeps each server's SSE stream alive across server switches, isolates background updates per server, and closes all streams on unmount", async () => {
+  it("streams every machine of the fleet from boot, keeps the fleet live behind another fleet without mixing their updates, and closes all streams on unmount", async () => {
+    const alphaTask = {
+      id: "bg-alpha-obj",
+      commodoreId: "c-a",
+      theaterId: "t-a",
+      title: "Background Alpha Task",
+      ts: { createdAt: 10, updatedAt: 10 },
+    };
+    let alphaRecords: readonly typeof alphaTask[] = [];
     const makeConn = (id: string, label: string) => createFakeServerConnection({
       id,
       kind: id === "srv-a" ? "home" : "remote",
+      ...(id === "srv-ssh" ? { accessPath: "ssh" as const } : {}),
       label,
       status: "open",
       onRequest: (path) => {
-        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: id === "srv-a" ? alphaRecords : [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
     });
     const connA = makeConn("srv-a", "Alpha");
+    const connSsh = makeConn("srv-ssh", "Build box");
     const connB = makeConn("srv-b", "Beta");
     const bundle = createFakeScreenSlots({
-      connections: [connA, connB],
+      connections: [connA, connSsh, connB],
       home: connA,
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
@@ -809,44 +842,41 @@ describe("mountScreen thin vertical slice", () => {
 
     mount(bundle.slots);
     await flushUi();
+    // The lead's own requests go out first. The other machines follow once it has been quiet.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, REQUEST_GATE_FIRST_PAINT_QUIET_MS + 50)); });
     expect(connA.openStreams.size).toBe(1);
+    expect(connSsh.openStreams.size).toBe(1);
     expect(connB.openStreams.size).toBe(0);
 
     expect(root.querySelector(".screen-server-bar")).toBeNull();
     expect(appMock.registry).not.toBeNull();
-    act(() => { appMock.registry!.select("srv-b"); });
+    act(() => { appMock.registry!.openFleet("srv-b"); });
     await flushUi();
 
-    // M1-나: Alpha의 core:sse 스트림은 전환 시 닫히지 않고 백그라운드 유지, Beta는 자기 1스트림을 연다.
+    // M1-나: Alpha 함대의 core:sse 스트림은 다른 함대로 가도 닫히지 않고, Beta는 자기 1스트림을 연다.
     expect(connA.openStreams.size).toBe(1);
+    expect(connSsh.openStreams.size).toBe(1);
     expect(connB.openStreams.size).toBe(1);
-    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-b");
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-fleet-lead")).toBe("srv-b");
 
-    // Beta가 활성인 동안 Alpha에 도착한 SSE 갱신은 Alpha 버킷에만 쌓이고 Beta 화면에는 비치지 않는다.
-    act(() => {
-      connA.emitEvent("objective:changed", JSON.stringify({
-        objectiveRecord: {
-          id: "bg-alpha-obj",
-          commodoreId: "c-a",
-          theaterId: "t-a",
-          title: "Background Alpha Task",
-          ts: { createdAt: 10, updatedAt: 10 },
-        },
-      }));
-    });
+    // Beta 함대를 보는 동안 Alpha에 도착한 SSE 갱신은 Alpha 버킷에만 쌓이고 Beta 화면에는 비치지 않는다.
+    alphaRecords = [alphaTask];
+    act(() => { connA.emitEvent("objective:changed", JSON.stringify({ objectiveRecord: alphaTask })); });
     await flushUi();
-    expect(getState().objectiveRecords).toEqual([]);
+    expect(getServerConsoleState(appMock.registry!.get("srv-a")).objectiveRecords.map((rec) => rec.title)).toEqual(["Background Alpha Task"]);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).not.toContain("Background Alpha Task");
 
-    // Alpha로 되돌아가면 중복 SSE 열기 없이 백그라운드 갱신이 즉시 보인다.
-    act(() => { appMock.registry!.select("srv-a"); });
+    // Alpha로 되돌아가면 중복 SSE 열기 없이 백그라운드 갱신이 보인다.
+    act(() => { appMock.registry!.openFleet("srv-a"); });
     await flushUi();
     expect(connA.openStreams.size).toBe(1);
-    expect(getState().objectiveRecords.map((rec) => rec.title)).toContain("Background Alpha Task");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((rec) => rec.title)).toContain("Background Alpha Task");
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Background Alpha Task");
 
     unmountActive();
     expect(connA.openStreams.size).toBe(0);
+    expect(connSsh.openStreams.size).toBe(0);
     expect(connB.openStreams.size).toBe(0);
   });
 
@@ -907,7 +937,7 @@ describe("mountScreen thin vertical slice", () => {
       }));
     });
     await flushUi();
-    expect(getState().objectiveRecords.map((r) => r.title)).toContain("Recovered after reopen");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((r) => r.title)).toContain("Recovered after reopen");
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Recovered after reopen");
 
     // 2) open -> unauthorized -> paired() -> open => new objective:changed frame appears in screen state & DOM
@@ -929,7 +959,7 @@ describe("mountScreen thin vertical slice", () => {
       }));
     });
     await flushUi();
-    expect(getState().objectiveRecords.map((r) => r.title)).toContain("Recovered after re-pair");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((r) => r.title)).toContain("Recovered after re-pair");
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Recovered after re-pair");
 
     unmountActive();
@@ -958,7 +988,7 @@ describe("mountScreen thin vertical slice", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const stream = [...conn.openStreams][0];
     expect(stream).not.toBeUndefined();
-    expect(getState().connection).toBe("live");
+    expect(getServerConsoleState(getFleetLead()).connection).toBe("live");
 
     const flickers: string[] = [];
     const observer = new MutationObserver(() => {
@@ -973,19 +1003,19 @@ describe("mountScreen thin vertical slice", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 
     expect(flickers, "200ms wake must not flicker").toEqual([]);
-    expect(getState().connection).toBe("live");
-    expect(getState().connectionLostAt).toBeNull();
+    expect(getServerConsoleState(getFleetLead()).connection).toBe("live");
+    expect(getServerConsoleState(getFleetLead()).connectionLostAt).toBeNull();
     observer.disconnect();
 
     // Prolonged drop (> 2s) DOES surface banner + connectionLostAt
     act(() => { stream!.state.set("connecting"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
-    expect(getState().connection).toBe("connecting");
-    expect(getState().connectionLostAt).not.toBeNull();
+    expect(getServerConsoleState(getFleetLead()).connection).toBe("connecting");
+    expect(getServerConsoleState(getFleetLead()).connectionLostAt).not.toBeNull();
     expect(root.querySelector(".console-link-banner")).not.toBeNull();
 
     unmountActive();
-    setState({ connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
+    setServerConsoleState(getFleetLead(), { connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
   });
 
   it("boots real App through mountScreen, resolves bootstrapped after delayed global settings, fetches release notes once, and opens What's New from Help menu", async () => {
@@ -1110,10 +1140,10 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
 
     // Every boot-time serverRequest fired and state.bootstrapped is true
-    expect(getState().bootstrapped).toBe(true);
-    expect(getState().objectiveRecordsHydrated).toBe(true);
-    expect(getState().releaseNotesLoading).toBe(false);
-    expect(getState().releaseNotes).toHaveLength(1);
+    expect(getServerConsoleState(getFleetLead()).bootstrapped).toBe(true);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecordsHydrated).toBe(true);
+    expect(getServerConsoleState(getFleetLead()).releaseNotesLoading).toBe(false);
+    expect(getServerConsoleState(getFleetLead()).releaseNotes).toHaveLength(1);
     expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
 
     const releaseNotesCalls = requestedPaths.filter((p) => p.startsWith("/api/v1/updates/release-notes"));
@@ -1182,7 +1212,7 @@ describe("mountScreen thin vertical slice", () => {
     popupRoot.remove();
   });
 
-  it("keeps App mounted (0 remounts) across A <-> B switch, closed/connecting/open, and unauthorized/open, and unmounts App on incompatible while preserving retained human drafts (M1-다)", async () => {
+  it("keeps App mounted (0 remounts) while conversations move between machines of the fleet and across closed/connecting/open, and unauthorized/open, and starts App afresh for another fleet and after incompatible while preserving retained human drafts (M1-다)", async () => {
     let alphaVersion = 1;
     const connA = createFakeServerConnection({
       id: "srv-m1c-a",
@@ -1208,6 +1238,7 @@ describe("mountScreen thin vertical slice", () => {
     const connB = createFakeServerConnection({
       id: "srv-m1c-b",
       kind: "remote",
+      accessPath: "ssh",
       label: "Beta",
       status: "open",
       onRequest: (reqPath) => {
@@ -1215,8 +1246,9 @@ describe("mountScreen thin vertical slice", () => {
         return new Response(JSON.stringify({}), { status: 200 });
       },
     });
+    const connOther = createFakeServerConnection({ id: "srv-m1c-other", kind: "remote", label: "Other fleet", status: "open" });
     const bundle = createFakeScreenSlots({
-      connections: [connA, connB],
+      connections: [connA, connB, connOther],
       home: connA,
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
@@ -1229,7 +1261,7 @@ describe("mountScreen thin vertical slice", () => {
     const baselineMounts = appMock.mounts;
     const baselineUnmounts = appMock.unmounts;
     expect(baselineMounts - baselineUnmounts).toBe(1);
-    const storeA = getActiveServer()!;
+    const storeA = getFleetLead()!;
     expect(storeA.id).toBe("srv-m1c-a");
 
     // Retain a human-authored draft on Server A (text + attachments + quotes)
@@ -1239,21 +1271,28 @@ describe("mountScreen thin vertical slice", () => {
       quotes: ["q-1"],
     }));
 
-    // 1) Seamless A -> B -> A switch: ZERO additional App mounts or unmounts!
-    act(() => { appMock.registry!.select("srv-m1c-b"); });
+    // 1) Conversations on A and B share one fleet: ZERO additional App mounts or unmounts!
+    const storeB = appMock.registry!.get("srv-m1c-b")!;
+    act(() => { openConversationSurface("commodore", { commodoreId: "c-b" }, storeB); });
     await flushUi();
+    expect(getConversationMachine()).toBe(storeB);
     expect(appMock.mounts).toBe(baselineMounts);
     expect(appMock.unmounts).toBe(baselineUnmounts);
-    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-m1c-b");
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-fleet-lead")).toBe("srv-m1c-a");
 
-    act(() => { appMock.registry!.select("srv-m1c-a"); });
+    act(() => { openConversationSurface("commodore", { commodoreId: "c-a" }, storeA); });
     await flushUi();
+    expect(getConversationMachine()).toBe(storeA);
     expect(appMock.mounts).toBe(baselineMounts);
     expect(appMock.unmounts).toBe(baselineUnmounts);
-    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-m1c-a");
+    expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-fleet-lead")).toBe("srv-m1c-a");
 
-    // 2) open -> closed -> reopenByUser() (connecting) -> open: ZERO App unmounts, overlay covers workspace!
+    // 2) open -> closed -> reopenByUser() (connecting) -> open: ZERO App unmounts. The other machine still works, so
+    //    the workspace stays usable until that one is gone too.
     act(() => { connA.status.set("closed"); });
+    await flushUi();
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+    act(() => { connB.status.set("closed"); });
     await flushUi();
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('.screen-stop-overlay[data-screen-state="closed"]')).not.toBeNull();
@@ -1285,7 +1324,7 @@ describe("mountScreen thin vertical slice", () => {
 
     // 4) open -> incompatible: UNMOUNTS App and resets server DTO cache, while PRESERVING retained human drafts!
     act(() => {
-      setState({
+      setServerConsoleState(getFleetLead(), {
         objectiveRecords: [{
           id: "dto-v1",
           commodoreId: "c1",
@@ -1296,7 +1335,7 @@ describe("mountScreen thin vertical slice", () => {
         bootstrapped: true,
       });
     });
-    expect(getState().objectiveRecords).toHaveLength(1);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toHaveLength(1);
 
     act(() => { connA.status.set("incompatible"); });
     await flushUi();
@@ -1304,8 +1343,8 @@ describe("mountScreen thin vertical slice", () => {
     expect(root.querySelector('[data-testid="real-app-mount"]')).toBeNull();
     expect(root.querySelector('.screen-status-shell[data-screen-state="incompatible"]')).not.toBeNull();
     // Server DTO cache cleared, human draft slot preserved untouched
-    expect(getState().objectiveRecords).toEqual([]);
-    expect(getState().bootstrapped).toBe(false);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
+    expect(getServerConsoleState(getFleetLead()).bootstrapped).toBe(false);
     expect(storeA.getRetained("test:human-draft")).toBe(draftSlot);
 
     // 5) incompatible -> reopenByUser() -> open: mounts fresh App while human draft is STILL intact!
@@ -1321,6 +1360,17 @@ describe("mountScreen thin vertical slice", () => {
       attachments: ["att-1"],
       quotes: ["q-1"],
     });
+
+    // 6) Another fleet starts its own App, and coming back finds the human draft untouched.
+    for (const fleet of ["srv-m1c-other", "srv-m1c-a"]) {
+      const { mounts, unmounts } = appMock;
+      act(() => { appMock.registry!.openFleet(fleet); });
+      await flushUi();
+      expect(appMock.mounts).toBeGreaterThan(mounts);
+      expect(appMock.unmounts).toBeGreaterThan(unmounts);
+      expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-fleet-lead")).toBe(fleet);
+    }
+    expect(storeA.getRetained("test:human-draft")).toBe(draftSlot);
 
     unmountActive();
   });

@@ -8,7 +8,8 @@ import { CLI_RUNTIME_MANUAL_COMMANDS, type CliRuntimeItemDto, type CliRuntimesSn
 import { createFakeDeviceStorage } from "../../../core/client/src/runtime/fake-slots.js";
 import { bindScreenStorageForTest } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
-import { bindActiveServerForTest } from "../../../core/client/src/runtime/server-bucket.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { CliRuntimesPanel, CliRuntimesRecheck } from "./cli-runtimes-tab.js";
 import { getModelsT } from "./i18n.js";
@@ -99,7 +100,7 @@ describe("CLI runtimes tab", () => {
       runtime("codex", { status: "missing", installedVersion: null, latestVersion: null }),
       runtime("antigravity", { status: "unsupported", installedVersion: "0.1.0", latestVersion: "0.4.0" }),
     ]) }));
-    unbind = bindActiveServerForTest(store);
+    unbind = bindFleetForTest(store);
     await render(<><CliRuntimesRecheck t={t} /><CliRuntimesPanel /></>);
 
     expect(mountNode!.textContent).toContain("v2.1.100→v2.1.353");
@@ -126,7 +127,7 @@ describe("CLI runtimes tab", () => {
           : runtime("codex", { installedVersion: "0.9.0", latestVersion: "0.9.0", action: { phase: "done", kind: "install" } });
       return { status: path.endsWith("/action") ? 202 : 200, body: snapshot([item]) };
     });
-    unbind = bindActiveServerForTest(store);
+    unbind = bindFleetForTest(store);
     await render(<CliRuntimesPanel />);
 
     await act(async () => { button(t("runtimes.installAria", { name: "Codex CLI" })).click(); });
@@ -157,7 +158,7 @@ describe("CLI runtimes tab", () => {
     const { store } = fakeServer("srv-a", (path) => path.endsWith("/action")
       ? { status: 409, body: { error: "busy" } }
       : { status: 200, body: snapshot([runtime("claude", { status: "update_available", installedVersion: "2.1.100", latestVersion: "2.1.353" })]) });
-    unbind = bindActiveServerForTest(store);
+    unbind = bindFleetForTest(store);
     await render(<CliRuntimesPanel />);
 
     await act(async () => { button(t("runtimes.updateAria", { name: "Claude Code" })).click(); });
@@ -170,7 +171,7 @@ describe("CLI runtimes tab", () => {
 
   it("offers commands instead of actions on a remote, read-only server", async () => {
     const { store, requests } = fakeServer("srv-remote", () => ({ status: 200, body: snapshot([runtime("codex", { status: "missing", installedVersion: null })], false) }));
-    unbind = bindActiveServerForTest(store);
+    unbind = bindFleetForTest(store);
     await render(<CliRuntimesPanel />);
 
     expect(mountNode!.textContent).toContain(t("runtimes.remote"));
@@ -184,14 +185,14 @@ describe("CLI runtimes tab", () => {
     expect(requests.every((request) => request.method === "GET")).toBe(true);
   });
 
-  it("keeps each server's runtimes apart when the active server switches", async () => {
+  it("keeps each machine's runtimes apart when another machine is chosen", async () => {
     const a = fakeServer("srv-a", () => ({ status: 200, body: snapshot([runtime("claude", { installedVersion: "1.0.0", latestVersion: "1.0.0" })]) }));
     const b = fakeServer("srv-b", () => ({ status: 200, body: snapshot([runtime("claude", { installedVersion: "2.0.0", latestVersion: "2.0.0" })]) }));
-    unbind = bindActiveServerForTest(a.store);
-    await render(<CliRuntimesPanel />);
+    unbind = bindFleetForTest([a.store, b.store]);
+    await render(<MachineScope machine={a.store}><CliRuntimesPanel /></MachineScope>);
     expect(mountNode!.textContent).toContain("v1.0.0");
 
-    await act(async () => { unbind = bindActiveServerForTest(b.store); });
+    await act(async () => { root!.render(<MachineScope machine={b.store}><CliRuntimesPanel /></MachineScope>); });
     await flush();
     expect(mountNode!.textContent).toContain("v2.0.0");
     expect(mountNode!.textContent).not.toContain("v1.0.0");

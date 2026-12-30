@@ -720,7 +720,7 @@ function syncTerminalLocale(): void {
 
 /**
  * 호스트가 `document.documentElement.lang` 과 기기 저장소(`storage.device`)에 기록한 로케일을 구독한다.
- * 서버 요청을 따로 보내지 않아 닫힌 서버나 서버 전환 사이에도 안전하다.
+ * 서버 요청을 따로 보내지 않아 닫힌 서버에서도 안전하다.
  */
 function ensureTerminalLocaleShared(): void {
   if (typeof document !== "undefined" && !langObserver) {

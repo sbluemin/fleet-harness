@@ -44,10 +44,7 @@ describe("client store classification table", () => {
       tableByPath.set(entry.path, entry);
       expect(existsSync(path.join(SCREEN_ROOT, entry.path)), `Stale classification path: ${entry.path}`).toBe(true);
       if (entry.category === "per-server") {
-        expect(typeof entry.retainKey === "string" && entry.retainKey.length > 0, `Missing retainKey for ${entry.path}`).toBe(true);
-      }
-      if (entry.path.startsWith("core/client/src/")) {
-        expect(entry.category, `Core store must not stay reset-on-switch: ${entry.path}`).not.toBe("reset-on-switch");
+        expect([entry.retainKey ?? []].flat().length > 0, `Missing retainKey for ${entry.path}`).toBe(true);
       }
     }
 
@@ -155,12 +152,13 @@ describe("client store classification table", () => {
       .map((item) => `${item.rel} (${item.kind}: ${item.raw})`);
     expect(unresolved, `Unresolvable createServerBucket/retain key expressions:\n${unresolved.join("\n")}`).toEqual([]);
 
-    const perServerByPath = new Map<string, string>();
+    const perServerByPath = new Map<string, readonly string[]>();
     const perServerKeys = new Set<string>();
     for (const entry of CLIENT_STORE_CLASSIFICATION) {
       if (entry.category === "per-server" && entry.retainKey) {
-        perServerByPath.set(entry.path, entry.retainKey);
-        perServerKeys.add(entry.retainKey);
+        const keys = [entry.retainKey].flat();
+        perServerByPath.set(entry.path, keys);
+        for (const key of keys) perServerKeys.add(key);
       }
     }
 
@@ -169,9 +167,9 @@ describe("client store classification table", () => {
     for (const item of discovered) {
       if (item.key === null) continue;
       seenKeys.add(item.key);
-      const registeredKey = perServerByPath.get(item.rel);
-      if (registeredKey !== item.key) {
-        unregistered.push(`${item.rel} uses "${item.key}" (${item.kind}), table has ${registeredKey ? `"${registeredKey}"` : "<missing>"}`);
+      const registeredKeys = perServerByPath.get(item.rel);
+      if (!registeredKeys?.includes(item.key)) {
+        unregistered.push(`${item.rel} uses "${item.key}" (${item.kind}), table has ${registeredKeys?.join(", ") ?? "<missing>"}`);
       }
     }
     expect(unregistered, `Unregistered or mismatched createServerBucket/retain keys:\n${unregistered.join("\n")}`).toEqual([]);

@@ -1025,8 +1025,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-machine-off-note {
   color: color-mix(in oklch, currentColor 72%, transparent);
 }
-.the-world-machine-stage,
-.the-world-machine-stage-body {
+.the-world-machine-stage {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;

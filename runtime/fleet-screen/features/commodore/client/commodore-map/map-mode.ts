@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { subscribeCommodoreLifecycle } from "../commodore-delete-events.js";
 import { subscribeCommodorePruned } from "../commodore-state.js";
 
@@ -31,14 +30,6 @@ let nextEditNonce = 0;
 function notify(): void {
   for (const listener of [...listeners]) listener();
 }
-
-function resetCommodoreMapModeForSwitch(): void {
-  if (ui.size === 0) return;
-  ui.clear();
-  notify();
-}
-
-registerConnectionSwitchReset("commodore:map-mode", resetCommodoreMapModeForSwitch);
 
 function dropCommodoreMapUi(commodoreId: string): void {
   if (!ui.delete(commodoreId)) return;

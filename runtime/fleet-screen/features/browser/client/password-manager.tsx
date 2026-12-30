@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { SettingsGroup, SettingsItem, SettingsToggle } from "../../settings/client/preferences-context.js";
@@ -31,9 +30,9 @@ const MASK = "••••••••";
  */
 export function PasswordManagerCard() {
   const t = getT(useConsoleLocale());
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
-  const activeServerRef = useRef<ServerStore | null>(activeServer);
-  activeServerRef.current = activeServer;
+  const machine = useMachine();
+  const machineRef = useRef<ServerStore | null>(machine);
+  machineRef.current = machine;
   const serverEpochRef = useRef(0);
   const [vault, setVault] = useState<PasswordVaultView | null>(null);
   const [query, setQuery] = useState("");
@@ -54,10 +53,10 @@ export function PasswordManagerCard() {
     setDetailOrigin(null);
     setAdding(false);
     setCopiedId(null);
-    if (activeServer === null) return undefined;
+    if (machine === null) return undefined;
     let current = true;
     const refresh = () => {
-      void loadPasswordVault(activeServer).then((next) => {
+      void loadPasswordVault(machine).then((next) => {
         if (!current || serverEpochRef.current !== epoch) return;
         setVault(next);
         setLoadError(null);
@@ -74,14 +73,14 @@ export function PasswordManagerCard() {
       window.removeEventListener("focus", refresh);
       setRevealed(new Map());
     };
-  }, [activeServer, t]);
+  }, [machine, t]);
 
   const forget = () => { setRevealed(new Map()); setCopiedId(null); };
   const closeDetail = () => { setDetailOrigin(null); forget(); setActionError(null); };
   const run = async (action: (originServer: ServerStore | null, isCurrent: () => boolean) => Promise<void>): Promise<boolean> => {
-    const originServer = activeServerRef.current;
+    const originServer = machineRef.current;
     const epoch = serverEpochRef.current;
-    const isCurrent = () => serverEpochRef.current === epoch && activeServerRef.current === originServer;
+    const isCurrent = () => serverEpochRef.current === epoch && machineRef.current === originServer;
     setBusy(true);
     setActionError(null);
     try { await action(originServer, isCurrent); return isCurrent(); }
@@ -345,12 +344,12 @@ function PasswordDialog({ title, onClose, children }: { readonly title: string; 
 }
 
 function SiteIcon({ origin, size }: { readonly origin: string; readonly size: number }) {
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
+  const machine = useMachine();
   const [phase, setPhase] = useState<"pending" | "ok" | "bad">("pending");
   const label = passwordSiteLabel(origin).replace(/^www\./, "");
   const initial = label.charAt(0).toUpperCase() || "•";
   const faviconPath = `/api/v1/browser/passwords/favicon?origin=${encodeURIComponent(origin)}`;
-  const faviconSrc = activeServer ? activeServer.mediaUrl(faviconPath) : faviconPath;
+  const faviconSrc = machine ? machine.mediaUrl(faviconPath) : faviconPath;
   return (
     <span className="settings-password-icon" style={{ width: size, height: size }}>
       {phase === "ok" ? null : <span className="settings-password-badge" aria-hidden="true">{initial}</span>}

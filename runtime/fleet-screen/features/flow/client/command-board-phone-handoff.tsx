@@ -13,7 +13,6 @@ import { useViewportFit } from "@fleet-console/ui/react";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getServerStorePresence } from "../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { objectivesApi } from "../../objectives/client/objectives-state.js";
 import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
 import { PresenceDeviceGlyph } from "../../workbench/client/sidebar/sidebar-presence-avatars.js";
 
@@ -68,13 +67,13 @@ function parseSendSuccess(raw: unknown, target: ObjectivePhoneHandoffTarget): Ob
   };
 }
 
-function serverAllowsHandoff(activeServer: ServerStore | null): boolean {
-  if (!activeServer) return true;
-  return activeServer.isOpen() && !activeServer.isReadOnly();
+function serverAllowsHandoff(server: ServerStore | null): boolean {
+  if (!server) return true;
+  return server.isOpen() && !server.isReadOnly();
 }
 
 async function postPhoneHandoff(
-  activeServer: ServerStore | null,
+  server: ServerStore | null,
   fullPath: string,
   body: Record<string, unknown>,
   signal?: AbortSignal,
@@ -85,14 +84,8 @@ async function postPhoneHandoff(
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   };
-  if (activeServer) {
-    if (!activeServer.isOpen() || activeServer.isReadOnly()) return null;
-    return activeServer.request(fullPath, init);
-  }
-  const api = objectivesApi();
-  if (!api) return null;
-  const relative = fullPath.startsWith("/api/v1") ? fullPath.slice("/api/v1".length) : fullPath;
-  return api.fetch(relative, init);
+  if (!server || !server.isOpen() || server.isReadOnly()) return null;
+  return server.request(fullPath, init);
 }
 
 interface HandoffFeedback {
@@ -103,18 +96,18 @@ interface HandoffFeedback {
 export interface CommandBoardPhoneHandoffProps {
   readonly commodoreId: string;
   readonly objectiveId: string;
-  readonly activeServer: ServerStore | null;
+  readonly server: ServerStore | null;
 }
 
 /**
  * Shared "Continue on phone" entry point rendered inside `CommandBoardCardSheet`'s topbar.
- * Lists only eligible online full-control phones connected to THIS Console and closes
+ * Lists only eligible online full-control phones connected to the objective's machine and closes
  * cleanly without closing the underlying Objective Detail sheet (including narrow drawers).
  */
 export function CommandBoardPhoneHandoff({
   commodoreId,
   objectiveId,
-  activeServer,
+  server,
 }: CommandBoardPhoneHandoffProps) {
   const t = useT();
   const menuId = useId();
@@ -125,25 +118,25 @@ export function CommandBoardPhoneHandoff({
   const sendSeqRef = useRef(0);
   const sendAbortRef = useRef<AbortController | null>(null);
   const scrimSuppressCleanupRef = useRef<(() => void) | null>(null);
-  const contextRef = useRef({ activeServer, commodoreId, objectiveId });
-  contextRef.current = { activeServer, commodoreId, objectiveId };
+  const contextRef = useRef({ server, commodoreId, objectiveId });
+  contextRef.current = { server, commodoreId, objectiveId };
 
   const subscribeConnection = useCallback((listener: () => void) => {
-    if (!activeServer) return () => {};
-    const offStatus = activeServer.connection.status.subscribe(listener);
-    const offAccess = activeServer.connection.access?.subscribe(listener);
+    if (!server) return () => {};
+    const offStatus = server.connection.status.subscribe(listener);
+    const offAccess = server.connection.access?.subscribe(listener);
     return () => {
       offStatus();
       offAccess?.();
     };
-  }, [activeServer]);
+  }, [server]);
   const connectionAllowed = useSyncExternalStore(
     subscribeConnection,
-    () => serverAllowsHandoff(activeServer),
-    () => serverAllowsHandoff(activeServer),
+    () => serverAllowsHandoff(server),
+    () => serverAllowsHandoff(server),
   );
 
-  const presenceClient = useMemo(() => (activeServer ? getServerStorePresence(activeServer) : null), [activeServer]);
+  const presenceClient = useMemo(() => (server ? getServerStorePresence(server) : null), [server]);
   const presenceSnapshot = useSyncExternalStore(
     presenceClient?.subscribe ?? subscribeNone,
     presenceClient?.getSnapshot ?? noSnapshot,
@@ -178,35 +171,35 @@ export function CommandBoardPhoneHandoff({
 
   const refreshTargets = useCallback(async (signal?: AbortSignal) => {
     const seq = ++fetchSeqRef.current;
-    const expectedServer = activeServer;
+    const expectedServer = server;
     if (!serverAllowsHandoff(expectedServer)) {
-      if (contextRef.current.activeServer === expectedServer) setTargets([]);
+      if (contextRef.current.server === expectedServer) setTargets([]);
       return;
     }
     try {
       const response = await postPhoneHandoff(expectedServer, OBJECTIVE_PHONE_HANDOFF_TARGETS_PATH, {}, signal);
-      if (seq !== fetchSeqRef.current || signal?.aborted || contextRef.current.activeServer !== expectedServer) return;
+      if (seq !== fetchSeqRef.current || signal?.aborted || contextRef.current.server !== expectedServer) return;
       if (!response || !response.ok) {
         setTargets([]);
         return;
       }
       const data: unknown = await response.json();
-      if (seq !== fetchSeqRef.current || signal?.aborted || contextRef.current.activeServer !== expectedServer) return;
+      if (seq !== fetchSeqRef.current || signal?.aborted || contextRef.current.server !== expectedServer) return;
       setTargets(parseTargets(data));
     } catch {
-      if (seq === fetchSeqRef.current && !signal?.aborted && contextRef.current.activeServer === expectedServer) {
+      if (seq === fetchSeqRef.current && !signal?.aborted && contextRef.current.server === expectedServer) {
         setTargets([]);
       }
     }
-  }, [activeServer]);
+  }, [server]);
 
-  // Clear targets immediately when switching consoles or losing permission/connection.
+  // Clear targets immediately when changing machines or losing permission/connection.
   useEffect(() => {
     fetchSeqRef.current += 1;
     setTargets([]);
-  }, [activeServer, connectionAllowed]);
+  }, [server, connectionAllowed]);
 
-  // Isolate transient picker & send state across console / objective changes and cancel in-flight sends.
+  // Isolate transient picker & send state across machine / objective changes and cancel in-flight sends.
   useEffect(() => {
     sendSeqRef.current += 1;
     sendAbortRef.current?.abort();
@@ -214,7 +207,7 @@ export function CommandBoardPhoneHandoff({
     setOpen(false);
     setSendingDeviceId(null);
     setFeedback(null);
-  }, [activeServer, connectionAllowed, commodoreId, objectiveId]);
+  }, [server, connectionAllowed, commodoreId, objectiveId]);
 
   // Sync eligible targets when presence reports online mobile devices (or fallback without presence client).
   useEffect(() => {
@@ -231,7 +224,7 @@ export function CommandBoardPhoneHandoff({
     const controller = new AbortController();
     void refreshTargets(controller.signal);
     return () => { controller.abort(); };
-  }, [activeServer, connectionAllowed, onlineMobileKey, presenceClient, refreshTargets]);
+  }, [server, connectionAllowed, onlineMobileKey, presenceClient, refreshTargets]);
 
   useEffect(() => {
     if (!open || !connectionAllowed) return;
@@ -323,18 +316,18 @@ export function CommandBoardPhoneHandoff({
   }, [t]);
 
   const handleSend = useCallback(async (target: ObjectivePhoneHandoffTarget) => {
-    if (sendingDeviceId !== null || !serverAllowsHandoff(activeServer)) return;
+    if (sendingDeviceId !== null || !serverAllowsHandoff(server)) return;
     const sendSeq = ++sendSeqRef.current;
     sendAbortRef.current?.abort();
     const controller = new AbortController();
     sendAbortRef.current = controller;
-    const expectedServer = activeServer;
+    const expectedServer = server;
     const expectedCommodoreId = commodoreId;
     const expectedObjectiveId = objectiveId;
     const isCurrent = () => (
       sendSeqRef.current === sendSeq
       && !controller.signal.aborted
-      && contextRef.current.activeServer === expectedServer
+      && contextRef.current.server === expectedServer
       && contextRef.current.commodoreId === expectedCommodoreId
       && contextRef.current.objectiveId === expectedObjectiveId
       && serverAllowsHandoff(expectedServer)
@@ -387,7 +380,7 @@ export function CommandBoardPhoneHandoff({
         setSendingDeviceId(null);
       }
     }
-  }, [activeServer, commodoreId, errorMessageFor, objectiveId, refreshTargets, sendingDeviceId, t]);
+  }, [server, commodoreId, errorMessageFor, objectiveId, refreshTargets, sendingDeviceId, t]);
 
   const handleMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;

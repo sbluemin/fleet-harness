@@ -1,21 +1,21 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { useStoreSnapshot } from "@fleet-console/ui/store";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { followFleetLead, getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
 import { accountLabels } from "./codex-accounts.js";
 import { clampPercent, displayPercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
-import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
+import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting, useQuotaToolbarSetting } from "./toolbar-setting.js";
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendSection, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import type { CodexAccountsDto, ProviderBlock, ProviderSpend, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, isMeasuredWindow, meterSeverity, needsConsoleLogin, useQuotaData, visibleCredits, windowLabel } from "./quota-panel.js";
-import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
+import { cancelLogin, openExternal, resetLogin, startLogin, useLoginStates } from "./provider-login.js";
 import { isHostQuotaProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
+import { getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaSummary } from "./summary-store.js";
 import { QUOTA_USAGE_SECTION_ID } from "./section-id.js";
 import { summaryLines } from "./toolbar-summary.js";
 
@@ -40,17 +40,11 @@ function MobileSpendRows({ provider, spend, block, locale, t, saveBudget }: {
   );
 }
 
-function UsageBody() {
-  const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
-  if (api === null) return null;
-  return <UsageList api={api} />;
-}
-
-function UsageList({ api }: { readonly api: ClientApiCapability }) {
+function UsageList() {
   const locale: ConsoleLocale = document.documentElement.lang === "ko" ? "ko" : "en";
   const t = getT(locale, true);
-  const { data, now, requestError, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
-  const { providerOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
+  const { data, now, requestError, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData();
+  const { providerOrder } = useQuotaToolbarSetting();
   if (requestError && data === null) return <p className="quota-m-note">{t(requestError)}</p>;
   if (data === null) return <p className="quota-m-note" role="status">{t("quota.loading.title")}</p>;
   return (
@@ -89,16 +83,16 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
               {codexAccounts ? (
                 <>
                   {showLegacyCodexLogin ? (
-                    <LoginRows api={api} expired={provider.status === "expired"} now={now} locale={locale} t={t} />
+                    <LoginRows expired={provider.status === "expired"} now={now} locale={locale} t={t} />
                   ) : null}
                   <CodexAccountList accounts={codexAccounts} now={now} locale={locale} t={t} />
                 </>
               ) : (
                 <>
                   {id === "claude" || id === "antigravity" ? (
-                    <CliAuthControls provider={id} api={api} status={provider.status} t={t} now={now} />
+                    <CliAuthControls provider={id} status={provider.status} t={t} now={now} />
                   ) : showLegacyCodexLogin ? (
-                    <LoginRows api={api} expired={provider.status === "expired"} now={now} locale={locale} t={t} />
+                    <LoginRows expired={provider.status === "expired"} now={now} locale={locale} t={t} />
                   ) : null}
                   {readable && isSpendProvider(id) && provider.spend !== undefined ? (
                     <MobileSpendRows
@@ -288,19 +282,19 @@ function CodexAccountList({ accounts, now, locale, t }: {
 /**
  * Codex는 폰에서 승인 페이지를 열고 Console에서 승인을 확인한다.
  */
-function LoginRows({ api, expired, now, locale, t }: {
-  readonly api: ClientApiCapability;
+function LoginRows({ expired, now, locale, t }: {
   readonly expired: boolean;
   readonly now: number;
   readonly locale: ConsoleLocale;
   readonly t: ReturnType<typeof getT>;
 }) {
   const provider = "codex";
-  const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
+  const machine = useMachine();
+  const login = useLoginStates()[provider];
   switch (login.phase) {
     case "idle":
       return (
-        <button type="button" className="quota-m-row quota-m-action" onClick={() => void startLogin(api, provider)}>
+        <button type="button" className="quota-m-row quota-m-action" onClick={() => void startLogin(machine, provider)}>
           <span className="quota-m-copy">
             {t(expired ? "quota.login.action.again" : "quota.login.action")}
             <small>{expired ? loginExpiredBody(provider, t) : t(LOGIN_BODY_KEY[provider])}</small>
@@ -324,7 +318,7 @@ function LoginRows({ api, expired, now, locale, t }: {
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
           {login.method === "code" ? <div className="quota-m-row"><span className="quota-m-copy"><small>{t("quota.login.deviceCode.hint")}</small></span></div> : null}
-          <button type="button" className="quota-m-row quota-m-action" onClick={() => void cancelLogin(api, provider)}>
+          <button type="button" className="quota-m-row quota-m-action" onClick={() => void cancelLogin(machine, provider)}>
             <span className="quota-m-copy">{t("quota.login.cancel")}</span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
@@ -334,7 +328,7 @@ function LoginRows({ api, expired, now, locale, t }: {
       return (
         <>
           <div className="quota-m-row" role="alert"><span className="quota-m-copy">{t(LOGIN_FAILURE_KEY[login.reason])}</span></div>
-          <button type="button" className="quota-m-row quota-m-action" onClick={() => { resetLogin(provider); void startLogin(api, provider, undefined, login.method); }}>
+          <button type="button" className="quota-m-row quota-m-action" onClick={() => { resetLogin(machine, provider); void startLogin(machine, provider, undefined, login.method); }}>
             <span className="quota-m-copy">{t("quota.login.retry")}</span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
@@ -377,10 +371,11 @@ function statusLine(id: ProviderId, status: string, t: ReturnType<typeof getT>):
 }
 
 function summary(locale: ConsoleLocale): string | null {
-  const data = getQuotaSummarySnapshot().data;
+  const lead = getFleetLead();
+  const { data } = getQuotaSummarySnapshot(lead);
   if (data === null) return null;
   const t = getT(locale, true);
-  for (const id of getQuotaToolbarSetting().providerOrder) {
+  for (const id of getQuotaToolbarSetting(lead).providerOrder) {
     const provider = providerDtoOf(data, id);
     if (!hasReadableWindows(provider)) continue;
     const line = summaryLines(provider?.windows ?? [])[0];
@@ -391,10 +386,10 @@ function summary(locale: ConsoleLocale): string | null {
 
 /** 목록이 서 있는 동안 요약 폴링을 쥔다 — 값이 읽혀야 보조 줄이 선다. */
 function subscribe(listener: () => void): () => void {
-  const release = holdQuotaSummary();
-  const off = subscribeQuotaSummary(listener);
-  const offOrder = subscribeQuotaToolbarSetting(listener);
-  return () => { off(); offOrder(); release(); };
+  return followFleetLead((lead) => {
+    const offs = [holdQuotaSummary(lead), subscribeQuotaSummary(lead, listener), subscribeQuotaToolbarSetting(lead, listener)];
+    return () => { for (const off of offs) off(); };
+  });
 }
 
 export const quotaSettingsSection: SettingsSectionDescriptor = {
@@ -402,7 +397,7 @@ export const quotaSettingsSection: SettingsSectionDescriptor = {
   // 시안·명세의 행·상세 제목은 「사용량」이다(데스크톱 팝업의 「사용 한도」와 다른 자리).
   title: (locale) => getT(locale, true)("mobile.usage.title"),
   group: "work",
-  render: () => <UsageBody />,
+  render: () => <UsageList />,
   // 폰의 「플러그인」 화면에도 한 행으로 선다(S-46 「사용량 / 구독 한도 요약」) — 누르면 설정 › 사용량.
   mobile: {
     only: true, group: "use", order: -1, summary, subscribe,

@@ -843,7 +843,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     let resPayload: { status: number; value: unknown } | undefined;
     const events = { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: () => {} };
     const feature = createCommodoreFeature({
-      workbench: createWorkbench({ file: () => path.join(dir, "workbench.json"), events }),
+      workbench: createWorkbench({ file: () => path.join(dir, "workbench.json"), oldSidebarFile: () => path.join(dir, "workbench.old-sidebar.json"), events }),
       paths: {
         fleetDataDir: dir,
         consoleDataDir: dir,

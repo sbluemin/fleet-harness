@@ -1,3 +1,4 @@
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ConsoleExperimentSettings, ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 /**
  * 실험 기능 설정의 읽기. 설정 자체는 코어 general 설정이고 소유자도 코어다 — 플러그인은 무엇이
@@ -30,6 +31,6 @@ export interface ClientPreferencesCapability {
 
 
 export interface ClientSettingsCapability {
-  read(): Promise<Record<string, unknown> | null>;
-  write(value: Record<string, unknown>): Promise<void>;
+  read(server: ServerStore | null): Promise<Record<string, unknown> | null>;
+  write(server: ServerStore | null, value: Record<string, unknown>): Promise<void>;
 }

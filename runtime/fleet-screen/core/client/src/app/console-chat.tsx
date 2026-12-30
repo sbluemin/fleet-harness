@@ -10,10 +10,13 @@ import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-de
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import { openWholeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
 import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
-import { useConsoleState } from "../hooks/use-store.js";
+import { useChromeState } from "../hooks/use-store.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useConsoleLocale } from "../i18n/index.js";
-import { ConversationPresenceSurface, useOptionalActiveServerStore, useOptionalScreenSlots } from "../runtime/screen-context.js";
+import { useFleetLead } from "../runtime/fleet.js";
+import { MachineScope, useMachine } from "../runtime/machine-scope.js";
+import { ConversationPresenceSurface, useOptionalScreenSlots } from "../runtime/screen-context.js";
+import type { ScreenWindowHost } from "../../../../slots/index.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
@@ -23,7 +26,7 @@ import { useConsoleChatBindings } from "./console-chat-bindings.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import "./companion-chat.css";
 
-/** 상대는 서버별 대화 선택 한 곳에서 정한다. 창, 페이지, 월드에서 돌아올 때 모두 같은 선택을 읽는다. */
+/** 상대는 함대의 대화 선택 한 곳에서 정한다. 창, 페이지, 월드에서 돌아올 때 모두 같은 선택을 읽는다. */
 export interface ChatDestination {
   readonly surface: ConversationSurfaceSelection | null;
   readonly objectiveId: string | null;
@@ -37,16 +40,23 @@ interface ConsoleChatProps {
   readonly destination: ChatDestination;
 }
 
+/** 창마다 마지막으로 대화를 앞에 세운 선택. */
+const shownSelections = new WeakMap<ScreenWindowHost, number>();
+
 export function ConsoleChat(props: ConsoleChatProps) {
-  const server = useOptionalActiveServerStore();
-  const talk = useContext(WindowChatContext)?.talk;
-  const nonce = talk?.selectionNonce;
-  const chatting = talk?.form === "chat";
-  // 창이 채팅을 새로 골랐을 때만 보조 화면을 걷는다. 서버마다 다시 서는 `ServerChat`에 두면 서버를 바꿀 때 보던 월드까지 내린다.
+  const lead = useFleetLead();
+  const conversation = useMachine();
+  const windowChat = useContext(WindowChatContext);
+  const host = windowChat?.host;
+  const nonce = windowChat?.talk?.selectionNonce;
+  const chatting = windowChat?.talk?.form === "chat";
+  // 창이 채팅을 새로 골랐을 때만 보조 화면을 걷는다. 다른 함대로 가면 화면이 새로 서므로, 이미 따른 선택을 창에 적어 보던 월드를 내리지 않는다.
   useLayoutEffect(() => {
-    if (nonce !== undefined && chatting) showConsoleChat();
-  }, [chatting, nonce]);
-  return server ? <ServerChat key={server.id} server={server} {...props} /> : null;
+    if (!host || nonce === undefined || !chatting || shownSelections.get(host) === nonce) return;
+    shownSelections.set(host, nonce);
+    showConsoleChat();
+  }, [chatting, host, nonce]);
+  return lead ? <MachineScope machine={lead}><FleetChat key={lead.id} server={lead} conversation={conversation} {...props} /></MachineScope> : null;
 }
 
 /** 페이지에는 접어 둘 창이 없으므로 갑판에서 돌아오면 대화가 다시 보인다. */
@@ -58,14 +68,15 @@ function createPageTalk() {
 
 const FLOW_NAVIGATION = { openArchive: openConsoleArchive };
 
-function ServerChat({ server, visible, destination }: ConsoleChatProps & { readonly server: ServerStore }) {
+/** `server`는 함대의 대표다. 제독, 플로우, 갑판이 거기 산다. 연 대화는 `conversation`에 산다. */
+function FleetChat({ server, conversation, visible, destination }: ConsoleChatProps & { readonly server: ServerStore; readonly conversation: ServerStore | null }) {
   const windowChat = useContext(WindowChatContext);
   const [page] = useState(createPageTalk);
   const pageTalk = useSyncExternalStore(page.subscribe, page.get, page.get);
   const send = windowChat?.host.onTalk ?? page.send;
   const talk = windowChat ? windowChat.talk : pageTalk;
   const form = talk?.form ?? "away";
-  const theme = useConsoleState().activeTheme;
+  const theme = useChromeState().activeTheme;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   useConsoleChatBindings(server, send, form, visible, page.send);
 
@@ -92,10 +103,11 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
   const flowOpen = useCommandBoardOpen();
   const viewed = visible && form === "chat" && !flowOpen && destination.surface?.surfaceId === COMMODORE_SURFACE_ID
     && typeof destination.surface.params.commodoreId === "string" ? destination.surface.params.commodoreId : null;
+  const reportedId = destination.surface?.server?.id ?? server.id;
   useEffect(() => {
-    companion?.reportViewedCommodore?.(viewed === null ? null : { connectionId: server.id, commodoreId: viewed });
+    companion?.reportViewedCommodore?.(viewed === null ? null : { connectionId: reportedId, commodoreId: viewed });
     return () => { if (viewed !== null) companion?.reportViewedCommodore?.(null); };
-  }, [companion, server, viewed]);
+  }, [companion, viewed, reportedId]);
 
   if (pageTalk.form === "deck") return <PageDeck server={server} send={page.send} theme={theme} language={language} />;
   if (!talk || form === "away") return null;
@@ -121,6 +133,7 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
         destination={destination}
         visible={visible || form === "quick"}
         server={server}
+        conversation={conversation}
         language={language}
         theme={theme}
         talk={talk}

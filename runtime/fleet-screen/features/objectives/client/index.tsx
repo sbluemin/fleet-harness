@@ -8,13 +8,13 @@ import type { RailEntryDescriptor } from "../../workbench/shared/rail.js";
 import { isCommodoreConversationOpen } from "../../commodore/client/commodore-conversation-nav.js";
 import { installCommodoreHost, isCommodoreConversationActive, subscribeCommodoreConversationActive } from "./board-commodore.js";
 import { objectivesClusterSource } from "./clusters.js";
-import { installLaunchRoster } from "./launch-control.js";
 import { connectFreshConversation, connectFreshWorldObjective, freshConversationSurface, goToObjective } from "./fresh-conversation.js";
 import { getT } from "./i18n/index.js";
 import { objectiveMobileConversationTabs } from "./head-tabs.js";
 import { decisionAttentionItems, finishedObjectiveItems, subscribeFinishedObjectives, MobileConversationObjective, MobileObjectiveScreen, objectiveOfObjective, OBJECTIVE_MOBILE_DETAIL_PANE, personTurnCount, subscribeDecisionAttention } from "./mobile.js";
 import { resetEvidenceViewer } from "./evidence-viewer.js";
 import { installObjectiveState, objectivesApi, subscribeObjective } from "./objectives-state.js";
+import { serverOfCommodore } from "../../commodore/client/commodore-list.js";
 import { objectiveStatusLabel } from "./objective-status-chip.js";
 import "./objectives.css";
 
@@ -85,7 +85,8 @@ const archivedObjectivesEntry: RailEntryDescriptor = {
   mobile: { desktop: false },
   // 팔레트가 현재 Theater와 검색어가 있을 때만 부른다. 플로우에서도 출발한 사령관 대화의 범위를 지킨다.
   search: async ({ commodoreId, query, theaterId, limit, language, signal }) => {
-    const api = objectivesApi();
+    const server = commodoreId ? serverOfCommodore(commodoreId) : null;
+    const api = objectivesApi(server);
     if (!api || !commodoreId || !isCommodoreConversationOpen(commodoreId)) return [];
     const response = await api.fetch("/objectives/palette-search", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -98,7 +99,7 @@ const archivedObjectivesEntry: RailEntryDescriptor = {
     return objectives.filter((goal) => goal.done && goal.archived).map((goal) => ({
       id: `objectives:${goal.id}`, executionMode: goal.executionMode, title: goal.title,
       subtitle: `${t("objectives.panel.title")} · ${objectiveStatusLabel(goal, t("objectives.graph.state.done"), language ?? "en")}`,
-      activate: () => goToObjective(goal.id, theaterId, true),
+      activate: () => { goToObjective(goal.id, theaterId, server); },
     }));
   },
 };
@@ -112,9 +113,7 @@ export function createObjectivesClient(commodore: CommodoreClientHost) {
       // 시작 전 목표의 시작 화면도 같은 능력으로 가운데 칸에 선다.
       const disposeFresh = connectFreshConversation(ctx.conversation);
       const disposeWorldObjective = connectFreshWorldObjective(ctx.worldObjective);
-      // 지휘관·구성원 메뉴는 Console 모델 로스터를 구독한다.
-      const disposeRoster = installLaunchRoster(ctx.models);
-      return () => { resetEvidenceViewer(); disposeRoster(); disposeWorldObjective(); disposeFresh(); disposeCommodore(); dispose(); };
+      return () => { resetEvidenceViewer(); disposeWorldObjective(); disposeFresh(); disposeCommodore(); dispose(); };
 
   };
   const surface: ClientFeatureDescriptor = {

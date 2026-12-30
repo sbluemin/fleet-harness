@@ -6,9 +6,7 @@ import { bindFlowWindow, closeCommandBoard } from "../../../../features/flow/cli
 import { getConversationSurface, openConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { getConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
 import { getActiveStageViewId, openStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
-import { showLeadAdmiral } from "../integration/fleet-lead-view.js";
 import { focusObjective } from "../integration/store.js";
-import { getFleetLead } from "../runtime/fleet-lead.js";
 import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalScreenSlots } from "../runtime/screen-context.js";
@@ -16,24 +14,19 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { leaveWorldForFlow, returnToWorldFromFlow } from "./flow-world-return.js";
 
-/** 다른 머신을 보다가 제독을 불렀을 때, 대표의 대화창이 이어서 열 요청. */
-let waiting: { readonly request: AdmiralChatRequest; readonly at: number } | null = null;
-/** 대표가 끊겨 있으면 대화창이 서지 않는다. 한참 뒤에 이어졌을 때 갑자기 열지 않는다. */
-const WAIT_LIMIT_MS = 10_000;
-
 /** 구성원 본문이나 도구처럼 채팅의 상대 선택 밖에서 플로우로 들어온 경우의 복귀 경로. */
-function captureDestination(server: ServerStore): () => void {
-  const surface = getConversationSurface(server);
+function captureDestination(): () => void {
+  const surface = getConversationSurface();
   const subjectId = getConversationSubject()?.id;
   const stage = getActiveStageViewId();
   return () => {
-    if (surface) openConversationSurface(surface.surfaceId, surface.params, server);
+    if (surface) openConversationSurface(surface.surfaceId, surface.params, surface.server);
     else if (subjectId) focusObjective(subjectId, { keepBody: true });
     if (stage) openStageView(stage);
   };
 }
 
-/** 페이지와 창 모두 지금 보고 있는 서버의 대화에서 링크와 단축키를 받는다. */
+/** 페이지와 창 모두 여기서 링크와 단축키를 받는다. `server`는 제독과 플로우가 사는 함대의 대표다. */
 export function useConsoleChatBindings(
   server: ServerStore,
   send: (event: AdmiralTalkEvent) => void,
@@ -87,26 +80,13 @@ export function useConsoleChatBindings(
         world.openAdmiralCommandRoom();
         return;
       }
-      if (getFleetLead() !== server) {
-        // 제독은 함대의 대표에 있다. 대표의 대화창이 선 다음에 연다.
-        waiting = { request, at: Date.now() };
-        showConsoleChat();
-        showLeadAdmiral();
-        return;
-      }
       showConsoleChat();
       selectAdmiral();
       closeCommandBoard(server);
       if (openMode === "deck") send({ type: "planning", on: true });
       else send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
     };
-    const off = bindAdmiralChat(open);
-    if (waiting && getFleetLead() === server) {
-      const { request, at } = waiting;
-      waiting = null;
-      if (Date.now() - at < WAIT_LIMIT_MS) open(request);
-    }
-    return off;
+    return bindAdmiralChat(open);
   }, [send, sendInPage, server, world]);
 
   useLayoutEffect(() => bindFlowWindow({
@@ -117,7 +97,7 @@ export function useConsoleChatBindings(
     isShown: () => visible && form === "chat" && world?.getContext() !== "world",
     show: () => {
       const fromWorld = world?.getContext() === "world";
-      returnFromFlow.current = !visible && !fromWorld ? captureDestination(server) : null;
+      returnFromFlow.current = !visible && !fromWorld ? captureDestination() : null;
       if (!visible || fromWorld) showConsoleChat();
       if (returnFromFlow.current) selectAdmiral();
       if (fromWorld) leaveWorldForFlow();

@@ -3,8 +3,9 @@ import * as React from "react";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/execution/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { getState as getConsoleState } from "../../../../../core/client/src/integration/store.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
+import { getServerConsoleState } from "../../../../../core/client/src/integration/store.js";
+import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { findAnyObjective, findFinishedObjective } from "../../../../objectives/client/objectives-state.js";
 import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
 import { useComposerTopEntries } from "../composer-top-entries-context.js";
@@ -64,7 +65,7 @@ const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='d
  * 3열 레이아웃(`채팅 본문 | 카드 레일 | 우측 인-패널`)의 가운데 레일 열로, 입력 독 높이와 무관하게
  * 전체 세로 높이를 쓰며 채팅 본문과 겹치지 않는다.
  */
-function resolveBrowserEntryTarget(scope: ContextRailScope): {
+function resolveBrowserEntryTarget(scope: ContextRailScope, server: ServerStore | null): {
   readonly commodoreId: string | null;
   readonly objectiveId: string | null;
 } {
@@ -75,9 +76,9 @@ function resolveBrowserEntryTarget(scope: ContextRailScope): {
     return { commodoreId, objectiveId: null };
   }
   const objectiveId = scope.objectiveId || null;
-  const existing = objectiveId ? (findAnyObjective(objectiveId) ?? findFinishedObjective(objectiveId)) : null;
+  const existing = objectiveId ? (findAnyObjective(objectiveId, server) ?? findFinishedObjective(objectiveId, server)) : null;
   const matchedRecord = objectiveId
-    ? getConsoleState().objectiveRecords.find((item) => item.id === objectiveId)
+    ? getServerConsoleState(server).objectiveRecords.find((item) => item.id === objectiveId)
     : undefined;
   const commodoreId = existing?.commodoreId ?? matchedRecord?.commodoreId ?? null;
   return { commodoreId, objectiveId };
@@ -120,7 +121,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   readonly hidden: boolean;
 }) {
   const t = useT();
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const state = useContextRailState();
   const zone = React.useContext(ContextRailZone);
   const flyoutControl = useContextFlyout();
@@ -198,21 +199,21 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
     const prev = prevFlyoutIdRef.current;
     prevFlyoutIdRef.current = flyoutId;
     if (prev === null && flyoutId !== null) {
-      flyoutReturnComposerRef.current = getEngagedStageComposerConversationId(activeServer);
+      flyoutReturnComposerRef.current = getEngagedStageComposerConversationId();
     } else if (flyoutId === null) {
       flyoutReturnComposerRef.current = null;
     }
-  }, [flyoutId, activeServer]);
+  }, [flyoutId]);
 
   const closeFlyoutReturningFocus = React.useCallback((fallbackTrigger?: HTMLElement | null) => {
     const returnConversationId = flyoutReturnComposerRef.current;
     flyoutReturnComposerRef.current = null;
     setContextFlyout(null);
-    if (returnConversationId !== null && restoreStageComposerFocus(returnConversationId, activeServer)) {
+    if (returnConversationId !== null && restoreStageComposerFocus(returnConversationId)) {
       return;
     }
     fallbackTrigger?.focus({ preventScroll: true });
-  }, [activeServer]);
+  }, []);
 
   // `/context` 또는 보조 칩 열기 요청이 해당 플라이아웃을 띄운다.
   const handled = React.useRef(state.reveal?.nonce ?? 0);
@@ -496,7 +497,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
                       ? <UnifiedContextPanel sessions={present.value.sessions} peak={peak} initialSessionId={present.value.initialSessionId} state={state} t={t} />
                       : present.value.kind === "browser-desktop-entry"
                         ? (() => {
-                            const entryTarget = resolveBrowserEntryTarget(scope);
+                            const entryTarget = resolveBrowserEntryTarget(scope, server);
                             return (
                               <BrowserDesktopEntryPanel
                                 executionStatus={browser.executionStatus}
@@ -871,6 +872,7 @@ export function ContextCard({ session, open, forced, state, t }: {
   readonly state: ContextRailState;
   readonly t: Translate;
 }) {
+  const server = useMachine();
   const measure = session.measure;
   const shown = forced || open;
   const summary = measure ? `${summaryOf(measure)} · ${percentOf(measure)}%` : t("conversation.rail.unmeasuredShort");
@@ -887,7 +889,7 @@ export function ContextCard({ session, open, forced, state, t }: {
           {measure ? null : <span className="context-rail-card-sum">{summary}</span>}
         </div>
       ) : (
-        <button type="button" className="context-rail-card-head" aria-expanded={shown} aria-controls={bodyId} onClick={() => toggleContextCard(session.id, session.focus)}>
+        <button type="button" className="context-rail-card-head" aria-expanded={shown} aria-controls={bodyId} onClick={() => toggleContextCard(session.id, session.focus, server)}>
           <span className="context-rail-chev" aria-hidden="true">{shown ? "▾" : "▸"}</span>
           <span className="context-rail-card-name">{session.name}</span>
           <span className="context-rail-card-sum">{summary}</span>
@@ -998,13 +1000,14 @@ function spentRows(rows: readonly ContextRailRow[]): ContextRailRow[] {
 }
 
 function FileDetail({ sessionId, rows, state, t }: { readonly sessionId: string; readonly rows: readonly ContextRailRow[]; readonly state: ContextRailState; readonly t: Translate }) {
+  const server = useMachine();
   const spent = spentRows(rows);
   if (spent.length === 0) return null;
   const key = `${sessionId}:mem`;
   const open = state.details.has(key);
   return (
     <div className="context-rail-detail">
-      <DetailHead open={open} label={t("conversation.rail.memoryFiles")} tokens={spent.reduce((sum, row) => sum + row.tokens, 0)} count={spent.length} onToggle={() => toggleContextDetail(key)} />
+      <DetailHead open={open} label={t("conversation.rail.memoryFiles")} tokens={spent.reduce((sum, row) => sum + row.tokens, 0)} count={spent.length} onToggle={() => toggleContextDetail(key, server)} />
       {open ? (
         <ul className="context-rail-rows is-sub">
           {spent.map((row) => (
@@ -1225,6 +1228,7 @@ function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, 
   readonly state: ContextRailState;
   readonly t: Translate;
 }) {
+  const server = useMachine();
   const spent = spentRows(rows);
   if (spent.length === 0) return null;
   const bySection = new Map<OriginSection, Map<string, ResolvedGroupMeta & { rows: ContextRailRow[] }>>();
@@ -1250,7 +1254,7 @@ function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, 
   const open = state.details.has(detailKey);
   return (
     <div className="context-rail-detail">
-      <DetailHead open={open} label={label} tokens={totalTokens} count={spent.length} onToggle={() => toggleContextDetail(detailKey)} />
+      <DetailHead open={open} label={label} tokens={totalTokens} count={spent.length} onToggle={() => toggleContextDetail(detailKey, server)} />
       {open ? sections.map((section) => (
         <div className="context-rail-origin-section" key={section.origin}>
           <div className="context-rail-origin-head">
@@ -1262,7 +1266,7 @@ function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, 
             const groupOpen = state.details.has(groupKey);
             return (
               <div className="context-rail-server" key={group.id}>
-                <button type="button" className="context-rail-detail-head is-server" aria-expanded={groupOpen} onClick={() => toggleContextDetail(groupKey)}>
+                <button type="button" className="context-rail-detail-head is-server" aria-expanded={groupOpen} onClick={() => toggleContextDetail(groupKey, server)}>
                   <RailChevron open={groupOpen} />
                   <OriginGlyph kind={group.icon} />
                   <span className="context-rail-name" title={group.title}>{group.label}</span>

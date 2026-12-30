@@ -3,6 +3,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ClientNavigateCapability } from "../../../workbench/shared/navigation.js";
 import * as React from "react";
 
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";
 import { createChatFileLinkPorts, type FileFeedback } from "./chat-file-links.js";
 import { createChatLinkInterceptor, openObjectiveLink, useLinkOpenChoice, type LinkOpenAt } from "./link-open.js";
@@ -14,8 +15,6 @@ export interface ObjectiveLinkTarget {
   readonly theaterId: string;
   readonly language: ConsoleLocale | undefined;
   readonly navigate: ClientNavigateCapability;
-  /** 이 Objective 의 브라우저를 연다(여는 일만). 브라우저를 내주지 않는 호스트면 아무 일도 하지 않는다. */
-  readonly openCompanion: () => void;
 }
 
 type LinkGestureEvent = { readonly button: number; readonly metaKey: boolean; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean };
@@ -49,13 +48,14 @@ export function useObjectiveLinks(target: ObjectiveLinkTarget): ObjectiveLinks {
     canOffer: engine?.surfaceMode === "viewer" || engine === null || engine.available,
     viewOnly: engine?.surfaceMode === "viewer",
   }), [engine]);
-  const { objectiveId, openCompanion, theaterId, navigate } = target;
+  const { objectiveId, theaterId, navigate } = target;
+  const server = useMachine();
   const openDirect = React.useCallback((url: string, event: LinkGestureEvent) => openObjectiveLink(
     url,
     gestureFromEvent(event),
-    { objectiveId, openCompanion },
+    server,
     availability,
-  ), [objectiveId, openCompanion, availability]);
+  ), [server, availability]);
   const choose = React.useCallback((url: string, at: LinkOpenAt) => linkOpen.choose(url, at), [linkOpen.choose]);
   const onLinkClick = React.useMemo(() => createChatLinkInterceptor(choose, openDirect), [choose, openDirect]);
   const [fileFeedback, setFileFeedback] = React.useState<FileFeedback | null>(null);

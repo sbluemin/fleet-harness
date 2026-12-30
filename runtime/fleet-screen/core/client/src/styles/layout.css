@@ -477,14 +477,6 @@
 .screen-status-switch-btn:hover { background: var(--wash-hover); }
 .screen-status-switch-btn:focus-visible { outline: none; box-shadow: var(--focus-face); }
 
-/* 제독 얼굴이 서는 칸과 같은 폭이라 이름이 한 줄로 맞는다. */
-.screen-status-switch-machine {
-  display: grid;
-  flex: 0 0 28px;
-  place-items: center;
-  color: var(--text-secondary);
-}
-
 .screen-status-switch-label {
   flex: 1 1 auto;
   min-width: 0;

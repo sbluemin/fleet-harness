@@ -1,4 +1,5 @@
-import { readCommodoreList } from "./commodore-list.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { readCommodoreList, readFleetCommodores } from "./commodore-list.js";
 
 /** 폴더 이름 — 경로 문자열에서 마지막 칸만 떼어낸다. 브라우저에는 node:path가 없다. */
 export function theaterFolderName(path: string | null | undefined): string | null {
@@ -11,14 +12,14 @@ export function theaterFolderName(path: string | null | undefined): string | nul
  * 화면에 보여줄 Theater 이름. 소유 사령관 row의 라벨을 먼저 읽고, 없으면 폴더
  * 이름(cwd 끝칸), 그래도 없으면 id 그대로 둔다.
  */
-export function theaterLabelOf(commodoreId: string | null | undefined, theaterId: string | null | undefined, folderName?: string | null): string {
-  return theaterLabelOrNull(commodoreId, theaterId) ?? folderName ?? theaterId ?? "Unknown";
+export function theaterLabelOf(commodoreId: string | null | undefined, theaterId: string | null | undefined, folderName?: string | null, server?: ServerStore | null): string {
+  return theaterLabelOrNull(commodoreId, theaterId, server) ?? folderName ?? theaterId ?? "Unknown";
 }
 
-/** 사령관 목록에서 찾은 라벨. 없으면 null이다. */
-export function theaterLabelOrNull(commodoreId: string | null | undefined, theaterId: string | null | undefined): string | null {
+/** 사령관 목록에서 찾은 라벨. 없으면 null이다. `server`를 주면 그 머신에서만 찾는다. */
+export function theaterLabelOrNull(commodoreId: string | null | undefined, theaterId: string | null | undefined, server?: ServerStore | null): string | null {
   if (!theaterId) return null;
-  const rows = readCommodoreList();
+  const rows = server === undefined ? readFleetCommodores() : readCommodoreList(server);
   const scopes = commodoreId ? rows.filter((row) => row.commodoreId === commodoreId) : rows;
   return scopes.flatMap((row) => row.theaters).find((theater) => theater.status === "available" && theater.theaterId === theaterId)?.label
     ?? scopes.flatMap((row) => row.theaters).find((theater) => theater.theaterId === theaterId)?.label
@@ -39,5 +40,5 @@ export function theaterOwnerParam(commodoreId?: string | null): { readonly commo
  * 사령관 UUID 자체가 들어와도(사령관 세션 목록이 여는 목적지 등) 그 사령관의 문맥이므로 참이다.
  */
 export function isKnownTheater(theaterId: string): boolean {
-  return readCommodoreList().some((row) => row.commodoreId === theaterId || row.theaters.some((theater) => theater.status === "available" && theater.theaterId === theaterId));
+  return readFleetCommodores().some((row) => row.commodoreId === theaterId || row.theaters.some((theater) => theater.status === "available" && theater.theaterId === theaterId));
 }

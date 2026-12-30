@@ -6,15 +6,14 @@ import type { MobileBarAction, MobileBarMenuItem } from "../../../../../features
 
 import type { ConversationPillTakeover } from "../../../../../features/workbench/shared/conversation-pill.js";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { getFleetLead } from "../../runtime/fleet.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
 import { releaseTopOverlayHistory } from "./mobile-overlay-history.js";
 
 /**
- * 모바일 셸의 클라이언트 상태(`core:mobile-nav`, 서버별 `ServerStore.retain` 분리).
- *
- * - 서버별 보존: `destination`, `mobileListTheater`, `returnDestination`, `pendingConversationTab`, `activeTool`, `objectiveRecordMenus`.
- * - 일시 크롬(전환 시 닫음): `sheetStack`, 상단 막대 소유권(`bar`/`liveBar`).
+ * 모바일 셸의 클라이언트 상태(`core:mobile-nav`). 화면의 틀은 함대에 하나라 대표에만 둔다.
+ * 어느 머신의 대화를 열어도 목적지, 거르기, 복귀 주소는 하나로 이어진다.
  */
 
 export const MOBILE_NAV_RETAIN_KEY = "core:mobile-nav";
@@ -112,17 +111,7 @@ const buckets = createServerBucket<MobileNavBucket>({
   },
 });
 
-function getBucket(targetStore?: ServerStore | null): MobileNavBucket {
-  return buckets.current(targetStore);
-}
-
-/** 활성 서버 전환 시 일시 하단 시트 스택을 닫고 새 서버의 모바일 목적지·필터를 구독자에게 반영한다. */
-export function notifyMobileStoreActiveServerChanged(): void {
-  sheetStack = [];
-  const nextDest = getBucket().destination;
-  writeDestinationToUrl(nextDest);
-  emit();
-}
+const getBucket = (): MobileNavBucket => buckets.of(getFleetLead());
 
 /** `mountScreen.unmount()` 시 다음 마운트가 URL 목적지를 다시 읽을 수 있게 표식을 초기화한다. */
 export function resetMobileStoreSession(): void {
@@ -151,11 +140,7 @@ export function setMobileSplitWidth(width: number | null): void {
   emit();
 }
 
-// ── 더보기 2분할 선택 항목 (서버별 유지) ───────────────────────────────────
-
-export function getMobileMoreSelection(targetStore?: ServerStore | null): string | null {
-  return getBucket(targetStore).moreSelection;
-}
+// ── 더보기 2분할 선택 항목 ─────────────────────────────────────────────
 
 export function useMobileMoreSelection(): string | null {
   return useSyncExternalStore(subscribe, () => getBucket().moreSelection);
@@ -168,8 +153,8 @@ export function setMobileMoreSelection(key: string | null): void {
   emit();
 }
 
-export function getMobileListTheater(targetStore?: ServerStore | null): MobileListTheater | null {
-  return getBucket(targetStore).mobileListTheater;
+export function getMobileListTheater(): MobileListTheater | null {
+  return getBucket().mobileListTheater;
 }
 
 export function setMobileListTheater(filter: MobileListTheater | null): void {
@@ -217,8 +202,8 @@ export function useMobileDestination(): MobileDestination {
   return useSyncExternalStore(subscribe, () => getBucket().destination);
 }
 
-export function getMobileDestination(targetStore?: ServerStore | null): MobileDestination {
-  return getBucket(targetStore).destination;
+export function getMobileDestination(): MobileDestination {
+  return getBucket().destination;
 }
 
 /** 사령관/지휘관 목록에서 연 Objective이 뒤로갈 때 돌아갈 문맥. 홈에서 직접 열면 비워 홈으로 돌아간다. */
@@ -233,7 +218,7 @@ export function consumeMobileReturnDestination(): MobileDestination | null {
   return value;
 }
 
-/** `/settings` 진입 직전의 `/objectives` 쿼리(`?dest=`·`?op=`)를 서버별로 기억해 설정을 닫을 때 원위치로 돌아간다. */
+/** `/settings` 진입 직전의 `/objectives` 쿼리(`?dest=`·`?op=`)를 기억해 설정을 닫을 때 원위치로 돌아간다. */
 export function setMobileSettingsReturn(search: string | null): void {
   getBucket().settingsReturnSearch = search;
 }
@@ -354,7 +339,7 @@ export function registerMobileDestinationEntries(ids: ReadonlySet<string>): void
   destinationEntryIds = ids;
 }
 
-// ── 하단 시트 (일시 크롬 — 서버 전환 시 닫음) ──────────────────────────────
+// ── 하단 시트 ────────────────────────────────────────────────────────────
 
 export type MobileSheetKind =
   | { readonly kind: "drawer" }
@@ -363,7 +348,8 @@ export type MobileSheetKind =
   | { readonly kind: "create" }
   | { readonly kind: "console" }
   | { readonly kind: "connect-fleet" }
-  | { readonly kind: "custom"; readonly render: (close: () => void) => ReactNode; readonly onBack?: () => void }
+  /** 시트는 화면 밖에 서므로, 한 머신의 것을 다루면 `machine`을 준다. 생략하면 대표다. */
+  | { readonly kind: "custom"; readonly render: (close: () => void) => ReactNode; readonly onBack?: () => void; readonly machine?: ServerStore | null }
   | { readonly kind: "confirm"; readonly spec: MobileConfirmSpec; readonly resolve: (confirmed: boolean) => void }
   | { readonly kind: "rename"; readonly objectiveId: string };
 
@@ -423,7 +409,8 @@ export interface MobileBarState {
   readonly menu?: { readonly label: string; readonly caption?: string; readonly items: readonly MobileBarMenuItem[] };
 }
 
-interface BarSlot { readonly owner: symbol; readonly state: MobileBarState }
+/** 막대는 화면 밖에 서므로, 막대를 올린 화면의 머신을 함께 적어 얼굴과 이름을 그 머신에서 읽는다. */
+interface BarSlot { readonly owner: symbol; readonly state: MobileBarState; readonly machine: ServerStore | null }
 let bar: BarSlot | null = null;
 let liveBar: MobileBarState | null = null;
 
@@ -431,6 +418,10 @@ export function getLiveMobileBar(): MobileBarState | null { return liveBar; }
 
 export function useMobileBar(): MobileBarState | null {
   return useSyncExternalStore(subscribe, () => bar?.state ?? null);
+}
+
+export function useMobileBarMachine(): ServerStore | null {
+  return useSyncExternalStore(subscribe, () => bar?.machine ?? null);
 }
 
 function barSignature(state: MobileBarState): string {
@@ -441,10 +432,10 @@ function barSignature(state: MobileBarState): string {
   });
 }
 
-export function claimMobileBar(owner: symbol, state: MobileBarState): void {
+export function claimMobileBar(owner: symbol, state: MobileBarState, machine: ServerStore | null): void {
   liveBar = state;
-  if (bar?.owner === owner && barSignature(bar.state) === barSignature(state)) return;
-  bar = { owner, state };
+  if (bar?.owner === owner && bar.machine === machine && barSignature(bar.state) === barSignature(state)) return;
+  bar = { owner, state, machine };
   emit();
 }
 

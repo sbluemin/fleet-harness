@@ -2,33 +2,33 @@ import { notifyConsoleLocationChanged } from "../integration/console-location.js
 import type { ServerStore } from "./server-store.js";
 
 /**
- * 서버별 라우터 위치 버킷(`core:route`).
+ * 함대마다의 주소(`core:route`). 대표의 버킷에 둔다.
  *
- * `<App />`이 서버 전환 중에도 언마운트되지 않으므로(M1-다), 이전 서버의 목표 id(`?op=`),
- * 설정 섹션(`/settings?section=`), 플러그인 쿼리가 URL에 남은 채
- * 다음 서버로 넘어가지 않도록 서버별 마지막 라우터 위치를 보존·복원한다.
+ * 다른 함대로 가면 화면을 통째로 새로 그린다. 앞 함대의 목표 id나 설정 섹션이 주소에 남아
+ * 넘어가지 않게, 떠나는 함대의 주소를 적어 두고 들어가는 함대의 주소를 되돌린다.
+ * 함대 안에서 다른 머신의 대화를 열 때는 부르지 않는다.
  *
- * - 최초 진입 서버: 문서가 열린 초기 URL을 자기 위치로 인수한다(단일 서버 딥링크·새로고침 보존).
- * - 처음 방문하는 다른 서버: 홈(`/objectives`, 쿼리·해시 없음)으로 이동한다.
- * - 이전에 방문했던 서버로 복귀: 그 서버의 마지막 `{ pathname, search, hash }`로 복원한다.
+ * - 처음 연 함대: 문서가 열린 주소를 그대로 쓴다.
+ * - 처음 가는 함대: 홈(`/objectives`)으로 간다.
+ * - 다녀온 함대: 마지막 주소로 돌아간다.
  */
 
-export const SERVER_ROUTE_RETAIN_KEY = "core:route";
+export const FLEET_ROUTE_RETAIN_KEY = "core:route";
 
-export interface ServerRouteSnapshot {
+export interface FleetRouteSnapshot {
   readonly pathname: string;
   readonly search: string;
   readonly hash: string;
 }
 
-export const DEFAULT_SERVER_ROUTE: ServerRouteSnapshot = {
+export const DEFAULT_FLEET_ROUTE: FleetRouteSnapshot = {
   pathname: "/objectives",
   search: "",
   hash: "",
 };
 
-interface ServerRouteBucket {
-  route: ServerRouteSnapshot;
+interface FleetRouteBucket {
+  route: FleetRouteSnapshot;
   visited: boolean;
 }
 
@@ -39,14 +39,6 @@ type RouteNavigator = (
 
 let routeNavigator: RouteNavigator | null = null;
 let initialUrlClaimed = false;
-const routeSwitchListeners = new Set<() => void>();
-
-export function subscribeServerRouteSwitch(listener: () => void): () => void {
-  routeSwitchListeners.add(listener);
-  return () => {
-    routeSwitchListeners.delete(listener);
-  };
-}
 
 function normalizeRouteBase(routeBase: string): string {
   if (!routeBase || routeBase === "/") return "";
@@ -67,16 +59,16 @@ export function stripRouteBase(fullPathname: string, routeBase: string): string 
   return relative.startsWith("/") ? relative : `/${relative}`;
 }
 
-export function joinRouteBase(route: ServerRouteSnapshot, routeBase: string): string {
+export function joinRouteBase(route: FleetRouteSnapshot, routeBase: string): string {
   const base = normalizeRouteBase(routeBase);
   const relPath = route.pathname.startsWith("/") ? route.pathname : `/${route.pathname}`;
   const fullPath = base ? `${base}${relPath}` : relPath;
   return `${fullPath}${route.search}${route.hash}`;
 }
 
-/** 고정 문서에 그리는 창은 주소를 소유하지 않는다. 서버별 대화 상태는 해당 서버의 버킷에 남긴다. */
-export function readBrowserRoute(routeBase: string | null): ServerRouteSnapshot {
-  if (routeBase === null || typeof window === "undefined") return DEFAULT_SERVER_ROUTE;
+/** 고정 문서에 그리는 창은 주소를 소유하지 않는다. */
+export function readBrowserRoute(routeBase: string | null): FleetRouteSnapshot {
+  if (routeBase === null || typeof window === "undefined") return DEFAULT_FLEET_ROUTE;
   return {
     pathname: stripRouteBase(window.location.pathname, routeBase),
     search: window.location.search,
@@ -84,18 +76,18 @@ export function readBrowserRoute(routeBase: string | null): ServerRouteSnapshot 
   };
 }
 
-function getBucket(store: ServerStore): ServerRouteBucket {
-  return store.retain<ServerRouteBucket>(
-    SERVER_ROUTE_RETAIN_KEY,
-    () => ({ route: DEFAULT_SERVER_ROUTE, visited: false }),
+function getBucket(store: ServerStore): FleetRouteBucket {
+  return store.retain<FleetRouteBucket>(
+    FLEET_ROUTE_RETAIN_KEY,
+    () => ({ route: DEFAULT_FLEET_ROUTE, visited: false }),
     (bucket) => {
-      bucket.route = DEFAULT_SERVER_ROUTE;
+      bucket.route = DEFAULT_FLEET_ROUTE;
       bucket.visited = false;
     },
   );
 }
 
-function applyRouteToBrowser(target: ServerRouteSnapshot, routeBase: string | null): void {
+function applyRouteToBrowser(target: FleetRouteSnapshot, routeBase: string | null): void {
   if (typeof window === "undefined") return;
   if (routeNavigator !== null) {
     routeNavigator(
@@ -113,15 +105,15 @@ function applyRouteToBrowser(target: ServerRouteSnapshot, routeBase: string | nu
 }
 
 /** `<BrowserRouter>` 안쪽 브리지 컴포넌트가 마운트 시 라우터의 `navigate`를 묶는다. */
-export function bindServerRouteNavigator(next: RouteNavigator): () => void {
+export function bindFleetRouteNavigator(next: RouteNavigator): () => void {
   routeNavigator = next;
   return () => {
     if (routeNavigator === next) routeNavigator = null;
   };
 }
 
-/** 마운트 직후 첫 활성 서버에 현재 브라우저 URL을 귀속한다. */
-export function claimInitialServerRoute(store: ServerStore, routeBase: string | null): ServerRouteSnapshot {
+/** 화면을 연 주소를 처음 연 함대의 것으로 적는다. */
+export function claimInitialFleetRoute(store: ServerStore, routeBase: string | null): FleetRouteSnapshot {
   const bucket = getBucket(store);
   if (!initialUrlClaimed) {
     initialUrlClaimed = true;
@@ -132,15 +124,14 @@ export function claimInitialServerRoute(store: ServerStore, routeBase: string | 
 }
 
 /**
- * 활성 서버 전환(`previous → next`) 직전에 동기적으로 호출한다.
- * `previous`의 현재 URL을 저장하고 `next`의 저장된 위치(미방문 시 `/objectives` 홈)를
- * 브라우저 주소와 라우터에 즉시 적용한다.
+ * 다른 함대로 가기 직전에 부른다. 떠나는 대표의 주소를 적고, 들어가는 대표의 주소를
+ * 브라우저와 라우터에 바로 적용한다.
  */
-export function switchServerRoute(
+export function switchFleetRoute(
   previous: ServerStore | null,
   next: ServerStore | null,
   routeBase: string | null,
-): ServerRouteSnapshot {
+): FleetRouteSnapshot {
   if (previous !== null) {
     const prevBucket = getBucket(previous);
     prevBucket.route = readBrowserRoute(routeBase);
@@ -148,8 +139,8 @@ export function switchServerRoute(
   }
 
   if (next === null) {
-    applyRouteToBrowser(DEFAULT_SERVER_ROUTE, routeBase);
-    return DEFAULT_SERVER_ROUTE;
+    applyRouteToBrowser(DEFAULT_FLEET_ROUTE, routeBase);
+    return DEFAULT_FLEET_ROUTE;
   }
 
   const nextBucket = getBucket(next);
@@ -160,17 +151,15 @@ export function switchServerRoute(
       nextBucket.visited = true;
       return nextBucket.route;
     }
-    nextBucket.route = DEFAULT_SERVER_ROUTE;
+    nextBucket.route = DEFAULT_FLEET_ROUTE;
     nextBucket.visited = true;
   }
 
   applyRouteToBrowser(nextBucket.route, routeBase);
-  for (const listener of [...routeSwitchListeners]) listener();
   return nextBucket.route;
 }
 
-export function resetServerRouteSession(): void {
+export function resetFleetRouteSession(): void {
   routeNavigator = null;
   initialUrlClaimed = false;
-  routeSwitchListeners.clear();
 }

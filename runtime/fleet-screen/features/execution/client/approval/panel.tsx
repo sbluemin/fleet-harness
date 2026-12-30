@@ -2,10 +2,15 @@ import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { SidebarCountBadge } from "../../../../core/client/src/chrome/sidebar-count-badge.js";
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
+import { MachineChip } from "../../../../core/client/src/chrome/components/machine-chip.js";
+import type { FleetRow } from "../../../../core/client/src/integration/fleet-read.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
+import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
+import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { loadCommodore, useCommodore } from "../../../commodore/client/commodore-state.js";
-import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
+import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
 
 import { getConsoleAreaRect, getConsoleAreaWidth, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
@@ -19,33 +24,46 @@ import {
 
 import "./approval.css";
 import { ApprovalDecisionCard, useDecisionArrival, useDeciderName } from "./decision-card.js";
-import { usePersonDecisions, type PersonDecision } from "./decisions.js";
-import { useBrowserHandoffs } from "../../../browser/client/browser-surface.js";
+import { fleetApprovals, fleetHandoffs, usePersonDecisions, type PersonDecision } from "./decisions.js";
 import { ApprovalActions, ApprovalBrowserHandoffCard, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
-import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
+import { approvalAnnounce, approvalArrival, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
 
 const PEEK_DURATION_MS = 5500;
 
+type ApprovalRow = FleetRow<ApprovalItem>;
+const isTimedComputer = ({ item }: ApprovalRow): boolean => item.type === "computer.use" && item.expiresAt !== undefined;
+const bySoonest = (a: ApprovalRow, b: ApprovalRow): number => a.item.expiresAt! - b.item.expiresAt!;
+
+/** 그 요청이 가리키는 목표. 요청이 온 머신에서 찾는다. */
+function useRequestObjective(row: ApprovalRow | undefined | null): ObjectiveRecord | undefined {
+  const server: ServerStore | null = row?.server ?? null;
+  const objectiveId = text(row?.item.payload.objectiveId);
+  const on = useCallback((listener: () => void) => subscribeServerConsoleState(server, listener), [server]);
+  const read = () => objectiveId ? getServerConsoleState(server).objectiveRecords.find((record) => record.id === objectiveId) : undefined;
+  return useSyncExternalStore(on, read, read);
+}
+
 /**
- * 좌측 사이드바 최상단(목표 버튼 위)의 승인 진입점.
+ * 좌측 사이드바 최상단(목표 버튼 위)의 승인 진입점. 어느 대화를 열었든 함대의 모든 머신을 센다.
  * 평상시(0건)에는 목표 행과 같은 36px 중립 행으로 조용히 서고,
  * 대기·긴급 요청이 생기면 상태 색·요약·카운트다운 바로 승격된다. 새 요청이 와도 초점을 가져가지 않는다.
  */
 export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean }) {
   const t = useT();
-  const state = useConsoleState();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
-  const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
-  const handoffs = useBrowserHandoffs();
+  const items = fleetApprovals.use();
+  const handoffs = fleetHandoffs.use();
   const decisions = usePersonDecisions();
   const pending = items.length + handoffs.length + decisions.items.length;
-  const hasTimed = items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined);
+  const hasTimed = items.some(({ item }) => item.expiresAt !== undefined) || handoffs.some(({ item }) => item.expiresAt !== undefined);
   const clock = useClock(hasTimed);
   // 승인 패널이 열려 있으면 펼쳐진 브라우저 핸드오프 카드와 중복되는 사이드바 카운트다운만 접고,
   // 건수 배지와 다른 요청(컴퓨터 사용·설명 변경)의 경고는 유지한다. 닫으면 즉시 복원한다.
   const collapsedBrowserCountdown = open && handoffs.length > 0;
-  const urgentComputer = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!)[0];
-  const allUrgentHandoff = [...handoffs].sort((a, b) => (a.expiresAt ?? Number.POSITIVE_INFINITY) - (b.expiresAt ?? Number.POSITIVE_INFINITY))[0];
+  const urgentRow = items.filter(isTimedComputer).sort(bySoonest)[0];
+  const urgentComputer = urgentRow?.item;
+  const urgentObjective = useRequestObjective(urgentRow);
+  const allUrgentHandoff = handoffs.map(({ item }) => item).sort((a, b) => (a.expiresAt ?? Number.POSITIVE_INFINITY) - (b.expiresAt ?? Number.POSITIVE_INFINITY))[0];
   const urgentHandoff = collapsedBrowserCountdown ? undefined : allUrgentHandoff;
   const pickBrowserUrgent =
     urgentHandoff !== undefined
@@ -125,8 +143,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
       : t("approval.capsuleUrgentBrowser");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   } else if (urgent && left !== undefined) {
-    const objectiveId = text(urgent.payload.objectiveId);
-    const objectiveTitle = objectiveId ? state.objectiveRecords.find((record) => record.id === objectiveId)?.title : undefined;
+    const objectiveTitle = urgentObjective?.title;
     const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   } else if (pending > 0) {
@@ -200,10 +217,9 @@ export function ApprovalHost({ suppressPassivePopups = false }: { readonly suppr
  */
 function ApprovalPeekChip() {
   const t = useT();
-  const state = useConsoleState();
   const popupLayer = usePopupLayer();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
-  const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
+  const items = fleetApprovals.use();
   const arrival = useSyncExternalStore(subscribeApprovals, approvalArrival, approvalArrival);
   const seenArrival = useRef<number | null>(null);
   const seenUrgentIds = useRef<ReadonlySet<string>>(new Set());
@@ -211,7 +227,7 @@ function ApprovalPeekChip() {
   const [peekId, setPeekId] = useState<string | null>(null);
 
   useEffect(() => {
-    const urgentIds = new Set(items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).map((item) => item.id));
+    const urgentIds = new Set(items.filter(isTimedComputer).map(({ item }) => item.id));
     if (seenArrival.current === null) {
       seenArrival.current = arrival;
       seenUrgentIds.current = urgentIds;
@@ -219,13 +235,13 @@ function ApprovalPeekChip() {
     }
     if (arrival !== seenArrival.current) {
       seenArrival.current = arrival;
-      const freshUrgent = items.find((item) => item.type === "computer.use" && item.expiresAt !== undefined && !seenUrgentIds.current.has(item.id));
+      const freshUrgent = items.find((row) => isTimedComputer(row) && !seenUrgentIds.current.has(row.item.id));
       const screenDoc = popupLayer?.screenDocument ?? (typeof document !== "undefined" ? document : null);
       const screenWin = screenDoc?.defaultView ?? null;
       const areaWidth = getConsoleAreaWidth(screenWin);
       const isNarrow = areaWidth > 0 && areaWidth <= NARROW_LAYOUT_MAX_WIDTH_PX;
       if (freshUrgent && !open && !isNarrow && visibleApprovalEntry(screenDoc) !== null) {
-        setPeekId(freshUrgent.id);
+        setPeekId(freshUrgent.item.id);
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setPeekId(null), PEEK_DURATION_MS);
       }
@@ -242,14 +258,14 @@ function ApprovalPeekChip() {
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const peekItem = peekId ? items.find((item) => item.id === peekId && item.expiresAt !== undefined) ?? null : null;
+  const peek = peekId ? items.find((row) => row.item.id === peekId && isTimedComputer(row)) ?? null : null;
+  const peekItem = peek?.item ?? null;
+  const objective = useRequestObjective(peek);
   const clock = useClock(peekItem !== null);
   if (!peekItem || open) return null;
 
   const left = approvalSecondsLeft(peekItem.expiresAt, clock) ?? 0;
   const low = left <= LOW_SECONDS;
-  const objectiveId = text(peekItem.payload.objectiveId);
-  const objective = state.objectiveRecords.find(record => record.id === objectiveId);
 
   return (
     <PopupPortal open mode="passive" interactive>
@@ -259,6 +275,7 @@ function ApprovalPeekChip() {
           <strong>{t("approval.peekUrgent")}</strong>
           {objective?.title ? <span className="approval-peek-title"> · <SwarmGlyph mode={objective.executionMode} />{objective.title}</span> : null}
         </span>
+        <MachineChip server={peek!.server} />
         <span className="approval-peek-time num">{formatApprovalTime(left)}</span>
         <button
           type="button"
@@ -296,12 +313,12 @@ function firstRequest(panel: HTMLElement): HTMLElement | null {
 function ApprovalList() {
   const t = useT();
   const layerId = usePopupLayerId();
-  const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
-  const handoffs = useBrowserHandoffs();
+  const items = fleetApprovals.use();
+  const handoffs = fleetHandoffs.use();
   const decisions = usePersonDecisions().items;
   const totalCount = items.length + handoffs.length + decisions.length;
-  const now = useClock(items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined));
-  const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!);
+  const now = useClock(items.some(({ item }) => item.expiresAt !== undefined) || handoffs.some(({ item }) => item.expiresAt !== undefined));
+  const urgent = items.filter(isTimedComputer).sort(bySoonest);
   const waiting = waitingRows(items, decisions);
   const counts = { criteria: 0, review: 0, followup: 0, ask: 0, other: items.length + handoffs.length };
   for (const { kind } of decisions) {
@@ -359,15 +376,12 @@ function ApprovalList() {
             <section>
               <h3 className="approval-group">{t("approval.now")}<span>{t("approval.nowNote")}</span></h3>
               <div className="approval-stack">
-                {handoffs.map((handoff) => (
-                  <ApprovalBrowserHandoffCard
-                    key={`browser:${handoff.spaceId}`}
-                    handoff={handoff}
-                    now={now}
-                    onOpenTab={() => closeApprovalList()}
-                  />
+                {handoffs.map(({ server, item }) => (
+                  <MachineScope key={`browser:${item.spaceId}`} machine={server}>
+                    <ApprovalBrowserHandoffCard handoff={item} now={now} onOpenTab={() => closeApprovalList()} />
+                  </MachineScope>
                 ))}
-                {urgent.map((item) => <ApprovalCard key={item.id} item={item} now={now} />)}
+                {urgent.map(({ server, item }) => <MachineScope key={item.id} machine={server}><ApprovalCard item={item} now={now} /></MachineScope>)}
               </div>
             </section>
           ) : null}
@@ -375,7 +389,7 @@ function ApprovalList() {
             <section>
               <div className="approval-stack">{waiting.map((row) => "key" in row
                 ? <ApprovalDecisionCard key={row.key} decision={row} open={openKey === row.key} onToggle={() => setChosen(openKey === row.key ? null : row.key)} />
-                : <ApprovalCard key={row.id} item={row} />)}</div>
+                : <MachineScope key={row.item.id} machine={row.server}><ApprovalCard item={row.item} /></MachineScope>)}</div>
             </section>
           ) : null}
         </div>
@@ -385,13 +399,13 @@ function ApprovalList() {
 }
 
 /** 기한 없는 승인 요청과 사람을 기다리는 결정을 기다린 순서로 한 줄에 잇는다. */
-function waitingRows(items: readonly ApprovalItem[], decisions: readonly PersonDecision[]): readonly (ApprovalItem | PersonDecision)[] {
-  const at = (row: ApprovalItem | PersonDecision): number => "key" in row ? row.at : row.createdAt;
-  return [...items.filter((item) => item.type !== "computer.use"), ...decisions].sort((a, b) => at(a) - at(b));
+function waitingRows(items: readonly ApprovalRow[], decisions: readonly PersonDecision[]): readonly (ApprovalRow | PersonDecision)[] {
+  const at = (row: ApprovalRow | PersonDecision): number => "key" in row ? row.at : row.item.createdAt;
+  return [...items.filter(({ item }) => item.type !== "computer.use"), ...decisions].sort((a, b) => at(a) - at(b));
 }
 
 /**
- * 승인 팝오버의 요청 한 건 카드. 다른 표면도 같은 카드를 그대로 재사용한다.
+ * 승인 팝오버의 요청 한 건 카드. 가장 가까운 `MachineScope`의 머신으로 답한다. 다른 표면도 같은 카드를 그대로 재사용한다.
  * `actions`는 거절·승인 앞에 놓이는 선택 슬롯이며, 비우면 팝오버 카드와 DOM이 같다.
  * `now`를 넘기지 않으면 시한이 있는 요청만 카드가 스스로 1초 시계를 돈다.
  */
@@ -417,8 +431,9 @@ function DescriptionRow({ item, actions, onAnswered }: { readonly item: Approval
   const targetId = text(item.payload.targetId);
   const proposed = text(item.payload.text);
   const commodore = useCommodore(targetId);
-  const names = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
-  useEffect(() => { if (targetId) void loadCommodore(targetId); }, [targetId]);
+  const names = useCommodoreList();
+  const server = useMachine();
+  useEffect(() => { if (targetId) void loadCommodore(targetId, false, server); }, [server, targetId]);
   const current = commodore.view?.state.description.text ?? "";
   const { pending, error, answer } = useApprovalAnswer(item.id, onAnswered);
   return (

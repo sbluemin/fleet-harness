@@ -134,17 +134,17 @@ function writeTo(bucket: FoldBucket, entryKey: string, next: FoldOverrides): voi
   for (const notify of [...bucket.listeners]) notify();
 }
 
-export function readFoldOverrides(entryKey: string, server?: ServerStore | null): FoldOverrides {
-  return readFrom(foldBucket.current(server), entryKey);
+export function readFoldOverrides(entryKey: string, server: ServerStore | null): FoldOverrides {
+  return readFrom(foldBucket.of(server), entryKey);
 }
 
-export function writeFoldOverrides(entryKey: string, next: FoldOverrides, server?: ServerStore | null): void {
-  writeTo(foldBucket.current(server), entryKey, next);
+export function writeFoldOverrides(entryKey: string, next: FoldOverrides, server: ServerStore | null): void {
+  writeTo(foldBucket.of(server), entryKey, next);
 }
 
-/** 목표별 덮어쓰기를 구독한다. 화면에 묶인 활성 서버의 버킷을 따른다. */
+/** 목표별 덮어쓰기를 구독한다. 가장 가까운 `MachineScope`의 버킷을 따른다. */
 export function useFoldOverrides(entryKey: string): readonly [FoldOverrides, (next: FoldOverrides) => void] {
-  const bucket = foldBucket.useActive();
+  const bucket = foldBucket.use();
   const subscribe = useCallback((notify: () => void) => {
     bucket.listeners.add(notify);
     return () => { bucket.listeners.delete(notify); };

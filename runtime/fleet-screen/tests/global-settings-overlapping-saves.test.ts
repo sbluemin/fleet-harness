@@ -49,59 +49,59 @@ describe("overlapping global settings saves", () => {
 
   it("keeps a failed field's error when an unrelated field succeeds afterwards", async () => {
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings(BASE);
+    store.hydrateGlobalSettings(BASE, null);
 
     const failing = store.setGlobalSettingsField("theme", "light");
     const succeeding = store.setGlobalSettingsField("language", "ko");
 
     deferred.get("theme")!.reject(new Error("theme write refused"));
     await expect(failing).resolves.toBe(false);
-    expect(store.getGlobalSettingsStoreState().error).toBe("theme write refused");
+    expect(store.getGlobalSettingsStoreState(null).error).toBe("theme write refused");
 
     deferred.get("language")!.resolve({ state: { ...BASE, language: "ko" } });
     await expect(succeeding).resolves.toBe(true);
 
     // 성공한 language 저장이 theme 실패를 지우면, 되돌아간 theme은 아무 말 없이 사라진다.
-    expect(store.getGlobalSettingsStoreState().error).toBe("theme write refused");
-    expect(store.getGlobalSettingsStoreState().state?.theme).toBe("dark");
-    expect(store.getGlobalSettingsStoreState().state?.language).toBe("ko");
+    expect(store.getGlobalSettingsStoreState(null).error).toBe("theme write refused");
+    expect(store.getGlobalSettingsStoreState(null).state?.theme).toBe("dark");
+    expect(store.getGlobalSettingsStoreState(null).state?.language).toBe("ko");
   });
 
   it("clears the error once that same field is retried", async () => {
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings(BASE);
+    store.hydrateGlobalSettings(BASE, null);
 
     const first = store.setGlobalSettingsField("theme", "light");
     deferred.get("theme")!.reject(new Error("theme write refused"));
     await first;
-    expect(store.getGlobalSettingsStoreState().error).toBe("theme write refused");
+    expect(store.getGlobalSettingsStoreState(null).error).toBe("theme write refused");
 
     const retry = store.setGlobalSettingsField("theme", "light");
     // 재시도를 시작하는 순간 그 필드의 지난 실패는 더 이상 유효한 사실이 아니다.
-    expect(store.getGlobalSettingsStoreState().error).toBeNull();
+    expect(store.getGlobalSettingsStoreState(null).error).toBeNull();
     deferred.get("theme")!.resolve({ state: { ...BASE, theme: "light" } });
     await expect(retry).resolves.toBe(true);
-    expect(store.getGlobalSettingsStoreState().error).toBeNull();
+    expect(store.getGlobalSettingsStoreState(null).error).toBeNull();
   });
 
   it("drops field failures once an authoritative reload replaces the state", async () => {
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings(BASE);
+    store.hydrateGlobalSettings(BASE, null);
 
     const failing = store.setGlobalSettingsField("theme", "light");
     deferred.get("theme")!.reject(new Error("theme write refused"));
     await failing;
-    expect(store.getGlobalSettingsStoreState().error).toBe("theme write refused");
+    expect(store.getGlobalSettingsStoreState(null).error).toBe("theme write refused");
 
     // 설정 화면을 떠났다 돌아오면 서버가 권위 있는 상태를 다시 준다. 그 순간 이전 실패는
     // 화면이 말할 사실이 아니게 되므로, 뒤이은 다른 필드의 성공이 그것을 되살리면 안 된다.
-    store.hydrateGlobalSettings(BASE);
-    expect(store.getGlobalSettingsStoreState().error).toBeNull();
+    store.hydrateGlobalSettings(BASE, null);
+    expect(store.getGlobalSettingsStoreState(null).error).toBeNull();
 
     const succeeding = store.setGlobalSettingsField("language", "ko");
     deferred.get("language")!.resolve({ state: { ...BASE, language: "ko" } });
     await expect(succeeding).resolves.toBe(true);
-    expect(store.getGlobalSettingsStoreState().error).toBeNull();
+    expect(store.getGlobalSettingsStoreState(null).error).toBeNull();
   });
 
   it("does not let a read started before a save restore the old value", async () => {
@@ -109,23 +109,23 @@ describe("overlapping global settings saves", () => {
     let resolveRead!: (state: GlobalSettingsState) => void;
     vi.mocked(api.fetchGlobalSettingsState).mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve; }));
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings(BASE);
-    const reading = store.loadGlobalSettings();
+    store.hydrateGlobalSettings(BASE, null);
+    const reading = store.loadGlobalSettings(undefined, null);
     const saving = store.setGlobalSettingsField("language", "ko");
-    expect(store.getGlobalSettingsStoreState().savingFields.has("language")).toBe(true);
-    expect(store.getGlobalSettingsStoreState().savingFields.has("theme")).toBe(false);
+    expect(store.getGlobalSettingsStoreState(null).savingFields.has("language")).toBe(true);
+    expect(store.getGlobalSettingsStoreState(null).savingFields.has("theme")).toBe(false);
     deferred.get("language")!.resolve({ state: { ...BASE, language: "ko" } });
     await saving;
     resolveRead(BASE);
     await reading;
-    expect(store.getGlobalSettingsStoreState().state?.language).toBe("ko");
-    expect(store.getGlobalSettingsStoreState().loading).toBe(false);
-    expect(store.getGlobalSettingsStoreState().savingFields.size).toBe(0);
+    expect(store.getGlobalSettingsStoreState(null).state?.language).toBe("ko");
+    expect(store.getGlobalSettingsStoreState(null).loading).toBe(false);
+    expect(store.getGlobalSettingsStoreState(null).savingFields.size).toBe(0);
   });
 
   it("still refuses a second write to the same field while one is in flight", async () => {
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings(BASE);
+    store.hydrateGlobalSettings(BASE, null);
 
     const first = store.setGlobalSettingsField("theme", "light");
     await expect(store.setGlobalSettingsField("theme", "dark")).resolves.toBe(false);
@@ -138,23 +138,23 @@ describe("overlapping global settings saves", () => {
     let resolveRead!: (state: GlobalSettingsState) => void;
     vi.mocked(api.fetchGlobalSettingsState).mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve; }));
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true });
+    store.hydrateGlobalSettings({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true }, null);
 
-    const reading = store.loadGlobalSettings();
+    const reading = store.loadGlobalSettings(undefined, null);
     const savingUnfocused = store.setGlobalSettingsField("lowerUnfocusedFrameRate", false);
 
     // External motion update arrives while lowerUnfocusedFrameRate save is in flight and an older GET is still pending.
-    store.applyExternalMotion({ lightMotion: false, lowerUnfocusedFrameRate: true });
-    expect(store.getGlobalSettingsStoreState().state?.lightMotion).toBe(false);
-    expect(store.getGlobalSettingsStoreState().state?.lowerUnfocusedFrameRate).toBe(false);
+    store.applyExternalMotion({ lightMotion: false, lowerUnfocusedFrameRate: true }, null);
+    expect(store.getGlobalSettingsStoreState(null).state?.lightMotion).toBe(false);
+    expect(store.getGlobalSettingsStoreState(null).state?.lowerUnfocusedFrameRate).toBe(false);
 
     // The stale read started before applyExternalMotion must not revert lightMotion back to true.
     resolveRead({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true });
     await reading;
-    expect(store.getGlobalSettingsStoreState().state?.lightMotion).toBe(false);
+    expect(store.getGlobalSettingsStoreState(null).state?.lightMotion).toBe(false);
 
     deferred.get("lowerUnfocusedFrameRate")!.resolve({ state: { ...BASE, lightMotion: false, lowerUnfocusedFrameRate: false } });
     await expect(savingUnfocused).resolves.toBe(true);
-    expect(store.getGlobalSettingsStoreState().state).toMatchObject({ lightMotion: false, lowerUnfocusedFrameRate: false });
+    expect(store.getGlobalSettingsStoreState(null).state).toMatchObject({ lightMotion: false, lowerUnfocusedFrameRate: false });
   });
 });

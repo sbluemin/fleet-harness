@@ -6,7 +6,7 @@ import type { CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import type { MongleActivity } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { ObjectiveRuntimeState } from "../shared/client-contract.js";
 
-import { getState as getConsoleState, subscribe as subscribeConsole } from "../../../core/client/src/integration/store.js";
+import { getServerConsoleState, machineOfObjective, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
 import { getSessionStep, subscribeSessionStep } from "./agent/store.js";
 import type { SessionStep } from "./agent/types.js";
 
@@ -24,24 +24,28 @@ export function objectiveRecordMongleActivity(runtime: ObjectiveRuntimeState | u
   return step ?? null;
 }
 
+/** 그 목표가 사는 머신에서 읽는다. */
+function readMongleActivity(objectiveId: string): MongleActivity | null {
+  const server = machineOfObjective(objectiveId);
+  return objectiveRecordMongleActivity(getServerConsoleState(server).objectiveRecordRuntime[objectiveId], getSessionStep(objectiveId, server));
+}
+
 /**
  * 값 하나만 구독한다 — 스냅샷이 문자열이라 값이 그대로면 React 가 렌더를 건너뛴다. 계열은 그 Objective 의 것만 구독하므로
  * 다른 Objective 의 계열이 바뀌어도 이 아바타는 깨어나지 않는다.
  */
 export function useObjectiveMongleActivity(objectiveId: string | null | undefined): MongleActivity | null {
+  const server = objectiveId ? machineOfObjective(objectiveId) : null;
   const subscribe = useCallback((listener: () => void) => {
-    const offConsole = subscribeConsole(listener);
-    const offStep = objectiveId ? subscribeSessionStep(objectiveId, listener) : () => {};
+    if (!objectiveId) return () => undefined;
+    const offConsole = subscribeServerConsoleState(server, listener);
+    const offStep = subscribeSessionStep(objectiveId, listener);
     return () => {
       offConsole();
       offStep();
     };
-  }, [objectiveId]);
-  return useSyncExternalStore(
-    subscribe,
-    () => (objectiveId ? objectiveRecordMongleActivity(getConsoleState().objectiveRecordRuntime[objectiveId], getSessionStep(objectiveId)) : null),
-    () => null,
-  );
+  }, [objectiveId, server]);
+  return useSyncExternalStore(subscribe, () => (objectiveId ? readMongleActivity(objectiveId) : null), () => null);
 }
 
 /**
@@ -50,20 +54,18 @@ export function useObjectiveMongleActivity(objectiveId: string | null | undefine
  */
 export function useObjectiveMongleActivities(objectiveIds: readonly (string | null | undefined)[]): readonly (MongleActivity | null)[] {
   const idsKey = objectiveIds.map((id) => id ?? "").join("\n");
+  const serversKey = [...new Set(objectiveIds.flatMap((id) => (id ? [machineOfObjective(id)?.id ?? ""] : [])))].join("\n");
   const subscribe = useCallback((listener: () => void) => {
-    const offConsole = subscribeConsole(listener);
-    const offSteps = idsKey.split("\n").filter(Boolean).map((id) => subscribeSessionStep(id, listener));
-    return () => {
-      offConsole();
-      for (const off of offSteps) off();
-    };
-  }, [idsKey]);
+    const ids = idsKey.split("\n").filter(Boolean);
+    const offs = [
+      ...[...new Set(ids.map(machineOfObjective))].map((server) => subscribeServerConsoleState(server, listener)),
+      ...ids.map((id) => subscribeSessionStep(id, listener)),
+    ];
+    return () => { for (const off of offs) off(); };
+  }, [idsKey, serversKey]); // eslint-disable-line react-hooks/exhaustive-deps -- 목표가 사는 머신이 정해지면 다시 구독한다.
   const joined = useSyncExternalStore(
     subscribe,
-    () => {
-      const runtime = getConsoleState().objectiveRecordRuntime;
-      return idsKey.split("\n").map((id) => (id ? objectiveRecordMongleActivity(runtime[id], getSessionStep(id)) ?? "" : "")).join("\n");
-    },
+    () => idsKey.split("\n").map((id) => (id ? readMongleActivity(id) ?? "" : "")).join("\n"),
     () => "",
   );
   return useMemo(() => {

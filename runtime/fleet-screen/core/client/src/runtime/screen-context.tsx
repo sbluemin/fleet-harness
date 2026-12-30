@@ -8,14 +8,12 @@ import {
   subscribeScreenRuntimeHost,
 } from "./screen-runtime.js";
 import type { ScreenStorage } from "./screen-storage.js";
-import type { ActiveServerAccess } from "./server-bucket.js";
 import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
 
 export interface ScreenRuntimeValue {
   readonly slots: ScreenSlots;
   readonly storage: ScreenStorage;
   readonly servers: ServerStoreRegistry;
-  readonly serverAccess?: ActiveServerAccess;
   readonly layout?: LayoutPolicyStore;
 }
 
@@ -122,21 +120,4 @@ export function useServerStores(): readonly ServerStore[] {
 export function useOptionalServerStores(): readonly ServerStore[] {
   const runtime = useContext(ScreenRuntimeContext);
   return useOptionalSlotValue(runtime?.servers.all ?? null, EMPTY_SERVER_STORES);
-}
-
-export function useActiveServerStore(): ServerStore | null {
-  const { servers } = useScreenRuntime();
-  const activeId = useSlotValue(servers.activeId);
-  return activeId === null ? null : servers.get(activeId);
-}
-
-/** `ScreenRuntimeProvider` 밖(단독 `App` 시험)에서도 안전하게 활성 `ServerStore`를 읽는다. */
-export function useOptionalActiveServerStore(): ServerStore | null {
-  const runtime = useContext(ScreenRuntimeContext);
-  const activeId = useOptionalSlotValue(runtime?.servers.activeId ?? null, null);
-  return runtime && activeId !== null ? runtime.servers.get(activeId) : null;
-}
-
-export function useActiveConnection(): ServerConnection | null {
-  return useActiveServerStore()?.connection ?? null;
 }

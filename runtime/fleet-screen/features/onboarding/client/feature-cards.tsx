@@ -7,6 +7,7 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { closeFeatureCardsReplay, COMMISSIONING_SEEN_KEY, readStoredCommissioningSeen } from "../../../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
@@ -190,7 +191,7 @@ export function FeatureCardsHost(): React.JSX.Element | null {
     if (classifiedRef.current === null) {
       const returning = seen.includes(COMMISSIONING_SEEN_KEY)
         || readStoredCommissioningSeen()
-        || readCommodoreList().length > 0;
+        || readCommodoreList(getFleetLead()).length > 0;
       classifiedRef.current = returning ? "returning" : "fresh";
     }
     const current = settings.state;

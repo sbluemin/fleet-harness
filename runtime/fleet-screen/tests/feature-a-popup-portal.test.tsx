@@ -9,7 +9,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import {
-  bindActiveServerForTest,
+  bindFleetForTest,
   bindScreenSlotsForTest,
   bindTestStorage,
   createFakeScreenSlots,
@@ -17,7 +17,7 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
-import { getState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState } from "../core/client/src/integration/store.js";
 import { ConversationStage } from "../features/workbench/client/conversation/conversation-shell.js";
 import { closeConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 
@@ -129,9 +129,9 @@ describe("ConversationProfilePopover", () => {
     const fakeConn = createFakeServerConnection({ id: "s1" });
     const store = createServerStore({ connection: fakeConn, screenStorage: host.testStorage.storage });
     cleanups.push(() => store.dispose());
-    cleanups.push(bindActiveServerForTest(store));
-    cleanups.push(() => closeConversationSurface("test-profile-surface", store));
-    cleanups.push(() => closeConversationSurface("test-avatar-header-surface", store));
+    cleanups.push(bindFleetForTest(store));
+    cleanups.push(() => closeConversationSurface("test-profile-surface"));
+    cleanups.push(() => closeConversationSurface("test-avatar-header-surface"));
 
     const onMemberPress = vi.fn();
     function SurfaceStageHarness() {
@@ -165,7 +165,7 @@ describe("ConversationProfilePopover", () => {
       return (
         <FeatureRegistryProvider value={customRegistry}>
           <ConversationStage
-            state={getState()}
+            state={getServerConsoleState(store)}
             insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
             language="en"
             objectiveRecordKinds={[]}

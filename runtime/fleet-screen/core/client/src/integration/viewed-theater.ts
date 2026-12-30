@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-import { getState, subscribe } from "./store.js";
+import { getConversationMachine, subscribeConversationMachine } from "../runtime/conversation-machine.js";
+import { onEveryMachine } from "../runtime/fleet.js";
+import { getServerConsoleState, machineOfObjective, subscribeServerConsoleState } from "./store.js";
+import type { ObjectiveRecord } from "./types.js";
 import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { getMobileDestination, getMobileListTheater, subscribeMobileState } from "../chrome/mobile/mobile-store.js";
 import { readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
-import { readCommodoreList, readMobileCommodoreId, readZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { readCommodoreList, readMobileCommodoreId, readZoneCommodore, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
 import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { readTheaterInboxState, subscribeTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
@@ -15,7 +18,7 @@ import { readTheaterInboxState, subscribeTheaterInbox } from "../../../../featur
  * 없거나 여럿인데 현재 목록에 없는 id면 null — 경로가 필요한 도구는 임의로 고르지 않는다.
  */
 function theaterOfCommodore(commodoreId: string, hinted: string | null): string | null {
-  const commodores = readCommodoreList();
+  const commodores = readCommodoreList(serverOfCommodore(commodoreId));
   const owned = commodores
     .find((commodore) => commodore.commodoreId === commodoreId)
     ?.theaters.filter((theater) => theater.status === "available").map((theater) => theater.theaterId) ?? [];
@@ -33,12 +36,19 @@ function visibleTheaterOf(record: { readonly commodoreId?: unknown; readonly the
   return null;
 }
 
+function recordOf(objectiveId: string | null): ObjectiveRecord | undefined {
+  return objectiveId === null ? undefined
+    : getServerConsoleState(machineOfObjective(objectiveId)).objectiveRecords.find((record) => record.id === objectiveId);
+}
+
+/** 가운데 칸에 선 목표. 칸이 대상을 아직 알리지 않았으면 연 대화의 활성 목표다. */
+const conversationObjectiveId = (): string | null =>
+  getConversationSubject()?.id ?? getServerConsoleState(getConversationMachine()).activeObjectiveId;
+
 /** Mount 상태가 아니라 지금 화면에 선 대화의 소속이다. 빈 칸에는 임의의 Theater를 붙이지 않는다. */
 export function getViewedTheaterId(): string | null {
-  const state = getState();
   if (getViewModeSnapshot().effective === "mobile") {
-    const objectiveId = readMobileObjectiveId();
-    const objectiveRecord = state.objectiveRecords.find((candidate) => candidate.id === objectiveId);
+    const objectiveRecord = recordOf(readMobileObjectiveId());
     if (objectiveRecord) return visibleTheaterOf(objectiveRecord);
     const destination = getMobileDestination();
     const addressed = destination.kind === "plugin" ? destination.params : undefined;
@@ -60,9 +70,7 @@ export function getViewedTheaterId(): string | null {
     const commodoreId = readZoneCommodore();
     return commodoreId ? theaterOfCommodore(commodoreId, inbox.theaterId) : null;
   }
-  const subjectId = getConversationSubject()?.id ?? state.activeObjectiveId;
-  if (subjectId !== null) return visibleTheaterOf(state.objectiveRecords.find((record) => record.id === subjectId));
-  return null;
+  return visibleTheaterOf(recordOf(conversationObjectiveId()));
 }
 
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -77,10 +85,8 @@ const commodoreUuid = (id: unknown): string | null => (typeof id === "string" &&
  * 첫 사령관 같은 대체가 꼭 필요한 소비자만 스스로 명시한다.
  */
 export function getViewedCommodoreId(): string | null {
-  const state = getState();
   if (getViewModeSnapshot().effective === "mobile") {
-    const objectiveId = readMobileObjectiveId();
-    const objective = state.objectiveRecords.find((row) => row.id === objectiveId);
+    const objective = recordOf(readMobileObjectiveId());
     if (objective) return commodoreUuid(objective.commodoreId);
     const destination = getMobileDestination();
     const addressed = commodoreUuid(destination.kind === "plugin" ? destination.params?.commodoreId : undefined);
@@ -90,9 +96,7 @@ export function getViewedCommodoreId(): string | null {
   const surface = getConversationSurface();
   if (surface !== null) return commodoreUuid(surface.params.commodoreId);
   if (readTheaterInboxState() !== null) return commodoreUuid(readZoneCommodore());
-  const subjectId = getConversationSubject()?.id ?? state.activeObjectiveId;
-  if (subjectId !== null) return commodoreUuid(state.objectiveRecords.find((row) => row.id === subjectId)?.commodoreId);
-  return null;
+  return commodoreUuid(recordOf(conversationObjectiveId())?.commodoreId);
 }
 
 export function useViewedCommodoreId(): string | null {
@@ -100,7 +104,7 @@ export function useViewedCommodoreId(): string | null {
 }
 
 export function subscribeViewedTheater(listener: () => void): () => void {
-  const offs = [subscribe(listener), subscribeConversationSubject(listener), subscribeConversationSurface(listener), subscribeTheaterInbox(listener), subscribeMobileState(listener), subscribeViewMode(listener), subscribeCommodoreList(listener)];
+  const offs = [onEveryMachine((server) => subscribeServerConsoleState(server, listener)), subscribeConversationMachine(listener), subscribeConversationSubject(listener), subscribeConversationSurface(listener), subscribeTheaterInbox(listener), subscribeMobileState(listener), subscribeViewMode(listener), subscribeCommodoreList(listener)];
   return () => { for (const off of offs) off(); };
 }
 

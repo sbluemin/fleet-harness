@@ -14,10 +14,12 @@ import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/clien
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import { useConsoleLocale } from "../i18n/index.js";
-import { useConsoleState } from "../hooks/use-store.js";
+import { useChromeState } from "../hooks/use-store.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
-import { ConversationPresenceSurface, useActiveServerStore, useServerRegistry, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { useFleetLead, useFleetMachines } from "../runtime/fleet.js";
+import { ConversationPresenceSurface, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { avatarSpotIn, CompanionChatSeats, readChatSeat, readReducedMotion } from "./companion-chat-seat.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
@@ -366,7 +368,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const { host, store: uiStore } = state;
   const { getZoomFactor = actualSize, onQuickSize, onDeck, onChatSeat, onDrawn, onFlowOpenChange } = host;
   const { shell } = useScreenSlots();
-  const theme = useConsoleState().activeTheme;
+  const theme = useChromeState().activeTheme;
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
   const [quickRoot, setQuickRoot] = useState<HTMLElement | null>(null);
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
@@ -387,8 +389,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }
   const displaySettings = useDeviceDisplaySettingsStore();
   const lightMotion = displaySettings.state?.lightMotion === true;
-  const servers = useServerRegistry();
-  const activeServer = useActiveServerStore();
+  /** 이 창이 보는 함대의 대표. 제독과 갑판이 거기 산다. */
+  const lead = useFleetLead();
+  const machines = useFleetMachines();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   // 퀵 입력과 갑판에서는 대화 본문이 숨는다. 팝업과 좌표 기준은 항상 실제 창의 카드다.
@@ -399,15 +402,16 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
   const decking = ui.form === "deck";
   const [deckPlace, setDeckPlace] = useState<{ readonly server: ServerStore; readonly place: CompanionDeckPlace } | null>(null);
-  if (decking && ui.deck && activeServer && deckPlace?.place !== ui.deck) setDeckPlace({ server: activeServer, place: ui.deck });
+  if (decking && ui.deck && lead && deckPlace?.place !== ui.deck) setDeckPlace({ server: lead, place: ui.deck });
   else if (!decking && open && deckPlace) setDeckPlace(null);
   /** 닫히는 콘솔은 제독이 떠날 때까지 보던 화면 그대로 남는다. */
-  const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
+  // 창을 가진 쪽은 함대의 어느 머신이든 가리킬 수 있다. 그 머신이 든 함대를 보고 있으면 된다.
+  const isTargetActive = lead !== null && (!ui.connectionId || machines.some(({ id }) => id === ui.connectionId));
   const [heldChat, setHeldChat] = useState<{ readonly server: ServerStore; readonly talk: AdmiralTalk } | null>(null);
   const closingChat = !open && ui.chatClosing && heldChat !== null;
-  if (open && ui.form === "chat" && isTargetActive && activeServer) {
-    if (!heldChat || heldChat.server !== activeServer || heldChat.talk !== liveTalk) {
-      setHeldChat({ server: activeServer, talk: liveTalk });
+  if (open && ui.form === "chat" && isTargetActive && lead) {
+    if (!heldChat || heldChat.server !== lead || heldChat.talk !== liveTalk) {
+      setHeldChat({ server: lead, talk: liveTalk });
     }
   } else if (heldChat && !open && !ui.chatClosing) {
     setHeldChat(null);
@@ -421,34 +425,37 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   } | null>(null);
   const closingQuick = !open && ui.quickClosing && heldQuick !== null;
   const foldingQuick = !open && ui.folding && heldQuick !== null;
-  if (open && ui.form === "quick" && isTargetActive && activeServer) {
+  if (open && ui.form === "quick" && isTargetActive && lead) {
     if (
       !heldQuick
-      || heldQuick.server !== activeServer
+      || heldQuick.server !== lead
       || heldQuick.talk !== liveTalk
       || heldQuick.card !== ui.card
       || heldQuick.side !== ui.quickSide
     ) {
-      setHeldQuick({ server: activeServer, talk: liveTalk, card: ui.card, side: ui.quickSide });
+      setHeldQuick({ server: lead, talk: liveTalk, card: ui.card, side: ui.quickSide });
     }
   } else if (heldQuick && !open && !ui.quickClosing && !ui.folding) {
     setHeldQuick(null);
   }
   useLayoutEffect(() => {
     if (ui.form === "chat") return;
-    // 열린 채팅에서 서버를 오갈 때는 각 상대를 기억한다. 창이 채팅을 떠나면 모두 제독으로 돌아간다.
-    for (const server of servers.all.get()) selectAdmiral(server);
-  }, [servers, ui.form]);
+    // 창이 채팅을 떠나면 제독으로 돌아간다.
+    selectAdmiral();
+  }, [lead, ui.form]);
   // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
   const chatGone = ui.form !== "chat" && !closingChat;
-  useEffect(() => { if (chatGone) closeCommandBoard(activeServer); }, [activeServer, chatGone]);
+  useEffect(() => { if (chatGone) closeCommandBoard(); }, [chatGone, lead]);
   const flowOpen = useCommandBoardOpen() && ui.form === "chat";
   useEffect(() => { onFlowOpenChange?.(flowOpen); }, [flowOpen, onFlowOpenChange]);
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
   const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
-  const status = useOptionalSlotValue(activeServer?.connection.status ?? null, "closed");
+  // 사령관의 퀵 입력은 그 사령관의 머신과 말한다.
+  const readQuickServer = () => ui.commodoreId ? serverOfCommodore(ui.commodoreId) ?? lead : lead;
+  const quickServer = useSyncExternalStore(subscribeCommodoreList, readQuickServer, readQuickServer);
+  const status = useOptionalSlotValue(quickServer?.connection.status ?? null, "closed");
   const unavailable = !isTargetActive || status === "closed" || status === "incompatible" || status === "unauthorized";
   // 연결 안내에는 높이를 재는 입력창이 없다. 기본 카드로도 그리기 완료를 알려 지난 대화가 드러나지 않게 한다.
   const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
@@ -642,7 +649,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           data-admiral-out={seat?.vacant ? "true" : undefined}
           data-open={cardShown ? "true" : "false"}
           data-form={shownForm}
-          data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
+          data-connection-id={lead?.id ?? ui.connectionId ?? ""}
           onClick={handleShellClick}
         >
           <WindowChatContext.Provider value={windowChat}>
@@ -671,7 +678,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           <div className="console-area-popup-root" ref={popupRootRef} />
         </div>
         {shownForm === "chat" ? <CompanionChatSeats shellRef={shellRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
-        {quick && !commodoreId && placed && ui.waysPlacement && activeServer ? (
+        {quick && !commodoreId && placed && ui.waysPlacement && lead ? (
           <CompanionKeyboardWays
             placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}
             locale={locale}

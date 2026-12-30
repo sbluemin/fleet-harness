@@ -3,9 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentViewer } from "./evidence-viewer.js";
 import { attachmentFileUrl } from "./file-urls.js";
@@ -21,20 +21,20 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_COUNT = 20;
 type T = Translate<ObjectiveMessageKey>;
 
-function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string, serverStore: ServerStore | null): string {
+function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string, server: ServerStore | null): string {
   const path = attachmentFileUrl(objectiveId, attachmentId);
-  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
+  return server?.mediaUrl(path) ?? path;
 }
 
-/** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 시작 서버에 묶어 전환 중에도 끝까지 올리고, 항목 갱신은 `objectives:objective` 사건으로 들어온다. */
+/** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 시작한 머신에 끝까지 올리고, 항목 갱신은 `objectives:objective` 사건으로 들어온다. */
 export function useAttachmentUpload(objective: Objective, t: T) {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(0);
   const mountedRef = useRef(true);
-  const activeServerRef = useRef(activeServer);
+  const machineRef = useRef(machine);
   const objectiveIdRef = useRef(objective.id);
-  activeServerRef.current = activeServer;
+  machineRef.current = machine;
   objectiveIdRef.current = objective.id;
 
   useEffect(() => {
@@ -45,15 +45,13 @@ export function useAttachmentUpload(objective: Objective, t: T) {
   useEffect(() => {
     setError(null);
     setSending(0);
-  }, [activeServer, objective.id]);
+  }, [machine, objective.id]);
 
   const upload = useCallback(async (files: readonly File[]) => {
-    const originatingViewServer = activeServer;
-    const originatingServer = activeServer ?? getActiveServer();
     const targetObjectiveId = objective.id;
     const isStillViewingOrigin = () =>
       mountedRef.current
-      && activeServerRef.current === originatingViewServer
+      && machineRef.current === machine
       && objectiveIdRef.current === targetObjectiveId;
     if (isStillViewingOrigin()) setError(null);
     let room = MAX_COUNT - (objective.attachments?.length ?? 0);
@@ -66,18 +64,18 @@ export function useAttachmentUpload(objective: Objective, t: T) {
       try {
         const path = `/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(targetObjectiveId)}&name=${encodeURIComponent(file.name)}`;
         const init: RequestInit = { method: "POST", headers: { "Content-Type": file.type }, body: file };
-        const response = await requestServer(path, init, originatingServer);
+        const response = await requestTo(machine, path, init);
         if (!response.ok && isStillViewingOrigin()) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
         }
       } catch (error) {
-        if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) break;
+        if (isNoActiveConnectionError(error)) break;
         if (isStillViewingOrigin()) setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
       }
       finally { if (isStillViewingOrigin()) setSending((value) => Math.max(0, value - 1)); }
     }
-  }, [activeServer, objective.attachments?.length, objective.id, t]);
+  }, [machine, objective.attachments?.length, objective.id, t]);
   return { upload, error, sending };
 }
 
@@ -92,7 +90,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
   readonly onRemove: (attachment: ObjectiveAttachment) => void;
 }) {
   // 크게 보기는 결과물 창의 「브리핑」 모드가 맡는다. 썸네일 단추가 창을 연 주인이어서 닫으면 그 썸네일로 초점이 돌아간다.
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const thumbRefs = useRef(new Map<string, HTMLButtonElement>());
   const attachments = objective.attachments ?? [];
   const label = (attachment: ObjectiveAttachment) => t("objectives.att.label", { n: attachment.n });
@@ -103,8 +101,8 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
         <div className="objectives-att-strip">
           {attachments.map((attachment) => (
             <div key={attachment.id} className="objectives-att-thumb">
-              <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentViewer(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null, { server: activeServer })}>
-                <img src={resolveAttachmentImageSrc(objective.id, attachment.id, activeServer)} alt="" loading="lazy" draggable={false} />
+              <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentViewer(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null, { server: machine })}>
+                <img src={resolveAttachmentImageSrc(objective.id, attachment.id, machine)} alt="" loading="lazy" draggable={false} />
               </button>
               <span className="objectives-att-n" aria-hidden="true">{attachment.n}</span>
               {touchable ? <button type="button" className="objectives-att-x" aria-label={t("objectives.att.remove", { label: label(attachment) })} title={t("objectives.att.remove", { label: label(attachment) })} onClick={() => onRemove(attachment)}><CloseGlyph /></button> : null}

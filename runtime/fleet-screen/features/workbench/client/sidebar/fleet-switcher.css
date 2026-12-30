@@ -61,6 +61,8 @@
 .fleet-menu-more:focus-visible { outline: none; box-shadow: var(--focus-face); }
 @media (hover: none) { .fleet-menu-more { opacity: 1; } }
 .fleet-machine-row { min-height: 40px; }
+.console-management .console-management-back { align-self: flex-start; gap: 4px; min-height: 28px; margin-left: -8px; padding: 0 8px 0 4px; }
+.console-management-back svg { flex: none; width: 14px; height: 14px; }
 @media (forced-colors: active) {
   .fleet-name:focus-visible,
   .fleet-menu-more:focus-visible { outline: 2px solid Highlight; }

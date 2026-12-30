@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from "react";
 import { getT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { useCommodoreBrowserTabs, type CommodoreBrowserTab } from "../../browser/client/browser-surface.js";
 import { openFleetChromeSettings, readFleetChromeAvailability, type FleetChromeAvailability } from "../../browser/client/fleet-chrome-recovery.js";
@@ -52,7 +52,7 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
   const locale = useConsoleLocale();
   const t = getT(locale);
   const browserT = getBrowserT(locale);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const connection = useOptionalSlotValue(server?.connection.status ?? null, null);
   const engine = useBrowserEngine();
   const ready = active && !!commodoreId && connection === "open";

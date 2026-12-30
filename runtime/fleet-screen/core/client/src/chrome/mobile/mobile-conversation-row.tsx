@@ -7,11 +7,14 @@ import type { MongleState } from "@fleet-console/protocol/features/commodore/sha
 import type { ObjectiveClusterRowMark } from "../../../../../features/objectives/shared/objective-clusters.js";
 
 import { ObjectiveAvatar, clusterFaceFacts, clusterWorkingMembers, mongleStateOfMark, type ClusterWorkingMember } from "../../../../../features/commodore/client/avatars/avatars.js";
-import { useClusterIndex, useObjectiveClusters, type ClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
+import { useClusterIndex, type ClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../integration/types.js";
+import { useMachine } from "../../runtime/machine-scope.js";
+import type { FleetRow } from "../../integration/fleet-read.js";
+import { useEachMachine, useFleetClusterIndexes, useFleetConsoleStates } from "./mobile-fleet.js";
 import { MobileMarkedRow } from "./mobile-row-mark.js";
 
 /**
@@ -37,26 +40,34 @@ export interface MobileConversation {
  * Objective 하나를 대화로 읽는 함수 — 목록 행·검색 결과·Objective 화면 머리·정보 화면이 같은 셈법을 쓴다. 구성원 Objective도 읽을 수 있고
  * (묶음의 뿌리가 아니라 미니 아바타 없이 자기 얼굴만 가진다), 상태가 바뀌면 새 함수가 선다.
  */
-export function useMobileConversationOf(state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords" | "objectiveRecordRuntime">): (objectiveRecord: ObjectiveRecord) => MobileConversation {
+export function useMobileConversationOf(state: ConversationFacts): (objectiveRecord: ObjectiveRecord) => MobileConversation {
   const index = useClusterIndex();
-  const clusters = useObjectiveClusters();
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const machine = useMachine();
+  const readIdleArrival = () => getIdleArrivalIds(machine);
+  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, readIdleArrival, readIdleArrival);
   const { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime } = state;
-  return useMemo(() => (objectiveRecord: ObjectiveRecord): MobileConversation => {
-    const mark = resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(objectiveRecord, objectiveRecordRuntime), objectiveId: objectiveRecord.id, idleArrivalIds });
-    const layout = index.rootOf.get(objectiveRecord.id);
-    const members = layout ? layout.cluster.members.filter((member) => !member.pending && member.objectiveId !== objectiveRecord.id) : [];
-    return {
-      objectiveRecord,
-      executionMode: mobileObjectiveMode(index, objectiveRecord.id),
-      // 완료 지휘관은 활동만 읽으면 「쉼/휴면」이다 — 묶음 줄의 「완료」를 임무 완료 사실로 넘겨 지휘관 목록·검색·대화 머리가 같은 낱말을 쓴다.
-      face: mongleStateOfMark(mark, { ...clusterFaceFacts(clusters, objectiveRecord.id), ...(isFinishedConversation(index, objectiveRecord.id) ? { workDone: true } : {}) }),
-      minis: layout ? clusterWorkingMembers(layout.cluster, objectiveRecord.id, { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime }) : [],
-      memberCount: members.length,
-      isCluster: layout !== undefined,
-      rowMark: index.rowOf.get(objectiveRecord.id)?.cluster.row?.mark,
-    };
-  }, [clusters, idleArrivalIds, index, nestedObjectiveRecords, objectiveRecordRuntime, objectiveRecords]);
+  return useMemo(
+    () => (objectiveRecord: ObjectiveRecord) => conversationOf(objectiveRecord, { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime }, index, idleArrivalIds),
+    [idleArrivalIds, index, nestedObjectiveRecords, objectiveRecordRuntime, objectiveRecords],
+  );
+}
+
+type ConversationFacts = Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords" | "objectiveRecordRuntime">;
+
+function conversationOf(objectiveRecord: ObjectiveRecord, state: ConversationFacts, index: ClusterIndex, idleArrivalIds: ReadonlySet<string>): MobileConversation {
+  const mark = resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime), objectiveId: objectiveRecord.id, idleArrivalIds });
+  const layout = index.rootOf.get(objectiveRecord.id);
+  const members = layout ? layout.cluster.members.filter((member) => !member.pending && member.objectiveId !== objectiveRecord.id) : [];
+  return {
+    objectiveRecord,
+    executionMode: mobileObjectiveMode(index, objectiveRecord.id),
+    // 완료 지휘관은 활동만 읽으면 「쉼/휴면」이다 — 묶음 줄의 「완료」를 임무 완료 사실로 넘겨 지휘관 목록·검색·대화 머리가 같은 낱말을 쓴다.
+    face: mongleStateOfMark(mark, { ...clusterFaceFacts(index.clusters, objectiveRecord.id), ...(isFinishedConversation(index, objectiveRecord.id) ? { workDone: true } : {}) }),
+    minis: layout ? clusterWorkingMembers(layout.cluster, objectiveRecord.id, state) : [],
+    memberCount: members.length,
+    isCluster: layout !== undefined,
+    rowMark: index.rowOf.get(objectiveRecord.id)?.cluster.row?.mark,
+  };
 }
 
 /**
@@ -69,10 +80,18 @@ export function isFinishedConversation(index: ClusterIndex, objectiveId: string)
   return layout?.cluster.root === objectiveId && row?.glyph === "done" && row.personTurnAt === undefined;
 }
 
-/** 모든 Theater의 최상위 Objective을 대화로 읽는다 — 호출부가 Theater로 거른다. */
-export function useMobileConversations(state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords" | "objectiveRecordRuntime">): readonly MobileConversation[] {
-  const conversationOf = useMobileConversationOf(state);
-  return useMemo(() => state.objectiveRecords.map(conversationOf), [conversationOf, state.objectiveRecords]);
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/** 함대의 모든 머신에 있는 최상위 Objective을 대화로 읽는다. */
+export function useFleetConversations(): readonly FleetRow<MobileConversation>[] {
+  const states = useFleetConsoleStates();
+  const indexes = useFleetClusterIndexes();
+  const arrivals = useEachMachine(subscribeIdleArrival, getIdleArrivalIds);
+  return useMemo(() => states.flatMap(({ server, value }) => {
+    const index = indexes.get(server);
+    const idle = arrivals.find((entry) => entry.server === server)?.value ?? NO_IDS;
+    return index ? value.objectiveRecords.map((record) => ({ server, item: conversationOf(record, value, index, idle) })) : [];
+  }), [arrivals, indexes, states]);
 }
 
 /** 대화 행의 아바타 — 지휘관 얼굴 하나와, 일하는 구성원이 있으면 오른쪽 아래에 겹친 미니 아바타. */

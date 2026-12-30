@@ -23,7 +23,7 @@ import { composerAttachmentNoticeText, composerT } from "../../execution/client/
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
-import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { machineText } from "./machines.js";
 import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
 import { LazyAdmiralComposerRing } from "./ring/lazy.js";
@@ -31,7 +31,6 @@ import {
   clearAdmiralPendingDraft,
   clearAdmiralPlanError,
   loadAdmiralState,
-  readAdmiralSnapshot,
   sendAdmiralMessage,
   setAdmiralCommandMode,
   setAdmiralComposing,
@@ -419,7 +418,6 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     }
     // 초점은 지금만 돌려놓는다. 답을 기다리는 동안 월드나 카드를 눌렀으면 뺏지 않는다.
     inputRef.current?.focus({ preventScroll: true });
-    const epoch = readAdmiralSnapshot().connectionEpoch;
     const ok = await sendAdmiralMessage(text, language, {
       delivery,
       references: value.references.map(outgoingReference),
@@ -444,8 +442,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
       if (ok === null) return;
       // 입안의 말은 갑판에서 답하므로 제독 곁의 보낸 말로 세지 않는다.
-      // 보내는 사이 서버를 바꿨으면 지금 제독이 받은 말이 아니다.
-      if (!plan && epoch === readAdmiralSnapshot().connectionEpoch) onSent?.();
+      if (!plan) onSent?.();
     } else {
       await draft.compositionSettled();
       if (!draft.read().text && !draft.read().report) {

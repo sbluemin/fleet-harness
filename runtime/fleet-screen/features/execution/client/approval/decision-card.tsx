@@ -1,16 +1,18 @@
 import { DirectReviewAction } from "../../../objectives/client/decision-packet.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { MachineChip } from "../../../../core/client/src/chrome/components/machine-chip.js";
+import { MachineScope } from "../../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { openObjectiveFromCluster, renderHandedFollowup, renderInboxDetail, useObjectiveTheater } from "../../../commodore/client/board.js";
 import { CommodoreAskCard } from "../../../commodore/client/commodore-ask.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../commodore/client/commodore-header.js";
-import { commodoreSectionLabel, readCommodoreList, useCommodoreList } from "../../../commodore/client/commodore-list.js";
+import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { askObjectiveTitle, useCommodoreView } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { TaskforcePause } from "../../../commodore/client/taskforce/chain-limit.js";
@@ -28,16 +30,17 @@ type CommodoreDecision = Extract<PersonDecision, { readonly commodoreId: string 
 /** 사이드바와 같은 이름 — 사령관은 별칭(없으면 첫 Theater), 단체방은 태스크포스 이름. */
 export function useDeciderName(): (decision: PersonDecision) => string {
   const language = useConsoleLocale();
-  useCommodoreList();
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => subscribeCommodoreList(refresh), []);
   return (decision) => {
     if (decision.kind === "taskforce") return decision.room.name;
-    return commodoreLabel(decision.commodoreId, language);
+    return commodoreLabel(decision.commodoreId, decision.server, language);
   };
 }
 
-function commodoreLabel(commodoreId: string, language: "en" | "ko"): string {
+function commodoreLabel(commodoreId: string, server: ServerStore, language: "en" | "ko"): string {
   const fallback = getCommodoreT(language)("commodore.name");
-  const row = readCommodoreList().find((candidate) => candidate.commodoreId === commodoreId);
+  const row = readCommodoreList(server).find((candidate) => candidate.commodoreId === commodoreId);
   return row ? commodoreSectionLabel(row, fallback) : fallback;
 }
 
@@ -57,23 +60,21 @@ export function decisionWhat(decision: PersonDecision): CoreMessageKey {
 
 /**
  * 승인 목록의 결정 한 건. 접으면 한 줄, 펼치면 그 자리에서 처리한다. 처리하는 칸은 원래 화면(사령관 입력창, 태스크포스 방)의 부품 그대로라
- * 초안과 보내는 길이 하나다. 머리(누가·무엇을)와 면만 이 목록의 것이다.
+ * 초안과 보내는 길이 하나다. 모두 그 일이 있는 머신의 것을 읽고 그 머신으로 보낸다. 머리(누가·무엇을)와 면만 이 목록의 것이다.
  */
 export function ApprovalDecisionCard({ decision, ...fold }: { readonly decision: PersonDecision } & Fold) {
   const language = useConsoleLocale();
-  const server = useOptionalActiveServerStore();
   const t = useT();
-  const onEnded = (error?: unknown) => noteEndedDecision(decision.key, error instanceof Error && error.message === "ask_withdrawn", server);
-  switch (decision.kind) {
-    case "taskforce":
-      return (
+  const onEnded = (error?: unknown) => noteEndedDecision(decision.key, error instanceof Error && error.message === "ask_withdrawn");
+  return (
+    <MachineScope machine={decision.server}>
+      {decision.kind === "taskforce" ? (
         <DecisionFrame {...fold} decision={decision} linkLabel={t("approval.open")} link={() => openTaskforce(decision.room.id)}>
-          <PausedRoom id={decision.room.id} language={language} onEnded={onEnded} />
+          <PausedRoom id={decision.room.id} server={decision.server} language={language} onEnded={onEnded} />
         </DecisionFrame>
-      );
-    default:
-      return <CommodoreDecisionCard {...fold} decision={decision} language={language} onEnded={onEnded} />;
-  }
+      ) : <CommodoreDecisionCard {...fold} decision={decision} language={language} onEnded={onEnded} />}
+    </MachineScope>
+  );
 }
 
 function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & {
@@ -100,7 +101,7 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
     ? board.objectives.find(item => item.id === objectiveId)?.executionMode ?? (objectiveId ? view?.asks.objectives[objectiveId]?.executionMode : undefined)
     : decision.objective.executionMode;
   const openObjective = () => {
-    if (objectiveId) openObjectiveFromCluster(board.objectives.find((item) => item.id === objectiveId)?.theaterId, objectiveId);
+    if (objectiveId) openObjectiveFromCluster(board.objectives.find((item) => item.id === objectiveId)?.theaterId, objectiveId, decision.server);
   };
   // 질문은 사령관 옆에 목표를, 다음 줄에 첫 물음을 보여 준다.
   const question = decision.kind === "ask" ? decision.ask.questions[0]?.text : null;
@@ -136,7 +137,10 @@ function DecisionFrame({ decision, askTitle, subject, reason, linkLabel, link, o
         <button type="button" className="approval-fold" aria-expanded={open} onClick={onToggle}>
           <span className="approval-decider"><DeciderAvatar decision={decision} size={28} /></span>
           <span className="approval-card-head" id={titleId}>
-            <span className="approval-card-title" title={askTitle ?? undefined}>{useDeciderName()(decision)}{askTitle && <> · {askTitle}</>}</span>
+            <span className="approval-card-title-line">
+              <span className="approval-card-title" title={askTitle ?? undefined}>{useDeciderName()(decision)}{askTitle && <> · {askTitle}</>}</span>
+              <MachineChip server={decision.server} />
+            </span>
             <span className="approval-card-from">{decision.kind === "ask" && subject ? subject : <>{what}{subject && <> · {subject}</>}</>}</span>
           </span>
           {open ? null : <ChevronGlyph direction="down" />}
@@ -150,12 +154,12 @@ function DecisionFrame({ decision, askTitle, subject, reason, linkLabel, link, o
 }
 
 /** 한도에서 멈춘 태스크포스 — 방 안의 멈춤 줄 그대로. 이어받을 사령관은 방 상태에만 있어 처음 보일 때 읽는다. */
-function PausedRoom({ id, language, onEnded }: { readonly id: string; readonly language: "en" | "ko"; readonly onEnded: () => void }) {
+function PausedRoom({ id, server, language, onEnded }: { readonly id: string; readonly server: ServerStore; readonly language: "en" | "ko"; readonly onEnded: () => void }) {
   const { state } = useTaskforce(id);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const loaded = state !== undefined && state !== null;
-  useEffect(() => { if (!loaded) void loadTaskforce(id); }, [id, loaded]);
+  useEffect(() => { if (!loaded) void loadTaskforce(id, false, server); }, [id, loaded, server]);
   if (!state) return null;
   const resume = () => {
     if (busy) return;
@@ -167,7 +171,7 @@ function PausedRoom({ id, language, onEnded }: { readonly id: string; readonly l
   };
   return (
     <>
-      <TaskforcePause chain={state.chain} language={language} memberName={(memberId) => commodoreLabel(memberId, language)} busy={busy} onResume={resume} />
+      <TaskforcePause chain={state.chain} language={language} memberName={(memberId) => commodoreLabel(memberId, server, language)} busy={busy} onResume={resume} />
       {failed ? <p className="approval-error" role="alert">{taskforceT(language)("taskforce.failed")}</p> : null}
     </>
   );
@@ -175,21 +179,20 @@ function PausedRoom({ id, language, onEnded }: { readonly id: string; readonly l
 
 interface Arrival { readonly count: number; readonly row: PersonDecision | null }
 
-/** 처음 읽은 뒤 새로 온 결정만 센다. 서버를 바꾸면 그 서버의 지금 목록을 새 기준으로 삼는다. */
+/** 처음 읽은 뒤 새로 온 결정만 센다. 끊겼다 돌아온 머신의 결정은 이미 본 것이다. */
 export function useDecisionArrival({ items, loaded }: PersonDecisions): Arrival {
-  const serverId = useOptionalActiveServerStore()?.id ?? "";
-  const seen = useRef<{ readonly serverId: string; readonly keys: ReadonlySet<string> } | null>(null);
+  const seen = useRef(new WeakMap<ServerStore, ReadonlySet<string>>());
   const [arrival, setArrival] = useState<Arrival>({ count: 0, row: null });
   useEffect(() => {
-    const before = seen.current;
-    if (!loaded) {
-      if (before?.serverId !== serverId) seen.current = null;
-      return;
+    let row: PersonDecision | undefined;
+    for (const server of loaded) {
+      const before = seen.current.get(server);
+      const own = items.filter((item) => item.server === server);
+      seen.current.set(server, new Set(own.map(({ key }) => key)));
+      if (before) row ??= own.find(({ key }) => !before.has(key));
     }
-    seen.current = { serverId, keys: new Set(items.map(({ key }) => key)) };
-    if (before?.serverId !== serverId) return;
-    const row = items.find(({ key }) => !before.keys.has(key));
-    if (row) setArrival(({ count }) => ({ count: count + 1, row }));
-  }, [items, loaded, serverId]);
+    const fresh = row;
+    if (fresh) setArrival(({ count }) => ({ count: count + 1, row: fresh }));
+  }, [items, loaded]);
   return arrival;
 }

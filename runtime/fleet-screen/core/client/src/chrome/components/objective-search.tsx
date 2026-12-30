@@ -1,4 +1,5 @@
-import { useSidebarLayout } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
+import { SectionMenu } from "../../../../../features/workbench/client/sidebar/commodore-sidebar-sections.js";
+import { useSidebarPlacement } from "../../../../../features/workbench/client/sidebar/unified-sidebar.js";
 import { commodoreSectionName } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
@@ -18,14 +19,14 @@ import { useFeatureRegistry } from "../../integration/feature-registry.js";
 import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { openTaskforce, requestTaskforceCreate, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
 import { selectBrowserSpaceForCommodore } from "../../../../../features/browser/client/browser-surface.js";
 import { highlightIndices } from "../../integration/highlight-indices.js";
 import { bestPaletteMatch, fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
-import { useCommodoreList, setZoneCommodore, useZoneCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { setZoneCommodore, useZoneCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -42,6 +43,7 @@ import { ObjectiveAvatar } from "../../../../../features/commodore/client/avatar
 import { CommodoreAvatar } from "../../../../../features/commodore/client/commodore-avatar.js";
 import { setGlobalSettingsField } from "../../../../../features/settings/client/global-settings-store.js";
 import {
+  buildObjectiveSearchEntries,
   buildTheaterSectionSearchEntries,
   groupCommodorePaletteEntries,
   parsePaletteSeed,
@@ -50,15 +52,15 @@ import {
   searchTokens,
   type CommodorePaletteGroup,
   type ObjectiveSearchEntry,
+  type PaletteResult,
   type PaletteSearchPanel,
   type RailSearchGroup,
 } from "../../integration/objective-search.js";
 import { noteCommandRun, readRecentCommandIds, recentObjectiveRank } from "../../integration/palette-recent.js";
 import { PaletteActionGlyph, PaletteCommandGlyph, PaletteRailIcon } from "./palette-glyphs.js";
 import { resolveObjectiveActivity, resolveObjectiveDisplayActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
-import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
+import { indexClusters } from "../../../../../features/objectives/client/objective-clusters.js";
 import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workbench/client/sidebar/side-bar-cluster-row.js";
-import { useAllObjectives } from "../../../../../features/objectives/client/objectives-state.js";
 import { openCommanderConversation } from "../../../../../features/objectives/client/commanders/commander-navigation.js";
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
@@ -92,17 +94,24 @@ import { useInlineRename } from "../../integration/use-inline-rename.js";
 import {
   closeObjectiveSearch,
   focusObjective,
-  hydrateObjectiveRecords,
+  hydrateServerObjectiveRecords,
   openKeyboardShortcuts,
   openOnboarding,
   openWhatsNew,
-  objectiveRecordSearchEntries,
   requestSideBarAddTheater,
   setActiveTheme,
   setObjectiveSearchMode,
 } from "../../integration/store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../integration/types.js";
+import { answerableMachines, createFleetRows, fleetCommodores, fleetObjectives, FleetScope, fleetStates, fleetTaskforces, subscribeMachineReach, type FleetRow } from "../../integration/fleet-read.js";
+import { useFleetMachines } from "../../runtime/fleet.js";
+import { machineLabelOf } from "../../runtime/machine-label.js";
+import { MachineScope } from "../../runtime/machine-scope.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { useChromeState } from "../../hooks/use-store.js";
+import { ConsoleManagementSurface } from "./console-management-surface.js";
+import { MachineChip } from "./machine-chip.js";
 import { resolveMongleLook, useAvatarBook } from "../../../../../features/commodore/client/avatars/avatar-events.js";
 import { commodoreAvatarKey, mongleBase, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
@@ -122,13 +131,35 @@ interface ObjectiveSearchProps {
 }
 
 const EMPTY_RESULTS = [] as const;
+const idleRows = new WeakMap<ReadonlySet<string>, readonly string[]>();
+/** 모든 머신에서 아직 보지 않은 끝난 목표. */
+const fleetIdleArrivals = createFleetRows<string>(subscribeIdleArrival, (server) => {
+  const ids = getIdleArrivalIds(server);
+  let row = idleRows.get(ids);
+  if (!row) idleRows.set(ids, row = [...ids]);
+  return row;
+});
+
+const readReachable = (): string => answerableMachines().map(({ id }) => id).join();
+
+/** 함대의 사이드바 차례를 읽었으면 그대로 세운다. 모르는 사령관은 뒤에 남는다. */
+function inSidebarOrder(rows: readonly FleetRow<ConsoleCommodoreSummary>[], order: readonly string[] | undefined): readonly FleetRow<ConsoleCommodoreSummary>[] {
+  if (!order) return rows;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return [...rows].sort((a, b) => (rank.get(a.item.commodoreId) ?? order.length) - (rank.get(b.item.commodoreId) ?? order.length));
+}
 const LISTBOX_ID = "objective-search-listbox";
 const SCRIM_SETTLED_ATTRIBUTE = "data-objective-search-scrim-settled";
 const SCRIM_SETTLE_ANIMATION_NAME = "whatsnew-fade-in";
 // `.objective-search-overlay`의 `whatsnew-fade-in`(`--duration-fast`, 140ms)이 발화하지 않는 환경을 위한 안전 폴백.
 const SCRIM_SETTLE_FALLBACK_MS = 180;
 
-export function ObjectiveSearch({
+/** 함대 전체에서 찾는다. 결과는 저마다 자기 머신을 들고, 여는 일은 그 머신으로 간다. */
+export function ObjectiveSearch(props: ObjectiveSearchProps) {
+  return <FleetScope><Palette {...props} /></FleetScope>;
+}
+
+function Palette({
   state,
   railPanels,
   plugins,
@@ -169,19 +200,30 @@ export function ObjectiveSearch({
   const resultRefs = useRef(new Map<string, HTMLButtonElement>());
   const searchGenerationRef = useRef(0);
   // 사이드바·커맨드 밴드와 같은 마크 축 — 안 본 채 끝난 Objective이 팔레트에서만 침묵하지 않게 한다.
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  const open = state.objectiveRecordSearchOpen;
+  const idleArrivals = fleetIdleArrivals.use();
+  const idleArrivalIds = useMemo(() => new Set(idleArrivals.map(({ item }) => item)), [idleArrivals]);
+  const chrome = useChromeState();
+  const open = chrome.objectiveRecordSearchOpen;
+  const machines = useFleetMachines();
+  const many = machines.length > 1;
+  const states = fleetStates.use();
+  const reachableKey = useSyncExternalStore(subscribeMachineReach, readReachable, readReachable);
+  const reachable = useMemo(() => new Set(answerableMachines()), [reachableKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // 목표가 있으면 닫힌 동안에도 첫 선택 위치를 맞춰 둔다. 목표가 없으면 기본 위치는 항상 첫 행이다.
-  const prepareRows = open || state.objectiveRecords.length > 0;
-  const entries = useMemo(() => prepareRows ? objectiveRecordSearchEntries(state) : EMPTY_RESULTS, [prepareRows, state]);
+  const prepareRows = open || states.some(({ item }) => item.objectiveRecords.length > 0);
+  const commodores = fleetCommodores.use();
+  const entries = useMemo<readonly ObjectiveSearchEntry[]>(
+    () => prepareRows ? states.flatMap(({ server, item }) => buildObjectiveSearchEntries(item, server)) : EMPTY_RESULTS,
+    [prepareRows, states, commodores], // eslint-disable-line react-hooks/exhaustive-deps -- Theater 이름은 사령관 목록에서 읽는다.
+  );
   // 팔레트가 포인터 아래에 그려지거나 스크롤돼도, 포인터가 실제로 움직이기 전의 좌표는 선택을 옮기지 않는다.
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   // 섹션 상태(실험 기능이 뒤늦게 알려지거나 scope가 바뀌는 일)를 팔레트가 열려 있는 동안 다시 읽는다.
   const [sectionVersion, setSectionVersion] = useState(0);
-  const commodores = useCommodoreList();
   // 지휘관 기록이 없는 시작 전 목표는 플로우와 같은 보드에서 읽는다. 현재 Theater나 비동기 패널 검색을 기다리지 않는다.
-  const objectives = useAllObjectives();
-  const extra = usePaletteResults(open ? text : "", getAdmiralT(language)("admiral.name"));
+  const objectives = fleetObjectives.use();
+  const [managing, setManaging] = useState<ServerStore | null>(null);
+  const extra = usePaletteResults(open ? text : "", getAdmiralT(language)("admiral.name"), setManaging);
   const preview = extra.preview;
   const back = () => {
     extra.back();
@@ -191,14 +233,14 @@ export function ObjectiveSearch({
     if (!open) return providerSearchGroups;
     const query = text.trim();
     const listed = new Set(entries.map((entry) => entry.objectiveId));
-    const owners = new Map(commodores.map((row) => [row.commodoreId, row.alias || row.label]));
-    const results: PaneSearchResult[] = [];
-    for (const objective of objectives) {
+    const owners = new Map(commodores.map(({ item: row }) => [row.commodoreId, row.alias || row.label]));
+    const results: PaletteResult[] = [];
+    for (const { server, item: objective } of objectives) {
       if (listed.has(objective.id) || objective.done || isObjectiveStarted(objective)) continue;
       if (query && !fuzzyMatchPaletteLabel(objective.title, query)) continue;
       const { id, title, commodoreId } = objective;
       results.push({
-        id: `objectives:${id}`, executionMode: objective.executionMode, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
+        id: `objectives:${id}`, machine: { server }, executionMode: objective.executionMode, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
         icon: <ObjectiveNameMark objectiveRecord={{ id }} status="idle" size={20} decorative />,
         activate: () => {
           openCommanderConversation(commodoreId, id);
@@ -223,17 +265,21 @@ export function ObjectiveSearch({
     }
     return { kind: "admiral", label: admiralLabel, key: "admiral" };
   }, [admiralLabel, admiralOtherLabel, text]);
-  const sidebarLayout = useSidebarLayout();
+  // 사이드바와 같은 차례와 섹션이다.
+  const sidebar = useSidebarPlacement();
   const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();
   const zoneCommodoreId = useZoneCommodore();
-  const commodore = commodores.find((row) => row.commodoreId === (viewedCommodoreId ?? zoneCommodoreId)) ?? null;
+  const commodore = commodores.find(({ item }) => item.commodoreId === (viewedCommodoreId ?? zoneCommodoreId))?.item ?? null;
   // 이동 모드의 묶음은 사령관이다 — Theater 묶음·섹션 행은 세우지 않는다. 소유는
   // objectiveRecord.commodoreId로만 정한다(보관 항목의 theaterId는 사령관별 해시다).
-  const commodoreRunPhase = useMemo(() => new Map(commodores.map((row) => [row.commodoreId, row.run.phase] as const)), [commodores]);
+  const commodoreRunPhase = useMemo(() => new Map(commodores.map(({ item: row }) => [row.commodoreId, row.run.phase] as const)), [commodores]);
   // 구성원 이름·검색어는 보드 로스터의 역할이다 — 대화 명부 줄과 같은 출처(클러스터 구성원의 name).
   // 스토어 nested 타이틀(잘린 id) 대신 이것을 쓴다.
-  const clusterIndex = useClusterIndex();
+  const { objectiveRecordClusters } = registry;
+  const [clusterRows] = useState(() => createFleetRows(objectiveRecordClusters.subscribe, objectiveRecordClusters.get));
+  const fleetClusters = clusterRows.use();
+  const clusterIndex = useMemo(() => indexClusters(fleetClusters.map(({ item }) => item)), [fleetClusters]);
   const clusters = clusterIndex.clusters;
   const clusterRowById = useMemo(() => {
     const map = new Map<string, NonNullable<(typeof clusterIndex.rows)[number]["cluster"]["row"]>>();
@@ -260,19 +306,21 @@ export function ObjectiveSearch({
   const commodoreGroups = useMemo<readonly CommodorePaletteGroup[]>(
     () => prepareRows ? groupCommodorePaletteEntries({
         entries,
-        members: state.nestedObjectiveRecords,
+        members: states.flatMap(({ item }) => item.nestedObjectiveRecords),
         memberNames,
         query: text,
-        commodores: commodores.map((row) => ({
+        commodores: inSidebarOrder(commodores, sidebar.order).map(({ server, item: row }) => ({
+          server,
           commodoreId: row.commodoreId,
           ...(row.alias ? { alias: row.alias } : {}),
           label: row.label,
+          keyword: many ? machineLabelOf(server) : null,
         })),
         viewedCommodoreId: viewedCommodoreId ?? zoneCommodoreId,
-        recentRank: recentObjectiveRank,
+        recentRank: (objectiveId) => Math.min(...machines.map((server) => recentObjectiveRank(objectiveId, server))),
         unknownLabel: t("chrome.objectiveRecordSearch.sectionFormer"),
       }) : EMPTY_RESULTS,
-    [prepareRows, entries, state.nestedObjectiveRecords, memberNames, text, commodores, viewedCommodoreId, zoneCommodoreId, t],
+    [prepareRows, entries, states, memberNames, text, commodores, sidebar, machines, many, viewedCommodoreId, zoneCommodoreId, t],
   );
   const ownedTheaters = useMemo(() => (commodore?.theaters ?? []).filter((row) => row.status === "available").map((row) => ({ id: row.theaterId, label: row.label })), [commodore]);
   useEffect(() => {
@@ -287,9 +335,9 @@ export function ObjectiveSearch({
     () => open ? buildTheaterSectionSearchEntries(ownedTheaters, theaterSections, language) : EMPTY_RESULTS,
     [open, ownedTheaters, theaterSections, language, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const taskforces = useFleetTaskforces(open);
+  const taskforces = fleetTaskforces.use();
   const taskforceRows = useMemo(() => taskforces
-    .flatMap((taskforce) => {
+    .flatMap(({ item: taskforce }) => {
       const match = text.trim() ? fuzzyMatchPaletteLabel(taskforce.name, text) : { exactTokens: 0, score: 0 };
       return match ? [{ taskforce, match, key: `taskforce:${taskforce.id}` }] : [];
     })
@@ -315,7 +363,18 @@ export function ObjectiveSearch({
     const clusterRow = clusterRowById.get(objectiveId);
     return clusterRow === undefined || typeof clusterRow.rename === "function";
   };
-  const canRenameActiveObjective = state.activeObjectiveId === null || canRenameObjective(state.activeObjectiveId);
+  /** 그 목표의 기록과, 그것이 사는 머신의 상태. */
+  const findRecord = (objectiveId: string) => {
+    for (const { server, item } of states) {
+      const record = item.objectiveRecords.find(({ id }) => id === objectiveId) ?? item.nestedObjectiveRecords.find(({ id }) => id === objectiveId);
+      if (record) return { server, state: item, record };
+    }
+    return null;
+  };
+  // 열린 대화는 함대에 하나라 고른 목표도 한 머신에만 있다.
+  const activeId = states.find(({ item }) => item.activeObjectiveId !== null)?.item.activeObjectiveId ?? null;
+  const activeObjective = activeId === null ? null : findRecord(activeId)?.record ?? null;
+  const canRenameActiveObjective = activeId === null || canRenameObjective(activeId);
   const commands = useMemo(
     () => open ? buildPaletteCommands(state, railPanels, t, {
       canUndoLastClose: undoAvailable,
@@ -323,9 +382,10 @@ export function ObjectiveSearch({
       undoKind,
       theWorldEnabled,
       canRenameActiveObjective,
+      activeObjective,
       theaterSections: sectionEntries.map((section) => ({ theaterId: section.theaterId, sectionId: section.sectionId, pageId: section.pageId, titles: section.titles, icon: section.icon })),
     }) : EMPTY_RESULTS,
-    [open, state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, canRenameActiveObjective],
+    [open, state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, canRenameActiveObjective, activeObjective],
   );
   const recentCommandIds = useMemo(() => open ? readRecentCommandIds() : EMPTY_RESULTS, [open]);
   const commandSections = useMemo<readonly { readonly id: "recent" | PaletteCommandGroup | "matches"; readonly commands: readonly ScoredPaletteCommand[] }[]>(() => {
@@ -508,15 +568,15 @@ export function ObjectiveSearch({
       setRenameTarget(null);
       return;
     }
-    if (appliedSeedNonceRef.current === state.objectiveRecordSearchSeedNonce) return;
-    appliedSeedNonceRef.current = state.objectiveRecordSearchSeedNonce;
-    const seed = parsePaletteSeed(state.objectiveRecordSearchSeed);
+    if (appliedSeedNonceRef.current === chrome.objectiveRecordSearchSeedNonce) return;
+    appliedSeedNonceRef.current = chrome.objectiveRecordSearchSeedNonce;
+    const seed = parsePaletteSeed(chrome.objectiveRecordSearchSeed);
     setText(seed.text);
     setSelectedIndex(0);
     setActionsFor(null);
     setRenameTarget(null);
     inputRef.current?.focus();
-  }, [open, state.objectiveRecordSearchSeed, state.objectiveRecordSearchSeedNonce]);
+  }, [open, chrome.objectiveRecordSearchSeed, chrome.objectiveRecordSearchSeedNonce]);
 
   // 모드는 전역 단축키의 열림 표시로만 남는다 — ⌘K·⌘P가 같은 한 목록을 여닫는다.
   useEffect(() => {
@@ -545,7 +605,14 @@ export function ObjectiveSearch({
     resultRefs.current.get(selectedResultKey)?.scrollIntoView({ block: "nearest" });
   }, [selectedResultKey, open]);
 
-  if (!open) return null;
+  if (!open) {
+    const opener = managing && document.querySelector<HTMLElement>('[aria-controls="sidebar-emblem-menu"]');
+    return managing ? (
+      <SectionMenu anchor={opener?.getBoundingClientRect() ?? new DOMRect(16, 16, 0, 0)} opener={opener} label={t("fleet.machines")} focusFirst={false} onClose={() => setManaging(null)} dialog>
+        <ConsoleManagementSurface store={managing} onClose={() => setManaging(null)} />
+      </SectionMenu>
+    ) : null;
+  }
 
   // 사령관·지휘관·구성원·TF 이동은 좌측 사이드바와 같은 화면 문맥 디스패처("console" | "world")를 거친다.
   const contextNav = createSidebarContextNavigator({
@@ -588,7 +655,7 @@ export function ObjectiveSearch({
     closeObjectiveSearch();
   };
 
-  const selectRailResult = async (panelId: string, result: PaneSearchResult) => {
+  const selectRailResult = async (panelId: string, result: PaletteResult) => {
     if (panelId === "palette-history") {
       void result.activate();
       return;
@@ -631,8 +698,10 @@ export function ObjectiveSearch({
       if (clusterRow?.rename) {
         clusterRow.rename(trimmed);
       } else if (clusterRow === undefined) {
-        void renameObjective(target.objectiveId, trimmed)
-          .then(() => fetchObjectiveRecords(null).then(hydrateObjectiveRecords))
+        const { server } = target;
+        void renameObjective(target.objectiveId, trimmed, undefined, server)
+          .then(() => fetchObjectiveRecords(null, undefined, server))
+          .then((records) => { if (server) hydrateServerObjectiveRecords(server, records); })
           .catch(() => undefined);
       }
     }
@@ -690,7 +759,7 @@ export function ObjectiveSearch({
       case "archive-objectiveRecord": {
         previousFocusRef.current = null;
         if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-        void archiveObjectiveFromUi(action.objectiveId).then((outcome) => { if (outcome) onArchived?.(outcome); });
+        void archiveObjectiveFromUi(action.objectiveId, findRecord(action.objectiveId)?.server ?? null).then((outcome) => { if (outcome) onArchived?.(outcome); });
         break;
       }
       case "open-archive": {
@@ -721,7 +790,7 @@ export function ObjectiveSearch({
       }
       case "switch-theme": {
         if (current) break;
-        const previousTheme = state.activeTheme;
+        const previousTheme = chrome.activeTheme;
         setActiveTheme(action.theme);
         void setGlobalSettingsField("theme", action.theme).then((saved) => {
           if (!saved) setActiveTheme(previousTheme);
@@ -746,11 +815,12 @@ export function ObjectiveSearch({
         break;
       }
       case "rename-objectiveRecord": {
-        const objective = state.objectiveRecords.find((record) => record.id === action.objectiveId);
-        if (!objective || !canRenameObjective(action.objectiveId)) break;
+        const found = findRecord(action.objectiveId);
+        if (!found || !canRenameObjective(action.objectiveId)) break;
         beginPaletteRename({
           objectiveId: action.objectiveId,
-          currentTitle: objective.title,
+          server: found.server,
+          currentTitle: found.record.title,
           rowKey: commandRowKey ?? objectiveRecordResultKey(action.objectiveId),
         });
         return;
@@ -963,6 +1033,7 @@ export function ObjectiveSearch({
                 <strong><SwarmGlyph mode={result.executionMode} />{highlightText(result.title, tokens)}</strong>
                 {panelSubtitle(result) ? <small>{highlightText(panelSubtitle(result)!, tokens)}</small> : null}
               </span>
+              {result.machine ? <MachineChip server={result.machine.server} lead={result.machine.lead === true} /> : null}
               <span className="objective-search-panel-open">{t("chrome.objectiveRecordSearch.open")}</span>
             </button>
           );
@@ -990,7 +1061,7 @@ export function ObjectiveSearch({
       >
         {preview ? <div className="palette-preview">
           <button type="button" autoFocus onClick={back}>‹ {language === "ko" ? "찾기" : "Find"} {shortcutCommandLabel("console.search-objectiveRecords")}</button>
-          <h3>{preview.label}</h3>
+          <h3>{preview.label} <MachineChip server={preview.server} /></h3>
           {preview.at ? <small>{new Date(preview.at).toLocaleString(language)}</small> : null}
           {preview.previous ? <p>{preview.previous}</p> : null}
           <p className={preview.person ? "is-person" : "is-reply"}>{highlightText(preview.text, tokens)}</p>
@@ -1000,7 +1071,7 @@ export function ObjectiveSearch({
             else if (preview.kind === "commodore") selectCommodore(preview.id);
             else if (preview.kind === "taskforce") selectTaskforce(preview.id);
             else {
-              const row = [...state.objectiveRecords, ...state.nestedObjectiveRecords].find((record) => record.id === preview.id);
+              const row = findRecord(preview.id)?.record;
               if (row) selectEntry(row.commodoreId, row.id, row.parentObjectiveId ?? row.id);
             }
           }}>{language === "ko" ? "대화 열기" : "Open conversation"} ›</button>
@@ -1024,7 +1095,9 @@ export function ObjectiveSearch({
           />
         </div>
         <div className="palette-scope">
-          <span>{language === "ko" ? "사령관 · 목표 · 파일 · 명령 · 대화 내용 · 보관함" : "Commodores · Objectives · Files · Commands · Chats · Archive"}</span>
+          <span>{many
+            ? language === "ko" ? "함대 전체에서 찾아요" : "Searches the whole fleet"
+            : language === "ko" ? "사령관 · 목표 · 파일 · 명령 · 대화 내용 · 보관함" : "Commodores · Objectives · Files · Commands · Chats · Archive"}</span>
           <button type="button" className="palette-switch" onClick={() => {
             previousFocusRef.current = null;
             closeObjectiveSearch();
@@ -1093,7 +1166,8 @@ export function ObjectiveSearch({
                 );
               })() : null}
               {commodoreGroups.map((group, groupIndex) => (
-                <div className="objective-search-commodore-group" key={group.commodoreId}>
+                <MachineScope key={group.commodoreId} machine={group.server}>
+                <div className="objective-search-commodore-group">
                   {/* 묶음 사이 가는 선 — Theater 머리(h2)는 없다. 구분은 아바타와 들여쓰기만 말한다. */}
                   {groupIndex > 0 ? <div className="objective-search-group-sep" aria-hidden="true" /> : null}
                   {group.rows.map((row) => {
@@ -1106,7 +1180,7 @@ export function ObjectiveSearch({
                       const groupMark = commodoreGroupMark(group, idleArrivalIds);
                       const working = commodorePaletteWorking(groupMark, commodoreRunPhase.get(row.commodoreId) ?? null);
                       // 소속 섹션 칩 — 대화창(SpeakerName)과 같은 출처(사이드바 배치 스토어 + 사령관 아바타 톤)를 읽는다.
-                      const section = commodoreSectionName(sidebarLayout, row.commodoreId);
+                      const section = commodoreSectionName(sidebar, row.commodoreId);
                       const look = section ? resolveMongleLook(avatarBook, commodoreAvatarKey(row.commodoreId)) : null;
                       const sectionTone = look ? look.tone ?? mongleBase(look.base).tone : null;
                       return (
@@ -1134,12 +1208,15 @@ export function ObjectiveSearch({
                               </span>
                             ) : null}
                             <strong>{highlightText(row.label, tokens)}</strong>
+                            <MachineChip server={group.server} />
                             <span className="objective-search-sr-only">{t("chrome.objectiveRecordSearch.roleCommodore")}</span>
                           </span>
                           {row.context ? null : (
                             <>
                               {/* 유휴 행은 문구를 두지 않는다 — 빈 상태 열은 ▸ 자리 덕에 오른쪽 끝이 그대로다. */}
-                              {working ? (
+                              {many && group.server && !reachable.has(group.server) ? (
+                                <span className="objective-search-status">{t("fleet.disconnected")}</span>
+                              ) : working ? (
                                 <span className="objective-search-status is-running">
                                   {t("chrome.objectiveRecordSearch.commodoreWorking")}
                                 </span>
@@ -1157,7 +1234,7 @@ export function ObjectiveSearch({
                       const index = exactCount + (primaryIndexByKey.get(resultKey) ?? 0);
                       const active = index === clampedSelectedIndex;
                       // 구성원 상태도 사이드바 지휘관 행과 같은 말(CONVERSATION_ROW_PHRASE)이다.
-                      const mark = resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(record, state.objectiveRecordRuntime), objectiveId: record.id, idleArrivalIds });
+                      const mark = resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(record, findRecord(record.id)?.state.objectiveRecordRuntime ?? {}), objectiveId: record.id, idleArrivalIds });
                       return (
                         <button
                           id={resultOptionId(resultKey)}
@@ -1301,6 +1378,7 @@ export function ObjectiveSearch({
                     );
                   })}
                 </div>
+                </MachineScope>
               ))}
               {taskforceRows.map(({ taskforce, key }) => {
                 const index = exactCount + (primaryIndexByKey.get(key) ?? 0);
@@ -1408,6 +1486,7 @@ interface RowAction {
 
 interface PaletteRenameTarget {
   readonly objectiveId: string;
+  readonly server: ServerStore | null;
   readonly currentTitle: string;
   readonly rowKey: string;
 }

@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
-import { getState } from "../../../core/client/src/integration/store.js";
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { getChromeState } from "../../../core/client/src/integration/store.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useAvatarAccent } from "../../commodore/client/avatars/avatar-accent.js";
 import { openCommandBoard } from "../../flow/client/command-board-store.js";
 import { useConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
@@ -27,7 +30,7 @@ import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { openObjectiveDetail } from "./unified-detail-nav.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
 import { objectiveStatusLabel } from "./objective-status-chip.js";
-import { loadObjective, findAnyObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { loadObjective, findAnyObjective, serverOfObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 /**
  * 대화 중심 화면의 「시작 전」 목표 — 지휘관 Objective 이 아직 없는 목표를 첫 메시지가 없는 대화처럼 가운데 칸에 세운다.
@@ -108,30 +111,26 @@ function FreshWorldQuestAction({
  * 가운데 칸에 그 목표의 시작 화면을 세운다. 대화 중심 화면이 꺼져 있으면 false — 부르는 쪽이 지금까지의 표면을 연다.
  * 목표의 사령관을 함께 싣는다 — 목표의 `theaterId` 는 사령관 목표 폴더의 id 라 등록된 Theater 가 아니다. 호스트는 그 id 가 등록 Theater 가
  * 아니면 `params.commodoreId` 의 Theater 로 머리 도구모음·오른쪽 패널을 연다(이것이 없으면 오른쪽 패널이 서지 않는다).
- * `theaterId` 를 주면 보관된 완료 목표를 찾을 Theater 도 된다 — 읽어 둔 끝난 목표에 없으면(그 뒤에 완료로 보관됐다) 다시 읽고, 다 읽기 전에는 칸이 서 있다.
+ * `server`는 그 목표가 사는 머신이다. `theaterId` 를 주면 보관된 완료 목표를 찾을 Theater 도 된다 — 읽어 둔 끝난 목표에 없으면(그 뒤에 완료로 보관됐다) 다시 읽고, 다 읽기 전에는 칸이 서 있다.
  */
-export function openFreshConversation(objectiveId: string, theaterId?: string, owner?: string): boolean {
+export function openFreshConversation(objectiveId: string, server: ServerStore | null, theaterId?: string, owner?: string): boolean {
   if (!port || !port.isActive()) return false;
-  void loadObjective(objectiveId).catch(() => {});
-  const known = findObjective(objectiveId);
+  void loadObjective(objectiveId, server).catch(() => {});
+  const known = findAnyObjective(objectiveId, server);
   const target = (theaterId || undefined) ?? known?.theaterId;
   // 부르는 쪽이 사령관을 알면(출처 따라가기) 아직 읽지 못한 보관 목표에도 사령관의 사이드바를 그대로 둔다.
   const commodoreId = owner ?? known?.commodoreId;
-  const focusTitle = getState().objectiveRecordSearchOpen;
-  return port.open(FRESH_SURFACE_ID, { objectiveId, ...(focusTitle ? { focusTitle } : {}), ...(target ? { theaterId: target } : {}), ...(commodoreId ? { commodoreId } : {}) });
+  const focusTitle = getChromeState().objectiveRecordSearchOpen;
+  return port.open(FRESH_SURFACE_ID, { objectiveId, ...(focusTitle ? { focusTitle } : {}), ...(target ? { theaterId: target } : {}), ...(commodoreId ? { commodoreId } : {}) }, server);
 }
 
 /**
  * 목표의 가운데 칸을 연다 — 지휘관 Objective 이 목록에 있으면 그 대화로, 없으면 복원하지 않고 가운데 칸에 시작 화면(시작 전 목표)이나
  * 완료 화면(보관된 끝난 목표)을 세운다. 범위 넓히기는 완료 화면의 입력창이 받는다. 대화 중심 화면이 꺼져 있으면 false.
  */
-export function openObjectiveConversation(objectiveId: string, theaterId: string): boolean {
-  if (commanderLive(objectiveId)) { focusObjective(objectiveId); return true; }
-  return openFreshConversation(objectiveId, theaterId);
-}
-
-export function goToObjective(objectiveId: string, theaterId: string, _done: boolean): void {
-  openObjectiveConversation(objectiveId, theaterId);
+export function goToObjective(objectiveId: string, theaterId: string, server: ServerStore | null): boolean {
+  if (commanderLive(objectiveId, server)) { focusObjective(objectiveId, server); return true; }
+  return openFreshConversation(objectiveId, server, theaterId);
 }
 
 /** 지금 가운데 칸에 시작 화면이 선 목표. 없으면 null. */
@@ -156,13 +155,13 @@ export function subscribeFreshConversation(listener: () => void): () => void {
 
 const objectiveIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.objectiveId === "string" ? params.objectiveId : null);
 /** 살아 있는 목록에서, 없으면 읽어 둔 끝난 목표(보관)에서 — 완료 화면과 그 입력창의 보드 동작이 같은 레코드를 읽는다. */
-const findObjective = (objectiveId: string | null): Objective | null => (objectiveId === null ? null : findAnyObjective(objectiveId));
+const findObjective = (objectiveId: string | null): Objective | null => (objectiveId === null ? null : findAnyObjective(objectiveId, serverOfObjective(objectiveId)));
 const commodoreIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.commodoreId === "string" && params.commodoreId ? params.commodoreId : null);
 /** 지휘관 Objective 이 목록에 섰고 실제 시작됐거나 완료됐다 — 보관 후 복원된 미시작 휴면 레코드와 보관 describe 요약은 세지 않는다. */
-export const commanderLive = (objectiveId: string): boolean => {
-  const summary = listedObjectiveSummaries().find((item) => item.id === objectiveId);
+export const commanderLive = (objectiveId: string, server: ServerStore | null): boolean => {
+  const summary = listedObjectiveSummaries(server).find((item) => item.id === objectiveId);
   if (!summary) return false;
-  const objective = findObjective(objectiveId);
+  const objective = findAnyObjective(objectiveId, server);
   if (!objective || objective.done) return true;
   return isObjectiveStarted(objective, summary.ownActivity ?? summary.activity);
 };
@@ -236,9 +235,12 @@ function FreshProposalItem({ objective, proposal, t }: {
 
 export function FreshObjectiveBody({ objectiveId, language, onClose, composer, inChat }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined; readonly inChat?: boolean }) {
   const t = getT(language);
-  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
+  const server = useMachine();
+  const { objectiveRecordsHydrated } = useConsoleState();
+  const read = () => findAnyObjective(objectiveId, server);
+  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
-  const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => commanderLive(objectiveId));
+  const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId, server), () => commanderLive(objectiveId, server));
   const launchRows = useLaunchRows();
   const today = useLocalTodayIso();
   const surface = useConversationSurface();
@@ -251,7 +253,7 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, i
     if (!titleReady || !searchTarget) return;
     const frame = requestAnimationFrame(() => {
       const title = titleRef.current;
-      if (!title || getState().objectiveRecordSearchOpen) return;
+      if (!title || getChromeState().objectiveRecordSearchOpen) return;
       const doc = title.ownerDocument;
       if (doc.activeElement === doc.body) title.focus({ preventScroll: true });
     });
@@ -266,15 +268,15 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, i
   useEffect(() => {
     let live = true;
     setLoadState({ objectiveId, pending: true, failed: false });
-    void loadObjective(objectiveId).then(() => { if (live) setLoadState({ objectiveId, pending: false, failed: false }); }, () => { if (live) setLoadState({ objectiveId, pending: false, failed: true }); });
+    void loadObjective(objectiveId, server).then(() => { if (live) setLoadState({ objectiveId, pending: false, failed: false }); }, () => { if (live) setLoadState({ objectiveId, pending: false, failed: true }); });
     return () => { live = false; };
-  }, [objectiveId, attempt]);
+  }, [objectiveId, server, attempt]);
   // 개시·범위 넓히기·완료 뒤 메시지로 지휘관 Objective 이 서면 그 대화로 넘긴다. 목표가 사라지면(정리) 칸을 걷어 직전 대화로 돌아간다.
   // 읽는 중인지는 렌더 값이 아니라 지금 값으로 본다 — 바로 위 효과가 같은 커밋에서 다시 읽기를 시작했을 수 있다.
   useEffect(() => {
-    if (live) focusObjective(objectiveId);
+    if (live) focusObjective(objectiveId, server);
     else if ((objective === null && !waiting() && !failedNow()) || objective?.removed) onClose();
-  }, [live, objective, objectiveId, onClose, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [live, objective, objectiveId, server, onClose, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!objective) {
     if (!failed) return null;
     return (
@@ -286,6 +288,8 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, i
       </div>
     );
   }
+  // 이미 개시한 목표의 기록이 아직 오지 않았다. 오면 위에서 그 대화로 넘기므로 시작 화면을 비치지 않는다.
+  if (objective.commander.started && !objective.done && !objective.archived && !objectiveRecordsHydrated) return null;
   const met = objective.criteria.filter((criterion) => !!criterion.met).length;
   const dueDate = !objective.done ? objective.dueDate : null;
   const overdue = isDueDateOverdue(dueDate, !!objective.done, today);
@@ -467,7 +471,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
         avatarKey: objectiveRecordAvatarKey(member.id),
         role: "member" as const,
         state: memberMongleState(objective, member.id, "closed"),
-        onPress: () => { openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId, section: "members" }); },
+        onPress: () => { openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId, server: serverOfObjective(objectiveId), section: "members" }); },
       }];
     });
     return {
@@ -506,7 +510,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
         <button
           type="button"
           className="conversation-profile-link"
-          onClick={() => { close(); openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId }); }}
+          onClick={() => { close(); openObjectiveDetail({ objectiveId, commodoreId: objective.commodoreId, server: serverOfObjective(objectiveId) }); }}
         >
           {t("objectives.tabs.goal")} · {t(objective.executionMode === "solo" ? "objectives.commander.title" : "objectives.tabs.crew")}
         </button>

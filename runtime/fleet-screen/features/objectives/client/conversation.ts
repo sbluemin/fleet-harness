@@ -1,14 +1,14 @@
 import { objectiveOpenUIPort } from "./openui-ports.js";
 import type { ConversationMember, ConversationMessageVia, ConversationSpeaker, GroupConversationActions, GroupTimelineEntry, ObjectiveClusterConversation } from "../../execution/shared/conversation/types.js";
 import { MAX_OBJECTIVE_ACTIONS, type Objective, type ObjectiveAction, type ObjectiveActionKind } from "@fleet-console/protocol/features/objectives/shared/types";
-import { commodoreAliasOf } from "./commodore-host.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { objectivesEn, type ObjectiveMessageKey } from "./i18n/index.js";
 import { localized } from "./launch-control.js";
 
 /**
  * 명부 표식과 보드 행위·결정을 그룹 대화 계약으로 엮는다. 소유 사령관의 설정은 렌더 슬롯으로 제공한다.
  */
-export function objectiveConversation(objective: Objective, toneAt: (index: number) => string, openRecord?: (at: number) => void, actions?: GroupConversationActions, alias = commodoreAliasOf(objective.commodoreId)): ObjectiveClusterConversation {
+export function objectiveConversation(objective: Objective, server: ServerStore | null, toneAt: (index: number) => string, openRecord?: (at: number) => void, actions?: GroupConversationActions, alias: string | null = null): ObjectiveClusterConversation {
   const members: ConversationMember[] = objective.members.map((member, index) => ({ kind: "member", objectiveId: member.id, name: member.role, mark: { number: index + 1, tone: toneAt(index) } }));
   const events: GroupTimelineEntry[] = (objective.memberHistory ?? []).map((entry) => ({
     kind: entry.kind === "joined" ? "member-joined" : "member-left", id: `membership:${objective.id}:${entry.id}`, at: entry.at,
@@ -63,7 +63,7 @@ export function objectiveConversation(objective: Objective, toneAt: (index: numb
     if (entry && entry.at !== null) openRecord(entry.at);
   } : undefined;
   return {
-    objectiveId: objective.id, openUIOpen: objectiveOpenUIPort(objective.theaterId, objective), recordedObjective: objective.recorded === true,
+    objectiveId: objective.id, openUIOpen: objectiveOpenUIPort(objective.theaterId, server, objective), recordedObjective: objective.recorded === true,
     commodoreAlias: alias, holds: [], members, decision: null,
     events, truncated, ...(actions ? { actions } : {}), ...(openBoardAction ? { openBoardAction } : {}),
   };

@@ -9,13 +9,25 @@ import { readCommodoreCliStatus, retryCommodore } from "./commodore-state.js";
 import { commodoreCliFailure } from "./commodore-chat.js";
 import { getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";
 import { CLI_AUTH_CHANGED_CHANNEL } from "@fleet-console/protocol/features/models/shared/oauth";
-import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeServerConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
+import { useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import { useMachineLabel } from "../../../core/client/src/runtime/machine-label.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { openModelsPage } from "../../models/client/models-page-nav.js";
 
 type T = Translate<CommodoreMessageKey>;
 
-/** Claude 로그인 카드의 지금 — 번들 스토어의 Claude 칸. 값이 바뀔 때만 새 상태다. */
-const claudeLoginPhase = () => getLoginStates().claude.phase;
+/** 안내에 적는 머신 이름. 이 컴퓨터 하나뿐이면 적지 않는다. */
+function useCliMachineName(machine: ServerStore | null): string | null {
+  const label = useMachineLabel(machine);
+  const many = useFleetMachines().length > 1;
+  return machine && (many || machine.kind !== "home") ? label : null;
+}
+
+/** 머신 이름이 있으면 그 이름을 넣은 문장을 쓴다. */
+const cliText = (t: T, key: string, machine: string | null): string => t(`commodore.cli.${key}${machine ? ".on" : ""}` as CommodoreMessageKey, machine ? { machine } : {});
 
 /** Claude Code 설치 안내 — 「설치 방법」이 여는 공식 문서. */
 const CLAUDE_CODE_INSTALL_URL = "https://docs.claude.com/en/docs/claude-code/setup";
@@ -36,6 +48,7 @@ export function useCliStatusProbe(
   failure: "missing" | "signedout" | null,
   readStatus: (signal?: AbortSignal) => Promise<ChatCliGateStatus>,
 ) {
+  const machine = useMachine();
   const [status, setStatus] = useState<ChatCliGateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const generation = useRef(0);
@@ -57,7 +70,7 @@ export function useCliStatusProbe(
         if (abortRef.current === controller) abortRef.current = null;
         if (generation.current === current) setChecking(false);
       });
-  }, [scopeKey, enabled]);
+  }, [scopeKey, enabled, machine]);
   // 대상이 바뀌면 이전 판정을 버리고 다시 묻는다 — 남의 상태로 새 대화를 막지 않는다.
   useEffect(() => {
     generation.current += 1;
@@ -69,7 +82,7 @@ export function useCliStatusProbe(
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [scopeKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps -- check는 같은 두 값의 함수다.
+  }, [check]);
   // 최신 실패가 CLI 원인으로 새로 바뀌면 다시 읽는다 — 처음 실패로 화면이 설 때는 위의 첫 읽기가 이미 맡는다.
   const previousFailure = useRef(failure);
   useEffect(() => {
@@ -78,7 +91,9 @@ export function useCliStatusProbe(
     if (failure !== null && failure !== previous) check();
   }, [failure, check]);
   // 로그인 카드가 성공하면 채팅이 쓰는 CLI 로그인도 그 자리에서 바뀐다 — 상태를 다시 읽어 막힌 입력을 푼다(C1-2).
-  const loginPhase = useSyncExternalStore(subscribeLogins, claudeLoginPhase, claudeLoginPhase);
+  const subscribeLogin = useCallback((listener: () => void) => subscribeLogins(machine, listener), [machine]);
+  const readLoginPhase = () => getLoginStates(machine).claude.phase;
+  const loginPhase = useSyncExternalStore(subscribeLogin, readLoginPhase, readLoginPhase);
   const previousLoginPhase = useRef(loginPhase);
   useEffect(() => {
     const previous = previousLoginPhase.current;
@@ -86,12 +101,13 @@ export function useCliStatusProbe(
     if (previous !== "signed_in" && loginPhase === "signed_in") check();
   }, [loginPhase, check]);
   // 다른 창이나 터미널에서 바뀐 인증과 CLI 로그아웃도 현재 대화의 입력 가능 여부에 반영한다.
-  useEffect(() => enabled ? subscribeConsoleChannel(CLI_AUTH_CHANGED_CHANNEL, check) : undefined, [enabled, check]);
+  useEffect(() => enabled && machine ? subscribeServerConsoleChannel(machine, CLI_AUTH_CHANGED_CHANNEL, check) : undefined, [enabled, machine, check]);
   return { status, checking, recheck: check };
 }
 
 export function useCommodoreCliStatus(commodoreId: string, enabled: boolean, failure: "missing" | "signedout" | null = null, model = "") {
-  return useCliStatusProbe(`${commodoreId}:${model}`, enabled && !!commodoreId, failure, (signal) => readCommodoreCliStatus(commodoreId, signal));
+  const server = useMachine();
+  return useCliStatusProbe(`${commodoreId}:${model}`, enabled && !!commodoreId, failure, (signal) => readCommodoreCliStatus(commodoreId, signal, server));
 }
 
 type BlockedCliStatus = Exclude<ChatCliGateStatus, "ready">;
@@ -112,22 +128,22 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
   readonly recheck: () => void;
   readonly subject?: "commodore" | "commander";
 }) {
+  const machine = useMachine();
+  const name = useCliMachineName(machine);
   const cause = cliGateBlocks(status) ? status : null;
   if (!cause) return null;
-  const bodyKey = (cause === "agy-missing" || cause === "codex-missing" ? `commodore.cli.gate.${cause}.body` : subject === "commander"
-    ? `commodore.cli.gate.commander.${cause}.body`
-    : `commodore.cli.gate.${cause}.body`) as CommodoreMessageKey;
+  const bodyKey = cause !== "agy-missing" && cause !== "codex-missing" && subject === "commander" ? `gate.commander.${cause}.body` : `gate.${cause}.body`;
   return (
     <div className="objectives-commodore-cli-gate" role="status">
       <span className="objectives-commodore-cli-gate-dot" aria-hidden="true" />
       <div className="objectives-commodore-cli-gate-copy">
-        <b>{t(`commodore.cli.gate.${cause}.title` as CommodoreMessageKey)}</b>
-        <span>{t(bodyKey)}</span>
+        <b>{cliText(t, `gate.${cause}.title`, name)}</b>
+        <span>{cliText(t, bodyKey, name)}</span>
         <div className="objectives-commodore-cli-gate-actions">
           {cause === "agy-missing" || cause === "codex-missing" ? null : cause === "missing" ? (
             <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
           ) : (
-            <button type="button" className="objectives-btn is-small" onClick={openCommodoreLoginCard}>{t("commodore.cli.action.login")}</button>
+            <button type="button" className="objectives-btn is-small" onClick={() => openCommodoreLoginCard(machine)}>{cliText(t, "action.login", name)}</button>
           )}
           <button type="button" className="objectives-commodore-text-button" disabled={checking} onClick={recheck}>{t("commodore.cli.action.recheck")}</button>
         </div>
@@ -152,16 +168,18 @@ export function CliFailureCard({ t, cause, model, onResend, canResend = true }: 
   readonly onResend?: () => void;
   readonly canResend?: boolean;
 }) {
+  const machine = useMachine();
+  const name = useCliMachineName(machine);
   const effective = resolveCliFailureCause(cause, model);
   return (
     <div className="objectives-commodore-cli-card" role="status">
       <b>{t(`commodore.cli.fail.${effective}.title` as CommodoreMessageKey)}</b>
-      <p>{t(`commodore.cli.fail.${effective}.body` as CommodoreMessageKey)}</p>
+      <p>{cliText(t, `fail.${effective}.body`, name)}</p>
       <div className="objectives-commodore-cli-card-actions">
         {effective === "agy-missing" || effective === "codex-missing" ? null : effective === "missing" ? (
           <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
         ) : (
-          <button type="button" className="objectives-btn is-small" onClick={openCommodoreLoginCard}>{t("commodore.cli.action.login")}</button>
+          <button type="button" className="objectives-btn is-small" onClick={() => openCommodoreLoginCard(machine)}>{cliText(t, "action.login", name)}</button>
         )}
         {onResend && canResend ? (
           <button type="button" className="objectives-commodore-text-button" onClick={onResend}>{t("commodore.cli.action.resend")}</button>
@@ -182,9 +200,10 @@ export function CommodoreCliFailureCard({ t, commodoreId, model, entries, onFail
   readonly entries: readonly CommodoreTranscriptEntry[];
   readonly onFail: (error: unknown) => void;
 }) {
+  const server = useMachine();
   const cause = commodoreCliFailure(entries);
   if (!cause) return null;
-  return <CliFailureCard t={t} cause={cause} {...(model ? { model } : {})} onResend={() => { void retryCommodore(commodoreId).catch(onFail); }} />;
+  return <CliFailureCard t={t} cause={cause} {...(model ? { model } : {})} onResend={() => { void retryCommodore(commodoreId, server).catch(onFail); }} />;
 }
 
 export function openClaudeInstallGuide(): void {
@@ -192,7 +211,8 @@ export function openClaudeInstallGuide(): void {
   window.open(CLAUDE_CODE_INSTALL_URL, "_blank", "noopener,noreferrer");
 }
 
-/** 채팅에서도 두 화면이 공유하는 CLI 로그인 카드를 연다. */
-export function openCommodoreLoginCard(): void {
+/** 그 머신이 골라진 「모델」 화면의 공급자 연결을 연다. */
+export function openCommodoreLoginCard(machine: ServerStore | null): void {
+  chooseMachine(machine);
   openModelsPage("providers");
 }

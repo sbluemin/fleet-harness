@@ -182,7 +182,7 @@ describe("console data upgrade", () => {
     // 모델 설정도 이름이 settings.json이라 함께 막힌다. 둘 다 옛 자리의 것을 쓰며 켜진다.
     const started = oldConsole();
     expect(upgradeWithout(started, "settings.json")).toBe("");
-    expect(createWorkbenchStore(() => path.join(started.dir, "workbench.json")).load().sidebar.order).toEqual([B, A]);
+    expect(createWorkbenchStore(() => path.join(started.dir, "workbench.json")).load().sidebar?.order).toEqual([B, A]);
     expect(JSON.parse(started.read("settings.json"))).toEqual(oldSettings);
     expect(fs.existsSync(path.join(started.dir, "conversation-workbench.json"))).toBe(true);
     started.upgrade();

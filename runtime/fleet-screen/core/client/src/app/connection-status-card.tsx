@@ -6,8 +6,7 @@ import { useT } from "../i18n/index.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
 import { ServerAdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
 import { FleetAttention, useFleetRow } from "../../../../features/workbench/client/sidebar/fleet-row.js";
-import { MachineIcon } from "../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
-import { selectFleet, useFleetName, useFleets, type Fleet } from "../runtime/fleets.js";
+import { useFleetName, useFleets, type Fleet } from "../runtime/fleets.js";
 import { emitServerAddNotice } from "../runtime/server-navigation.js";
 import {
   useScreenSlots,
@@ -130,34 +129,18 @@ export function AddServerForm({
   );
 }
 
-/** 사이드바가 없는 화면에서 다른 곳으로 건너가는 줄. 같은 함대의 본체와 켜진 머신이 먼저, 그다음 다른 함대가 선다. */
-function StoppedCardFleets({ store }: { readonly store: ServerStore }) {
+/** 사이드바가 없는 화면에서 다른 함대로 건너가는 줄. */
+function StoppedCardFleets() {
   const registry = useServerRegistry();
-  const slots = useScreenSlots();
   const t = useT();
   const { fleets, current } = useFleets();
-  const rows = fleets.filter((fleet) => fleet !== current || fleet.lead !== store);
-  const machines = current?.machines.filter((machine) => machine !== store && machine !== current.lead) ?? [];
-  if (rows.length === 0 && machines.length === 0) return null;
+  const rows = fleets.filter((fleet) => fleet !== current);
+  if (rows.length === 0) return null;
   return (
     <nav className="screen-status-switcher" aria-label={t("fleet.menu")}>
-      {machines.map((machine) => <StoppedCardMachineRow key={machine.id} store={machine} onSelect={() => registry.select(machine.id)} />)}
       {rows.map((fleet) => <StoppedCardFleetRow key={fleet.id} fleet={fleet} fleets={fleets}
-        onSelect={() => { if (fleet === current) registry.select(fleet.id); else selectFleet(registry, slots, fleet); }} />)}
+        onSelect={() => registry.openFleet(fleet.id)} />)}
     </nav>
-  );
-}
-
-/** 본체가 멈춰도 같은 함대의 살아 있는 머신으로는 건너갈 수 있다. */
-function StoppedCardMachineRow({ store, onSelect }: { readonly store: ServerStore; readonly onSelect: () => void }) {
-  const label = useSlotValue(store.connection.label);
-  const status = useSlotValue(store.connection.status);
-  if (status !== "open") return null;
-  return (
-    <button type="button" className="screen-status-switch-btn" data-server-id={store.id} data-status={status} onClick={onSelect}>
-      <span className="screen-status-switch-machine" aria-hidden="true"><MachineIcon /></span>
-      <span className="screen-status-switch-label">{label}</span>
-    </button>
   );
 }
 
@@ -276,7 +259,7 @@ export function StoppedConnectionCard({
         <AddServerForm
           submitLabel={t("screen.status.repairSubmit")}
           placeholder={t("screen.status.repairPlaceholder")}
-          onAdded={(id) => serverRegistry.select(id)}
+          onAdded={(id) => serverRegistry.openFleet(id)}
           onAddNotice={handleAddNotice}
           actions={manageButton}
         />
@@ -289,9 +272,9 @@ export function StoppedConnectionCard({
       ) : null}
       {canAdd && adding ? (
         <AddServerForm submitLabel={t("screen.addDialog.connect")} placeholder={t("screen.empty.addPlaceholder")}
-          onAdded={id => serverRegistry.select(id)} onAddNotice={handleAddNotice} />
+          onAdded={id => serverRegistry.openFleet(id)} onAddNotice={handleAddNotice} />
       ) : null}
-      {scoped ? null : <StoppedCardFleets store={store} />}
+      {scoped ? null : <StoppedCardFleets />}
       {managing && <ConsoleManagementSurface key={store.id} store={store} onClose={() => setManaging(false)} />}
     </div>
   );

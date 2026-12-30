@@ -7,13 +7,14 @@ import type { BrowserChatPreview } from "@fleet-console/protocol/features/browse
 import { decodeRemoteStreamPacket, encodeRemoteStreamPacket } from "@fleet-console/protocol/foundation/remote-stream/wire";
 
 import {
-  bindActiveServerForTest,
   bindScreenSlotsForTest,
   bindTestStorage,
   createFakeManagedConsoleControls,
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 const channels = new Map<string, Set<(payload: unknown) => void>>();
@@ -21,19 +22,12 @@ vi.mock("../../../core/client/src/integration/objective-records-sse.js", async (
   const actual = await importOriginal<typeof import("../../../core/client/src/integration/objective-records-sse.js")>();
   return {
     ...actual,
-    subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
-      const set = channels.get(channel) ?? new Set();
-      set.add(listener);
-      channels.set(channel, set);
-      return () => { set.delete(listener); };
-    },
     subscribeServerConsoleChannel: (_store: unknown, channel: string, listener: (payload: unknown) => void) => {
       const set = channels.get(channel) ?? new Set();
       set.add(listener);
       channels.set(channel, set);
       return () => { set.delete(listener); };
     },
-    subscribeConsoleReconnect: () => () => undefined,
   };
 });
 const emitChannel = (channel: string, payload: unknown) => {
@@ -42,10 +36,10 @@ const emitChannel = (channel: string, payload: unknown) => {
 
 const { ComputerScreenShareProvider } = await import("../../computer-use/client/computer-screen-share.js");
 const {
+  browserPageSurfaceOf,
   openBrowserHandoffTab,
   openBrowserWindow,
   resetBrowserSurfaceStateForTests,
-  resolveActiveBrowserPageSurface,
 } = await import("./browser-surface.js");
 const { BrowserHandoffReturnStrip, BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
 const { resolveCommodoreBrowserPreviewSpeakers } = await import("../../commodore/client/commodore-conversation.js");
@@ -228,7 +222,7 @@ function setupManagedDesktop(
   });
   const store = createServerStore({ connection, screenStorage: testStorage.storage });
   cleanups.push(() => store.dispose());
-  cleanups.push(bindActiveServerForTest(store));
+  cleanups.push(bindFleetForTest(store));
   return { pages: fake.pages, managed, store };
 }
 
@@ -260,7 +254,7 @@ describe("BrowserTabPreviewCard", () => {
       return new Response(null, { status: 404 });
     });
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={(previews) => (
           resolveCommodoreBrowserPreviewSpeakers({
             previews, commodoreId: CMD_1, commodoreLabel: "Bori", language: "en", boardObjectives: [], clusters: [],
@@ -360,7 +354,7 @@ describe("BrowserTabPreviewCard", () => {
 
     const { managed } = setupManagedDesktop(request, { managedTargets: ["other-server"], withPages: true, withManaged: true });
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
@@ -478,7 +472,7 @@ describe("BrowserTabPreviewCard", () => {
     const selectSpaceSpy = vi.spyOn(pages!, "selectSpace");
 
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserTabPreviewCard commodoreId={CMD_1} className="is-commodore" resolveActors={resolveActors} />
       </ComputerScreenShareProvider>,
     );
@@ -672,7 +666,7 @@ describe("BrowserTabPreviewCard", () => {
 
     const { managed } = setupManagedDesktop(request);
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
@@ -798,7 +792,7 @@ describe("BrowserTabPreviewCard", () => {
     const { pages, managed } = setupManagedDesktop(request);
     const selectSpaceSpy = vi.spyOn(pages!, "selectSpace");
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
@@ -905,7 +899,7 @@ describe("BrowserTabPreviewCard", () => {
 
     const { managed } = setupManagedDesktop(request);
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
@@ -1019,10 +1013,10 @@ describe("BrowserTabPreviewCard", () => {
       return new Response(null, { status: 404 });
     });
 
-    const { pages, managed } = setupManagedDesktop(request);
+    const { pages, managed, store } = setupManagedDesktop(request);
     const selectSpaceSpy = vi.spyOn(pages!, "selectSpace");
     const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+      <ComputerScreenShareProvider managed={managed}>
         <BrowserHandoffReturnStrip commodoreId={CMD_1} />
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
@@ -1030,9 +1024,9 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks(10);
 
     // 1. Browser was open on Alpha's example.org (different from Alpha's working tab example.com).
-    const surface = resolveActiveBrowserPageSurface()!;
+    const surface = browserPageSurfaceOf(store)!;
     act(() => {
-      openBrowserWindow();
+      openBrowserWindow(store);
       pages!.setPresentation(surface, "detached");
       emitChannel("browser:state", {
         browserId: "global",
@@ -1058,7 +1052,7 @@ describe("BrowserTabPreviewCard", () => {
 
     // Open Beta's handoff tab, then return control -> no forced switch, return button points to actual previous tab (example.org).
     await act(async () => {
-      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta");
+      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta", store);
     });
     tabSelectBodies.length = 0;
     selectSpaceSpy.mockClear();
@@ -1134,7 +1128,7 @@ describe("BrowserTabPreviewCard", () => {
       });
     });
     await act(async () => {
-      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta");
+      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta", store);
     });
     act(() => {
       emitChannel("browser:state", {
@@ -1194,7 +1188,7 @@ describe("BrowserTabPreviewCard", () => {
       });
     });
     await act(async () => {
-      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta");
+      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta", store);
     });
     act(() => {
       emitChannel("browser:state", {
@@ -1237,7 +1231,7 @@ describe("BrowserTabPreviewCard", () => {
     });
     await flushMicrotasks(4);
     await act(async () => {
-      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta");
+      await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta", store);
     });
     act(() => {
       pages!.setPresentation(surface, "detached");
@@ -1271,11 +1265,11 @@ it("creates a work tab only in the chosen chat’s space and leaves a personal b
   const url = "https://docs.example.com/guide";
   const personal = { id: "personal", spaceId: "default", url: "about:blank" };
   const writes: unknown[] = [];
-  setupManagedDesktop(async (path, init) => {
+  const { store } = setupManagedDesktop(async (path, init) => {
     if (init?.method === "POST") writes.push([path, JSON.parse(String(init.body))]);
     return Response.json({ activeTabId: personal.id, tabs: [personal] });
   });
-  publishBrowserEngine(readBrowserEngineBody({ available: true, surfaceMode: "native" })!);
+  publishBrowserEngine(readBrowserEngineBody({ available: true, surfaceMode: "native" }, store)!, store);
   function Chat() {
     const { choose, card } = useLinkOpenChoice({ language: "en", commodoreId: CMD_2 });
     return <><button onClick={() => choose(url, { x: 80, y: 80 })}>Link</button>{card}</>;
@@ -1310,8 +1304,8 @@ it("keeps composer tab references in the conversation owner’s space as browser
   };
   let finishStatus!: (response: Response) => void;
   const pendingStatus = new Promise<Response>((resolve) => { finishStatus = resolve; });
-  setupManagedDesktop(async (path) => path.endsWith("/state") ? Response.json(state) : pendingStatus);
-  publishBrowserEngine(readBrowserEngineBody(state)!);
+  const { store } = setupManagedDesktop(async (path) => path.endsWith("/state") ? Response.json(state) : pendingStatus);
+  publishBrowserEngine(readBrowserEngineBody(state, store)!, store);
   let latestTools: ReturnType<typeof useComposerTools> | null = null;
   function Probe() {
     const tools = useComposerTools(CMD_1, true);
@@ -1380,7 +1374,7 @@ it("keeps composer tab references in the conversation owner’s space as browser
   act(() => emitChannel("browser:state", { ...state, activeTabId: other.id, tabs: [other] }));
   expect(tabs()).toEqual([]);
 
-  // The second Console has the same IDs, but a different page and different permissions.
+  // The second machine has the same IDs, but a different page and different permissions.
   const storage = bindTestStorage();
   cleanups.push(() => storage.unbind());
   const ready = { enabled: true, supported: true, helperAvailable: true, missingPermissions: [], selfCheckFailed: false };
@@ -1392,7 +1386,11 @@ it("keeps composer tab references in the conversation owner’s space as browser
   });
   const server = createServerStore({ connection, screenStorage: storage.storage });
   cleanups.push(() => server.dispose());
-  act(() => { cleanups.push(bindActiveServerForTest(server)); });
+  act(() => {
+    cleanups.push(bindFleetForTest([store, server]));
+    publishBrowserEngine(readBrowserEngineBody(state, server)!, server);
+    root!.render(<MachineScope machine={server}><Probe /></MachineScope>);
+  });
   await flushMicrotasks();
   finishStatus(Response.json(ready));
   await flushMicrotasks();

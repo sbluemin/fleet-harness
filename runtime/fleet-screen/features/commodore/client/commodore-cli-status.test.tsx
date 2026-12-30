@@ -4,6 +4,12 @@ import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createFakeDeviceStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { getChosenMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import { MachineScope } from "../../../core/client/src/runtime/machine-scope.js";
+import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { getT } from "./i18n/index.js";
 
 const readStatus = vi.hoisted(() => vi.fn());
@@ -22,7 +28,7 @@ vi.mock("../../models/client/models-page-nav.js", () => ({ openModelsPage: openP
 vi.mock("../../quota/client/provider-login.js", () => ({
   startLogin: beginLogin,
   getLoginStates: () => ({ claude: { phase: login.phase } }),
-  subscribeLogins: (listener: () => void) => { login.listeners.add(listener); return () => { login.listeners.delete(listener); }; },
+  subscribeLogins: (_machine: unknown, listener: () => void) => { login.listeners.add(listener); return () => { login.listeners.delete(listener); }; },
 }));
 
 const { CliFailureCard, CommodoreCliGate, useCliStatusProbe, useCommodoreCliStatus } = await import("./commodore-cli-status.js");
@@ -89,14 +95,27 @@ describe("commodore CLI status gate", () => {
     expect(seen).toBe("signedout");
   });
 
-  it("lets the user choose a provider account rather than starting Claude login from the status line", async () => {
+  it("names the Commodore's machine and signs in on that machine's provider list", async () => {
     const t = getT("en");
-    root = mount(createElement(CommodoreCliGate, { t, status: "signedout", checking: false, recheck: () => undefined }));
-    const signIn = [...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in");
-    expect(signIn).toBeTruthy();
-    act(() => signIn!.click());
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const [home, box] = [{ id: "home", kind: "home" as const }, { id: "box", kind: "remote" as const, fleetId: "home", label: "build-server" }]
+      .map((option) => createServerStore({ connection: createFakeServerConnection({ ...option, status: "open" }), screenStorage: storage })) as [ServerStore, ServerStore];
+    const unbind = bindFleetForTest([home, box]);
+    const gate = (status: "missing" | "signedout") => createElement(MachineScope, { machine: box, children: createElement(CommodoreCliGate, { t, status, checking: false, recheck: () => undefined }) });
+    root = mount(gate("missing"));
+    expect(document.body.textContent).toContain("claude on build-server");
+    expect(document.body.textContent).not.toContain("this computer");
+    act(() => { root!.render(gate("signedout")); });
+    act(() => { [...document.querySelectorAll("button")].find((button) => button.textContent === "Sign in on build-server")!.click(); });
     expect(beginLogin).not.toHaveBeenCalled();
     expect(openPanel).toHaveBeenCalledWith("providers");
+    expect(getChosenMachine()).toBe(box);
+    act(() => { root!.unmount(); });
+    root = null;
+    unbind();
+    home.dispose();
+    box.dispose();
+    storage.dispose();
   });
 
   it("renders the shared CliFailureCard for missing and signedout causes without a CLI path picker", () => {

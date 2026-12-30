@@ -1930,9 +1930,8 @@ html[data-view-mode="mobile"] .app-toast-action {
 :root[data-view-mode="mobile"] .screen-status-card > p { font-size: var(--m-fs-secondary); }
 .mobile-server-sheet-row:has([aria-current="true"]) { background: var(--m-selected); }
 /* 같은 함대의 다른 머신에 있는 사령관 — 머리글 없이 이어 붙고, 꺼졌을 때만 흐려진다. */
-.mobile-machine-name { flex: none; max-width: 50%; overflow: hidden; color: var(--m-text-faint); font-size: var(--m-fs-meta); font-weight: var(--weight-regular); text-overflow: ellipsis; white-space: nowrap; }
-.mobile-machine-rows .mobile-conv-round > svg { width: 20px; height: 20px; }
-.mobile-machine-rows.is-off :is(.mobile-conv-row-av, .mobile-conv-row-title, .mobile-conv-row-sub) { opacity: 0.5; }
+.is-machine-off .mobile-conv-round > svg { width: 20px; height: 20px; }
+.is-machine-off :is(.mobile-conv-row-av, .mobile-conv-row-title, .mobile-conv-row-sub) { opacity: 0.5; }
 
 .mobile-server-sheet-row .mobile-sheet-row-main { gap: 12px; padding-right: 4px; }
 .mobile-server-sheet-row[data-status="closed"] .mobile-sheet-row-copy small { color: var(--warn-ink); }

@@ -1,14 +1,13 @@
 import * as React from "react";
 
-import { useStoreSnapshot } from "@fleet-console/ui/store";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
 import { ProviderAccounts, providerAccounts, CurrentAccount } from "../../quota/client/codex-accounts.js";
 import type { CodexAccountsDto, ProviderDto } from "@fleet-console/protocol/features/models/shared/quota";
-import { startLogin, getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";
+import { startLogin, useLoginStates } from "../../quota/client/provider-login.js";
 import { CliAuthControls, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
+import { holdQuotaSummary, providerDtoOf, useQuotaSummary } from "../../quota/client/summary-store.js";
 import { SettingsGroup } from "../../settings/client/preferences-context.js";
 import {
   loadSystemPromptSettings,
@@ -17,7 +16,7 @@ import {
 } from "../../settings/client/execution-settings.js";
 import { loadModelAuth, signInModel, signOutModel, useModelAuthStore, type ModelAuthProviderState } from "./model-auth.js";
 import { launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
-import { getModelsT } from "./i18n.js";
+import { getModelsT, readableError } from "./i18n.js";
 import { compareModelProviders } from "./model-provider-order.js";
 
 const PROVIDER_LABEL = {
@@ -50,21 +49,21 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
 
 /** 모델 페이지 「공급자 연결」 — OAuth 로그인과 API 키 입력 모두 해당 공급자 행에서 진행한다. */
 export function ModelProviderList({ title, note, stageSearch }: { readonly stageSearch?: string; readonly title?: string; readonly note?: string } = {}): React.ReactElement {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const locale = useTerminalLocale();
   const t = getT(locale);
-  React.useEffect(() => holdQuotaSummary(), [activeServer]);
+  React.useEffect(() => holdQuotaSummary(machine), [machine]);
   const settings = useSystemPromptSettingsStore();
   const auth = useModelAuthStore();
-  const { data: quota } = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
+  const { data: quota } = useQuotaSummary();
   const state = settings.state;
 
   React.useEffect(() => {
     const controller = new AbortController();
-    void loadSystemPromptSettings(controller.signal);
-    void loadModelAuth(controller.signal, activeServer);
+    void loadSystemPromptSettings(controller.signal, machine);
+    void loadModelAuth(controller.signal, machine);
     return () => controller.abort();
-  }, [activeServer]);
+  }, [machine]);
 
   const heading = title ?? t("terminal.settings.modelProviders");
   const flat = stageSearch !== undefined;
@@ -92,8 +91,8 @@ export function ModelProviderList({ title, note, stageSearch }: { readonly stage
   const content = (
     <>
       {note ? <p className="global-settings-help models-providers-note">{note}</p> : null}
-      {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
-      {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
+      {settings.error ? <p className="global-settings-error" role="alert">{readableError(getModelsT(locale), settings.error)}</p> : null}
+      {auth.error ? <p className="global-settings-error" role="alert">{readableError(getModelsT(locale), auth.error)}</p> : null}
       {providers.map((provider) => (
         <ProviderLoginRow
           key={provider.id}
@@ -128,8 +127,8 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
   const locale = useTerminalLocale();
   const t = getT(locale);
   const quotaT = getQuotaT(locale);
-  const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
-  const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
+  const machine = useMachine();
+  const logins = useLoginStates();
   const accountProvider = provider.id === "codex" || provider.id === "claude" ? provider.id : null;
   const active = accountProvider !== null && logins[accountProvider].phase !== "idle";
   const expired = status === "expired";
@@ -139,7 +138,7 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
   const listId = React.useId();
   return (
     <div className="models-login-row" hidden={hidden}>
-      {accountProvider && accounts && quotaApi ? (
+      {accountProvider && accounts ? (
         <button type="button" className="quota-account-toggle models-codex-toggle" aria-expanded={expanded}
           aria-controls={listId} onClick={() => setExpanded(!expanded)}>
           <ProviderMark provider={provider.id} />
@@ -159,18 +158,17 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
       {provider.id === "antigravity" ? (
         <CliAuthControls
           provider={provider.id}
-          api={quotaApi}
           status={status}
           {...(quotaProvider !== undefined ? { quota: quotaProvider } : {})}
           layout="models"
           t={quotaT}
         />
       ) : <span className="models-login-control">
-        {accountProvider && accounts && quotaApi ? (
+        {accountProvider && accounts ? (
           <>
             {!active && <button type="button" className="models-add-button" onClick={() => {
               setExpanded(true);
-              void startLogin(quotaApi, accountProvider, { mode: accounts.rows.length ? "add" : "primary" });
+              void startLogin(machine, accountProvider, { mode: accounts.rows.length ? "add" : "primary" });
             }}>
               {accounts.rows.length ? `+ ${quotaT("quota.accounts.add")}` : quotaT("quota.login.action")}
             </button>}
@@ -182,9 +180,9 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
         ) : active ? null : needsLogin ? (
           <>
             <span className="models-login is-needed">{t("terminal.settings.modelPoolNeedsLogin")}</span>
-            <button type="button" className="models-add-button" disabled={!quotaApi}
+            <button type="button" className="models-add-button"
               title={expired ? loginExpiredBody(accountProvider, quotaT) : quotaT(LOGIN_BODY_KEY[accountProvider])}
-              onClick={() => { if (quotaApi) void startLogin(quotaApi, accountProvider); }}>
+              onClick={() => { void startLogin(machine, accountProvider); }}>
               {quotaT(expired ? "quota.login.action.again" : "quota.login.action")}
             </button>
           </>
@@ -192,11 +190,11 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
           <span className="models-login">{t("terminal.settings.modelPoolSignedIn")}</span>
         )}
       </span>}
-      {active && accountProvider && quotaApi !== null ? (
-        <ProviderLoginProgress api={quotaApi} provider={accountProvider} login={logins[accountProvider]} t={quotaT} />
+      {active && accountProvider ? (
+        <ProviderLoginProgress provider={accountProvider} login={logins[accountProvider]} t={quotaT} />
       ) : null}
-      {accountProvider && accounts && quotaApi && <div id={listId} className="models-codex-accounts" hidden={!expanded}>
-        <ProviderAccounts provider={accountProvider} key={quotaServerGeneration()} accounts={accounts} api={quotaApi} t={quotaT} signingIn={active} />
+      {accountProvider && accounts && <div id={listId} className="models-codex-accounts" hidden={!expanded}>
+        <ProviderAccounts provider={accountProvider} accounts={accounts} t={quotaT} signingIn={active} />
       </div>}
     </div>
   );
@@ -204,7 +202,7 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
 
 /** 진행 중인 로그인에만 만료 시계와 로그인 완료 후 한도 갱신을 연결한다. */
 function ProviderLoginProgress(props: Omit<React.ComponentProps<typeof LoginProgress>, "now">) {
-  const { now } = useQuotaData(props.api);
+  const { now } = useQuotaData();
   return (
     <div className="quota-connect-card" data-provider={props.provider}>
       <LoginProgress {...props} now={now} />
@@ -218,26 +216,23 @@ function ApiKeyLoginControl({ credential, name, busy }: {
   readonly name: string;
   readonly busy: boolean;
 }): React.ReactElement {
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerRef = React.useRef(activeServer);
-  activeServerRef.current = activeServer;
+  const machine = useMachine();
   const t = getT(useTerminalLocale());
   const [apiKey, setApiKey] = React.useState("");
-  const afterChange = (originServer: typeof activeServer) => (ok: boolean): void => {
-    if (!ok || activeServerRef.current !== originServer) return;
+  const afterChange = (ok: boolean): void => {
+    if (!ok) return;
     setApiKey("");
     // 카탈로그 공급자의 로그인 상태는 설정 상태가 나른다. 키가 바뀌면 다시 읽는다.
-    void loadSystemPromptSettings();
+    void loadSystemPromptSettings(undefined, machine);
   };
   return credential.signedIn ? (
-    <button type="button" className="models-signout" disabled={busy} onClick={() => { const origin = activeServer; void signOutModel(credential.provider, origin).then(afterChange(origin)); }}>
+    <button type="button" className="models-signout" disabled={busy} onClick={() => { void signOutModel(credential.provider, machine).then(afterChange); }}>
       {busy ? t("terminal.auth.working") : t("terminal.auth.signOut")}
     </button>
   ) : (
     <form className="models-key-form" onSubmit={(event) => {
       event.preventDefault();
-      const origin = activeServer;
-      void signInModel(credential.provider, apiKey, origin).then(afterChange(origin));
+      void signInModel(credential.provider, apiKey, machine).then(afterChange);
     }}>
       <input type="password" className="models-key-input" placeholder={t("terminal.auth.apiKey")} value={apiKey} autoComplete="off" spellCheck={false} disabled={busy} aria-label={t("terminal.auth.apiKeyAria", { name })} onChange={(event) => setApiKey(event.target.value)} />
       <button type="submit" className="models-add-button" disabled={busy || apiKey.trim().length === 0}>{busy ? t("terminal.auth.verifying") : t("terminal.auth.signIn")}</button>

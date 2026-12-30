@@ -1,3 +1,4 @@
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
@@ -33,6 +34,7 @@ export function CommodoreMobileMemory({ t, theaterId, trail, onOpen, onTrim, lea
   /** 기억 아래 섹션(「목표 기록」) — 항목을 읽는 동안에는 내린다. */
   readonly footer?: ReactNode;
 }) {
+  const server = useMachine();
   const [query, setQuery] = useState("");
   const branchToggle = useMemoryBranchToggle();
   const { memory, branches, latest, searching, stale } = useCommodoreMemoryTree(theaterId, query);
@@ -89,7 +91,7 @@ export function CommodoreMobileMemory({ t, theaterId, trail, onOpen, onTrim, lea
           {entry.sources.length ? <>
             <h4 className="objectives-cm-glab">{t("commodore.memory.sources")}</h4>
             <div className="objectives-cm-grp">
-              {entry.sources.map((source) => <button key={source.objectiveId} type="button" data-press="r2" className="objectives-cm-gr objectives-cm-memory-jump is-source" aria-label={`${t("commodore.trail.open")}: ${source.title}`} onClick={() => leave(() => openObjectiveOnPhone(source.objectiveId, theaterId))}>
+              {entry.sources.map((source) => <button key={source.objectiveId} type="button" data-press="r2" className="objectives-cm-gr objectives-cm-memory-jump is-source" aria-label={`${t("commodore.trail.open")}: ${source.title}`} onClick={() => leave(() => openObjectiveOnPhone(source.objectiveId, theaterId, server))}>
                 <span className="objectives-cm-memory-glyph" aria-hidden="true">◎</span><span className="objectives-cm-gr-tx">{source.title}</span><Chevron />
               </button>)}
             </div>

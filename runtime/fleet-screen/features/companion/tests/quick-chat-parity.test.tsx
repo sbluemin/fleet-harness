@@ -6,7 +6,11 @@ import { ADMIRAL_CHANNEL, ADMIRAL_DEFAULT_COORDINATES, EMPTY_ADMIRAL_RUN_TOTALS,
 import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CompanionCommodoreQuick } from "../../../core/client/src/app/companion-commodore-quick.js";
 import { CompanionQuickBubbles } from "../../../core/client/src/app/companion-quick-words.js";
-import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../core/client/src/runtime/fake-slots.js";
+import { ensureServerSseConnected, subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { bindFleetForTest, bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
+import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { AdmiralConversationBody } from "../../admiral/client/admiral-conversation.js";
 import { installAdmiralState } from "../../admiral/client/admiral-state.js";
 import { CommodoreConversationBody } from "../../commodore/client/commodore-conversation.js";
@@ -49,23 +53,21 @@ describe("quick input bubbles draw what the Console conversation draws", () => {
   }
 
   function setup(respond: (path: string) => unknown) {
-    const emit = new Map<string, (event: unknown) => void>();
     const storage = bindTestStorage();
     const scroll = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
-    const deps = {
-      api: { fetch: async (path: string) => Response.json(respond(path)), url: (path: string) => path },
-      chat: { Conversation: AgentConversation },
-      navigate: () => undefined,
-      consoleEvents: { subscribe: (channel: string, handler: (event: unknown) => void) => { emit.set(channel, handler); return () => emit.delete(channel); }, onReconnect: () => () => undefined },
-      consoleState: { subscribe: () => () => undefined, getConnection: () => "live" },
-      experiments: { read: () => ({ commodore: true, admiral: true }), subscribe: () => () => undefined },
-      models: { read: () => null, load: async () => null, subscribe: () => () => undefined },
-    } as never;
-    hydrateGlobalSettings({ experiments: { admiral: true } } as never);
-    cleanups.push(() => { HTMLElement.prototype.scrollIntoView = scroll; }, () => storage.unbind(), bindScreenSlotsForTest(createFakeScreenSlots().slots), installCommodoreState(deps), installAdmiralState(deps));
+    const connection = createFakeServerConnection({ id: "home", status: "open", onRequest: async (path) => Response.json(respond(path)) });
+    const server = createServerStore({ connection, screenStorage: getOptionalScreenStorage() ?? createScreenStorage({ backend: null }) });
+    hydrateGlobalSettings({ experiments: { admiral: true, commodore: true } } as never, server);
+    const models = { read: () => null, load: async () => null, subscribe: () => () => undefined } as never;
+    cleanups.push(() => { HTMLElement.prototype.scrollIntoView = scroll; }, () => storage.unbind(), () => server.dispose(), bindFleetForTest(server));
+    ensureServerSseConnected(server);
+    cleanups.push(
+      installCommodoreState({ chat: { Conversation: AgentConversation }, navigate: () => undefined, consoleEvents: { subscribe: subscribeLiveConsoleChannel, onReconnect: subscribeLiveConsoleReconnect }, experiments: { read: () => ({ commodore: true, admiral: true }), subscribe: () => () => undefined }, models } as never),
+      installAdmiralState({ models }),
+    );
     return (channel: string, event: unknown) => act(async () => {
-      emit.get(channel)?.(event);
+      for (const stream of connection.openStreams) (stream as unknown as { emit(channel: string, data: string): void }).emit(channel, JSON.stringify(event));
       await new Promise((done) => setTimeout(done, 50));
     });
   }

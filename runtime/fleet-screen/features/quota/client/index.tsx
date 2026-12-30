@@ -1,10 +1,8 @@
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
 import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
 
 import { quotaSettingsSection } from "./mobile-settings.js";
-import { disposeLogins } from "./provider-login.js";
-import { connectQuotaSummaryApi } from "./summary-store.js";
+import { connectQuotaSummary } from "./summary-store.js";
 import { connectQuotaToolbarSetting } from "./toolbar-setting.js";
 import { QUOTA_PLUGIN_ID } from "./section-id.js";
 import { QuotaSignInHost } from "./sign-in-host.js";
@@ -12,7 +10,6 @@ import { QuotaToolbarSummary } from "./toolbar-summary.js";
 import "./quota.css";
 
 interface QuotaClientDeps {
-  readonly api: ClientApiCapability;
   readonly settings: ClientSettingsCapability;
 }
 
@@ -26,13 +23,7 @@ export const quotaClient: ClientFeatureDescriptor = {
 
 };
 
-export function installQuotaClient(context: QuotaClientDeps): () => void {
-    const offApi = connectQuotaSummaryApi(context.api);
-    const offSetting = connectQuotaToolbarSetting(context.settings);
-    return () => {
-      offApi();
-      offSetting();
-      disposeLogins();
-    };
-
+export function installQuotaClient({ settings }: QuotaClientDeps): () => void {
+  const offs = [connectQuotaSummary(), connectQuotaToolbarSetting(settings)];
+  return () => { for (const off of offs) off(); };
 }

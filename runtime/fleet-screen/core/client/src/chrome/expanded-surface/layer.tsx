@@ -8,9 +8,9 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { openOtherSurfaceLink } from "../../../../../features/browser/client/global-link.js";
 import { useT } from "../../i18n/index.js";
-import { createHostCapabilities } from "../../integration/feature-capabilities.js";
+import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
 import { useHostSideBarVisible } from "../../integration/view-mode-store.js";
-import { getState } from "../../integration/store.js";
+import type { ChromeState } from "../../integration/store.js";
 import { resolveConsoleLanguage } from "../../../../../features/updates/client/whatsnew-i18n.js";
 import {
   closeExpandedSurface,
@@ -57,7 +57,7 @@ export function useExpandedSurfaceContext({
   readonly focused: boolean;
   readonly theaterId: string | null;
   readonly commodoreId?: string | null | undefined;
-  readonly theme: ReturnType<typeof getState>["activeTheme"];
+  readonly theme: ChromeState["activeTheme"];
   readonly language: ConsoleLocale;
   readonly capabilities: ReturnType<typeof createHostCapabilities>;
   readonly onReportMinimum: (id: string, px: number | null) => void;
@@ -140,7 +140,7 @@ export function SurfacePane({
   readonly focused: boolean;
   readonly theaterId: string | null;
   readonly commodoreId?: string | null | undefined;
-  readonly theme: ReturnType<typeof getState>["activeTheme"];
+  readonly theme: ChromeState["activeTheme"];
   readonly language: ReturnType<typeof resolveConsoleLanguage>;
   readonly capabilities: ReturnType<typeof createHostCapabilities>;
   readonly isLast: boolean;

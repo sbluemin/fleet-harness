@@ -2,8 +2,11 @@ import type { BrowserExecutionHost, BrowserSurfaceModeKind } from "@fleet-consol
 import * as React from "react";
 
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { getFleetMachines, onEveryMachine } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { resolveBrowserSurfaceMode } from "./browser-page-slot.js";
 
 /**
@@ -59,37 +62,20 @@ export type BrowserEngineState = {
 
 const UNMANAGED_HOST: BrowserExecutionHost = { managed: false, connected: false, status: "unmanaged", hostLabel: null, platform: null, accessPath: null };
 
-let engineState: BrowserEngineState = null;
-let engineServerId: string | null = null;
-let engineAskedAt = 0;
-let engineGeneration = 0;
-let engineInflight: Promise<void> | null = null;
-const engineListeners = new Set<() => void>();
+interface EngineBucket {
+  state: BrowserEngineState;
+  askedAt: number;
+  inflight: Promise<void> | null;
+  readonly listeners: Set<() => void>;
+}
+
+const buckets = createServerBucket<EngineBucket>({
+  key: "browser:engine",
+  create: () => ({ state: null, askedAt: 0, inflight: null, listeners: new Set() }),
+  dispose: (bucket) => bucket.listeners.clear(),
+});
 /** 패널이 열려 있지 않은 동안에도 다른 화면이 붙었다 떠난 사실을 글리프가 따라가는 간격. */
 const ENGINE_RECHECK_MS = 10_000;
-
-function resetBrowserEngineForSwitch(): void {
-  engineServerId = getActiveServer()?.id ?? null;
-  engineAskedAt = 0;
-  engineInflight = null;
-  engineGeneration += 1;
-  if (engineState !== null) {
-    engineState = null;
-    for (const listener of engineListeners) listener();
-  }
-  if (pluginAttach !== null) {
-    pluginAttach = null;
-    for (const listener of pluginAttachListeners) listener();
-  }
-}
-
-registerConnectionSwitchReset("browser:engine", resetBrowserEngineForSwitch);
-
-function syncEngineServerScope(): void {
-  const activeId = getActiveServer()?.id ?? null;
-  if (activeId === engineServerId) return;
-  resetBrowserEngineForSwitch();
-}
 
 function sameEngine(current: BrowserEngineState, next: Exclude<BrowserEngineState, null>): boolean {
   if (current === null) return false;
@@ -99,14 +85,14 @@ function sameEngine(current: BrowserEngineState, next: Exclude<BrowserEngineStat
 }
 
 /** 스트림으로 같은 사실을 들은 쪽(패널)이 알려 준다 — 글리프가 다음 물음까지 기다리지 않게. */
-export function publishBrowserEngine(next: Exclude<BrowserEngineState, null>): void {
-  engineServerId = getActiveServer()?.id ?? null;
-  if (sameEngine(engineState, next)) return;
-  engineState = next;
-  for (const listener of engineListeners) listener();
+export function publishBrowserEngine(next: Exclude<BrowserEngineState, null>, server: ServerStore | null): void {
+  const bucket = buckets.of(server);
+  if (sameEngine(bucket.state, next)) return;
+  bucket.state = next;
+  for (const listener of [...bucket.listeners]) listener();
 }
 
-export function readBrowserEngineBody(body: { readonly available?: unknown; readonly reason?: unknown; readonly surfaceMode?: unknown; readonly executionHost?: Partial<BrowserExecutionHost> | null }): Exclude<BrowserEngineState, null> | null {
+export function readBrowserEngineBody(body: { readonly available?: unknown; readonly reason?: unknown; readonly surfaceMode?: unknown; readonly executionHost?: Partial<BrowserExecutionHost> | null }, server: ServerStore | null): Exclude<BrowserEngineState, null> | null {
   if (typeof body.available !== "boolean") return null;
   const reported = body.executionHost;
   const executionHost: BrowserExecutionHost = reported && (reported.status === "connected" || reported.status === "manager_disconnected" || reported.status === "unmanaged")
@@ -123,69 +109,65 @@ export function readBrowserEngineBody(body: { readonly available?: unknown; read
     ? body.surfaceMode
     : resolveBrowserSurfaceMode(
       getScreenSlots()?.pages ?? null,
-      getActiveServer()?.kind ?? "home",
+      server?.kind ?? "home",
       null,
     );
   return body.available ? { available: true, surfaceMode, executionHost } : { available: false, reason: "desktop_required", surfaceMode, executionHost };
 }
 
-export function refreshBrowserEngine(): void { void (engineInflight ?? Promise.resolve()).then(() => askEngine()); }
-
-function isServerFetchable(server: { readonly connection: { readonly status: { readonly get: () => string } } } | null): boolean {
-  if (!server) return false;
-  const status = server.connection.status.get();
-  return status === "open" || status === "reconnecting";
+export function refreshBrowserEngine(server: ServerStore): void {
+  void (buckets.of(server).inflight ?? Promise.resolve()).then(() => askEngine(server));
 }
 
-function askEngine(): void {
-  syncEngineServerScope();
+function askEngine(server: ServerStore): void {
   // 웹·원격도 서버의 surfaceMode 를 따른다 — 링크 안내와 지구본의 까닭이 그 값을 읽는다.
-  const activeServer = getActiveServer();
-  if (engineInflight || !isServerFetchable(activeServer) || activeServer === null) return;
-  const requestServerId = activeServer.id;
-  const requestGeneration = engineGeneration;
-  engineAskedAt = Date.now();
-  const pending = Promise.resolve()
-    .then(() => activeServer.request("/api/v1/browser"))
+  const bucket = buckets.of(server);
+  if (bucket.inflight || !isServerBootAuthorized(server)) return;
+  bucket.askedAt = Date.now();
+  bucket.inflight = Promise.resolve()
+    .then(() => server.request("/api/v1/browser"))
     .then(async (response) => {
-      if (!response?.ok || requestGeneration !== engineGeneration || getActiveServer()?.id !== requestServerId) return;
-      const body = await response.json() as { available?: unknown; surfaceMode?: unknown; executionHost?: Partial<BrowserExecutionHost> | null };
-      if (requestGeneration !== engineGeneration || getActiveServer()?.id !== requestServerId) return;
-      const next = readBrowserEngineBody(body);
-      if (next) publishBrowserEngine(next);
+      if (!response?.ok) return;
+      const next = readBrowserEngineBody(await response.json() as Parameters<typeof readBrowserEngineBody>[0], server);
+      if (next) publishBrowserEngine(next, server);
     })
     .catch(() => undefined)
-    .finally(() => {
-      if (engineInflight === pending) engineInflight = null;
-    });
-  engineInflight = pending;
+    .finally(() => { bucket.inflight = null; });
 }
 
-/** 전역 호스트(`BrowserSessionHost`) 한 곳에서만 주기 조회를 돌린다 — 개별 소비 컴포넌트가 부수 요청을 내지 않게 한다. */
+/** 전역 호스트(`BrowserSessionHost`) 한 곳에서만 함대의 머신마다 묻는다 — 개별 소비 컴포넌트가 부수 요청을 내지 않게 한다. */
 export function watchBrowserEngine(): () => void {
-  syncEngineServerScope();
-  askEngine();
-  const unsubscribeServer = subscribeActiveServer((store, reason) => {
-    if (reason !== "initial" && isServerFetchable(store)) refreshBrowserEngine();
-  }, { immediate: false });
-  if (typeof document === "undefined") return unsubscribeServer;
-  const onVisible = () => { if (document.visibilityState === "visible" && Date.now() - engineAskedAt > ENGINE_RECHECK_MS) askEngine(); };
-  document.addEventListener("visibilitychange", onVisible);
-  const timer = setInterval(onVisible, ENGINE_RECHECK_MS);
-  return () => { unsubscribeServer(); document.removeEventListener("visibilitychange", onVisible); clearInterval(timer); };
-}
-
-function subscribeEngine(listener: () => void): () => void {
-  engineListeners.add(listener);
-  return () => { engineListeners.delete(listener); };
+  const offMachines = onEveryMachine((server) => {
+    askEngine(server);
+    return server.subscribeStatus((status) => { if (status === "open") refreshBrowserEngine(server); });
+  });
+  if (typeof document === "undefined") return offMachines;
+  // 보는 화면이 있거나 아직 답을 못 받은 머신만 주기로 다시 묻는다.
+  const recheck = () => {
+    if (document.visibilityState !== "visible") return;
+    for (const server of getFleetMachines()) {
+      const bucket = buckets.of(server);
+      if ((bucket.listeners.size > 0 || bucket.state === null) && Date.now() - bucket.askedAt > ENGINE_RECHECK_MS) askEngine(server);
+    }
+  };
+  document.addEventListener("visibilitychange", recheck);
+  const timer = setInterval(recheck, ENGINE_RECHECK_MS);
+  return () => { offMachines(); document.removeEventListener("visibilitychange", recheck); clearInterval(timer); };
 }
 
 /** 문서 수준 라우터가 쓰는 가용성 스냅샷 — 아직 묻지 못했으면 null(모르는 것을 못 쓰는 것으로 보지 않는다). */
-export function getBrowserEngineSnapshot(): BrowserEngineState {
-  return engineState;
+export function getBrowserEngineSnapshot(server: ServerStore | null): BrowserEngineState {
+  return buckets.of(server).state;
 }
 
-/** 이 Console 에서 브라우저를 열 수 있는지. 캡션의 지구본 문은 이것으로 닫히고 열린다. */
+/** 가장 가까운 `MachineScope`의 머신에서 브라우저를 열 수 있는지. 캡션의 지구본 문은 이것으로 닫히고 열린다. */
 export function useBrowserEngine(): BrowserEngineState {
-  return React.useSyncExternalStore(subscribeEngine, () => engineState, () => null);
+  const machine = useMachine();
+  const subscribe = React.useCallback((listener: () => void) => {
+    const { listeners } = buckets.of(machine);
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, [machine]);
+  const read = React.useCallback(() => getBrowserEngineSnapshot(machine), [machine]);
+  return React.useSyncExternalStore(subscribe, read, () => null);
 }

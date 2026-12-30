@@ -6,8 +6,11 @@ import { ObjectiveStatusIcon } from "../../../../../features/execution/client/co
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds } from "../../../../../features/execution/client/objective-marks.js";
 import { useT } from "../../i18n/index.js";
-import type { ConsoleState } from "../../integration/types.js";
+import { getServerConsoleState, machineOfObjective } from "../../integration/store.js";
+import { MachineScope } from "../../runtime/machine-scope.js";
 import { formatRemaining } from "./mobile-attention.js";
+import { MachineChip } from "../components/machine-chip.js";
+import { readMobileObjectiveId } from "./mobile-objective-url.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "./mobile-motion.js";
 import "./mobile-overlay-motion.css";
 
@@ -17,11 +20,9 @@ const SHOW_MS = 6000;
  * 위에서 내려오는 알림(S-32) — 지금 보고 있지 않은 Objective에 허용 요청이 새로 오면 6초 동안 선다.
  * 접힌 뒤에도 홈 맨 위 「확인 필요」 묶음에 남는다. 그 Objective을 보고 있으면 띄우지 않는다.
  */
-export function MobileRequestBanner({ state, viewingObjectiveId, onOpen }: {
-  readonly state: ConsoleState;
-  /** 지금 화면에 Objective이 서 있다면 그 id — 홈이 아니면 null. */
-  readonly viewingObjectiveId: string | null;
-  readonly onOpen: (objectiveId: string) => void;
+export function MobileRequestBanner({ atConversation }: {
+  /** 지금 화면이 대화 자리인가. 열린 Objective은 주소가 든다. */
+  readonly atConversation: boolean;
 }) {
   const t = useT();
   const requests = useAllObjectiveUseRequests();
@@ -36,10 +37,11 @@ export function MobileRequestBanner({ state, viewingObjectiveId, onOpen }: {
     seenRef.current = ids;
     // 처음 읽은 스냅샷에 이미 있던 요청은 새로 온 것이 아니다.
     if (previous === null) return;
-    const fresh = requests.filter((request) => request.capability === "computer" && !previous.has(request.id) && request.objectiveId !== viewingObjectiveId);
+    const viewing = atConversation ? readMobileObjectiveId() : null;
+    const fresh = requests.filter((request) => request.capability === "computer" && !previous.has(request.id) && request.objectiveId !== viewing);
     const latest = fresh.at(-1);
     if (latest) { setShown(latest); setLeaving(false); }
-  }, [requests, viewingObjectiveId]);
+  }, [atConversation, requests]);
 
   useEffect(() => {
     if (!shown) return;
@@ -52,18 +54,26 @@ export function MobileRequestBanner({ state, viewingObjectiveId, onOpen }: {
   }, [shown]);
 
   // 그 Objective을 열면 알림은 할 일이 끝났다.
-  useEffect(() => { if (shown && shown.objectiveId === viewingObjectiveId) setShown(null); }, [shown, viewingObjectiveId]);
+  useEffect(() => {
+    if (!shown || !atConversation) return;
+    const dismiss = () => { if (readMobileObjectiveId() === shown.objectiveId) setShown(null); };
+    dismiss();
+    window.addEventListener("popstate", dismiss);
+    return () => window.removeEventListener("popstate", dismiss);
+  }, [atConversation, shown]);
 
   if (!shown) return null;
+  const server = machineOfObjective(shown.objectiveId);
+  const state = getServerConsoleState(server);
   const objectiveRecord = state.objectiveRecords.find((item) => item.id === shown.objectiveId);
   const title = objectiveRecord?.title ?? "";
   const kind = t("mobile.banner.computer", { time: formatRemaining(shown.expiresAt - now) });
   return (
     <div className={`mobile-request-banner${leaving ? " is-leaving" : ""}`} data-motion="banner" role="status" aria-live="polite">
-      {objectiveRecord ? <ObjectiveStatusIcon objectiveRecord={objectiveRecord} status={resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime), objectiveId: objectiveRecord.id, idleArrivalIds: getIdleArrivalIds() })} size={28} decorative /> : null}
+      {objectiveRecord ? <MachineScope machine={server}><ObjectiveStatusIcon objectiveRecord={objectiveRecord} status={resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime), objectiveId: objectiveRecord.id, idleArrivalIds: getIdleArrivalIds(server) })} size={28} decorative /></MachineScope> : null}
       <span className="mobile-request-banner-copy">
         <span>{t("mobile.banner.title", { title })}</span>
-        <small>{kind}</small>
+        <small>{kind}<MachineChip server={server} /></small>
       </span>
       <button type="button" onClick={() => { setShown(null); openApprovalList(); }}>{t("mobile.banner.open")}</button>
     </div>

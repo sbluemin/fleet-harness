@@ -24,11 +24,10 @@ import {
   installModalOpenMarker,
 } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
-import { bindScreenStorageForTest, createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindScreenStorageForTest, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
-import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
-import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.js";
+import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
@@ -88,6 +87,17 @@ function createScreenRuntime(initialPopupRoot: HTMLElement | null) {
     storage.dispose();
   });
   return { fake, runtime };
+}
+
+/** The quota panel reads its machine's own usage. */
+function bindQuotaMachine(): void {
+  const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+  const server = createServerStore({
+    connection: createFakeServerConnection({ onRequest: () => Response.json({ providers: {} }) }),
+    screenStorage: storage,
+  });
+  const unbind = bindFleetForTest(server);
+  cleanups.push(() => { unbind(); server.dispose(); storage.dispose(); });
 }
 
 function fireKey(target: Document | HTMLElement, key: string, init: KeyboardEventInit = {}): KeyboardEvent {
@@ -836,22 +846,12 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
     }
 
     it("renders real QuotaToolbarSummary -> QuotaPopover + BarLegend and closes BarLegend before QuotaPopover on Escape and pointerdown", async () => {
+      bindQuotaMachine();
       const disconnectSetting = connectQuotaToolbarSetting({
         read: async () => ({ toolbarProviders: ["claude"], providerOrder: ["claude"] }),
         write: async () => undefined,
       });
-      const disconnectApi = connectQuotaSummaryApi({
-        fetch: async () => ({
-          ok: true,
-          json: async () => ({ providers: {} }),
-        }) as unknown as Response,
-        subscribe: () => () => undefined,
-        resync: () => undefined,
-      });
-      cleanups.push(() => {
-        disconnectApi();
-        disconnectSetting();
-      });
+      cleanups.push(disconnectSetting);
 
       const anchorRef = { current: null as HTMLElement | null };
       const { harness, popupDoc, popupRoot } = mountWithMode(() => (
@@ -925,15 +925,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
     });
 
     it("opens real QuotaSignInHost without focusing its close button and closes BarLegend before the dialog on Escape", () => {
-      const disconnectApi = connectQuotaSummaryApi({
-        fetch: async () => ({
-          ok: true,
-          json: async () => ({ providers: {} }),
-        }) as unknown as Response,
-        subscribe: () => () => undefined,
-        resync: () => undefined,
-      });
-      cleanups.push(disconnectApi);
+      bindQuotaMachine();
 
       const { harness, popupDoc, popupRoot } = mountWithMode(() => (
         <>
@@ -1402,7 +1394,6 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
                   onClose={() => setOpen(false)}
                   controller={{
                     layout: { sections: [{ id: "sec-1", name: "일감" }], membership: {} },
-                    busy: false,
                     run: () => undefined,
                     create: () => undefined,
                   }}

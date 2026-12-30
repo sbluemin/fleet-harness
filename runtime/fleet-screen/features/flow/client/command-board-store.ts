@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, messageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { fleetLeadOf, getFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { fleetLeadOf, getFleetLead, subscribeFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommandBoardCardItem, CommandBoardColumnId, CommandBoardPendingDispatch } from "./command-board-data.js";
@@ -18,7 +18,7 @@ import { setContextFlyout } from "../../workbench/client/conversation/context-ra
  * 플로우는 제독 채팅창 안에 선다. `open`은 채팅창이 대화 대신 플로우를 보이는지이고, 창을 띄우고 거두는 일은
  * `bindFlowWindow`로 묶인 쪽이 맡는다.
  *
- * - 플로우는 함대에 하나다. `open`·`selectedCommodores` 등은 어느 머신을 보고 있든 대표의 `ServerStore.retain("flow:command-board")`에 보존한다.
+ * - 플로우는 함대에 하나다. `open`·`selectedCommodores` 등은 어느 대화를 열었든 대표의 `ServerStore.retain("flow:command-board")`에 보존한다.
  * - 카드에 쓰던 글(`getQuickDraft`)만 그 사령관이 사는 머신에 둔다. 그 머신의 대화와 같은 초안이고, 거기로 보낸다.
  * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
  */
@@ -204,7 +204,7 @@ function createQuickDraft(key: string, server: ServerStore | null) {
 }
 
 export function getQuickDraft(key: string, server: ServerStore | null) {
-  const drafts = commandBoardBucket.current(server).quickDrafts;
+  const drafts = commandBoardBucket.of(server).quickDrafts;
   let draft = drafts.get(key);
   if (!draft) {
     draft = createQuickDraft(key, server);
@@ -250,8 +250,6 @@ interface CommandBoardBucket {
   selectedCardId: string | null;
   /** 플로우로 새로 연 창이다. 그대로 닫으면 대화가 아니라 창이 닫힌다. */
   direct: boolean;
-  /** 플로우를 연 채 함대의 다른 머신으로 옮겼다. */
-  carried: boolean;
   resumeReview: ReviewOrigin | null;
   unifiedOnEntry: boolean;
   /** 좁은 창에서 마지막으로 보던 열. 화면을 다시 그리지 않는다. */
@@ -311,7 +309,7 @@ interface CommandBoardBucketPatch {
 }
 
 function makeSnapshot(
-  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "sentGoal" | "direct" | "carried" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "sentGoal" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
 ): CommandBoardStoreState {
   return {
     firstRequest: bucket.firstRequest,
@@ -345,7 +343,6 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     expandedDone: EMPTY_SET,
     selectedCardId: null as string | null,
     direct: false,
-    carried: false,
     resumeReview: null,
   };
   return {
@@ -381,7 +378,6 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.expandedDone = EMPTY_SET;
   bucket.selectedCardId = null;
   bucket.direct = false;
-  bucket.carried = false;
   bucket.resumeReview = null;
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
@@ -403,7 +399,7 @@ const listeners = new Set<() => void>();
 
 /** 어느 머신으로 물어도 그 함대의 보드 하나다. */
 function resolveBucket(target?: ServerStore | null): CommandBoardBucket {
-  return commandBoardBucket.current(target ? fleetLeadOf(target) : target === null ? null : getFleetLead());
+  return commandBoardBucket.of(target ? fleetLeadOf(target) : target === null ? null : getFleetLead());
 }
 
 function readBucketSnapshot(bucket: CommandBoardBucket): CommandBoardStoreState {
@@ -443,15 +439,9 @@ function updateBucket(
   if (bucket.server === getFleetLead()) emit();
 }
 
-commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
-  if (reason === "initial" || previousStore === nextStore) return;
-  if (flowWindow && previousStore) {
-    // 같은 함대의 머신으로 옮긴 것이면 플로우는 그대로다. 옮겨 간 대화를 앞에 둘지는 새로 서는 채팅창이 정한다.
-    if (nextStore && fleetLeadOf(previousStore) === fleetLeadOf(nextStore)) {
-      const bucket = resolveBucket(nextStore);
-      bucket.carried = bucket.open;
-    } else closeCommandBoard(previousStore);
-  }
+// 다른 함대로 가면 열어 둔 플로우를 접는다.
+subscribeFleetLead((_lead, previous) => {
+  if (flowWindow && previous) closeCommandBoard(previous);
   emit();
 });
 
@@ -465,7 +455,7 @@ export function recordCardInstruction(key: string, receipt: CommodoreMessageRece
   updateBucket(bucket, { instructions: new Map(bucket.instructions).set(key, { acceptedAt: Date.now(), receipt }) });
 }
 
-/** 전송을 시작한 서버의 세션에만 이동 영수증을 남긴다. 대화 전환이나 필터 변경은 접수를 취소하지 않는다. */
+/** 옮긴 카드의 영수증을 그 함대의 보드에 남긴다. 대화 전환이나 필터 변경은 접수를 취소하지 않는다. */
 export function recordCommandBoardMove(key: string, move: CommandBoardPendingDispatch, server: ServerStore | null): void {
   const bucket = resolveBucket(server);
   updateBucket(bucket, { moves: new Map(bucket.moves).set(key, move) });
@@ -504,14 +494,6 @@ export function useCommandBoardState(): CommandBoardStoreState {
     [bucket],
   );
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, getSnapshot);
-}
-
-/** 머신을 옮기느라 새로 선 채팅창이 한 번 묻는다. 옮기기 전부터 열려 있던 플로우면 참이다. */
-export function takeCarriedCommandBoard(): boolean {
-  const bucket = resolveBucket();
-  const { carried } = bucket;
-  bucket.carried = false;
-  return carried && bucket.open;
 }
 
 export function isCommandBoardOpen(targetServer?: ServerStore | null): boolean {

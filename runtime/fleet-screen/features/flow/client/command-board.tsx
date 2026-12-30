@@ -1,4 +1,4 @@
-import { getState as getConsoleState } from "../../../core/client/src/integration/store.js";
+import { getChromeState } from "../../../core/client/src/integration/store.js";
 import { getT as getObjectiveT } from "../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
@@ -16,14 +16,12 @@ import { FlowNavigationContext, type FlowNavigation } from "./flow-navigation.js
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot } from "../../settings/client/settings-door.js";
-import { useObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
-import { getFleetLead, staysInFleet, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
-import { standOn } from "../../../core/client/src/integration/fleet-machines.js";
-import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
-import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
+import { getObjectiveArchiveState, subscribeObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
+import { FleetScope } from "../../../core/client/src/integration/fleet-read.js";
+import { getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { ComposerSendButton } from "../../execution/client/composer-primitives/index.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { GoalDraft, GoalDraftPlace } from "./command-board-store.js";
@@ -38,7 +36,7 @@ import { isPhoneTouchEnterNewline } from "../../execution/client/composer-primit
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { setExpandedObjective } from "../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
-import { BoardCommodoreAvatar, FlowFleetScope, MachineMark, OffMachineNote } from "./command-board-machine.js";
+import { BoardCommodoreAvatar, MachineMark, OffMachineNote } from "./command-board-machine.js";
 import { PanelFadeSwitch } from "../../commodore/client/panel-fade.js";
 import { revealCommodoreTurn } from "../../commodore/client/commodore-conversation.js";
 import { messageCommodore, type CommodoreMessageReceipt } from "../../commodore/client/commodore-state.js";
@@ -707,17 +705,19 @@ function useBoardPopupDismiss(
     surfaceRef,
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
-    // 함대 안에서 머신만 옮기는 동안 걷히는 것은 사람이 닫은 것이 아니다. 고른 카드와 쓰던 글을 남긴다.
-    onDismiss: (reason, event) => { if (!staysInFleet()) onDismiss(reason, event); },
+    onDismiss,
   });
 }
+
+/** 모든 머신의 보관함에 있는 목표. */
+const readArchivedTotal = (): number => getFleetMachines().reduce((sum, server) => sum + getObjectiveArchiveState(server).total, 0);
 
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
  */
 export function CommandBoardStage(props: ComponentProps<typeof FleetCommandBoardStage>) {
-  return <FlowFleetScope><FleetCommandBoardStage {...props} /></FlowFleetScope>;
+  return <FleetScope><FleetCommandBoardStage {...props} /></FleetScope>;
 }
 
 function FleetCommandBoardStage({ navigation, visible = true }: { readonly navigation: FlowNavigation; readonly visible?: boolean }) {
@@ -727,7 +727,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   const boardServer = useFleetLead();
   const board = useCommandBoardData(true);
   const store = useCommandBoardState();
-  const archive = useObjectiveArchive();
+  const archived = useSyncExternalStore(subscribeObjectiveArchive, readArchivedTotal, readArchivedTotal);
   const toneOf = useAvatarToneOf();
 
   const {
@@ -817,12 +817,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     navigation.openArchive();
   }, [navigation]);
 
-  // 보관함은 머신마다 따로다. 한 머신에 맡긴 것만 그 머신의 보관함으로 데려간다.
-  const archiveAction = (sent: readonly CommandBoardCardItem[]): Pick<ToastNotice, "action"> => {
-    const [server, ...others] = new Set(sent.map((item) => item.server));
-    if (others.length > 0) return {};
-    return { action: { label: t("commandBoard.batch.archive"), run: () => { standOn(server ?? null); openArchive(); } } };
-  };
 
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const beforeDetailLeft = useRef<number | null>(null);
@@ -894,7 +888,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     return () => { cancelled = true; };
   }, [detailOpen, selectedCardId, selectedColumn, store.viewMode]);
 
-  // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
+  // 다른 함대로 가거나 멈춤 화면이 뜰 때의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   useBoardPopupDismiss(filterOpen, filterAnchorRef, () => setFilterOpen(false));
   useBoardPopupDismiss(doneMenuOpen, doneMenuAnchorRef, () => setDoneMenuOpen(false));
   useBoardPopupDismiss(selectedCard !== null && selectedCommodore !== null, detailDockRef, (reason) => {
@@ -996,7 +990,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   useEffect(() => {
     if (!visible || !store.open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || getConsoleState().objectiveRecordSearchOpen) return;
+      if (event.defaultPrevented || getChromeState().objectiveRecordSearchOpen) return;
       if (event.key === "Escape") {
         if (quickAddOpen) {
           event.stopPropagation();
@@ -1129,10 +1123,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     // 머신이 끊겨 빠진 항목은 처리한 것으로 세지 않는다.
     () => `${packetCommodoreIds.join(",")}|${searchQuery.trim()}|${onlyAttention ? 1 : 0}|${onlyDue ? 1 : 0}|${onlyOverdue ? 1 : 0}|${board.offMachines.map(({ id }) => id).join(",")}`,
     [board.offMachines, onlyAttention, onlyDue, onlyOverdue, packetCommodoreIds, searchQuery],
-  );
-  const packetCommodoreNames = useMemo(
-    () => new Map(board.commodores.map((comm) => [comm.id, comm.name])),
-    [board.commodores],
   );
   const triageItemIdSet = useMemo(() => new Set(triageItems.map((item) => item.id)), [triageItems]);
   useLayoutEffect(() => {
@@ -1302,7 +1292,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   };
 
   const handleOpenCommodoreChat = useCallback((commodoreId: string, ask?: DecisionPacketAskEntry["ask"], packet?: DecisionPacketResume) => {
-    standOn(serverOf(commodoreId));
     setExpandedObjective(commodoreId, null);
     if (ask) setCommandBoardSelectedCardId(null);
     if (ask) {
@@ -1318,15 +1307,14 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
       leaveCommandBoardForReview({ ...review, mode: packet ? "packet" : "list", triage: inTriage, commodoreId, askId: ask.id });
     }
     navigation.openCommodore(commodoreId);
-  }, [commodoreItems, inTriage, navigation, personItems, serverOf, triageAsks]);
+  }, [commodoreItems, inTriage, navigation, personItems, triageAsks]);
 
   const handleOpenSentMessage = useCallback(({ commodoreId, receipt }: Pick<ToastNotice, "commodoreId" | "receipt">) => {
     if (!commodoreId) return;
-    standOn(serverOf(commodoreId));
     setExpandedObjective(commodoreId, null);
     navigation.openCommodore(commodoreId);
     if (receipt) revealCommodoreTurn(commodoreId, receipt.at, receipt.entryId, "message");
-  }, [navigation, serverOf]);
+  }, [navigation]);
 
   const handleOpenObjectiveChat = navigation.openObjective;
   const here = useContext(InPlaceNavigationContext);
@@ -1577,7 +1565,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     const movePending = pendingMove?.cardId === item.id || personHoldMove?.cardId === item.id || sending || !!pendingDispatch?.targetColumn;
     const draggable = options?.draggable === true && !sending;
     return (
-      <ServerScope key={item.id} server={item.server}><CommandBoardCard
+      <MachineScope key={item.id} machine={item.server}><CommandBoardCard
         query={query}
         cardRef={options?.folded ? undefined : presence?.anchor}
         item={item}
@@ -1595,7 +1583,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
         draggable={draggable}
         quickOpen={quickInstructCardId === item.id}
         actionsFor={cardActionsFor}
-      /></ServerScope>
+      /></MachineScope>
     );
   };
 
@@ -1768,7 +1756,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
             className="command-board-menu-item"
             onClick={openArchive}
           >
-            {archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}
+            {archived > 0 ? t("commandBoard.done.openArchive", { n: archived }) : t("commandBoard.done.openArchiveEmpty")}
           </button>
         </div>
       ) : null}
@@ -1974,7 +1962,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
               onClick={openArchive}
             >
               <ArchiveGlyph />
-              <span>{archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}</span>
+              <span>{archived > 0 ? t("commandBoard.done.openArchive", { n: archived }) : t("commandBoard.done.openArchiveEmpty")}</span>
             </button>
 
             <button
@@ -2435,7 +2423,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                           asks={packetAsks}
                           filterKey={packetFilterKey}
                           commodoreIds={packetCommodoreIds}
-                          commodoreNames={packetCommodoreNames}
                           language={language}
                           focusObjectiveId={packetFocus.id}
                           focusNonce={packetFocus.nonce}
@@ -2703,7 +2690,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                 if (event.target === event.currentTarget) setPersonHoldMove(null);
               }}
             >
-              <ServerScope server={personHoldMoveItem.server}><PersonHoldMoveModal
+              <MachineScope machine={personHoldMoveItem.server}><PersonHoldMoveModal
                 item={personHoldMoveItem}
                 commodore={personHoldMoveCommodore}
                 tone={toneOf(commodoreAvatarKey(personHoldMoveCommodore.id))}
@@ -2716,7 +2703,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                   handleOpenObjectiveChat(personHoldMoveItem.commodoreId, personHoldMoveItem.id);
                 }}
                 onClose={() => setPersonHoldMove(null)}
-              /></ServerScope>
+              /></MachineScope>
             </div>
           ) : null}
         </>
@@ -2746,7 +2733,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
             setModal(null);
             showToast({
               text: t("commandBoard.toast.sentBatch", { n: itemCount, count: commodoreCount }),
-              ...archiveAction(doneVisible),
+              action: { label: t("commandBoard.batch.archive"), run: openArchive },
             });
           }}
         />
@@ -2788,7 +2775,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
           <ColumnSplitDivider label={t("commandBoard.sheet.resize")} split={detailWidth} className="command-board-dock-divider" />
           <div className="command-board-dock-panel">
             <PanelFadeSwitch>
-              <ServerScope key={desktopSheet.presented.card.id} server={desktopSheet.presented.card.server}><CommandBoardCardSheet
+              <MachineScope key={desktopSheet.presented.card.id} machine={desktopSheet.presented.card.server}><CommandBoardCardSheet
                 closing={desktopSheet.closing}
                 item={desktopSheet.presented.card}
                 decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
@@ -2839,7 +2826,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                     )}
                   </>
                 )}
-              /></ServerScope>
+              /></MachineScope>
             </PanelFadeSwitch>
           </div>
         </div>
@@ -2852,7 +2839,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
 
 /** 모바일 지휘판(아바타 사령관 필터 + 움직이는 밑줄 상태 탭 + 좌우 슬라이드 심리스 목록 + 모바일 상세 시트). */
 export function MobileCommandBoard(props: ComponentProps<typeof FleetMobileCommandBoard>) {
-  return <FlowFleetScope><FleetMobileCommandBoard {...props} /></FlowFleetScope>;
+  return <FleetScope><FleetMobileCommandBoard {...props} /></FleetScope>;
 }
 
 function FleetMobileCommandBoard({
@@ -3270,7 +3257,7 @@ function FleetMobileCommandBoard({
                   if (!comm) return null;
                   const pendingDispatch = dispatchFor(item);
                   return (
-                    <ServerScope key={item.id} server={item.server}><CommandBoardCard
+                    <MachineScope key={item.id} machine={item.server}><CommandBoardCard
                       query=""
                       asks={NO_CARD_ASKS}
                       item={item}
@@ -3284,7 +3271,7 @@ function FleetMobileCommandBoard({
                       hideCommodore={selectedCommodore !== null}
                       draggable={false}
                       actionsFor={cardActionsFor}
-                    /></ServerScope>
+                    /></MachineScope>
                   );
                 }) : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
               </div>
@@ -3308,7 +3295,7 @@ function FleetMobileCommandBoard({
             className="command-board-sheet-panel"
             onAnimationEnd={mobileSheet.handlePanelAnimationEnd}
           >
-            <ServerScope key={mobileSheet.presented.card.id} server={mobileSheet.presented.card.server}><CommandBoardCardSheet
+            <MachineScope key={mobileSheet.presented.card.id} machine={mobileSheet.presented.card.server}><CommandBoardCardSheet
               item={mobileSheet.presented.card}
               decisionTarget={decisionTarget}
               objectiveId={mobileSheet.presented.card.id}
@@ -3339,7 +3326,7 @@ function FleetMobileCommandBoard({
                   throw caught;
                 }
               }}
-            /></ServerScope>
+            /></MachineScope>
           </div>
         </div>
       ) : null}
@@ -3617,7 +3604,7 @@ interface CardProps {
 // 전송 기록·초안과 상대 시각은 카드 데이터가 그대로여도 바뀐다. 매번 읽되 표시가 달라진 카드만 다시 그린다.
 function CommandBoardCard(props: CardProps) {
   const { item, language, pendingDispatch, quickOpen } = props;
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const room = cardDraftKey(item.commodoreId, item.id);
   const tracked = pendingDispatch?.acceptedAt === null || quickOpen || !!server?.conversations?.readDelivery(room);
   const delivery = useMessageDelivery(tracked ? room : null);
@@ -4098,7 +4085,7 @@ function CommandBoardQuickTray({
   const inputRef = useRef<CommodoreReferenceInputHandle>(null);
   const language = useConsoleLocale();
   const ct = getCommodoreT(language);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const room = cardDraftKey(item.commodoreId, item.id);
   const draft = getQuickDraft(room, server);
   const delivery = useMessageDelivery(room);
@@ -4149,7 +4136,7 @@ function CommandBoardQuickTray({
     submitting.current = true;
     const tray = trayRef.current;
     const focusWasInside = tray?.contains(document.activeElement) === true;
-    const stillOpen = () => tray?.isConnected && tray.dataset.motionState === "open" && isServerLive(server);
+    const stillOpen = () => tray?.isConnected && tray.dataset.motionState === "open";
     setError(null);
     try {
       const unchanged = await draft.send(onDispatch, preset);
@@ -4505,13 +4492,13 @@ function InlineQuickAddComposer(props: ObjectivePromptProps) {
  * 대화의 입력창 자리에서 쓰는 새 목표. 대화에 쓰던 글은 아래 입력창에 그대로 있고 섞이지 않는다.
  * 그만두어도 쓰던 글은 남아 다시 열면 이어진다.
  */
-export function GoalComposer({ commodoreId, server, onClose }: {
+export function GoalComposer({ commodoreId, onClose }: {
   /** 먼저 고를 사령관. */
   readonly commodoreId: string;
-  readonly server: ServerStore | null;
   readonly onClose: () => void;
 }) {
   const t = useT();
+  const server = useFleetLead();
   const board = useCommandBoardData(true);
   const commodores = useMemo(() => board.commodores.filter((comm) => !comm.off), [board.commodores]);
   const here = useRef(true);
@@ -4520,7 +4507,7 @@ export function GoalComposer({ commodoreId, server, onClose }: {
     return () => { here.current = false; };
   }, []);
   return commodores.length === 0 ? null : (
-    <FlowFleetScope><GoalComposerForm
+    <FleetScope><GoalComposerForm
       place="create"
       commodores={commodores}
       initialCommodoreId={commodores.find((comm) => comm.id === commodoreId)?.id ?? commodores[0]!.id}
@@ -4529,7 +4516,7 @@ export function GoalComposer({ commodoreId, server, onClose }: {
       // 보내는 사이 그만두거나 창을 닫았으면 플로우를 띄우지 않는다.
       onSent={(id, receipt, text, intent) => { if (here.current) showSentGoal({ commodoreId: id, receipt, text, intent }, server); }}
       label={t("commandBoard.newObjectiveShort")}
-    /></FlowFleetScope>
+    /></FleetScope>
   );
 }
 

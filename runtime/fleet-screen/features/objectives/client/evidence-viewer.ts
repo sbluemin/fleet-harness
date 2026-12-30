@@ -5,9 +5,7 @@ import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-conso
 import {
   getUnifiedViewerState, openUnifiedViewer, resetUnifiedViewer, updateUnifiedViewerItems, type UnifiedViewerItem,
 } from "../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
+import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { attachmentFileUrl, resultFileUrl, sealedVideoUrl, sharedFileUrl } from "./file-urls.js";
 import { getT } from "./i18n/index.js";
@@ -24,8 +22,8 @@ export interface EvidenceViewerCallbacks {
   readonly onSelectShared?: (path: string) => void;
   readonly onSelectAttachment?: (attachmentId: string) => void;
   readonly onClose?: () => void;
-  /** 목표가 사는 머신. 생략하면 화면의 서버다. */
-  readonly server?: ServerStore | null | undefined;
+  /** 목표가 사는 머신. */
+  readonly server: ServerStore | null;
 }
 
 type Source =
@@ -79,7 +77,7 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
     };
     // Fetchers take raw API paths. Only DOM src/href values pass through mediaUrl.
     if (result.mediaType === "text/plain") return {
-      ...common, kind: "text", renderContent: (onText) => createElement(ServerScope, { server, children: viewerText(createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t, onText })) }),
+      ...common, kind: "text", renderContent: (onText) => createElement(MachineScope, { machine: server, children: viewerText(createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t, onText })) }),
     };
     return { ...common, kind: "image", src: downloadUrl };
   })).concat(videos);
@@ -99,7 +97,7 @@ function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[],
     if (entry.kind === "image") return { ...common, kind: "image", src: mediaUrl(sharedFileUrl(objectiveId, path)) };
     return {
       ...common, kind: "text", badge: fileExtBadge(title),
-      renderContent: (onText) => createElement(ServerScope, { server, children: viewerText(createElement(SharedFileTextContent, { t, objectiveId, entry, onText })) }),
+      renderContent: (onText) => createElement(MachineScope, { machine: server, children: viewerText(createElement(SharedFileTextContent, { t, objectiveId, entry, onText })) }),
     };
   }));
 }
@@ -108,20 +106,20 @@ function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[],
 function EvidenceSource({ objectiveId, source, language, onSelect }: {
   objectiveId: string; source: Source; language: ConsoleLocale; onSelect: (item: UnifiedViewerItem) => void;
 }) {
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
-  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findAnyObjective(objectiveId, activeServer), () => null);
+  const machine = useMachine();
+  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findAnyObjective(objectiveId, machine), () => null);
   const shared = source.context === "shared-folder" || (source.context === "evidence" && !source.id && !objective?.results.length);
   const { list, failed } = useSharedFolder(objective, shared);
   useLayoutEffect(() => {
     const state = getUnifiedViewerState();
     if (!state || state.onSelect !== onSelect) return;
-    const mediaUrl = (path: string) => activeServer?.mediaUrl(path) ?? path;
+    const mediaUrl = (path: string) => machine?.mediaUrl(path) ?? path;
     const t = getT(language);
     let items: UnifiedViewerItem[] = [];
     let message = t("objectives.results.window.empty");
     if (objective && shared) {
       const entries = list?.entries ?? (source.context === "shared-folder" ? source.entries : []);
-      if (!failed) items = sharedItems(objectiveId, entries, list?.truncated ?? false, language, mediaUrl, activeServer);
+      if (!failed) items = sharedItems(objectiveId, entries, list?.truncated ?? false, language, mediaUrl, machine);
       message = t(failed ? "objectives.shared.failed" : !list ? "objectives.results.loading" : "objectives.shared.empty");
     } else if (objective && source.context === "attachment") {
       items = objective.attachments.map(({ id, n, name, bytes, width, height }) => {
@@ -132,7 +130,7 @@ function EvidenceSource({ objectiveId, source, language, onSelect }: {
         };
       });
     } else if (objective) {
-      items = resultItems(objective, language, mediaUrl, activeServer);
+      items = resultItems(objective, language, mediaUrl, machine);
     }
     if (!items.length) items = [{ kind: "error", id: "", title: objective?.title ?? t("objectives.results.title"), message }];
     const previous = state.items[state.activeIndex]?.id;
@@ -141,34 +139,34 @@ function EvidenceSource({ objectiveId, source, language, onSelect }: {
     const next = index >= 0 ? index : Math.min(state.activeIndex, items.length - 1);
     updateUnifiedViewerItems(items, next);
     if (items[next]!.id && (previous ?? source.id) !== items[next]!.id) onSelect(items[next]!);
-  }, [objective, objectiveId, language, source, activeServer, shared, list, failed, onSelect]);
+  }, [objective, objectiveId, language, source, machine, shared, list, failed, onSelect]);
   return null;
 }
 
-function openSource(objectiveId: string, source: Source, opener: HTMLElement | null, callbacks?: EvidenceViewerCallbacks) {
+function openSource(objectiveId: string, source: Source, opener: HTMLElement | null, callbacks: EvidenceViewerCallbacks) {
   const onSelect = (item: UnifiedViewerItem) => {
-    if (source.context === "attachment") callbacks?.onSelectAttachment?.(item.id);
-    else if (source.context === "shared-folder" || "path" in item && item.path) callbacks?.onSelectShared?.(item.id);
-    else callbacks?.onSelectResult?.(item.id);
+    if (source.context === "attachment") callbacks.onSelectAttachment?.(item.id);
+    else if (source.context === "shared-folder" || "path" in item && item.path) callbacks.onSelectShared?.(item.id);
+    else callbacks.onSelectResult?.(item.id);
   };
   // 뷰어는 화면 맨 바깥에 선다. 본문도 그 목표가 사는 머신에서 읽게 감싼다.
-  const scoped = (children: ReactNode) => createElement(ServerScope, { server: callbacks?.server ?? null, children });
+  const scoped = (children: ReactNode) => createElement(MachineScope, { machine: callbacks.server, children });
   openUnifiedViewer({
     context: source.context, sourceId: objectiveId, opener, items: [], onSelect,
-    ...(callbacks?.onClose ? { onClose: callbacks.onClose } : {}),
+    ...(callbacks.onClose ? { onClose: callbacks.onClose } : {}),
     renderSource: (language) => scoped(createElement(EvidenceSource, { key: objectiveId, objectiveId, source, language, onSelect })),
   });
 }
 
-export function openResultViewer(objectiveId: string, resultId = "", opener: HTMLElement | null = null, callbacks?: EvidenceViewerCallbacks): void {
+export function openResultViewer(objectiveId: string, resultId: string, opener: HTMLElement | null, callbacks: EvidenceViewerCallbacks): void {
   openSource(objectiveId, { context: "evidence", id: resultId }, opener, callbacks);
 }
 
-export function openSharedFolderViewer(objectiveId: string, entries: readonly SharedFolderEntry[], path: string, opener: HTMLElement | null = null, callbacks?: EvidenceViewerCallbacks): void {
+export function openSharedFolderViewer(objectiveId: string, entries: readonly SharedFolderEntry[], path: string, opener: HTMLElement | null, callbacks: EvidenceViewerCallbacks): void {
   openSource(objectiveId, { context: "shared-folder", id: path, entries }, opener, callbacks);
 }
 
-export function openAttachmentViewer(objectiveId: string, attachmentId: string, opener: HTMLElement | null = null, callbacks?: EvidenceViewerCallbacks): void {
+export function openAttachmentViewer(objectiveId: string, attachmentId: string, opener: HTMLElement | null, callbacks: EvidenceViewerCallbacks): void {
   openSource(objectiveId, { context: "attachment", id: attachmentId }, opener, callbacks);
 }
 

@@ -9,25 +9,24 @@ import { refreshAvatarBook } from "../../../../features/commodore/client/avatars
 import { getExpandedSurfaceState, closeExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { closePane, getPaneStoreSnapshot } from "../chrome/pane/pane-store.js";
 import { Toast } from "../chrome/components/toast.js";
-import { getState, setActiveObjective, selectObjective } from "./store.js";
+import { getFleetMachines } from "../runtime/fleet.js";
+import type { ServerStore } from "../runtime/server-store.js";
+import { getServerConsoleState, setActiveObjective, selectObjective } from "./store.js";
 import { getConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
 
 /** 기능은 삭제 사실만 알리고, 호스트가 자기 화면·초점을 정리한다. */
 export function CommodoreDeletionHost() {
   const [notice, setNotice] = useState<CommodoreDeletionNotice | null>(null);
   useEffect(() => {
-    const offRemoved = subscribeCommodoreLifecycle((event) => {
+    const offRemoved = subscribeCommodoreLifecycle((event, server) => {
       if (event.op === "removing") { prepareCommodoreRemovalStage(event.commodoreId); return; }
       if (event.op !== "removed" || isCommodoreDeletionOpen(event.commodoreId)) return;
-      removeCommodoreViews(event.commodoreId);
+      removeCommodoreViews(event.commodoreId, server);
     });
     const offComplete = subscribeCommodoreDeletionComplete((next) => {
-      const done = () => {
-        setNotice(next);
-        focusRemainingCommodore(next.focusId);
-      };
-      if (next.elsewhere) done();
-      else removeCommodoreViews(next.commodoreId, done);
+      removeCommodoreViews(next.commodoreId, next.server);
+      setNotice(next);
+      focusRemainingCommodore(next.focusId);
     });
     return () => { offRemoved(); offComplete(); };
   }, []);
@@ -37,17 +36,19 @@ export function CommodoreDeletionHost() {
 
 /** 목표 레코드가 지워지기 전의 소유자를 판정한다. */
 export function prepareCommodoreRemovalStage(id: string): void {
-  const state = getState();
   const surface = getConversationSurface();
-  const objectiveId = surface ? surface.params.objectiveId : state.activeObjectiveId;
-  const subject = state.objectiveRecords.find((row) => row.id === objectiveId) ?? (surface === null ? getConversationSubject() : null);
+  const opened = getFleetMachines().flatMap((server) => {
+    const { activeObjectiveId, objectiveRecords } = getServerConsoleState(server);
+    return objectiveRecords.filter((row) => row.id === (surface ? surface.params.objectiveId : activeObjectiveId));
+  })[0];
+  const subject = opened ?? (surface === null ? getConversationSubject() : null);
   if (surface?.params.commodoreId !== id && subject?.commodoreId !== id) return;
   clearConversationStage(); setActiveObjective(null); selectObjective(null);
 }
 
-function removeCommodoreViews(id: string, done: () => void = () => {}) {
-  forgetObjectiveOwner(id);
-  const objectiveIds = objectiveIdsForRemovedOwner(id);
+function removeCommodoreViews(id: string, server: ServerStore | null) {
+  forgetObjectiveOwner(id, server);
+  const objectiveIds = objectiveIdsForRemovedOwner(id, server);
   const surface = getConversationSurface();
   const surfaceOwned = surface?.params.commodoreId === id || (typeof surface?.params.objectiveId === "string" && objectiveIds.has(surface.params.objectiveId));
   const inbox = readTheaterInbox();
@@ -60,11 +61,10 @@ function removeCommodoreViews(id: string, done: () => void = () => {}) {
   if (inboxOwned) closeTheaterInbox();
   for (const pane of getPaneStoreSnapshot().rail) if (pane.params.commodoreId === id || pane.params.workspaceId === id || pane.params.theaterId === id || objectiveIds.has(pane.params.objectiveId ?? "")) closePane(pane.paneId);
   for (const surface of getExpandedSurfaceState().instances) if (surface.params.commodoreId === id || surface.params.workspaceId === id || surface.params.theaterId === id || objectiveIds.has(surface.params.objectiveId ?? "")) closeExpandedSurface(surface.instanceId);
-  forgetWorkbenchConversation(`session:commodore:commodore:${id}`);
-  for (const objectiveId of objectiveIds) forgetWorkbenchConversation(`operation:${objectiveId}`);
+  forgetWorkbenchConversation(`session:commodore:commodore:${id}`, server);
+  for (const objectiveId of objectiveIds) forgetWorkbenchConversation(`operation:${objectiveId}`, server);
   if (readZoneCommodore() === id) setZoneCommodore(null);
-  void refreshCommodoreList(); void refreshAvatarBook();
-  done();
+  void refreshCommodoreList(server); void refreshAvatarBook(server);
 }
 function focusRemainingCommodore(id: string | null): void {
   requestAnimationFrame(() => {

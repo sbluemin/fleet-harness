@@ -5,10 +5,9 @@ import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SHARED_FOLDER_LIMITS, type SharedFileChunk, type SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { sharedChunkUrl, sharedFileUrl } from "./file-urls.js";
 import { LinkText } from "./link-text.js";
@@ -278,32 +277,31 @@ function TextBody({ text, name, plain = false, t }: { readonly text: string; rea
 
 /** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
 export function EvidenceTextContent({ t, src, name, plain = false, onText }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean; readonly onText?: (text: string) => void }) {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
     setLoaded(null);
-    requestServer(src, { signal: controller.signal }, originStore)
+    requestTo(machine, src, { signal: controller.signal })
       .then(async (response) => {
-        if (controller.signal.aborted || !isServerLive(originStore)) return;
+        if (controller.signal.aborted) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-          if (controller.signal.aborted || !isServerLive(originStore)) return;
+          if (controller.signal.aborted) return;
           setLoaded({ error: code });
           return;
         }
         const text = await response.text();
-        if (controller.signal.aborted || !isServerLive(originStore)) return;
+        if (controller.signal.aborted) return;
         setLoaded({ text });
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && isServerLive(originStore) && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+        if (!controller.signal.aborted && !isNoActiveConnectionError(error)) {
           setLoaded({ error: "network" });
         }
       });
     return () => controller.abort();
-  }, [src, activeServer]);
+  }, [src, machine]);
   useEffect(() => { if (loaded && "text" in loaded) onText?.(loaded.text); }, [loaded, onText]);
   return loaded === null ? <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>
     : "error" in loaded ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: loaded.error })}</div>
@@ -323,7 +321,7 @@ export function SharedFileTextContent({ t, objectiveId, entry, onText }: {
   readonly entry: SharedFolderEntry;
   readonly onText?: (text: string) => void;
 }) {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const [limit, setLimit] = useState<number>(SHARED_FOLDER_LIMITS.textBytes);
   const [loaded, setLoaded] = useState<{ readonly text: string; readonly more: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -332,9 +330,8 @@ export function SharedFileTextContent({ t, objectiveId, entry, onText }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
     const request = async (url: string) => {
-      const response = await requestServer(url, { signal: controller.signal }, originStore);
+      const response = await requestTo(machine, url, { signal: controller.signal });
       if (response.ok) return response;
       throw new SharedReadError(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`);
     };
@@ -362,7 +359,7 @@ export function SharedFileTextContent({ t, objectiveId, entry, onText }: {
       }
       return { text, more: offset !== null };
     };
-    const current = () => !controller.signal.aborted && isServerLive(originStore);
+    const current = () => !controller.signal.aborted;
     const load = async (attempt: number): Promise<void> => {
       try {
         const next = await read(attempt >= SHARED_READ_ATTEMPTS);
@@ -370,7 +367,7 @@ export function SharedFileTextContent({ t, objectiveId, entry, onText }: {
         setLoaded(next);
         setError(null);
       } catch (failure) {
-        if (!current() || isConnectionSwitchedError(failure) || isNoActiveConnectionError(failure)) return;
+        if (!current() || isNoActiveConnectionError(failure)) return;
         const code = failure instanceof SharedReadError ? failure.code : "network";
         if (attempt < SHARED_READ_ATTEMPTS && SHARED_CHANGED.includes(code)) {
           await new Promise((resolve) => window.setTimeout(resolve, attempt * 60));
@@ -383,7 +380,7 @@ export function SharedFileTextContent({ t, objectiveId, entry, onText }: {
     setLoading(true);
     void load(1);
     return () => controller.abort();
-  }, [objectiveId, path, bytes, modifiedAt, limit, activeServer]);
+  }, [objectiveId, path, bytes, modifiedAt, limit, machine]);
 
   useEffect(() => { if (loaded) onText?.(loaded.text); }, [loaded, onText]);
 

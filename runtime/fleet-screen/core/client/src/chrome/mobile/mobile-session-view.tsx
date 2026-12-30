@@ -3,10 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import type { ClientMobileObjectiveCapability } from "../../../../../features/workbench/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ObjectiveKindDescriptor, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
+import type { ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
 import type { ObjectiveGeometry, ObjectiveRecord } from "../../integration/types.js";
 import { commodoreSectionLabel, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
@@ -35,15 +34,12 @@ import "./mobile-conversation.css";
  * When a commander has a member selected (`bodyObjective`), the body, title and avatar are that member's while rename and
  * archive stay with the screen's owner — the same split as the desktop commander panel, whose frame stays its own.
  */
-export function MobileSessionView({ objectiveRecord, theme, language, active, runtimeState, objectiveRecordRuntime, objectiveRecordKinds, capabilities, onActivate, onClose, bodyObjective = null, covered = false }: {
+export function MobileSessionView({ objectiveRecord, theme, language, active, runtimeState, onActivate, onClose, bodyObjective = null, covered = false }: {
   readonly objectiveRecord: ObjectiveRecord;
   readonly theme: ConsoleTheme;
   readonly language: "en" | "ko";
   readonly active: boolean;
   readonly runtimeState: ObjectiveRuntimeState | null;
-  readonly objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>;
-  readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
-  readonly capabilities: ReturnType<typeof createHostCapabilities>;
   readonly onActivate: () => void;
   readonly onClose: () => void;
   /** 이 화면이 보일 본문의 주인 — 없으면 자기 자신. 본문의 닫기는 지휘관 본문으로 돌아가는 것이다. */

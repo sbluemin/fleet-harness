@@ -1,21 +1,17 @@
 import { useId, useRef, useSyncExternalStore } from "react";
 import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CommodoreDeleteFlow, type CommodoreDeleteFrame } from "./commodore-delete-body.js";
 import { announceCommodoreDeletion } from "./commodore-delete-events.js";
+import { serverOfCommodore } from "./commodore-list.js";
 
 let target: { readonly id: string; readonly opener: HTMLElement | null; readonly server: ServerStore | null } | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const listener of [...listeners]) listener(); };
-registerConnectionSwitchReset("commodore:delete-modal", () => {
-  if (target !== null) { target = null; emit(); }
-});
-/** `server`는 그 사령관이 사는 머신이다. 생략하면 화면의 서버다. */
-export function requestCommodoreDelete(id: string, opener?: HTMLElement | null, server?: ServerStore | null): void {
-  target = { id, server: server ?? getActiveServer(), opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) }; emit();
+/** `server`는 그 사령관이 사는 머신이다. 여기서 정하고 끝까지 그 머신에 보낸다. */
+export function requestCommodoreDelete(id: string, opener?: HTMLElement | null, server: ServerStore | null = serverOfCommodore(id)): void {
+  target = { id, server, opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) }; emit();
 }
 export function CommodoreDeleteModal() {
   const current = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => target, () => null);

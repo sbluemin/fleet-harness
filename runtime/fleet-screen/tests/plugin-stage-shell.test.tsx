@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { bindFleet, bindFleetForTest, getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,11 +14,11 @@ import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-
 import { useConsoleState } from "../core/client/src/hooks/use-store.js";
 import { getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "../core/client/src/chrome/rail/rail-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry, type FeatureRegistry } from "../core/client/src/integration/feature-registry.js";
-import { closeObjectiveSearch, getState, openObjectiveSearch, setState } from "../core/client/src/integration/store.js";
+import { closeObjectiveSearch, openObjectiveSearch, getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
 import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { bindScreenSlotsForTest } from "../core/client/src/runtime/screen-runtime.js";
-import { bindActiveServerController, bindActiveServerForTest, createActiveServerController } from "../core/client/src/runtime/server-bucket.js";
+
 import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { GlobalPluginsEntry } from "../features/commodore/client/commodore-plugins.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
@@ -29,6 +30,7 @@ import {
   __resetCommandBoardStoreForTests,
   clearCommandBoardWorldReturn,
   closeCommandBoard,
+  leaveCommandBoard,
   getCommandBoardState,
   isCommandBoardOpen,
   openCommandBoard,
@@ -198,7 +200,7 @@ function setupShellHarness() {
 
   const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
   cleanups.push(() => store.dispose());
-  cleanups.push(bindActiveServerForTest(store));
+  cleanups.push(bindFleetForTest(store));
 
   const consoleEvents = { subscribe: () => () => {}, onReconnect: () => () => {} };
   cleanups.push(installCommodoreState({
@@ -263,7 +265,7 @@ function setupShellHarness() {
             <GlobalPluginsEntry />
           </div>
           <ConversationStage
-            state={getState()}
+            state={getServerConsoleState(getFleetLead())}
             insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
             language="en"
             objectiveRecordKinds={[]}
@@ -318,14 +320,21 @@ describe("plugin stage shell integration", () => {
     expect(isStageViewOpen("global-plugins")).toBe(true);
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
 
-    // Flow opens in the chat window, so the Plugins stage stays put and neither closes the other.
+    // Flow takes the stage's place, and leaving it returns to Plugins.
     act(() => { expect(openCommandBoard(undefined, store)).toBe(true); });
     expect(isCommandBoardOpen(store)).toBe(true);
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).toBeNull();
+    act(() => { leaveCommandBoard(); });
+    expect(isCommandBoardOpen(store)).toBe(false);
     expect(isStageViewOpen("global-plugins")).toBe(true);
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+
+    // Opening Plugins from Flow leaves Flow.
+    act(() => { openCommandBoard(undefined, store); });
     act(() => { navBtn.click(); });
-    expect(isCommandBoardOpen(store)).toBe(true);
-    act(() => { closeCommandBoard(store); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    expect(isCommandBoardOpen(store)).toBe(false);
 
     // Opening Plugins while The World is active closes The World.
     worldActiveRef.current = true;
@@ -357,7 +366,7 @@ describe("plugin stage shell integration", () => {
       openConversationSurface(SURFACE_WITH_RAIL_ID, { header: true }, store);
     });
     act(() => {
-      openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} }, {}, store);
+      openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} });
     });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
@@ -381,7 +390,7 @@ describe("plugin stage shell integration", () => {
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).toBeNull();
-    expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
+    expect(getRailStoreSnapshot().railOccupiedPx).toBe(0);
     expect(getContextRailState(store).flyout).toBeNull();
 
     // Return to conversation -> ContextRail (open) and ConversationWorkbench (open) restore.
@@ -457,79 +466,16 @@ describe("plugin stage shell integration", () => {
     // 3) Non-surface RightRail panel hides visually/width-wise during Plugins without losing activePanelId, and restores on return.
     act(() => { openRailPanel("test-extra-rail"); });
     expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+    expect(getRailStoreSnapshot().activePanelId).toBe("test-extra-rail");
 
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
-    expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+    expect(getRailStoreSnapshot().railOccupiedPx).toBe(0);
+    expect(getRailStoreSnapshot().activePanelId).toBe("test-extra-rail");
 
     act(() => { openConversationSurface(SURFACE_PLAIN_ID, {}, store); });
     expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
-  });
-
-  it("closes Plugins stage on server switch", () => {
-    const testStorage = bindTestStorage();
-    cleanups.push(() => testStorage.unbind());
-
-    const connA = createFakeServerConnection({
-      id: "srv-a",
-      kind: "home",
-      status: "open",
-      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
-    });
-    const connB = createFakeServerConnection({
-      id: "srv-b",
-      kind: "remote",
-      status: "open",
-      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
-    });
-    const fake = createFakeScreenSlots({ connections: [connA, connB] });
-    cleanups.push(bindScreenSlotsForTest(fake.slots));
-
-    const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const controller = createActiveServerController(serverRegistry);
-    const unbindController = bindActiveServerController(controller);
-    cleanups.push(() => {
-      unbindController();
-      controller.dispose();
-      serverRegistry.disposeAll();
-    });
-
-    const consoleEvents = { subscribe: () => () => {}, onReconnect: () => () => {} };
-    cleanups.push(installCommodoreState({
-      api: { fetch: (path: string, init?: RequestInit) => (controller.active()?.request(path, init) ?? connA.request(path, init)), url: (path: string) => path },
-      consoleEvents,
-      consoleState: { subscribe: () => () => {}, getConnection: () => "live" },
-      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }), subscribe: () => () => {} },
-    } as unknown as CommodoreClientDeps));
-    cleanups.push(installGlobalPlugins(consoleEvents));
-
-    popupHost = document.createElement("div");
-    document.body.append(popupHost);
-    fake.popups.root.set(popupHost);
-    mountNode = document.createElement("div");
-    document.body.append(mountNode);
-    root = createRoot(mountNode);
-
-    act(() => {
-      root!.render(
-        <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
-          <GlobalPluginsEntry />
-        </PopupLayerProvider>,
-      );
-    });
-
-    // Server switch A -> B closes the Plugins stage cleanly.
-    act(() => { expect(openStageView("global-plugins")).toBe(true); });
-    expect(isStageViewOpen("global-plugins")).toBe(true);
-
-    act(() => {
-      const storeB = serverRegistry.get("srv-b");
-      controller.commitSwitch(storeB);
-    });
-    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(getRailStoreSnapshot().activePanelId).toBe("test-extra-rail");
   });
 
   it("dispatches sidebar commodore/objective/taskforce actions strictly by foreground context across world -> suspend -> console -> world re-entry", () => {
@@ -611,7 +557,7 @@ describe("plugin stage shell integration", () => {
 
     const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => store.dispose());
-    cleanups.push(bindActiveServerForTest(store));
+    cleanups.push(bindFleetForTest(store));
 
     hydrateGlobalSettings({
       experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
@@ -637,9 +583,9 @@ describe("plugin stage shell integration", () => {
         run: { phase: "idle" },
         theaters: [],
       } as never,
-    ]);
+    ], store);
     setZoneCommodore(cmdAlpha);
-    setState({
+    setServerConsoleState(getFleetLead(), {
       objectiveRecords: [
         {
           id: "obj-beta",
@@ -717,22 +663,22 @@ describe("plugin stage shell integration", () => {
     clickOption("Beta Camp");
     expect(focusObjective).toHaveBeenCalledTimes(1);
     expect(focusObjective).toHaveBeenCalledWith(cmdBeta, "obj-beta");
-    expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch("mem-beta"); });
     clickOption("mem-beta");
     expect(focusObjective).toHaveBeenCalledTimes(2);
     expect(focusObjective).toHaveBeenLastCalledWith(cmdBeta, "obj-beta");
-    expect(getState().activeObjectiveId).toBe("obj-beta");
-    expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).nestedBodySelection["obj-beta"]).toBe("mem-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     // 2. Console context: world focus ports must not fire while console selection and browser space sync still work.
     worldActiveRef.current = false;
     focusCommodore.mockClear();
     focusObjective.mockClear();
-    act(() => { setState({ activeObjectiveId: null, nestedBodySelection: {} }); });
+    act(() => { setServerConsoleState(getFleetLead(), { activeObjectiveId: null, nestedBodySelection: {} }); });
 
     act(() => { openObjectiveSearch(); });
     clickOption("Alpha Commodore");
@@ -742,14 +688,14 @@ describe("plugin stage shell integration", () => {
     act(() => { openObjectiveSearch(); });
     clickOption("Beta Camp");
     expect(focusObjective).not.toHaveBeenCalled();
-    expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch("mem-beta"); });
     clickOption("mem-beta");
     expect(focusObjective).not.toHaveBeenCalled();
-    expect(getState().activeObjectiveId).toBe("obj-beta");
-    expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).nestedBodySelection["obj-beta"]).toBe("mem-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     // Admiral is always listed and searchable in both languages.
@@ -806,7 +752,7 @@ describe("plugin stage shell integration", () => {
     expect(isDesktopPaletteRailBinding(makeBinding({ id: "desktop-panel", hasPane: true }))).toBe(true);
   });
 
-  it("restores Flow and its open objective detail when exiting The World, unless an explicit Console navigation cleared return, isolated per server", () => {
+  it("restores Flow and its open objective detail when exiting The World, unless an explicit Console navigation cleared return, isolated per fleet", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -816,11 +762,9 @@ describe("plugin stage shell integration", () => {
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const controller = createActiveServerController(serverRegistry);
-    const unbindController = bindActiveServerController(controller);
+    const unbindController = bindFleet(serverRegistry);
     cleanups.push(() => {
       unbindController();
-      controller.dispose();
       serverRegistry.disposeAll();
     });
 
@@ -857,17 +801,17 @@ describe("plugin stage shell integration", () => {
     expect(isCommandBoardOpen(storeA)).toBe(false);
     unloadTheWorld();
 
-    // 4. Multi-server isolation: switching A -> B while A's World is foreground neither restores A prematurely nor leaks into B.
+    // 4. Fleet isolation: going from fleet A to fleet B while A's World is foreground neither restores A prematurely nor leaks into B.
     openCommandBoard(undefined, storeA);
     setCommandBoardSelectedCardId("obj-detail-a", storeA);
     expect(suspendCommandBoardForWorld(storeA)).toBe(true);
     enterTheWorld({ reducedMotion: true });
 
-    controller.commitSwitch(storeB);
+    act(() => { serverRegistry.openFleet("srv-flow-b"); });
     expect(isCommandBoardOpen(storeA)).toBe(false);
     expect(isCommandBoardOpen(storeB)).toBe(false);
 
-    controller.commitSwitch(storeA);
+    act(() => { serverRegistry.openFleet("srv-flow-a"); });
     expect(isCommandBoardOpen(storeA)).toBe(false);
     suspendTheWorld();
     expect(isCommandBoardOpen(storeA)).toBe(true);
@@ -876,7 +820,7 @@ describe("plugin stage shell integration", () => {
     unloadTheWorld();
   });
 
-  it("restores composer focus and caret after returning from Flow, The World, or Web Browser guide Esc only when engaged on the same conversation", () => {
+  it("restores composer focus and caret after returning from a stage view, The World, or Web Browser guide Esc only when engaged on the same conversation", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -891,7 +835,7 @@ describe("plugin stage shell integration", () => {
 
     const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => store.dispose());
-    cleanups.push(bindActiveServerForTest(store));
+    cleanups.push(bindFleetForTest(store));
 
     hydrateGlobalSettings({
       experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
@@ -976,7 +920,7 @@ describe("plugin stage shell integration", () => {
           <FeatureRegistryProvider value={registry}>
             <ConversationShellHost />
             <ConversationStage
-              state={getState()}
+              state={getServerConsoleState(getFleetLead())}
               insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
               language="en"
               objectiveRecordKinds={[]}
@@ -1000,7 +944,7 @@ describe("plugin stage shell integration", () => {
 
     const getComposer = (id: string) => mountNode!.querySelector<HTMLTextAreaElement>(`[data-testid="composer-${id}"]`)!;
 
-    // 1. Flow round-trip restores composer focus & mid-draft caret offset.
+    // 1. Stage view round-trip restores composer focus & mid-draft caret offset.
     act(() => {
       const c1 = getComposer("c1");
       c1.focus();
@@ -1008,9 +952,9 @@ describe("plugin stage shell integration", () => {
       drafts.get("c1")!.caret = 2;
     });
     expect(document.activeElement).toBe(getComposer("c1"));
-    act(() => { openCommandBoard(undefined, store); });
-    expect(isCommandBoardOpen(store)).toBe(true);
-    act(() => { closeCommandBoard(store); });
+    act(() => { openStageView("global-plugins"); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    act(() => { closeStageView("global-plugins"); });
     expect(document.activeElement).toBe(getComposer("c1"));
     expect(getComposer("c1").selectionStart).toBe(2);
 
@@ -1041,8 +985,8 @@ describe("plugin stage shell integration", () => {
     // 4. Leaving without composer focus does not steal focus on return.
     act(() => { getComposer("c1").blur(); });
     expect(document.activeElement).not.toBe(getComposer("c1"));
-    act(() => { openCommandBoard(undefined, store); });
-    act(() => { closeCommandBoard(store); });
+    act(() => { openStageView("global-plugins"); });
+    act(() => { closeStageView("global-plugins"); });
     expect(document.activeElement).not.toBe(getComposer("c1"));
 
     // 5. Returning to a different conversation does not hijack the new conversation's focus.
@@ -1084,11 +1028,9 @@ describe("plugin stage shell integration", () => {
     const fake = createFakeScreenSlots({ connections: [conn], withPages: false });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
     const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const controller = createActiveServerController(serverRegistry);
-    const unbindController = bindActiveServerController(controller);
+    const unbindController = bindFleet(serverRegistry);
     cleanups.push(() => {
       unbindController();
-      controller.dispose();
       serverRegistry.disposeAll();
     });
 

@@ -5,8 +5,8 @@ import { useSyncExternalStore } from "react";
 import type { ClientConversationCapability } from "../../workbench/shared/conversation-surfaces.js";
 import type { ClientTheaterInboxCapability } from "../shared/theater-inbox.js";
 
-import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { clearTheaterInboxReturnCallback } from "./theaters/theater-inbox/store.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
 import {
@@ -19,8 +19,8 @@ import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/m
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
 import { getConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
 import { getConversationSubject } from "../../workbench/client/conversation/conversation-slots.js";
-import { getState } from "../../../core/client/src/integration/store.js";
-import { readCommodoreList } from "./commodore-list.js";
+import { getServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { readCommodoreList, serverOfCommodore } from "./commodore-list.js";
 
 export const COMMODORE_SURFACE_ID = "commodore";
 /** 퇴역한 사령관 우측 사이드바 탭 id — 옛 Console 이 넘긴 사이드바 상태는 무시한다. */
@@ -90,8 +90,9 @@ export function consumeCommodoreComposerSettingsRequest(requestNonce: number): v
   pendingSettingsRequest = null;
 }
 
-/** 모델 페이지(라우팅 풀·공급자 연결)를 연다 — 모델 기능이 없는 빌드에서는 아무 일도 없다. */
-export function requestModelsPage(section: "pool" | "providers"): void {
+/** 그 머신이 골라진 모델 페이지(라우팅 풀·공급자 연결)를 연다 — 모델 기능이 없는 빌드에서는 아무 일도 없다. */
+export function requestModelsPage(section: "pool" | "providers", server: ServerStore | null): void {
+  chooseMachine(server);
   window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section } }));
 }
 
@@ -174,25 +175,6 @@ export function useCommodoreReveal(theaterId: string) {
   return current?.commodoreId === theaterId && current.nonce !== consumedRevealNonce ? current : null;
 }
 
-registerConnectionSwitchReset("commodore:conversation-nav", () => {
-  const hadSettings = pendingSettingsRequest !== null;
-  const hadReveal = reveal !== null;
-  const hadAskFocus = pendingAskFocus !== null;
-  pendingSettingsRequest = null;
-  reveal = null;
-  consumedRevealNonce = -1;
-  pendingAskFocus = null;
-  if (hadSettings) {
-    for (const listener of [...settingsRequestListeners]) listener();
-  }
-  if (hadReveal) {
-    for (const listener of [...revealListeners]) listener();
-  }
-  if (hadAskFocus) {
-    for (const listener of [...askFocusListeners]) listener();
-  }
-});
-
 /**
  * 설치 때 받은 능력을 쥔다. 구버전 호스트(능력 없음)면 대화 중심 화면은 없는 것으로 다룬다. Theater Inbox 능력은
  * 대화 배치가 아닐 때 사령관 기록 칸을 여는 데 쓴다.
@@ -256,7 +238,9 @@ export function isCommodoreConversationSelected(commodoreId: string): boolean {
     return surface.surfaceId === COMMODORE_SURFACE_ID
       && readCommodoreConversationParams(surface.params)?.commodoreId === owner;
   }
-  const subject = getConversationSubject() ?? getState().objectiveRecords.find((record) => record.id === getState().activeObjectiveId);
+  // 열린 대화는 함대에 하나다. 다른 머신의 목표를 열었으면 이 머신에는 연 목표가 없다.
+  const { objectiveRecords, activeObjectiveId } = getServerConsoleState(serverOfCommodore(owner));
+  const subject = getConversationSubject() ?? objectiveRecords.find((record) => record.id === activeObjectiveId);
   return subject?.commodoreId === owner;
 }
 
@@ -291,23 +275,22 @@ export function openCommodoreTheaterSettings(commodoreId: string, section: Commo
 }
 
 /** 사령관 자기 Theater 목록의 첫 Theater — 사령관에서 Theater 로 가는 방향만 쓴다. 없으면 undefined. */
-export function commodoreHomeTheater(commodoreId: string): string | undefined {
-  return readCommodoreList().find((row) => row.commodoreId === commodoreId)?.theaters.find((theater) => theater.theaterId)?.theaterId ?? undefined;
+export function commodoreHomeTheater(commodoreId: string, server: ServerStore | null = serverOfCommodore(commodoreId)): string | undefined {
+  return readCommodoreList(server).find((row) => row.commodoreId === commodoreId)?.theaters.find((theater) => theater.theaterId)?.theaterId ?? undefined;
 }
 
-/** 가운데 칸에 그 Theater 의 사령관을 세운다. 대화 중심 화면이 꺼져 있으면 false — 부르는 쪽이 시트로 돌아간다. Theater id는 UUID가 아니라 여기서 거절한다. */
-export function openCommodoreConversation(commodoreId: string, options: CommodoreConversationOptions = {}): boolean {
-  if (jumpToMachine({ commodoreId, objectiveId: options.objectiveId })) return true;
+/** 가운데 칸에 그 사령관을, 그가 사는 머신에서 바로 세운다. 대화 중심 화면이 꺼져 있으면 false — 부르는 쪽이 시트로 돌아간다. Theater id는 UUID가 아니라 여기서 거절한다. */
+export function openCommodoreConversation(commodoreId: string, options: CommodoreConversationOptions = {}, server: ServerStore | null = serverOfCommodore(commodoreId)): boolean {
   if (!port || !port.isActive() || !COMMODORE_UUID.test(commodoreId)) return false;
   clearObjectiveDetailReturn();
   clearTheaterInboxReturnCallback();
   // 그 사령관 자기 Theater 목록의 첫 Theater 를 대화 파라미터에 둔다. 패널이 열리는 화면 Theater는 이 값이다.
   // 섹션 문맥은 theater()가 사령관 UUID로 돌려 주고, Inbox도 그 UUID를 쓴다.
-  const theaterId = commodoreHomeTheater(commodoreId);
-  const opened = port.open(COMMODORE_SURFACE_ID, { ...options, commodoreId, ...(theaterId ? { theaterId } : {}) });
+  const theaterId = commodoreHomeTheater(commodoreId, server);
+  const opened = port.open(COMMODORE_SURFACE_ID, { ...options, commodoreId, ...(theaterId ? { theaterId } : {}) }, server);
   if (!opened) return false;
-  void loadCommodore(commodoreId);
-  if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
+  void loadCommodore(commodoreId, false, server);
+  if (transcriptNeeded(commodoreId, server)) void loadTranscript(commodoreId, { server });
   if (options.revealAt !== undefined) revealCommodoreTurn(commodoreId, options.revealAt);
   return true;
 }

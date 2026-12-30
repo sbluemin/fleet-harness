@@ -6,19 +6,18 @@ import { OpenUINavigationContext } from "./openui-boundary.js";
 import { MarkdownLinkBoundary } from "./markdown-link-boundary.js";
 import "@fleet-console/font-picker/styles.css";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "@fleet-console/ui/caption-actions";
-import type { ClientModelsCapability } from "../../../models/shared/model-ports.js";
 import { defineNotificationKind } from "../notifications.js";
 import type { ClientFeatureDescriptor } from "../../../workbench/shared/feature-surfaces.js";
 import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
 import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
-import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { subscribeLiveConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
 import { clearObjectiveMarks, pruneObjectiveMarks } from "../objective-marks.js";
 import "./agent-cli.css";
-import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
+import { BROWSER_COMPANION_ID } from "./browser-companion.js";
 import { ChatFileDialog } from "./chat-file-dialog.js";
 import { useObjectiveLinks } from "./objective-links.js";
 import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
@@ -27,7 +26,6 @@ import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveRevea
 import { getT } from "./i18n/index.js";
 
 
-import { discardLaunchAttachment, messageAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
 import { disposeGroupComposerDraft } from "./chat/group/group-composer.js";
@@ -67,57 +65,7 @@ export const agentExecution: ClientFeatureDescriptor = {
   id: null,
   objectiveRecordKinds: [agentObjectiveKind],
   notificationKinds: [agentAttentionNotification, agentEndedNotification],
-  // 새 세션 멘션 전달. 실패 표현은 컴포저가 거절 코드로 소유하므로 여기서는 알림을 내지 않는다.
-  messageableObjectiveTypes: ["agent"],
-  messageObjective: async (objectiveId, text, attachmentIds) => {
-    await messageAgentSession(objectiveId, text, attachmentIds, undefined, getActiveServer());
-    if (attachmentIds) {
-      for (const id of attachmentIds) takeLaunchAttachmentOrigin(id);
-    }
-  },
-  // 새 세션 이미지 첨부. 업로드 시작 시점의 서버를 잡아 전환 중에도 끊기지 않고, 버림도 시작 서버로만 간다.
-  uploadLaunchAttachment: async (file) => {
-    const originatingStore = getActiveServer();
-    const result = await uploadLaunchAttachment(file, undefined, originatingStore);
-    if (originatingStore) rememberLaunchAttachmentOrigin(result.id, originatingStore);
-    return result;
-  },
-  discardLaunchAttachment: async (id) => {
-    const originatingStore = takeLaunchAttachmentOrigin(id) ?? getActiveServer();
-    await discardLaunchAttachment(id, undefined, originatingStore);
-  },
 };
-
-const launchAttachmentOrigins = new Map<string, ServerStore>();
-const LAUNCH_ATTACHMENT_OWNED_IDS_KEY = "execution:launch-attachment-origins";
-
-function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
-  const prevStore = launchAttachmentOrigins.get(id);
-  if (prevStore && prevStore !== store) {
-    prevStore.getRetained<Set<string>>(LAUNCH_ATTACHMENT_OWNED_IDS_KEY)?.delete(id);
-  }
-  const ownedIds = store.retain<Set<string>>(
-    LAUNCH_ATTACHMENT_OWNED_IDS_KEY,
-    () => new Set<string>(),
-    (ids) => {
-      for (const ownedId of ids) {
-        if (launchAttachmentOrigins.get(ownedId) === store) launchAttachmentOrigins.delete(ownedId);
-      }
-      ids.clear();
-    },
-  );
-  ownedIds.add(id);
-  launchAttachmentOrigins.set(id, store);
-}
-
-function takeLaunchAttachmentOrigin(id: string): ServerStore | null {
-  const store = launchAttachmentOrigins.get(id) ?? null;
-  if (store) {
-    launchAttachmentOrigins.delete(id);
-    store.getRetained<Set<string>>(LAUNCH_ATTACHMENT_OWNED_IDS_KEY)?.delete(id);
-  }
-  return store;
-}
 
 /** 플러그인 소유 대화의 대화 화면 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Conversation` 으로 넘긴다. */
 export { AgentConversation } from "./chat/agent-conversation.js";
@@ -128,66 +76,47 @@ export { AgentDecisionCard } from "./chat/agent-decision-card.js";
 
 export const objectiveRecordKinds = [agentObjectiveKind] as const;
 
-// close·message 훅은 install context를 받지 못하므로 notifications만 모듈 스코프로 캡처한다.
-// (같은 프로세스 내 plugin 인스턴스는 하나라 core의 단일 install 계약과 충돌하지 않는다.)
-let installedNotifications: ExecutionClientDeps["notifications"] | null = null;
-let installedModels: ClientModelsCapability | undefined;
-
 export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
-  installedNotifications = ctx.notifications;
-  installedModels = ctx.models;
-  const disposeViewState = installObjectiveViewState(ctx.consoleState, (liveIds, activeStore) => {
-    pruneObjectiveMarks(liveIds, activeStore);
-  });
+  const disposeViewState = installObjectiveViewState(pruneObjectiveMarks);
   const disposeGroupTimeline = installGroupTimeline(ctx);
   const disposeGroupConversation = installGroupConversationSurface();
   // `objective:reveal` — 에이전트가 "여기를 봐 달라"고 한 Objective 을 앞에 세우고 사유를 캡션 말풍선에 남긴다.
   // 사용자가 입력 중이면(활성 요소가 편집 가능) 포커스를 빼앗지 않고 말풍선만 띄운다.
-  const disposeReveal = ctx.consoleEvents.subscribe(OBJECTIVE_REVEAL_EVENT_CHANNEL, (payload) => {
+  const disposeReveal = subscribeLiveConsoleChannel(OBJECTIVE_REVEAL_EVENT_CHANNEL, (payload, server) => {
     if (!isObjectiveRevealEvent(payload)) return;
-    recordObjectiveReveal(payload);
+    recordObjectiveReveal(payload, server);
     const active = document.activeElement;
     const typing = active instanceof HTMLElement && (active.isContentEditable || active.tagName === "INPUT" || active.tagName === "TEXTAREA");
     if (typing) return;
-    focusConsoleObjective(payload.objectiveId);
+    focusConsoleObjective(payload.objectiveId, { server });
     requestObjectiveKeyboardFocus(payload.objectiveId);
   });
-  // 이 플러그인은 런타임 축의 권위를 가진다 — 첫 스냅샷이 도착하기 전까지는 그 축을 신뢰할 수 없다고
-  // 먼저 선언하고 시작한다.
-  ctx.runtime.setHydration("pending");
   // 서버 보관 종료 뒤에는 클라이언트 캐시만 해제한다. 늦은 stop 요청이 복원된 세션을 끊지 않는다.
-  const disposeArchive = ctx.consoleEvents.subscribe("objective:cluster-changed", (payload) => {
+  const disposeArchive = subscribeLiveConsoleChannel("objective:cluster-changed", (payload, server) => {
     const ids = (payload as { removedIds?: unknown } | null)?.removedIds;
     if (!Array.isArray(ids)) return;
     for (const id of ids) if (typeof id === "string") {
-      disposeObjectiveViewState(id);
-      clearObjectiveMarks(id);
-      clearSessionActivity(id);
-      removeSession(id);
+      disposeObjectiveViewState(id, server);
+      clearObjectiveMarks(id, server);
+      clearSessionActivity(id, server);
+      removeSession(id, server);
     }
   });
   // 영구 삭제된 Objective 은 복원될 수 없으므로 그룹 초안(로컬 blob: URL 만 해제)·수신함·리빌 캐시를 정리한다.
-  const disposePurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload) => {
+  const disposePurged = subscribeLiveConsoleChannel(OBJECTIVE_PURGED_EVENT, (payload, server) => {
     const record = payload as { readonly objectiveId?: unknown; readonly objectiveIds?: unknown } | null;
     const ids = [
       ...(typeof record?.objectiveId === "string" ? [record.objectiveId] : []),
       ...(Array.isArray(record?.objectiveIds) ? record.objectiveIds.filter((id): id is string => typeof id === "string") : []),
     ];
     for (const id of ids) {
-      disposeGroupComposerDraft(id, undefined, { remoteDiscard: false });
-      clearComposerInbox(id);
-      clearObjectiveReveal(id);
+      disposeGroupComposerDraft(id, server, { remoteDiscard: false });
+      clearComposerInbox(id, server);
+      clearObjectiveReveal(id, server);
     }
   });
-  const disposeConnection = startAgentConnection({
-    objectiveRecords: ctx.objectiveRecords,
-    notifications: ctx.notifications,
-    runtime: ctx.runtime,
-    refreshObjectiveRecords: ctx.api.resync,
-  });
+  const disposeConnection = startAgentConnection();
   return () => {
-    installedNotifications = null;
-    installedModels = undefined;
     disposeReveal();
     disposeConnection();
     disposeGroupConversation();
@@ -215,7 +144,8 @@ function AgentCaptionActionsBody({ context }: { readonly context: ObjectiveRende
 
   // console_reveal 말풍선 — 선반 끝에 폭 없는 앵커를 두어 ··· 버튼 왼쪽 아래에 선다.
   // 산 이벤트에만 뜬다(지난 사건은 다시 튀어나오지 않는다).
-  const liveReveal = React.useSyncExternalStore(subscribeObjectiveReveals, () => getObjectiveReveal(context.objectiveId), () => null);
+  const server = useMachine();
+  const liveReveal = React.useSyncExternalStore(subscribeObjectiveReveals, () => getObjectiveReveal(context.objectiveId, server), () => null);
   const bubble = liveReveal
     ? <span className="session-watch-host"><RevealBubble context={context} reveal={liveReveal} /></span>
     : null;
@@ -305,11 +235,9 @@ function AgentObjectiveView({ context }: { readonly context: ObjectiveRenderCont
 
 function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderContext }) {
   const mobileSurface = useMobileSurface();
-  const observed = React.useSyncExternalStore(
-    subscribeAgentState,
-    () => getAgentState().sessions[context.objectiveId],
-    () => getAgentState().sessions[context.objectiveId],
-  );
+  const server = useMachine();
+  const readSession = () => getAgentState(server).sessions[context.objectiveId];
+  const observed = React.useSyncExternalStore(subscribeAgentState, readSession, readSession);
   // 주소를 누르면 어디서 열지 먼저 묻는다 — 떠 있는 터미널과 채팅이 같은 카드를 쓴다.
   // 수식 없는 왼클릭은 3행 카드, 수정키·중간 클릭은 카드를 건너뛰어 곧장 연다.
   // shared 중에는 카드 없이 내 브라우저로 열고 처음 한 번 안내한다(채팅·CLI 공통). 가운데 칸의 그룹 대화도 같은 길을 쓴다(objective-links).
@@ -319,13 +247,12 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
     theaterId: context.objectiveRecord.theaterId,
     language: context.language,
     navigate: context.navigate,
-    openCompanion: () => openBrowserCompanion(context),
   });
   // 모바일의 살아 있는 그룹 채팅 루트는 1:1 원장 대신 그룹 대화를 세운다(데스크톱 가운데 칸과 같은 화면).
   const groupStatus = useGroupConversationStatus(context.objectiveRecord);
   const openUIOpen = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === context.objectiveId)?.conversation?.openUIOpen;
   const chatView = (
-    <OpenUINavigationContext.Provider value={openUIOpen ?? null}><AgentChatView context={context} models={installedModels} /></OpenUINavigationContext.Provider>
+    <OpenUINavigationContext.Provider value={openUIOpen ?? null}><AgentChatView context={context} /></OpenUINavigationContext.Provider>
   );
   return (
     <MarkdownLinkBoundary className="agent-stream-host" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>

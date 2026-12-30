@@ -2,6 +2,7 @@
 // the modal renders from a fetched note. Locale resolution stays in whatsnew-i18n.ts,
 // which is the console-wide language SSoT rather than a What's New concern.
 
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import type { ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes } from "../../../core/client/src/integration/types.js";
 import type { ReleaseNotesLocale } from "../../../core/client/src/integration/types.js";
 import type { Translate } from "@fleet-console/i18n";
@@ -27,7 +28,7 @@ export function requestReleaseNotes(options: ReleaseNotesRequestOptions): Promis
   const generation = ++requestGeneration;
   activeAbortController = controller;
   beginReleaseNotesFetch();
-  return fetchReleaseNotes({ ...options, signal: controller.signal })
+  return fetchReleaseNotes({ ...options, signal: controller.signal }, getFleetLead())
     .then((response) => {
       if (generation === requestGeneration) applyReleaseNotes(response, options.locale);
     })

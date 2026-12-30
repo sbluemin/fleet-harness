@@ -1,20 +1,6 @@
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
-import type { ClientConsoleStateCapability } from "../../workbench/shared/console-state.js";
 import type { ClientConversationCapability } from "../../workbench/shared/conversation-surfaces.js";
 import type { ClientExperimentsCapability } from "../../settings/shared/client-ports.js";
-import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
-import type { ClientNotificationsCapability } from "../shared/notification-ports.js";
-import type { ClientObjectiveRuntimeCapability, ClientObjectiveStatusDetailCapability, ClientObjectiveRecordsCapability } from "../shared/client-contract.js";
 export interface ExecutionClientDeps {
-  readonly api: ClientApiCapability;
-  readonly notifications: ClientNotificationsCapability;
-  readonly consoleState: ClientConsoleStateCapability;
-  readonly runtime: ClientObjectiveRuntimeCapability;
-  readonly statusDetail: ClientObjectiveStatusDetailCapability;
   readonly experiments: ClientExperimentsCapability;
-  readonly models?: ClientModelsCapability;
   readonly conversation?: ClientConversationCapability;
-  readonly consoleEvents: ClientConsoleEventsCapability;
-  readonly objectiveRecords: ClientObjectiveRecordsCapability;
 }

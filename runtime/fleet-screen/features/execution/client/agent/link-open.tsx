@@ -8,7 +8,8 @@ import {
   type LinkOpenAt,
 } from "../../../browser/client/link-open-card.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { getScreenSlots } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { gestureFromEvent, openInDefaultOsBrowser, type OpenLinkGesture } from "@fleet-console/link/core";
 
@@ -52,11 +53,11 @@ export interface LinkOpenChoiceTarget {
 
 export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice {
   const { commodoreId } = target;
+  const server = useMachine();
   const [pending, setPending] = React.useState<{
     readonly url: string;
     readonly at: LinkOpenAt;
     readonly commodoreId: string;
-    readonly server: ReturnType<typeof getActiveServer>;
   } | null>(null);
   // 묻는 것은 Session 브라우저와 내 브라우저를 고를 수 있을 때만이다. 브라우저 탭·휴대폰이거나
   // 다른 화면이 붙어 멈춘 동안은 링크가 예전처럼 곧장 열린다 — 답이 하나인 물음은 묻지 않는다.
@@ -73,15 +74,15 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
     // 보기 전용 화면은 카드를 세워 세션 브라우저를 막고 기본 브라우저만 남긴다.
     const hasEmbeddedPages = (slotsRef.current?.pages ?? null) !== null;
     if (!viewer && (!hasEmbeddedPages || !canOfferRef.current)) return false;
-    setPending({ url, at, commodoreId, server: getActiveServer() });
+    setPending({ url, at, commodoreId });
     return true;
   }, [viewer, commodoreId]);
   const close = React.useCallback(() => setPending(null), []);
   const openTab = (owner?: string) => {
-    if (!pending || viewer || pending.server !== getActiveServer()) return;
-    void openBrowserLink(pending.url, owner);
+    if (!pending || viewer) return;
+    void openBrowserLink(pending.url, owner, server);
   };
-  const card = pending === null || pending.commodoreId !== commodoreId || pending.server !== getActiveServer() ? null : (
+  const card = pending === null || pending.commodoreId !== commodoreId ? null : (
     <LinkOpenCard
       language={target.language}
       url={pending.url}
@@ -128,7 +129,7 @@ export interface LinkAvailability {
 export function openObjectiveLink(
   url: string,
   gesture: OpenLinkGesture,
-  target: { readonly objectiveId: string; readonly openCompanion: () => void },
+  server: ServerStore | null,
   availability: LinkAvailability,
 ): boolean {
   if (availability.viewOnly) {
@@ -140,7 +141,7 @@ export function openObjectiveLink(
   if (!availability.canOffer) return false;
   if (gesture === "click") return false;
   if (gesture === "background" || gesture === "companion") {
-    void openBrowserLink(url);
+    void openBrowserLink(url, undefined, server);
     return true;
   }
   if (gesture === "external") {

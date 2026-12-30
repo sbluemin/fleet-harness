@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../core/client/src/integration/objective-records-sse.js", () => ({
-  subscribeConsoleChannel: () => () => undefined,
+  subscribeLiveConsoleChannel: () => () => undefined,
 }));
 vi.mock("./browser-shortcuts-sync.js", () => ({ useBrowserShortcutsSync: () => undefined }));
 vi.mock("./browser-engine.js", () => ({
@@ -18,15 +18,15 @@ vi.mock("./browser-engine.js", () => ({
 }));
 
 import {
-  bindActiveServerForTest,
   bindScreenSlotsForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { setState } from "../../../core/client/src/integration/store.js";
+import { setServerConsoleState } from "../../../core/client/src/integration/store.js";
 import { createBrowserPageSurface } from "./browser-page-slot.js";
 import { BrowserSessionHost } from "./browser-session-host.js";
 
@@ -50,7 +50,6 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
   testStorage?.unbind();
   testStorage = null;
-  setState({ objectiveRecords: [], activeObjectiveId: null });
   vi.restoreAllMocks();
 });
 
@@ -60,15 +59,15 @@ function setupBoundEnv(activeId: string | null) {
   const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
   cleanups.push(() => server.dispose());
   cleanups.push(bindScreenSlotsForTest(fake.slots));
-  cleanups.push(bindActiveServerForTest(server));
-  setState({ objectiveRecords: [{ id: "one" }, { id: "two" }] as never, activeObjectiveId: activeId });
-  return { fake, surface: createBrowserPageSurface("srv-home") };
+  cleanups.push(bindFleetForTest(server));
+  setServerConsoleState(server, { objectiveRecords: [{ id: "one" }, { id: "two" }] as never, activeObjectiveId: activeId });
+  return { fake, server, surface: createBrowserPageSurface("srv-home") };
 }
 
 describe("PageSlot attachment receiver and passive notice portal (B4)", () => {
-  it("delivers PageSlot.onAttachment PNGs to the active Objective composer and ignores other surfaces", () => {
+  it("delivers PageSlot.onAttachment PNGs to the active Objective composer and ignores windows outside the fleet", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    const { fake, surface } = setupBoundEnv("one");
+    const { fake, server, surface } = setupBoundEnv("one");
     const push = vi.fn();
 
     container = document.createElement("div");
@@ -87,7 +86,7 @@ describe("PageSlot attachment receiver and passive notice portal (B4)", () => {
     expect(push).toHaveBeenCalledTimes(1);
     expect(push.mock.calls[0]![0]).toBe("one");
 
-    act(() => { setState({ activeObjectiveId: "two" }); });
+    act(() => { setServerConsoleState(server, { activeObjectiveId: "two" }); });
     const secondAccepted = fake.pages!.emitAttachment({
       surface,
       kind: "annotation",
@@ -97,7 +96,7 @@ describe("PageSlot attachment receiver and passive notice portal (B4)", () => {
     expect(push).toHaveBeenCalledTimes(2);
     expect(push.mock.calls[1]![0]).toBe("two");
 
-    // Different server surface is rejected and never delivered.
+    // A window outside this fleet is rejected and never delivered.
     const otherRejected = fake.pages!.emitAttachment({
       surface: createBrowserPageSurface("srv-other"),
       kind: "screenshot",

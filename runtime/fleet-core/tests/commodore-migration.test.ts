@@ -156,7 +156,7 @@ it("migrates legacy workspaces without registration-driven issuance, resumes int
     let response: { status: number; value: unknown } | undefined;
     const deps = {
       paths: { consoleDataDir: data, consoleFile: (name: ConsoleDataFile) => path.join(data, CONSOLE_DATA_FILES[name]), workspaceHash },
-      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), events: { publish: () => {} } }),
+      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), oldSidebarFile: () => path.join(data, "workbench.old-sidebar.json"), events: { publish: () => {} } }),
       events: { registerSseChannel: () => () => undefined, publish: () => undefined },
       http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
       security: { isTerminalAuthorized: () => true },
@@ -728,7 +728,7 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     let response: { status: number; value: unknown } | undefined;
     const deps = {
       paths: { consoleDataDir: data, consoleFile: (name: ConsoleDataFile) => path.join(data, CONSOLE_DATA_FILES[name]), workspaceHash },
-      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), events: { publish: () => {} } }),
+      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), oldSidebarFile: () => path.join(data, "workbench.old-sidebar.json"), events: { publish: () => {} } }),
       events: { registerSseChannel: () => () => undefined, publish: () => undefined },
       http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
       security: { isTerminalAuthorized: () => true },
@@ -1061,7 +1061,7 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     const cliSpy = vi.fn(async () => { throw new Error("unexpected_cli_call"); });
     const deps = {
       paths: { consoleDataDir: data, consoleFile: (name: ConsoleDataFile) => path.join(data, CONSOLE_DATA_FILES[name]), workspaceHash },
-      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), events: { publish: () => {} } }),
+      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), oldSidebarFile: () => path.join(data, "workbench.old-sidebar.json"), events: { publish: () => {} } }),
       events: { registerSseChannel: () => () => undefined, publish: () => undefined },
       http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
       security: { isTerminalAuthorized: () => true },

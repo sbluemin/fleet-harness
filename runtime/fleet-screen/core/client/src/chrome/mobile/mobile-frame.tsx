@@ -1,18 +1,19 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { commodoreListLoaded, subscribeCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
+import { useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
 
 import { forgetReportedMobileChrome, forgetReportedMobileEdge, reportMobileEdge } from "../../integration/mobile-appearance-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import { focusObjective } from "../../integration/store.js";
+import { FleetAvatarScope } from "../../integration/fleet-read.js";
 import type { ConsoleState } from "../../integration/types.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../runtime/screen-context.js";
+import { useOptionalScreenSlots, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { resolveMobileSplitWidth, type MobileSplitViewport } from "./mobile-fold-layout.js";
 import { MobileFoldWidth } from "./mobile-fold-list.js";
 import { MobileAttentionProvider } from "./mobile-attention.js";
 import { mobileHomeCommodoreId, useMobileAttention, useMobileDestinationBindings } from "./mobile-destinations.js";
+import { useFleetCommodoresLoaded } from "./mobile-fleet.js";
 import { MobileRequestBanner } from "./mobile-request-banner.js";
 import { MobileToastHost } from "./mobile-toast.js";
 import { MobileSheetHost } from "./mobile-sheet-host.js";
@@ -146,13 +147,13 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const location = useLocation();
   const bindings = useRailEntries();
   const locale = useConsoleLocale();
-  const { rows } = useMobileAttention(state);
+  const rows = useMobileAttention();
   const destination = useMobileDestination();
   const foldWindow = useOptionalSlotValue(useOptionalScreenSlots()?.shell.foldWindow ?? null, null);
   const [viewportSize, setViewportSize] = useState<MobileSplitViewport | null>(null);
   const listWidth = resolveMobileSplitWidth(foldWindow ?? viewportSize);
   const selectedCommodoreId = useMobileCommodoreSelection();
-  const commodoresLoaded = useSyncExternalStore(subscribeCommodoreList, commodoreListLoaded, commodoreListLoaded);
+  const commodoresLoaded = useFleetCommodoresLoaded();
 
   // 저장된 선택을 확인하기 전에는 기다린다. 고른 사령관이 없으면 빈 화면 대신 홈 목록에서 고르게 한다.
   useEffect(() => {
@@ -178,7 +179,6 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     if (declared !== undefined && !destinationIds.has(entryId)) setMobileDestination({ kind: "home" });
   }, [bindings, destination, destinationIds]);
 
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const path = location.pathname.replace(/\/+$/, "");
   // 라우트 이동(replace)이 주소의 `?dest=`를 지울 수 있다 — `/objectives`에 정착한 뒤에만 목적지를 주소에 다시 적는다(새로고침 복원용).
   useEffect(() => { if (path === "/objectives") syncMobileDestinationUrl(); }, [path, destination]);
@@ -413,14 +413,9 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     };
   }, []);
 
-  const openObjective = (objectiveId: string) => {
-    setMobileDestination({ kind: "home" });
-    if (path !== "/objectives") navigate("/objectives");
-    focusObjective(objectiveId);
-  };
-
   return (
     <MobileSettingsHostContext.Provider value={settingsHost}>
+    <FleetAvatarScope>
     <MobileAttentionProvider rows={rows}>
       <div ref={frameRef} className="mobile-frame" lang={locale}
         data-fold-split={listWidth !== null && path !== "/settings" ? "" : undefined}
@@ -432,16 +427,14 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
         </div>
         <MobileFoldWidth.Provider value={listWidth}>{children}</MobileFoldWidth.Provider>
         <MobileRequestBanner
-          key={activeServerKey}
-          state={state}
-          viewingObjectiveId={path === "/objectives" && (destination.kind === "home" || destination.kind === "info") ? state.activeObjectiveId : null}
-          onOpen={openObjective}
+          atConversation={path === "/objectives" && (destination.kind === "home" || destination.kind === "info")}
         />
-        <MobileSheetHost state={state} />
+        <MobileSheetHost />
         <MobileChoicePopup />
         <MobileToastHost />
       </div>
     </MobileAttentionProvider>
+    </FleetAvatarScope>
     </MobileSettingsHostContext.Provider>
   );
 }
@@ -454,52 +447,41 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
  */
 export function MobileRouteStage({
   isSettings,
-  activeServerKey,
   objectives,
   settings,
 }: {
   readonly isSettings: boolean;
-  readonly activeServerKey: string;
   readonly objectives: ReactNode;
   readonly settings: ReactNode;
 }) {
   const stackRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const ghostCancelRef = useRef<(() => void) | null>(null);
-  const committedRef = useRef<{ readonly isSettings: boolean; readonly serverKey: string }>({
-    isSettings,
-    serverKey: activeServerKey,
-  });
-  const latestRef = useRef<{ readonly isSettings: boolean; readonly serverKey: string }>({
-    isSettings,
-    serverKey: activeServerKey,
-  });
-  latestRef.current = { isSettings, serverKey: activeServerKey };
+  const committedRef = useRef(isSettings);
+  const latestRef = useRef(isSettings);
+  latestRef.current = isSettings;
 
   // Derived strictly from committed state (no setState during render so layout cleanups never miss transitions).
-  const sameServer = committedRef.current.serverKey === activeServerKey;
-  const animateEnter = sameServer && !committedRef.current.isSettings && isSettings;
+  const animateEnter = !committedRef.current && isSettings;
   const [returning, setReturning] = useState(false);
 
   useLayoutEffect(() => {
     const stack = stackRef.current;
     const overlay = overlayRef.current;
-    const prev = committedRef.current;
-    committedRef.current = { isSettings, serverKey: activeServerKey };
+    const wasSettings = committedRef.current;
+    committedRef.current = isSettings;
 
-    if (prev.serverKey !== activeServerKey || isSettings) {
+    if (isSettings) {
       ghostCancelRef.current?.();
       ghostCancelRef.current = null;
       setReturning(false);
-    } else if (prev.isSettings && !isSettings) {
+    } else if (wasSettings) {
       setReturning(true);
     }
 
     if (!isSettings || !stack || !overlay) return;
-    const mountedServerKey = activeServerKey;
     return () => {
-      if (latestRef.current.serverKey !== mountedServerKey) return;
-      if (latestRef.current.isSettings) return;
+      if (latestRef.current) return;
       ghostCancelRef.current?.();
       ghostCancelRef.current = spawnFrozenExitGhost(
         stack,
@@ -508,12 +490,12 @@ export function MobileRouteStage({
         MOBILE_MOTION_MS.pop,
       );
     };
-  }, [isSettings, activeServerKey]);
+  }, [isSettings]);
 
   useEffect(() => () => {
     ghostCancelRef.current?.();
     ghostCancelRef.current = null;
-  }, [activeServerKey]);
+  }, []);
 
   useEffect(() => {
     if (!returning) return;

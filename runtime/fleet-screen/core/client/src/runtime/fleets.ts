@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { ScreenSlots, ServerConnection } from "../../../../slots/index.js";
-import { fleetIdOf } from "./fleet-lead.js";
+import type { ServerConnection } from "../../../../slots/index.js";
 import type { Translate } from "@fleet-console/i18n";
 import { useT, type CoreMessageKey } from "../i18n/index.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "../integration/store.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalServerStores, useOptionalSlotValue } from "./screen-context.js";
+import { useFleetLead } from "./fleet.js";
+import { useOptionalScreenSlots, useOptionalServerStores, useOptionalSlotValue } from "./screen-context.js";
 import { useServersWaiting } from "./server-navigation.js";
-import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
+import { fleetIdOf, type ServerStore } from "./server-store.js";
 
 /**
  * 함대와 머신의 구분.
@@ -29,24 +29,12 @@ export function groupFleets(stores: readonly ServerStore[], home: ServerConnecti
     .map((lead) => ({ id: lead.id, lead, machines: stores.filter((store) => fleetIdOf(store.connection, home) === lead.id) }));
 }
 
-/** 함대마다 마지막으로 보던 머신. 돌아오면 그 자리부터 다시 보인다. */
-const lastMachine = new WeakMap<ServerStore, ServerStore>();
-
-export function selectFleet(registry: ServerStoreRegistry, slots: ScreenSlots, fleet: Fleet): void {
-  const active = registry.getActive();
-  const current = active && groupFleets(registry.all.get(), slots.connections.home).find((entry) => entry.machines.includes(active));
-  if (current?.id === fleet.id) return;
-  if (active && current) lastMachine.set(current.lead, active);
-  const remembered = lastMachine.get(fleet.lead);
-  registry.select((remembered && fleet.machines.includes(remembered) ? remembered : fleet.lead).id);
-}
-
 export function useFleets(): { readonly fleets: readonly Fleet[]; readonly current: Fleet | null; readonly isHome: boolean } {
   const stores = useOptionalServerStores();
-  const active = useOptionalActiveServerStore();
+  const lead = useFleetLead();
   const home = useOptionalScreenSlots()?.connections.home ?? null;
   const fleets = useMemo(() => groupFleets(stores, home), [stores, home]);
-  const current = fleets.find((fleet) => active !== null && fleet.machines.includes(active)) ?? null;
+  const current = fleets.find((fleet) => fleet.lead === lead) ?? null;
   return { fleets, current, isHome: current !== null && home !== null && current.id === home.id };
 }
 
@@ -60,7 +48,7 @@ const HOME_NAME_KEY = "fleet-console.fleet-name";
 
 /**
  * 이 기기의 연결 이름은 「이 컴퓨터」일 수 있어, 함대 이름은 그 콘솔이 스스로 쓰는 이름을 먼저 쓴다.
- * 그 이름은 연 뒤에야 오므로 지난번 이름을 기억해 두고, 다른 머신에서 시작해 아직 읽지 않았으면 한 번 읽는다.
+ * 그 이름은 연 뒤에야 오므로 지난번 이름을 기억해 두고, 아직 읽지 않았으면 한 번 읽는다.
  */
 export function useFleetName(store: ServerStore | null): string {
   const t = useT();
