@@ -322,7 +322,6 @@ it("uses a local offscreen still only while the host card is visible and delegat
     : original(path, init));
   const requests = (prefix: string) => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(prefix));
   const stills = () => requests(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH);
-  const uploads = () => requests(DESKTOP_REMOTE_PREVIEW_FRAME_PATH);
   const node = await mount({ managed });
   Object.defineProperties(node, { clientWidth: { value: 1200 }, clientHeight: { value: 800 } });
   const setOffscreen = (offscreen: boolean) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", offscreen } }); });
