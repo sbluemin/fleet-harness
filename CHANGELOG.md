@@ -5,6 +5,66 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.391.0] - 2026-12-30
+
+### fleet-console
+
+#### Added
+- See what the Admiral asked a Commodore and what it reported back in that Commodore's chat, in two short lines you can expand.
+- The Admiral and Commodores can use Fleet for you: ask one to add a plugin marketplace, install a plugin or change a setting, and watch its cursor do it on your screen. Press Stop at any time. Approvals, chat messages, sign-ins, plugin commands to trust and permanent deletions stay with you.
+- Commodores on SSH and WSL machines work the same screen as those on your computer.
+- On the phone, swipe left or right to move between open images, videos and files, and swipe an image or video down to close it.
+- When a machine drops out, its conversation says so and offers to reconnect, while everything already said stays readable.
+- Zoom images, videos and expanded shared screens with the mouse wheel, two fingers, a double tap or buttons, then drag to look around. Paging is locked while zoomed so you don't lose your place.
+- Enlarge an objective's evidence videos in the same viewer as its images.
+
+#### Changed
+- Reloading the page returns to the conversation you had open instead of the Admiral.
+- Open Markdown, JSON, logs and code from an objective's file lists in the same full-screen viewer as images, and step through them together. The narrow preview under each row is gone.
+- The list of who to talk to in the chat window now shows only the Admiral, Commodores and TaskForces, whoever you are talking to. Open a Commander from its objective.
+- Hold Q during Starlight Flight in The World to land gently and walk on. The landing marker now shows where you will touch down on mountain slopes.
+- Opening a Commodore on another machine now changes only the conversation. The sidebar, open windows and settings stay where they were, and there is no longer a machine to switch to.
+- My Turn, the Admiral, search, the archive and objective shortcuts cover every machine in your fleet at once, and each answer goes to the machine that asked.
+- Models and Plugins let you pick a machine from a list on the left, so you can see and change each machine's routing pool, sign-ins and plugins. With one machine there is no list.
+- Remote access and Computer use in Settings always belong to your main Console. If remote access is on for another machine, you can turn it off in Manage machines.
+- Quick search (Cmd+K, or Ctrl+K on Windows) no longer lists Commanders, their members or objectives that have not started. Open them from the sidebar or Flow. Conversation text and archived objectives can still be searched.
+- Clearer water reveals pebbles beneath the alpine pool and stream in The World, and spray rises where the waterfall meets the pool.
+- The naval base garden pond now shows pebbles beneath reflections, and the fountain and spring break into smaller streams of water.
+- In The World's Red Canyon, ripples reveal the stony shallows and waterfalls break into spray as they meet the river.
+- In The World, pebbles shimmer beneath the shallows by the pier, and finer foam breaks along ships and surf waves.
+- In The World's hot springs, fine pebbles show through the tinted water and ripples spread from each bamboo spout.
+- Village fountains now spill from bowl to bowl, and ripples reveal the beds of wells, roadside channels and Starlight Pond in The World.
+- In The World's Firefly Wetland, ripples reveal pebbles near the lake shore and boat wakes break into finer trails of foam.
+
+#### Fixed
+- Keep your place when a file changes while you read it.
+- Going back on the phone closes the open image or file instead of the screen behind it.
+- Right-clicking a Commodore or Taskforce in the sidebar now offers the same menu whichever machine it lives on, and each action applies on that machine. Items that need a machine you are not connected to stay visible but unavailable.
+- Ripples are easier to follow when skipping stones beside the boardwalk in The World's Firefly Wetland.
+- When one machine loses its connection, only its Commodores wait. The rest of the fleet stays usable.
+- The sidebar now has the same sections, order and folded sections on your phone and your computer, and a change made on one appears on the other. If the two were arranged differently, the arrangement on your computer is kept.
+
+#### Removed
+- Right-clicking an Objective in the sidebar or a Commodore's Objective panel no longer opens a menu. Ask your Commodore to set due dates or archive Objectives. Opening an Objective and renaming it with F2 or a double-click work as before.
+
+#### Breaking Changes
+- Support for older Fleet apps has ended. With this Console, Fleet Mobile before 0.52.5 and Fleet Desktop before 0.95.0 still connect, but some features stop working, such as live updates, answering an agent's question or creating an objective. Update the app to restore them.
+
+### fleet-desktop
+
+#### Added
+- The Admiral and Commodores on your desktop can now move as smoothly as they do in the Console. Right-click one and turn on Smooth motion. It is off by default and may use more graphics memory.
+- See what is in progress without opening the Console. When the Admiral or a Commodore on your desktop has work underway, a small mark appears at its feet. Press it to slide in the same side panel you use in the Console, where you can read each objective and talk with its Commander. The panel stays open while you use other apps, until you close it.
+- With several machines in the fleet, each Fleet Browser window shows the name of the machine it belongs to.
+
+#### Changed
+- The Console window now opens where you last left it on each monitor, at the same size, no matter where the Admiral or a Commodore stands.
+- Quick input on the desktop now shows replies the way the Console does. The Admiral and each Commodore keep their own objective lines, reports, tables and cards, whether a bubble is folded or expanded.
+
+#### Fixed
+- In your connected Chrome, agent clicks, drags and key presses no longer press the "Take over" button and lock the agent out of the tab. They reach the page underneath, and control changes only when you press the button. Your press now also counts while the agent is clicking or taking a screenshot.
+- A Commodore on your desktop now shows its objective reports too, both in quick input and beside the character. Quick input shows the objective names above each report, as the Console chat does.
+
 ## [1.390.0] - 2026-12-30
 
 ### fleet-console
