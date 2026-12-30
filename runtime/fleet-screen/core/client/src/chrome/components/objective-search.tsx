@@ -1,6 +1,5 @@
-import { readSidebarLayout } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
 import { SectionMenu } from "../../../../../features/workbench/client/sidebar/commodore-sidebar-sections.js";
-import { useUnifiedSidebarOrder } from "../../../../../features/workbench/client/sidebar/unified-sidebar.js";
+import { useSidebarPlacement } from "../../../../../features/workbench/client/sidebar/unified-sidebar.js";
 import { commodoreSectionName } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
@@ -267,12 +266,7 @@ function Palette({
     return { kind: "admiral", label: admiralLabel, key: "admiral" };
   }, [admiralLabel, admiralOtherLabel, text]);
   // 사이드바와 같은 차례와 섹션이다.
-  const sidebar = useUnifiedSidebarOrder(many);
-  const sectionOf = (commodoreId: string, server: ServerStore | null): string | null => {
-    if (!sidebar) return commodoreSectionName(readSidebarLayout(server), commodoreId);
-    const sectionId = sidebar.layout.membership.find((member) => member.commodoreId === commodoreId)?.sectionId;
-    return sectionId ? sidebar.layout.sections.find((section) => section.id === sectionId)?.name ?? null : null;
-  };
+  const sidebar = useSidebarPlacement();
   const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();
   const zoneCommodoreId = useZoneCommodore();
@@ -315,7 +309,7 @@ function Palette({
         members: states.flatMap(({ item }) => item.nestedObjectiveRecords),
         memberNames,
         query: text,
-        commodores: inSidebarOrder(commodores, sidebar?.commodoreIds).map(({ server, item: row }) => ({
+        commodores: inSidebarOrder(commodores, sidebar.order).map(({ server, item: row }) => ({
           server,
           commodoreId: row.commodoreId,
           ...(row.alias ? { alias: row.alias } : {}),
@@ -1186,7 +1180,7 @@ function Palette({
                       const groupMark = commodoreGroupMark(group, idleArrivalIds);
                       const working = commodorePaletteWorking(groupMark, commodoreRunPhase.get(row.commodoreId) ?? null);
                       // 소속 섹션 칩 — 대화창(SpeakerName)과 같은 출처(사이드바 배치 스토어 + 사령관 아바타 톤)를 읽는다.
-                      const section = sectionOf(row.commodoreId, group.server);
+                      const section = commodoreSectionName(sidebar, row.commodoreId);
                       const look = section ? resolveMongleLook(avatarBook, commodoreAvatarKey(row.commodoreId)) : null;
                       const sectionTone = look ? look.tone ?? mongleBase(look.base).tone : null;
                       return (

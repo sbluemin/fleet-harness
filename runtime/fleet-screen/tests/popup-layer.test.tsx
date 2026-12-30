@@ -1396,7 +1396,6 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
                   onClose={() => setOpen(false)}
                   controller={{
                     layout: { sections: [{ id: "sec-1", name: "일감" }], membership: {} },
-                    busy: false,
                     run: () => undefined,
                     create: () => undefined,
                   }}

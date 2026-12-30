@@ -618,7 +618,7 @@ export const MobileHome = memo(function MobileHome() {
             const name = section.name ?? t("sidebar.commodoreSection.none");
             return <section key={sectionId ?? "none"} className="mobile-home-section" aria-label={name}>
               <h2 className="mobile-home-section-heading">
-                <button type="button" data-press="r1" className="mobile-home-section-toggle" aria-expanded={!collapsed} disabled={roster.busy}
+                <button type="button" data-press="r1" className="mobile-home-section-toggle" aria-expanded={!collapsed}
                   onClick={() => roster.toggle(sectionId, !collapsed)}>
                   <span className="mobile-home-section-name">{name}</span><MobileIcon name={collapsed ? "right" : "down"} size={14} />
                 </button>

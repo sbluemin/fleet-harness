@@ -24,7 +24,8 @@ import * as objectivesHost from "../features/objectives/host/index.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { EVENTS_TICKET_PATH, EVENTS_WS_PATH, parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { PRESENCE_NEGOTIATION_HEADER } from "@fleet-console/protocol/foundation/presence/contract";
-import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout, readConsoleRosterBoard } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, readConsoleRosterBoard, type UnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
+import { FLEET_SIDEBAR_PATH, fleetSidebarPlacement, UNIFIED_SIDEBAR_COMMANDS_QUERY, type FleetSidebarPlacement } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
@@ -1076,32 +1077,107 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(snapshot()).toMatchObject({ full: false, monitoring: false });
   });
 
-  it("stores unified placement on the loopback home only and leaves commodoreSidebar untouched", async () => {
+  it("gives the computer and a paired device one sidebar placement, and each only the changes it may make", async () => {
     const fixture = await startFixture({ remote: true });
     const origin = fixture.loopbackEndpoint.replace(/\/$/u, "");
-    const layout = {
-      v: 1, seeded: true,
-      sections: [{ id: "section-1", name: "플릿", collapsed: false }],
-      membership: [{ consoleId: "machine-mac", commodoreId: "commodore-remote", sectionId: "section-1" }],
-      order: [{ consoleId: "machine-mac", commodoreId: "commodore-remote" }],
-      unsectionedCollapsed: false,
+    const post = (target: string, body: unknown, from = origin) => fetch(`${origin}${target}`, { method: "POST", headers: { Origin: from, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const create = async (alias: string) => (await (await post("/api/v1/commodore/create", { alias })).json() as { commodoreId: string }).commodoreId;
+    const [first, second] = [await create("First"), await create("Second")];
+    const { taskforce } = await (await post("/api/v1/taskforce/create", { name: "Room", topic: "topic", members: [first, second] })).json() as { taskforce: { id: string } };
+    const room = `taskforce:${taskforce.id}`;
+    type Full = { layout: UnifiedSidebarLayout; revision: string; createdSectionId?: string };
+    const desktop = async () => (await (await fetch(`${origin}${UNIFIED_SIDEBAR_PATH}${UNIFIED_SIDEBAR_COMMANDS_QUERY}`, { headers: { Origin: origin } })).json()) as Full;
+    const full = await joinAs(fixture, "full", "phone");
+    const phone = async (command: unknown, cookie = full) => {
+      const response = await remoteRequest(fixture, "POST", FLEET_SIDEBAR_PATH, JSON.stringify({ command }), cookie, { origin: `https://${BIND_HOST}:${fixture.remotePort}` });
+      return { status: response.status, body: JSON.parse(response.body) as FleetSidebarPlacement & { error?: string; createdSectionId?: string } };
     };
-    expect(isUnifiedSidebarLayout(layout)).toBe(true);
+    const seen = async (cookie = full) => JSON.parse((await remoteRequest(fixture, "GET", FLEET_SIDEBAR_PATH, undefined, cookie)).body) as unknown;
+
+    // Rows this Console has are there from the start. The Desktop adds the other machine's, and cannot write over what it has not read.
+    const before = await desktop();
+    expect(before.layout.order.map((row) => row.commodoreId)).toEqual([first, second, room]);
+    const far = { consoleId: "machine-mac", commodoreId: "22222222-2222-4222-8222-222222222222" };
+    const admitted = { ...before.layout, order: [...before.layout.order, far] };
+    const tidied = await (await post(UNIFIED_SIDEBAR_PATH, { layout: admitted, revision: before.revision })).json() as Full;
+    expect(tidied.layout).toEqual(admitted);
+    const late = await post(UNIFIED_SIDEBAR_PATH, { layout: before.layout, revision: before.revision });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: "sidebar_changed", layout: admitted, revision: tidied.revision });
+
+    // A change made on either screen is on both, and the event tells the other one.
+    const events = await openRemoteEvents(fixture, full);
+    const made = await phone({ op: "create", name: "Fleet", rowId: far.commodoreId });
+    expect(made.status).toBe(200);
+    await events.waitFor("commodore-sidebar", () => true);
+    const section = made.body.createdSectionId!;
+    expect((await post(UNIFIED_SIDEBAR_PATH, { command: { op: "move", rowId: room, sectionId: section, targetId: far.commodoreId } })).status).toBe(200);
+    expect((await phone({ op: "collapse", sectionId: null, collapsed: true })).status).toBe(200);
+    events.close();
+    const placement = { v: 1, sections: [{ id: section, name: "Fleet", collapsed: false }], membership: { [far.commodoreId]: section, [room]: section }, order: [first, second, room, far.commodoreId], unsectionedCollapsed: true };
+    expect(await seen()).toEqual(placement);
+    expect(fleetSidebarPlacement((await desktop()).layout)).toEqual(placement);
+
+    // A device with view-only access reads the same and changes nothing.
+    const monitoring = await joinAs(fixture, "monitoring", "viewer");
+    expect(await seen(monitoring)).toEqual(placement);
+    expect(await phone({ op: "collapse", sectionId: null, collapsed: false }, monitoring)).toEqual({ status: 403, body: { error: "monitoring_read_only" } });
+    // No device writes a whole layout or names a row the placement does not have, and neither door opens on the other side.
+    for (const body of [{ layout: admitted }, { layout: admitted, revision: tidied.revision }, { command: { op: "move", rowId: "33333333-3333-4333-8333-333333333333", sectionId: section } }]) {
+      expect((await remoteRequest(fixture, "POST", FLEET_SIDEBAR_PATH, JSON.stringify(body), full)).status).toBe(400);
+    }
+    for (const method of ["GET", "POST"]) expect((await remoteRequest(fixture, method, UNIFIED_SIDEBAR_PATH, method === "POST" ? JSON.stringify({ layout: admitted }) : undefined, full)).status).toBe(404);
+    expect((await fetch(`${origin}${FLEET_SIDEBAR_PATH}`, { headers: { Origin: origin } })).status).toBe(404);
     expect((await fetch(`${origin}${UNIFIED_SIDEBAR_PATH}`, { headers: { Origin: "http://other.invalid" } })).status).toBe(401);
-    const saved = await fetch(`${origin}${UNIFIED_SIDEBAR_PATH}`, {
-      method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ layout }),
+    expect(await seen()).toEqual(placement);
+
+    // The older addresses work on this Console's own rows in the same placement, for the computer and for a device.
+    const old = (body: unknown, target = "/api/v1/commodore/sidebar") => remoteRequest(fixture, "POST", target, JSON.stringify(body), full, { origin: `https://${BIND_HOST}:${fixture.remotePort}` });
+    const above = JSON.parse((await old({ op: "create", name: "Old", rowId: first })).body) as { createdSectionId: string; order: string[]; sidebarLayout: { membership: Record<string, string> } };
+    expect(above.order).toEqual([first, second, taskforce.id]);
+    expect(above.sidebarLayout.membership).toEqual({ [first]: above.createdSectionId, [taskforce.id]: section });
+    for (const body of [
+      { op: "rename", sectionId: above.createdSectionId, name: "Older" }, { op: "reorder", sectionId: above.createdSectionId, direction: "down" }, { op: "collapse", sectionId: section, collapsed: true },
+      { op: "move", rowId: second, sectionId: section, targetId: taskforce.id },
+    ]) expect((await old(body)).status).toBe(200);
+    expect((await old({ commodoreIds: [taskforce.id, second, first] }, "/api/v1/commodore/order")).status).toBe(200);
+    expect(await seen()).toEqual({
+      ...placement, sections: [{ id: section, name: "Fleet", collapsed: true }, { id: above.createdSectionId, name: "Older", collapsed: false }],
+      membership: { [far.commodoreId]: section, [room]: section, [first]: above.createdSectionId, [second]: section }, order: [room, second, first, far.commodoreId],
     });
-    expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ v: 1, layout });
-    const read = await fetch(`${origin}${UNIFIED_SIDEBAR_PATH}`, { headers: { Origin: origin } });
-    expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({ v: 1, layout });
-    const settings = JSON.parse(fs.readFileSync(path.join(fixture.dir, "fleet-home", "console", "workbench.json"), "utf8")) as { sidebar: unknown; fleetSidebar?: unknown };
-    expect(settings.fleetSidebar).toEqual(layout);
-    expect(settings.sidebar).toEqual({ order: [], sections: [], membership: {}, unsectionedCollapsed: false });
-    const full = await joinAs(fixture, "full", "unified-device");
-    expect((await remoteRequest(fixture, "GET", UNIFIED_SIDEBAR_PATH, undefined, full)).status).toBe(404);
-    expect((await remoteRequest(fixture, "POST", UNIFIED_SIDEBAR_PATH, JSON.stringify({ layout }), full)).status).toBe(404);
+    expect((await old({ op: "delete", sectionId: above.createdSectionId, confirm: true })).status).toBe(200);
+    expect((await old({ op: "move", rowId: far.commodoreId, sectionId: null })).status).toBe(404);
+  });
+
+  it("keeps a phone's change when a Desktop up to 1.390.0 writes the whole layout it read earlier", async () => {
+    const fixture = await startFixture({ remote: true });
+    const origin = fixture.loopbackEndpoint.replace(/\/$/u, "");
+    const desktop = async (layout?: UnifiedSidebarLayout) => (await (await fetch(`${origin}${UNIFIED_SIDEBAR_PATH}`, {
+      headers: { Origin: origin, "Content-Type": "application/json" }, ...(layout ? { method: "POST", body: JSON.stringify({ layout }) } : {}),
+    })).json() as { layout: UnifiedSidebarLayout }).layout;
+    const row = (commodoreId: string) => ({ consoleId: "machine-mac", commodoreId });
+    const [a, b, c, d] = ["a", "b", "c", "d"].map(row);
+    const section = (id: string, collapsed = false) => ({ id, name: id, collapsed });
+    let own: UnifiedSidebarLayout = { v: 1, seeded: true, sections: [section("one"), section("two")], membership: [{ ...a!, sectionId: "one" }], order: [a!, b!, c!], unsectionedCollapsed: false };
+    // Without a read of its own to compare with, the layout is taken as it is.
+    expect(await desktop(own)).toEqual(own);
+    const phone = async (command: unknown) => {
+      const cookie = await joinAs(fixture, "full", "phone");
+      const answer = await remoteRequest(fixture, "POST", FLEET_SIDEBAR_PATH, JSON.stringify({ command }), cookie, { origin: `https://${BIND_HOST}:${fixture.remotePort}` });
+      expect(answer.status).toBe(200);
+    };
+    await phone({ op: "move", rowId: "c", sectionId: "one", targetId: "a" });
+    await phone({ op: "collapse", sectionId: "one", collapsed: true });
+    // The Desktop has not seen that. It names a section, files a row and finds a new one.
+    own = { ...own, sections: [section("one"), { ...section("two"), name: "Second" }], membership: [...own.membership, { ...b!, sectionId: "two" }], order: [a!, b!, d!, c!] };
+    expect(fleetSidebarPlacement(await desktop(own))).toEqual({
+      v: 1, sections: [section("one", true), { ...section("two"), name: "Second" }], membership: { a: "one", b: "two", c: "one" }, order: ["c", "a", "b", "d"], unsectionedCollapsed: false,
+    });
+    // What it deletes and reorders is what it asked for, on top of the phone's change.
+    own = { ...own, sections: [own.sections[1]!], membership: own.membership.filter((item) => item.sectionId === "two"), order: [d!, a!, b!, c!] };
+    expect(fleetSidebarPlacement(await desktop(own))).toEqual({
+      v: 1, sections: [{ ...section("two"), name: "Second" }], membership: { b: "two" }, order: ["d", "a", "b", "c"], unsectionedCollapsed: false,
+    });
   });
 
   it("serves the commodore's own last reply as the roster preview without opening the read", async () => {
@@ -1789,6 +1865,8 @@ describe.skipIf(REMOTE_HOST === null)("machines behind a server", () => {
     expect(await send("POST", RELAY_SESSIONS_PATH, full, { Authorization: `Bearer ${machine.lockToken}`, [DESKTOP_BROWSER_OWNER_HEADER]: owner })).toBe(404);
     expect(await send("POST", "/api/v1/join", full)).toBe(401);
     expect(await send("GET", MACHINES_PATH, full)).toBe(404);
+    // The fleet's sidebar is the home Console's. A machine keeps only the older address for its own rows.
+    for (const method of ["GET", "POST"]) for (const target of [FLEET_SIDEBAR_PATH, UNIFIED_SIDEBAR_PATH]) expect(await send(method, target, full)).toBe(404);
 
     await fetch(`${origin}${RELAY_SESSIONS_PATH}`, { method: "DELETE", headers: native(origin, machine.lockToken), body: JSON.stringify({ session: full }) });
     expect(await send("GET", API_CONTRACT_PATH, full)).toBe(401);

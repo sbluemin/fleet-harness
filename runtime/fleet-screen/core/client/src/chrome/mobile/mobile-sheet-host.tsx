@@ -208,7 +208,7 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
   };
   useDismissRemovedCommodore(commodoreId, onClose);
   const openAppearance = () => openCommodoreLookSheet(commodoreId, label, alias);
-  const { sections, current } = useCommodoreSections(commodoreId, serverOfCommodore(commodoreId));
+  const { sections, current } = useCommodoreSections(commodoreId);
   const currentSection = sections.find((section) => section.id === current);
   const openMove = () => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreSectionMoveSheet commodoreId={commodoreId} onClose={dismiss} /> });
   return (
@@ -237,17 +237,12 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
 
 function CommodoreSectionMoveSheet({ commodoreId, onClose }: { readonly commodoreId: string; readonly onClose: () => void }) {
   const t = useT();
-  const sections = useCommodoreSections(commodoreId, serverOfCommodore(commodoreId));
+  const { sections, current, move } = useCommodoreSections(commodoreId);
   useDismissRemovedCommodore(commodoreId, onClose);
-  const { current } = sections;
-  const move = async (sectionId: string | null) => {
-    if (await sections.move(sectionId)) closeMobileSheets();
-  };
-  return <MobileSheet title={t("sidebar.commodoreSection.move")} onClose={onClose} dismissible={!sections.busy}>
-    {sections.error ? <p className="mobile-sheet-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
-    {[...sections.sections, { id: null, name: t("sidebar.commodoreSection.none") }].map((section) => (
+  return <MobileSheet title={t("sidebar.commodoreSection.move")} onClose={onClose}>
+    {[...sections, { id: null, name: t("sidebar.commodoreSection.none") }].map((section) => (
       <button key={section.id ?? "none"} type="button" className="mobile-sheet-row" aria-current={current === section.id ? "true" : undefined}
-        disabled={sections.busy || current === section.id} onClick={() => { void move(section.id); }}>
+        disabled={current === section.id} onClick={() => { move(section.id); closeMobileSheets(); }}>
         <span className="mobile-sheet-row-copy"><strong>{section.name}</strong></span>
         {current === section.id ? <MobileIcon name="check" className="mobile-sheet-check" /> : null}
       </button>

@@ -1,4 +1,4 @@
-import { readSidebarLayout, subscribeSidebar } from "../../workbench/client/sidebar/sidebar-state.js";
+import { readSidebarPlacement, subscribeSidebarPlacement } from "../../workbench/client/sidebar/unified-sidebar.js";
 import { commodoreSectionName } from "../../workbench/client/sidebar/sidebar-commands.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
@@ -623,7 +623,7 @@ export function buildCommodoreAvatarHeaderConfig(
   const t = getT(language);
   const { view } = readCommodore(commodoreId);
   const label = commodoreName(commodoreId, t);
-  const section = commodoreSectionName(readSidebarLayout(serverOfCommodore(commodoreId)), commodoreId);
+  const section = commodoreSectionName(readSidebarPlacement(), commodoreId);
   return {
     context: commodoreContextSession(commodoreId, label, view?.run?.context, t),
     section,
@@ -706,7 +706,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const offBoard = subscribeObjective(listener);
     const offFinished = subscribeFinishedObjectivesStore(listener);
     const offList = subscribeCommodoreList(listener);
-    const offSidebar = subscribeSidebar(listener);
+    const offSidebar = subscribeSidebarPlacement(listener);
     // 지도 모드 전환과 목표 패널 토글도 머리·스테이지 다시 그리기가 알아야 한다.
     const offMapMode = subscribeCommodoreMapMode(listener);
     const offObjectivePanel = subscribeObjectivePanel(listener);

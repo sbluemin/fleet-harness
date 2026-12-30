@@ -1,52 +1,39 @@
-import { desktopSeatProps, useCommodoreRecall, useOutCommodores } from "./commodore-desktop.js";
-import { useSidebarOrder } from "./sidebar-state.js";
-import { saveSidebarOrder, sectionedRows } from "./sidebar-commands.js";
+import { useCommodoreRecall } from "./commodore-desktop.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { PlusIcon } from "./sidebar-menu-icons.js";
-import { SidebarRowMenu, type SidebarRowActions } from "./sidebar-row-menu.js";
+import type { SidebarRowActions } from "./sidebar-row-menu.js";
 import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useFleetLead, useFleetMachines } from "../../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-
-/** 사령관·TF 한 줄 — 서버가 내린 전체 순서(order)로 섞어 세운다. 행 id는 두 종류의 UUID를 함께 든다. */
-type SideBarFace =
-  | { readonly kind: "commodore"; readonly id: string; readonly section: SidebarCommodore }
-  | { readonly kind: "taskforce"; readonly id: string; readonly row: TaskforceSummary };
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { TASKFORCE_SURFACE_ID, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
 import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
-import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
 import { useChromeState, useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { refreshCommodoreList, serverOfCommodore, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
+import { refreshCommodoreList, serverOfCommodore, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores } from "../../../commodore/client/commodore-list.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
 import { consumeSideBarAddTheater, getServerConsoleState, openOnboarding, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { resolveTheaterInboxAddress } from "../../../commodore/client/theaters/theater-contributions.js";
 import { openTheaterInbox } from "../../../commodore/client/theaters/theater-inbox/store.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
-import { commodoreSectionDropFromPoint, type CommodoreSectionDrop, reorderTheaterIds, theaterDropIndexFromPoint } from "./objective-records-side-bar-hit-test.js";
-import { SidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "./commodore-sidebar-sections.js";
-import { SidebarCommodoreHeader, SidebarTaskforceHeader, type SidebarHeaderFrame, type SidebarRowNavigation } from "./sidebar-headers.js";
+import type { SidebarRowNavigation } from "./sidebar-headers.js";
 import { UnifiedSidebarList } from "./unified-sidebar-sections.js";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
 import { FleetSwitcher } from "./fleet-switcher.js";
-import { restoreContextMenuFocus } from "@fleet-console/ui/context-menu-keyboard";
 import { useAvatarClaims } from "../../../commodore/client/avatars/avatars.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
-import { SidebarCommanderList } from "../../../objectives/client/commanders/commander-sidebar-list.js";
 import { openCommanderConversation } from "../../../objectives/client/commanders/commander-navigation.js";
 import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
@@ -102,28 +89,6 @@ function AvatarClaims() {
   return null;
 }
 
-interface ActiveContextMenu {
-  readonly theaterId: string;
-  readonly anchor: DOMRect;
-  readonly returnFocus?: HTMLElement | null;
-  readonly focusFirst?: boolean;
-}
-
-interface TheaterDragState {
-  readonly sourceTheaterId: string;
-  readonly pointerId: number;
-  readonly startX: number;
-  readonly startY: number;
-  readonly currentY: number;
-  readonly dragging: boolean;
-  readonly dropIndex: number;
-  readonly sectionDrop?: CommodoreSectionDrop | null;
-}
-
-const DRAG_THRESHOLD_PX = 6;
-const AUTO_SCROLL_EDGE_PX = 34;
-const AUTO_SCROLL_STEP_PX = 18;
-
 export function ObjectiveRecordsSideBar({
   clampAlias,
   onAddTheater,
@@ -140,30 +105,19 @@ export function ObjectiveRecordsSideBar({
   const surface = useConversationSurface();
   const expandedCommanders = useCommanderExpanded();
   const hideSidebarCommanders = useDeviceDisplaySettingsStore().state?.sidebarHideCommanders === true;
-  const sidebarSections = useCommodoreSidebarSections();
   const unified = useUnifiedSidebar();
-  // 목록 하나로 그리는 화면의 머신. 함대의 대표다.
+  // 시작 화면과 태스크포스 미리보기가 읽는 머신. 함대의 대표다.
   const machine = useMachine();
   const machines = useFleetMachines();
   const machineManaged = useManagedServer(machine);
-  // Desktop 다중 서버 길이 통합 배치를 활성화하면 서버 머리글 없이 한 벌로 그린다. 브라우저는 아래 로컬 경로 그대로다.
-  const unifiedReady = unified.active && unified.layout !== null;
-  const sidebarSectionsRef = useRef(sidebarSections);
-  const machineRef = useRef(machine);
   const { objectiveRecords, objectiveRecordsHydrated } = useConsoleState();
   const { pendingSideBarAddTheater } = useChromeState();
   const openObjective = useOpenObjective();
-  const [drag, setDrag] = useState<TheaterDragState | null>(null);
-  const dragRef = useRef<TheaterDragState | null>(null);
-  const orderedTheaterIdsRef = useRef<string[]>([]);
-  const [activeContextMenu, setActiveContextMenu] = useState<ActiveContextMenu | null>(null);
   const [browser, setBrowser] = useState<{ readonly commodoreId: string; readonly server: ServerStore | null } | null>(null);
   const [addFailure, setAddFailure] = useState<string | null>(null);
   const [aliasEditingTheaterId, setAliasEditingTheaterId] = useState<string | null>(null);
   const [avatarEditing, setAvatarEditing] = useState<{ readonly server: ServerStore | null; readonly commodoreId: string; readonly request: number } | null>(null);
   const [aliasError, setAliasError] = useState<string | null>(null);
-  const [orderError, setOrderError] = useState<string | null>(null);
-  const [pendingOrder, setPendingOrder] = useState<readonly string[] | null>(null);
   const { resizing, snapping, onPointerDown: onResizePointerDown } = useSideBarResize();
   const surfaceOwner = typeof surface?.params.commodoreId === "string" ? surface.params.commodoreId : null;
   const selectedTaskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string" ? surface.params.taskforceId : null;
@@ -197,12 +151,10 @@ export function ObjectiveRecordsSideBar({
     return objectiveOwner === owner ? openObjective?.objectiveId ?? null : null;
   };
 
-  // 사이드바 행은 사령관과 TF 한 목록이다 — 서버가 내린 전체 순서(order)로 섞어 세운다.
-  // 순위에 없는 행(저장 전 새 행)은 뒤에 붙는다. TF 미리보기가 비었으면 원장을 읽어 채운다.
+  // TF 미리보기가 비었으면 원장을 읽어 채운다.
   const commodoreSections = useSidebarCommodores(objectiveRecords, t("sidebar.commodore.fallback"));
   const commodoresLoaded = useCommodoreListLoaded();
   const tfSummaries = useTaskforces();
-  const sidebarOrder = useSidebarOrder();
   useEffect(() => {
     for (const row of tfSummaries) {
       const snapshot = readTaskforce(row.id, machine);
@@ -255,116 +207,8 @@ export function ObjectiveRecordsSideBar({
       list.removeEventListener("scroll", onScroll);
     };
   }, [fleetLead]);
-  const faces = useMemo((): readonly SideBarFace[] => {
-    const order = pendingOrder ?? sidebarOrder;
-    const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
-    return [
-      ...commodoreSections.map((section): SideBarFace => ({ kind: "commodore", id: section.commodoreId, section })),
-      ...tfSummaries.map((row): SideBarFace => ({ kind: "taskforce", id: row.id, row })),
-    ].sort((left, right) => rank(left.id) - rank(right.id));
-  }, [commodoreSections, tfSummaries, pendingOrder, sidebarOrder]);
-  const hasSections = sidebarSections.layout.sections.length > 0;
-  const sidebarBuckets = sectionedRows(sidebarSections.layout, faces, (face) => face.id);
-  const contextMenuFace: SideBarFace | null = activeContextMenu
-    ? faces.find((face) => face.id === activeContextMenu.theaterId) ?? null
-    : null;
-
-  // window 이벤트 핸들러에서 commit 시점 최신값을 읽기 위해 매 렌더 ref를 동기화한다.
-  useEffect(() => {
-    orderedTheaterIdsRef.current = faces.map((face) => face.id);
-    sidebarSectionsRef.current = sidebarSections;
-    machineRef.current = machine;
-  });
-
-  const updateDrag = (next: TheaterDragState | null) => {
-    dragRef.current = next;
-    setDrag(next);
-  };
-
-  // drag 시작(pointerId가 생김)에만 window 리스너 3개를 등록하고, drag 종료 시 정확히 3개 해제한다.
-  const dragPointerId = drag?.pointerId ?? null;
-  useEffect(() => {
-    if (dragPointerId === null) return;
-
-    const onMove = (event: PointerEvent) => {
-      if (event.pointerId !== dragPointerId) return;
-      const current = dragRef.current;
-      if (!current) return;
-      if (event.buttons === 0) {
-        updateDrag(null);
-        return;
-      }
-      const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
-      if (!current.dragging && distance < DRAG_THRESHOLD_PX) return;
-      if (current.dragging) event.preventDefault();
-      autoScrollSideBar(event.clientY, listRef.current);
-      const dropIndex = theaterDropIndexFromPoint(event.clientY, orderedTheaterIdsRef.current, listRef.current, current.sourceTheaterId);
-      const sectionDrop = sidebarSectionsRef.current.layout.sections.length
-        ? commodoreSectionDropFromPoint(event.clientX, event.clientY, listRef.current, current.sourceTheaterId) : undefined;
-      updateDrag({ ...current, currentY: event.clientY, dragging: true, dropIndex, sectionDrop });
-    };
-
-    const onUp = (event: PointerEvent) => {
-      if (event.pointerId !== dragPointerId) return;
-      const snap = dragRef.current;
-      updateDrag(null);
-      if (!snap?.dragging) return;
-      if (sidebarSectionsRef.current.layout.sections.length) {
-        if (snap.sectionDrop) void sidebarSectionsRef.current.run({ op: "move", rowId: snap.sourceTheaterId, ...snap.sectionDrop });
-        return;
-      }
-      const nextTheaterIds = reorderTheaterIds(orderedTheaterIdsRef.current, snap.sourceTheaterId, snap.dropIndex);
-      if (nextTheaterIds.join("\0") === orderedTheaterIdsRef.current.join("\0")) return;
-      setOrderError(null);
-      setPendingOrder(nextTheaterIds);
-      void saveSidebarOrder(nextTheaterIds, machineRef.current).then(() => { setPendingOrder(null); }).catch(() => {
-        setPendingOrder(null);
-        setOrderError(t("sidebar.commodore.orderFailed"));
-      });
-    };
-
-    const onCancel = (event: PointerEvent) => {
-      if (event.pointerId !== dragPointerId) return;
-      updateDrag(null);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-    };
-  }, [dragPointerId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const beginTheaterPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, theaterId: string) => {
-    if (event.button !== 0) return;
-    const orderedTheaterIds = orderedTheaterIdsRef.current;
-    if (!orderedTheaterIds.includes(theaterId)) return;
-    setActiveContextMenu(null);
-    updateDrag({
-      sourceTheaterId: theaterId,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      currentY: event.clientY,
-      dragging: false,
-      dropIndex: orderedTheaterIds.indexOf(theaterId),
-    });
-  };
-
-  // 사령관 메뉴는 누른 그 사령관을 대상으로 한다(전환하지 않는다). 길게 누르기는 손가락이 아직 머리 위에 있을 때 열리므로,
-  // 그 누름이 세워 둔 끌기 대기를 거둔다 — 메뉴가 열린 뒤 손가락이 미끄러져도 사령관이 옮겨지지 않는다.
-  const openTheaterMenu = (theaterId: string, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst = false) => {
-    if (dragRef.current && !dragRef.current.dragging) updateDrag(null);
-    setActiveContextMenu({ theaterId, anchor, returnFocus, focusFirst });
-  };
-
   /** 폴더 목록과 등록은 그 사령관이 사는 머신에 묻는다. */
   const openTheaterBrowser = (commodoreId: string, server: ServerStore | null) => {
-    setActiveContextMenu(null);
     setAddFailure(null);
     setBrowser({ commodoreId, server });
   };
@@ -376,13 +220,6 @@ export function ObjectiveRecordsSideBar({
       setAddFailure(error instanceof Error ? error.message : String(error));
     });
   };
-
-  const popup = usePopupLayer();
-  const closeActiveContextMenu = useCallback(() => {
-    const returnFocus = activeContextMenu?.returnFocus ?? null;
-    setActiveContextMenu(null);
-    restoreContextMenuFocus(returnFocus, popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
-  }, [activeContextMenu, popup]);
 
   const reselectCommodoreInConsole = (commodoreId: string) => {
     if (stageOverlayOpen) return;
@@ -424,7 +261,6 @@ export function ObjectiveRecordsSideBar({
 
   // 사령관 머리 — 현재 화면 컨텍스트("console" vs "world")에 따라 일반 콘솔 대화 또는 인월드 점프로 분배한다.
   const openCommodore = (commodoreId: string, returnFocus: HTMLElement | null) => {
-    setActiveContextMenu(null);
     const wasOverlayOpen = stageOverlayOpen;
     closeStageView();
     sidebarNav.openCommodore(commodoreId, returnFocus, wasOverlayOpen);
@@ -440,13 +276,11 @@ export function ObjectiveRecordsSideBar({
   }, [pendingSideBarAddTheater]);
 
   const startAliasEdit = (theaterId: string) => {
-    setActiveContextMenu(null);
     setAvatarEditing(null);
     setAliasEditingTheaterId(theaterId);
   };
   // 「사령관 설정」 — 이름은 F2·이름 더블클릭이 맡고, 메뉴는 우측 패널 머리와 같은 아바타 편집기를 행의 아바타 자리에 연다.
   const startAvatarEdit = (commodoreId: string, server: ServerStore | null) => {
-    setActiveContextMenu(null);
     setAliasEditingTheaterId(null);
     setAvatarEditing((current) => ({ server, commodoreId, request: (current?.request ?? 0) + 1 }));
   };
@@ -476,7 +310,6 @@ export function ObjectiveRecordsSideBar({
     onFinishAliasEdit: (id, alias) => finishAliasEdit(server, id, alias),
   });
 
-  const outCommodores = useOutCommodores();
   useCommodoreRecall();
   const nav: SidebarRowNavigation = {
     currentId: stageOverlayOpen ? null : selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId,
@@ -523,81 +356,15 @@ export function ObjectiveRecordsSideBar({
       <div className="side-bar-wide">
       {addFailure ? <p className="side-bar-theater-error" role="alert">{addFailure}</p> : null}
       {aliasError ? <p className="side-bar-theater-error" role="alert">{aliasError}</p> : null}
-      {orderError ? <p className="side-bar-theater-error" role="alert">{orderError}</p> : null}
-      {sidebarSections.error ? <p className="side-bar-theater-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
+      {unified.error ? <p className="side-bar-theater-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
       <ol className="objective-records-side-bar-chips" ref={listRef} aria-label={t("sidebar.list.aria")}>
-        {unifiedReady ? <>
-          <UnifiedSidebarList list={() => listRef.current} unified={unified} nav={nav} rowActions={rowActions} />
-          {unified.rows.length === 0 && faces.length === 0 && commodoresLoaded && machineManaged.canCreate ? <SideBarStarter compact={compact} /> : null}
-        </> : <>
-        {sidebarBuckets.map((bucket) => {
-          const rows = bucket.rows.map((face) => {
-          const theaterIndex = faces.indexOf(face);
-          const isTheaterDragging = drag?.sourceTheaterId === face.id && drag.dragging;
-          const theaterDragOffsetY = isTheaterDragging ? drag.currentY - drag.startY : 0;
-          const theaterDropBefore = hasSections ? drag?.sectionDrop?.targetId === face.id && !drag.sectionDrop.after
-            : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && drag.dropIndex === theaterIndex;
-          const theaterDropAfter = hasSections ? drag?.sectionDrop?.targetId === face.id && drag.sectionDrop.after === true
-            : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && theaterIndex === faces.length - 1 && drag.dropIndex === faces.length;
-          const frame: SidebarHeaderFrame = {
-            dragging: isTheaterDragging, dropTarget: theaterDropBefore, dragOffsetY: theaterDragOffsetY,
-            menuTarget: activeContextMenu?.theaterId === face.id,
-            onMenu: (anchor, returnFocus, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, focusFirst),
-            onPointerDragStart: beginTheaterPointerDrag,
-          };
-          const current = nav.currentId === (face.kind === "taskforce" ? `taskforce:${face.id}` : face.id);
-          // 펼침 묶음은 사령관을 옮길 때 정해진다. 아바타만 서는 좁은 열이나 지휘관 숨김 설정에서는 목록을 두지 않는다.
-          const listed = face.kind === "commodore" && !compact && !hideSidebarCommanders && expandedCommanders.has(face.id);
-          return (
-            <li
-              key={face.id}
-              className={[
-                "side-bar-theater-section",
-                current ? "side-bar-theater-section--active" : "",
-                theaterDropBefore ? "side-bar-theater-section--drop-before" : "",
-                theaterDropAfter ? "side-bar-theater-section--drop-after" : "",
-              ].filter(Boolean).join(" ")}
-              data-theater-id={face.id}
-              {...(face.kind === "commodore" ? desktopSeatProps(outCommodores, machine?.id ?? null, face.id) : {})}
-            >
-              {face.kind === "taskforce"
-                ? <SidebarTaskforceHeader taskforce={face.row} frame={frame} nav={nav} />
-                : <SidebarCommodoreHeader commodore={face.section} frame={frame} nav={nav} />}
-              {listed ? (
-                <div className="side-bar-commander-list" data-keep-objective-active="">
-                  <SidebarCommanderList commodoreId={face.id} selectedId={selectedObjectiveFor(face.id)} />
-                </div>
-              ) : null}
-            </li>
-          );
-          });
-          // 지금 콘솔이 집이든 원격이든 사용자 섹션 머리글을 그 자리에 둔다. 섹션이 없으면 평평한 행이다.
-          return bucket.id === undefined ? rows : <SidebarSection key={bucket.id ?? "none"} id={bucket.id} controller={sidebarSections} count={bucket.rows.length}
-            dropTarget={!!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === bucket.id}>{rows}</SidebarSection>;
-        })}
-        {faces.length === 0 && commodoresLoaded ? <SideBarStarter compact={compact} /> : null}
-        </>}
+        <UnifiedSidebarList list={() => listRef.current} unified={unified} nav={nav} rowActions={rowActions} />
+        {unified.rows.length === 0 && commodoreSections.length === 0 && tfSummaries.length === 0 && commodoresLoaded && machineManaged.canCreate ? <SideBarStarter compact={compact} /> : null}
       </ol>
       </div>
 
       <SideBarResizeHandle onPointerDown={onResizePointerDown} />
 
-      {activeContextMenu && contextMenuFace ? (
-        <SidebarRowMenu
-          target={{
-            kind: contextMenuFace.kind,
-            id: contextMenuFace.id,
-            name: contextMenuFace.kind === "commodore" ? contextMenuFace.section.alias ?? contextMenuFace.section.label : contextMenuFace.row.name,
-            server: machine,
-          }}
-          actions={rowActions}
-          placement={<CommodoreSectionMoveMenu rowId={contextMenuFace.id} controller={sidebarSections} onClose={closeActiveContextMenu} />}
-          anchor={activeContextMenu.anchor}
-          focusFirst={activeContextMenu.focusFirst}
-          opener={activeContextMenu.returnFocus ?? null}
-          onClose={closeActiveContextMenu}
-        />
-      ) : null}
       <MachineScope machine={browser?.server ?? null}>
         <DirectoryBrowserModal open={browser !== null} onCancel={() => setBrowser(null)} onConfirm={confirmTheaterBrowser} />
       </MachineScope>
@@ -650,15 +417,5 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
       </> : null}
     </li>
   );
-}
-
-function autoScrollSideBar(clientY: number, chipsElement: HTMLOListElement | null): void {
-  if (!chipsElement) return;
-  const rect = chipsElement.getBoundingClientRect();
-  if (clientY < rect.top + AUTO_SCROLL_EDGE_PX) {
-    chipsElement.scrollTop -= AUTO_SCROLL_STEP_PX;
-  } else if (clientY > rect.bottom - AUTO_SCROLL_EDGE_PX) {
-    chipsElement.scrollTop += AUTO_SCROLL_STEP_PX;
-  }
 }
 

@@ -1,7 +1,7 @@
 import type { CommodoreAliasEditor } from "../shared/console-state.js";
 import { useViewedTheaterId } from "../../../core/client/src/integration/viewed-theater.js";
 import { useDesktopConversationAddress } from "../../../core/client/src/integration/conversation-address.js";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 
 import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../core/client/src/integration/active-objective-surface.js";
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
@@ -17,7 +17,7 @@ import { useFeatureRegistry } from "../../../core/client/src/integration/feature
 import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
 import { ObjectiveRecordsSideBar } from "./sidebar/objective-records-side-bar.js";
 import { useSideBarFollowedInset } from "./sidebar/side-bar-motion.js";
-import { useUnifiedSidebarOrder } from "./sidebar/unified-sidebar.js";
+import { readSidebarPlacement } from "./sidebar/unified-sidebar.js";
 import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-records-side-bar-store.js";
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
@@ -79,11 +79,6 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
     bottom: 0,
   }), [followedSideBarInset, railOccupiedPx]);
 
-  // 함대의 모든 머신이 한 순서로 선다. 통합 사이드바가 없으면 머신마다의 목록 순서다.
-  const sideBarOrder = useUnifiedSidebarOrder(true);
-  const sideBarOrderRef = useRef(sideBarOrder);
-  sideBarOrderRef.current = sideBarOrder;
-
   // Alt+좌우는 사이드바 표시 순서로 대화를 옮긴다.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -106,7 +101,8 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
       if (arrowAction === null) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const commodoreIds = sideBarOrderRef.current?.commodoreIds ?? readFleetCommodores().map((row) => row.commodoreId);
+      // 배치에 아직 없는 사령관은 목록에서처럼 뒤에 선다.
+      const commodoreIds = [...new Set([...readSidebarPlacement().order, ...readFleetCommodores().map((row) => row.commodoreId)])];
       const nextId = nextObjectiveId(commodoreIds.flatMap(objectiveOrderOf), openObjectiveId(), arrowAction === "focus-next" ? 1 : -1);
       if (nextId) focusConversationObjective(nextId);
     };

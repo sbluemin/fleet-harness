@@ -38,6 +38,8 @@ export const CONSOLE_DATA_FILES = {
   antigravityQuota: "models/quota/antigravity.json",
   settings: "settings.json",
   workbench: "workbench.json",
+  /** The Console's own sidebar as it was before it joined the fleet's. Written once and never read, for a return to an older version. */
+  workbenchOldSidebar: "workbench.old-sidebar.json",
   lock: "console.lock",
   /** Names the fleet, so it is not a setting. */
   serverId: "server-id",

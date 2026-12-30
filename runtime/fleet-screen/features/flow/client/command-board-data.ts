@@ -1,4 +1,5 @@
 import { sectionedRows } from "../../workbench/client/sidebar/sidebar-commands.js";
+import { useSidebarPlacement } from "../../workbench/client/sidebar/unified-sidebar.js";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
@@ -26,7 +27,7 @@ import type { MongleState } from "@fleet-console/protocol/features/commodore/sha
 import { conversationDecisionText } from "./command-board-conversation.js";
 import { messageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { cardDraftKey, reconcileCommandBoardMoves } from "./command-board-store.js";
-import { useFlowMachines, useFlowOrder, useFlowRosters, type FlowMachine } from "./command-board-fleet.js";
+import { useFlowMachines, useFlowRosters, type FlowMachine } from "./command-board-fleet.js";
 
 export type CommandBoardColumnId = "fresh" | "active" | "review" | "done";
 
@@ -513,7 +514,7 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const machines = useFlowMachines();
   const rosters = useFlowRosters(machines);
-  const { order: sidebarOrder, layout: sidebarLayout } = useFlowOrder(rosters);
+  const sidebar = useSidebarPlacement();
   const lead = useFleetLead();
   const today = useLocalTodayIso();
 
@@ -552,14 +553,14 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   }, [hydrate, owned]);
 
   const commodores = useMemo<readonly CommandBoardCommodore[]>(() => {
-    const ranks = new Map(sidebarOrder.map((id, index) => [id, index]));
-    const rank = (id: string) => ranks.get(id) ?? sidebarOrder.length;
-    const sectionNameMap = new Map(sidebarLayout.sections.map((section) => [section.id, section.name]));
+    const ranks = new Map(sidebar.order.map((id, index) => [id, index]));
+    const rank = (id: string) => ranks.get(id) ?? sidebar.order.length;
+    const sectionNameMap = new Map(sidebar.sections.map((section) => [section.id, section.name]));
     const fallbackName = t("sidebar.commodore.fallback");
     return owned.flatMap((roster) => roster.commodores.map((row) => ({ row, roster })))
       .sort((left, right) => rank(left.row.commodoreId) - rank(right.row.commodoreId))
       .map(({ row, roster }) => {
-        const sectionId = sidebarLayout.membership[row.commodoreId] ?? null;
+        const sectionId = sidebar.membership[row.commodoreId] ?? null;
         const firstTheater = row.theaters.find((theater) => theater.status === "available") ?? row.theaters[0] ?? null;
         return {
           id: row.commodoreId,
@@ -575,17 +576,17 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
           off: roster.off,
         };
       });
-  }, [owned, sidebarLayout, sidebarOrder, t]);
+  }, [owned, sidebar, t]);
 
   const sectionBuckets = useMemo<readonly CommandBoardSectionBucket[]>(() => {
-    const rawBuckets = sectionedRows(sidebarLayout, commodores, (item) => item.id);
-    const sectionNameMap = new Map(sidebarLayout.sections.map((section) => [section.id, section.name]));
+    const rawBuckets = sectionedRows(sidebar, commodores, (item) => item.id);
+    const sectionNameMap = new Map(sidebar.sections.map((section) => [section.id, section.name]));
     return rawBuckets.map((bucket) => ({
       id: bucket.id,
       name: bucket.id === undefined ? null : bucket.id === null ? t("sidebar.commodoreSection.none") : sectionNameMap.get(bucket.id) ?? null,
       commodores: bucket.rows,
     }));
-  }, [commodores, sidebarLayout, t]);
+  }, [commodores, sidebar, t]);
 
   // 한 머신의 턴이 바뀌어도 다른 머신의 카드는 다시 엮지 않는다.
   const cardMemo = useRef(new Map<ServerStore | null, HeldCards>());

@@ -2,11 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
 import { ConsoleManagementPopover } from "./console-management-popover.js";
 import { useUpdateProgress } from "../../../updates/client/update-progress-store.js";
-import type {
-  UnifiedSidebarCommand,
-  UnifiedSidebarRef,
-  UnifiedSidebarRow,
-} from "@fleet-console/protocol/desktop/console-section";
+import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
+import type { SidebarCommand } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import {
   useOptionalScreenSlots,
@@ -65,17 +62,6 @@ function autoScrollUnifiedSideBar(clientY: number, chipsElement: HTMLElement | n
   }
 }
 
-/** 통합 배치 행 키 — 배치 명령의 ref와 같은 두 id를 잇는다. data-theater-id에도 이 값을 둔다. */
-export function unifiedRowKey(ref: UnifiedSidebarRef): string {
-  return `${ref.consoleId}\n${ref.commodoreId}`;
-}
-
-function parseUnifiedRowKey(key: string): UnifiedSidebarRef | null {
-  const index = key.indexOf("\n");
-  if (index <= 0 || index === key.length - 1) return null;
-  return { consoleId: key.slice(0, index), commodoreId: key.slice(index + 1) };
-}
-
 interface UnifiedDragState {
   readonly sourceKey: string;
   readonly pointerId: number;
@@ -107,10 +93,7 @@ function useFleetNames(): ReadonlyMap<string, readonly { readonly id: string; re
   return useSyncExternalStore(on, read, read);
 }
 
-/**
- * 통합 사이드바 — 머신 머리글과 머신별 섹션 반복 없이, 배치 한 벌에 모든 머신의 사령관을 그린다.
- * 슬롯 기반 단일 경로만 유지하며, 브라우저는 호출자가 로컬 섹션 경로를 그린다.
- */
+/** 왼쪽 목록 — 머신 머리글과 머신별 섹션 반복 없이, 함대의 배치 한 벌에 모든 머신의 사령관을 그린다. 줄의 열쇠는 배치의 행 id다. */
 export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
   readonly list: () => HTMLElement | null;
   readonly unified: UnifiedSidebarController;
@@ -120,7 +103,7 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
   const t = useT();
   const compact = useSideBarContentCompact();
   const hideSidebarCommanders = useDeviceDisplaySettingsStore().state?.sidebarHideCommanders === true;
-  const layout = unified.layout;
+  const layout = unified.placement;
   const serverStores = useOptionalServerStores();
   const names = useFleetNames();
   const storeById = useMemo(() => new Map(serverStores.map((store) => [store.id, store])), [serverStores]);
@@ -129,8 +112,13 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
   const orderedKeysRef = useRef<readonly string[]>([]);
   const runRef = useRef(unified.run);
   runRef.current = unified.run;
-  const runLayoutSections = useRef(layout?.sections.length ?? 0);
-  runLayoutSections.current = layout?.sections.length ?? 0;
+  const runLayoutSections = useRef(layout.sections.length);
+  runLayoutSections.current = layout.sections.length;
+  /** 방금 만들어 이름을 받는 섹션. */
+  const [naming, setNaming] = useState<string | null>(null);
+  const createSection: CreateSection = (input) => {
+    void unified.run({ op: "create", name: t("sidebar.commodoreSection.defaultName"), ...input }).then((result) => { if (result?.createdSectionId) setNaming(result.createdSectionId); });
+  };
 
   // 인증서가 바뀐 머신의 마지막 목록은 그리지 않는다 — 행이 없으면 맨 아래 알림 줄이 재페어링으로 이끈다. 배치는 layout.order에 남는다.
   const rows = useMemo(() => {
@@ -145,7 +133,7 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     for (const machine of unified.machines) {
       if (machine.status === "untrusted" || machine.status === "unreachable") continue;
       for (const { id, name } of names.get(machine.entryId ?? "") ?? []) {
-        if (next.some((row) => row.consoleId === machine.consoleId && row.commodoreId === id)) continue;
+        if (next.some((row) => row.commodoreId === id)) continue;
         next.push({
           consoleId: machine.consoleId, commodoreId: id, name, home: machine.home, entryId: machine.entryId,
           machineLabel: machine.label, machineAddress: machine.address, status: machine.status,
@@ -155,29 +143,9 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     return next;
   }, [unified.rows, unified.machines, names, storeById]);
 
-  const byKey = useMemo(() => {
-    const map = new Map<string, UnifiedSidebarRow>();
-    for (const row of rows) map.set(unifiedRowKey(row), row);
-    return map;
-  }, [rows]);
-
-  const orderedKeys = useMemo(() => {
-    if (!layout) return [];
-    const keys = layout.order.map(unifiedRowKey);
-    for (const row of rows) {
-      const key = unifiedRowKey(row);
-      if (!keys.includes(key)) keys.push(key);
-    }
-    return keys;
-  }, [layout, rows]);
+  const byKey = useMemo(() => new Map(rows.map((row) => [row.commodoreId, row])), [rows]);
+  const orderedKeys = useMemo(() => [...new Set([...layout.order, ...byKey.keys()])], [layout, byKey]);
   useEffect(() => { orderedKeysRef.current = orderedKeys; });
-
-  const membership = useMemo(() => {
-    const map = new Map<string, string>();
-    if (!layout) return map;
-    for (const item of layout.membership) map.set(unifiedRowKey(item), item.sectionId);
-    return map;
-  }, [layout]);
 
   const updateDrag = (next: UnifiedDragState | null) => {
     dragRef.current = next;
@@ -209,17 +177,11 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
       const snap = dragRef.current;
       updateDrag(null);
       if (!snap?.dragging) return;
-      const row = parseUnifiedRowKey(snap.sourceKey);
-      if (!row) return;
+      const rowId = snap.sourceKey;
       const drop = snap.sectionDrop;
       const sectionCount = runLayoutSections.current;
       if (drop) {
-        const target = drop.targetId ? parseUnifiedRowKey(drop.targetId) : null;
-        if (drop.targetId && !target) return;
-        runRef.current({
-          op: "move", row, sectionId: drop.sectionId,
-          ...(target ? { target, ...(drop.after === true ? { after: true as const } : {}) } : {}),
-        });
+        void runRef.current({ op: "move", rowId, ...drop });
         return;
       }
       // 섹션이 있으면 빈 틈에 떨어뜨린 끌기는 버린다 — 로컬 끌기와 같다. 섹션이 하나도 없을 때만 평평한 한 줄의 순서로 기록한다.
@@ -227,13 +189,11 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
       const rest = orderedKeysRef.current.filter((key) => key !== snap.sourceKey);
       const bounded = Math.max(0, Math.min(snap.dropIndex, rest.length));
       if (bounded >= rest.length) {
-        const last = rest[rest.length - 1];
-        const target = last ? parseUnifiedRowKey(last) : null;
-        if (target) runRef.current({ op: "move", row, sectionId: null, target, after: true });
+        const targetId = rest.at(-1);
+        if (targetId) void runRef.current({ op: "move", rowId, sectionId: null, targetId, after: true });
         return;
       }
-      const target = parseUnifiedRowKey(rest[bounded]!);
-      if (target) runRef.current({ op: "move", row, sectionId: null, target });
+      void runRef.current({ op: "move", rowId, sectionId: null, targetId: rest[bounded]! });
     };
     const onCancel = (event: PointerEvent) => {
       if (event.pointerId !== dragPointerId) return;
@@ -264,12 +224,8 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     });
   };
 
-  if (!layout) return null;
   const sections = layout.sections;
-  const bucket = (sectionId: string | null) => orderedKeys.filter((key) => {
-    if (!byKey.has(key)) return false;
-    return (membership.get(key) ?? null) === sectionId;
-  });
+  const bucket = (sectionId: string | null) => orderedKeys.filter((key) => byKey.has(key) && (layout.membership[key] ?? null) === sectionId);
 
   const renderRow = (key: string, flat: boolean) => {
     const row = byKey.get(key);
@@ -278,7 +234,7 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     const target = drag?.sectionDrop?.targetId === key;
     const targetStore = row.entryId ? (storeById.get(row.entryId) ?? null) : null;
     return <MachineScope key={key} machine={targetStore}><UnifiedCommodoreRow rowKey={key} row={row}
-      screenStore={targetStore} compact={compact} hideCommanders={hideSidebarCommanders} unified={unified} nav={nav} rowActions={rowActions}
+      screenStore={targetStore} compact={compact} hideCommanders={hideSidebarCommanders} unified={unified} createSection={createSection} nav={nav} rowActions={rowActions}
       dragging={drag?.sourceKey === key && drag.dragging} dragOffsetY={drag?.sourceKey === key && drag.dragging ? drag.currentY - drag.startY : 0}
       dropBefore={drag !== null && drag.dragging && drag.sourceKey !== key
         && (flat ? !drag.sectionDrop && drag.dropIndex === index : target && drag.sectionDrop?.after !== true)}
@@ -293,7 +249,8 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
       const collapsed = section.collapsed;
       const dropTarget = !!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === section.id;
       return <UnifiedSection key={section.id} sectionId={section.id} name={section.name} collapsed={collapsed}
-        count={keys.length} dropTarget={dropTarget} unified={unified} index={index} total={sections.length}>
+        count={keys.length} dropTarget={dropTarget} unified={unified} createSection={createSection} index={index} total={sections.length}
+        editing={naming === section.id} setEditing={(editing) => setNaming(editing ? section.id : null)}>
         {collapsed ? null : keys.map((key) => renderRow(key, false))}
       </UnifiedSection>;
     })}
@@ -302,30 +259,34 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
       ? bucket(null).map((key) => renderRow(key, true))
       : <UnifiedSection sectionId={null} name={t("sidebar.commodoreSection.none")} collapsed={layout.unsectionedCollapsed}
           count={bucket(null).length} dropTarget={!!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === null}
-          unified={unified} index={-1} total={sections.length}>
+          unified={unified} createSection={createSection} index={-1} total={sections.length} editing={false} setEditing={() => undefined}>
           {bucket(null).map((key) => renderRow(key, false))}
         </UnifiedSection>}
     {!compact ? <ScreenMachineNotices rows={rows} /> : null}
   </>;
 }
 
+type CreateSection = (input: { readonly rowId?: string; readonly afterId?: string }) => void;
+
 /** 통합 배치의 섹션 머리 — 이름 바꾸기·옮기기·접기·지우기를 통합 명령으로 기록한다. */
-function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified, index, total, children }: {
+function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified, createSection, index, total, editing, setEditing, children }: {
   readonly sectionId: string | null;
   readonly name: string;
   readonly collapsed: boolean;
   readonly count: number;
   readonly dropTarget: boolean;
   readonly unified: UnifiedSidebarController;
+  readonly createSection: CreateSection;
   readonly index: number;
   readonly total: number;
+  readonly editing: boolean;
+  readonly setEditing: (editing: boolean) => void;
   readonly children: ReactNode;
 }) {
   const t = useT();
   const compact = useSideBarContentCompact();
   const header = useRef<HTMLButtonElement>(null);
   const restoreNameFocus = useRef(false);
-  const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [menuFocusFirst, setMenuFocusFirst] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -341,17 +302,17 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
   };
   const longPress = useLongPress<HTMLButtonElement>((element) => openMenu(element.getBoundingClientRect()));
   const closeMenu = () => { setMenu(null); header.current?.focus({ preventScroll: true }); };
-  const run = (command: UnifiedSidebarCommand) => { closeMenu(); unified.run(command); };
+  const run = (command: SidebarCommand) => { closeMenu(); void unified.run(command); };
 
   return <li className={`workbench-sidebar-section${dropTarget ? " is-drop-target" : ""}`} data-sidebar-section={sectionId ?? ""}>
-    {compact ? <CompactSectionRule name={name} collapsed={collapsed} count={count} dropId={sectionId ?? ""} onToggle={() => { unified.run({ op: "collapse", sectionId, collapsed: !collapsed }); }} />
+    {compact ? <CompactSectionRule name={name} collapsed={collapsed} count={count} dropId={sectionId ?? ""} onToggle={() => { void unified.run({ op: "collapse", sectionId, collapsed: !collapsed }); }} />
       : editing && sectionId !== null ? <SectionNameInput name={name} onDone={(value, viaKey) => {
       restoreNameFocus.current = viaKey;
       setEditing(false);
-      if (sectionId !== null && value && value !== name) unified.run({ op: "rename", sectionId, name: value });
+      if (sectionId !== null && value && value !== name) void unified.run({ op: "rename", sectionId, name: value });
     }} /> : <button ref={header} type="button" className={`workbench-sidebar-section-head${menu && sectionId !== null ? " is-menu-target" : ""}`}
-      data-sidebar-section-drop={sectionId ?? ""} aria-expanded={!collapsed} title={name}
-      onClick={() => { unified.run({ op: "collapse", sectionId, collapsed: !collapsed }); }}
+      data-sidebar-section-drop={sectionId ?? ""} data-keep-objective-active="" aria-expanded={!collapsed} title={name}
+      onClick={() => { void unified.run({ op: "collapse", sectionId, collapsed: !collapsed }); }}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!longPress.claimContextMenu(event)) openMenu(new DOMRect(event.clientX, event.clientY, 0, 0)); }}
       onPointerDown={longPress.onPointerDown} onPointerMove={longPress.onPointerMove} onPointerUp={longPress.onPointerUp} onPointerCancel={longPress.onPointerCancel}
       onKeyDown={(event) => {
@@ -369,25 +330,26 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
       <MenuItem icon={<PencilIcon />} onClick={() => { closeMenu(); setEditing(true); }}>{t("sidebar.commodoreSection.rename")}</MenuItem>
       <MenuItem icon={<ChevronGlyph direction="up" />} disabled={index <= 0} onClick={() => run({ op: "reorder", sectionId, direction: "up" })}>{t("sidebar.commodoreSection.up")}</MenuItem>
       <MenuItem icon={<ChevronGlyph direction="down" />} disabled={index >= total - 1} onClick={() => run({ op: "reorder", sectionId, direction: "down" })}>{t("sidebar.commodoreSection.down")}</MenuItem>
-      <MenuItem icon={<PlusIcon />} onClick={() => { closeMenu(); unified.run({ op: "create", name: t("sidebar.commodoreSection.defaultName"), afterId: sectionId }); }}>{t("sidebar.commodoreSection.createBelow")}</MenuItem>
+      <MenuItem icon={<PlusIcon />} onClick={() => { closeMenu(); createSection({ afterId: sectionId }); }}>{t("sidebar.commodoreSection.createBelow")}</MenuItem>
       <div className="theater-menu-divider" role="separator" />
       <MenuItem icon={<TrashIcon />} danger onClick={() => { setMenu(null); setDeleting(true); }}>{t("sidebar.commodoreSection.deleteMenu")}</MenuItem>
     </SectionMenu> : null}
     {deleting && sectionId !== null ? <ConfirmDialog question={t("sidebar.commodoreSection.deleteQuestion", { name })} cancelLabel={t("sidebar.commodore.cancel")}
       confirmLabel={t("sidebar.commodoreSection.delete")} danger busy={false} error={null}
       onCancel={() => setDeleting(false)}
-      onConfirm={() => { setDeleting(false); unified.run({ op: "delete", sectionId, confirm: true }); }} /> : null}
+      onConfirm={() => { setDeleting(false); void unified.run({ op: "delete", sectionId, confirm: true }); }} /> : null}
   </li>;
 }
 
 /** 통합 배치의 사령관 행 — 비홈 행의 이름 바로 오른쪽에 머신 칩이 선다. 칩은 행 전환과 따로 머신 관리를 연다. */
-function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders, unified, nav, rowActions, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
+function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders, unified, createSection, nav, rowActions, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
   readonly rowKey: string;
   readonly row: UnifiedSidebarRow;
   readonly screenStore: ServerStore | null;
   readonly compact: boolean;
   readonly hideCommanders: boolean;
   readonly unified: UnifiedSidebarController;
+  readonly createSection: CreateSection;
   readonly nav: SidebarRowNavigation;
   readonly rowActions: SidebarRowActions;
   readonly dragging: boolean;
@@ -486,7 +448,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders
       </div> : null}
     </RosterFaces>
     {menu ? <SidebarRowMenu target={{ kind: isTaskforce ? "taskforce" : "commodore", id: isTaskforce ? taskforceId : row.commodoreId, name: row.name, server: screenStore }}
-      actions={rowActions} placement={<UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={closeMenu} />}
+      actions={rowActions} placement={<CommodoreSectionMoveMenu rowId={row.commodoreId} onClose={closeMenu} controller={{ layout: unified.placement, run: unified.run, create: createSection }} />}
       anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} onClose={closeMenu} /> : null}
     {renderMachineCard()}
   </li>;
@@ -531,19 +493,6 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
     <MachineGlyph className="unified-machine-chip-glyph" />
     <span className="unified-machine-chip-label">{machine}</span>
   </button>;
-}
-
-/** 입력·초점은 기존 섹션 이동 메뉴, 배치만 통합 저장소로 보낸다. */
-function UnifiedPlacementMenu({ unified, rowKey, onClose }: { readonly unified: UnifiedSidebarController; readonly rowKey: string; readonly onClose: () => void }) {
-  const t = useT();
-  const row = parseUnifiedRowKey(rowKey);
-  const layout = unified.layout;
-  if (!row || !layout) return null;
-  return <CommodoreSectionMoveMenu rowId={rowKey} onClose={onClose} controller={{
-    layout: { sections: layout.sections, membership: Object.fromEntries(layout.membership.map((item) => [unifiedRowKey(item), item.sectionId])) }, busy: false,
-    run: ({ sectionId }) => unified.run({ op: "move", row, sectionId }),
-    create: () => unified.run({ op: "create", name: t("sidebar.commodoreSection.defaultName"), row }),
-  }} />;
 }
 
 /**

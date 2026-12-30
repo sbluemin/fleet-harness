@@ -1,5 +1,5 @@
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
-import { useSidebarLayout } from "../../workbench/client/sidebar/sidebar-state.js";
+import { useSidebarPlacement } from "../../workbench/client/sidebar/unified-sidebar.js";
 import { commodoreSectionName } from "../../workbench/client/sidebar/sidebar-commands.js";
 import { COMMODORE_SURFACE_ID, CommodoreComputerScreenShare } from "./commodore-conversation.js";
 import { ShareStackHost } from "../../../foundation/share-card/index.js";
@@ -250,8 +250,8 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
   const [failure, setFailure] = useState<string | null>(null);
   const shownFailure = failure ?? (transcriptError ? actionFailureWord(t, new Error(transcriptError)) : null);
   const mongle = useCommodoreMongleState(commodoreId ?? "");
-  const sidebarLayout = useSidebarLayout();
-  const commodoreSection = commodoreId ? commodoreSectionName(sidebarLayout, commodoreId) : null;
+  const sidebar = useSidebarPlacement();
+  const commodoreSection = commodoreId ? commodoreSectionName(sidebar, commodoreId) : null;
   const mapMode = useCommodoreMapMode(commodoreId);
   // 사령관 대화 화면(세부가 아닌 동안)의 대화 머리에 컨텍스트 칩이 선다.
   // 지도일 때는 채팅 세션의 컨텍스트 칩·▥ 단추를 내려 막대에 사령관 이름 자리를 둔다(데스크톱 지도도 칩을 가린다).

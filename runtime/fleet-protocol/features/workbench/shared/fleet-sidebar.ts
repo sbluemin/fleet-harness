@@ -1,23 +1,32 @@
+import type { SidebarCommand, SidebarLayout } from "./sidebar.js";
+
 /**
- * Unified sidebar placement for one viewing computer.
+ * The one sidebar placement of a fleet: sections, row order and folding, for every machine's rows.
  *
- * The home Console stores this. It is not that Console's own sidebar: other machines'
- * commodores are named here, and writing this never rewrites a machine's own sections. The screen's
- * slot-based controller persists it on the home Console with `UNIFIED_SIDEBAR_PATH`.
+ * The fleet's home Console stores it. `UNIFIED_SIDEBAR_PATH` serves it to this computer and `FLEET_SIDEBAR_PATH` to paired
+ * devices, and the older `SIDEBAR_API_PATH` reads and writes the home Console's own rows in it. A person's change goes out as
+ * one `SidebarCommand` that the server applies. Only the Desktop tidies the whole layout, because only it knows the other
+ * machines' rosters.
  *
  * `consoleId` is durable: `UNIFIED_SIDEBAR_HOME` for this computer's home Console, a known-hosts
  * record id for a remote Console, or a managed-console registration key. It is never the
  * window-opaque section id. Disconnect keeps the rows. Forgetting a machine drops only its rows
  * (`withoutUnifiedConsole`).
  *
- * The screen seeds once, when the stored layout is absent, from the home sections plus each other
- * machine's roster (`seedUnifiedSidebar`). The home Console cannot seed: it does not hold the
- * other rosters. After `seeded`, seeding does not run again.
+ * `seedUnifiedSidebar` is for a home Console from before the placements were merged, which answers null until the screen
+ * writes the first layout. Later ones always answer a layout with their own rows in it.
  */
 
 export const UNIFIED_SIDEBAR_HOME = "home";
 /** Loopback listener of the home Console only. */
 export const UNIFIED_SIDEBAR_PATH = "/api/v1/desktop/unified-sidebar";
+/**
+ * Added to the read by a screen that sends commands. Screens up to 1.390.0 only write whole layouts, and the server keeps the
+ * layout such a screen last saw so that it can tell what that screen changed.
+ */
+export const UNIFIED_SIDEBAR_COMMANDS_QUERY = "?commands=1";
+/** The same placement for a device paired with the home Console. Row ids only: never a machine's address or `consoleId`. */
+export const FLEET_SIDEBAR_PATH = "/api/v1/fleet-sidebar";
 export const UNIFIED_SIDEBAR_MAX_SECTIONS = 100;
 export const UNIFIED_SIDEBAR_MAX_ROWS = 200;
 export const UNIFIED_SIDEBAR_MAX_FRAME = 65_536;
@@ -25,6 +34,12 @@ export const UNIFIED_SIDEBAR_MAX_FRAME = 65_536;
 export const UNIFIED_CREATE_ALIAS_MAX = 40;
 export const UNIFIED_CREATE_REASONS = ["unreachable", "untrusted", "access", "unavailable", "invalid", "unsupported"] as const;
 export type UnifiedCreateReason = (typeof UNIFIED_CREATE_REASONS)[number];
+
+const TASKFORCE_ROW = "taskforce:";
+/** How a TaskForce is named in the layout. A commodore's row is its bare id. */
+export const taskforceRowId = (taskforceId: string): string => `${TASKFORCE_ROW}${taskforceId}`;
+/** The commodore's or TaskForce's own id. Both are unique in the fleet. */
+export const plainRowId = (rowId: string): string => rowId.startsWith(TASKFORCE_ROW) ? rowId.slice(TASKFORCE_ROW.length) : rowId;
 
 export interface UnifiedSidebarSection {
   readonly id: string;
@@ -45,6 +60,12 @@ export interface UnifiedSidebarLayout {
   readonly membership: readonly UnifiedSidebarMembership[];
   readonly order: readonly UnifiedSidebarRef[];
   readonly unsectionedCollapsed: boolean;
+}
+
+/** The placement by row id alone. What `FLEET_SIDEBAR_PATH` answers, and what every screen draws from. */
+export interface FleetSidebarPlacement extends SidebarLayout {
+  readonly v: 1;
+  readonly order: readonly string[];
 }
 
 /** What the shell tells every document about one machine, including machines that contribute no row. */
@@ -256,7 +277,7 @@ export function reconcileUnifiedSidebar(layout: UnifiedSidebarLayout, snapshots:
   let order = layout.order.filter((row) => {
     const snapshot = snapshots.find((item) => item.consoleId === row.consoleId);
     // 확장 페이지가 소유하는 TF 행은 옛 commodore 명부의 부재로 삭제하지 않는다.
-    if (row.commodoreId.startsWith("taskforce:")) return true;
+    if (row.commodoreId.startsWith(TASKFORCE_ROW)) return true;
     if (!snapshot?.roster || snapshot.roster.status !== "ok" || snapshot.roster.more > 0) return true;
     return snapshot.roster.commodores.some((commodore) => commodore.id === row.commodoreId);
   });
@@ -291,6 +312,44 @@ export function reconcileUnifiedSidebar(layout: UnifiedSidebarLayout, snapshots:
   return isUnifiedSidebarLayout(next) ? next : layout;
 }
 
+/** Applies a command that names rows by id. Null when the layout has no such row or the command does not fit it. */
+export function applySidebarCommand(layout: UnifiedSidebarLayout, command: SidebarCommand, id: () => string): UnifiedSidebarLayout | null {
+  if (command.op !== "create" && command.op !== "move") return applyUnifiedSidebarCommand(layout, command, id);
+  const row = command.rowId === undefined ? undefined : findSidebarRow(layout, command.rowId);
+  if (command.rowId !== undefined && !row) return null;
+  if (command.op === "create") {
+    return applyUnifiedSidebarCommand(layout, { op: "create", name: command.name, ...(command.afterId ? { afterId: command.afterId } : {}), ...(row ? { row } : {}) }, id);
+  }
+  const target = command.targetId === undefined ? undefined : findSidebarRow(layout, command.targetId);
+  if (command.targetId !== undefined && !target) return null;
+  return applyUnifiedSidebarCommand(layout, { op: "move", row: row!, sectionId: command.sectionId, ...(target ? { target } : {}), ...(command.after ? { after: true } : {}) }, id);
+}
+
+export const findSidebarRow = (layout: UnifiedSidebarLayout, rowId: string): UnifiedSidebarRef | undefined =>
+  layout.order.find((row) => plainRowId(row.commodoreId) === plainRowId(rowId));
+
+export function fleetSidebarPlacement(layout: UnifiedSidebarLayout): FleetSidebarPlacement {
+  // A Console that was moved whole can still be listed under its old machine. The first row of an id is the one that counts.
+  const rows = layout.order.filter((row, index, all) => all.findIndex((other) => other.commodoreId === row.commodoreId) === index);
+  return {
+    v: 1, sections: layout.sections.map(({ id, name, collapsed }) => ({ id, name, collapsed })),
+    membership: Object.fromEntries(rows.flatMap((row) => { const sectionId = sectionOf(layout, row); return sectionId ? [[row.commodoreId, sectionId]] : []; })),
+    order: rows.map((row) => row.commodoreId), unsectionedCollapsed: layout.unsectionedCollapsed,
+  };
+}
+
+/** The same placement as a layout, so that a screen applies commands to it in the same way. Null when the answer is not a placement. */
+export function layoutOfPlacement(value: unknown): UnifiedSidebarLayout | null {
+  if (!record(value) || value.v !== 1 || !record(value.membership) || !Array.isArray(value.order)) return null;
+  // The device is not told which machine a row is on. Row ids are unique in the fleet, so one name for all of them is enough.
+  const ref = (commodoreId: unknown) => ({ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId });
+  const layout = {
+    v: 1, seeded: true, sections: value.sections, membership: Object.entries(value.membership).map(([id, sectionId]) => ({ ...ref(id), sectionId })),
+    order: value.order.map(ref), unsectionedCollapsed: value.unsectionedCollapsed,
+  };
+  return isUnifiedSidebarLayout(layout) ? layout : null;
+}
+
 export function applyUnifiedSidebarCommand(layout: UnifiedSidebarLayout, command: UnifiedSidebarCommand, id: () => string): UnifiedSidebarLayout | null {
   if (command.op === "state") return layout;
   const sections = layout.sections.map((section) => ({ ...section }));
@@ -320,13 +379,16 @@ export function applyUnifiedSidebarCommand(layout: UnifiedSidebarLayout, command
     if (!order.some((row) => sameRow(row, command.row))) order.push({ consoleId: command.row.consoleId, commodoreId: command.row.commodoreId });
     membership = membership.filter((row) => !sameRow(row, command.row));
     if (command.sectionId) membership.push({ consoleId: command.row.consoleId, commodoreId: command.row.commodoreId, sectionId: command.sectionId });
-    order = order.filter((row) => !sameRow(row, command.row));
-    const draft = { ...layout, membership };
-    const last = [...order].reverse().find((row) => sectionOf(draft, row) === command.sectionId);
-    const anchor = command.target ?? last;
-    const at = anchor ? order.findIndex((row) => sameRow(row, anchor)) : -1;
-    const index = at < 0 ? order.length : at + (command.target ? Number(command.after === true) : 1);
-    order.splice(index, 0, { consoleId: command.row.consoleId, commodoreId: command.row.commodoreId });
+    // Dropped on itself: the row stays where it is.
+    if (!command.target || !sameRow(command.target, command.row)) {
+      order = order.filter((row) => !sameRow(row, command.row));
+      const draft = { ...layout, membership };
+      const last = [...order].reverse().find((row) => sectionOf(draft, row) === command.sectionId);
+      const anchor = command.target ?? last;
+      const at = anchor ? order.findIndex((row) => sameRow(row, anchor)) : -1;
+      const index = at < 0 ? order.length : at + (command.target ? Number(command.after === true) : 1);
+      order.splice(index, 0, { consoleId: command.row.consoleId, commodoreId: command.row.commodoreId });
+    }
   } else {
     const sectionId = command.op === "collapse" ? command.sectionId : command.sectionId;
     if (!sectionId) return null;

@@ -1,8 +1,6 @@
-import { readSidebarLayout, readSidebarOrder, subscribeSidebar } from "../../workbench/client/sidebar/sidebar-state.js";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import { isMachineOff, NO_RUN, rosterRows } from "../../../core/client/src/integration/fleet-machines.js";
@@ -15,7 +13,6 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../../commodore/client/commodore-list.js";
 import { readAllObjectives, subscribeObjective } from "../../objectives/client/objectives-state.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
-import { resolveStoreMachineId, useUnifiedSidebarOrder } from "../../workbench/client/sidebar/unified-sidebar.js";
 
 /**
  * 플로우가 읽는 함대의 머신들. 머신마다 값 한 벌을 만들고, 바뀌지 않은 머신은 같은 객체를 돌려준다.
@@ -36,8 +33,6 @@ export interface FlowRoster {
   /** 이어지지 않아 목표를 읽거나 시킬 수 없다. 잠깐 끊겨 다시 잇는 동안은 아니다. */
   readonly off: boolean;
   readonly commodores: readonly ConsoleCommodoreSummary[];
-  readonly order: readonly string[];
-  readonly layout: SidebarLayout;
 }
 
 const NO_OBJECTIVES: readonly Objective[] = [];
@@ -67,11 +62,9 @@ function readMachine(server: ServerStore | null, lead: ServerStore | null, sourc
   const loaded = server === null || commodoreListLoaded(server);
   const listed = readCommodoreList(server);
   const named = loaded ? null : getServerAttentionSnapshot(server).roster;
-  const order = readSidebarOrder(server);
-  const layout = readSidebarLayout(server);
-  const roster = keep(rosters, server ?? DETACHED, [lead, off, loaded, listed, named, order, layout], () => {
+  const roster = keep(rosters, server ?? DETACHED, [lead, off, loaded, listed, named], () => {
     const known = loaded || !server ? listed : rosterRows(server);
-    return { server, lead: server === null || server === lead, off, order, layout, commodores: off ? known.map((row) => ({ ...row, run: NO_RUN })) : known };
+    return { server, lead: server === null || server === lead, off, commodores: off ? known.map((row) => ({ ...row, run: NO_RUN })) : known };
   });
   const objectives = off ? NO_OBJECTIVES : readAllObjectives(server);
   const clusters = off ? NO_CLUSTERS : source.get(server);
@@ -117,7 +110,7 @@ export function useFlowMachines(): readonly FlowMachine[] {
     const offs = [
       onEveryMachine((server) => {
         const own = [
-          subscribeCommodoreList(listener, server), subscribeSidebar(listener, server), subscribeServerConsoleState(server, listener),
+          subscribeCommodoreList(listener, server), subscribeServerConsoleState(server, listener),
           subscribeServerAttention(server, () => { if (!commodoreListLoaded(server)) listener(); }),
           server.subscribeStatus(listener), server.connection.label.subscribe(listener),
         ];
@@ -139,40 +132,4 @@ export function useFlowMachines(): readonly FlowMachine[] {
     };
   }, [clusters, lead]);
   return useSyncExternalStore(on, merge, merge);
-}
-
-interface FlowOrder { readonly order: readonly string[]; readonly layout: SidebarLayout }
-
-/** 사령관의 차례와 섹션. 머신이 여럿이면 사이드바가 함대 전체에 쓰는 배치를 그대로 따른다. */
-export function useFlowOrder(machines: readonly FlowRoster[]): FlowOrder {
-  const unified = useUnifiedSidebarOrder(machines.length > 1);
-  return useMemo(() => {
-    const [first] = machines;
-    if (machines.length <= 1 && first) return { order: first.order, layout: first.layout };
-    const lead = machines.find((machine) => machine.lead)?.server;
-    if (unified && unified.commodoreIds.length > 0 && lead) {
-      const { layout } = unified;
-      const known = new Set(machines.flatMap(({ server }) => server ? [resolveStoreMachineId(server, lead.id)] : []));
-      return {
-        order: unified.commodoreIds,
-        layout: {
-          ...first!.layout,
-          sections: layout.sections.map(({ id, name }) => ({ id, name, collapsed: false })),
-          membership: Object.fromEntries(layout.membership.flatMap((item) => item.sectionId && known.has(item.consoleId) ? [[item.commodoreId, item.sectionId]] : [])),
-        },
-      };
-    }
-    // 함대 배치가 없는 화면(휴대폰 등)에서는 대표부터 머신마다의 배치를 잇는다.
-    return {
-      order: machines.flatMap(({ order, commodores }) => {
-        const known = new Set(order);
-        return [...order, ...commodores.map((row) => row.commodoreId).filter((id) => !known.has(id))];
-      }),
-      layout: {
-        ...first!.layout,
-        sections: machines.flatMap((machine) => machine.layout.sections),
-        membership: Object.assign({}, ...[...machines].reverse().map((machine) => machine.layout.membership)),
-      },
-    };
-  }, [machines, unified]);
 }

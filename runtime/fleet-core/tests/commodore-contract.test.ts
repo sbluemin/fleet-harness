@@ -110,7 +110,7 @@ function createCommodoreSupervisor(deps: Omit<CommodoreSupervisorDeps, "board" |
 
 /** 조립처럼 사령관 기능에 화면 배치를 물리고 두 기능의 경로를 함께 세운다. */
 function createWithWorkbench(layoutFile: string, deps: Omit<Parameters<typeof createCommodoreFeature>[0], "workbench">) {
-  const workbench = createWorkbench({ file: () => layoutFile, events: deps.events });
+  const workbench = createWorkbench({ file: () => layoutFile, oldSidebarFile: () => `${layoutFile}.old`, events: deps.events });
   const feature = createCommodoreFeature({ ...deps, workbench });
   const layoutRoutes = createWorkbenchRoutes({
     workbench, rows: feature.sidebarRows, snapshot: feature.listSnapshot, canWriteConversation: () => true,
@@ -118,6 +118,10 @@ function createWithWorkbench(layoutFile: string, deps: Omit<Parameters<typeof cr
   });
   return { ...feature, routes: [...feature.routes, ...Object.entries(layoutRoutes).map(([route, handler]) => ({ name: route.slice("/api/v1/".length), method: "POST" as const, handler }))] };
 }
+
+/** 저장된 배치에 적힌 이 Console의 행 차례. */
+const savedOrder = (store: ReturnType<typeof createWorkbenchStore>) => store.load().fleetSidebar?.order.map((row) => row.commodoreId) ?? [];
+const homeRow = (commodoreId: string) => ({ consoleId: "home", commodoreId });
 
 const TEST_HOUR_MS = 60 * 60_000;
 const dirs: string[] = [];
@@ -191,7 +195,6 @@ it("persists UUID section order through the public route without rewriting entit
     const ids = async () => (await route("list")).value.commodores.map((row: { commodoreId: string }) => row.commodoreId);
     const initial = await ids();
     expect(initial).toEqual([a, b, c]);
-    expect(stored.load().sidebar.order).toEqual([]);
     const entityFiles = [a, b, c].map((id) => path.join(dir, "commodore", id, "state.json"));
     const before = entityFiles.map((file) => fs.readFileSync(file, "utf8"));
     authorized = false;
@@ -199,7 +202,7 @@ it("persists UUID section order through the public route without rewriting entit
     authorized = true;
     expect((await route("order", { commodoreIds: [c, c, a] })).status).toBe(200);
     expect(await ids()).toEqual([c, a, b]);
-    expect(stored.load().sidebar.order).toEqual([c, a]);
+    expect(savedOrder(stored)).toEqual([c, a, b]);
     expect(events.at(-1)).toMatchObject({ op: "state", change: "order" });
     // 더 월드의 마을 자리는 목록 순서를 바꿔도 사령관을 따라간다.
     expect((await route("list")).value.commodores.map((row: { world?: { villageSeat?: number } }) => row.world?.villageSeat)).toEqual([2, 0, 1]);
@@ -208,9 +211,9 @@ it("persists UUID section order through the public route without rewriting entit
     await route("order", { commodoreIds: [c, a] });
     expect(events).toHaveLength(eventCount);
     expect(fs.readFileSync(layoutFile, "utf8")).toBe(bytes);
-    // 알 수 없는 UUID는 읽을 때 무시하되, 다음 명시 저장 전까지 원본에 남긴다.
+    // 알 수 없는 UUID는 읽을 때 무시하되, 지울 때까지 원본에 남긴다.
     const stale = "00000000-0000-4000-8000-000000000099";
-    stored.update((current) => ({ ...current, sidebar: { ...current.sidebar, order: [stale, c, a] } }));
+    stored.update((current) => ({ ...current, fleetSidebar: { ...current.fleetSidebar!, order: [stale, c, a].map(homeRow) } }));
     const staleBytes = fs.readFileSync(layoutFile, "utf8");
     await feature.dispose();
    
@@ -218,7 +221,7 @@ it("persists UUID section order through the public route without rewriting entit
     expect(await ids()).toEqual([c, a, b]);
     expect(fs.readFileSync(layoutFile, "utf8")).toBe(staleBytes);
     await route("order", { commodoreIds: [stale, c, a] });
-    expect(stored.load().sidebar.order).toEqual([c, a]);
+    expect(await ids()).toEqual([c, a, b]);
     expect((await route("list")).value.sidebarLayout.membership).toEqual({});
     const section = (await route("sidebar", { op: "create", name: "Review", rowId: a })).value.createdSectionId;
     expect(await ids()).toEqual([c, a, b]);
@@ -228,8 +231,8 @@ it("persists UUID section order through the public route without rewriting entit
     await route("sidebar", { op: "collapse", sectionId: null, collapsed: true });
     await route("sidebar", { op: "rename", sectionId: section, name: "Reviewed" });
     await route("sidebar", { op: "reorder", sectionId: section, direction: "down" });
-    const { order: savedOrder, ...savedLayout } = stored.load().sidebar;
-    expect(savedOrder).toEqual([c, b, a]);
+    const savedLayout = (await route("list")).value.sidebarLayout;
+    expect(await ids()).toEqual([c, b, a]);
     expect(savedLayout).toEqual({ sections: [{ id: emptySection, name: "Work", collapsed: false }, { id: section, name: "Reviewed", collapsed: true }], membership: { [a]: section, [b]: section }, unsectionedCollapsed: true });
     const layoutBytes = fs.readFileSync(layoutFile, "utf8");
     const notifications = sidebarEvents.length;
@@ -239,8 +242,8 @@ it("persists UUID section order through the public route without rewriting entit
     expect((await route("sidebar", { op: "delete", sectionId: section })).status).toBe(400);
     expect((await route("sidebar", { op: "move", rowId: stale, sectionId: section })).status).toBe(404);
     expect((await route("sidebar", { op: "move", rowId: a, sectionId: stale })).status).toBe(400);
-    expect(stored.load().sidebar).toEqual({ order: savedOrder, ...savedLayout });
-    stored.update((current) => ({ ...current, sidebar: { ...current.sidebar, ...savedLayout, membership: { ...savedLayout.membership, [stale]: section } } }));
+    expect((await route("list")).value.sidebarLayout).toEqual(savedLayout);
+    expect(fs.readFileSync(layoutFile, "utf8")).toBe(layoutBytes);
     await feature.dispose(); feature = create();
     expect((await route("list")).value.sidebarLayout).toEqual(savedLayout);
     await route("sidebar", { op: "delete", sectionId: section, confirm: true });
@@ -258,7 +261,7 @@ it("persists UUID section order through the public route without rewriting entit
 
 it("keeps one sidebar row order for Commodores and TaskForces", async () => {
   // 좌측 목록 한 줄의 순서 모델 — 사령관과 TF가 한 order·membership에 산다.
-  // 기존 저장(사령관만)은 마이그레이션 없이 그대로 읽히고, 알 수 없는 id는 읽을 때 버리며,
+  // 합치기 전의 저장은 함대의 배치로 한 번 옮기며 원문을 사본에 남기고, 알 수 없는 id는 읽을 때 버리며,
   // TF 삭제는 순서와 소속에서 빠진다.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-unified-order-"));
   dirs.push(dir);
@@ -296,21 +299,34 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     expect((await call("commodore/list")).value.order).toEqual([a, b, tf]);
     // 순서는 두 종류의 id를 함께 든다.
     expect((await call("commodore/order", { commodoreIds: [tf, a, b] })).status).toBe(200);
-    expect(stored.load().sidebar.order).toEqual([tf, a, b]);
+    expect(savedOrder(stored)).toEqual([`taskforce:${tf}`, a, b]);
     expect((await call("commodore/list")).value.order).toEqual([tf, a, b]);
     expect((await call("commodore/list")).value.commodores.map((row: { commodoreId: string }) => row.commodoreId)).toEqual([a, b]);
     // 섹션 소속도 함께 든다.
     const section = (await call("commodore/sidebar", { op: "create", name: "Work" })).value.createdSectionId as string;
     expect((await call("commodore/sidebar", { op: "move", rowId: tf, sectionId: section })).status).toBe(200);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [tf]: section });
-    // 합류 전 저장(사령관만)은 그대로 읽히고, TF는 뒤에 붙는다.
-    stored.update((current) => ({ ...current, sidebar: { order: [b, a], sections: [{ id: section, name: "Work", collapsed: false }], membership: { [a]: section }, unsectionedCollapsed: false } }));
+    // 합치기 전의 저장은 옛 원문을 사본에 남기고 옮긴다. 저장에 없는 사령관은 뒤에 붙는다.
+    const old = { order: [tf, b], sections: [{ id: section, name: "Work", collapsed: false }], membership: { [a]: section, [tf]: section }, unsectionedCollapsed: true };
+    const writeOld = (extra: object) => fs.writeFileSync(layoutFile, JSON.stringify({ version: 1, sidebar: old, conversations: {}, ...extra }), { mode: 0o600 });
+    writeOld({});
+    await feature.dispose(); feature = create();
+    expect((await call("commodore/list")).value).toMatchObject({ order: [tf, b, a], sidebarLayout: { sections: old.sections, membership: old.membership, unsectionedCollapsed: true } });
+    expect(JSON.parse(fs.readFileSync(layoutFile, "utf8"))).toMatchObject({ fleetSidebar: { membership: [{ consoleId: "home", commodoreId: a, sectionId: section }, { consoleId: "home", commodoreId: `taskforce:${tf}`, sectionId: section }] } });
+    expect(stored.load().sidebar).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(`${layoutFile}.old`, "utf8"))).toEqual({ version: 1, sidebar: old });
+    if (process.platform !== "win32") expect(fs.statSync(`${layoutFile}.old`).mode & 0o777).toBe(fs.statSync(layoutFile).mode & 0o777);
+    // 함대의 배치가 있으면 그것이 이긴다. 먼저 남긴 사본은 덮지 않는다.
+    const inSection = (id: string) => ({ ...homeRow(id), sectionId: section });
+    const layout = { v: 1 as const, seeded: true, sections: [{ id: section, name: "Work", collapsed: false }], membership: [inSection(a)], order: [b, a].map(homeRow), unsectionedCollapsed: false };
+    writeOld({ sidebar: { order: [a] }, fleetSidebar: layout });
     await feature.dispose(); feature = create();
     expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
     // 알 수 없는 id는 읽을 때 버린다.
     const stale = "00000000-0000-4000-8000-000000000099";
-    stored.update((current) => ({ ...current, sidebar: { order: [stale, b, a, tf], sections: [{ id: section, name: "Work", collapsed: false }], membership: { [stale]: section, [a]: section, [tf]: section }, unsectionedCollapsed: false } }));
+    const tfRow = `taskforce:${tf}`;
+    stored.update((current) => ({ ...current, fleetSidebar: { ...layout, order: [stale, b, a, tfRow].map(homeRow), membership: [stale, a, tfRow].map(inSection) } }));
     await feature.dispose(); feature = create();
     expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
@@ -323,11 +339,12 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
       expect(recovered.value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
     } finally {
       tfSpy.mockRestore();
-      stored.update((current) => ({ ...current, sidebar: { ...current.sidebar, order: [stale, b, a, tf] } }));
+      stored.update((current) => ({ ...current, fleetSidebar: { ...current.fleetSidebar!, order: [stale, b, a, tfRow].map(homeRow) } }));
     }
     // TF 삭제는 순서와 소속에서 빠진다. 알 수 없는 id는 저장에 남고 읽을 때 버린다.
     expect((await call("taskforce/delete", { taskforceId: tf })).status).toBe(200);
-    expect(stored.load().sidebar.order).toEqual([stale, b, a]);
+    expect(savedOrder(stored)).toEqual([stale, b, a]);
+    expect(JSON.parse(fs.readFileSync(`${layoutFile}.old`, "utf8"))).toEqual({ version: 1, sidebar: old });
     expect((await call("commodore/list")).value.order).toEqual([b, a]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
     // 정식 기능 승격 뒤에는 옛 false 설정이나 experiments 부재에서도 TF 경로가 항상 열린다.

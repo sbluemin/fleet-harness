@@ -8,6 +8,8 @@ import {
   UNIFIED_SIDEBAR_PATH,
   type UnifiedSidebarLayout,
 } from "@fleet-console/protocol/desktop/console-section";
+import { applySidebarCommand, FLEET_SIDEBAR_PATH, fleetSidebarPlacement } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
+import { SIDEBAR_API_PATH, SIDEBAR_CHANNEL, type SidebarCommand } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 
 import { ADMIRAL_DEFAULT_COORDINATES, EMPTY_ADMIRAL_RUN_TOTALS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { openAdmiralConversation, readAdmiralSnapshot } from "../features/admiral/client/admiral-state.js";
@@ -71,6 +73,7 @@ interface FakeUnifiedServerSeed {
   readonly machineId?: string;
   readonly kind: "home" | "remote";
   /** Defaults to a machine of this fleet (WSL by id, otherwise SSH). "remote" is another fleet, reached by an access link. */
+  readonly fleetId?: string;
   readonly accessPath?: "wsl" | "ssh" | "remote";
   readonly label: string;
   readonly status?: "open" | "connecting" | "reconnecting" | "closed" | "unauthorized" | "incompatible";
@@ -82,7 +85,8 @@ interface FakeUnifiedServerSeed {
     readonly preview?: string;
   }[];
   readonly initialUnifiedLayout?: UnifiedSidebarLayout | null;
-  readonly supportUnifiedEndpoint?: boolean;
+  /** `whole`: up to 1.390.0, only whole layouts. `none`: from before the fleet's placement, only the Console's own sidebar. */
+  readonly oldCore?: "whole" | "none";
   readonly unifiedGetStatus?: () => number;
   readonly includeRemoteAccess?: boolean;
   /** HTTP status of the next commodore/list answer (defaults to 200). */
@@ -101,11 +105,16 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
   readonly captured: CapturedRequest[];
   readonly savedLayouts: UnifiedSidebarLayout[];
   getStoredLayout: () => UnifiedSidebarLayout | null;
+  /** Another screen changed it. */
+  setStoredLayout: (layout: UnifiedSidebarLayout) => void;
 } {
   const captured: CapturedRequest[] = [];
   const savedLayouts: UnifiedSidebarLayout[] = [];
   let storedLayout: UnifiedSidebarLayout | null = seed.initialUnifiedLayout ?? null;
-  const supportUnified = seed.supportUnifiedEndpoint ?? (seed.kind === "home");
+  const layoutPath = seed.kind === "home" ? UNIFIED_SIDEBAR_PATH : FLEET_SIDEBAR_PATH;
+  let created = 0;
+  const readLayout = () => storedLayout ?? { v: 1 as const, seeded: true, sections: [], membership: [], order: commodores.map((c) => ({ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: c.id })), unsectionedCollapsed: false };
+  const save = (layout: UnifiedSidebarLayout) => { storedLayout = layout; savedLayouts.push(layout); };
 
   const commodores = [...seed.commodores];
   const objectives = [...seed.objectives ?? []];
@@ -133,6 +142,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
   const connection = createFakeServerConnection({
     id: seed.id,
     ...(seed.machineId !== undefined ? { machineId: seed.machineId } : {}),
+    ...(seed.fleetId !== undefined ? { fleetId: seed.fleetId } : {}),
     kind: seed.kind,
     accessPath: seed.accessPath ?? (seed.kind === "home" ? "loopback" : seed.id === WSL_CONNECTION_ID ? "wsl" : "ssh"),
     label: seed.label,
@@ -142,25 +152,33 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
       const body = typeof init?.body === "string" ? init.body : "";
       captured.push({ method, path: reqPath, body });
 
-      if (reqPath === UNIFIED_SIDEBAR_PATH) {
-        if (!supportUnified) {
-          return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
-        }
-        if (method === "GET") {
-          const overrideStatus = seed.unifiedGetStatus?.();
-          if (overrideStatus !== undefined && overrideStatus !== 200) {
-            return new Response(JSON.stringify({ error: "temporary_unavailable" }), { status: overrideStatus });
-          }
+      if (reqPath.split("?")[0] === UNIFIED_SIDEBAR_PATH || reqPath === FLEET_SIDEBAR_PATH) {
+        const overrideStatus = method === "GET" ? seed.unifiedGetStatus?.() ?? 200 : 200;
+        if (overrideStatus !== 200) return new Response(JSON.stringify({ error: "temporary_unavailable" }), { status: overrideStatus });
+        if (reqPath.split("?")[0] !== layoutPath || seed.oldCore === "none") return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        const wrote = method === "POST" ? JSON.parse(body) as { layout?: UnifiedSidebarLayout; revision?: string; command?: SidebarCommand } : null;
+        if (seed.oldCore === "whole") {
+          if (wrote && !wrote.layout) return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400 });
+          if (wrote?.layout) save(wrote.layout);
           return new Response(JSON.stringify({ v: 1, layout: storedLayout }), { status: 200 });
         }
-        if (method === "POST") {
-          const parsed = JSON.parse(body) as { layout?: UnifiedSidebarLayout };
-          if (parsed.layout) {
-            storedLayout = parsed.layout;
-            savedLayouts.push(parsed.layout);
-          }
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        const answer = (status = 200) => new Response(JSON.stringify(seed.kind === "home" ? { v: 1, layout: readLayout(), revision: JSON.stringify(readLayout()) } : fleetSidebarPlacement(readLayout())), { status });
+        if (wrote?.layout) {
+          if (wrote.revision !== JSON.stringify(readLayout())) return answer(409);
+          save(wrote.layout);
+        } else if (wrote) {
+          const next = wrote.command && applySidebarCommand(readLayout(), wrote.command, () => `created-${++created}`);
+          if (!next) return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400 });
+          save(next);
         }
+        return answer();
+      }
+      if (reqPath === SIDEBAR_API_PATH && method === "POST") {
+        const next = applySidebarCommand(readLayout(), JSON.parse(body) as SidebarCommand, () => `created-${++created}`);
+        if (!next) return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400 });
+        save(next);
+        const { order, ...sidebarLayout } = fleetSidebarPlacement(next);
+        return new Response(JSON.stringify({ commodores: buildCommodoreList(), order, sidebarLayout }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/roster" || reqPath === "/api/v1/console-roster") {
         return new Response(JSON.stringify({
@@ -234,7 +252,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
         return new Response(JSON.stringify({
           commodores: buildCommodoreList(),
           order: commodores.map((c) => c.id),
-          layout: { sections: [], unsectioned: commodores.map((c) => c.id) },
+          ...(seed.oldCore === "none" ? { sidebarLayout: fleetSidebarPlacement(readLayout()), order: fleetSidebarPlacement(readLayout()).order } : {}),
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/state") {
@@ -340,6 +358,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
     captured,
     savedLayouts,
     getStoredLayout: () => storedLayout,
+    setStoredLayout: (layout) => { storedLayout = layout; },
   };
 }
 
@@ -615,7 +634,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // Home received POST /api/v1/desktop/unified-sidebar with updated membership; remote received 0.
     expect(homeServer.savedLayouts.length).toBeGreaterThanOrEqual(1);
     expect(homeServer.savedLayouts.at(-1)!.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
-    expect(remoteServer.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
+    expect(remoteServer.captured.filter((r) => r.path.startsWith(UNIFIED_SIDEBAR_PATH))).toHaveLength(0);
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
 
     // 2. Collapse "플릿" and reorder "플릿 메타" up -> both persist via home POST in serial order.
@@ -1010,7 +1029,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(currentRow()).toBe(WSL_COMMODORE_ID);
   });
 
-  it("keeps 1-server Desktop unified while leaving Browser and remote-only (home:null) unchanged", async () => {
+  it("draws the fleet's one placement in the Desktop, the browser and another fleet, and follows what another screen changes there", async () => {
     const homeLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -1020,7 +1039,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       unsectionedCollapsed: false,
     };
 
-    // (1) 1-server Desktop -> unified.active === true (reads home unifiedSidebar)
+    // (1) 1-server Desktop reads the home placement on this computer.
     const desktopHome = makeFakeServer({
       id: "home",
       machineId: UNIFIED_SIDEBAR_HOME,
@@ -1040,11 +1059,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     act(() => { activeHandle = mountScreen(root, desktopBundle.slots); });
     await flushUi(500);
-    expect(desktopHome.captured.some((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH)).toBe(true);
+    expect(desktopHome.captured.some((r) => r.method === "GET" && r.path.startsWith(UNIFIED_SIDEBAR_PATH))).toBe(true);
     expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).not.toBeNull();
     act(() => { activeHandle!.unmount(); activeHandle = null; });
 
-    // (2) Browser (manage: null, 1 server) -> 0 unified-sidebar calls, local commodoreSidebar path
+    // (2) A browser on this computer reads the same one.
     const browserHome = makeFakeServer({
       id: "local",
       kind: "home",
@@ -1063,43 +1082,60 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     act(() => { activeHandle = mountScreen(root, browserBundle.slots); });
     await flushUi(500);
-    expect(browserHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
-    expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).toBeNull();
-    expect(root.querySelector(`[data-theater-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
+    expect(root.querySelector(`[data-sidebar-section="sec-fleet"] [data-theater-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
     act(() => { activeHandle!.unmount(); activeHandle = null; });
 
-    // (3) Remote-only (home: null) -> OFF
-    const remoteA = makeFakeServer({
-      id: "rem-a",
-      kind: "remote",
-      label: "Remote A",
-      commodores: [{ id: HOME_COMMODORE_ID, name: "원격 A", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
-      supportUnifiedEndpoint: true,
-      initialUnifiedLayout: homeLayout,
+    // (3) Another fleet of two machines, reached by an access link. Its placement is read and changed there, one command at a time.
+    const lead = makeFakeServer({
+      id: "lead", kind: "remote", accessPath: "remote", label: "Harbor",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Lead", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: {
+        ...homeLayout, sections: [...homeLayout.sections, { id: "sec-meta", name: "Meta", collapsed: false }],
+        membership: [...homeLayout.membership, { consoleId: "far", commodoreId: REMOTE_COMMODORE_ID, sectionId: "sec-meta" }],
+        order: [{ consoleId: "far", commodoreId: REMOTE_COMMODORE_ID }, ...homeLayout.order],
+      },
     });
-    const remoteB = makeFakeServer({
-      id: "rem-b",
-      kind: "remote",
-      label: "Remote B",
-      commodores: [{ id: REMOTE_COMMODORE_ID, name: "원격 B", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    const machine = makeFakeServer({
+      id: "lead/far", kind: "remote", accessPath: "ssh", fleetId: "lead", label: "Far",
+      commodores: [
+        { id: REMOTE_COMMODORE_ID, name: "Far One", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID },
+        { id: GONE_COMMODORE_ID, name: "Not placed yet", theaterId: "th-new", objectiveId: "obj-new" },
+      ],
     });
-    const remoteOnlyBundle = createFakeScreenSlots({
-      connections: [remoteA.connection, remoteB.connection],
-      home: null,
-      withWindow: false,
-      withManage: true,
-      popupRoot: document.body,
-      routeBase: "",
+    const otherBundle = createFakeScreenSlots({
+      connections: [lead.connection, machine.connection], home: null, withWindow: false, withManage: true, popupRoot: document.body, routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
-    act(() => { activeHandle = mountScreen(root, remoteOnlyBundle.slots); });
+    act(() => { activeHandle = mountScreen(root, otherBundle.slots); });
     await flushUi(500);
-    expect(remoteA.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH), "home:null must not fetch unified-sidebar").toHaveLength(0);
-    expect(root.querySelector('[data-sidebar-section="sec-fleet"]'), "home:null must keep unified sidebar off").toBeNull();
+    const rowsIn = (section: string) => [...root.querySelectorAll<HTMLElement>(`[data-sidebar-section="${section}"] [data-commodore-id]`)].map((row) => row.dataset.commodoreId);
+    const head = (section: string) => root.querySelector<HTMLButtonElement>(`[data-sidebar-section="${section}"] .workbench-sidebar-section-head`)!;
+    expect(rowsIn("sec-meta")).toEqual([REMOTE_COMMODORE_ID]);
+    expect(rowsIn("")).toEqual([GONE_COMMODORE_ID]);
+    act(() => { head("sec-meta").click(); });
+    // The screen shows the change before the answer.
+    expect(head("sec-meta").getAttribute("aria-expanded")).toBe("false");
+    await flushUi(300);
+    expect(lead.getStoredLayout()?.sections[1]?.collapsed).toBe(true);
+    // Nobody but the fleet's own Desktop writes a whole layout, and this screen never asks the door of that computer.
+    expect(lead.captured.filter((r) => r.method === "POST" && r.path === FLEET_SIDEBAR_PATH).map((r) => JSON.parse(r.body))).toEqual([{ command: { op: "collapse", sectionId: "sec-meta", collapsed: true } }]);
+    expect([...lead.captured, ...machine.captured].filter((r) => r.path.startsWith(UNIFIED_SIDEBAR_PATH))).toHaveLength(0);
+
+    // A phone moves a row there and a section goes away. This screen follows, and a change that no longer fits goes back.
+    lead.setStoredLayout({ ...lead.getStoredLayout()!, sections: [{ id: "sec-fleet", name: "플릿", collapsed: false }], membership: [{ consoleId: "far", commodoreId: REMOTE_COMMODORE_ID, sectionId: "sec-fleet" }] });
+    act(() => { head("sec-meta").click(); });
+    await flushUi(300);
+    expect(head("sec-meta")).toBeNull();
+    expect(root.querySelector(".side-bar-theater-error")).not.toBeNull();
+    lead.setStoredLayout({ ...lead.getStoredLayout()!, unsectionedCollapsed: true });
+    act(() => { lead.connection.emitEvent(SIDEBAR_CHANNEL, JSON.stringify({ op: "changed" })); });
+    await flushUi(300);
+    expect(rowsIn("sec-fleet")).toEqual([REMOTE_COMMODORE_ID]);
+    expect(head("").getAttribute("aria-expanded")).toBe("false");
     act(() => { activeHandle!.unmount(); activeHandle = null; });
   });
 
-  it("flushes unsaved unified sidebar edits in one POST after home reconnects from closed", async () => {
+  it("sends unsaved sidebar changes in order after home reconnects from closed", async () => {
     const initialLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -1178,7 +1214,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { moveTarget!.click(); });
     await flushUi(150);
 
-    // Also collapse "플릿" while home is still closed so multiple offline edits coalesce into one POST of the latest layout.
+    // Also collapse "플릿" while home is still closed so more than one change waits.
     const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head');
     expect(fleetHead).not.toBeNull();
     act(() => { fleetHead!.click(); });
@@ -1187,10 +1223,10 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // Zero POSTs while home is closed.
     expect(home.savedLayouts.length).toBe(postsWhileClosedBefore);
 
-    // Reopen home -> flushes the latest unsaved layout in a single POST.
+    // Reopen home -> each waiting change is sent once.
     act(() => { home.connection.status.set("open"); });
     await flushUi(400);
-    expect(home.savedLayouts.length).toBe(postsWhileClosedBefore + 1);
+    expect(home.savedLayouts.length).toBe(postsWhileClosedBefore + 2);
     const persisted = home.getStoredLayout();
     expect(persisted?.membership).toContainEqual({
       consoleId: REMOTE_MACHINE_ID,
@@ -1200,7 +1236,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(persisted?.sections.find((s) => s.id === "sec-fleet")?.collapsed).toBe(true);
   });
 
-  it("retries initial unified-sidebar GET after transient 503 and loads user sections on 200 while pinning 404 as unsupported", async () => {
+  it("retries initial unified-sidebar GET after transient 503 and loads user sections on 200, and keeps working with older homes", async () => {
     const initialLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -1247,7 +1283,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi(500);
 
-    const unifiedGets = () => home.captured.filter((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH);
+    const unifiedGets = () => home.captured.filter((r) => r.method === "GET" && r.path.startsWith(UNIFIED_SIDEBAR_PATH));
     const getsWhile503 = unifiedGets().length;
     expect(getsWhile503).toBeGreaterThanOrEqual(1);
     expect(getsWhile503).toBeLessThanOrEqual(3);
@@ -1265,35 +1301,28 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).not.toBeNull();
     expect(root.querySelector(`[data-sidebar-section="sec-fleet"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
 
-    // 404 (truly unsupported older home Console) stays permanently unsupported and does not retry on later signals.
-    act(() => { activeHandle!.unmount(); activeHandle = null; });
-    const oldHome = makeFakeServer({
-      id: "home-404",
-      machineId: UNIFIED_SIDEBAR_HOME,
-      kind: "home",
-      label: "Old Home",
-      commodores: [{ id: HOME_COMMODORE_ID, name: "옛 집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
-      supportUnifiedEndpoint: false,
-    });
-    const oldBundle = createFakeScreenSlots({
-      connections: [oldHome.connection, remote.connection],
-      home: oldHome.connection,
-      withWindow: true,
-      withManage: true,
-      popupRoot: document.body,
-      routeBase: "",
-      storageInitial: { "fleet-console.locale": "en" },
-    });
-    act(() => { activeHandle = mountScreen(root, oldBundle.slots); });
-    await flushUi(500);
-    const oldGets = () => oldHome.captured.filter((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH);
-    expect(oldGets()).toHaveLength(1);
-    act(() => {
-      oldHome.connection.status.set("reconnecting");
-      oldHome.connection.status.set("open");
-    });
-    await flushUi(300);
-    expect(oldGets()).toHaveLength(1);
+    // A home from before the placements were merged takes only whole layouts. One from before that keeps its own sidebar, and other machines' rows stand after it.
+    for (const oldCore of ["whole", "none"] as const) {
+      act(() => { activeHandle!.unmount(); activeHandle = null; });
+      const oldHome = makeFakeServer({
+        id: `home-${oldCore}`, machineId: UNIFIED_SIDEBAR_HOME, kind: "home", label: "Old Home", oldCore,
+        commodores: [{ id: HOME_COMMODORE_ID, name: "옛 집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+        initialUnifiedLayout: oldCore === "whole" ? initialLayout : { ...initialLayout, membership: initialLayout.membership.slice(0, 1), order: initialLayout.order.slice(0, 1) },
+      });
+      const oldBundle = createFakeScreenSlots({
+        connections: [oldHome.connection, remote.connection], home: oldHome.connection, withWindow: true, withManage: true, popupRoot: document.body, routeBase: "",
+        storageInitial: { "fleet-console.locale": "en" },
+      });
+      act(() => { activeHandle = mountScreen(root, oldBundle.slots); });
+      await flushUi(500);
+      const rows = [...root.querySelectorAll<HTMLElement>("[data-sidebar-section] [data-commodore-id]")].map((row) => [row.closest<HTMLElement>("[data-sidebar-section]")!.dataset.sidebarSection, row.dataset.commodoreId]);
+      expect(rows, oldCore).toEqual([["sec-fleet", HOME_COMMODORE_ID], [oldCore === "whole" ? "sec-fleet" : "", REMOTE_COMMODORE_ID]]);
+      act(() => { root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head')!.click(); });
+      await flushUi(300);
+      expect(oldHome.savedLayouts, oldCore).toHaveLength(1);
+      expect(oldHome.getStoredLayout()?.sections[0]?.collapsed).toBe(true);
+      expect(root.querySelector(".side-bar-theater-error"), oldCore).toBeNull();
+    }
   });
 
   it("lists only remote consoles in Remote Access settings with canary unreachable status/buttons and keeps Open switching alive", async () => {

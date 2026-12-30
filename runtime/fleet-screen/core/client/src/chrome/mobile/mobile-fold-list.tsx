@@ -218,7 +218,6 @@ export function MobileFoldList({
                       data-press="r1"
                       className="mobile-fold-list-section-toggle"
                       aria-expanded={!collapsed}
-                      disabled={roster.busy}
                       onClick={() => roster.toggle(sectionId, !collapsed)}
                     >
                       <span className="mobile-fold-list-section-name">{section.name ?? t("sidebar.commodoreSection.none")}</span>
