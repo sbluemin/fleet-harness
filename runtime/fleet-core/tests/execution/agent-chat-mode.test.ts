@@ -1,3 +1,4 @@
+import { AGENT_ACTOR } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import http from "node:http";
@@ -399,6 +400,31 @@ describe("agent chat mode routes", () => {
     expect(answer).toHaveBeenCalledTimes(1);
     expect(sent.at(-1)).toEqual({ type: "nack", id: "c2", error: "session_ended" });
     expect(closedWith).toBe(4003);
+  });
+
+  it("takes an answer and the withdrawal of a queued message from the person alone, and a stop from an agent too", async () => {
+    let onMessage: ((data: Buffer, isBinary: boolean) => void) | null = null;
+    const sent: unknown[] = [];
+    const socket: ChatSocket = {
+      readyState: 1,
+      send(data: Buffer) { sent.push(JSON.parse(data.toString("utf8"))); },
+      close() {},
+      on(_event, listener) { onMessage = listener as (data: Buffer, isBinary: boolean) => void; },
+      once() {},
+    };
+    const answer = vi.fn(() => ({ ok: true as const, outcome: "approved" as const }));
+    const cancelQueued = vi.fn(() => true);
+    const ready = Promise.resolve({ subscribe: () => () => {}, stopTurn: () => true, cancelQueued, answer });
+    attachAgentChatSocket(socket, { isLive: () => true, touch: () => true }, () => ready);
+    await ready;
+    await Promise.resolve();
+    const send = (command: object) => { onMessage!(Buffer.from(JSON.stringify(command)), false); return sent.at(-1); };
+    const commands = [{ type: "answer", askId: "ask-1", approve: true }, { type: "answer", askId: "ask-1", answers: ["yes"] }, { type: "cancel-queued", queueId: "q1" }];
+
+    for (const command of commands) expect(send({ ...command, id: "a", actor: AGENT_ACTOR })).toEqual({ type: "nack", id: "a", error: "person_only" });
+    expect([answer, cancelQueued].map((call) => call.mock.calls.length)).toEqual([0, 0]);
+    for (const command of commands) expect(send({ ...command, id: "p" })).toEqual({ type: "ok", id: "p" });
+    expect(send({ type: "stop", id: "s", actor: AGENT_ACTOR })).toEqual({ type: "ok", id: "s" });
   });
 
   it("refuses an Objective ticket without the chat channel", async () => {

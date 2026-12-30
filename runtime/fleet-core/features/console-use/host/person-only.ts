@@ -16,15 +16,14 @@ const PERSON_ONLY = `
   commodore/ask/answer commodore/description commodore/message commodore/message-receipt commodore/skip-failed
   commodore/routine-remove commodore/routine-toggle
   taskforce/continue taskforce/post
-  agent/sessions/*/chat-answer agent/sessions/*/message
+  agent/sessions/*/message
   objectives/commander/message objectives/commander/start objectives/commander/steer objectives/conversation/broadcast objectives/message-receipt
-  objectives/consult/answer objectives/person-hold/return objectives/plan/request
-  objectives/criterion/add objectives/criterion/annotate objectives/criterion/approve objectives/criterion/approve-all
-  objectives/criterion/patch objectives/criterion/reject objectives/criterion/remove
+  objectives/person-hold/return objectives/plan/request
+  objectives/criterion/annotate objectives/criterion/approve objectives/criterion/approve-all objectives/criterion/reject
   objectives/followup/adopt objectives/followup/discard objectives/followup/retry
-  objectives/member/add objectives/member/next-cancel objectives/member/patch objectives/member/remove
-  objectives/objective/complete objectives/objective/create objectives/objective/extend objectives/objective/hand-off objectives/objective/patch
-  POST:objectives/records PATCH:objectives/records/*
+  objectives/member/next-cancel objectives/member/patch objectives/member/remove
+  objectives/objective/complete objectives/objective/extend objectives/objective/hand-off objectives/objective/patch
+  PATCH:objectives/records/*
 
   access-links access-links/* access-sessions/* join paired-devices/* relay-sessions remote-hosts remote-hosts/* remote-identity/rotations
   browser/objectives/*/import commodore/plugins/auth/action commodore/plugins/auth/callback commodore/plugins/key model-auth/providers/*
@@ -55,12 +54,12 @@ const ALLOWED = `
   computer-use/stop-operator
   remote-hosts/*/probes remote-stream/ticket fleet-sidebar desktop/unified-sidebar
   models/cli-runtimes/action models/oauth/*/cancel models/oauth/*/select models/routing-assign models/routing-session/dispose
-  objectives/attachment/add objectives/attachment/remove objectives/commander/compact objectives/commander/next-cancel objectives/commander/stop
+  objectives/attachment/remove objectives/commander/compact objectives/commander/next-cancel objectives/commander/stop
   objectives/finished objectives/objective/archive objectives/objective/get objectives/palette-search
   objectives/phone-handoff/send objectives/phone-handoff/targets objectives/state
   objectives/records/*/access objectives/records/*/archive objectives/records/*/restore
   objectives/records/archive/purge-preview objectives/records/archive/purge-undo objectives/records/archive/restore objectives/records/archive/undo
-  quota/*/cancel quota/*/refresh quota/*/select quota/connect settings/global settings/quota
+  quota/*/cancel quota/*/refresh quota/*/select settings/global settings/quota
   the-world/assets the-world/state theaters/chat-file-preview theaters/folder-grants theaters/folder-listings updates/check
 `;
 

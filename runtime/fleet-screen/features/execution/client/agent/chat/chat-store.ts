@@ -115,7 +115,7 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
     await sessionRef.current?.send({ type: "cancel-queued", queueId });
   }, []);
   const answerAsk = React.useCallback(async (body: AgentChatAnswerCommand) => {
-    await sessionRef.current?.send({ type: "answer", ...body, ...(currentActor() === "agent" ? { actor: "agent" } : {}) });
+    await sessionRef.current?.send({ type: "answer", ...body });
   }, []);
 
   return React.useMemo(
@@ -133,7 +133,7 @@ interface ChatSocketSession {
 type ChatOutboundCommand =
   | { readonly type: "stop" }
   | { readonly type: "cancel-queued"; readonly queueId: string }
-  | { readonly type: "answer"; readonly askId: string; readonly answers?: readonly string[]; readonly approve?: boolean; readonly message?: string; readonly actor?: string };
+  | { readonly type: "answer"; readonly askId: string; readonly answers?: readonly string[]; readonly approve?: boolean; readonly message?: string };
 
 export type ChatSocketOpener = (
   kind: "chat",
@@ -305,7 +305,7 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
           reject(new Error("chat_command_timeout"));
         }, COMMAND_WAIT_MS);
         pending.set(id, { resolve, reject, timer });
-        ws.send(JSON.stringify({ id, ...command }));
+        ws.send(JSON.stringify({ id, ...command, ...(currentActor() === "agent" ? { actor: "agent" } : {}) }));
       });
     },
     dispose: () => {

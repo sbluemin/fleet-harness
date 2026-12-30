@@ -56,7 +56,7 @@ describe("what an agent may start from the screen", () => {
       expect(WRITE_RULES.filter((rule) => !every.some((entry) => (!rule.method || rule.method === entry.method) && rule.path.test(place(entry)))).map((rule) => rule.path.source)).toEqual([]);
 
       const refused = { status: 403, error: "person_only" };
-      const closed = ["approvals/answer", "commodore/message", "objectives/commander/message", "objectives/criterion/approve", "objectives/consult/answer", "objectives/commander/start", "commodore/delete", "access-links", "updates/apply", "not/listed"];
+      const closed = ["approvals/answer", "commodore/message", "objectives/commander/message", "objectives/criterion/approve", "objectives/plan/request", "objectives/commander/start", "commodore/delete", "access-links", "updates/apply", "not/listed"];
       expect(await Promise.all(closed.map((route) => ask("POST", `/api/v1/${route}`, {}, true)))).toEqual(closed.map(() => refused));
       const own = await Promise.all(closed.slice(0, 7).map((route) => ask("POST", `/api/v1/${route}`, {}, false)));
       expect(own.map(({ error }) => error)).not.toContain("person_only");
