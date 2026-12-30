@@ -68,6 +68,8 @@ export async function syncHandoff(id, controlled = true) {
 function installHandoff(mode, ko) {
   ko ||= navigator.language.startsWith("ko");
   if (window.__fleetHandoff) return window.__fleetHandoff.render(mode);
+  // An extension update leaves its old bar behind without a working script.
+  document.querySelectorAll("[data-fleet-chrome-overlay]:not([id])").forEach(stale => stale.remove());
   const host = document.createElement("div");
   host.dataset.fleetChromeOverlay = "true";
   host.style.cssText = "all:initial;position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:96vw;width:max-content;pointer-events:none";
@@ -82,6 +84,32 @@ function installHandoff(mode, ko) {
   root.append(bar);
   const label = (kr, en) => ko ? kr : en;
   let current, pending = false;
+  // CDP input is as trusted as a person's. Cut only the point the agent is aiming at
+  // out of the bar, so its input reaches the page while the rest stays clickable.
+  function aim() {
+    host.style.clipPath = "";
+    if (current === "paused" || !window.__fleetAim) return;
+    const { x, y } = window.__fleetAim;
+    const rect = host.getBoundingClientRect();
+    if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) return;
+    // Percentages follow page zoom. The outer ring keeps the shadow.
+    const at = (dx, dy) => `${(x + dx - rect.left) / rect.width * 100}% ${(y + dy - rect.top) / rect.height * 100}%`;
+    const ring = "-99px -99px,calc(100% + 99px) -99px,calc(100% + 99px) calc(100% + 99px),-99px calc(100% + 99px),-99px -99px";
+    host.style.clipPath = `polygon(evenodd,${ring},${at(-1, -1)},${at(1, -1)},${at(1, 1)},${at(-1, 1)},${at(-1, -1)})`;
+  }
+  // Only a person's pointer moves on the bar. Close the hole unless agent input is in flight.
+  bar.onpointermove = () => {
+    if (!window.__fleetAim || window.__fleetAim.busy) return;
+    window.__fleetAim = null;
+    aim();
+  };
+  // Agent keys skip the button. Restore it even if the worker stops midway.
+  let tabStop;
+  function skipButton(skip) {
+    clearTimeout(tabStop);
+    button.tabIndex = skip ? -1 : 0;
+    if (skip) tabStop = setTimeout(skipButton, 1000, false);
+  }
   function render(next) {
     if (pending) return;
     if (!host.isConnected) document.documentElement.append(host);
@@ -93,8 +121,9 @@ function installHandoff(mode, ko) {
       : current === "conflict" ? label("입력 보류 · 편집 중", "Input held · Field edited")
       : label("AI 조작 중", "AI in control");
     button.textContent = paused ? label("돌려주기", "Return to AI") : label("직접 하기", "Take over");
+    aim();
   }
-  button.onclick = async event => {
+  async function toggle(event) {
     if (!event.isTrusted || pending) return;
     event.stopPropagation();
     const pause = current !== "paused";
@@ -106,7 +135,11 @@ function installHandoff(mode, ko) {
     } catch {
       status.textContent = label("연결을 확인해 주세요", "Check the connection");
     } finally { pending = false; }
-  };
+  }
+  // Agent input during a person's press can swallow the click, so act on the press.
+  // A keyboard click has no press and reports detail 0.
+  button.onmousedown = event => { if (event.button === 0) void toggle(event); };
+  button.onclick = event => { if (event.detail === 0) void toggle(event); };
 
   let focused = document.activeElement;
   const values = new WeakMap();
@@ -128,20 +161,22 @@ function installHandoff(mode, ko) {
   document.addEventListener("input", edited, true);
   document.querySelectorAll("input,textarea,select,[contenteditable]").forEach(remember);
   window.__fleetHandoff = {
-    render, remember,
+    render, remember, aim,
     // A click or Tab can focus an edited field without observing its contents.
     trackFocus(afterKey = false) {
+      if (afterKey) skipButton(false);
       const el = document.activeElement;
       if (afterKey && el === focused) remember(el);
       else focused = el;
     },
     check(el, keyboard = false) {
       if (pending || current === "paused" || current === "review") return "human_in_control: Wait for handoff and observe again.";
-      if ((keyboard && focused !== el) || (el && (dirty.has(el) || (values.has(el) && values.get(el) !== value(el))))) {
+      if ((keyboard && (focused !== el || el === host)) || (el && (dirty.has(el) || (values.has(el) && values.get(el) !== value(el))))) {
         render("conflict");
         const ref = window.__fleetChromeElements?.get(el);
         return "input_changed: Observe the edited field " + (ref || "(check focus and target)") + " before typing. Preserve the person's edits.";
       }
+      if (keyboard) skipButton(true);
     },
     release() {
       if (pending || current === "paused") return;
