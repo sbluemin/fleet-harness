@@ -82,6 +82,7 @@ export interface ChromeSnapshotProjectionInput {
   readonly suggest: ChromeSuggestSettings | null;
   readonly captureAvailable?: boolean;
   readonly importUnavailable?: boolean;
+  readonly profileFollowsHome?: boolean;
   readonly draft: string | null;
   readonly pageDialogFocus?: number;
   /** Local managed Desktop password prompt (`PasswordSavePrompt | PasswordPickPrompt`). Never forwarded verbatim. */
@@ -695,6 +696,7 @@ export function projectChromeSnapshot(input: ChromeSnapshotProjectionInput): Chr
       : null,
     captureAvailable: input.captureAvailable ?? true,
     importUnavailable: input.importUnavailable ?? input.platform === "win32",
+    ...(input.profileFollowsHome || input.chrome?.profileFollowsHome === true ? { profileFollowsHome: true as const } : {}),
     draft: input.draft,
     control,
     ...(input.pageDialogFocus !== undefined ? { pageDialogFocus: input.pageDialogFocus } : {}),

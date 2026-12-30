@@ -110,6 +110,8 @@ export interface ResolvedChromeSurface {
   selectViewOnlyTab?(tabId: string | null): void;
   patchUi(change: ChromeSurfaceUiPatch): void;
   notify(text: string | null, kind?: "info" | "error", action?: ChromeInfoNotice["action"]): void;
+  /** The browser belongs to an SSH or WSL machine, so only this computer's own browser chooses whether it keeps sign-ins. */
+  profileFollowsHome?(): boolean;
   getSuggestSettings(): ChromeSuggestSettings | null;
   setViewerQuality?(quality: ViewerCaptureQuality): void;
   setViewportPan?(x: number, y: number): void;

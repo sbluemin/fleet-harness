@@ -1406,7 +1406,10 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   const create = (spec: DesktopBrowserView, target: ReturnType<BrowserSurfaceHost["target"]>, guest?: WebContents): WebContents | null => {
     const shell = deps.shell();
     if (!shell || shell.isDestroyed()) return null;
-    const view = deps.createView(spec.partition, spec.profile ?? null, guest);
+    let view: WebContentsView;
+    // 거절된 프로필을 달라는 뷰 하나가 같은 스냅샷의 다른 탭과 명령을 막지 않는다.
+    try { view = deps.createView(spec.partition, spec.profile ?? null, guest); }
+    catch (error) { log(`browser view refused: ${error instanceof Error ? error.message : "unknown"}`); return null; }
     deps.onView?.(view, spec.id);
     // 출처 표식보다 먼저 단다. origin이 없어 표식을 건너뛰어도 형제 쿠키는 나가지 않는다.
     installRequestGuard(view.webContents.session);

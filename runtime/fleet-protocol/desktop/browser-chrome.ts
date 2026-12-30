@@ -292,6 +292,8 @@ export interface DesktopBrowserChrome {
   readonly profile: string | null;
   /** 새 세션이 시작하는 프로필. */
   readonly defaultProfile: string | null;
+  /** SSH·WSL 머신의 브라우저라 저장 여부가 본체 설정을 따른다. */
+  readonly profileFollowsHome?: true;
   readonly available: boolean;
   /** 사용할 수 없는 까닭 — 공유 중이거나(shared) 이 Console 이 Desktop 을 쓰지 못할 때(desktop_required). */
   readonly reason: "desktop_required" | "shared" | null;
