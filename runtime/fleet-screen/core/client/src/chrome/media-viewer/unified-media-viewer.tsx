@@ -439,9 +439,10 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
     if (!mobile) return;
     swipe.settle();
     const frame = root.current?.querySelector<HTMLElement>(".media-viewer-frame");
-    const release = frame && swipeUnzoomable(frame, swipe);
-    return () => { release?.(); swipe.stop(); };
-  }, [mobile, swipe, contentKey, state.onClose, state.renderSource]);
+    // 편집 중에 옆으로 긋는 것은 그리기다. 넘기면 그리던 것이 사라진다.
+    const release = frame && !editing && swipeUnzoomable(frame, swipe);
+    return () => { if (release) release(); swipe.stop(); };
+  }, [mobile, swipe, contentKey, editing, state.onClose, state.renderSource]);
 
   const close = useCallback(() => {
     const node = root.current;
