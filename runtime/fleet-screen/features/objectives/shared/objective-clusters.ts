@@ -190,10 +190,16 @@ export interface ObjectiveClusterRowMarkToggle {
 }
 
 
-/** `server`를 생략하면 화면의 서버다. 주면 보고 있지 않은 머신의 묶음을 읽는다. */
+/** 머신마다 따로 읽는다. `subscribe`는 함대의 어느 머신이든 묶음이 바뀔 만하면 부른다. */
 export interface ObjectiveClusterSource {
-  readonly subscribe: (listener: () => void, server?: ServerStore) => () => void;
-  readonly get: (server?: ServerStore) => readonly ObjectiveCluster[];
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly get: (server: ServerStore | null) => readonly ObjectiveCluster[];
+}
+
+/** 함대의 모든 머신 묶음을 한 목록으로 모은 것. */
+export interface FleetClusterSource {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly get: () => readonly ObjectiveCluster[];
 }
 
 /**

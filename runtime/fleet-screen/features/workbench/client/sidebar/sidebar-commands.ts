@@ -1,14 +1,15 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import { SIDEBAR_API_PATH, SIDEBAR_ORDER_API_PATH, type SidebarCommand, type SidebarLayout, type SidebarResponse } from "@fleet-console/protocol/features/workbench/shared/sidebar";
-import { getActiveServer, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { requestTo } from "../../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { refreshCommodoreList, replaceCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { adoptSidebar, useSidebarLayout } from "./sidebar-state.js";
 
 /** 배치를 바꾼 응답은 목록의 지금 모습을 함께 싣는다. */
 async function change(path: string, body: unknown, server: ServerStore | null): Promise<SidebarResponse> {
-  const response = await requestServer(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, server);
+  const response = await requestTo(server, path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result?.error ?? "workbench_failed"), { status: response.status });
   replaceCommodoreList(result.commodores, server);
@@ -17,29 +18,29 @@ async function change(path: string, body: unknown, server: ServerStore | null): 
 }
 
 /** 왼쪽 목록의 행 순서를 저장한다. 사령관과 단체방의 id를 함께 받는다. */
-export const saveSidebarOrder = (rowIds: readonly string[]): Promise<SidebarResponse> => change(SIDEBAR_ORDER_API_PATH, { commodoreIds: rowIds }, getActiveServer());
+export const saveSidebarOrder = (rowIds: readonly string[], server: ServerStore | null): Promise<SidebarResponse> => change(SIDEBAR_ORDER_API_PATH, { commodoreIds: rowIds }, server);
 
 /** 공통 응답·SSE 합류 규칙으로 섹션 명령을 실행한다. */
 export function useSidebarCommands() {
+  const machine = useMachine();
   const layout = useSidebarLayout();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const run = useCallback(async (command: SidebarCommand) => {
     if (pending.current) return null;
-    const originServer = getActiveServer();
     pending.current = true; setBusy(true); setError(false);
     try {
-      return await change(SIDEBAR_API_PATH, command, originServer);
+      return await change(SIDEBAR_API_PATH, command, machine);
     } catch {
-      if (originServer === null || getActiveServer() === originServer) setError(true);
+      setError(true);
       return null;
     } finally {
       pending.current = false; setBusy(false);
       // 변경과 겹친 SSE 조회가 오래된 응답을 돌려줘도 마지막 조회로 합류한다.
-      void refreshCommodoreList(originServer);
+      void refreshCommodoreList(machine);
     }
-  }, []);
+  }, [machine]);
   return { layout, error, busy, run };
 }
 

@@ -3,7 +3,7 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { useCallback, useSyncExternalStore } from "react";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getT } from "./i18n/index.js";
 import { TARGET_GLYPH_PATH } from "@fleet-console/markdown/target-glyph";
 import { referenceModes } from "./reference-modes.js";
@@ -35,8 +35,8 @@ function ReferenceGlyph({ id, server: owner, language, targetShown }: { id: stri
 }
 
 export function useReferenceMode(id?: string | null, owner?: ServerStore | null) {
-  const active = useOptionalActiveServerStore();
-  const server = owner === undefined ? active : owner;
+  const machine = useMachine();
+  const server = owner === undefined ? machine : owner;
   const modes = server && id ? referenceModes(server) : null;
   const subscribe = useCallback((notify: () => void) => modes?.subscribe(id!, notify) ?? (() => {}), [modes, id]);
   return useSyncExternalStore(subscribe, () => modes?.entries.get(id!)?.mode, () => undefined);

@@ -6,10 +6,11 @@ import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/
 
 import { clearDeparture, clearIdleArrival, isIdleArrivalAcknowledgementSuspended, markDeparture, markIdleArrival } from "../../../execution/client/objective-marks.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
-import { getState, subscribe } from "../../../../core/client/src/integration/store.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
+import { onEveryMachine } from "../../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
@@ -131,22 +132,18 @@ if (typeof window !== "undefined") {
 // 기기 범위 폭·수동 접힘(`sideBarState`)은 `storage.device`에 두고, 활동 전이 기준선은 서버별 `ServerStore.retain`에 보관한다.
 interface SidebarActivityBucket {
   previousActivityById: Map<string, SideBarStatus>;
-  /** 화면의 서버가 아닌 동안 명부에서 본 활동. 아직 열지 않은 서버는 이 값끼리만 견준다. */
-  readonly rosterActivityById: Map<string, SideBarStatus>;
   baselinedLiveActivityIds: Set<string>;
 }
 
 function createActivityBucket(): SidebarActivityBucket {
   return {
     previousActivityById: new Map(),
-    rosterActivityById: new Map(),
     baselinedLiveActivityIds: new Set(),
   };
 }
 
 function disposeActivityBucket(bucket: SidebarActivityBucket): void {
   bucket.previousActivityById.clear();
-  bucket.rosterActivityById.clear();
   bucket.baselinedLiveActivityIds.clear();
 }
 
@@ -155,13 +152,6 @@ const sidebarActivityBucket = createServerBucket<SidebarActivityBucket>({
   create: createActivityBucket,
   dispose: disposeActivityBucket,
 });
-
-function resolveActivityBucket(target?: ServerStore | null): {
-  readonly server: ServerStore | null;
-  readonly bucket: SidebarActivityBucket;
-} {
-  return sidebarActivityBucket.resolve(target);
-}
 
 // Objective의 활동 상태 — 전이 추적이 이 값끼리 비교한다.
 export type SideBarStatus = "awaiting" | "running" | "idle" | "ended";
@@ -242,9 +232,9 @@ export function trackObjectiveActivityTransitions(
     readonly activeObjectiveId: string | null;
     readonly activeObjectiveAcknowledged: boolean;
   },
-  targetServer?: ServerStore | null,
+  server: ServerStore | null,
 ): readonly string[] {
-  const { server, bucket } = resolveActivityBucket(targetServer);
+  const bucket = sidebarActivityBucket.of(server);
   const nextStatuses = new Map<string, SideBarStatus>(
     input.objectiveRecords.map((objectiveRecord) => [
       objectiveRecord.id,
@@ -297,48 +287,18 @@ export function rosterActivityVisual(activity: ConsoleRosterActivity): SideBarSt
   return activity === "background" ? "running" : activity;
 }
 
-/**
- * 화면의 서버가 아닌 동안의 활동 전이. 그 사이 끝난 턴도 그 서버를 보고 있었을 때와 같이 「새 답」으로 남고,
- * 돌아왔을 때의 추적(`trackObjectiveActivityTransitions`)은 여기서 본 활동을 이어받는다.
- */
-export function trackRosterActivityTransitions(entries: readonly { readonly id: string; readonly activity: SideBarStatus }[], server: ServerStore): void {
-  const { bucket } = resolveActivityBucket(server);
-  for (const { id, activity } of entries) {
-    const known = bucket.previousActivityById.get(id);
-    const previous = known ?? bucket.rosterActivityById.get(id);
-    bucket.rosterActivityById.set(id, activity);
-    if (known !== undefined) bucket.previousActivityById.set(id, activity);
-    if (previous === undefined || previous === activity) continue;
-    if (activity === "idle") markIdleArrival(id, server);
-    else clearIdleArrival(id, server);
-  }
-}
-
+/** 함대의 모든 머신에서 활동 전이를 따라간다. 어느 머신에서 끝난 턴이든 「새 답」으로 남는다. */
 export function subscribeObjectiveActivityTracking(): () => void {
-  let lastBucket: SidebarActivityBucket | null = null;
-  let lastObjectiveRecords: readonly ObjectiveRecord[] | null = null;
-  let lastObjectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>> | null = null;
-  return subscribe(() => {
-    const { server, bucket } = resolveActivityBucket();
-    const state = getState();
-    const { objectiveRecords, objectiveRecordRuntime } = state;
-    // 상태 전이는 목표 목록·runtime만으로 결정되며 선택·확인 여부는 실제 전이 시점에만 쓰인다.
-    if (
-      bucket === lastBucket
-      && objectiveRecords === lastObjectiveRecords
-      && objectiveRecordRuntime === lastObjectiveRecordRuntime
-    ) {
-      return;
-    }
-    trackObjectiveActivityTransitions({
-      objectiveRecords,
-      objectiveRecordRuntime,
-      activeObjectiveId: state.activeObjectiveId,
-      activeObjectiveAcknowledged: state.activeObjectiveAcknowledged,
-    }, server);
-    lastBucket = bucket;
-    lastObjectiveRecords = objectiveRecords;
-    lastObjectiveRecordRuntime = objectiveRecordRuntime;
+  return onEveryMachine((server) => {
+    let last: ReturnType<typeof getServerConsoleState> | null = null;
+    return subscribeServerConsoleState(server, () => {
+      const state = getServerConsoleState(server);
+      const { objectiveRecords, objectiveRecordRuntime, activeObjectiveId, activeObjectiveAcknowledged } = state;
+      // 상태 전이는 목표 목록·runtime만으로 결정되며 선택·확인 여부는 실제 전이 시점에만 쓰인다.
+      if (last?.objectiveRecords === objectiveRecords && last.objectiveRecordRuntime === objectiveRecordRuntime) return;
+      last = state;
+      trackObjectiveActivityTransitions({ objectiveRecords, objectiveRecordRuntime, activeObjectiveId, activeObjectiveAcknowledged }, server);
+    });
   });
 }
 

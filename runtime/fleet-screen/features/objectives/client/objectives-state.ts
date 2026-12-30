@@ -3,22 +3,25 @@ import type { CommodoreClientHost } from "../../commodore/shared/contracts/clien
 import type { ObjectivesClientDeps } from "./deps.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
 import { useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getFleetLead, getFleetMachines, isFleetMachine, onEveryMachine } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
-import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionStoppedError,
   isNoActiveConnectionError,
+  NoActiveConnectionError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
 import { readObjectiveSummaries } from "../../../core/client/src/integration/objective-summaries.js";
-import { getServerConsoleState, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { getServerConsoleState, machineOfObjective, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
 
 import { OBJECTIVE_DESCRIPTIONS_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { OBJECTIVE_DESCRIPTIONS_LIMIT, OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, ApiError, describeObjectives } from "../../execution/client/objective-records.js";
+import { serverOfCommodore } from "../../commodore/client/commodore-list.js";
 import { forgetObjectiveFollowups } from "./followups.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
@@ -45,6 +48,7 @@ interface OwnerState {
 
 export interface RevealTarget {
   readonly objectiveId: string;
+  readonly server: ServerStore | null;
   readonly at: number;
 }
 
@@ -65,6 +69,7 @@ interface ObjectivesStateBucket {
   readonly removedOwners: Set<string>;
   readonly prunedOwners: Set<string>;
   readonly removedOwnerObjectiveIds: Map<string, ReadonlySet<string>>;
+  /** 착지 예약은 화면에 하나라 함대의 대표 것만 쓴다. */
   reveal: RevealTarget | null;
   // useSyncExternalStore 는 스냅샷의 참조가 같아야 멈춘다 — 호스트의 getObjectiveRecords 가 매번 새 배열을 줄 수 있으므로 여기서 한 번만 받아 둔다.
   objectiveRecordsSnapshot: readonly ConsoleObjectiveSummary[];
@@ -252,15 +257,10 @@ const objectivesBucket = createServerBucket<ObjectivesStateBucket>({
   dispose: disposeBucket,
 });
 
-function resolveStore(targetStore?: ServerStore | null): ServerStore | null {
-  return targetStore !== undefined ? targetStore : getActiveServer();
-}
+const getBucket = objectivesBucket.of;
+const landing = (): ObjectivesStateBucket => getBucket(getFleetLead());
 
-function getBucket(targetStore?: ServerStore | null): ObjectivesStateBucket {
-  return objectivesBucket.current(targetStore);
-}
-
-function isConnectionSwitchOrStopError(error: unknown): boolean {
+function isConnectionGoneError(error: unknown): boolean {
   return isNoActiveConnectionError(error) || isConnectionStoppedError(error);
 }
 
@@ -268,8 +268,8 @@ function isStoreAllowedToRequest(store: ServerStore | null): boolean {
   return store === null || isServerBootAuthorized(store);
 }
 
-export const objectiveIdsForRemovedOwner = (id: string, targetStore?: ServerStore | null): ReadonlySet<string> =>
-  getBucket(targetStore).removedOwnerObjectiveIds.get(id) ?? EMPTY_ID_SET;
+export const objectiveIdsForRemovedOwner = (id: string, store: ServerStore | null): ReadonlySet<string> =>
+  getBucket(store).removedOwnerObjectiveIds.get(id) ?? EMPTY_ID_SET;
 
 const listeners = new Set<() => void>();
 const finishedListeners = new Set<() => void>();
@@ -280,20 +280,11 @@ export { FRESH_SURFACE_ID };
 let installed: ObjectivesClientDeps | null = null;
 let installedCommodore: CommodoreClientHost | null = null;
 
-function listedCommodoreIds(store?: ServerStore | null): readonly string[] {
+function listedCommodoreIds(store: ServerStore | null): readonly string[] {
   return installedCommodore?.ids(store) ?? [];
 }
 
-/** 화면의 서버가 아니면 그 서버로 바로 보낸다. 응답을 기다리는 사이 화면이 옮겨 갈 수 있으니, 보내기 직전에 부른다. */
-function apiFor(api: ClientApiCapability, store: ServerStore | null): ClientApiCapability {
-  return store === null || store === getActiveServer() ? api : apiOfServer(store);
-}
-
-function recordsOf(ctx: ObjectivesClientDeps, store: ServerStore | null): readonly ConsoleObjectiveSummary[] {
-  return store === null || store === getActiveServer()
-    ? ctx.consoleState.getObjectiveRecords({ nested: true })
-    : readObjectiveSummaries({ nested: true }, store);
-}
+const recordsOf = (store: ServerStore | null): readonly ConsoleObjectiveSummary[] => readObjectiveSummaries({ nested: true }, store);
 
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
@@ -323,8 +314,7 @@ function noteTransient(bucket: ObjectivesStateBucket, store: ServerStore | null)
  * 세션이 살아 있다는 증거 — 게이트를 내리고 곧바로 한 번 스윕한다. 게이트가 서 있던 동안 탐침에 밀려 한 번도 묻지 않은
  * Theater 는 장부에 없으므로, 장부 기한만 겨냥하는 타이머로는 깨어나지 않는다. 미룬 엔트리는 마지막 실패에서 첫 간격까지 당긴다.
  */
-export function noteAlive(targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+export function noteAlive(store: ServerStore | null): void {
   const bucket = getBucket(store);
   if (!bucket.degraded) return;
   bucket.degraded = null;
@@ -352,7 +342,8 @@ function noteReconnected(bucket: ObjectivesStateBucket, store: ServerStore | nul
  * — 그 엔트리는 방금 물었거나 묻는 중이고, 끝나면 그 요청의 finally 가 다시 건다. 그래서 0ms 타이머가 되풀이되지 않는다.
  */
 function scheduleRetry(bucket: ObjectivesStateBucket, store: ServerStore | null, sweep = false): void {
-  if (!isStoreAllowedToRequest(store)) return;
+  // 다른 함대의 머신은 돌아왔을 때 다시 읽는다.
+  if (!isStoreAllowedToRequest(store) || !isFleetMachine(store)) return;
   const now = Date.now();
   let next = sweep ? now : Number.POSITIVE_INFINITY;
   if (bucket.degraded) { if (bucket.degraded.until > now) next = Math.min(next, bucket.degraded.until); }
@@ -364,20 +355,20 @@ function scheduleRetry(bucket: ObjectivesStateBucket, store: ServerStore | null,
   bucket.retryTimer = setTimeout(() => {
     bucket.retryTimer = null;
     bucket.retryAt = Number.POSITIVE_INFINITY;
-    if (!installed || capturedGeneration !== bucket.generation || !isServerLive(store)) return;
+    if (!installed || capturedGeneration !== bucket.generation) return;
     if (!isStoreAllowedToRequest(store)) return;
-    bucket.objectiveRecordsSnapshot = recordsOf(installed, store);
-    loadRegisteredTheaters(installed.api, store);
-    reconcileObjectiveRecords(installed.api, store);
+    bucket.objectiveRecordsSnapshot = recordsOf(store);
+    loadRegisteredTheaters(store);
+    reconcileObjectiveRecords(store);
     scheduleRetry(bucket, store);
   }, next - now);
 }
 
 /** 확정 실패로 정착시킨 Theater 를 처음부터 다시 묻게 한다 — 다시 등록됐거나 플러그인이 새로 설치됐다. */
-function unsettle(commodoreId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+function unsettle(commodoreId: string, store: ServerStore | null): void {
+  const bucket = getBucket(store);
   bucket.loadRetries.delete(commodoreId);
-  setBoard(commodoreId, { loaded: false }, targetStore);
+  setBoard(commodoreId, { loaded: false }, store);
 }
 
 function referencedObjectiveIds(bucket: ObjectivesStateBucket): ReadonlySet<string> {
@@ -391,8 +382,7 @@ function referencedObjectiveIds(bucket: ObjectivesStateBucket): ReadonlySet<stri
 }
 
 /** 목록에 없는데 목표가 가리키는 Objective 을 describe 로 채운다. 목록에 돌아온 id 는 캐시에서 걷는다. */
-function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+function describeMissingObjectiveRecords(store: ServerStore | null): void {
   const bucket = getBucket(store);
   const active = new Set(bucket.objectiveRecordsSnapshot.map((objectiveRecord) => objectiveRecord.id));
   const referenced = referencedObjectiveIds(bucket);
@@ -406,7 +396,7 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
   for (const id of bucket.describing.keys()) {
     if (active.has(id) || !referenced.has(id)) bucket.describing.delete(id);
   }
-  if (store !== null && isServerBootAuthorized(store) && isServerLive(store)) {
+  if (store !== null && isServerBootAuthorized(store)) {
     const missing = [...referenced].filter((id) => !active.has(id) && !bucket.described.has(id) && !bucket.describing.has(id));
     // 다른 보드가 도착하기를 기다리지 않고 이번 스냅숏의 누락분만 묶는다.
     const batchSize = store.connection.contract.get()?.capabilities.includes(OBJECTIVE_DESCRIPTIONS_CAPABILITY)
@@ -420,7 +410,7 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
 
 async function loadDescriptions(store: ServerStore, bucket: ObjectivesStateBucket, ids: readonly string[]): Promise<void> {
   const generation = bucket.generation;
-  const current = () => generation === bucket.generation && isServerLive(store) && isServerBootAuthorized(store);
+  const current = () => generation === bucket.generation && isServerBootAuthorized(store);
   for (const id of ids) bucket.describing.set(id, ids);
   try {
     const descriptions = await describeObjectives(ids, store);
@@ -493,8 +483,7 @@ function indexObjectiveRecords(records: readonly ConsoleObjectiveSummary[]) {
  * 목록에서 빠지면(보관·삭제) 곧바로 거둔다 — 서버의 목록도 같은 규칙으로 그 항목을 뺀다. 복원되면 처음 보는
  * Objective 으로 다시 받아 온다.
  */
-function reconcileObjectiveRecords(api: ClientApiCapability, targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+function reconcileObjectiveRecords(store: ServerStore | null): void {
   const bucket = getBucket(store);
   if (bucket.boards.size === 0) return;
   let index = indexObjectiveRecords(bucket.objectiveRecordsSnapshot);
@@ -524,9 +513,9 @@ function reconcileObjectiveRecords(api: ClientApiCapability, targetStore?: Serve
       if (holding) continue;
       const capturedGeneration = bucket.generation;
       bucket.fetching.add(objectiveRecord.id);
-      void post<{ objective: Objective }>(apiFor(api, store), "/objective/get", { objectiveId: objectiveRecord.id }, undefined, store)
+      void post<{ objective: Objective }>(store, "/objective/get", { objectiveId: objectiveRecord.id })
         .then(({ objective }) => {
-          if (capturedGeneration !== bucket.generation || !isServerLive(store)) return;
+          if (capturedGeneration !== bucket.generation) return;
           const latest = bucket.boards.get(objective.commodoreId) ?? EMPTY;
           // 응답을 기다리는 사이 담당으로 연결됐으면 목표가 아니다.
           if (!objective.archived && !isClosedObjective(bucket, objective.id) && !latest.objectives.some((candidate) => candidate.id === objective.id) && !memberIds(latest.objectives).has(objective.id)) {
@@ -534,7 +523,7 @@ function reconcileObjectiveRecords(api: ClientApiCapability, targetStore?: Serve
           }
         })
         .catch((error: unknown) => {
-          if (capturedGeneration !== bucket.generation || !isServerLive(store) || isConnectionSwitchOrStopError(error)) return;
+          if (capturedGeneration !== bucket.generation || isConnectionGoneError(error)) return;
           // 목표가 없다는 확정 답(404 unknown_objective)만 기억한다 — 401 같은 일시 거절은 세션이 돌아오면 다시 묻는다.
           if (error instanceof Error && error.message === "unknown_objective") bucket.unknownToServer.add(objectiveRecord.id);
           else if (isTransient(error)) noteTransient(bucket, store);
@@ -558,8 +547,7 @@ function notifyViews(): void {
   for (const listener of [...viewListeners]) listener();
 }
 
-function setBoard(commodoreId: string, next: Partial<OwnerState>, targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+function setBoard(commodoreId: string, next: Partial<OwnerState>, store: ServerStore | null): void {
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(commodoreId)) return;
   bucket.boards.set(commodoreId, { ...(bucket.boards.get(commodoreId) ?? EMPTY), ...next });
@@ -643,8 +631,7 @@ function pruneMissingOwnersInBucket(bucket: ObjectivesStateBucket, liveIds: Read
 }
 
 /** 사령관 UUID 목록으로 보드를 읽고, 관측 기록(Objective 의 소유 사령관)은 보완한다. Theater 에서 주인을 찾지 않는다. */
-function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerStore | null, allowedOwners?: ReadonlySet<string>): void {
-  const store = resolveStore(targetStore);
+function loadRegisteredTheaters(store: ServerStore | null, allowedOwners?: ReadonlySet<string>): void {
   if (!isStoreAllowedToRequest(store)) return;
   const bucket = getBucket(store);
   const listed = listedCommodoreIds(store);
@@ -654,48 +641,39 @@ function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerSt
   if (bucket.degraded) {
     if (Date.now() < bucket.degraded.until || bucket.inflight.size > 0) return;
     const probe = ids.find((id) => !bucket.boards.get(id)?.loaded || bucket.refreshAfterReconnect.has(id));
-    if (probe) void loadBoard(api, probe, true, store);
+    if (probe) void loadBoard(probe, store, true);
     return;
   }
   const [first, ...rest] = ids;
   const capturedGeneration = bucket.generation;
-  void (first ? loadBoard(api, first, bucket.refreshAfterReconnect.has(first), store) : Promise.resolve()).then(() => {
-    if (installed?.api !== api || capturedGeneration !== bucket.generation || !isServerLive(store) || bucket.degraded) return;
-    for (const id of rest) void loadBoard(api, id, bucket.refreshAfterReconnect.has(id), store);
+  void (first ? loadBoard(first, store, bucket.refreshAfterReconnect.has(first)) : Promise.resolve()).then(() => {
+    if (installed === null || capturedGeneration !== bucket.generation || bucket.degraded) return;
+    for (const id of rest) void loadBoard(id, store, bucket.refreshAfterReconnect.has(id));
   });
 }
 
 export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: CommodoreClientHost): () => void {
   installed = ctx;
   installedCommodore = commodore ?? null;
-  const initialStore = resolveStore();
-  const initialBucket = getBucket(initialStore);
-  // 실패 장부는 새 설치에서 처음부터다 — 확정 실패로 정착시킨 Theater 도 다시 묻는다.
-  for (const [commodoreId, retry] of [...initialBucket.loadRetries]) if (retry.permanent) unsettle(commodoreId, initialStore);
-  initialBucket.loadRetries.clear();
-  initialBucket.refreshAfterReconnect.clear();
-  initialBucket.degraded = null;
-  clearRetryTimer(initialBucket);
-  const offOwnerRemoved = ctx.consoleEvents.subscribe("commodore", (payload, origin) => {
+  const offOwnerRemoved = subscribeLiveConsoleChannel("commodore", (payload, server) => {
     const event = payload as { op?: string; commodoreId?: string } | null;
-    if (event?.op === "removed" && typeof event.commodoreId === "string") forgetObjectiveOwner(event.commodoreId, origin);
-  }, { watched: true });
-  const offItem = ctx.consoleEvents.subscribe("objectives:objective", (payload, origin) => {
-    const activeStore = resolveStore(origin);
-    const bucket = getBucket(activeStore);
+    if (event?.op === "removed" && typeof event.commodoreId === "string") forgetObjectiveOwner(event.commodoreId, server);
+  });
+  const offItem = subscribeLiveConsoleChannel("objectives:objective", (payload, server) => {
+    const bucket = getBucket(server);
     // 스트림 프레임은 살아 있는 세션에서만 온다.
-    noteAlive(activeStore);
+    noteAlive(server);
     const event = payload as ObjectiveEvent | null;
     if (!event || typeof event.objectiveId !== "string" || typeof event.commodoreId !== "string") return;
-    if (activeStore) referenceModes(activeStore).update(event.objectiveId, event.op === "remove" ? null : event.objective?.executionMode ?? null);
+    referenceModes(server).update(event.objectiveId, event.op === "remove" ? null : event.objective?.executionMode ?? null);
     bucket.unknownToServer.delete(event.objectiveId);
-    invalidateFinishedFor(event.commodoreId, event.objectiveId, event.objective ?? null, activeStore);
+    invalidateFinishedFor(event.commodoreId, event.objectiveId, event.objective ?? null, server);
     const current = bucket.boards.get(event.commodoreId) ?? EMPTY;
     if (event.op === "remove") {
       rememberObjectiveLocation(bucket, event.objectiveId, "deleted");
-      forgetObjectiveFollowups(event.objectiveId, activeStore);
+      forgetObjectiveFollowups(event.objectiveId, server);
       const removedArchived = forgetArchivedObjectiveInBucket(bucket, event.objectiveId);
-      setBoard(event.commodoreId, { objectives: current.objectives.filter((objective) => objective.id !== event.objectiveId) }, activeStore);
+      setBoard(event.commodoreId, { objectives: current.objectives.filter((objective) => objective.id !== event.objectiveId) }, server);
       if (removedArchived) { bucket.finishedRevision += 1; noteFinished(); }
       return;
     }
@@ -719,44 +697,40 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
         noteFinished();
       }
     }
-    upsertObjectiveLocally(event.objective, event.order, activeStore);
-  }, { watched: true });
-  initialBucket.objectiveRecordLocations.clear();
-  const offArchived = ctx.consoleEvents.subscribe("objective:archived", (payload, origin) => {
+    upsertObjectiveLocally(event.objective, server, event.order);
+  });
+  const offArchived = subscribeLiveConsoleChannel("objective:archived", (payload, server) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
-    const activeStore = resolveStore(origin);
-    rememberObjectiveLocation(getBucket(activeStore), objectiveId, "archived");
-    forgetObjectiveFollowups(objectiveId, activeStore);
-    removeObjectiveLocally(objectiveId, activeStore);
-  }, { watched: true });
-  const offRestored = ctx.consoleEvents.subscribe("objective:restored", (payload, origin) => {
+    rememberObjectiveLocation(getBucket(server), objectiveId, "archived");
+    forgetObjectiveFollowups(objectiveId, server);
+    removeObjectiveLocally(objectiveId, server);
+  });
+  const offRestored = subscribeLiveConsoleChannel("objective:restored", (payload, server) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
-    const activeStore = resolveStore(origin);
-    const bucket = getBucket(activeStore);
+    const bucket = getBucket(server);
     rememberObjectiveLocation(bucket, objectiveId, "active");
     bucket.unknownToServer.delete(objectiveId);
     if (bucket.archivedById.delete(objectiveId)) { bucket.finishedRevision += 1; noteFinished(); }
-    if (!isStoreAllowedToRequest(activeStore)) return;
+    if (!isStoreAllowedToRequest(server)) return;
     const capturedGeneration = bucket.generation;
     // 부모의 upsert와 자식 복원은 같은 사건열이다. 명시 복원 뒤에만 메타데이터를 다시 읽는다.
-    void post<{ objective: Objective }>(apiFor(ctx.api, activeStore), "/objective/get", { objectiveId }, undefined, activeStore)
+    void post<{ objective: Objective }>(server, "/objective/get", { objectiveId })
       .then(({ objective }) => {
-        if (capturedGeneration !== bucket.generation || !isServerLive(activeStore)) return;
-        upsertObjectiveLocally(objective, undefined, activeStore);
+        if (capturedGeneration !== bucket.generation) return;
+        upsertObjectiveLocally(objective, server);
       })
       .catch(() => {});
-  }, { watched: true });
+  });
   // 영구 삭제된 Objective 의 목표는 되살아날 수 없다 — 서버도 같은 때 remove 를 보내지만, 받는 순서와 무관하게 거둔다.
-  const offPurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload, origin) => {
+  const offPurged = subscribeLiveConsoleChannel(OBJECTIVE_PURGED_EVENT, (payload, server) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
-    const activeStore = resolveStore(origin);
-    const bucket = getBucket(activeStore);
+    const bucket = getBucket(server);
     bucket.unknownToServer.delete(objectiveId);
     rememberObjectiveLocation(bucket, objectiveId, "deleted");
-    forgetObjectiveFollowups(objectiveId, activeStore);
+    forgetObjectiveFollowups(objectiveId, server);
     if (referencedObjectiveIds(bucket).has(objectiveId)) {
       bucket.described.set(objectiveId, null);
       bucket.describedRevision += 1;
@@ -767,38 +741,18 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       bucket.finishedRevision += 1;
       noteFinished();
     }
-    removeObjectiveLocally(objectiveId, activeStore);
-  }, { watched: true });
+    removeObjectiveLocally(objectiveId, server);
+  });
   /**
    * 스트림이 다시 붙었다 — 단절 중의 목표·그룹 사건은 다시 오지 않는다. 이미 읽은 Theater 를 표시해 스냅숏 경로에 맡긴다.
    * 같은 순간의 live 전이 스윕(noteReconnected)은 아직 못 읽은 Theater 를, 이 표시는 이미 읽은 Theater 를 맡으므로 서로 겹치지 않고,
    * 같은 Theater 를 두 길이 함께 부르면 진행 중인 요청 하나를 나눠 쓴다. 확정 실패로 정착시킨 Theater 는 다시 묻지 않는다.
    */
-  /** 지켜보는 머신의 Objective 목록과 사령관 목록도 화면의 서버처럼 따라간다. */
-  const followed = new Map<ServerStore, () => void>();
-  const follow = (server: ServerStore) => {
-    if (followed.has(server)) return;
-    const sync = () => {
-      if (server === getActiveServer() || !isServerLive(server)) return;
-      const bucket = getBucket(server);
-      bucket.objectiveRecordsSnapshot = recordsOf(ctx, server);
-      loadRegisteredTheaters(ctx.api, server);
-      reconcileObjectiveRecords(ctx.api, server);
-      notify();
-      describeMissingObjectiveRecords(server);
-    };
-    const offRecords = subscribeServerConsoleState(server, sync);
-    const offList = installedCommodore?.subscribe(sync, server);
-    followed.set(server, () => { offRecords(); offList?.(); });
-    getBucket(server).objectiveRecordsSnapshot = recordsOf(ctx, server);
-  };
-  const offReconnect = ctx.consoleEvents.onReconnect?.((origin) => {
-    const activeStore = resolveStore(origin);
-    if (!isStoreAllowedToRequest(activeStore)) return;
-    if (activeStore !== null && activeStore !== getActiveServer()) follow(activeStore);
-    const bucket = getBucket(activeStore);
+  const offReconnect = subscribeLiveConsoleReconnect((server) => {
+    if (!isStoreAllowedToRequest(server)) return;
+    const bucket = getBucket(server);
     const capturedGeneration = bucket.generation;
-    if (activeStore) referenceModes(activeStore).refresh();
+    referenceModes(server).refresh();
     const reconnectGen = ++bucket.reconnectGeneration;
     const cachedBoardIds = new Set<string>();
     for (const [commodoreId, state] of bucket.boards) {
@@ -806,8 +760,9 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     }
     const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
     const reconnectArchivedIds = new Set<string>();
-    if (activeStore === null || activeStore === getActiveServer()) for (const activeId of [ctx.consoleState.getSelectedObjectiveId?.(), ctx.consoleState.getActiveObjectiveId()]) {
-      if (typeof activeId === "string" && bucket.archivedById.has(activeId)) {
+    const { selectedObjectiveId, activeObjectiveId } = getServerConsoleState(server);
+    for (const activeId of [selectedObjectiveId, activeObjectiveId]) {
+      if (activeId !== null && bucket.archivedById.has(activeId)) {
         reconnectArchivedIds.add(activeId);
       }
     }
@@ -816,19 +771,18 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       reconnectArchivedIds.add(recentArchivedIds[i]!);
     }
     const cachedArchivedEntries = [...reconnectArchivedIds].map((id) => [id, bucket.archivedById.get(id)!] as const);
-    // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
-    void (installedCommodore?.waitForListRefresh?.(activeStore) ?? Promise.resolve(false)).then((listRefreshed) => {
+    // 다른 함대를 보던 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
+    void (installedCommodore?.waitForListRefresh?.(server) ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
         installed !== ctx
         || capturedGeneration !== bucket.generation
         || reconnectGen !== bucket.reconnectGeneration
-        || !isServerLive(activeStore)
-        || !isStoreAllowedToRequest(activeStore)
+        || !isStoreAllowedToRequest(server)
       ) return;
       bucket.objectiveRecordLocations.clear();
       let liveIds: ReadonlySet<string> | null = null;
       if (listRefreshed) {
-        liveIds = new Set(listedCommodoreIds(activeStore));
+        liveIds = new Set(listedCommodoreIds(server));
         pruneMissingOwnersInBucket(bucket, liveIds);
       }
       for (const commodoreId of cachedBoardIds) {
@@ -837,69 +791,81 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
           bucket.refreshAfterReconnect.add(commodoreId);
         }
       }
-      loadRegisteredTheaters(ctx.api, activeStore, liveIds ?? undefined);
-      // 이미 펼쳐 둔 끝난 목표 목록도 비활성·단절 중 변경을 놓치지 않게 함께 다시 읽는다.
+      loadRegisteredTheaters(server, liveIds ?? undefined);
+      // 이미 펼쳐 둔 끝난 목표 목록도 단절 중 변경을 놓치지 않게 함께 다시 읽는다.
       for (const commodoreId of cachedFinishedIds) {
         if (liveIds && !liveIds.has(commodoreId)) continue;
         if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || !bucket.finishedByOwner.has(commodoreId)) continue;
         if (bucket.finishedStartedReconnectGen.get(commodoreId) === reconnectGen) continue;
         if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
-        else loadFinishedObjectives(commodoreId, activeStore);
+        else loadFinishedObjectives(commodoreId, server);
       }
       // 단건 조회해 둔 보관 목표도 단절 중 영구 삭제·복원 여부를 다시 맞춘다.
       for (const [objectiveId, cached] of cachedArchivedEntries) {
         if (liveIds && !liveIds.has(cached.commodoreId)) continue;
         if (bucket.removedOwners.has(cached.commodoreId) || bucket.prunedOwners.has(cached.commodoreId) || !bucket.archivedById.has(objectiveId)) continue;
-        void loadObjective(objectiveId, activeStore).catch(() => undefined);
+        void loadObjective(objectiveId, server).catch(() => undefined);
       }
     });
-  }, { watched: true });
-  // 활성 Theater 를 먼저 읽고, 그 요청이 끝난 뒤 등록된 나머지 Theater 와 최상위 에이전트 Objective 이 속한 Theater 를 읽는다.
-  // 캡션 칩은 표면이 닫혀 있어도, 그리고 그 Theater 가 활성이 아니어도 서야 한다. loadBoard 는 멱등이다.
-  const currentObjective = () => ctx.consoleState.getSelectedObjectiveId?.() ?? ctx.consoleState.getActiveObjectiveId() ?? null;
-  initialBucket.previousObjective = currentObjective();
-  initialBucket.listedCommodores = new Set(listedCommodoreIds());
-  initialBucket.lastConnection = ctx.consoleState.getConnection?.() ?? "live";
-  initialBucket.objectiveRecordsSnapshot = ctx.consoleState.getObjectiveRecords({ nested: true });
-  loadRegisteredTheaters(ctx.api, initialStore);
-  const offOwners = installedCommodore?.subscribe(() => {
-    loadRegisteredTheaters(ctx.api);
-    notify();
   });
-  const offConsole = ctx.consoleState.subscribe(() => {
-    const activeStore = resolveStore();
-    const bucket = getBucket(activeStore);
-    // live 동안의 잦은 통지가 아니라 non-live→live 전이에서만 스윕한다.
-    const connection = ctx.consoleState.getConnection?.() ?? "live";
-    if (connection === "live" && bucket.lastConnection !== "live") noteReconnected(bucket, activeStore);
-    bucket.lastConnection = connection;
-    // 목록에 다시 나타난 사령관은 확정 실패를 풀고 처음부터 묻는다.
-    const listed = new Set(listedCommodoreIds());
-    for (const [commodoreId, retry] of [...bucket.loadRetries]) if (retry.permanent && listed.has(commodoreId) && !bucket.listedCommodores.has(commodoreId)) unsettle(commodoreId, activeStore);
-    bucket.listedCommodores = listed;
-    // 다른 대화를 고르면 아직 소비하지 않은 이전 착지 예약을 취소한다.
-    const objective = currentObjective();
-    if (objective !== bucket.previousObjective) {
-      bucket.previousObjective = objective;
-      if (objective) bucket.reveal = null;
-    }
-    bucket.objectiveRecordsSnapshot = ctx.consoleState.getObjectiveRecords({ nested: true });
-    loadRegisteredTheaters(ctx.api, activeStore);
-    reconcileObjectiveRecords(ctx.api, activeStore);
-    notify();
-    describeMissingObjectiveRecords(activeStore);
-  });
+  const offMachines = onEveryMachine(followMachine);
   return () => {
-    offOwnerRemoved(); offItem(); offArchived(); offRestored(); offPurged(); offReconnect?.(); offOwners?.(); offConsole();
-    for (const off of followed.values()) off();
+    offOwnerRemoved(); offItem(); offArchived(); offRestored(); offPurged(); offReconnect(); offMachines();
     if (installed === ctx) {
       installed = null;
       installedCommodore = null;
     }
-    clearRetryTimer(initialBucket);
-    const activeBucket = objectivesBucket.peek(getActiveServer());
-    if (activeBucket && activeBucket !== initialBucket) clearRetryTimer(activeBucket);
   };
+}
+
+/** 머신 하나의 Objective 목록과 사령관 목록을 따라 그 머신의 보드를 읽는다. 표면이 닫혀 있어도 캡션 칩과 사이드바 줄이 선다. */
+function followMachine(server: ServerStore): () => void {
+  const bucket = getBucket(server);
+  const { connection } = getServerConsoleState(server);
+  // 실패 장부는 새 설치에서 처음부터다 — 확정 실패로 정착시킨 Theater 도 다시 묻는다.
+  for (const [commodoreId, retry] of [...bucket.loadRetries]) if (retry.permanent) unsettle(commodoreId, server);
+  bucket.loadRetries.clear();
+  bucket.refreshAfterReconnect.clear();
+  bucket.degraded = null;
+  clearRetryTimer(bucket);
+  bucket.objectiveRecordLocations.clear();
+  bucket.previousObjective = chosenObjective(server);
+  bucket.listedCommodores = new Set(listedCommodoreIds(server));
+  bucket.lastConnection = connection;
+  bucket.objectiveRecordsSnapshot = recordsOf(server);
+  loadRegisteredTheaters(server);
+  const offState = subscribeServerConsoleState(server, () => {
+    const { connection: next } = getServerConsoleState(server);
+    // live 동안의 잦은 통지가 아니라 non-live→live 전이에서만 스윕한다.
+    if (next === "live" && bucket.lastConnection !== "live") noteReconnected(bucket, server);
+    bucket.lastConnection = next;
+    // 다른 대화를 고르면 아직 소비하지 않은 이전 착지 예약을 취소한다.
+    const objective = chosenObjective(server);
+    if (objective !== bucket.previousObjective) {
+      bucket.previousObjective = objective;
+      if (objective) landing().reveal = null;
+    }
+    bucket.objectiveRecordsSnapshot = recordsOf(server);
+    loadRegisteredTheaters(server);
+    reconcileObjectiveRecords(server);
+    notify();
+    describeMissingObjectiveRecords(server);
+  });
+  const offOwners = installedCommodore?.subscribe(() => {
+    // 목록에 다시 나타난 사령관은 확정 실패를 풀고 처음부터 묻는다.
+    const listed = new Set(listedCommodoreIds(server));
+    for (const [commodoreId, retry] of [...bucket.loadRetries]) if (retry.permanent && listed.has(commodoreId) && !bucket.listedCommodores.has(commodoreId)) unsettle(commodoreId, server);
+    bucket.listedCommodores = listed;
+    loadRegisteredTheaters(server);
+    notify();
+  }, server);
+  return () => { offState(); offOwners?.(); clearRetryTimer(bucket); };
+}
+
+/** 그 머신에서 사람이 고르거나 연 목표. */
+function chosenObjective(server: ServerStore): string | null {
+  const { selectedObjectiveId, activeObjectiveId } = getServerConsoleState(server);
+  return selectedObjectiveId ?? activeObjectiveId;
 }
 
 const isClosedObjective = (bucket: ObjectivesStateBucket, id: string): boolean => {
@@ -908,8 +874,7 @@ const isClosedObjective = (bucket: ObjectivesStateBucket, id: string): boolean =
 };
 
 /** 목표 사건과 응답은 같은 활성 위치 규칙으로 반영한다. 레코드 삭제와 보관은 서버가 구별한다. */
-export function upsertObjectiveLocally(objective: Objective, order?: readonly string[], targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+export function upsertObjectiveLocally(objective: Objective, store: ServerStore | null, order?: readonly string[]): void {
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(objective.commodoreId)) return;
   bucket.unknownToServer.delete(objective.id);
@@ -934,8 +899,7 @@ export function upsertObjectiveLocally(objective: Objective, order?: readonly st
 }
 
 /** 목표 하나를 이 화면에서 거둔다 — 영구 삭제 사건과, 휴지통처럼 사람이 지운 직후에 쓴다(서버의 remove 는 유예가 끝난 뒤에 온다). */
-export function removeObjectiveLocally(objectiveId: string, targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+export function removeObjectiveLocally(objectiveId: string, store: ServerStore | null): void {
   const bucket = getBucket(store);
   for (const [commodoreId, state] of bucket.boards) {
     if (state.objectives.some((objective) => objective.id === objectiveId)) {
@@ -944,25 +908,23 @@ export function removeObjectiveLocally(objectiveId: string, targetStore?: Server
   }
 }
 
-export function objectivesApi(targetStore?: ServerStore | null): ClientApiCapability | null {
-  return installed && apiFor(installed.api, resolveStore(targetStore));
+export function objectivesApi(store: ServerStore | null): ClientApiCapability | null {
+  return installed && store && apiOfServer(store);
 }
 
 /**
  * 사령관에게 돌려주기 — 사령관이 사람에게 넘긴 항목을 사람이 되돌린다. 사령관이 깨어나 그 항목을 다시 맡는다. 결과 목표로 화면을
  * 바로 고치고, 실패(넘김이 이미 끝났으면 `not_held`)는 코드를 던진다.
  */
-export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget, annotation: string, targetStore?: ServerStore | null): Promise<void> {
-  await writeObjective("/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) }, targetStore);
+export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget, annotation: string, store: ServerStore | null): Promise<void> {
+  await writeObjective("/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) }, store);
 }
 
 /** 목표를 고치는 요청을 그 목표가 사는 서버로 보내고, 응답의 목표로 그 서버의 화면만 바로 고친다. 실패는 서버 코드를 던진다. */
-export async function writeObjective<R extends { readonly objective?: Objective }>(path: string, body: Record<string, unknown>, targetStore?: ServerStore | null): Promise<R> {
-  const store = resolveStore(targetStore);
-  const api = objectivesApi(store);
-  if (!api) throw new Error("objectives_unavailable");
-  const result = await post<R>(api, path, body, undefined, store);
-  if (result?.objective && isServerLive(store)) applyObjectiveResponse(result.objective, store);
+export async function writeObjective<R extends { readonly objective?: Objective }>(path: string, body: Record<string, unknown>, store: ServerStore | null): Promise<R> {
+  if (!objectivesApi(store)) throw new Error("objectives_unavailable");
+  const result = await post<R>(store, path, body);
+  if (result?.objective) applyObjectiveResponse(result.objective, store);
   return result;
 }
 
@@ -972,9 +934,9 @@ export const ENDED_HOLD_CODE = "decision_ended";
 /**
  * 넘긴 항목에 대한 사람의 처리가 거절됐을 때, 그 넘김이 이미 끝났는지 서버에 한 번 다시 묻는다. 끝났으면 화면도 그 상태로 맞춘다.
  */
-export async function personHoldEnded(objectiveId: string, target: PersonHoldTarget, targetStore?: ServerStore | null): Promise<boolean> {
+export async function personHoldEnded(objectiveId: string, target: PersonHoldTarget, store: ServerStore | null): Promise<boolean> {
   try {
-    const { objective } = await writeObjective<{ objective: Objective }>("/objective/get", { objectiveId }, targetStore);
+    const { objective } = await writeObjective<{ objective: Objective }>("/objective/get", { objectiveId }, store);
     return Boolean(objective.removed) || !livePersonHold(objective, target);
   } catch {
     return false;
@@ -985,17 +947,18 @@ export async function personHoldEnded(objectiveId: string, target: PersonHoldTar
  * 검토 대기(또는 완료)한 목표를 한마디와 함께 넓힌다 — 사람이 넘겨받은 검토 항목이면 서버가 그 넘김을 「사람이 답함」으로 끝내고
  * 새 계획 회차를 연다. 응답의 목표(정산 뒤)로 화면을 바로 고치고, 실패는 서버 코드를 던진다.
  */
-export async function extendObjective(objectiveId: string, language: string, context: string): Promise<void> {
-  await writeObjective("/objective/extend", { objectiveId, language, context });
+export async function extendObjective(objectiveId: string, language: string, context: string, store: ServerStore | null): Promise<void> {
+  await writeObjective("/objective/extend", { objectiveId, language, context }, store);
 }
 
-export async function post<T>(api: ClientApiCapability, path: string, body: unknown, clientSendId?: string, targetStore?: ServerStore | null): Promise<T> {
-  const originatingStore = resolveStore(targetStore);
+/** 그 머신의 목표 라우트로 보낸다. */
+export async function post<T>(store: ServerStore | null, path: string, body: unknown, clientSendId?: string): Promise<T> {
+  if (!store) throw new NoActiveConnectionError();
   let response: Response;
   try {
     // 구형 서버가 엄격히 검사하는 본문은 바꾸지 않는다.
     const headers = { "Content-Type": "application/json", ...(clientSendId ? { "x-fleet-client-send": clientSendId } : {}) };
-    response = await api.fetch(`/objectives${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+    response = await apiOfServer(store).fetch(`/objectives${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   } catch (error) {
     // 호스트가 !ok 응답을 먼저 ApiError 로 끊어 post 의 코드 추출에 닿지 않는다 —
     // body 의 구조화 코드만 살려 띠·토스트가 사람의 말을 고르게 한다. 코드가 아니면 원본을 그대로 던진다.
@@ -1003,14 +966,14 @@ export async function post<T>(api: ClientApiCapability, path: string, body: unkn
     const code = apiErrorCode(error);
     const failure = code === null ? error : Object.assign(new Error(code), { status: (error as { status: number }).status });
     // 확정 거절도 서버가 인가한 뒤의 답이다 — 세션은 살아 있다. 게이트가 확정 실패한 탐침 뒤에 서 있지 않게 한다.
-    if (!isConnectionSwitchOrStopError(error) && !isTransient(failure) && isServerLive(originatingStore)) {
-      noteAlive(originatingStore);
+    if (!isConnectionGoneError(error) && !isTransient(failure)) {
+      noteAlive(store);
     }
     throw failure;
   }
   const payload = await response.json().catch(() => null) as (T & { error?: string }) | null;
   if (!response.ok) throw Object.assign(new Error(payload?.error ?? `http_${response.status}`), { status: response.status });
-  if (isServerLive(originatingStore)) noteAlive(originatingStore);
+  noteAlive(store);
   return payload as T;
 }
 
@@ -1029,10 +992,9 @@ function apiErrorCode(error: unknown): string | null {
 }
 
 /** `force` 는 읽은 여부와 일시 실패 기한을 무시하고 지금 묻는다 — 게이트의 탐침과 재연결 뒤 다시 읽기가 쓴다. */
-export function loadBoard(api: ClientApiCapability, commodoreId: string, force = false, targetStore?: ServerStore | null): Promise<void> {
-  const originatingStore = resolveStore(targetStore);
-  if (!isStoreAllowedToRequest(originatingStore)) return Promise.resolve();
-  const bucket = getBucket(originatingStore);
+export function loadBoard(commodoreId: string, store: ServerStore | null, force = false): Promise<void> {
+  if (!isStoreAllowedToRequest(store)) return Promise.resolve();
+  const bucket = getBucket(store);
   if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return Promise.resolve();
   const current = bucket.boards.get(commodoreId);
   if (current?.loaded && !force) return Promise.resolve();
@@ -1043,7 +1005,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
   if (retry && !force && Date.now() < retry.nextAt) return Promise.resolve();
   const fail = (permanent: boolean) => {
     if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
-    if (!permanent) noteTransient(bucket, originatingStore);
+    if (!permanent) noteTransient(bucket, store);
     // 확정 실패는 다시 물어도 같은 답이다 — 재연결 표시도 거둔다. 일시 실패는 게이트가 내려간 뒤 다시 묻도록 남긴다.
     else bucket.refreshAfterReconnect.delete(commodoreId);
     // 이미 읽은 Theater 의 재조회 실패는 기존 목록을 그대로 둔다.
@@ -1051,7 +1013,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
     const now = Date.now();
     if (permanent) {
       bucket.loadRetries.set(commodoreId, { permanent: true, failures: 0, failedAt: now, nextAt: Number.POSITIVE_INFINITY });
-      setBoard(commodoreId, { loaded: true }, originatingStore);
+      setBoard(commodoreId, { loaded: true }, store);
       return;
     }
     const previous = bucket.loadRetries.get(commodoreId);
@@ -1061,22 +1023,22 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
     notify();
   };
   const capturedGeneration = bucket.generation;
-  const isCurrent = () => capturedGeneration === bucket.generation && isServerLive(originatingStore);
-  const task = post<{ objectives: Objective[]; launch: { available: boolean } }>(apiFor(api, originatingStore), "/state", { commodoreId }, undefined, originatingStore)
+  const isCurrent = () => capturedGeneration === bucket.generation;
+  const task = post<{ objectives: Objective[]; launch: { available: boolean } }>(store, "/state", { commodoreId })
     .then((state) => {
       if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       // 200 인데 모양이 다르면 확정 실패다 — 다시 물어도 같은 답이 온다.
       if (!Array.isArray(state?.objectives) || typeof state.launch !== "object" || state.launch === null) { fail(true); return; }
       bucket.loadRetries.delete(commodoreId);
       bucket.refreshAfterReconnect.delete(commodoreId);
-      setBoard(commodoreId, { objectives: state.objectives.filter((objective) => !objective.archived && !isClosedObjective(bucket, objective.id)), loaded: true, launchAvailable: state.launch.available }, originatingStore);
+      setBoard(commodoreId, { objectives: state.objectives.filter((objective) => !objective.archived && !isClosedObjective(bucket, objective.id)), loaded: true, launchAvailable: state.launch.available }, store);
       // 읽는 사이 생긴 Objective 도 목표로 — 스냅숏 기준으로 한 번 맞춘다.
       if (installed) {
-        bucket.objectiveRecordsSnapshot = recordsOf(installed, originatingStore);
-        reconcileObjectiveRecords(installed.api, originatingStore);
+        bucket.objectiveRecordsSnapshot = recordsOf(store);
+        reconcileObjectiveRecords(store);
       }
     }, (error: unknown) => {
-      if (!isCurrent() || isConnectionSwitchOrStopError(error)) return;
+      if (!isCurrent() || isConnectionGoneError(error)) return;
       fail(!isTransient(error));
     })
     // 응답을 적용하다 던진 것은 요청 실패가 아니다 — 같은 답이 다시 올 테니 확정으로 정착시킨다.
@@ -1085,7 +1047,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
       if (capturedGeneration !== bucket.generation) return;
       if (bucket.inflight.get(commodoreId) === task) bucket.inflight.delete(commodoreId);
       // 아직 미룬 Theater 가 남았으면 그 기한에 다시 깨운다 — 더 이른 예약(게이트가 내려간 스윕 등)은 그대로 둔다.
-      if (installed && isServerLive(originatingStore)) scheduleRetry(bucket, originatingStore);
+      if (installed) scheduleRetry(bucket, store);
     });
   bucket.inflight.set(commodoreId, task);
   return task;
@@ -1096,8 +1058,8 @@ export function subscribeObjective(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export function readAllTheaters(targetStore?: ServerStore | null): readonly OwnerState[] {
-  return [...getBucket(targetStore).boards.values()];
+export function readAllTheaters(store: ServerStore | null): readonly OwnerState[] {
+  return [...getBucket(store).boards.values()];
 }
 
 // ── 끝난 목표(보관) ──
@@ -1107,8 +1069,7 @@ export function readAllTheaters(targetStore?: ServerStore | null): readonly Owne
  * 바뀌었거나(확장으로 복원), 완료로 보관된 목표가 왔다(다시 완료). 캐시는 지우지 않는다: 다시 읽는 동안 지금 보고 있는 완료 화면은 기존
  * 레코드로 서 있고, 새 목록이 오면 바뀐다. 보관·복원 Objective 사건은 브라우저로 나오지 않으므로 이 사건이 수명주기를 말한다.
  */
-function invalidateFinishedFor(commodoreId: string, objectiveId: string, objective: Objective | null, targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+function invalidateFinishedFor(commodoreId: string, objectiveId: string, objective: Objective | null, store: ServerStore | null): void {
   const bucket = getBucket(store);
   const list = bucket.finishedByOwner.get(commodoreId);
   if (!list) return;
@@ -1118,19 +1079,17 @@ function invalidateFinishedFor(commodoreId: string, objectiveId: string, objecti
 }
 
 /** 그 Theater 의 끝난 목표를 (다시) 읽는다. 같은 Theater 를 읽는 중이면 겹쳐 보내지 않는다. */
-export function loadFinishedObjectives(commodoreId: string, targetStore?: ServerStore | null): void {
-  const api = objectivesApi();
-  const originatingStore = resolveStore(targetStore);
-  if (!api || !commodoreId || !isStoreAllowedToRequest(originatingStore)) return;
-  const bucket = getBucket(originatingStore);
+export function loadFinishedObjectives(commodoreId: string, store: ServerStore | null): void {
+  if (!installed || !commodoreId || !isStoreAllowedToRequest(store)) return;
+  const bucket = getBucket(store);
   if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || bucket.finishedInflight.has(commodoreId)) return;
   bucket.finishedInflight.add(commodoreId);
   bucket.finishedStartedReconnectGen.set(commodoreId, bucket.reconnectGeneration);
   bucket.finishedFailed.delete(commodoreId);
   noteFinished();
   const capturedGeneration = bucket.generation;
-  const isCurrent = () => capturedGeneration === bucket.generation && isServerLive(originatingStore);
-  void post<{ objectives: Objective[] }>(apiFor(api, originatingStore), "/finished", { commodoreId }, undefined, originatingStore)
+  const isCurrent = () => capturedGeneration === bucket.generation;
+  void post<{ objectives: Objective[] }>(store, "/finished", { commodoreId })
     .then((result) => {
       if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       if (!Array.isArray(result?.objectives)) throw new Error("finished_unreadable");
@@ -1138,42 +1097,40 @@ export function loadFinishedObjectives(commodoreId: string, targetStore?: Server
       bucket.finishedRevision += 1;
     })
     .catch((error: unknown) => {
-      if (isCurrent() && !isConnectionSwitchOrStopError(error) && !bucket.removedOwners.has(commodoreId) && !bucket.prunedOwners.has(commodoreId)) {
+      if (isCurrent() && !isConnectionGoneError(error) && !bucket.removedOwners.has(commodoreId) && !bucket.prunedOwners.has(commodoreId)) {
         bucket.finishedFailed.add(commodoreId);
       }
     })
     .finally(() => {
       if (capturedGeneration !== bucket.generation) return;
       bucket.finishedInflight.delete(commodoreId);
-      if (isServerLive(originatingStore)) {
-        noteFinished();
-        if (bucket.finishedDirty.delete(commodoreId)) loadFinishedObjectives(commodoreId, originatingStore);
-      }
+      noteFinished();
+      if (bucket.finishedDirty.delete(commodoreId)) loadFinishedObjectives(commodoreId, store);
     });
 }
 
 /** 아직 읽지 않은 Theater 면 읽는다. */
-export function ensureFinishedObjectives(commodoreId: string | null, targetStore?: ServerStore | null): void {
-  if (commodoreId && !getBucket(targetStore).finishedByOwner.has(commodoreId)) loadFinishedObjectives(commodoreId, targetStore);
+export function ensureFinishedObjectives(commodoreId: string | null, store: ServerStore | null): void {
+  if (commodoreId && !getBucket(store).finishedByOwner.has(commodoreId)) loadFinishedObjectives(commodoreId, store);
 }
 
 /** 그 Theater 의 끝난 목표를 지금 읽는 중이다. */
-export function finishedObjectivesLoading(commodoreId: string, targetStore?: ServerStore | null): boolean {
-  return getBucket(targetStore).finishedInflight.has(commodoreId);
+export function finishedObjectivesLoading(commodoreId: string, store: ServerStore | null): boolean {
+  return getBucket(store).finishedInflight.has(commodoreId);
 }
 
 /** 그 Theater 의 끝난 목표를 한 번이라도 읽었다. */
-export function finishedObjectivesLoaded(commodoreId: string, targetStore?: ServerStore | null): boolean {
-  return getBucket(targetStore).finishedByOwner.has(commodoreId);
+export function finishedObjectivesLoaded(commodoreId: string, store: ServerStore | null): boolean {
+  return getBucket(store).finishedByOwner.has(commodoreId);
 }
 
-export function finishedObjectives(commodoreId: string, targetStore?: ServerStore | null): readonly Objective[] {
-  return getBucket(targetStore).finishedByOwner.get(commodoreId) ?? [];
+export function finishedObjectives(commodoreId: string, store: ServerStore | null): readonly Objective[] {
+  return getBucket(store).finishedByOwner.get(commodoreId) ?? [];
 }
 
 /** 읽어 둔 끝난 목표 하나 — 어느 Theater 든. 없으면 null. */
-export function findFinishedObjective(objectiveId: string, targetStore?: ServerStore | null): Objective | null {
-  for (const list of getBucket(targetStore).finishedByOwner.values()) {
+export function findFinishedObjective(objectiveId: string, store: ServerStore | null): Objective | null {
+  for (const list of getBucket(store).finishedByOwner.values()) {
     const found = list.find((objective) => objective.id === objectiveId);
     if (found) return found;
   }
@@ -1181,8 +1138,8 @@ export function findFinishedObjective(objectiveId: string, targetStore?: ServerS
 }
 
 /** 끝난 목표를 다시 읽을 때마다 오르는 판 — 묶음 캐시의 입력이다. */
-export function finishedObjectivesRevision(targetStore?: ServerStore | null): number {
-  return getBucket(targetStore).finishedRevision;
+export function finishedObjectivesRevision(store: ServerStore | null): number {
+  return getBucket(store).finishedRevision;
 }
 
 export function subscribeFinishedObjectivesStore(listener: () => void): () => void {
@@ -1201,26 +1158,29 @@ function forgetArchivedObjectiveInBucket(bucket: ObjectivesStateBucket, objectiv
 }
 
 /** 살아 있는 목록에서, 없으면 단건 조회해 둔 보관 목표와 읽어 둔 끝난 목표에서 찾는다. */
-export function findAnyObjective(objectiveId: string, targetStore?: ServerStore | null): Objective | null {
-  const bucket = getBucket(targetStore);
+export function findAnyObjective(objectiveId: string, store: ServerStore | null): Objective | null {
+  const bucket = getBucket(store);
   for (const state of bucket.boards.values()) {
     const found = state.objectives.find((objective) => objective.id === objectiveId);
     if (found) return found;
   }
-  return bucket.archivedById.get(objectiveId) ?? findFinishedObjective(objectiveId, targetStore);
+  return bucket.archivedById.get(objectiveId) ?? findFinishedObjective(objectiveId, store);
+}
+
+/** 이 목표(구성원 포함)를 읽어 둔 머신. 시작 전이거나 보관된 목표도 찾는다. */
+export function serverOfObjective(objectiveId: string): ServerStore | null {
+  return machineOfObjective(objectiveId) ?? getFleetMachines().find((server) => findAnyObjective(objectiveId, server) !== null) ?? null;
 }
 
 /** 이미 존재하는 목표는 id로 수화한다. 화면 Theater로 소유자를 다시 추론하지 않는다. */
-export function loadObjective(objectiveId: string, targetStore?: ServerStore | null): Promise<Objective> {
-  const originatingStore = resolveStore(targetStore);
-  const bucket = getBucket(originatingStore);
+export function loadObjective(objectiveId: string, store: ServerStore | null): Promise<Objective> {
+  const bucket = getBucket(store);
   const pending = bucket.objectiveRequests.get(objectiveId);
   if (pending) return pending;
-  const api = objectivesApi();
-  if (!api) return Promise.reject(new Error("console_unavailable"));
+  if (!installed) return Promise.reject(new Error("console_unavailable"));
   const capturedGeneration = bucket.generation;
-  const task = post<{ objective: Objective }>(apiFor(api, originatingStore), "/objective/get", { objectiveId }, undefined, originatingStore).then(({ objective }) => {
-    if (capturedGeneration !== bucket.generation || !isServerLive(originatingStore)) return objective;
+  const task = post<{ objective: Objective }>(store, "/objective/get", { objectiveId }).then(({ objective }) => {
+    if (capturedGeneration !== bucket.generation) return objective;
     if (bucket.removedOwners.has(objective.commodoreId)) throw new Error("unknown_objective");
     if (objective.removed) {
       if (forgetArchivedObjectiveInBucket(bucket, objective.id)) {
@@ -1235,15 +1195,15 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
       bucket.finishedRevision += 1; noteFinished();
     } else {
       // 패킷을 여는 동안 채택 결과가 먼저 도착하면 조회 전의 후보로 되돌리지 않는다.
-      const current = findAnyObjective(objectiveId, originatingStore);
+      const current = findAnyObjective(objectiveId, store);
       if (current?.followupBatches?.length && !current.archived && isStaleObjectiveResponse(current, objective)) return current;
-      upsertObjectiveLocally(objective, undefined, originatingStore);
+      upsertObjectiveLocally(objective, store);
     }
     return objective;
   }).catch((error: unknown) => {
     if (
       capturedGeneration === bucket.generation
-      && isServerLive(originatingStore)
+     
       && error instanceof Error
       && (error.message === "unknown_objective" || error.message === "objective_removed")
     ) {
@@ -1327,8 +1287,7 @@ function isStaleObjectiveResponse(current: Objective, incoming: Objective): bool
  * 쓰기 응답의 목표를 화면에 반영한다 — 살아 있는 목표는 보드에, 완료로 보관된 목표는 읽어 둔 끝난 목표 목록의 그 줄에.
  * 끝난 목표를 아직 읽지 않은 Theater 는 건드리지 않는다(한 줄짜리 목록이 「읽음」으로 서지 않게).
  */
-export function applyObjectiveResponse(objective: Objective, targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+export function applyObjectiveResponse(objective: Objective, store: ServerStore | null): void {
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(objective.commodoreId)) return;
   const current = findAnyObjective(objective.id, store);
@@ -1346,7 +1305,7 @@ export function applyObjectiveResponse(objective: Objective, targetStore?: Serve
   if (archivedUpdated) {
     bucket.finishedRevision += 1; noteFinished();
   }
-  upsertObjectiveLocally(objective, undefined, store);
+  upsertObjectiveLocally(objective, store);
 }
 
 /** 목표 상태나 끝난 목표가 바뀌면 깨운다. */
@@ -1356,8 +1315,8 @@ export function subscribeObjectiveOrFinished(listener: () => void): () => void {
   return () => { off(); finishedListeners.delete(listener); };
 }
 
-export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function forgetObjectiveOwner(commodoreId: string, store: ServerStore | null): void {
+  const bucket = getBucket(store);
   bucket.removedOwners.add(commodoreId);
   const archivedOwned = [...bucket.archivedById.values()].filter((objective) => objective.commodoreId === commodoreId);
   const ids = new Set([
@@ -1375,17 +1334,18 @@ export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerSt
     bucket.describing.delete(id);
     bucket.unknownToServer.delete(id);
     bucket.described.delete(id);
-    forgetObjectiveFollowups(id, targetStore);
+    forgetObjectiveFollowups(id, store);
     rememberObjectiveLocation(bucket, id, "deleted");
   }
   bucket.removedOwnerObjectiveIds.set(commodoreId, ids);
   bucket.objectiveRecordsSnapshot = bucket.objectiveRecordsSnapshot.filter((row) => row.commodoreId !== commodoreId);
-  if (bucket.reveal && ids.has(bucket.reveal.objectiveId)) bucket.reveal = null;
+  const pending = landing();
+  if (pending.reveal && ids.has(pending.reveal.objectiveId)) pending.reveal = null;
   bucket.finishedRevision += 1; bucket.describedRevision += 1; noteFinished(); notify(); notifyViews();
 }
 
-export function readBoard(commodoreId: string | null, targetStore?: ServerStore | null): OwnerState {
-  return commodoreId ? getBucket(targetStore).boards.get(commodoreId) ?? EMPTY : EMPTY;
+export function readBoard(commodoreId: string | null, store: ServerStore | null): OwnerState {
+  return commodoreId ? getBucket(store).boards.get(commodoreId) ?? EMPTY : EMPTY;
 }
 
 /**
@@ -1393,9 +1353,8 @@ export function readBoard(commodoreId: string | null, targetStore?: ServerStore 
  * objectives 기능이 설치되지 않았거나 소유자가 비었거나 제거·정리된 경우, 또는 보드를 이미 읽었거나
  * 일시 실패·저하 상태면 `true`(확정), 첫 방문 직후 첫 `/objectives/state` 응답을 기다리는 동안에만 `false`(`unknown`)다.
  */
-export function isObjectiveBoardSettled(commodoreId: string | null | undefined, targetStore?: ServerStore | null): boolean {
+export function isObjectiveBoardSettled(commodoreId: string | null | undefined, store: ServerStore | null): boolean {
   if (!commodoreId || installed === null) return true;
-  const store = resolveStore(targetStore);
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return true;
   if (bucket.boards.get(commodoreId)?.loaded) return true;
@@ -1404,17 +1363,17 @@ export function isObjectiveBoardSettled(commodoreId: string | null | undefined, 
 }
 
 export function useObjectiveBoard(commodoreId: string | null): OwnerState {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   return useSyncExternalStore(
     subscribeObjective,
-    () => readBoard(commodoreId, activeServer ?? undefined),
-    () => readBoard(commodoreId, activeServer ?? undefined),
+    () => readBoard(commodoreId, machine),
+    () => readBoard(commodoreId, machine),
   );
 }
 
 /** 모든 사령관의 살아 있는(미보관·미제거) 목표 목록 — 지휘판이 단일 원천으로 구독한다. */
-export function readAllObjectives(targetStore?: ServerStore | null): readonly Objective[] {
-  const bucket = getBucket(targetStore);
+export function readAllObjectives(store: ServerStore | null): readonly Objective[] {
+  const bucket = getBucket(store);
   if (bucket.allObjectivesCachedRev === bucket.boardsRevision) return bucket.allObjectivesSnapshot;
   const out: Objective[] = [];
   for (const state of bucket.boards.values()) {
@@ -1428,17 +1387,17 @@ export function readAllObjectives(targetStore?: ServerStore | null): readonly Ob
 }
 
 export function useAllObjectives(): readonly Objective[] {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   return useSyncExternalStore(
     subscribeObjective,
-    () => readAllObjectives(activeServer ?? undefined),
-    () => readAllObjectives(activeServer ?? undefined),
+    () => readAllObjectives(machine),
+    () => readAllObjectives(machine),
   );
 }
 
 /** 일반 목록의 Objective 과, 목표가 가리키는 보관 Objective 의 describe 요약. 참조는 바뀔 때만 새로 만든다. */
-export function objectiveRecordSummaries(targetStore?: ServerStore | null): readonly ConsoleObjectiveSummary[] {
-  const bucket = getBucket(targetStore);
+export function objectiveRecordSummaries(store: ServerStore | null): readonly ConsoleObjectiveSummary[] {
+  const bucket = getBucket(store);
   if (bucket.combinedSource?.active === bucket.objectiveRecordsSnapshot && bucket.combinedSource.revision === bucket.describedRevision) {
     return bucket.combinedSnapshot;
   }
@@ -1452,17 +1411,18 @@ export function objectiveRecordSummaries(targetStore?: ServerStore | null): read
  * 일반 목록의 Objective 만 — 보관 describe 요약을 뺀다. 보드의 정체 관측은 이것만 본다: 서버는 보관된 Objective 의 관측 세션을
  * 지워 관측 없음(null)으로 판정하므로, 화면용 「ended」 고정값을 휴면 관측으로 세면 클라이언트에만 거짓 정체가 선다.
  */
-export function listedObjectiveSummaries(targetStore?: ServerStore | null): readonly ConsoleObjectiveSummary[] {
-  return getBucket(targetStore).objectiveRecordsSnapshot;
+export function listedObjectiveSummaries(store: ServerStore | null): readonly ConsoleObjectiveSummary[] {
+  return getBucket(store).objectiveRecordsSnapshot;
 }
 
+/** `server`를 주면 감싼 머신 대신 그 머신에서 읽는다. */
 export function useObjectiveSummaries(server?: ServerStore | null): readonly ConsoleObjectiveSummary[] {
-  const contextServer = useOptionalActiveServerStore();
-  const activeServer = server ?? contextServer;
+  const scoped = useMachine();
+  const machine = server ?? scoped;
   return useSyncExternalStore(
     subscribeObjective,
-    () => objectiveRecordSummaries(activeServer ?? undefined),
-    () => objectiveRecordSummaries(activeServer ?? undefined),
+    () => objectiveRecordSummaries(machine),
+    () => objectiveRecordSummaries(machine),
   );
 }
 
@@ -1479,43 +1439,38 @@ export function activeObjectiveId(): string | null {
   return installed?.consoleState.getActiveObjectiveId() ?? null;
 }
 
-/** 런타임 축의 신뢰도 — `ready` 가 아니면 요약 활동은 관측이 아니라 폴백이다. 구버전 호스트는 `ready` 로 읽는다. */
-export function runtimeHydration(targetStore?: ServerStore | null): ObjectiveRuntimeHydration {
-  if (targetStore && targetStore !== getActiveServer()) return getServerConsoleState(targetStore).objectiveRecordRuntimeHydration;
-  return installed?.consoleState.getObjectiveRuntimeHydration?.() ?? "ready";
+/** 런타임 축의 신뢰도 — `ready` 가 아니면 요약 활동은 관측이 아니라 폴백이다. */
+export function runtimeHydration(store: ServerStore | null): ObjectiveRuntimeHydration {
+  return getServerConsoleState(store).objectiveRecordRuntimeHydration;
 }
 
 /** 목표 상세 화면이 열릴 때 집는 착지 대상. */
-export function revealObjective(target: { objectiveId: string }, targetStore?: ServerStore | null): void {
-  getBucket(targetStore).reveal = { ...target, at: Date.now() };
+export function revealObjective(target: { objectiveId: string }, store: ServerStore | null): void {
+  landing().reveal = { ...target, server: store, at: Date.now() };
   notify();
 }
-export function takeReveal(targetStore?: ServerStore | null): RevealTarget | null {
-  const bucket = getBucket(targetStore);
+export function takeReveal(): RevealTarget | null {
+  const bucket = landing();
   const current = bucket.reveal;
   bucket.reveal = null;
   return current;
 }
 export function useReveal(): RevealTarget | null {
-  const activeServer = useOptionalActiveServerStore();
-  return useSyncExternalStore(
-    subscribeObjective,
-    () => getBucket(activeServer ?? undefined).reveal,
-    () => getBucket(activeServer ?? undefined).reveal,
-  );
+  const read = () => landing().reveal;
+  return useSyncExternalStore(subscribeObjective, read, read);
 }
 
-export function readOwnerView(commodoreId: string | null, targetStore?: ServerStore | null): ObjectiveViewState {
-  return (commodoreId ? getBucket(targetStore).views.get(commodoreId) : undefined) ?? VIEW_DEFAULT;
+export function readOwnerView(commodoreId: string | null, store: ServerStore | null): ObjectiveViewState {
+  return (commodoreId ? getBucket(store).views.get(commodoreId) : undefined) ?? VIEW_DEFAULT;
 }
 export function patchOwnerView(
   commodoreId: string | null,
   patch: (current: ObjectiveViewState) => Partial<ObjectiveViewState>,
-  targetStore?: ServerStore | null,
+  store: ServerStore | null,
 ): void {
-  const bucket = getBucket(targetStore);
+  const bucket = getBucket(store);
   if (!commodoreId || bucket.removedOwners.has(commodoreId)) return;
-  const current = readOwnerView(commodoreId, targetStore);
+  const current = readOwnerView(commodoreId, store);
   const next = { ...current, ...patch(current) };
   if (next.detailTab === current.detailTab) return;
   bucket.views.set(commodoreId, next);
@@ -1526,87 +1481,62 @@ export function subscribeObjectiveView(listener: () => void): () => void {
   return () => { viewListeners.delete(listener); };
 }
 export function useOwnerView(commodoreId: string | null): ObjectiveViewState {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   return useSyncExternalStore(
     subscribeObjectiveView,
-    () => readOwnerView(commodoreId, activeServer ?? undefined),
-    () => readOwnerView(commodoreId, activeServer ?? undefined),
+    () => readOwnerView(commodoreId, machine),
+    () => readOwnerView(commodoreId, machine),
   );
 }
 
-objectivesBucket.subscribeActive((store, reason, previousStore) => {
-  if (reason === "initial") return;
-  if (previousStore !== null && previousStore !== store) {
-    const prevBucket = objectivesBucket.peek(previousStore);
-    if (prevBucket && !isServerLive(previousStore)) clearRetryTimer(prevBucket);
-  }
-  const bucket = getBucket(store);
-  if (installed && store && isServerBootAuthorized(store)) {
-    bucket.objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true });
-    bucket.listedCommodores = new Set(listedCommodoreIds());
-    bucket.previousObjective = installed.consoleState.getSelectedObjectiveId?.() ?? installed.consoleState.getActiveObjectiveId() ?? null;
-    bucket.lastConnection = installed.consoleState.getConnection?.() ?? "live";
-    loadRegisteredTheaters(installed.api, store);
-    reconcileObjectiveRecords(installed.api, store);
-    describeMissingObjectiveRecords(store);
-    scheduleRetry(bucket, store);
-  }
-  notify();
-  noteFinished();
-  notifyViews();
-});
-
 const ACCESS_ARRIVAL_TIMEOUT_MS = 5_000;
 
-export function focusObjective(objectiveId: string): void {
+/** `store`는 그 목표가 사는 머신이다. */
+export function focusObjective(objectiveId: string, store: ServerStore | null): void {
   // 착지는 Snap 전체다 — 스냅할 수 없는 모드·화면에서는 호스트가 같은 일반 이동으로 폴백한다.
   // 확장 표면은 코어 이동이 그때 정리한다. 여기서 자기 표면만 닫으면 옆 페인이 무대를 덮은 채 남는다.
   // 보관 세션은 복원이 끝난 뒤의 focus 가 그 정리를 하므로, 기다리는 동안 표면이 열려 있는 것은 그대로 둔다.
   const host = installed;
   if (!host) return;
-  const present = () => host.consoleState.getObjectiveRecords({ nested: true }).some((objectiveRecord) => objectiveRecord.id === objectiveId);
-  if (present() || getBucket().described.get(objectiveId) === null) {
+  const present = () => recordsOf(store).some((objectiveRecord) => objectiveRecord.id === objectiveId);
+  if (present() || getBucket(store).described.get(objectiveId) === null) {
     host.objectiveRecords.focus(objectiveId, { snap: "full" });
     return;
   }
   // 보관된 세션이다 — 여는 것 자체가 다시 쓰겠다는 뜻이므로 Core 가 그 Cluster 를 조용히 휴면으로 되돌린 뒤 연다.
   // 표시는 없다. 복원된 노드는 사건으로 일반 목록에 도착하므로, 도착을 기다렸다가 옮겨 간다.
-  const originStore = getActiveServer();
-  void accessObjective(objectiveId, "open", undefined, originStore)
-    .then(() => {
-      if (getActiveServer() !== originStore) return;
-      return new Promise<void>((resolve) => {
-        if (present()) { resolve(); return; }
-        const timer = setTimeout(() => { off(); resolve(); }, ACCESS_ARRIVAL_TIMEOUT_MS);
-        const off = host.consoleState.subscribe(() => {
-          if (getActiveServer() !== originStore || present()) {
-            clearTimeout(timer);
-            off();
-            resolve();
-          }
-        });
+  void accessObjective(objectiveId, "open", undefined, store)
+    .then(() => new Promise<void>((resolve) => {
+      if (present()) { resolve(); return; }
+      const timer = setTimeout(() => { off(); resolve(); }, ACCESS_ARRIVAL_TIMEOUT_MS);
+      const off = subscribeServerConsoleState(store, () => {
+        if (!isFleetMachine(store) || present()) {
+          clearTimeout(timer);
+          off();
+          resolve();
+        }
       });
-    })
-    .then(() => { if (getActiveServer() === originStore && present()) host.objectiveRecords.focus(objectiveId, { snap: "full" }); })
+    }))
+    .then(() => { if (isFleetMachine(store) && present()) host.objectiveRecords.focus(objectiveId, { snap: "full" }); })
     .catch(() => { /* 복원하지 못하면 그 자리에 머문다 — 줄은 그대로 휴면으로 남는다 */ });
 }
 
 /** 목표 대화로만 이동한다 — 우측 사이드바를 열거나 바꾸지 않는다. */
-export function openObjectiveFromCluster(theaterId?: string, objectiveId?: string): void {
+export function openObjectiveFromCluster(theaterId: string | undefined, objectiveId: string | undefined, store: ServerStore | null): void {
   if (!objectiveId) return;
-  const objective = findAnyObjective(objectiveId);
+  const objective = findAnyObjective(objectiveId, store);
   if (installed && !installed.conversation?.isActive()) {
-    openObjectiveOnPhone(objectiveId, theaterId ?? objective?.theaterId);
+    openObjectiveOnPhone(objectiveId, theaterId ?? objective?.theaterId, store);
     return;
   }
-  showObjectiveConversation(objectiveId, theaterId ?? objective?.theaterId ?? "");
+  showObjectiveConversation(objectiveId, theaterId ?? objective?.theaterId ?? "", store);
 }
 
 /** 지금 화면이 가리키는 사령관의 살아 있는 명단이 바뀌었으면 폰 「보관한 완료 N」을 다시 읽는다. */
-export function followMobileFinishedObjectives(targetStore?: ServerStore | null): void {
-  const store = resolveStore(targetStore);
+export function followMobileFinishedObjectives(): void {
   const commodoreId = viewedCommodoreId();
   if (!commodoreId) return;
+  const store = serverOfCommodore(commodoreId);
   const bucket = getBucket(store);
   const state = bucket.boards.get(commodoreId);
   if (!state?.loaded) return;
@@ -1621,28 +1551,28 @@ export function followMobileFinishedObjectives(targetStore?: ServerStore | null)
  * 정보 화면 「목표」 탭(호스트가 `mobile.conversationPane` 으로 `rail.open(id, { objectiveId })` 를 받는다), 없으면 목표 화면(칩 없는 목적지)이
  * 그 목표를 연다. reveal 은 두 착지가 같이 집는다 — 탭이 서지 못해 호스트가 목표 화면으로 돌려도 같은 목표가 선다.
  */
-export function openObjectiveOnPhone(objectiveId: string, theaterId?: string): void {
+export function openObjectiveOnPhone(objectiveId: string, theaterId: string | undefined, store: ServerStore | null): void {
   const host = installed;
   if (!host) return;
-  const objective = findAnyObjective(objectiveId);
+  const objective = findAnyObjective(objectiveId, store);
   // 이미 아는 목표는 사령관/홈 문맥을 덮어쓰지 않고 바로 목표 화면을 연다.
   if (theaterId && objective === null) host.consoleState.viewTheater?.(theaterId);
-  revealObjective({ objectiveId });
+  revealObjective({ objectiveId }, store);
   host.rail.open("objectives", { objectiveId });
 }
 
-function showObjectiveConversation(objectiveId: string, theaterId: string): boolean {
+function showObjectiveConversation(objectiveId: string, theaterId: string, store: ServerStore | null): boolean {
   const host = installed;
   const conversation = host?.conversation;
   if (!host || !conversation?.isActive()) return false;
-  const objective = findAnyObjective(objectiveId);
-  const summary = listedObjectiveSummaries().find((item) => item.id === objectiveId);
-  const hasLiveRecord = host.consoleState.getObjectiveRecords({ nested: true }).some((objectiveRecord) => objectiveRecord.id === objectiveId);
+  const objective = findAnyObjective(objectiveId, store);
+  const summary = listedObjectiveSummaries(store).find((item) => item.id === objectiveId);
+  const hasLiveRecord = recordsOf(store).some((objectiveRecord) => objectiveRecord.id === objectiveId);
   if (hasLiveRecord && (!objective || objective.done !== null || isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity))) {
     host.objectiveRecords.focus(objectiveId, { snap: "full" });
     return true;
   }
   if (!objective || (!objective.archived && objective.commander.started && !objective.done)) return false;
   // 목표의 theaterId 는 등록 Theater 가 아니다 — 호스트가 오른쪽 패널·도구모음의 Theater 를 사령관으로 고르게 함께 싣는다.
-  return conversation.open(FRESH_SURFACE_ID, { objectiveId, theaterId, commodoreId: objective.commodoreId });
+  return conversation.open(FRESH_SURFACE_ID, { objectiveId, theaterId, commodoreId: objective.commodoreId }, store);
 }

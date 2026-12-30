@@ -5,9 +5,8 @@ import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFileChunk, SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { sharedChunkUrl, sharedFileUrl } from "./file-urls.js";
@@ -267,32 +266,31 @@ function useResultText(source: string | { readonly text: string } | null, name: 
 
 /** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
 export function EvidenceTextContent({ t, src, name, plain = false }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean }) {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
     setLoaded(null);
-    requestServer(src, { signal: controller.signal }, originStore)
+    requestTo(machine, src, { signal: controller.signal })
       .then(async (response) => {
-        if (controller.signal.aborted || !isServerLive(originStore)) return;
+        if (controller.signal.aborted) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-          if (controller.signal.aborted || !isServerLive(originStore)) return;
+          if (controller.signal.aborted) return;
           setLoaded({ error: code });
           return;
         }
         const text = await response.text();
-        if (controller.signal.aborted || !isServerLive(originStore)) return;
+        if (controller.signal.aborted) return;
         setLoaded({ text });
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && isServerLive(originStore) && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+        if (!controller.signal.aborted && !isNoActiveConnectionError(error)) {
           setLoaded({ error: "network" });
         }
       });
     return () => controller.abort();
-  }, [src, activeServer]);
+  }, [src, machine]);
   const { mode, bodyRef, markup, onCopyCode } = useResultText(loaded && "text" in loaded ? loaded : null, name, plain, t);
   return loaded === null ? <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>
     : "error" in loaded ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: loaded.error })}</div>
@@ -332,7 +330,7 @@ export function SharedFileTextContent({
   readonly copiedLabel?: string;
   readonly loadMoreLabel?: string;
 }) {
-  const activeServer = useOptionalActiveServerStore();
+  const machine = useMachine();
   const decoderRef = useRef<TextDecoder | null>(null);
   const loadGenRef = useRef(0);
   const [text, setText] = useState<string | null>(null);
@@ -345,7 +343,6 @@ export function SharedFileTextContent({
 
   useEffect(() => {
     const controller = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
     const loadGen = loadGenRef.current + 1;
     loadGenRef.current = loadGen;
     decoderRef.current = null;
@@ -359,19 +356,15 @@ export function SharedFileTextContent({
     const loadInitial = async (): Promise<void> => {
       try {
         if (entry.bytes > SHARED_CHUNK_THRESHOLD_BYTES) {
-          const response = await requestServer(
-            sharedChunkUrl(objectiveId, entry.path, 0),
-            { signal: controller.signal },
-            originStore,
-          );
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+          const response = await requestTo(machine, sharedChunkUrl(objectiveId, entry.path, 0), { signal: controller.signal });
+          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
           if (!response.ok) {
             const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
             setError(code);
             return;
           }
           const chunk = (await response.json()) as SharedFileChunk;
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
           const decoder = new TextDecoder("utf-8", { fatal: false });
           decoderRef.current = decoder;
           setText(decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null }));
@@ -379,25 +372,17 @@ export function SharedFileTextContent({
           setVersion(chunk.version);
           return;
         }
-        const response = await requestServer(
-          sharedFileUrl(objectiveId, entry.path),
-          { signal: controller.signal },
-          originStore,
-        );
-        if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+        const response = await requestTo(machine, sharedFileUrl(objectiveId, entry.path), { signal: controller.signal });
+        if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
         if (response.status === 413) {
-          const chunkResp = await requestServer(
-            sharedChunkUrl(objectiveId, entry.path, 0),
-            { signal: controller.signal },
-            originStore,
-          );
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+          const chunkResp = await requestTo(machine, sharedChunkUrl(objectiveId, entry.path, 0), { signal: controller.signal });
+          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
           if (!chunkResp.ok) {
             setError(`http_${chunkResp.status}`);
             return;
           }
           const chunk = (await chunkResp.json()) as SharedFileChunk;
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
           const decoder = new TextDecoder("utf-8", { fatal: false });
           decoderRef.current = decoder;
           setText(decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null }));
@@ -411,33 +396,32 @@ export function SharedFileTextContent({
           return;
         }
         const body = await response.text();
-        if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+        if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
         setText(body);
       } catch (err: unknown) {
-        if (!controller.signal.aborted && loadGen === loadGenRef.current && isServerLive(originStore) && !isConnectionSwitchedError(err) && !isNoActiveConnectionError(err)) {
+        if (!controller.signal.aborted && loadGen === loadGenRef.current && !isNoActiveConnectionError(err)) {
           setError("network");
         }
       }
     };
     void loadInitial();
     return () => controller.abort();
-  }, [objectiveId, entry.path, entry.bytes, entry.modifiedAt, activeServer]);
+  }, [objectiveId, entry.path, entry.bytes, entry.modifiedAt, machine]);
 
   const handleLoadMore = useCallback(() => {
     if (loadingMore || nextOffset === null) return;
-    const originStore = activeServer ?? getActiveServer();
     const loadGen = loadGenRef.current;
     setLoadingMore(true);
-    void requestServer(sharedChunkUrl(objectiveId, entry.path, nextOffset, version), undefined, originStore)
+    void requestTo(machine, sharedChunkUrl(objectiveId, entry.path, nextOffset, version))
       .then(async (response) => {
-        if (loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+        if (loadGen !== loadGenRef.current) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code);
           return;
         }
         const chunk = (await response.json()) as SharedFileChunk;
-        if (loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
+        if (loadGen !== loadGenRef.current) return;
         const decoder = decoderRef.current ?? new TextDecoder("utf-8", { fatal: false });
         decoderRef.current = decoder;
         const decoded = decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null });
@@ -451,7 +435,7 @@ export function SharedFileTextContent({
       .finally(() => {
         if (loadGen === loadGenRef.current) setLoadingMore(false);
       });
-  }, [loadingMore, nextOffset, activeServer, objectiveId, entry.path, version]);
+  }, [loadingMore, nextOffset, machine, objectiveId, entry.path, version]);
 
   const { mode, bodyRef, markup, onCopyCode } = useResultText(text, name, plain, t);
 

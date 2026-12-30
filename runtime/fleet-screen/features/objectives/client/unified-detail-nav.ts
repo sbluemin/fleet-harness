@@ -1,11 +1,13 @@
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
-import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { findAnyObjective, loadObjective } from "./objectives-state.js";
+import { getFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { findAnyObjective, loadObjective, serverOfObjective } from "./objectives-state.js";
 
 export interface OpenObjectiveDetailRequest {
   readonly objectiveId: string;
   readonly commodoreId?: string;
+  /** 목표가 사는 머신. 모르면 함대에서 찾는다. */
+  readonly server?: ServerStore | null;
   readonly missionId?: string;
   readonly section?: "brief" | "members" | "criteria" | "missions" | "evidence" | "followup";
   readonly decisionTarget?: PersonHoldTarget;
@@ -36,19 +38,18 @@ export function registerObjectiveDetailOpener(opener: ObjectiveDetailOpener): ()
  */
 export function openObjectiveDetail(request: OpenObjectiveDetailRequest): void {
   const ticket = ++navigation;
-  if (jumpToMachine({ commodoreId: request.commodoreId, objectiveId: request.objectiveId })) return;
   const open = registeredOpener;
   if (!open) return;
-  const commodoreId = request.commodoreId ?? findAnyObjective(request.objectiveId)?.commodoreId;
+  const server = request.server ?? serverOfObjective(request.objectiveId);
+  const commodoreId = request.commodoreId ?? findAnyObjective(request.objectiveId, server)?.commodoreId;
   if (commodoreId) {
-    open({ ...request, commodoreId });
+    open({ ...request, commodoreId, server });
     return;
   }
-  // 소유자를 찾는 동안 다른 목표로 이동하거나 서버가 바뀌면 이전 응답으로 대화를 덮지 않는다.
-  const server = getActiveServer();
-  void loadObjective(request.objectiveId).then((loaded) => {
-    if (navigation === ticket && open === registeredOpener && server === getActiveServer() && !loaded.removed) {
-      open({ ...request, commodoreId: loaded.commodoreId });
-    }
-  }).catch(() => undefined);
+  // 소유자를 찾는 동안 다른 목표로 이동하면 이전 응답으로 대화를 덮지 않는다.
+  void Promise.any((server ? [server] : getFleetMachines()).map(async (machine) => ({ machine, loaded: await loadObjective(request.objectiveId, machine) })))
+    .then(({ machine, loaded }) => {
+      if (navigation === ticket && open === registeredOpener && !loaded.removed) open({ ...request, commodoreId: loaded.commodoreId, server: machine });
+    })
+    .catch(() => undefined);
 }

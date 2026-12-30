@@ -3,6 +3,7 @@ import { Fragment, useCallback, useMemo, type ReactNode } from "react";
 import { groupObjectiveCardRows } from "./commander-sort.js";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { openCommanderConversation } from "./commander-navigation.js";
 import { openCommanderRowMenu } from "../../../workbench/client/sidebar/commander-row-menu-store.js";
 import type { SideBarRowItem } from "../../../workbench/client/sidebar/side-bar-cluster-row.js";
@@ -14,10 +15,6 @@ import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../commodore/client/commodore-header.js";
 import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import "./commander-list.css";
-
-function showRowMenu(item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) {
-  openCommanderRowMenu({ item, anchor, returnFocus, focusFirst });
-}
 
 /** 고스트 목록의 두 줄 행·고정 정렬. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
 export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, showCommanderAvatar = true, compactObjective = false, completedSection, heading, roster = null }: {
@@ -40,8 +37,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly completedSection?: "rule" | "label";
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
   readonly heading?: ReactNode;
-  /** 화면의 상태 대신 명부가 보낸 줄을 그린다. 정렬과 표시 대상은 보낸 머신이 같은 판정으로 정했다. */
-  readonly roster?: { readonly entries: readonly RosterEntry[]; readonly more: number; readonly onOpen: (objectiveId: string) => void } | null;
+  /** 그 머신의 목표를 다 읽기 전에는 명부가 보낸 줄을 그린다. 정렬과 표시 대상은 보낸 머신이 같은 판정으로 정했다. */
+  readonly roster?: { readonly entries: readonly RosterEntry[]; readonly more: number } | null;
 }) {
   const t = useT();
   const { sorted } = useCommanderRows(commodoreId, selectedId);
@@ -51,10 +48,13 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   const groups = useMemo(() => (dividerMode !== "none" ? groupObjectiveCardRows(sorted) : null), [dividerMode, sorted]);
   const rows = roster ? roster.entries.map((entry) => entry.item) : groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
   const focus = useCallback((id: string, _opener: HTMLElement | undefined, item: SideBarRowItem) => {
-    if (roster) roster.onOpen(id);
-    else if (onSelect) onSelect(item);
+    if (onSelect) onSelect(item);
     else openCommanderConversation(commodoreId, id);
-  }, [commodoreId, onSelect, roster]);
+  }, [commodoreId, onSelect]);
+  const machine = useMachine();
+  const showRowMenu = useCallback((item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => {
+    openCommanderRowMenu({ item, server: machine, anchor, returnFocus, focusFirst });
+  }, [machine]);
   if (activeOnly && rows.length === 0) return null;
   const presentations = roster ? new Map(roster.entries.map((entry) => [entry.item, entry.presentation])) : null;
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
@@ -66,7 +66,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
         compactObjective={compactObjective && objectiveId !== null}
         onFocus={focus}
         presentation={presentations?.get(item)}
-        onContextMenu={roster ? undefined : onRowMenu ?? showRowMenu} />
+        onContextMenu={onRowMenu ?? showRowMenu} />
     </Fragment>;
   });
 

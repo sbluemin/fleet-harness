@@ -4,7 +4,7 @@ import type { ConversationConsultReply } from "../../execution/shared/conversati
 export { askObjectiveTitle } from "../../commodore/shared/contracts/client-helpers.js";
 import { isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { PERSON_HOLD_TARGETS, type ConsultationDeliveryState, type Objective, type ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { commanderMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { HandedFollowupCard } from "./handed-followups.js";
@@ -52,19 +52,15 @@ import { isCommodoreWaiting } from "@fleet-console/protocol/features/objectives/
 export {
   commodoreAliasOf,
   commodoreBoardOf,
-  commodoreIds,
   commodoreLanguage,
   commodoreRevision,
   installCommodoreHost,
   isCommodoreConversationActive,
   openAsks,
   openCommodoreConversation,
-  openCommodoreLog,
   openCommodoreMobile,
-  readCommodore,
   subscribeCommodore,
   subscribeCommodoreConversationActive,
-  useCommodoreBoard,
 } from "./commodore-host.js";
 
 /** 보드의 알림 전달 상태를 사람이 읽는 세 상태로 — 보내는 중은 아직 닿지 않았다. 작업 중인 지휘관에게도 바로 가므로 대기는 입력·권한 대기 같은 때뿐이다. */
@@ -99,7 +95,7 @@ function projectList(source: readonly Objective[]) { let hit = lists.get(source)
 const snapshots = new WeakMap<ReturnType<typeof readBoard>, CommodoreBoardSnapshot>();
 const NO_FINISHED: readonly CommodoreBoardObjective[] = [];
 function ObjectiveMark({ commodoreId, objectiveId, size }: { readonly commodoreId: string; readonly objectiveId: string; readonly size: number }) {
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const source = useSyncExternalStore(subscribeObjective, () => readBoard(commodoreId, server), () => readBoard(commodoreId, server));
   const readFinished = () => finishedObjectivesLoaded(commodoreId, server) ? finishedObjectives(commodoreId, server) : NO_FINISHED;
   useSyncExternalStore(subscribeFinishedObjectivesStore, readFinished, readFinished);

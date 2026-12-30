@@ -7,6 +7,10 @@ import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
 import type { GroupBoardActions } from "../../execution/shared/conversation/types.js";
 import type { ObjectiveCluster, ObjectiveClusterRow } from "../shared/objective-clusters.js";
+import { catchUpServer, ensureServerSseConnected } from "../../../core/client/src/integration/objective-records-sse.js";
+import { bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import * as state from "../client/objectives-state.js";
 import * as fresh from "../client/fresh-conversation.js";
 import { commodoreBoardOf, installCommodoreHost } from "../client/commodore-host.js";
@@ -21,6 +25,7 @@ import {
   installObjectiveState,
   loadFinishedObjectives,
   loadObjective,
+  serverOfObjective,
 } from "../client/objectives-state.js";
 
 const OBJECTIVE_CLUSTERS_VECTOR = JSON.parse(
@@ -96,6 +101,8 @@ describe("objective clusters projection contract", () => {
     let active = false;
     let alias: string | null = null;
     let stalled: string[] = [];
+    const server = createServerStore({ connection: createFakeServerConnection({ status: "closed" }), screenStorage: bindTestStorage().storage });
+    const unbind = bindFleetForTest(server);
     let notify = () => {};
     const dispose = installCommodoreHost({
       read: () => ({ active, stalled, view: { state: { alias } } }),
@@ -120,7 +127,7 @@ describe("objective clusters projection contract", () => {
       let signature = "";
       const check = (step: string) => {
         const full = clustersOf(owner.objectives, new Map(summaries.map((s) => [s.id, s.activity])),
-          (o) => o.commodoreId === viewed && o.id === selected, commodoreBoardOf, (id) => {
+          (o) => o.commodoreId === viewed && o.id === selected, (id) => commodoreBoardOf(id, null), (id) => {
             const summary = listed.find((s) => s.id === id);
             if (!ready || !summary) return null;
             const activity = summary.ownActivity ?? summary.activity;
@@ -133,11 +140,11 @@ describe("objective clusters projection contract", () => {
         const nextSignature = legacySignature(full);
         const changed = signature !== nextSignature;
         if (changed) published = full;
-        const actual = objectivesClusterSource.get();
+        const actual = objectivesClusterSource.get(server);
         expect(actual !== previous, step).toBe(changed);
         expect(legacySignature(actual), step).toBe(nextSignature);
         expect(JSON.stringify(actual), step).toBe(JSON.stringify(published));
-        expect(objectivesClusterSource.get(), step).toBe(actual);
+        expect(objectivesClusterSource.get(server), step).toBe(actual);
         signature = nextSignature;
         previous = actual;
         return actual;
@@ -221,10 +228,12 @@ describe("objective clusters projection contract", () => {
     } finally {
       vi.restoreAllMocks();
       dispose();
+      unbind();
+      server.dispose();
     }
   });
 
-  it("retains a fetched incomplete archived objective across finished-list reloads and reconciles it on reconnect", async () => {
+  it("retains a fetched incomplete archived objective on its own machine across finished-list reloads and reconciles it on reconnect", async () => {
     const archivedIncomplete: Objective = {
       ...OBJECTIVE_CLUSTERS_VECTOR.beforeDone,
       id: "obj-archived-open",
@@ -240,72 +249,63 @@ describe("objective clusters projection contract", () => {
       title: "단절 중 영구 삭제된 목표",
     };
     let purged = false;
-    const reconnectHandlers = new Set<() => void>();
-    const eventHandlers = new Map<string, (payload: unknown) => void>();
-    const dispose = installObjectiveState({
-      api: {
-        fetch: async (path: string, init?: RequestInit) => {
-          if (path.endsWith("/objective/get")) {
-            const body = JSON.parse(String(init?.body ?? "{}")) as { objectiveId?: string };
-            if (body.objectiveId === archivedIncomplete.id) {
-              return new Response(JSON.stringify({ objective: archivedIncomplete }), { status: 200 });
-            }
-            if (body.objectiveId === purgedWhileDisconnected.id && !purged) {
-              return new Response(JSON.stringify({ objective: purgedWhileDisconnected }), { status: 200 });
-            }
-            return new Response(JSON.stringify({ error: "unknown_objective" }), { status: 404 });
+    const connection = createFakeServerConnection({
+      id: "ssh", kind: "remote", accessPath: "ssh", status: "open",
+      onRequest: (path, init) => {
+        if (path.endsWith("/objective/get")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { objectiveId?: string };
+          if (body.objectiveId === archivedIncomplete.id) {
+            return new Response(JSON.stringify({ objective: archivedIncomplete }), { status: 200 });
           }
-          if (path.endsWith("/finished")) {
-            return new Response(JSON.stringify({ objectives: [] }), { status: 200 });
+          if (body.objectiveId === purgedWhileDisconnected.id && !purged) {
+            return new Response(JSON.stringify({ objective: purgedWhileDisconnected }), { status: 200 });
           }
-          return new Response(JSON.stringify({ objectives: [], launch: { available: true } }), { status: 200 });
-        },
+          return new Response(JSON.stringify({ error: "unknown_objective" }), { status: 404 });
+        }
+        if (path.endsWith("/finished")) {
+          return new Response(JSON.stringify({ objectives: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ objectives: [], launch: { available: true } }), { status: 200 });
       },
-      consoleEvents: {
-        subscribe: (channel: string, handler: (payload: unknown) => void) => {
-          eventHandlers.set(channel, handler);
-          return () => { eventHandlers.delete(channel); };
-        },
-        onReconnect: (handler: () => void) => {
-          reconnectHandlers.add(handler);
-          return () => { reconnectHandlers.delete(handler); };
-        },
-      },
-      consoleState: {
-        getObjectiveRecords: () => [],
-        getActiveObjectiveId: () => null,
-        subscribe: () => () => undefined,
-      },
-      objectiveRecords: { focus: () => undefined },
-      rail: { open: () => undefined },
-    } as never);
+    });
+    const storage = bindTestStorage().storage;
+    const lead = createServerStore({ connection: createFakeServerConnection({ id: "home", kind: "home", status: "closed" }), screenStorage: storage });
+    const server = createServerStore({ connection, screenStorage: storage });
+    const unbind = bindFleetForTest([lead, server]);
+    ensureServerSseConnected(server);
+    const dispose = installObjectiveState({ objectiveRecords: { focus: () => undefined }, rail: { open: () => undefined } } as never);
     try {
-      await loadObjective(archivedIncomplete.id);
-      await loadObjective(purgedWhileDisconnected.id);
-      expect(findAnyObjective(archivedIncomplete.id)?.title).toBe("보관된 미완료 목표");
-      expect(findAnyObjective(purgedWhileDisconnected.id)?.title).toBe("단절 중 영구 삭제된 목표");
-      expect(finishedObjectivesLoaded("comm-archive")).toBe(false);
-      expect(finishedObjectives("comm-archive")).toEqual([]);
+      await loadObjective(archivedIncomplete.id, server);
+      await loadObjective(purgedWhileDisconnected.id, server);
+      expect(findAnyObjective(archivedIncomplete.id, server)?.title).toBe("보관된 미완료 목표");
+      expect(findAnyObjective(purgedWhileDisconnected.id, server)?.title).toBe("단절 중 영구 삭제된 목표");
+      expect(findAnyObjective(archivedIncomplete.id, lead)).toBeNull();
+      expect(serverOfObjective(archivedIncomplete.id)).toBe(server);
+      expect(finishedObjectivesLoaded("comm-archive", server)).toBe(false);
+      expect(finishedObjectives("comm-archive", server)).toEqual([]);
 
       // `/finished`는 완료 후 보관된 목표만 내려주므로 빈 배열이 와도 단건 조회해 둔 미완료 보관 목표는 유지된다.
-      loadFinishedObjectives("comm-archive");
+      loadFinishedObjectives("comm-archive", server);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(finishedObjectivesLoaded("comm-archive")).toBe(true);
-      expect(finishedObjectives("comm-archive")).toEqual([]);
-      expect(findAnyObjective(archivedIncomplete.id)?.id).toBe(archivedIncomplete.id);
+      expect(finishedObjectivesLoaded("comm-archive", server)).toBe(true);
+      expect(finishedObjectives("comm-archive", server)).toEqual([]);
+      expect(findAnyObjective(archivedIncomplete.id, server)?.id).toBe(archivedIncomplete.id);
 
       // 단절 중 영구 삭제된 보관 목표는 재연결 시 제거되고, 살아 있는 미완료 보관 목표는 유지된다.
       purged = true;
-      for (const handler of reconnectHandlers) handler();
+      catchUpServer(server);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(findAnyObjective(purgedWhileDisconnected.id)).toBeNull();
-      expect(findAnyObjective(archivedIncomplete.id)?.id).toBe(archivedIncomplete.id);
+      expect(findAnyObjective(purgedWhileDisconnected.id, server)).toBeNull();
+      expect(findAnyObjective(archivedIncomplete.id, server)?.id).toBe(archivedIncomplete.id);
 
       // 실시간 영구 삭제 사건이 오면 단건 보관 캐시에서도 내려간다.
-      eventHandlers.get("objective:purged")?.({ objectiveId: archivedIncomplete.id });
-      expect(findAnyObjective(archivedIncomplete.id)).toBeNull();
+      connection.emitEvent("objective:purged", JSON.stringify({ objectiveId: archivedIncomplete.id }));
+      expect(findAnyObjective(archivedIncomplete.id, server)).toBeNull();
     } finally {
       dispose();
+      unbind();
+      server.dispose();
+      lead.dispose();
     }
   });
 

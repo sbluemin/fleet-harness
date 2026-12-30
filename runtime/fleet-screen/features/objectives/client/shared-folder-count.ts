@@ -2,12 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { OBJECTIVE_CHANNEL, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
-import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { sharedListUrl } from "./file-urls.js";
 
 /**
@@ -16,75 +15,62 @@ import { sharedListUrl } from "./file-urls.js";
  * 값이 null 이면 아직 모르거나 읽지 못한 것이다 — 비었다고 단정하지 않는다.
  */
 const MAX_COUNT_CACHE = 256;
-const countById = new Map<string, number | null>();
-let fetchedObjectives = new WeakSet<Objective>();
-const pending = new Map<string, Objective>();
-const listeners = new Set<() => void>();
-let version = 0;
-let switchGeneration = 0;
-
-function publish(): void {
-  version += 1;
-  for (const listener of listeners) listener();
+interface CountBucket {
+  readonly counts: Map<string, number | null>;
+  readonly fetched: WeakSet<Objective>;
+  readonly pending: Map<string, Objective>;
 }
-
-function rememberCount(id: string, count: number | null): void {
-  countById.delete(id);
-  countById.set(id, count);
-  while (countById.size > MAX_COUNT_CACHE) {
-    const oldest = countById.keys().next().value;
-    if (oldest === undefined) break;
-    countById.delete(oldest);
-  }
-}
-
-registerConnectionSwitchReset("objectives:shared-folder-count", () => {
-  switchGeneration += 1;
-  fetchedObjectives = new WeakSet<Objective>();
-  if (countById.size === 0 && pending.size === 0) return;
-  countById.clear();
-  pending.clear();
-  publish();
+const buckets = createServerBucket<CountBucket>({
+  key: "objectives:shared-folder-count",
+  create: () => ({ counts: new Map(), fetched: new WeakSet(), pending: new Map() }),
+  dispose: (bucket) => { bucket.counts.clear(); bucket.pending.clear(); },
 });
+const listeners = new Set<() => void>();
 
-function load(objective: Objective, fresh = false): void {
-  const id = objective.id;
-  if ((!fresh && fetchedObjectives.has(objective) && countById.has(id)) || pending.get(id) === objective) return;
-  const capturedGeneration = switchGeneration;
-  const originStore = getActiveServer();
-  pending.set(id, objective);
-  requestServer(sharedListUrl(id), undefined, originStore)
+function rememberCount({ counts }: CountBucket, id: string, count: number | null): void {
+  counts.delete(id);
+  counts.set(id, count);
+  while (counts.size > MAX_COUNT_CACHE) {
+    const oldest = counts.keys().next().value;
+    if (oldest === undefined) break;
+    counts.delete(oldest);
+  }
+  for (const listener of [...listeners]) listener();
+}
+
+function load(objective: Objective, server: ServerStore | null, fresh = false): void {
+  const { id } = objective;
+  const bucket = buckets.of(server);
+  if ((!fresh && bucket.fetched.has(objective) && bucket.counts.has(id)) || bucket.pending.get(id) === objective) return;
+  bucket.pending.set(id, objective);
+  requestTo(server, sharedListUrl(id))
     .then(async (response) => {
       if (!response.ok) throw new Error(`http_${response.status}`);
-      return (await response.json()) as SharedFolderList;
+      return ((await response.json()) as SharedFolderList).entries.length;
     })
-    .then(
-      (list) => ({ count: list.entries.length }) as { readonly count: number | null } | null,
-      (error: unknown) => (isNoActiveConnectionError(error) ? null : { count: null }),
-    )
-    .then((entry) => {
-      const isCurrentPending = pending.get(id) === objective;
-      if (isCurrentPending) pending.delete(id);
-      if (capturedGeneration !== switchGeneration || originStore !== getActiveServer() || !isCurrentPending) return;
-      if (entry === null) return;
-      fetchedObjectives.add(objective);
-      rememberCount(id, entry.count);
-      publish();
+    .catch((error: unknown) => isNoActiveConnectionError(error) ? undefined : null)
+    .then((count) => {
+      if (bucket.pending.get(id) !== objective) return;
+      bucket.pending.delete(id);
+      if (count === undefined) return;
+      bucket.fetched.add(objective);
+      rememberCount(bucket, id, count);
     });
 }
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-const snapshot = () => version;
 
 /** objective 가 null 이거나 armed 가 아니면 읽지 않는다. 이미 읽은 값은 armed 와 무관하게 돌려준다(오래됐어도 다시 읽는 동안 유지). */
 export function useSharedFileCount(objective: Objective | null, armed: boolean): number | null {
-  useSyncExternalStore(subscribe, snapshot, snapshot);
-  useEffect(() => { if (armed && objective !== null) load(objective); }, [armed, objective]);
+  const machine = useMachine();
+  const read = () => (objective === null ? null : buckets.of(machine).counts.get(objective.id) ?? null);
+  const count = useSyncExternalStore(subscribe, read, read);
+  useEffect(() => { if (armed && objective !== null) load(objective, machine); }, [armed, objective, machine]);
   // 파일은 보드 방송 없이도 늘어난다 — 행을 새로 가리키거나 펼칠 때마다 한 번 다시 읽는다.
   const latest = useRef(objective);
   latest.current = objective;
-  useEffect(() => { if (armed && latest.current !== null) load(latest.current, true); }, [armed]);
-  return objective === null ? null : countById.get(objective.id) ?? null;
+  useEffect(() => { if (armed && latest.current !== null) load(latest.current, machine, true); }, [armed, machine]);
+  return count;
 }
 
 type Load = { readonly server: ServerStore; readonly objectiveId: string; readonly list: SharedFolderList | null; readonly failed: boolean };
@@ -102,18 +88,17 @@ function sameList(previous: SharedFolderList, next: SharedFolderList): boolean {
  * boardUpdatedAt 이 그대로인 방송도 있고, 같은 변경의 HTTP 응답도 목표 객체를 교체한다.
  */
 export function useSharedFolder(objective: Objective | null, open: boolean): { readonly list: SharedFolderList | null; readonly failed: boolean } {
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const objectiveId = objective?.id;
   const [load, setLoad] = useState<Load | null>(null);
   useEffect(() => {
     if (!open || !objectiveId || !server) return;
     let disposed = false;
-    const isCurrent = () => !disposed && isServerLive(server);
     let displayed: SharedFolderList | null = null;
     let request: AbortController | null = null;
     let dirty = false;
     const refresh = async () => {
-      if (!isCurrent()) return;
+      if (disposed) return;
       if (request) {
         dirty = true;
         return;
@@ -122,30 +107,29 @@ export function useSharedFolder(objective: Objective | null, open: boolean): { r
         request = new AbortController();
         dirty = false;
         try {
-          const response = await requestServer(sharedListUrl(objectiveId), { signal: request.signal }, server);
+          const response = await requestTo(server, sharedListUrl(objectiveId), { signal: request.signal });
           if (!response.ok) throw new Error(`http_${response.status}`);
           const list = (await response.json()) as SharedFolderList;
           // 방송이 조회보다 잦아도 성공한 목록은 바로 보여 준다.
-          if (isCurrent() && (!displayed || !sameList(displayed, list))) {
+          if (!disposed && (!displayed || !sameList(displayed, list))) {
             displayed = list;
             setLoad({ server, objectiveId, list, failed: false });
           }
         } catch (error) {
-          if (isCurrent() && !dirty && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+          if (!disposed && !dirty && !isNoActiveConnectionError(error)) {
             displayed = null;
             setLoad({ server, objectiveId, list: null, failed: true });
           }
         }
         // 읽는 사이의 방송은 한 번으로 합친다. 실패한 읽기도 뒤의 갱신을 잃지 않는다.
-      } while (dirty && isCurrent());
+      } while (dirty && !disposed);
       request = null;
     };
-    const offUpdate = subscribeLiveConsoleChannel(OBJECTIVE_CHANNEL, (payload, origin) => {
-      if (origin !== server) return;
+    const offUpdate = subscribeServerConsoleChannel(server, OBJECTIVE_CHANNEL, (payload) => {
       const event = payload as ObjectiveEvent | null;
       if (event?.op === "upsert" && event.objectiveId === objectiveId) void refresh();
     });
-    const offReconnect = subscribeLiveConsoleReconnect((origin) => { if (origin === server) void refresh(); });
+    const offReconnect = subscribeServerConsoleReconnect(server, () => { void refresh(); });
     void refresh();
     return () => {
       disposed = true;

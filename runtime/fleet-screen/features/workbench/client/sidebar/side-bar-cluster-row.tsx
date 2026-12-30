@@ -1,5 +1,5 @@
 import { SwarmGlyph, modeLabel, useReferenceMode } from "../../../objectives/client/swarm-glyph.js";
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -8,12 +8,12 @@ import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/ty
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { objectiveRecordMarkLabel, resolveObjectiveActivity, resolveObjectiveMarkVisual, type ObjectiveActivityVisual, type ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
-import { getIdleArrivalIds } from "../../../execution/client/objective-marks.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../execution/client/avatar-activity.js";
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
-import { getState, sortObjectiveRecordsByOrder, subscribe } from "../../../../core/client/src/integration/store.js";
+import { getServerConsoleState, sortObjectiveRecordsByOrder, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
 import { subscribeSideBarObjectiveAction } from "./interaction.js";
 import { pointOnText } from "./objective-records-side-bar-hit-test.js";
@@ -57,6 +57,7 @@ export function buildTheaterEntries({
   activeObjectiveId,
   objectiveRecordNotifications,
   objectiveRecordRuntime,
+  idleArrivalIds,
 }: {
   readonly theaterId: string;
   readonly objectiveRecords: readonly ObjectiveRecord[];
@@ -64,8 +65,8 @@ export function buildTheaterEntries({
   readonly activeObjectiveId: string | null;
   readonly objectiveRecordNotifications: Readonly<Record<string, ObjectiveNotification>>;
   readonly objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>;
+  readonly idleArrivalIds: ReadonlySet<string>;
 }): SideBarEntry[] {
-  const idleArrivalIds = getIdleArrivalIds();
   return sortObjectiveRecordsByOrder(
     objectiveRecords.filter((objectiveRecord) => objectiveRecord.commodoreId === theaterId),
     objectiveRecordOrder,
@@ -701,16 +702,17 @@ function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, si
   // 미니는 그 줄 지휘관의 실제 구성원만 — `fold` 에는 뿌리(지휘관) 자신이 함께 들 수 있고 구성원은 사이드바 목록에 없을 수 있으므로,
   // 묶음의 구성원 목록에서 뿌리를 빼고 상태는 사이드바 표식(있으면)과 런타임 활동에서 읽는다. 구성원이 없는 줄(단독 Objective)은
   // 미니 없이 제 크기로 선다.
+  const machine = useMachine();
   const readWorking = useMemo(() => {
     const foldMarks = new Map(item.fold.map((entry) => [entry.objectiveRecord.id, entry.mark ?? entry.status ?? "idle"] as const));
     const rootId = anchor?.objectiveRecord?.id ?? layout.cluster.root;
     const runtimeIds = layout.cluster.members
       .filter((member) => !member.pending && member.objectiveId !== rootId && !foldMarks.has(member.objectiveId))
       .map((member) => member.objectiveId);
-    let last: ReturnType<typeof getState> | undefined;
+    let last: ReturnType<typeof getServerConsoleState> | undefined;
     let previous: ReturnType<typeof clusterWorkingMembers> = [];
     return () => {
-      const state = getState();
+      const state = getServerConsoleState(machine);
       const before = last;
       last = state;
       // 접힌 표식은 행에서 온다. 런타임은 표식 없는 실제 구성원만 읽는다.
@@ -722,8 +724,9 @@ function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, si
         entry.objectiveRecord !== previous[i]!.objectiveRecord || entry.mark !== previous[i]!.mark)) previous = next;
       return previous;
     };
-  }, [item, anchor, layout]);
-  const working = useSyncExternalStore(subscribe, readWorking, readWorking);
+  }, [item, anchor, layout, machine]);
+  const onState = useCallback((listener: () => void) => subscribeServerConsoleState(machine, listener), [machine]);
+  const working = useSyncExternalStore(onState, readWorking, readWorking);
   // 같은 얼굴·구성원을 행 크기에 맞춰 그린다.
   const size = working.length > 0 ? Math.round(full * 26 / 30) : full;
   // 사령관이 직접 묻는 줄은 그 Theater 사령관의 얼굴로 선다 — 지휘관 묶음이 아니다.

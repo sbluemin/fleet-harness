@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { criterionSealed, type ObjectiveCriterion, type SealedVideo } from "@fleet-console/protocol/features/objectives/shared/types";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { sealedVideoUrl } from "./file-urls.js";
 import type { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
@@ -17,7 +17,7 @@ export const voyageStateLabel = (criterion: ObjectiveCriterion, t: T): string =>
 
 /** 봉인한 동영상 — 그 자리에서 재생한다. 브라우저가 틀지 못하는 형식이면 내려받기만 남긴다. */
 export function SealedVideoPlayer({ objectiveId, video, t }: { readonly objectiveId: string; readonly video: SealedVideo; readonly t: T }) {
-  const server = useOptionalActiveServerStore();
+  const server = useMachine();
   const [failed, setFailed] = useState(false);
   const url = (download: boolean) => { const path = sealedVideoUrl(objectiveId, video.id, download); return server?.mediaUrl(path) ?? path; };
   const title = video.label ?? video.name;

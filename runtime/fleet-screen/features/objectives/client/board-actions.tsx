@@ -27,6 +27,8 @@ import {
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { localized } from "./launch-control.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { findAnyObjective, listedObjectiveSummaries, objectivesApi, post, readBoard, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 type T = Translate<ObjectiveMessageKey>;
@@ -137,20 +139,17 @@ interface BoardLive {
 
 const shown = (activity: string | undefined): string => (activity === undefined ? "closed" : activity === "background" ? "running" : activity);
 
-function liveOf(objective: Objective): BoardLive {
-  const summaries = listedObjectiveSummaries();
+function liveOf(objective: Objective, server: ServerStore | null): BoardLive {
+  const summaries = listedObjectiveSummaries(server);
   const byId = new Map(summaries.map((summary) => [summary.id, summary]));
   const commander = byId.get(objective.id);
   return {
     commander: shown(commander ? commander.ownActivity ?? commander.activity : undefined),
     member: (objectiveId) => shown(byId.get(objectiveId)?.activity),
     // 보관된 완료 목표는 살아 있는 목록에 없다 — 목록이 아니라 그 Theater 의 기동 가능 여부를 읽는다.
-    launchAvailable: readBoard(objective.commodoreId).launchAvailable,
+    launchAvailable: readBoard(objective.commodoreId, server).launchAvailable,
   };
 }
-
-/** 살아 있는 목록에서, 없으면 읽어 둔 끝난 목표(보관)에서 — 완료 화면의 범위 넓히기도 같은 레코드로 보낸다. */
-const findObjective = (objectiveId: string): Objective | null => findAnyObjective(objectiveId);
 
 function choicesOf(objective: Objective, live: BoardLive) {
   const done = objective.done;
@@ -166,11 +165,8 @@ function choicesOf(objective: Objective, live: BoardLive) {
 // ── 계약 ──────────────────────────────────────────────────────────────────
 
 const language = (): "en" | "ko" => commodoreLanguage() ?? "en";
-const request = <R,>(path: string, body: Record<string, unknown>): Promise<R> => {
-  const api = objectivesApi();
-  if (!api) return Promise.reject(new Error("objectives_unavailable"));
-  return post<R>(api, path, { ...body, language: language() });
-};
+const request = <R,>(server: ServerStore | null, path: string, body: Record<string, unknown>): Promise<R> =>
+  objectivesApi(server) ? post<R>(server, path, { ...body, language: language() }) : Promise.reject(new Error("objectives_unavailable"));
 const failed = (error: unknown, talk: boolean): GroupBoardRunResult => ({ outcome: "failed", notice: {
   tone: "warn",
   text: (locale) => bandFailure(getT(locale), error, { message: false, talk }),
@@ -209,14 +205,14 @@ function actionOf(objective: Objective, key: IntentKey, primary: boolean, live: 
 }
 
 /** 제안 줄 앞의 한 줄 — 잠긴 개시, 구상 중의 중단 안내, 허용을 기다리는 참여자. */
-function noteOf(objective: Objective, choices: ReturnType<typeof choicesOf>, live: BoardLive): GroupBoardActions["note"] {
+function noteOf(objective: Objective, choices: ReturnType<typeof choicesOf>, live: BoardLive, server: ServerStore | null): GroupBoardActions["note"] {
   if (choices.gated) {
     const edited = objective.commander.started && (objective.edited?.kinds.length ?? 0) > 0;
     const count = objective.criteriaProposals.length;
     return {
       tone: "lock",
       text: localized((t) => t("objectives.composer.locked", { word: t(edited ? "objectives.steer" : "objectives.commander.start"), reason: t("objectives.band.gated", { count }) })),
-      reveal: { label: localized((t) => t("objectives.composer.reveal")), run: () => openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId }) },
+      reveal: { label: localized((t) => t("objectives.composer.reveal")), run: () => openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, server }) },
     };
   }
   if (choices.primary === "decide") return { tone: "awaiting", text: localized((t) => t("objectives.composer.awaitingCommander")) };
@@ -238,8 +234,8 @@ const HINTS: Partial<Record<IntentKey, ObjectiveMessageKey>> = {
 };
 
 /** 보드 동작 계약 — 지금 상태로 칩을 세우고, 실행은 늘 지금 보드를 다시 읽어 보낸다(묶음 캐시가 옛 목표를 쥐어도 같다). */
-export function objectiveBoardActions(objective: Objective): GroupBoardActions {
-  const live = liveOf(objective);
+export function objectiveBoardActions(objective: Objective, server: ServerStore | null): GroupBoardActions {
+  const live = liveOf(objective, server);
   const objectiveId = objective.id;
   const choices = choicesOf(objective, live);
   const keys = choices.primary && CHIP.has(choices.primary) ? [choices.primary, ...choices.alts.filter((key) => CHIP.has(key))] : choices.alts.filter((key) => CHIP.has(key));
@@ -251,7 +247,7 @@ export function objectiveBoardActions(objective: Objective): GroupBoardActions {
   const more = offered.slice(2);
   const hintKey = done ? (choices.alts.includes("message") && keys.includes("extend") ? "objectives.extend.doneDesc" : undefined) : choices.primary ? HINTS[choices.primary] : undefined;
   const compactSessions = new Set([objectiveId, ...objective.members.filter((member) => member.sessionName !== null).map((member) => member.id)]).size;
-  const note = noteOf(objective, choices, live);
+  const note = noteOf(objective, choices, live, server);
   const actionsOnly = !objective.commander.started && (done || live.commander === "closed" || !isObjectiveStarted(objective, live.commander as ObjectiveStartActivity));
   return {
     suggestions,
@@ -265,32 +261,32 @@ export function objectiveBoardActions(objective: Objective): GroupBoardActions {
       ...(runsWithoutMissions(objective.executionMode) && !done ? { placeholder: localized((t) => t("objectives.composer.swarmPlaceholder")) } : {}),
     } : {}),
     ...(note ? { note } : {}),
-    ...(live.commander !== "closed" ? { compact: { sessions: compactSessions, run: () => runCompact(objectiveId) } } : {}),
-    run: (actionId, context) => runAction(objectiveId, actionId as IntentKey, context),
+    ...(live.commander !== "closed" ? { compact: { sessions: compactSessions, run: () => runCompact(objectiveId, server) } } : {}),
+    run: (actionId, context) => runAction(objectiveId, actionId as IntentKey, context, server),
     renderPanel: (ctx) => <BoardPanel objectiveId={objectiveId} ctx={ctx} />,
   };
 }
 
-async function runAction(objectiveId: string, key: IntentKey, context: string): Promise<GroupBoardRunResult> {
-  const objective = findObjective(objectiveId);
+async function runAction(objectiveId: string, key: IntentKey, context: string, server: ServerStore | null): Promise<GroupBoardRunResult> {
+  const objective = findAnyObjective(objectiveId, server);
   if (!objective) return failed(new Error("unknown_objective"), false);
-  const live = liveOf(objective);
+  const live = liveOf(objective, server);
   const withContext = context ? { context } : {};
   try {
     switch (key) {
-      case "plan": case "replan": await request("/plan/request", { objectiveId, context }); return { outcome: "done" };
-      case "extend": await request("/objective/extend", { objectiveId, context }); return { outcome: "done" };
-      case "steer": await request("/commander/steer", { objectiveId, ...withContext }); return { outcome: "done" };
+      case "plan": case "replan": await request(server, "/plan/request", { objectiveId, context }); return { outcome: "done" };
+      case "extend": await request(server, "/objective/extend", { objectiveId, context }); return { outcome: "done" };
+      case "steer": await request(server, "/commander/steer", { objectiveId, ...withContext }); return { outcome: "done" };
       case "start": case "resume": case "steerIdle": {
-        return started(await request("/commander/start", { objectiveId, ...withContext }));
+        return started(await request(server, "/commander/start", { objectiveId, ...withContext }));
       }
       case "complete": {
         // 후보가 있으면 완료하지 않고 칸을 연다 — 한 번 누름으로 후보 검토를 건너뛰는 길을 없앤다.
-        if (choicesOf(objective, live).followupAvailable) { setFollowupOpen(objectiveId, true); return { outcome: "held" }; }
-        await request("/objective/complete", { objectiveId });
+        if (choicesOf(objective, live).followupAvailable) { setFollowupOpen(objectiveId, true, server); return { outcome: "held" }; }
+        await request(server, "/objective/complete", { objectiveId });
         return { outcome: "done" };
       }
-      case "handOff": await request("/objective/hand-off", { objectiveId }); return { outcome: "done" };
+      case "handOff": await request(server, "/objective/hand-off", { objectiveId }); return { outcome: "done" };
       default: return failed(new Error("unknown_action"), false);
     }
   } catch (error) {
@@ -299,9 +295,9 @@ async function runAction(objectiveId: string, key: IntentKey, context: string): 
 }
 
 interface CompactResult { readonly requested: number; readonly woken: number; readonly rejected: number; readonly excluded: number }
-async function runCompact(objectiveId: string): Promise<GroupBoardRunResult> {
+async function runCompact(objectiveId: string, server: ServerStore | null): Promise<GroupBoardRunResult> {
   try {
-    const result = await request<Partial<CompactResult> | undefined>("/commander/compact", { objectiveId });
+    const result = await request<Partial<CompactResult> | undefined>(server, "/commander/compact", { objectiveId });
     const counts: CompactResult = { requested: result?.requested ?? 0, woken: result?.woken ?? 0, rejected: result?.rejected ?? 0, excluded: result?.excluded ?? 0 };
     if (counts.requested === 0) return { outcome: "failed", notice: { tone: "warn", text: localized((t) => t("objectives.band.failedAction", { reason: t("objectives.compact.none") })) } };
     const text: LocalizedText = localized((t) => ([["requested", counts.requested], ["woken", counts.woken], ["rejected", counts.rejected], ["excluded", counts.excluded]] as const)
@@ -314,21 +310,23 @@ async function runCompact(objectiveId: string): Promise<GroupBoardRunResult> {
 
 // ── 입력창 위 칸 ───────────────────────────────────────────────────────────
 
-const useObjective = (objectiveId: string) => useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
-
 /** 입력창 바로 위 칸 — 후속 후보 고르기. 띄울 것이 없으면 아무것도 그리지 않는다. */
 function BoardPanel({ objectiveId, ctx }: { readonly objectiveId: string; readonly ctx: GroupBoardPanelContext }) {
-  const objective = useObjective(objectiveId);
+  const server = useMachine();
+  const read = () => findAnyObjective(objectiveId, server);
+  const readListed = () => listedObjectiveSummaries(server);
+  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   const followupOpen = useFollowupOpen(objectiveId);
-  useSyncExternalStore(subscribeObjective, listedObjectiveSummaries, listedObjectiveSummaries);
+  useSyncExternalStore(subscribeObjective, readListed, readListed);
   const t = getT(ctx.language);
   if (!objective) return null;
-  if (followupOpen && choicesOf(objective, liveOf(objective)).followupAvailable) return <FollowupPanel key={objectiveId} objective={objective} t={t} settle={ctx.settle} />;
+  if (followupOpen && choicesOf(objective, liveOf(objective, server)).followupAvailable) return <FollowupPanel key={objectiveId} objective={objective} t={t} settle={ctx.settle} />;
   return null;
 }
 
 /** 후속 후보 — 고르면 새 목표로 만들고 같은 자리에서 완료한다. 선택은 완료를 누르기 전까지 이 탭의 초안이다. */
 function FollowupPanel({ objective, t, settle }: { readonly objective: Objective; readonly t: T; readonly settle: GroupBoardPanelContext["settle"] }) {
+  const server = useMachine();
   const objectiveId = objective.id;
   const selection = useFollowupSelection(objectiveId);
   const candidates = openFollowups(objective);
@@ -339,10 +337,10 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
   // 목록에서 사라진 id 는 초안에서 거두고, rev 가 바뀐 id 는 선택을 풀어 새로 고친 본문을 확인한 뒤 다시 고르게 한다.
   useEffect(() => {
     const revs = new Map(idsKey ? idsKey.split(",").map((entry) => { const at = entry.lastIndexOf(":"); return [entry.slice(0, at), Number(entry.slice(at + 1))] as const; }) : []);
-    pruneSelection(objectiveId, revs);
-  }, [objectiveId, idsKey]);
+    pruneSelection(objectiveId, revs, server);
+  }, [objectiveId, idsKey, server]);
   const picked = candidates.filter((candidate) => selection.has(candidate.id)).length;
-  const close = () => setFollowupOpen(objectiveId, false);
+  const close = () => setFollowupOpen(objectiveId, false, server);
   // 다른 곳(사이드바 검토 글리프·보드)에서 고르러 왔으면 칸이 선 뒤 첫 체크상자로 초점을 준다 — 이 칸의 DOM 만 본다.
   const rootRef = useRef<HTMLDivElement | null>(null);
   usePopupDismiss({
@@ -353,20 +351,20 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
     onDismiss: () => close(),
   });
   useEffect(() => {
-    if (takeFollowupFocus(objectiveId)) rootRef.current?.querySelector<HTMLElement>("[data-followup-sel]")?.focus();
-  }, [objectiveId]);
+    if (takeFollowupFocus(objectiveId, server)) rootRef.current?.querySelector<HTMLElement>("[data-followup-sel]")?.focus();
+  }, [objectiveId, server]);
   /** 선택 순간의 rev 로 한 번만 보낸다. 바뀌었으면 서버가 followup_changed 로 거절한다. 고른 게 없으면 지금 완료 그대로다. */
   const complete = async () => {
     if (sending) return;
-    const stored = readSelectionRevs(objectiveId);
+    const stored = readSelectionRevs(objectiveId, server);
     const live = new Set(openFollowups(objective).map((candidate) => candidate.id));
     const chosen = [...stored].filter(([id]) => live.has(id));
     setSending(true);
     setError(null);
     try {
-      if (chosen.length === 0) await request("/objective/complete", { objectiveId });
-      else await request("/objective/complete", { objectiveId, batchId: newBatchId(), followups: chosen.map(([id, rev]) => ({ id, rev })) });
-      clearSelection(objectiveId);
+      if (chosen.length === 0) await request(server, "/objective/complete", { objectiveId });
+      else await request(server, "/objective/complete", { objectiveId, batchId: newBatchId(), followups: chosen.map(([id, rev]) => ({ id, rev })) });
+      clearSelection(objectiveId, server);
       close();
       settle({ outcome: "done", actionId: "complete" });
     } catch (failure) {
@@ -376,7 +374,7 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
     }
   };
   const discard = (candidateId: string) => {
-    void request("/followup/discard", { objectiveId, candidateId }).catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) })));
+    void request(server, "/followup/discard", { objectiveId, candidateId }).catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) })));
   };
   return (
     <div ref={rootRef} className="objectives-composer-panel" role="dialog" aria-label={t("objectives.followup.pick")}>
@@ -392,7 +390,7 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
         idPrefix={`composer-${objectiveId}`}
         openId={openId}
         onOpenChange={setOpenId}
-        onToggleCheck={(candidateId, checked) => { const rev = candidates.find((candidate) => candidate.id === candidateId)?.rev ?? 1; toggleFollowupSelection(objectiveId, candidateId, checked, rev); setError(null); }}
+        onToggleCheck={(candidateId, checked) => { const rev = candidates.find((candidate) => candidate.id === candidateId)?.rev ?? 1; toggleFollowupSelection(objectiveId, candidateId, checked, rev, server); setError(null); }}
         onDiscard={discard}
       />
       <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />

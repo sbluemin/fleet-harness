@@ -288,9 +288,7 @@ const followupsBucket = createServerBucket<FollowupsBucket>({
   dispose: disposeBucket,
 });
 
-function getBucket(targetStore?: ServerStore | null): FollowupsBucket {
-  return followupsBucket.current(targetStore);
-}
+const getBucket = followupsBucket.of;
 
 const selectionListeners = new Set<() => void>();
 const compListeners = new Set<() => void>();
@@ -311,17 +309,17 @@ function notifyComp(): void {
   for (const listener of [...compListeners]) listener();
 }
 
-export function readSelection(objectiveId: string, targetStore?: ServerStore | null): ReadonlySet<string> {
-  return getBucket(targetStore).selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION;
+export function readSelection(objectiveId: string, server: ServerStore | null): ReadonlySet<string> {
+  return getBucket(server).selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION;
 }
 
 /** 선택 순간의 rev — 보낼 때 이 값으로 보내 서버가 followup_changed 로 판정한다. */
-export function readSelectionRevs(objectiveId: string, targetStore?: ServerStore | null): ReadonlyMap<string, number> {
-  return getBucket(targetStore).selectionRevSnapshots.get(objectiveId) ?? EMPTY_SELECTION_REVS;
+export function readSelectionRevs(objectiveId: string, server: ServerStore | null): ReadonlyMap<string, number> {
+  return getBucket(server).selectionRevSnapshots.get(objectiveId) ?? EMPTY_SELECTION_REVS;
 }
 
-function commitSelection(objectiveId: string, next: Map<string, number> | null, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+function commitSelection(objectiveId: string, next: Map<string, number> | null, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   const current = bucket.selections.get(objectiveId) ?? null;
   const same =
     (current === null && next === null) ||
@@ -344,13 +342,13 @@ export function toggleFollowupSelection(
   candidateId: string,
   checked: boolean,
   rev: number,
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
 ): void {
-  const bucket = getBucket(targetStore);
+  const bucket = getBucket(server);
   const next = new Map(bucket.selections.get(objectiveId) ?? []);
   if (checked) next.set(candidateId, rev);
   else next.delete(candidateId);
-  commitSelection(objectiveId, next.size > 0 ? next : null, targetStore);
+  commitSelection(objectiveId, next.size > 0 ? next : null, server);
 }
 
 /**
@@ -361,19 +359,19 @@ export function toggleFollowupSelection(
 export function pruneSelection(
   objectiveId: string,
   openRevs: ReadonlyMap<string, number>,
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
 ): void {
-  const current = getBucket(targetStore).selections.get(objectiveId);
+  const current = getBucket(server).selections.get(objectiveId);
   if (!current) return;
   const next = new Map<string, number>();
   for (const [id, rev] of current) {
     if (openRevs.get(id) === rev) next.set(id, rev);
   }
-  commitSelection(objectiveId, next.size > 0 ? next : null, targetStore);
+  commitSelection(objectiveId, next.size > 0 ? next : null, server);
 }
 
-export function clearSelection(objectiveId: string, targetStore?: ServerStore | null): void {
-  commitSelection(objectiveId, null, targetStore);
+export function clearSelection(objectiveId: string, server: ServerStore | null): void {
+  commitSelection(objectiveId, null, server);
 }
 
 export function subscribeSelection(listener: () => void): () => void {
@@ -382,7 +380,7 @@ export function subscribeSelection(listener: () => void): () => void {
 }
 
 export function useFollowupSelection(objectiveId: string): ReadonlySet<string> {
-  const bucket = followupsBucket.useActive();
+  const bucket = followupsBucket.use();
   return useSyncExternalStore(
     subscribeSelection,
     () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
@@ -390,12 +388,12 @@ export function useFollowupSelection(objectiveId: string): ReadonlySet<string> {
   );
 }
 
-export function isFollowupOpen(objectiveId: string, targetStore?: ServerStore | null): boolean {
-  return getBucket(targetStore).compOpens.get(objectiveId) ?? false;
+export function isFollowupOpen(objectiveId: string, server: ServerStore | null): boolean {
+  return getBucket(server).compOpens.get(objectiveId) ?? false;
 }
 
-export function setFollowupOpen(objectiveId: string, open: boolean, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function setFollowupOpen(objectiveId: string, open: boolean, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if ((bucket.compOpens.get(objectiveId) ?? false) === open) return;
   if (open) bucket.compOpens.set(objectiveId, true);
   else bucket.compOpens.delete(objectiveId);
@@ -408,16 +406,16 @@ function subscribeComp(listener: () => void): () => void {
 }
 
 /** 후보 칸을 열면서 첫 체크상자로 초점을 줄 목표 — 칸이 마운트될 때 한 번 가져간다(입력창이 다른 대화에 있으면 그 대화가 서야 칸이 선다). */
-export function requestFollowupFocus(objectiveId: string, targetStore?: ServerStore | null): void {
-  getBucket(targetStore).focusRequests.add(objectiveId);
+export function requestFollowupFocus(objectiveId: string, server: ServerStore | null): void {
+  getBucket(server).focusRequests.add(objectiveId);
 }
-export function takeFollowupFocus(objectiveId: string, targetStore?: ServerStore | null): boolean {
-  return getBucket(targetStore).focusRequests.delete(objectiveId);
+export function takeFollowupFocus(objectiveId: string, server: ServerStore | null): boolean {
+  return getBucket(server).focusRequests.delete(objectiveId);
 }
 
 /** 목표가 삭제·보관·영구 삭제될 때 해당 목표의 후속 후보 선택·열림·초점 메모리를 정리한다. */
-export function forgetObjectiveFollowups(objectiveId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function forgetObjectiveFollowups(objectiveId: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   const hadSelection = bucket.selections.delete(objectiveId);
   const hadSnap = bucket.selectionSnapshots.delete(objectiveId);
   const hadRevSnap = bucket.selectionRevSnapshots.delete(objectiveId);
@@ -427,13 +425,8 @@ export function forgetObjectiveFollowups(objectiveId: string, targetStore?: Serv
   if (hadComp) notifyComp();
 }
 
-followupsBucket.subscribeActive(() => {
-  notifySelections();
-  notifyComp();
-}, { immediate: false });
-
 export function useFollowupOpen(objectiveId: string): boolean {
-  const bucket = followupsBucket.useActive();
+  const bucket = followupsBucket.use();
   return useSyncExternalStore(
     subscribeComp,
     () => bucket.compOpens.get(objectiveId) ?? false,

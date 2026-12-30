@@ -68,19 +68,20 @@ export interface CommodoreBoardSnapshot {
 
 export interface CommodoreBoardClient {
   /** 사령관 요청이 인가된 서버에 닿았다 — 보드의 일시 조회 게이트도 같은 연결 증거를 받는다. */
-  serverReached(): void;
-  /** `server`를 주면 화면의 서버 대신 그 머신에서 읽는다. */
-  read(commodoreId: string, server?: ServerStore): CommodoreBoardSnapshot;
+  serverReached(server: ServerStore | null): void;
+  read(commodoreId: string, server: ServerStore | null): CommodoreBoardSnapshot;
+  /** 함대의 어느 머신이든 목표가 바뀌면 부른다. */
   subscribe(listener: () => void): () => void;
-  finished(commodoreId: string, server?: ServerStore): readonly CommodoreBoardObjective[];
-  finishedLoaded(commodoreId: string, server?: ServerStore): boolean;
-  findFinished(id: string, server?: ServerStore): CommodoreBoardObjective | null;
-  loadFinished(commodoreId: string, server?: ServerStore): void;
+  finished(commodoreId: string, server: ServerStore | null): readonly CommodoreBoardObjective[];
+  finishedLoaded(commodoreId: string, server: ServerStore | null): boolean;
+  findFinished(id: string, server: ServerStore | null): CommodoreBoardObjective | null;
+  loadFinished(commodoreId: string, server: ServerStore | null): void;
   subscribeFinished(listener: () => void): () => void;
-  openObjective(objectiveId: string, theaterId: string, done?: boolean): void;
-  openObjectiveFromCluster(theaterId?: string, objectiveId?: string): void;
-  openObjectiveOnPhone(objectiveId: string, theaterId?: string): void;
-  revealObjective(input: { readonly objectiveId: string }): void;
+  /** 여는 함수의 `server`는 그 목표가 사는 머신이다. */
+  openObjective(objectiveId: string, theaterId: string, server: ServerStore | null): void;
+  openObjectiveFromCluster(theaterId: string | undefined, objectiveId: string | undefined, server: ServerStore | null): void;
+  openObjectiveOnPhone(objectiveId: string, theaterId: string | undefined, server: ServerStore | null): void;
+  revealObjective(input: { readonly objectiveId: string }, server: ServerStore | null): void;
   renderObjectiveAvatar(commodoreId: string, objectiveId: string, size: number): ReactNode;
   /** 넘긴 후속 후보 카드 — 채택·폐기·돌려주기는 보드의 사람용 경로 그대로다. `open` 은 그 목표로 가는 길. */
   renderHandedFollowup(objectiveId: string, options: { readonly language: "en" | "ko"; readonly open: () => void; readonly onEnded?: (() => void) | undefined }): ReactNode;
@@ -92,5 +93,5 @@ export interface CommodoreBoardClient {
    */
   renderInboxQuick(objectiveId: string, kind: Exclude<CommodoreInboxKind, "followup">, options: { readonly language: "en" | "ko"; readonly onFailed: (error: unknown) => void }): ReactNode;
   /** 검토 대기 목표를 한마디(`context`)와 함께 넓힌다 — 넘긴 검토는 「사람이 답함」으로 끝나고 새 계획 회차가 열린다. 실패는 서버 코드를 던진다. */
-  extend(objectiveId: string, language: "en" | "ko", context: string): Promise<void>;
+  extend(objectiveId: string, language: "en" | "ko", context: string, server: ServerStore | null): Promise<void>;
 }

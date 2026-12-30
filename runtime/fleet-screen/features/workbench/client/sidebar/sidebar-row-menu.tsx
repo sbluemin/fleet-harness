@@ -17,7 +17,7 @@ export interface SidebarRowTarget {
   readonly kind: "commodore" | "taskforce";
   readonly id: string;
   readonly name: string;
-  /** 그 줄이 사는 머신. 메뉴의 명령은 화면의 서버가 아니라 여기로 간다. */
+  /** 그 줄이 사는 머신. 메뉴의 명령은 여기로 간다. */
   readonly server: ServerStore | null;
 }
 
@@ -27,7 +27,7 @@ export interface SidebarRowActions {
   readonly onAddTheater: (target: SidebarRowTarget) => void;
 }
 
-/** 줄이 사는 머신에 지금 명령을 보낼 수 없는가. 머신을 모르는 줄의 명령이 화면의 서버로 새지 않게 한다. */
+/** 줄이 사는 머신에 지금 명령을 보낼 수 없는가. 머신을 모르는 줄은 명령을 보내지 않는다. */
 function useMachineAway(server: ServerStore | null): boolean {
   const inScreen = useOptionalScreenRuntime() !== null;
   const subscribe = useCallback((listener: () => void) => server ? server.subscribeStatus(listener) : () => undefined, [server]);

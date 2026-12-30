@@ -4,52 +4,41 @@ import { saveSidebarOrder, sectionedRows } from "./sidebar-commands.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { PlusIcon } from "./sidebar-menu-icons.js";
 import { SidebarRowMenu, type SidebarRowActions } from "./sidebar-row-menu.js";
-import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
+import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
+import { useFleetLead, useFleetMachines } from "../../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /** 사령관·TF 한 줄 — 서버가 내린 전체 순서(order)로 섞어 세운다. 행 id는 두 종류의 UUID를 함께 든다. */
 type SideBarFace =
   | { readonly kind: "commodore"; readonly id: string; readonly section: SidebarCommodore }
   | { readonly kind: "taskforce"; readonly id: string; readonly row: TaskforceSummary };
-export { theaterInitials } from "../../../commodore/client/theaters/theater-initials.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 
-import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
-
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { TASKFORCE_SURFACE_ID, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
+import { TASKFORCE_SURFACE_ID, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
 import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useChromeState, useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
-import { useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { refreshCommodoreList, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
+import { refreshCommodoreList, serverOfCommodore, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
-import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
+import { consumeSideBarAddTheater, getServerConsoleState, openOnboarding, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { resolveTheaterInboxAddress } from "../../../commodore/client/theaters/theater-contributions.js";
 import { openTheaterInbox } from "../../../commodore/client/theaters/theater-inbox/store.js";
-import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
 import { commodoreSectionDropFromPoint, type CommodoreSectionDrop, reorderTheaterIds, theaterDropIndexFromPoint } from "./objective-records-side-bar-hit-test.js";
 import { SidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "./commodore-sidebar-sections.js";
-import { UnifiedSidebarList, type UnifiedStandingView } from "./unified-sidebar-sections.js";
-import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
+import { SidebarCommodoreHeader, SidebarTaskforceHeader, type SidebarHeaderFrame, type SidebarRowNavigation } from "./sidebar-headers.js";
+import { UnifiedSidebarList } from "./unified-sidebar-sections.js";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
 import { FleetSwitcher } from "./fleet-switcher.js";
-import {
-  useOptionalActiveServerStore,
-  useOptionalSlotValue,
-} from "../../../../core/client/src/runtime/screen-context.js";
-import { consumePendingServerJump, usePendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
 import { restoreContextMenuFocus } from "@fleet-console/ui/context-menu-keyboard";
 import { useAvatarClaims } from "../../../commodore/client/avatars/avatars.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
@@ -60,20 +49,12 @@ import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObject
 import { SidebarCommanderList } from "../../../objectives/client/commanders/commander-sidebar-list.js";
 import { openCommanderConversation } from "../../../objectives/client/commanders/commander-navigation.js";
 import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
-import { clusterHasPersonDecision } from "../../../objectives/shared/objective-clusters.js";
-import { useClusterIndex } from "../../../objectives/client/objective-clusters.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
-import { clearCommandBoardWorldReturn } from "../../../flow/client/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
-import {
-  TheaterSectionHeader,
-  type SideBarHead,
-  type TheaterAliasEditing,
-  type TheaterAvatarEditing,
-} from "../../../commodore/client/theaters/theater-section-header.js";
+import type { TheaterAliasEditing, TheaterAvatarEditing } from "../../../commodore/client/theaters/theater-section-header.js";
 
 /*
  * 왼쪽 사이드바 — 사령관 목록이다. 사령관마다 머리(아바타·이름·마지막 응답) 하나가 선다.
@@ -88,10 +69,37 @@ interface ObjectiveRecordsSideBarProps {
   readonly topStripTrailing?: ReactNode;
   /** 고정 진입 행(「플러그인」) 바로 아래, 사령관 목록 위에 서는 셸의 기여(목록 실패 머신 바). */
   readonly navTrailing?: ReactNode;
-  readonly objectiveRecords: readonly ObjectiveRecord[];
   /** 사령관 별칭 지정 — null 은 해제다. */
   readonly clampAlias: (value: string) => string;
   readonly onAddTheater: (commodoreId: string, path: string, server: ServerStore | null) => Promise<void>;
+}
+
+/** 함대에서 지금 연 목표와 그 주인. 열린 대화는 하나라 머신 가운데 많아야 하나가 가진다. */
+function useOpenObjective(): { readonly objectiveId: string; readonly commodoreId: string | null } | null {
+  const machines = useFleetMachines();
+  const on = useCallback((listener: () => void) => {
+    const offs = machines.map((server) => subscribeServerConsoleState(server, listener));
+    return () => { for (const off of offs) off(); };
+  }, [machines]);
+  const read = useCallback(() => {
+    for (const server of machines) {
+      const { activeObjectiveId: id, objectiveRecords } = getServerConsoleState(server);
+      if (id !== null) return JSON.stringify([id, objectiveRecords.find((record) => record.id === id)?.commodoreId ?? null]);
+    }
+    return null;
+  }, [machines]);
+  const open = useSyncExternalStore(on, read, read);
+  return useMemo(() => {
+    if (open === null) return null;
+    const [objectiveId, commodoreId] = JSON.parse(open) as [string, string | null];
+    return { objectiveId, commodoreId };
+  }, [open]);
+}
+
+/** 처음 보이는 사령관과 목표의 얼굴을 그 머신에서 묶음째 뽑아 저장한다. */
+function AvatarClaims() {
+  useAvatarClaims();
+  return null;
 }
 
 interface ActiveContextMenu {
@@ -117,7 +125,6 @@ const AUTO_SCROLL_EDGE_PX = 34;
 const AUTO_SCROLL_STEP_PX = 18;
 
 export function ObjectiveRecordsSideBar({
-  objectiveRecords,
   clampAlias,
   onAddTheater,
   widthCap,
@@ -135,15 +142,17 @@ export function ObjectiveRecordsSideBar({
   const hideSidebarCommanders = useDeviceDisplaySettingsStore().state?.sidebarHideCommanders === true;
   const sidebarSections = useCommodoreSidebarSections();
   const unified = useUnifiedSidebar();
-  const activeServerStore = useOptionalActiveServerStore();
-  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
-  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  const activeServerManaged = useManagedServer(activeServerStore);
-  const pendingJump = usePendingServerJump(activeServerStore?.id ?? null);
+  // 목록 하나로 그리는 화면의 머신. 함대의 대표다.
+  const machine = useMachine();
+  const machines = useFleetMachines();
+  const machineManaged = useManagedServer(machine);
   // Desktop 다중 서버 길이 통합 배치를 활성화하면 서버 머리글 없이 한 벌로 그린다. 브라우저는 아래 로컬 경로 그대로다.
   const unifiedReady = unified.active && unified.layout !== null;
   const sidebarSectionsRef = useRef(sidebarSections);
-  const { objectiveRecordRuntime, objectiveRecordsHydrated, pendingSideBarAddTheater, activeObjectiveId } = useConsoleState();
+  const machineRef = useRef(machine);
+  const { objectiveRecords, objectiveRecordsHydrated } = useConsoleState();
+  const { pendingSideBarAddTheater } = useChromeState();
+  const openObjective = useOpenObjective();
   const [drag, setDrag] = useState<TheaterDragState | null>(null);
   const dragRef = useRef<TheaterDragState | null>(null);
   const orderedTheaterIdsRef = useRef<string[]>([]);
@@ -159,7 +168,7 @@ export function ObjectiveRecordsSideBar({
   const surfaceOwner = typeof surface?.params.commodoreId === "string" ? surface.params.commodoreId : null;
   const selectedTaskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string" ? surface.params.taskforceId : null;
   const subjectOwner = useConversationSubject()?.commodoreId ?? null;
-  const objectiveOwner = objectiveRecords.find((record) => record.id === activeObjectiveId)?.commodoreId ?? null;
+  const objectiveOwner = openObjective?.commodoreId ?? null;
   // 활성 Objective 만으로 목록을 매달면, 목록을 누르는 pointerdown 이 그 활성을 푸는 순간 목록이 사라졌다가 되살아난다.
   const owningCommodoreId = selectedTaskforceId
     ? null
@@ -167,10 +176,8 @@ export function ObjectiveRecordsSideBar({
   // 사령관을 옮길 때마다(활성 소유자가 바뀔 때마다) 펼침 묶음이 정해진다 — 헤더를 누른 이동뿐 아니라 팔레트·링크 이동도 같다.
   // 그리기 전에 반영해 옮긴 사령관의 목록이 접힌 채 한 프레임 비치지 않게 한다.
   useLayoutEffect(() => {
-    if (owningCommodoreId !== null) noteCommanderNavigated(owningCommodoreId);
+    if (owningCommodoreId !== null) noteCommanderNavigated(owningCommodoreId, serverOfCommodore(owningCommodoreId));
   }, [owningCommodoreId]);
-  // 몽글 아바타 처음 배정 — 사이드바 한 곳이 사령관·Objective 이 처음 보일 때 묶음째 뽑아 저장한다.
-  useAvatarClaims();
   const registry = useFeatureRegistry();
   const screenContext = useSyncExternalStore(
     registry.theWorld.subscribeActive,
@@ -187,7 +194,7 @@ export function ObjectiveRecordsSideBar({
         ? panel.expandedObjectiveId : null;
     }
     if (typeof surface?.params.objectiveId === "string" && surfaceOwner === owner) return surface.params.objectiveId;
-    return objectiveOwner === owner ? activeObjectiveId : null;
+    return objectiveOwner === owner ? openObjective?.objectiveId ?? null : null;
   };
 
   // 사이드바 행은 사령관과 TF 한 목록이다 — 서버가 내린 전체 순서(order)로 섞어 세운다.
@@ -198,10 +205,10 @@ export function ObjectiveRecordsSideBar({
   const sidebarOrder = useSidebarOrder();
   useEffect(() => {
     for (const row of tfSummaries) {
-      const snapshot = readTaskforce(row.id);
-      if (!snapshot.loaded && !snapshot.error && row.preview && (!row.preview.text.trim() || row.preview.speaker.kind === "system" && row.preview.speaker.code !== "created")) void loadTaskforce(row.id);
+      const snapshot = readTaskforce(row.id, machine);
+      if (!snapshot.loaded && !snapshot.error && row.preview && (!row.preview.text.trim() || row.preview.speaker.kind === "system" && row.preview.speaker.code !== "created")) void loadTaskforce(row.id, false, machine);
     }
-  }, [tfSummaries]);
+  }, [tfSummaries, machine]);
   // 함대별 사이드바 스크롤 기억(`core:scroll-memory`, 메모리 전용). 목록은 함대의 것이라 같은 함대의 다른 머신으로 옮길 때는 그대로 두고,
   // 다른 함대에서 돌아올 때 보던 자리를 복원한다.
   const fleetLead = useFleetLead();
@@ -258,16 +265,6 @@ export function ObjectiveRecordsSideBar({
   }, [commodoreSections, tfSummaries, pendingOrder, sidebarOrder]);
   const hasSections = sidebarSections.layout.sections.length > 0;
   const sidebarBuckets = sectionedRows(sidebarSections.layout, faces, (face) => face.id);
-  // 접힌 머리에도 남는 결정 대기 — 사람에게 넘긴 기준·검토·후속이 있는 사령관 UUID. 펼친 목록의 줄과 같은
-  // 묶음 판정(`clusterHasPersonDecision`)이라, 채팅을 열어 보고 답 없이 떠나도 머리의 아바타 상태가 유지된다.
-  const clusterIndex = useClusterIndex();
-  const personDecisionOwners = useMemo(() => {
-    const owners = new Set<string>();
-    for (const cluster of clusterIndex.clusters) {
-      if (cluster.commodoreId !== undefined && clusterHasPersonDecision(cluster)) owners.add(cluster.commodoreId);
-    }
-    return owners;
-  }, [clusterIndex]);
   const contextMenuFace: SideBarFace | null = activeContextMenu
     ? faces.find((face) => face.id === activeContextMenu.theaterId) ?? null
     : null;
@@ -276,6 +273,7 @@ export function ObjectiveRecordsSideBar({
   useEffect(() => {
     orderedTheaterIdsRef.current = faces.map((face) => face.id);
     sidebarSectionsRef.current = sidebarSections;
+    machineRef.current = machine;
   });
 
   const updateDrag = (next: TheaterDragState | null) => {
@@ -319,7 +317,7 @@ export function ObjectiveRecordsSideBar({
       if (nextTheaterIds.join("\0") === orderedTheaterIdsRef.current.join("\0")) return;
       setOrderError(null);
       setPendingOrder(nextTheaterIds);
-      void saveSidebarOrder(nextTheaterIds).then(() => { setPendingOrder(null); }).catch(() => {
+      void saveSidebarOrder(nextTheaterIds, machineRef.current).then(() => { setPendingOrder(null); }).catch(() => {
         setPendingOrder(null);
         setOrderError(t("sidebar.commodore.orderFailed"));
       });
@@ -391,10 +389,10 @@ export function ObjectiveRecordsSideBar({
     if (commodoreId !== owningCommodoreId) return;
     if (hideSidebarCommanders) return;
     if (isCommodoreConversationActive() && !isCommodoreConversationOpen(commodoreId)) {
-      ensureCommanderExpanded(commodoreId);
+      ensureCommanderExpanded(commodoreId, serverOfCommodore(commodoreId));
       return;
     }
-    reselectCommander(commodoreId);
+    reselectCommander(commodoreId, serverOfCommodore(commodoreId));
   };
 
   const sidebarNav = createSidebarContextNavigator({
@@ -424,29 +422,12 @@ export function ObjectiveRecordsSideBar({
     closeStageView,
   });
 
-  // 활성 사령관을 한 번 더 골랐다 — 머리의 이름 쪽이든 아바타(표식) 쪽이든 현재 화면 컨텍스트 맵이 처리한다.
-  const reselectActiveCommodore = (commodoreId: string) => {
-    sidebarNav.reselectCommodore(commodoreId);
-  };
-
   // 사령관 머리 — 현재 화면 컨텍스트("console" vs "world")에 따라 일반 콘솔 대화 또는 인월드 점프로 분배한다.
-  const openTheaterHeaderInbox = (theater: SideBarHead, returnFocus: HTMLElement | null) => {
+  const openCommodore = (commodoreId: string, returnFocus: HTMLElement | null) => {
     setActiveContextMenu(null);
     const wasOverlayOpen = stageOverlayOpen;
     closeStageView();
-    sidebarNav.openCommodore(theater.id, returnFocus, wasOverlayOpen);
-  };
-
-  // 통합 배치에서 집 행을 지금 문서(집)에서 여는 일 — 로컬 사령관 머리 열기와 같다.
-  const openUnifiedHomeCommodore = (row: { readonly commodoreId: string; readonly name: string }) => {
-    openTheaterHeaderInbox({
-      id: row.commodoreId,
-      label: row.name,
-      createdAt: "",
-      lastOpenedAt: "",
-      activeAdmiralCount: 0,
-      commodore: { id: row.commodoreId },
-    }, null);
+    sidebarNav.openCommodore(commodoreId, returnFocus, wasOverlayOpen);
   };
 
   // "Theater 추가" 요청 소비(팔레트) — 그 사령관의 폴더 브라우저를 연다.
@@ -454,7 +435,7 @@ export function ObjectiveRecordsSideBar({
     const commodoreId = pendingSideBarAddTheater;
     if (!commodoreId) return;
     consumeSideBarAddTheater();
-    openTheaterBrowser(commodoreId, activeServerStore);
+    openTheaterBrowser(commodoreId, serverOfCommodore(commodoreId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingSideBarAddTheater]);
 
@@ -481,87 +462,31 @@ export function ObjectiveRecordsSideBar({
     onEditSettings: ({ id, server }) => startAvatarEdit(id, server),
     onAddTheater: ({ id, server }) => openTheaterBrowser(id, server),
   };
-  const finishAliasEdit = (theaterId: string, alias: string | null | undefined) => {
+  const finishAliasEdit = (server: ServerStore | null, theaterId: string, alias: string | null | undefined) => {
     setAliasEditingTheaterId((current) => (current === theaterId ? null : current));
     if (alias !== undefined) {
       setAliasError(null);
-      void setCommodoreAlias(theaterId, alias).then(() => refreshCommodoreList()).catch(() => setAliasError(t("sidebar.commodore.aliasFailed")));
+      void setCommodoreAlias(theaterId, alias, undefined, server).then(() => refreshCommodoreList(server)).catch(() => setAliasError(t("sidebar.commodore.aliasFailed")));
     }
   };
-  const aliasEditingFor = (theaterId: string): TheaterAliasEditing & TheaterAvatarEditing => ({
+  const aliasEditingFor = (server: ServerStore | null, theaterId: string): TheaterAliasEditing => ({
     clampAlias,
     editingAlias: aliasEditingTheaterId === theaterId,
     onStartAliasEdit: startAliasEdit,
-    onFinishAliasEdit: finishAliasEdit,
-    ...avatarEditingFor(activeServerStore, theaterId),
+    onFinishAliasEdit: (id, alias) => finishAliasEdit(server, id, alias),
   });
 
-  const standingTheaterFor = (row: UnifiedSidebarRow): SideBarHead => {
-    const face = faces.find((item) => item.kind === "commodore" && item.section.commodoreId === row.commodoreId);
-    const section = face?.kind === "commodore" ? face.section : null;
-    return {
-      id: row.commodoreId,
-      label: section?.alias ?? section?.label ?? row.name,
-      createdAt: "",
-      lastOpenedAt: "",
-      activeAdmiralCount: 0,
-      commodore: { id: row.commodoreId, ...(section?.alias ? { alias: section.alias } : {}) },
-    };
-  };
   const outCommodores = useOutCommodores();
   useCommodoreRecall();
-  const standingView: UnifiedStandingView = {
-    renderHeader: (row, frame) => {
-      const taskforce = row.commodoreId.startsWith("taskforce:") ? tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId) : null;
-      if (taskforce) return <TheaterSectionHeader theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
-        active={!stageOverlayOpen && taskforce.id === selectedTaskforceId} lastResponse={previewPlainText(taskforce.preview?.text ?? "") || taskforce.topic}
-        editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
-        showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0 && !taskforce.chainPaused} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
-        dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
-        taskforce={taskforce} accessory={frame.accessory} onOpenInbox={() => sidebarNav.openTaskforce(taskforce.id)} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
-        avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
-      const theater = standingTheaterFor(row);
-      return <TheaterSectionHeader theater={theater} active={!stageOverlayOpen && theater.id === owningCommodoreId} selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
-        lastResponse={commodoreSections.find((section) => section.commodoreId === theater.id)?.lastResponse?.text}
-        onReselect={() => reselectActiveCommodore(theater.id)} onMarkSelect={() => selectBrowserSpaceForCommodore(theater.id)} {...aliasEditingFor(theater.id)}
-        showStatusLiveTick={countAwaitingObjectiveRecords(objectiveRecords.filter((record) => record.commodoreId === theater.id), objectiveRecordRuntime) > 0}
-        hasPersonDecision={personDecisionOwners.has(theater.id)} dragging={frame.dragging} dropTarget={frame.dropTarget}
-        accessory={frame.accessory} dragOffsetY={frame.dragOffsetY} onOpenInbox={openTheaterHeaderInbox} onContextMenu={frame.onMenu}
-        menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart} />;
-    },
-    selectedObjective: (row) => selectedObjectiveFor(row.commodoreId),
-    taskforceSeq: (row) => tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId)?.lastSeq ?? null,
+  const nav: SidebarRowNavigation = {
+    currentId: stageOverlayOpen ? null : selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId,
+    onOpenCommodore: openCommodore,
+    onReselectCommodore: sidebarNav.reselectCommodore,
+    onOpenTaskforce: sidebarNav.openTaskforce,
+    selectedObjective: selectedObjectiveFor,
+    aliasEditingFor,
+    avatarEditingFor,
   };
-
-  // 비활성 서버의 사령관·지휘관 클릭으로 전환 도착한 경우, 대상 서버 목록이 수화되는 즉시 그 대화로 이동한다.
-  useEffect(() => {
-    if (!pendingJump || !activeServerStore || pendingJump.serverId !== activeServerStore.id) return;
-    if (!commodoresLoaded) return;
-    if (pendingJump.commanderId !== null && !objectiveRecordsHydrated) return;
-    const consumed = consumePendingServerJump(activeServerStore.id);
-    if (!consumed) return;
-    clearCommandBoardWorldReturn(activeServerStore);
-    // 건너간 자리의 대화를 콘솔에서 보인다. 월드는 함대에 하나라 내리기만 하고 재우지 않는다.
-    registry.theWorld.suspend();
-    if (stageOverlayOpen) closeStageView();
-    if (consumed.commanderId !== null) {
-      const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
-      // 시작하지 않은 목표에는 기록이 없다. 그때 어디로 갈지는 여는 쪽이 정한다.
-      if (!targetRecord || targetRecord.commodoreId === consumed.commodoreId) {
-        openCommanderConversation(consumed.commodoreId, consumed.commanderId);
-        selectBrowserSpaceForCommodore(consumed.commodoreId);
-        return;
-      }
-    }
-    if (consumed.commodoreId.startsWith("taskforce:")) {
-      openTaskforce(consumed.commodoreId.slice("taskforce:".length));
-      return;
-    }
-    const targetCommodore = commodoreSections.find((item) => item.commodoreId === consumed.commodoreId);
-    if (targetCommodore) {
-      openCommodoreConversation(targetCommodore.commodoreId);
-    }
-  }, [activeServerStore, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageOverlayOpen]);
 
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
@@ -575,13 +500,11 @@ export function ObjectiveRecordsSideBar({
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       data-testid="admiral-commodore-sidebar"
       data-screen-context={screenContext}
-      data-active-server-id={activeServerStore?.id}
-      data-active-server-label={activeServerLabel ?? undefined}
-      data-active-server-status={activeServerStatus ?? undefined}
       data-resizing={resizing ? "true" : undefined}
       data-snapping={snapping ? "true" : undefined}
       style={{ "--side-bar-width": `${width}px` } as CSSProperties}
     >
+      {machines.map((server) => <MachineScope key={server.id} machine={server}><AvatarClaims /></MachineScope>)}
       <div className="side-bar-top-strip is-compact">
         <span className="side-bar-top-strip-spacer" aria-hidden="true" />
         {compact ? <FleetSwitcher compact /> : null}
@@ -604,11 +527,8 @@ export function ObjectiveRecordsSideBar({
       {sidebarSections.error ? <p className="side-bar-theater-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
       <ol className="objective-records-side-bar-chips" ref={listRef} aria-label={t("sidebar.list.aria")}>
         {unifiedReady ? <>
-          <UnifiedSidebarList list={() => listRef.current} unified={unified}
-            standingCommodores={faces.map((face): SidebarCommodore => face.kind === "commodore" ? face.section : { commodoreId: `taskforce:${face.id}`, label: face.row.name, theaters: [] })}
-            commodoresLoaded={commodoresLoaded}
-            owningCommodoreId={selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId} onOpenHomeCommodore={openUnifiedHomeCommodore} standingView={standingView} rowActions={rowActions} avatarEditingFor={avatarEditingFor} />
-          {unified.rows.length === 0 && faces.length === 0 && commodoresLoaded && activeServerManaged.canCreate ? <SideBarStarter compact={compact} /> : null}
+          <UnifiedSidebarList list={() => listRef.current} unified={unified} nav={nav} rowActions={rowActions} />
+          {unified.rows.length === 0 && faces.length === 0 && commodoresLoaded && machineManaged.canCreate ? <SideBarStarter compact={compact} /> : null}
         </> : <>
         {sidebarBuckets.map((bucket) => {
           const rows = bucket.rows.map((face) => {
@@ -619,77 +539,33 @@ export function ObjectiveRecordsSideBar({
             : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && drag.dropIndex === theaterIndex;
           const theaterDropAfter = hasSections ? drag?.sectionDrop?.targetId === face.id && drag.sectionDrop.after === true
             : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && theaterIndex === faces.length - 1 && drag.dropIndex === faces.length;
-          // TF 행은 사령관 행과 같은 카드·드래그·섹션 소속을 쓰고, 내용만 TF 것(멤버 묶음·이름·미리보기·판단 중)을 세운다.
-          if (face.kind === "taskforce") {
-            const selected = !stageOverlayOpen && face.id === selectedTaskforceId;
-            return (
-              <TaskforceFaceRow
-                key={face.id}
-                face={face}
-                selected={selected}
-                dragging={isTheaterDragging}
-                dragOffsetY={theaterDragOffsetY}
-                dropBefore={theaterDropBefore}
-                dropAfter={theaterDropAfter}
-                menuTarget={activeContextMenu?.theaterId === face.id}
-                clampAlias={clampAlias}
-                onOpen={() => sidebarNav.openTaskforce(face.id)}
-                onMenu={(anchor, returnFocus, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, focusFirst)}
-                onPointerDragStart={beginTheaterPointerDrag}
-              />
-            );
-          }
-          const theater: SideBarHead = {
-            id: face.section.commodoreId,
-            label: face.section.alias ?? face.section.label,
-            createdAt: "",
-            lastOpenedAt: "",
-            activeAdmiralCount: 0,
-            commodore: { id: face.section.commodoreId, ...(face.section.alias ? { alias: face.section.alias } : {}) },
+          const frame: SidebarHeaderFrame = {
+            dragging: isTheaterDragging, dropTarget: theaterDropBefore, dragOffsetY: theaterDragOffsetY,
+            menuTarget: activeContextMenu?.theaterId === face.id,
+            onMenu: (anchor, returnFocus, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, focusFirst),
+            onPointerDragStart: beginTheaterPointerDrag,
           };
-          const commanderRecords = objectiveRecords.filter((objectiveRecord) => objectiveRecord.commodoreId === theater.id);
-          const waitingCount = countAwaitingObjectiveRecords(commanderRecords, objectiveRecordRuntime);
-          // 사령관 섹션의 지휘관 목록 펼침 — 펼침 묶음은 사령관을 옮길 때 정해진다. 접힌 섹션은 마운트하지 않는다.
-          // 아바타만 서는 좁은 열이나 지휘관 숨김 설정에서는 목록을 두지 않는다 — 창을 넓히거나 숨김을 끄면 저장된 펼침대로 돌아온다.
-          const sectionExpanded = !compact && !hideSidebarCommanders && expandedCommanders.has(theater.id);
-          // 가운데 채팅이 가리키는 지휘관 — 왼쪽 목록이 이 선택을 말한다.
-          const selectedCommanderId = selectedObjectiveFor(theater.id);
+          const current = nav.currentId === (face.kind === "taskforce" ? `taskforce:${face.id}` : face.id);
+          // 펼침 묶음은 사령관을 옮길 때 정해진다. 아바타만 서는 좁은 열이나 지휘관 숨김 설정에서는 목록을 두지 않는다.
+          const listed = face.kind === "commodore" && !compact && !hideSidebarCommanders && expandedCommanders.has(face.id);
           return (
             <li
-              key={theater.id}
+              key={face.id}
               className={[
                 "side-bar-theater-section",
-                !stageOverlayOpen && theater.id === owningCommodoreId ? "side-bar-theater-section--active" : "",
+                current ? "side-bar-theater-section--active" : "",
                 theaterDropBefore ? "side-bar-theater-section--drop-before" : "",
                 theaterDropAfter ? "side-bar-theater-section--drop-after" : "",
               ].filter(Boolean).join(" ")}
-              data-theater-id={theater.id}
-              {...desktopSeatProps(outCommodores, activeServerStore?.id ?? null, theater.id)}
+              data-theater-id={face.id}
+              {...(face.kind === "commodore" ? desktopSeatProps(outCommodores, machine?.id ?? null, face.id) : {})}
             >
-              <TheaterSectionHeader
-                theater={theater}
-                active={!stageOverlayOpen && theater.id === owningCommodoreId}
-                selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
-                lastResponse={commodoreSections.find((section) => section.commodoreId === theater.id)?.lastResponse?.text}
-                onReselect={() => reselectActiveCommodore(theater.id)}
-                onMarkSelect={() => selectBrowserSpaceForCommodore(theater.id)}
-                {...aliasEditingFor(theater.id)}
-                showStatusLiveTick={waitingCount > 0}
-                hasPersonDecision={personDecisionOwners.has(theater.id)}
-                dragging={isTheaterDragging}
-                dropTarget={theaterDropBefore}
-                dragOffsetY={theaterDragOffsetY}
-                onOpenInbox={openTheaterHeaderInbox}
-                onContextMenu={(anchor, returnFocus, focusFirst) => openTheaterMenu(theater.id, anchor, returnFocus, focusFirst)}
-                menuTarget={activeContextMenu?.theaterId === theater.id}
-                onPointerDragStart={beginTheaterPointerDrag}
-              />
-              {!compact && sectionExpanded ? (
+              {face.kind === "taskforce"
+                ? <SidebarTaskforceHeader taskforce={face.row} frame={frame} nav={nav} />
+                : <SidebarCommodoreHeader commodore={face.section} frame={frame} nav={nav} />}
+              {listed ? (
                 <div className="side-bar-commander-list" data-keep-objective-active="">
-                  <SidebarCommanderList
-                    commodoreId={theater.id}
-                    selectedId={selectedCommanderId}
-                  />
+                  <SidebarCommanderList commodoreId={face.id} selectedId={selectedObjectiveFor(face.id)} />
                 </div>
               ) : null}
             </li>
@@ -712,7 +588,7 @@ export function ObjectiveRecordsSideBar({
             kind: contextMenuFace.kind,
             id: contextMenuFace.id,
             name: contextMenuFace.kind === "commodore" ? contextMenuFace.section.alias ?? contextMenuFace.section.label : contextMenuFace.row.name,
-            server: activeServerStore,
+            server: machine,
           }}
           actions={rowActions}
           placement={<CommodoreSectionMoveMenu rowId={contextMenuFace.id} controller={sidebarSections} onClose={closeActiveContextMenu} />}
@@ -722,75 +598,12 @@ export function ObjectiveRecordsSideBar({
           onClose={closeActiveContextMenu}
         />
       ) : null}
-      <ServerScope server={browser?.server ?? null}>
+      <MachineScope machine={browser?.server ?? null}>
         <DirectoryBrowserModal open={browser !== null} onCancel={() => setBrowser(null)} onConfirm={confirmTheaterBrowser} />
-      </ServerScope>
+      </MachineScope>
     </aside>
   );
   return sidebar;
-}
-
-/** 그 사령관에서 사람의 답을 기다리는 Objective 수 — 사령관 카드 요약과 대기 틱은 미확인 도착을 세지 않는다. */
-function countAwaitingObjectiveRecords(
-  objectiveRecords: readonly ObjectiveRecord[],
-  objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>,
-): number {
-  return objectiveRecords.filter((objectiveRecord) =>
-    resolveObjectiveActivity(objectiveRecord, objectiveRecordRuntime) === "awaiting").length;
-}
-
-/** TF 행 — 사령관 행과 같은 카드·드래그·섹션 소속을 쓰고, 내용만 TF 것(멤버 묶음·이름·미리보기·판단 중)을 세운다. 통합 배치에서도 지금 문서의 TF는 이 자리 그대로 둔다. */
-function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, dropAfter, menuTarget, clampAlias, onOpen, onMenu, onPointerDragStart }: {
-  readonly face: Extract<SideBarFace, { kind: "taskforce" }>;
-  readonly selected: boolean;
-  readonly dragging: boolean;
-  readonly dragOffsetY: number;
-  readonly dropBefore: boolean;
-  readonly dropAfter: boolean;
-  readonly menuTarget: boolean;
-  readonly clampAlias: ObjectiveRecordsSideBarProps["clampAlias"];
-  readonly onOpen: () => void;
-  readonly onMenu: (anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => void;
-  readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, theaterId: string) => void;
-}) {
-  return (
-    <li
-      key={face.id}
-      className={[
-        "side-bar-theater-section",
-        selected ? "side-bar-theater-section--active" : "",
-        dropBefore ? "side-bar-theater-section--drop-before" : "",
-        dropAfter ? "side-bar-theater-section--drop-after" : "",
-      ].filter(Boolean).join(" ")}
-      data-theater-id={face.id}
-    >
-      <TheaterSectionHeader
-        theater={{ id: face.id, label: face.row.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
-        active={selected}
-        lastResponse={previewPlainText(face.row.preview?.text ?? "") || face.row.topic}
-        editingAlias={false}
-        clampAlias={clampAlias}
-        onStartAliasEdit={() => {}}
-        onFinishAliasEdit={() => {}}
-        showStatusLiveTick={false}
-        liveOverride={face.row.judging.length > 0 && !face.row.chainPaused}
-        selectedOverride={selected}
-        dragging={dragging}
-        dropTarget={dropBefore}
-        dragOffsetY={dragOffsetY}
-        taskforce={face.row}
-        onOpenInbox={onOpen}
-        onContextMenu={onMenu}
-        menuTarget={menuTarget}
-        onPointerDragStart={onPointerDragStart}
-        avatarOverride={
-          <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-            <TaskforceStack members={face.row.members} judging={face.row.judging} />
-          </span>
-        }
-      />
-    </li>
-  );
 }
 
 /** 사령관이 없는 사이드바는 목록이 아니라 시작 화면이다 — 유령 행 하나로 빈 높이를 남기지 않고,
@@ -799,14 +612,15 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
 function SideBarStarter({ compact }: { readonly compact: boolean }) {
   const t = useT();
   const searchShortcut = useSearchShortcutLabel();
-  const server = useManagedServer(useOptionalActiveServerStore());
+  const machine = useMachine();
+  const server = useManagedServer(machine);
   const listFailed = useCommodoreListFailed();
   if (!server.canCreate) return <li className="side-console-note">{t(server.statusLabel)}</li>;
   if (listFailed) return (
     <li className="side-console-note side-bar-list-failed" data-testid="side-bar-list-failed">
       <p>{t("sidebar.commodore.listFailed")}</p>
       <div className="unified-machine-notice-actions">
-        <button type="button" className="side-console-cert" onClick={() => { void refreshCommodoreList(); }}>{t("common.retry")}</button>
+        <button type="button" className="side-console-cert" onClick={() => { void refreshCommodoreList(machine); }}>{t("common.retry")}</button>
       </div>
     </li>
   );
@@ -822,7 +636,7 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
         className={`side-bar-starter-primary${compact ? " conversation-round" : ""}`}
         aria-label={compact ? t("sidebar.starter.name") : undefined}
         title={compact ? t("sidebar.starter.name") : undefined}
-        onClick={requestCommodoreCreate}
+        onClick={() => requestCommodoreCreate()}
       >
         {compact ? <PlusIcon /> : t("sidebar.starter.name")}
       </button>

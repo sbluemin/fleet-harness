@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { Objective, SwarmReport } from "@fleet-console/protocol/features/objectives/shared/types";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { sharedFileUrl } from "./file-urls.js";
 import { adoptedFollowups, type FollowupBatchItem } from "./followups.js";
 import type { getT } from "./i18n/index.js";
@@ -19,7 +18,7 @@ export function ReviewFiles({ objective, report, t }: {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showOthers, setShowOthers] = useState(false);
   const { list, failed } = useSharedFolder(objective, true);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const files = report?.files ?? [];
   const byPath = new Map(list?.entries.map((entry) => [entry.path, entry] as const));
   const others = [...byPath.keys()].filter((path) => !files.includes(path));

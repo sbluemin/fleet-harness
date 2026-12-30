@@ -12,12 +12,13 @@ import { MenuCheckGlyph, FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { findAgentObjectiveKind } from "../../../execution/shared/objective-kind.js";
 import { ArchiveGlyph } from "../../../objectives/client/archive/archive-glyph.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry-context.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { anchorElementAt, scrollMovesAnchor } from "@fleet-console/ui/anchored-scroll-dismissal";
 import { DatePicker, dueShort } from "../../../objectives/client/date-picker.js";
 import { getT as getObjectivesT } from "../../../objectives/client/i18n/index.js";
-import { objectivesApi, post, useObjectiveBoard, useObjectiveSummaries } from "../../../objectives/client/objectives-state.js";
+import { post, useObjectiveBoard, useObjectiveSummaries } from "../../../objectives/client/objectives-state.js";
 
 export interface GroupContextMenuChipActions {
   /** 창 닫기 — 캡션 X와 같은 닫기(유예 삭제 + 실행 취소 토스트). 두 번 눌러 확정한 뒤에만 부른다. */
@@ -254,6 +255,7 @@ function PluginObjectiveMenuSection({ objectiveRecord, onClose }: { objectiveRec
 function ObjectiveDueMenuSection({ objectiveRecord, onClose }: { objectiveRecord: ObjectiveRecord; onClose: () => void }) {
   const language = useConsoleLocale();
   const lang = language === "ko" ? "ko" : "en";
+  const machine = useMachine();
   const board = useObjectiveBoard(objectiveRecord.commodoreId);
   const summaries = useObjectiveSummaries();
   const objective = board.loaded ? board.objectives.find((candidate) => candidate.id === objectiveRecord.id) ?? null : null;
@@ -263,8 +265,7 @@ function ObjectiveDueMenuSection({ objectiveRecord, onClose }: { objectiveRecord
   const activity = summary ? summary.ownActivity ?? summary.activity : null;
   const locked = activity === "running" || activity === "background";
   const patch = (next: Record<string, unknown>) => {
-    const api = objectivesApi();
-    if (api) void post(api, "/objective/patch", { objectiveId: objective.id, patch: next, language: lang }).catch(() => undefined);
+    void post(machine, "/objective/patch", { objectiveId: objective.id, patch: next, language: lang }).catch(() => undefined);
   };
   return <ObjectiveScheduleMenu objective={objective} locked={locked} language={lang} patch={patch} onClose={onClose} />;
 }

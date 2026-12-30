@@ -5,7 +5,6 @@ import {
   applyUnifiedSidebarCommand,
   isUnifiedSidebarLayout,
   projectUnifiedSidebar,
-  readConsoleRosterBoard,
   readConsoleRosterTaskforces,
   reconcileUnifiedSidebar,
   seedUnifiedFromSnapshots,
@@ -33,8 +32,6 @@ import {
 } from "../../../../core/client/src/runtime/server-attention.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { commodoreReads } from "../../../commodore/client/commodore-reads.js";
-import { rosterActivityVisual, trackRosterActivityTransitions } from "./objective-records-side-bar-store.js";
 import { groupFleets, useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import { drainResponse } from "../../../../connection/response-body.js";
 
@@ -122,20 +119,6 @@ function mapMachineStatus(
   }
 }
 
-/** 보고 있지 않은 머신의 새 답 수와, 그 사이 끝난 턴의 「새 답」을 남긴다. */
-function noteRosterActivity(store: ServerStore): void {
-  const { roster } = getServerAttentionSnapshot(store);
-  if (!roster || roster === notedRosters.get(store)) return;
-  notedRosters.set(store, roster);
-  commodoreReads.forServer(store).list(roster.commodores.flatMap(({ id }) => {
-    const replies = readConsoleRosterBoard(roster, id)?.replies;
-    return replies ? [{ commodoreId: id, replies }] : [];
-  }));
-  trackRosterActivityTransitions(roster.commodores.flatMap(({ id }) => (readConsoleRosterBoard(roster, id)?.rows ?? [])
-    .map((row) => ({ id: row.id, activity: rosterActivityVisual(row.activity) }))), store);
-}
-const notedRosters = new WeakMap<ServerStore, object>();
-
 function createScreenUnifiedController(
   runtime: ScreenRuntimeValue,
   homeStore: ServerStore,
@@ -183,7 +166,7 @@ function createScreenUnifiedController(
       const running = connStatus === "open" && (!isManaged || !lifecycle || lifecycle === "running");
       const commodores: readonly ConsoleRosterCommodore[] = attention.roster ? [
         ...attention.roster.commodores,
-        // 태스크포스도 한 줄이다. 화면의 서버가 세우는 줄과 같은 `taskforce:` id 를 쓴다.
+        // 태스크포스도 한 줄이다. 그 머신의 상태로 그리는 줄과 같은 `taskforce:` id 를 쓴다.
         ...readConsoleRosterTaskforces(attention.roster).map((row) => ({
           id: `taskforce:${row.id}`, name: row.name, look: null, run: row.judging.length > 0 && !row.chainPaused ? "working" as const : "quiet" as const, ...(row.section ? { section: row.section } : {}),
         })),
@@ -387,9 +370,7 @@ function createScreenUnifiedController(
     for (const store of stores) {
       knownMachineIds.set(store.id, resolveStoreMachineId(store, homeStore.id));
       if (storeSubscriptions.has(store.id)) continue;
-      const stopAttention = startServerAttention(store, {
-        isActive: () => runtime.servers.activeId.get() === store.id,
-      });
+      const stopAttention = startServerAttention(store);
       const syncHome = () => {
         if (store.id === homeStore.id) {
           if (homeReadState === "idle") syncFromHome();
@@ -407,7 +388,6 @@ function createScreenUnifiedController(
         // 승인·안 읽음·도구 계열만 바뀐 알림은 배치와 무관하다.
         if (roster === seen.roster && rosterStatus === seen.rosterStatus) return;
         seen = getServerAttentionSnapshot(store);
-        if (runtime.servers.activeId.get() !== store.id) noteRosterActivity(store);
         projectAndEmit(true);
       });
       const offLabel = store.connection.label.subscribe(onChange);
@@ -431,15 +411,6 @@ function createScreenUnifiedController(
   };
 
   cleanups.push(runtime.servers.all.subscribe(syncServerSubscriptions));
-  // 떠난 머신은 보는 동안 바뀐 얼굴·보드를 명부로 한 번 맞춘 뒤 사건을 따라간다.
-  let activeId = runtime.servers.activeId.get();
-  cleanups.push(runtime.servers.activeId.subscribe(() => {
-    const left = activeId;
-    activeId = runtime.servers.activeId.get();
-    const store = left !== null && left !== activeId ? fleetMachines().find((item) => item.id === left) : undefined;
-    if (store) refreshServerAttentionRoster(store);
-    projectAndEmit(false);
-  }));
   if (runtime.slots.shell.managed) {
     cleanups.push(runtime.slots.shell.managed.targets.subscribe(() => projectAndEmit(false)));
     cleanups.push(runtime.slots.shell.managed.states.subscribe(() => projectAndEmit(false)));

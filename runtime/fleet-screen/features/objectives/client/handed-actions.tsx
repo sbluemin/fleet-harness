@@ -2,7 +2,7 @@ import { useContext, useSyncExternalStore, type ReactNode } from "react";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { MAX_RETURN_ANNOTATION, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import { CommodoreLinkNavigation } from "../../commodore/client/commodore-link-navigation.js";
 import type { getT } from "./i18n/index.js";
@@ -62,8 +62,8 @@ export function HandedActions({ objectiveId, target, busy, error, hint, t, onRun
   readonly onRun: (work: () => Promise<void>) => void;
   readonly children: ReactNode;
 }) {
-  const server = useOptionalActiveServerStore() ?? undefined;
-  const drafts = returnDrafts.useActive();
+  const server = useMachine();
+  const drafts = returnDrafts.use();
   const key = drafts.keyOf(objectiveId, target);
   const read = () => drafts.read(key);
   const annotation = useSyncExternalStore(drafts.subscribe, read, read);
