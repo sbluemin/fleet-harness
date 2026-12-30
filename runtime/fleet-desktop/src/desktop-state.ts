@@ -11,6 +11,7 @@ import {
   type CompanionSavedPosition,
 } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 export const DEFAULT_ZOOM_LEVEL = 0;
 export const MIN_ZOOM_LEVEL = -3;
@@ -64,9 +65,11 @@ export interface CompanionShortcutPrefs {
 }
 
 export interface CompanionPrefs {
-  /** 사람이 고른 콘솔 창의 크기. */
+  /** 모니터마다 사람이 마지막으로 둔 콘솔 창. `x`와 `y`는 그 모니터의 왼쪽 위에서 잰다. */
+  readonly consolePlaces?: readonly ({ readonly displayId: number; readonly label?: string } & CompanionBounds)[];
+  /** 모니터를 나누지 않던 때의 창 크기. 아직 기억이 없는 모니터의 처음 크기로 쓴다. */
   readonly chatSize?: { readonly width: number; readonly height: number };
-  /** 사람이 콘솔 창을 옮겨 놓은 자리. */
+  /** 모니터를 나누지 않던 때의 창 자리. 기억이 없는 모니터에 이 자리가 있으면 쓴다. */
   readonly chatPlace?: { readonly x: number; readonly y: number };
   readonly displayId?: number;
   /** 사람이 마지막으로 놓은 제독의 자리. */
@@ -190,12 +193,14 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   // 상시 컴패니언으로 통합된 뒤에는 옛 파일의 enabled: false도 켜진 상태로 읽는다.
   const enabled = true;
   const snoozed = record.snoozed === true ? true : undefined;
-  const size = record.chatSize;
-  const chatSize = isRecord(size) && isFiniteNumber(size.width) && size.width > 0 && isFiniteNumber(size.height) && size.height > 0
-    ? { width: size.width, height: size.height }
-    : undefined;
+  const chatSize = parseSize(record.chatSize);
   const place = record.chatPlace;
   const chatPlace = isRecord(place) && isFiniteNumber(place.x) && isFiniteNumber(place.y) ? { x: place.x, y: place.y } : undefined;
+  const consolePlaces = Array.isArray(record.consolePlaces) ? record.consolePlaces.flatMap((entry: unknown) => {
+    const size = parseSize(entry);
+    return size && isRecord(entry) && isFiniteNumber(entry.displayId) && isFiniteNumber(entry.x) && isFiniteNumber(entry.y)
+      ? [{ displayId: entry.displayId, ...(typeof entry.label === "string" ? { label: entry.label } : {}), x: entry.x, y: entry.y, ...size }] : [];
+  }) : [];
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
   const position = parsePosition(saved);
@@ -225,12 +230,19 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     ...(snoozed ? { snoozed } : {}),
     ...(chatSize ? { chatSize } : {}),
     ...(chatPlace ? { chatPlace } : {}),
+    ...(consolePlaces.length > 0 ? { consolePlaces } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),
     ...(preferences ? { preferences } : {}),
     ...(commodores.length > 0 ? { commodores } : {}),
   };
+}
+
+function parseSize(value: unknown): { readonly width: number; readonly height: number } | undefined {
+  return isRecord(value) && isFiniteNumber(value.width) && value.width > 0 && isFiniteNumber(value.height) && value.height > 0
+    ? { width: value.width, height: value.height }
+    : undefined;
 }
 
 function parsePosition(value: unknown): CompanionSavedPosition | undefined {
