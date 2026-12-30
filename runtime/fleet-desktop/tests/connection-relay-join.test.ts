@@ -12,6 +12,7 @@ import {
   LOCAL_KEY_HEADER,
 } from "@fleet-console/protocol/desktop";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { ACTOR_HEADER, AGENT_ACTOR } from "@fleet-console/protocol/features/console-use/shared/contract";
 import {
   EVENTS_TICKET_PATH,
   EVENTS_WS_PATH,
@@ -1161,6 +1162,7 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT",
       Range: "bytes=0-1023",
       "Cache-Control": "no-cache",
+      [ACTOR_HEADER]: AGENT_ACTOR,
       // Management, spoofing, and unlisted headers that MUST NEVER reach upstream
       Authorization: "Bearer document-forged-lock-token",
       [DESKTOP_BROWSER_OWNER_HEADER]: "forged-owner-id",
@@ -1210,6 +1212,8 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       expect(headers["if-modified-since"]).toBe("Wed, 21 Oct 2015 07:28:00 GMT");
       expect(headers.range).toBe("bytes=0-1023");
       expect(headers["cache-control"]).toBe("no-cache");
+      // Core refuses what only the person may do by this mark.
+      expect(headers[ACTOR_HEADER.toLowerCase()]).toBe(AGENT_ACTOR);
 
       // Management & unlisted headers NEVER reach upstream
       expect(headers.authorization).toBeUndefined();

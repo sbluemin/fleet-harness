@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { commandTrust } from "../../console-use/client/person-only.js";
 import type { Translate } from "@fleet-console/i18n";
 import {
   MAX_CUSTOM_MCP_COMMAND,
@@ -187,7 +188,7 @@ export function CustomMcpForm({ t, titleId, entry, errorWord, onCancel, onSave }
           <ul><li><code>{command.trim()}</code></li></ul>
           <div className="commodore-palette-trust-actions">
             <button type="button" className="fc-btn fc-btn--secondary" onClick={() => setState({ phase: "idle" })}>{t("commodore.plugins.trust.cancel")}</button>
-            <button ref={trust} type="button" className="fc-btn fc-btn--primary" onClick={() => save(true)}>{t("commodore.plugins.custom.trustConfirm")}</button>
+            <button {...commandTrust} ref={trust} type="button" className="fc-btn fc-btn--primary" onClick={() => save(true)}>{t("commodore.plugins.custom.trustConfirm")}</button>
           </div>
         </div>
       ) : (

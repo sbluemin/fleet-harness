@@ -222,7 +222,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
     );
   });
   return (
-    <section className="group-card is-decision" aria-label={t("group.decision.badge")} onKeyDown={ignoreRepeat}>
+    <section data-person-only="" className="group-card is-decision" aria-label={t("group.decision.badge")} onKeyDown={ignoreRepeat}>
       <div className="group-card-head">
         {asker ? <SpeakerMark speaker={asker} size="sm" /> : null}
         <span className="group-card-who">{asker ? `${asker.name} · ${t("group.decision.badge")}` : t("group.decision.badge")}</span>

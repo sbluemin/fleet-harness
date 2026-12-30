@@ -3,6 +3,7 @@ import { composerQuoteValues, normalizeComposerQuotes, type ComposerQuote, type 
 import { isChromeSendFailure } from "../../../browser/client/fleet-chrome-recovery.js";
 import type { ComposerAttachments } from "./attachment-store.js";
 import { CLIENT_SEND_HEADER, SEND_RECEIPT_PATH, type SendReceipt, type SendReceiptQuery } from "@fleet-console/protocol/features/execution/shared/send-receipt";
+import { keepActor } from "../../../../connection/actor.js";
 import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
@@ -66,6 +67,8 @@ function createDelivery(server: ServerStore, room: string) {
     return saved.length ? { phase: "saved", text: String(saved[0]!.body.text) } : null;
   };
   let outgoing: DeliveryDraft | undefined;
+  /** 보내기를 누른 사람. 첨부와 확인을 기다린 뒤나 다시 시도할 때도 그 사람의 말이다. */
+  let sender = keepActor();
   let view: View | null = current ? { phase: current.prepared ? "offline" : "missing", text: String(current.body.text) } : savedView();
   let deferred: { resolve(value: unknown): void; reject(error: Error): void } | undefined;
   let recovered: ((seq: number, at: number) => void) | undefined;
@@ -100,10 +103,10 @@ function createDelivery(server: ServerStore, room: string) {
   async function query(item: Attempt): Promise<SendReceipt | null> {
     const feature = item.path.split("/")[1];
     const input: SendReceiptQuery = { clientSendId: item.id, receiptKey: item.key, ...(!item.prepared && { prepare: true }) };
-    const response = await server.request(`/api/v1/${feature}/${SEND_RECEIPT_PATH}`, {
+    const response = await server.request(`/api/v1/${feature}/${SEND_RECEIPT_PATH}`, sender({
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
       signal: AbortSignal.timeout(10000),
-    });
+    }));
     // Older Consoles do not know the receipt route. Only the first submission
     // may use their original wire format. A lost reply stays unconfirmed.
     if (response.status === 404) return item.prepared ? { status: "unknown" } : null;
@@ -129,10 +132,10 @@ function createDelivery(server: ServerStore, room: string) {
       if (!send) return show("missing");
       item.prepared = true;
       persist();
-      const response = await server.request("/api/v1" + item.path, {
+      const response = await server.request("/api/v1" + item.path, sender({
         method: "POST", headers: { "Content-Type": "application/json", [CLIENT_SEND_HEADER]: item.id },
         body: JSON.stringify(receipt ? { ...item.body, receiptKey: item.key } : item.body), signal: AbortSignal.timeout(30000),
-      });
+      }));
       const value = await response.json();
       if (item !== current) return;
       if (response.ok && value) {
@@ -184,6 +187,7 @@ function createDelivery(server: ServerStore, room: string) {
     // actions send their own draft without consuming the active editor.
     begin(draft: DeliveryDraft, preset = false) {
       outgoing = draft;
+      sender = keepActor();
       if (!editing || preset) return null;
       const { parked } = editing;
       editing = null;
@@ -267,6 +271,7 @@ function createDelivery(server: ServerStore, room: string) {
     post<T>(path: string, body: Record<string, unknown>, clientSendId?: string): Promise<T> {
       if (current || !destinations.includes(path)) return Promise.reject(new Error("send_in_progress"));
       interrupted = false;
+      if (!outgoing) sender = keepActor();
       current = { ...(outgoing && { draft: outgoing }), path, body, id: clientSendId ?? crypto.randomUUID(), key: crypto.randomUUID(), prepared: false };
       outgoing = undefined;
       persist();
@@ -286,6 +291,7 @@ function createDelivery(server: ServerStore, room: string) {
     },
     retry() {
       if (active) return;
+      sender = keepActor();
       if (view?.phase === "saved" && !current) {
         current = saved.shift() ?? null;
         interrupted = true;

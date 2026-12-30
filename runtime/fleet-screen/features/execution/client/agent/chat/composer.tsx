@@ -489,7 +489,7 @@ export function AgentChatComposer({
   );
   const ledgeNode = ledge !== undefined ? ledge(notice !== null) : null;
   return (
-    <div className="agent-chat-composer" ref={composerRef}>
+    <div data-person-only="" className="agent-chat-composer" ref={composerRef}>
       {mobileSurface ? (
         notice !== null || ledgeNode !== null ? (
           <div className="agent-chat-composer-meta">

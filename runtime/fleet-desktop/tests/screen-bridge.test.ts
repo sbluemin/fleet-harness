@@ -158,6 +158,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.openLocalPath": () => ({ ok: false, reason: "unsupported" }),
     "shell.openExternal": () => ({ ok: true }),
     "shell.windowMinimize": () => ({ ok: true }),
+    "shell.windowReveal": () => ({ ok: true }),
     "shell.windowToggleMaximize": () => ({ ok: true }),
     "shell.windowClose": () => ({ ok: true }),
     "shell.titleBarSetBand": () => ({ ok: true }),

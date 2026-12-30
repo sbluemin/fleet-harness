@@ -471,6 +471,7 @@ function DecisionCard({ missing, item, theaterId, contextTheaterId, language, fo
   }, [focusNonce, mobile]);
   return (
     <div
+      data-person-only=""
       ref={ref}
       className="commodore-decision-card"
       tabIndex={mobile || item.kind === "ask" ? -1 : undefined}

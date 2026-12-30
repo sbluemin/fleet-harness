@@ -16,6 +16,8 @@ import { isProviderId } from "@fleet-console/protocol/features/quota/shared/prov
 import { isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER, DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { PERSON_ONLY_ERROR } from "@fleet-console/protocol/features/console-use/shared/contract";
+import { isAgentRequest } from "../../console-use/host/person-only.js";
 import type { GlobalSettingsMutationResult, GlobalSettingsState } from "../../../core/host/transport/console-contract-types.js";
 
 export type ConsoleThemeId = "dark" | "light";
@@ -600,6 +602,10 @@ async function mutateGlobalSettings(
 
   if ((computerUseChanged || remotePreviewChanged) && deps.isRemoteAccessOwner?.(req) === false) {
     return reject(403, "computer_use_local_only");
+  }
+  // 권한을 넓히는 것, 밖에 여는 것, 보관한 목표를 지우는 때는 사람만 정한다.
+  if (isAgentRequest(req) && ((computerUseChanged && nextExperiments.computerUse) || body.remoteAccess !== undefined || body.archiveRetentionDays !== undefined)) {
+    return reject(403, PERSON_ONLY_ERROR);
   }
   if (computerUseChanged && nextExperiments.computerUse && deps.computerUseAvailability) {
     const availability = await deps.computerUseAvailability();

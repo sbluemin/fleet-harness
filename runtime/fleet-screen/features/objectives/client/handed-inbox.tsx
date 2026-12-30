@@ -81,7 +81,7 @@ export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
       .finally(() => setBusy(false));
   };
   return (
-    <button type="button" className="commodore-decision-quick is-primary has-icon" disabled={busy} aria-busy={busy || undefined} aria-label={label} title={label} onClick={run}>
+    <button data-person-only="" type="button" className="commodore-decision-quick is-primary has-icon" disabled={busy} aria-busy={busy || undefined} aria-label={label} title={label} onClick={run}>
       <svg className="commodore-decision-quick-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
       <span className="commodore-decision-quick-label">{label}</span>
     </button>
@@ -117,7 +117,7 @@ function CriteriaDetail({ objective, language, onEnded }: { readonly objective: 
   const proposals = objective.criteriaProposals;
   const touchable = !objective.done;
   return (
-    <div className="commodore-person-inbox-detail">
+    <div data-person-only="" className="commodore-person-inbox-detail">
       {proposals.map((proposal) => {
         const index = proposal.target ? objective.criteria.findIndex((criterion) => criterion.id === proposal.target) : -1;
         const target = index >= 0 ? objective.criteria[index]! : null;
@@ -180,7 +180,7 @@ function ReviewDetail({ objective, language, onEnded, summaryShown }: { readonly
     });
   };
   return (
-    <div className="commodore-person-inbox-detail">
+    <div data-person-only="" className="commodore-person-inbox-detail">
       {!summaryShown && review.compact && <ReviewSummary objective={objective} t={t} />}
       {selectable && candidates.length > 0 ? (
         <>

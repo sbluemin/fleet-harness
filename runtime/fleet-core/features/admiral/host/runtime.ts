@@ -880,6 +880,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       tools: {
         builtins: catalogModelRuntime(coords.model) === "claude" ? ["ToolSearch"] : [],
         ...(deps.agent.browserTools ? { browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID } } : {}),
+        consoleUse: { commodoreId: null },
         custom: [{
           name: FLEET_ADMIRAL_TOOL_GROUP,
           alwaysLoad: true,

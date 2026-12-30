@@ -333,6 +333,7 @@ function AdmiralAskDecisionCard({
 
   return (
     <div
+      data-person-only=""
       ref={ref}
       className="commodore-decision-card workbench-avatar-panel"
       tabIndex={-1}

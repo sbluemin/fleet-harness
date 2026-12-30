@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
 import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
+import { ACTOR_HEADER, AGENT_ACTOR } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { DESKTOP_MACHINES_PATH, MACHINE_SESSION_LOST, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_FLEET_PATH, MACHINE_TUNNEL_PROTOCOL, MACHINE_TUNNEL_SOCKET_HEADER, MACHINE_TUNNEL_VIEWER_HEADER, MACHINES_PATH, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import fs from "node:fs";
 import http from "node:http";
@@ -1860,9 +1861,10 @@ describe.skipIf(REMOTE_HOST === null)("machines behind a server", () => {
       expect((await remoteRequest(home, "GET", at("/contract"))).status).toBe(401);
       expect(seen).toHaveLength(0);
 
-      const answer = await remoteRequest(home, "GET", at("/contract"), undefined, phone);
+      const answer = await remoteRequest(home, "GET", at("/contract"), undefined, phone, { [ACTOR_HEADER]: AGENT_ACTOR });
       expect([answer.status, answer.headers["set-cookie"]]).toEqual([200, undefined]);
-      expect(seen[0]).toMatchObject({ [MACHINE_TUNNEL_ACCESS_HEADER]: "full" });
+      // The machine refuses what only the person may do by the actor's mark.
+      expect(seen[0]).toMatchObject({ [MACHINE_TUNNEL_ACCESS_HEADER]: "full", [ACTOR_HEADER.toLowerCase()]: AGENT_ACTOR });
       expect(seen[0]!.cookie).toBeUndefined();
       // The machine's 401 must not read as this server's, or the device would pair again here.
       expect((await remoteRequest(home, "GET", at("/lost"), undefined, phone)).status).toBe(MACHINE_SESSION_LOST.status);

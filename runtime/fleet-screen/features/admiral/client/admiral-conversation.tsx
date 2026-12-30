@@ -423,6 +423,7 @@ export function AdmiralApprovalDeck({
 
   return (
     <div
+      data-person-only=""
       className="admiral-approval-deck"
       role="region"
       aria-label={t("admiral.approval.regionAria")}
@@ -587,7 +588,7 @@ function AdmiralClearButton({
   };
 
   return (
-    <div className="objectives-commodore-clear-wrap is-composer">
+    <div data-person-only="" className="objectives-commodore-clear-wrap is-composer">
       <CaptionTipHost label={t("admiral.composer.clear")}>
         <button
           type="button"

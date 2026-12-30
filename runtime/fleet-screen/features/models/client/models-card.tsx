@@ -137,7 +137,7 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
   const [expanded, setExpanded] = React.useState(true);
   const listId = React.useId();
   return (
-    <div className="models-login-row" hidden={hidden}>
+    <div data-person-only="" className="models-login-row" hidden={hidden}>
       {accountProvider && accounts ? (
         <button type="button" className="quota-account-toggle models-codex-toggle" aria-expanded={expanded}
           aria-controls={listId} onClick={() => setExpanded(!expanded)}>
@@ -204,7 +204,7 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
 function ProviderLoginProgress(props: Omit<React.ComponentProps<typeof LoginProgress>, "now">) {
   const { now } = useQuotaData();
   return (
-    <div className="quota-connect-card" data-provider={props.provider}>
+    <div data-person-only="" className="quota-connect-card" data-provider={props.provider}>
       <LoginProgress {...props} now={now} />
     </div>
   );

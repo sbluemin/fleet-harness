@@ -67,6 +67,7 @@ export interface CommodoreRoute {
 }
 
 export type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { requirePersonForCommands, requirePersonForSecrets } from "../../console-use/host/person-only.js";
 import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 감독자가 라우트에 꽂는 손 — 메시지는 실제 runner가 있을 때만 받는다. */
@@ -347,7 +348,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/plugins/inspect", method: "POST", summary: "Fetch a plugin into Console's plugin home and report its components and the commands it would run.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().inspect(pluginId) })) },
     { name: "commodore/plugins/detail", method: "POST", summary: "Read a plugin's component names, run commands and README from inside its folder without executing plugin code.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().detail(pluginId) })) },
     { name: "commodore/plugins/global/list", method: "POST", summary: "Read the global plugin installs and the ones left out of objective and Admiral sessions.", handler: json(z.object({}).strict(), () => globalView(), false) },
-    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective or Admiral sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, forObjectives, forAdmiral }) => {
+    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective or Admiral sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, forObjectives, forAdmiral }, req) => {
+      requirePersonForCommands(req, trusted === true);
       const reachAsked = forObjectives !== undefined || forAdmiral !== undefined;
       const setReach = () => {
         const reach = plugins().setGlobalReach(pluginId, { forObjectives, forAdmiral });
@@ -378,14 +380,17 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       if (reachAsked && plugins().listGlobal().includes(pluginId)) setReach();
       return globalView();
     }, false) },
-    { name: "commodore/plugins/update", method: "POST", summary: "Update one plugin with the Claude Code CLI; applies from its next session and reports the old and new versions with the refreshed catalog.", handler: json(pluginUpdateSchema, async ({ pluginId, trusted, version, runs }) => {
+    { name: "commodore/plugins/update", method: "POST", summary: "Update one plugin with the Claude Code CLI; applies from its next session and reports the old and new versions with the refreshed catalog.", handler: json(pluginUpdateSchema, async ({ pluginId, trusted, version, runs }, req) => {
+      requirePersonForCommands(req, trusted === true);
       const result = await plugins().updatePlugin(pluginId, trusted === true, version, runs);
       // 인증 캐시를 버리고, 전역 목록에 있으면 모든 사령관에 알린다. 적용은 다음 세션부터다.
       hooks.pluginAuth?.invalidate();
       hooks.pluginsChanged?.([pluginId]);
       return result;
     }, false) },
-    { name: "commodore/plugins/custom/save", method: "POST", summary: "Add or edit an MCP server the person entered, kept as a plugin Console generates; token, header and environment values are stored as plugin keys and never returned. A new command needs trust.", handler: json(customMcpSaveSchema, async ({ pluginId, server, trusted }) => {
+    { name: "commodore/plugins/custom/save", method: "POST", summary: "Add or edit an MCP server the person entered, kept as a plugin Console generates; token, header and environment values are stored as plugin keys and never returned. A new command needs trust.", handler: json(customMcpSaveSchema, async ({ pluginId, server, trusted }, req) => {
+      requirePersonForCommands(req, trusted === true || server.connection.type === "stdio");
+      requirePersonForSecrets(req, server.connection.type === "http" && [server.connection.token, ...server.connection.headers].some((entry) => entry?.value !== undefined));
       const before = pluginId === undefined ? undefined : plugins().customUrl(pluginId);
       const saved = plugins().saveCustom(server, trusted === true, pluginId);
       hooks.globalPluginsChanged?.(plugins().listGlobal());

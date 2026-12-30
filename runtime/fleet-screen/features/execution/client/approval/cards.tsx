@@ -93,7 +93,7 @@ export function ApprovalCardFrame({ titleId, glyph, title, from, life, children,
 }) {
   const t = useT();
   return (
-    <article className="approval-card" role="group" aria-labelledby={titleId} onKeyDown={ignoreApprovalRepeat}>
+    <article data-person-only="" className="approval-card" role="group" aria-labelledby={titleId} onKeyDown={ignoreApprovalRepeat}>
       <div className="approval-card-top">
         <span className="approval-glyph" aria-hidden="true">{glyph}</span>
         <span className="approval-card-head">

@@ -66,7 +66,7 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
     });
   };
   return (
-    <section className={`group-card is-decision objectives-handed-followup${inline ? " is-inline" : ""}`} aria-label={`${objective.title} — ${t("objectives.followup.title")}`}>
+    <section data-person-only="" className={`group-card is-decision objectives-handed-followup${inline ? " is-inline" : ""}`} aria-label={`${objective.title} — ${t("objectives.followup.title")}`}>
       {inline ? null : (
         <div className="group-card-head">
           <span className="group-card-who"><SwarmGlyph mode={objective.executionMode} />{`${objective.title} · ${t("objectives.followup.title")}`}</span>

@@ -213,7 +213,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
     : commanderNext?.failed ? { model: commanderNext.model, effort: commanderNext.effort, code: commanderNext.failed, cause: commanderNext.cause?.message, dismiss: cancelCommanderNext } : null;
 
   const rosterRef = useRef<HTMLDivElement | null>(null);
-  return <div ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}`}>
+  return <div data-person-only="" ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}`}>
     <div id="objectives-sec-members">
     <div className="objectives-member-slot">
       <div className="objectives-member is-commander" {...(readOnly ? { "data-toolbar-tip": "", "data-tip": commanderBrief } : {})}>

@@ -38,7 +38,7 @@ export function AskCardBody({ exchange, language, answerLabel }: {
   }
 
   return (
-    <div className="dispatch-ask-body">
+    <div data-person-only="" className="dispatch-ask-body">
       {body ? (
         <>
           {body.reason && <div className="dispatch-ask-reason">{markdown(body.reason)}</div>}

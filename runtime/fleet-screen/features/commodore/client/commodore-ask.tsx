@@ -133,7 +133,7 @@ export function AskCorrection({ answers, t, send, onFailed }: {
   };
   const hint = t("commodore.board.ask.replacement");
   return (
-    <div className="commodore-ask-correction">
+    <div data-person-only="" className="commodore-ask-correction">
       <input autoFocus aria-label={hint} placeholder={hint} value={answer} disabled={busy}
         maxLength={MAX_DECISION_ANSWER_INPUT} onChange={event => setAnswer(event.target.value)} />
       <button type="button" className="commodore-ask-action" disabled={busy || !answer.trim()} onClick={() => void submit()}>{label}</button>

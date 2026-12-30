@@ -4527,6 +4527,7 @@ function GoalComposerForm({ label, onClose, ...props }: ObjectivePromptProps & {
   const cancel = t("commandBoard.create.leave");
   return (
     <div
+      data-person-only=""
       className="fc-composer-capsule companion-goal"
       role="group"
       aria-label={t("commandBoard.create.title")}

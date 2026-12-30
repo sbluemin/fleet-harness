@@ -9,6 +9,7 @@ import {
   COMPANION_APPEARANCE_INVALIDATED_HEADER,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { ACTOR_HEADER } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
@@ -163,6 +164,8 @@ export const ALLOWED_RELAY_REQUEST_HEADERS = new Set([
   "range",
   "cache-control",
   "x-fleet-client-send",
+  // Core tells an agent's request from the person's by this. Without it the agent would act with the person's rights.
+  ACTOR_HEADER.toLowerCase(),
 ]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([

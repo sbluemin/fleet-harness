@@ -2,6 +2,7 @@
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import type { ConsoleUseWindowReport } from "@fleet-console/protocol/features/console-use/shared/contract";
 import type {
   PresenceActivityClientPayload,
   PresenceClickClientPayload,
@@ -100,6 +101,8 @@ export interface ServerEventStream {
    * protocol C->S allowlist validation are transmitted.
    */
   sendPresence?(frame: PresenceClientFrame): boolean;
+  /** Offer this window for an agent to use, on the same socket. Null takes it back. False while the socket is not open. */
+  offerConsoleWindow?(report: ConsoleUseWindowReport | null): boolean;
   readonly state: SlotValue<"connecting" | "open" | "closed">;
   close(): void;
 }
@@ -372,6 +375,8 @@ export interface DesktopCompanionControls {
 export interface WindowControls {
   readonly state: SlotValue<{ readonly fullscreen: boolean; readonly maximized: boolean; readonly focused: boolean }>;
   minimize(): void;
+  /** Show a hidden or minimized window again without taking focus. Absent where the runtime cannot. */
+  reveal?(): Promise<void>;
   toggleMaximize(): void;
   close(): void;
   /** Non-null when the window has no native title bar and the screen draws the top strip under the native window buttons. */

@@ -1773,7 +1773,7 @@ function AskCard({
   };
 
   return (
-    <div className="agent-chat-ask">
+    <div data-person-only="" className="agent-chat-ask">
       {ask.questions.map((question, index) => (
         <AskQuestion
           key={index}

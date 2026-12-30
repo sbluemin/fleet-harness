@@ -992,7 +992,7 @@ export function ArchivePurgeButton<C extends { readonly revision: string | numbe
     busyRef.current = false; setBusy(false);
     if (done) onPurged(done.result); else onRefused(notice ?? "archive.notice.purgeFailed");
   };
-  return <button type="button" onBlur={() => { if (isArmed) disarm(); }} className={`archive-sheet-purge${isArmed ? " is-armed" : ""}`} onClick={() => { void run(); }}
+  return <button data-person-only="" type="button" onBlur={() => { if (isArmed) disarm(); }} className={`archive-sheet-purge${isArmed ? " is-armed" : ""}`} onClick={() => { void run(); }}
     onKeyDown={(event) => {
       if (event.repeat && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); }
       if (event.key === "Escape" && isArmed) { event.preventDefault(); event.stopPropagation(); disarm(); }

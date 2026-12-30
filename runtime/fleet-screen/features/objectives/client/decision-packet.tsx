@@ -262,7 +262,7 @@ function DirectCriteriaAction({ objective, language }: {
   };
 
   return (
-    <div className="commodore-person-inbox-detail">
+    <div data-person-only="" className="commodore-person-inbox-detail">
       {proposals.map((proposal: ObjectiveCriterionProposal) => {
         const index = proposal.target ? objective.criteria.findIndex((criterion) => criterion.id === proposal.target) : -1;
         const target = index >= 0 ? objective.criteria[index]! : null;
@@ -377,7 +377,7 @@ export function DirectReviewAction({ objective, language, summaryShown = false }
   };
 
   return (
-    <div className="commodore-person-inbox-detail">
+    <div data-person-only="" className="commodore-person-inbox-detail">
       {review.compact
         ? !summaryShown && <ReviewSummary objective={objective} t={t} />
         : <p className="objectives-packet-action-hint">{t("objectives.packet.directReviewHint")}</p>}
@@ -788,6 +788,7 @@ export function DecisionPacket({
     const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId, stepServer) : null;
     return (
       <MachineScope machine={stepServer}><section
+      data-person-only=""
         className={`objectives-packet${closing ? " is-closing" : ""}`}
         data-motion-state={closing ? "closing" : "open"}
         data-decision-packet-step={currentStep.key}
@@ -938,6 +939,7 @@ export function DecisionPacket({
 
   return (
     <MachineScope machine={stepServer}><section
+      data-person-only=""
       className={`objectives-packet${closing ? " is-closing" : ""}`}
       data-motion-state={closing ? "closing" : "open"}
       data-decision-packet-step={currentStep.key}

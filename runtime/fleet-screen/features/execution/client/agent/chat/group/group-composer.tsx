@@ -1042,7 +1042,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", settle: settlePanel }) : null;
 
   return (
-    <div ref={wrapRef} className="group-composer-wrap" style={accent}>
+    <div data-person-only="" ref={wrapRef} className="group-composer-wrap" style={accent}>
       <DeliveryNotice delivery={delivery} hasDraft={!!text} language={language} editor={deliveryEditor} />
       {notice ? <ComposerNotice
         tone={notice.tone}

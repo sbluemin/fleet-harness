@@ -8,6 +8,7 @@ import { AVATARS_API_CATALOG } from "../../../features/commodore/host/avatars.js
 import { WORKBENCH_API_CATALOG } from "../../../features/workbench/host/index.js";
 import { SERVER_API_CATALOG } from "../bootstrap/server.js";
 import { APPROVAL_API_CATALOG } from "../bootstrap/approval-routes.js";
+import { CONSOLE_USE_API_CATALOG } from "../../../features/console-use/host/routes.js";
 
 export type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
@@ -21,6 +22,7 @@ export function buildApiCatalog(extraEntries: readonly ApiCatalogEntry[] = []): 
   const entries = [
     ...SERVER_API_CATALOG,
     ...APPROVAL_API_CATALOG,
+    ...CONSOLE_USE_API_CATALOG,
     ...DESKTOP_SHELL_API_CATALOG,
     ...DESKTOP_UPDATE_API_CATALOG,
     ...DESKTOP_SCREEN_PERMISSION_API_CATALOG,

@@ -164,7 +164,7 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
 
   return (
     <>
-      <section className="global-settings-card remote-section" aria-label={t("settings.remote.title")}>
+      <section data-person-only="" className="global-settings-card remote-section" aria-label={t("settings.remote.title")}>
         <header className="remote-section-head">
           <p>{t("settings.remote.lede")}</p>
           <RemoteListenerLozenge status={status} listening={listening} ready={buildRemoteEndpointPresentation(remote).ready} />

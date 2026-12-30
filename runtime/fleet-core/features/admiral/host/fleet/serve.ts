@@ -11,6 +11,7 @@ import { QUESTION_TTL_MS } from "../commodore-questions.js";
 import { createLedgerFile } from "../ledger-file.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "../ports.js";
 import type { RoomMachine } from "../../../commodore/host/taskforce/fleet-machine.js";
+import type { ConsoleMachine } from "../../../console-use/host/link.js";
 import { routeDelegation, type DelegationRouteRow } from "./routes.js";
 import { clockAhead, createWire, readKey, readPatch, sentRead, type FleetCall, type HomeFrame, type MachineFrame, type MachineState, type ReadPatch, type SentRead } from "./wire.js";
 
@@ -31,6 +32,8 @@ export interface FleetServeDeps {
   readonly events: Pick<EventPort, "subscribe">;
   /** 함대 콘솔의 방에 이 콘솔의 사령관을 잇는다. */
   readonly rooms?: Pick<RoomMachine, "join">;
+  /** 이 콘솔의 사령관이 함대 콘솔의 화면을 쓰게 잇는다. */
+  readonly consoleUse?: Pick<ConsoleMachine, "join">;
   readonly recordFailure?: (kind: string, error: unknown) => void;
 }
 
@@ -45,7 +48,10 @@ export function createFleetServe(deps: FleetServeDeps) {
   const file = createLedgerFile(path.join(deps.dataDir, "fleet-routes.json"), z.object({ routes: z.array(routeRow) }));
   let routes: readonly DelegationRouteRow[] = file.read()?.routes ?? [];
   let reads: readonly FleetCall[] = [];
-  let wire: ReturnType<typeof createWire<MachineFrame, HomeFrame>> | null = null;
+  type Wire = ReturnType<typeof createWire<MachineFrame, HomeFrame>>;
+  let wire: Wire | null = null;
+  /** 제독이 꺼진 본체와 이은 연결. 콘솔 화면만 오가고, 제독에게 갈 소식은 싣지 않는다. */
+  let screenWire: Wire | null = null;
   let running = new Map<number, AbortController>();
   /** 마지막으로 보낸 값. 연결마다 처음부터 다시 보낸다. */
   let sent = { commodores: "", taskforces: "", objectives: new Map<string, string>(), reads: new Map<string, SentRead>() };
@@ -193,10 +199,14 @@ export function createFleetServe(deps: FleetServeDeps) {
   const accept = (socket: Duplex, head: Buffer) => {
     if (head.length) socket.unshift(head);
     wire?.close();
+    screenWire?.close();
     let rooms: ReturnType<RoomMachine["join"]> = null;
+    let screen: ReturnType<ConsoleMachine["join"]> | null = null;
     const mine = createWire<MachineFrame, HomeFrame>(socket, {
       closed() {
         rooms?.close();
+        screen?.close();
+        if (screenWire === mine) screenWire = null;
         if (wire !== mine) return;
         wire = null;
         // 갑판의 한마디는 듣는 사람이 떠나면 뜻이 없다. 맡은 일과 질문은 그대로 잇는다.
@@ -204,8 +214,17 @@ export function createFleetServe(deps: FleetServeDeps) {
         running = new Map();
       },
       frame(frame) {
-        if (wire !== mine) return;
+        if (wire !== mine && screenWire !== mine) return;
+        if (frame.t === "console") { screen?.receive(frame.m); return; }
         if (frame.t === "hello") {
+          screen?.close();
+          screen = deps.consoleUse?.join(frame.console ? (m) => mine.send({ t: "console", m }) : null) ?? null;
+          if (!frame.routes) {
+            wire = null;
+            screenWire = mine;
+            mine.send({ t: "hello", at: Date.now(), state: {} });
+            return;
+          }
           objectivesDirty = true;
           ahead = clockAhead(Date.now() - frame.at);
           patching = frame.patches === true;
@@ -259,6 +278,7 @@ export function createFleetServe(deps: FleetServeDeps) {
       if (timer) clearTimeout(timer);
       for (const release of off) release?.();
       wire?.close();
+      screenWire?.close();
     },
   };
 }

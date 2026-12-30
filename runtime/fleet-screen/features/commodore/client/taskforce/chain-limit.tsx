@@ -49,7 +49,7 @@ export function TaskforcePause({ chain, language, memberName, busy, onResume }: 
 }) {
   const t = taskforceT(language);
   const targets = chain.pause?.targets.map((id) => memberName(id, language)).join(", ");
-  return <div className="taskforce-paused">
+  return <div data-person-only="" className="taskforce-paused">
     <span aria-hidden="true">Ⅱ</span>
     <div>
       <strong>{t("taskforce.paused", { n: chain.count })}</strong>

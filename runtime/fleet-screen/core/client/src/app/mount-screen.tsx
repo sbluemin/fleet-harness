@@ -36,6 +36,7 @@ import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
 import { hydrateRailStoreFromStorage, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
 import { clearDeviceLocale, resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
+import { bindConsoleUse } from "../integration/console-use.js";
 import { announceDesktopReady } from "../integration/desktop-ready.js";
 import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js";
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
@@ -885,6 +886,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
   const initialLead = serverRegistry.getLead();
   if (initialLead !== null) claimInitialFleetRoute(initialLead, routeBase);
   hydrateRailStoreFromStorage();
+  if (!slots.shell.mobile) cleanups.push(bindConsoleUse(slots, windowState));
   cleanups.push(registerServerBootHook("updates:progress", (server) => {
     const updates = getServerUpdateStore(server);
     updates.hydrateUpdateProgress();

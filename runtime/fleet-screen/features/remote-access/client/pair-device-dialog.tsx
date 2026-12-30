@@ -156,7 +156,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="pair-overlay" role="presentation">
+      <div data-person-only="" className="pair-overlay" role="presentation">
         <div className="pair-scrim" role="presentation" aria-hidden="true" />
         <div
           ref={cardRef}

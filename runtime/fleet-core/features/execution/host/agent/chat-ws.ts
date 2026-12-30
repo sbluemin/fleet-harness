@@ -1,3 +1,4 @@
+import { AGENT_ACTOR, PERSON_ONLY_ERROR } from "@fleet-console/protocol/features/console-use/shared/contract";
 import type { RequestLifetime } from "../context.js";
 import type { ChatSocket, ChatSocketData } from "./chat-transport.js";
 
@@ -68,6 +69,11 @@ export function attachAgentChatSocket(
       sendJson(socket, { type: "ok", id: command.id });
       return;
     }
+    // 사람이 보낸 말과 사람에게 물은 것이다. 에이전트가 화면에서 거두거나 고른 답은 받지 않는다.
+    if (command.actor === AGENT_ACTOR) {
+      sendJson(socket, { type: "nack", id: command.id, error: PERSON_ONLY_ERROR });
+      return;
+    }
     if (command.type === "cancel-queued") {
       // 거둘 것이 없으면 거절한다 — 그 사이 자기 차례가 와 이미 시작한 지시이며, 그것을 ok로
       // 답하면 화면은 칩을 지우고 사용자는 취소되지 않은 턴을 취소된 것으로 읽는다.
@@ -136,7 +142,7 @@ function commandId(data: ChatSocketData): string | undefined {
 
 type ChatSocketCommand =
   | { readonly type: "stop"; readonly id: string }
-  | { readonly type: "cancel-queued"; readonly id: string; readonly queueId: string }
+  | { readonly type: "cancel-queued"; readonly id: string; readonly queueId: string; readonly actor?: string }
   | {
       readonly type: "answer";
       readonly id: string;
@@ -144,6 +150,7 @@ type ChatSocketCommand =
       readonly answers?: readonly string[];
       readonly approve?: boolean;
       readonly message?: string;
+      readonly actor?: string;
     };
 
 function readChatSocketCommand(raw: string): ChatSocketCommand | null {
@@ -162,12 +169,14 @@ function readChatSocketCommand(raw: string): ChatSocketCommand | null {
     readonly answers?: unknown;
     readonly approve?: unknown;
     readonly message?: unknown;
+    readonly actor?: unknown;
   };
   if (typeof value.id !== "string" || value.id.length === 0) return null;
   if (value.type === "stop") return { type: "stop", id: value.id };
+  const actor = typeof value.actor === "string" ? { actor: value.actor } : {};
   if (value.type === "cancel-queued") {
     if (typeof value.queueId !== "string" || value.queueId.length === 0) return null;
-    return { type: "cancel-queued", id: value.id, queueId: value.queueId };
+    return { type: "cancel-queued", id: value.id, queueId: value.queueId, ...actor };
   }
   if (value.type !== "answer" || typeof value.askId !== "string" || value.askId.length === 0) return null;
   const answers = Array.isArray(value.answers)
@@ -178,6 +187,7 @@ function readChatSocketCommand(raw: string): ChatSocketCommand | null {
     type: "answer",
     id: value.id,
     askId: value.askId,
+    ...actor,
     ...(answers ? { answers } : {}),
     ...(value.approve === true ? { approve: true } : {}),
     ...(typeof value.message === "string" ? { message: value.message } : {}),

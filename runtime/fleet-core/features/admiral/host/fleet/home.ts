@@ -4,6 +4,7 @@ import type { AdmiralMachine } from "@fleet-console/protocol/features/admiral/sh
 import type { MachineLinks } from "../../../remote-access/host/machines.js";
 import type { AdmiralQueryInbox } from "../../../commodore/host/admiral-query.js";
 import type { RoomHome } from "../../../commodore/host/taskforce/fleet-home.js";
+import type { ConsoleHome } from "../../../console-use/host/link.js";
 import { createLedgerFile } from "../ledger-file.js";
 import type {
   AdmiralCommodorePort, AdmiralCommodoreReadResult, AdmiralCommodoreRecord, AdmiralFleetLedger, AdmiralFleetPort, AdmiralForwardImage,
@@ -31,6 +32,10 @@ interface Link {
   live: boolean;
   /** 방을 아는 버전의 머신에만 있다. */
   rooms: ReturnType<RoomHome["join"]> | null;
+  readonly screen: ReturnType<ConsoleHome["join"]> | null;
+  /** 제독이 꺼진 동안의 연결. 콘솔 화면만 잇고 함대의 상태로는 이어지지 않은 것이다. */
+  readonly screenOnly: boolean;
+  greeted: boolean;
   /** 마지막으로 알린 것. 같으면 다시 보내지 않는다. */
   watched: string;
 }
@@ -74,6 +79,8 @@ export interface AdmiralFleetDeps {
   readonly objectives: AdmiralObjectivesPort;
   /** 이 콘솔의 방을 머신의 사령관에게 잇는다. */
   readonly rooms?: Pick<RoomHome, "join" | "roster" | "forget" | "connectHolds">;
+  /** 머신의 사령관이 이 콘솔의 화면을 쓰게 잇는다. 제독을 꺼도 이어진다. */
+  readonly consoleUse?: ConsoleHome;
   readonly recordFailure?: (kind: string, error: unknown) => void;
 }
 
@@ -155,7 +162,7 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
 
   const tellWatch = (machine: Machine) => {
     const { link } = machine;
-    if (!link || !ledger) return;
+    if (!link || link.screenOnly || !ledger) return;
     const next = ledger.watch(machine.id);
     const key = JSON.stringify(next);
     if (key === link.watched) return;
@@ -180,6 +187,8 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
 
   const receive = (machine: Machine, link: Link, frame: MachineFrame) => {
     if (machine.link !== link) return;
+    if (frame.t === "console") { link.screen?.receive(frame.m); return; }
+    if (link.screenOnly) { if (frame.t === "hello") link.greeted = true; return; }
     if (frame.t === "hello") {
       machine.ahead = clockAhead(frame.at - Date.now());
       machine.objectives.clear();
@@ -212,7 +221,7 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
   };
 
   const connect = (machine: Machine) => {
-    if (disposed || !ledger || machine.link || machine.opening || machine.retry || machines.get(machine.id) !== machine) return;
+    if (disposed || (!ledger && !deps.consoleUse) || machine.link || machine.opening || machine.retry || machines.get(machine.id) !== machine) return;
     if (deps.machines.list()?.find((row) => row.id === machine.id)?.state !== "on") return;
     machine.opening = true;
     const again = (ms: number) => {
@@ -230,13 +239,23 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
       const wire = createWire<HomeFrame, MachineFrame>(opened.link, {
         frame: (frame) => receive(machine, link, frame),
         // 바로 다시 열면 같은 이유로 또 닫힐 수 있다.
-        closed: () => { if (machine.link === link) again(RETRY_MS); lost(machine, link); },
+        closed: () => {
+          link.screen?.close();
+          // 콘솔 화면만 이을 줄 모르는 옛 버전은 인사도 없이 끊는다.
+          if (machine.link === link) again(link.screenOnly && !link.greeted ? OUTDATED_RETRY_MS : RETRY_MS);
+          lost(machine, link);
+        },
       });
-      const watched = ledger!.watch(machine.id);
-      const link: Link = { wire, pending: new Map(), live: false, rooms: null, reads: watched.reads, watched: JSON.stringify(watched) };
+      const watched = ledger?.watch(machine.id);
+      const link: Link = {
+        wire, pending: new Map(), live: false, rooms: null, reads: watched?.reads ?? [], watched: JSON.stringify(watched), screenOnly: !watched, greeted: false,
+        screen: deps.consoleUse?.join(() => ({ id: machine.id, name: ref(machine).name }), (m) => wire.send({ t: "console", m })) ?? null,
+      };
       machine.link = link;
       machine.reachable = "on";
-      wire.send({ t: "hello", at: Date.now(), patches: true, ...(deps.rooms ? { rooms: true as const } : {}), ...watched });
+      wire.send(watched
+        ? { t: "hello", at: Date.now(), patches: true, ...(deps.rooms ? { rooms: true as const } : {}), ...(deps.consoleUse ? { console: true as const } : {}), ...watched }
+        : { t: "hello", at: Date.now(), console: true });
     }).catch((error: unknown) => { machine.opening = false; deps.recordFailure?.("admiral_fleet_failed", error); again(RETRY_MS); });
   };
 
@@ -358,6 +377,12 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
     },
     connect(next) {
       ledger = next;
+      for (const machine of machines.values()) {
+        const { link } = machine;
+        if (!link?.screenOnly) continue;
+        machine.link = null;
+        link.wire.close();
+      }
       sync();
       return () => { if (ledger === next) ledger = null; };
     },

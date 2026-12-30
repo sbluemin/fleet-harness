@@ -132,7 +132,7 @@ function DecisionFrame({ decision, askTitle, subject, reason, linkLabel, link, o
   const titleId = `approval-decision-${decision.key}`;
   const what = t(decisionWhat(decision));
   return (
-    <article className={`approval-card is-decision${open ? "" : " is-folded"}`} role="group" aria-labelledby={titleId} onKeyDown={ignoreApprovalRepeat}>
+    <article data-person-only="" className={`approval-card is-decision${open ? "" : " is-folded"}`} role="group" aria-labelledby={titleId} onKeyDown={ignoreApprovalRepeat}>
       <div className="approval-card-top">
         <button type="button" className="approval-fold" aria-expanded={open} onClick={onToggle}>
           <span className="approval-decider"><DeciderAvatar decision={decision} size={28} /></span>

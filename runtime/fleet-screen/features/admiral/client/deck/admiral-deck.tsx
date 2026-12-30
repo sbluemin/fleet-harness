@@ -1009,7 +1009,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         ) : null}
         <AdmiralComposerNotices language={language} />
         <div className="admiral-deck-helm">
-          <div className="fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes">
+          <div data-person-only="" className="fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes">
             <div className="admiral-composer-input-row">
               <AdmiralComposerRow
                 composer={composer}

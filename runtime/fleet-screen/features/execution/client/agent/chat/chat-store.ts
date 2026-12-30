@@ -1,3 +1,4 @@
+import { currentActor } from "../../../../../connection/actor.js";
 import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
@@ -304,7 +305,7 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
           reject(new Error("chat_command_timeout"));
         }, COMMAND_WAIT_MS);
         pending.set(id, { resolve, reject, timer });
-        ws.send(JSON.stringify({ id, ...command }));
+        ws.send(JSON.stringify({ id, ...command, ...(currentActor() === "agent" ? { actor: "agent" } : {}) }));
       });
     },
     dispose: () => {
