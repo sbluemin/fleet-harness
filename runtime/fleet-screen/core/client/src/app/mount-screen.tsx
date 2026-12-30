@@ -28,7 +28,6 @@ import { getServerUpdateStore } from "../../../../features/updates/client/update
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
 import { notifyConversationSurfaceActiveServerChanged } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { preloadObjectiveRecordsDesktop } from "../../../../features/workbench/client/workbench.js";
-import { closeCommanderRowMenu } from "../../../../features/workbench/client/sidebar/commander-row-menu-store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 import { closeTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 
@@ -414,7 +413,6 @@ function StoppedConnectionOverlay({
 
 function resetBuiltinUnmigratedFeatureStores(): void {
   abortReleaseNotesFetch();
-  closeCommanderRowMenu();
   closeApprovalList();
   closeSettingsModal();
 }
@@ -436,7 +434,6 @@ function dismissAllForStopOverlay(): void {
   clearMobileToast();
   closeSettingsModal();
   closeApprovalList();
-  closeCommanderRowMenu();
   closeTheaterInbox();
   closeAddServerModal();
   dismissPopupsForStopOverlay();

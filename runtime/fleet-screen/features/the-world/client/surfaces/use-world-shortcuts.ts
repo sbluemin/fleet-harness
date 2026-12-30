@@ -236,7 +236,6 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".agent-chat-coord-pop:not([hidden])",
   ".directory-browser-overlay:not([hidden])",
   ".fc-confirm-scrim:not([hidden])",
-  ".objectives-cal:not([hidden])",
   ".theater-menu:not([hidden])",
   ".group-context-menu-overlay:not([hidden])",
   ".conversation-profile-popover:not([hidden])",

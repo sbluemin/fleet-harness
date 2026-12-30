@@ -335,27 +335,6 @@ a.objectives-link:focus-visible { color: var(--brass-ink); text-decoration-color
 
 
 
-/* 기한 달력 — 메뉴와 같은 카드 위에 월 하나. 숫자는 모노, 오늘은 고리, 고른 날은 brass 채움, 지난 날은 dim. */
-.objectives-cal { position: fixed; z-index: 60; width: min(252px, calc(100 * var(--console-vw) - 16px)); padding: 8px; border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); outline: none; }
-/* 달력은 body 끝 포털이라 패널 머리(창 끌기 줄) 위에 겹쳐 선다 — 카드 전체를 창 끌기에서 빼야 겹친 자리(「기한 없음」 등)가 클릭을 받는다. */
-html[data-window-drag="true"] .objectives-cal { -webkit-app-region: no-drag; }
-.objectives-cal-quick { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 8px; border-bottom: 1px solid var(--hairline); margin-bottom: 6px; }
-.objectives-cal-chip { padding: 2px 8px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); cursor: pointer; }
-.objectives-cal-chip:hover { border-color: var(--brass); color: var(--text-primary); }
-.objectives-cal-chip.is-on { background: color-mix(in oklch, var(--brass) 14%, transparent); border-color: var(--brass); color: var(--text-primary); }
-.objectives-cal-chip.is-clear { margin-left: auto; color: var(--text-tertiary); border-color: transparent; }
-.objectives-cal-head { display: grid; grid-template-columns: 24px 1fr 24px; align-items: center; padding: 0 2px 4px; }
-.objectives-cal-head .objectives-glyph { width: 24px; height: 24px; border-color: transparent; color: var(--text-tertiary); }
-.objectives-cal-month { text-align: center; font-size: var(--t-sm); color: var(--text-primary); }
-.objectives-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.objectives-cal-wd { text-align: center; font-family: var(--font-ui); font-size: var(--t-2xs); color: var(--text-tertiary); padding: 2px 0 4px; }
-.objectives-cal-day { position: relative; height: 30px; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); cursor: pointer; }
-.objectives-cal-day:hover { background: color-mix(in oklch, var(--ink-spectral) 9%, transparent); }
-.objectives-cal-day.is-outside, .objectives-cal-day.is-past { color: var(--text-tertiary); }
-.objectives-cal-day.is-today { box-shadow: inset 0 0 0 1px var(--brass); }
-.objectives-cal-day.is-cursor { border-color: var(--hairline-strong); }
-.objectives-cal-day.is-selected { background: var(--brass); color: var(--text-on-brass); box-shadow: none; }
-
 /* 카드의 동그라미 — 지휘관이 연결되면 완료 버튼이 아니라 상태 고리가 된다. 대기: 가운데 점 · 진행: 도는 호 · 결정 대기: 숨 쉬는 aurora 고리 ·
    배경: 점선 · 끝남: dim 고리와 작은 정사각. 색은 신호 토큰만. 누를 수 없고, 겨누면 말풍선이 이유를 말한다. */
 

@@ -4,20 +4,16 @@ import { useDesktopConversationAddress } from "../../../core/client/src/integrat
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 
 import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../core/client/src/integration/active-objective-surface.js";
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
 import { addCommodoreTheaterFromPath } from "../../commodore/client/theaters-api.js";
 import { refreshCommodoreList, readCommodoreList } from "../../commodore/client/commodore-list.js";
-import { GroupContextMenu, type GroupContextMenuAlign } from "./sidebar/group-context-menu.js";
-import { CommanderRowMenuLayer } from "../../objectives/client/commanders/commander-row-menu.js";
 import { createHostCapabilities } from "../../../core/client/src/integration/feature-capabilities.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
 import { ObjectiveRecordsSideBar } from "./sidebar/objective-records-side-bar.js";
 import { useSideBarFollowedInset } from "./sidebar/side-bar-motion.js";
-import { restoreContextMenuFocus, useContextMenuKeyboard } from "@fleet-console/ui/context-menu-keyboard";
 import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-records-side-bar-store.js";
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
@@ -60,12 +56,6 @@ export function ObjectiveRecordsDesktop({
   const viewedTheaterId = useViewedTheaterId();
   const registry = useFeatureRegistry();
   const t = useT();
-  const [objectiveRecordMenu, setObjectiveMenu] = useState<{
-    readonly objectiveId: string;
-    readonly anchor: DOMRect;
-    readonly returnFocus?: HTMLElement | null;
-    readonly align?: GroupContextMenuAlign;
-  } | null>(null);
 
   // ── 아레나 인셋 ─────────────────────────────────────────────────────────────
   // 사이드바·레일이 가운데 칸을 밀어낸 폭. 플러그인 지도(getMapInsets)와 대화 칸이 같은 스토어를 읽는다.
@@ -92,7 +82,6 @@ export function ObjectiveRecordsDesktop({
   }), [followedSideBarInset, railOccupiedPx]);
 
   const stateRef = useRef(state);
-  const objectiveRecordMenuReturnFocusRef = useRef<HTMLElement | null>(null);
   stateRef.current = state;
 
   // Alt+좌우는 사이드바 표시 순서로 대화를 옮긴다.
@@ -143,25 +132,6 @@ export function ObjectiveRecordsDesktop({
 
   const toolsContext = useRailPanelContext(viewedTheaterId, STABLE_RAIL_API);
 
-  const popup = usePopupLayer();
-  const closeObjectiveMenu = useCallback(() => {
-    restoreContextMenuFocus(objectiveRecordMenuReturnFocusRef.current, popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
-    setObjectiveMenu(null);
-  }, [popup]);
-  useEffect(() => {
-    setObjectiveMenu(null);
-  }, [viewedTheaterId]);
-  const menuObjective = objectiveRecordMenu
-    ? state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveRecordMenu.objectiveId) ?? null
-    : null;
-  objectiveRecordMenuReturnFocusRef.current = objectiveRecordMenu?.returnFocus ?? null;
-  useContextMenuKeyboard({
-    open: menuObjective !== null,
-    menuSelector: '.group-context-menu-card[role="menu"]',
-    returnFocusRef: objectiveRecordMenuReturnFocusRef,
-    onEscape: closeObjectiveMenu,
-  });
-
   const handleAddTheater = useCallback(async (commodoreId: string, path: string, server: ServerStore | null) => {
     await addCommodoreTheaterFromPath(commodoreId, path, server);
     await refreshCommodoreList(server);
@@ -191,18 +161,6 @@ export function ObjectiveRecordsDesktop({
       </div>
     </div>
   );
-  const objectiveRecordMenuLayer = objectiveRecordMenu && menuObjective ? (
-    <GroupContextMenu
-      kind="chip"
-      objectiveRecord={menuObjective}
-      anchor={objectiveRecordMenu.anchor}
-      align={objectiveRecordMenu.align}
-      actions={{
-        onCloseObjective: () => onClose(menuObjective.id),
-      }}
-      onClose={closeObjectiveMenu}
-    />
-  ) : null;
 
   return (
     <div className="console-body is-conversation">
@@ -220,10 +178,6 @@ export function ObjectiveRecordsDesktop({
       <ConversationWorldLayer insets={conversationInsets} />
       {toastRegion}
       <ConversationRightRail theaterId={viewedTheaterId} api={STABLE_RAIL_API} header={<ConversationPanelHeader context={toolsContext} />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />
-      {objectiveRecordMenuLayer}
-      <CommanderRowMenuLayer
-        onArchiveObjective={onClose}
-      />
     </div>
   );
 }
