@@ -3,6 +3,7 @@ import {
   Vector3,
   type BufferGeometry, type Camera,
 } from "three";
+import { WATER_NOISE_GLSL } from "../../water-shaders.js";
 import { staticBatch } from "./static-batch.js";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { createTreeMaterial } from "../../meadow-tree-models.js";
@@ -195,15 +196,17 @@ function createFall(ctx: SceneContext, geometry: BufferGeometry): Mesh {
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
     fragmentShader: `uniform float uTime, uNight, uSnow;
       varying vec2 vUv;
+      ${WATER_NOISE_GLSL}
       void main() {
         float t = uTime * 1.5 * (1. - uSnow);
         float down = 1. - vUv.y;
-        float strand = .5 + .5 * sin(vUv.x * 23. + 1.8 * sin(down * 5. - t * 3.));
-        float broken = .5 + .5 * sin(down * 17. - t * 7. + 3. * sin(vUv.x * 9.));
-        float foam = smoothstep(.55, .95, strand * .6 + broken * .4) + smoothstep(.84, 1., down) * .7;
-        vec3 color = mix(vec3(.20, .58, .62), vec3(.93, .99, 1.), clamp(foam, 0., 1.));
+        vec2 flow = vec2(vUv.x * 9., sqrt(max(0., down)) * 4. - t * 2.);
+        float strand = vnoise(flow);
+        float fleck = vnoise(flow * vec2(2.83, 3.4) + strand);
+        float foam = smoothstep(.32, .82, strand * .6 + fleck * .4) + smoothstep(.81, 1., down) * .66;
+        vec3 color = mix(vec3(.07, .48, .52), vec3(.93, .99, 1.), clamp(foam, 0., 1.));
         color *= mix(vec3(1.), vec3(.16, .25, .42), uNight);
-        float edge = smoothstep(0., .16, vUv.x) * smoothstep(1., .84, vUv.x);
+        float edge = smoothstep(0., .16, vUv.x) * (1. - smoothstep(.84, 1., vUv.x));
         gl_FragColor = vec4(color, edge * mix(.62, .92, clamp(foam, 0., 1.)));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
