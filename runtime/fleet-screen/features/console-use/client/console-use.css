@@ -9,11 +9,11 @@
   gap: 10px;
   max-width: min(420px, 80vw);
   padding: 5px 6px 5px 14px;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-pill);
   background: var(--popover-face);
   box-shadow: var(--popover-surface-shadow);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--t-sm);
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -27,11 +27,11 @@
   flex: none;
   padding: 3px 10px;
   border: 0;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   pointer-events: auto;
   cursor: pointer;
 }

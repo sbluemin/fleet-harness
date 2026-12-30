@@ -1044,6 +1044,7 @@ const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-browser",
   "fleet-chrome",
   "fleet-computer-use",
+  "fleet-console-use",
   "fleet-models",
 ]);
 

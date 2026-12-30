@@ -24,6 +24,8 @@
 
 - Shared markdown and Mermaid output must remain sanitized before DOM insertion; Mermaid stays strict with HTML labels disabled, and renderer-supplied bind functions are never executed.
 
+- `features/console-use` lets an agent press what a person would see. Put `data-person-only` on a control or region that only the person may use: answers, approvals, chat composers, sign-in, trust and permanent deletion. Core refuses those requests as well ([person-only routes](../fleet-core/AGENTS.md#security-and-state-constraints)), so a missing mark is a wasted step rather than a hole. A person-only request that waits before it is sent keeps who started it with `keepActor()` (`connection/actor.ts`).
+
 ## Design invariants
 
 - Use **seamless minimalism** for new and redesigned UI. Make the background and content read as one continuous surface. Use spacing and typographic hierarchy rather than nested cards or rows of chips to distinguish groups. Reveal controls when needed. Keep the glass treatment on separate layers such as popovers, modals and overlays where the theme and surface tokens support it.

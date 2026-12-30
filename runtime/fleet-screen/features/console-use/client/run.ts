@@ -110,7 +110,7 @@ export function createRunner(deps: RunDeps) {
     const point = pointOn(element, element.getBoundingClientRect());
     if (!point) throw new StepError("covered");
     const { x: clientX, y: clientY, hit } = point;
-    const about = { bubbles: true, cancelable: true, composed: true, view, clientX, clientY, button: 0, detail: 1 };
+    const about = { bubbles: true, cancelable: true, composed: true, clientX, clientY, button: 0, detail: 1 };
     const pointer = { ...about, pointerId: 1, pointerType: "mouse", isPrimary: true };
     deps.cursor.press(doc);
     action.dispatch(() => {
@@ -199,7 +199,7 @@ export function createRunner(deps: RunDeps) {
       if (signal.aborted) return;
     }
     const view = doc.defaultView as typeof globalThis & Window;
-    const about = { key: name, code: name, keyCode: CODES[name], which: CODES[name], bubbles: true, cancelable: true, composed: true, view };
+    const about = { key: name, code: name, keyCode: CODES[name], which: CODES[name], bubbles: true, cancelable: true, composed: true };
     const form = name === "Enter" && target.tagName === "INPUT" ? (target as HTMLInputElement).form : null;
     const submitter = form && [...form.elements].find((element): element is HTMLButtonElement => element.matches("button:not([type]),button[type=submit],input[type=submit],input[type=image]")) || null;
     if (form && (isPersonOnly(form) || (submitter && isPersonOnly(submitter)))) throw new StepError("humanOnly");
@@ -209,7 +209,7 @@ export function createRunner(deps: RunDeps) {
         if (name === "Enter") {
           if (form) { if (!submitter) form.requestSubmit(); else if (!submitter.disabled) form.requestSubmit(submitter); }
           else if (target.tagName === "TEXTAREA") write(target, `${(target as HTMLTextAreaElement).value}\n`, action);
-          else if (target.matches("button,a[href],summary,[role=button]")) target.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true, composed: true, view }));
+          else if (target.matches("button,a[href],summary,[role=button]")) target.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
         } else if (name === "Tab") {
           const order = [...scope.roots.flatMap((root) => [...root.querySelectorAll<HTMLElement>(`${CONTROL},[tabindex]`)])].filter((element) => element.tabIndex >= 0 && !isDisabled(element) && element.getClientRects().length > 0);
           order[(order.indexOf(target as HTMLElement) + 1) % order.length]?.focus();
