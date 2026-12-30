@@ -5603,7 +5603,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           opts.camera.fov += (overrideFov - opts.camera.fov) * (reduceMotion ? 1 : Math.min(1, opts.dt * 8));
           opts.camera.updateProjectionMatrix();
         }
-        const lerpK = reduceMotion ? 1 : 1 - Math.exp(-opts.dt * 8.0);
+        const lerpK = reduceMotion || activeCameraOverride.snapPosition ? 1 : 1 - Math.exp(-opts.dt * 8.0);
         opts.camera.position.x += (activeCameraOverride.posX - opts.camera.position.x) * lerpK;
         opts.camera.position.y += (activeCameraOverride.posY - opts.camera.position.y) * lerpK;
         opts.camera.position.z += (activeCameraOverride.posZ - opts.camera.position.z) * lerpK;

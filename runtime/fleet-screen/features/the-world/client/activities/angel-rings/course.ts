@@ -7,6 +7,13 @@ export const ANGEL_RINGS_ID = "angel-rings";
 export const SKY = { x: 112, y: 32, z: 84 };
 export const PERFECT_SECONDS = 13;
 
+const STEER_SECONDS = 0.05;
+const ACCELERATION = 300; // m/s². 기본 전진에서 최대 후진까지 0.1초.
+
+function approach(value: number, target: number, step: number) {
+  return value < target ? Math.min(value + step, target) : Math.max(value - step, target);
+}
+
 // 같은 음은 같은 번호·높이의 소리를 낸다. 2단계에서는 두 고리 중 하나를 고른다.
 export const MELODY = [1, 3, 4, 2, 3] as const;
 const COURSES = {
@@ -24,6 +31,8 @@ export class RingFlight {
   readonly reduced: boolean;
   x = 0;
   y = 0;
+  turn = 0;
+  private climb = 0;
   distance = 0;
   seconds = 0;
   intro: number;
@@ -101,16 +110,21 @@ export class RingFlight {
     this.seconds += dt;
     if (this.seconds >= this.course.seconds) return this.finish("timeout");
 
-    this.x = Math.max(-10, Math.min(10, this.x + input.turn * 9 * dt));
-    this.y = Math.max(-6, Math.min(10, this.y + input.forward * 6.5 * dt));
+    this.turn = approach(this.turn, input.turn, dt / STEER_SECONDS);
+    this.climb = approach(this.climb, input.forward, dt / STEER_SECONDS);
+    this.x = Math.max(-10, Math.min(10, this.x + this.turn * 9 * dt));
+    this.y = Math.max(-6, Math.min(10, this.y + this.climb * 6.5 * dt));
     if (this.rewind > 0) {
-      const back = Math.min(this.rewind, dt * 18);
-      this.distance -= back;
-      this.rewind -= back;
-      this.speed = 0;
+      // 방향을 바꾸는 동안 더 나간 거리도 되돌린다. 끝에서는 제동 거리(v²/2a)를 따라 멈춘다.
+      const speed = approach(this.speed, -18, ACCELERATION * dt);
+      const brakeSpeed = Math.max(0, Math.sqrt(2 * ACCELERATION * this.rewind) - ACCELERATION * dt);
+      const remaining = Math.max(this.rewind + speed * dt, brakeSpeed ** 2 / (2 * ACCELERATION));
+      this.distance += remaining - this.rewind;
+      this.rewind = remaining;
+      this.speed = Math.max(speed, -brakeSpeed);
       return null;
     }
-    this.speed = input.action ? 3 : input.boost ? 18 : 12;
+    this.speed = approach(this.speed, input.action ? 3 : input.boost ? 18 : 12, ACCELERATION * dt);
     this.distance += this.speed * dt;
     const storm = this.storm(this.passed);
     if (storm && insideStorm(this.x - storm.x, this.y - storm.y, storm.distance - this.distance)) {
