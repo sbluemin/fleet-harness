@@ -121,7 +121,7 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): L
   batch(near, [...PLAZA_SITES].sort((a, b) => a.z - b.z), true);
   batch(far, [{ model: "Far", ...origin }], false);
   const wind = { uTime: ctx.core.windTimeUniform, uNight: night, uSnow: ctx.core.meadowSnowUniform };
-  const water = createFountainWater({ ...wind, uBed: { value: ctx.core.textures.gravelTile } });
+  const water = createFountainWater(wind);
   water.position.set(FOUNTAIN.x - origin.x, 0, FOUNTAIN.z - origin.z);
   near.add(water, createFlags(FLAGS, origin, wind), createPools(night));
   const lod = new LOD();

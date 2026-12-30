@@ -1,12 +1,11 @@
 import {
   BufferGeometry, CatmullRomCurve3, CircleGeometry, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  TubeGeometry, Vector2, Vector3, type IUniform, type Texture,
+  TubeGeometry, Vector2, Vector3, type IUniform,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../../water-shaders.js";
 
 interface WaterUniforms {
-  readonly uBed: IUniform<Texture>;
   readonly uTime: IUniform<number>;
   readonly uNight: IUniform<number>;
   readonly uSnow: IUniform<number>;
@@ -19,7 +18,7 @@ const SPLASH = 2.05;
 /** 두 수반의 수면. 낙수 고리에서 물결이 퍼지고 밤에는 물속 조명이 켜진다. */
 function surfaceMaterial(u: WaterUniforms): MeshStandardMaterial {
   const mat = new MeshStandardMaterial({ color: 0x4fb4c6, roughness: 0.16, metalness: 0 });
-  mat.customProgramCacheKey = () => "naval-plaza-water-v2";
+  mat.customProgramCacheKey = () => "naval-plaza-water-v3";
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = `varying vec3 vPool;\n${shader.vertexShader}`
@@ -42,14 +41,20 @@ function surfaceMaterial(u: WaterUniforms): MeshStandardMaterial {
         float wave = sin(fall * 15.0 - uTime * 5.2 + w.swell) * exp(-fall * 1.6);
         float bell = 1.0 - smoothstep(0.02, 0.35, fall + w.swell * 0.12);
         float foam = (bell * smoothstep(-0.4, 0.7, w.fleck + wave * 0.46) + waterWash(rim, w)) * (1.0 - uSnow);
-        vec3 aqua = mix(vec3(0.016, 0.29, 0.37), vec3(0.12, 0.54, 0.46), rim);
-        diffuseColor.rgb = waterBed(vPool.xy * 1.3, w, 0.31 + rim * 0.62, aqua, vec3(1.0, 1.03, 1.08));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.98, 1.0), min(foam * 0.86, 0.9));
+        // 돌 수반 안쪽의 넓은 대리석 결이 잔물결에 굴절된다. 얕은 턱에도 맑은 물빛을 남긴다.
+        float depth = 0.77 - 0.42 * smoothstep(0.36, 1.0, rim + w.swell * 0.04);
+        vec2 bed = vPool.xy - w.tilt * depth * 0.55;
+        float vein = abs(sin(dot(bed, vec2(1.54, 2.2)) + 2.3 * vnoise(bed * 1.2)));
+        vec3 marble = mix(vec3(0.43, 0.64, 0.69), vec3(0.72, 0.87, 0.9), smoothstep(0.0, 0.22, vein));
+        vec3 aqua = mix(vec3(0.018, 0.31, 0.50), vec3(0.04, 0.51, 0.56), rim);
+        vec3 through = exp(-depth * vec3(5.8, 2.5, 2.2));
+        diffuseColor.rgb = mix(aqua, marble, through) * (1.0 + 0.085 * w.swell);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.98, 1.0), min(foam * 0.60, 0.76));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.9, 0.97), uSnow * 0.8);
       `)
       .replace("#include <normal_fragment_maps>", /* glsl */ `
         #include <normal_fragment_maps>
-        vec2 slope = (w.tilt + vPool.xy / max(0.01, poolR) * wave * 0.10) * (1.0 - uSnow);
+        vec2 slope = (w.tilt * 0.60 + vPool.xy / max(0.01, poolR) * wave * 0.10) * (1.0 - uSnow);
         normal = normalize(normal - (viewMatrix * vec4(slope.x, 0.0, slope.y, 0.0)).xyz);
       `)
       .replace("#include <emissivemap_fragment>", /* glsl */ `
