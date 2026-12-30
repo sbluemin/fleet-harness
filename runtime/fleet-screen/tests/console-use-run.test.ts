@@ -10,7 +10,7 @@ function layOut() {
   document.elementFromPoint = (_x: number, y: number) => document.querySelector("[data-cover]") ?? boxes()[Math.floor(y / 20)] ?? null;
 }
 const cursor = { show() {}, moveTo: vi.fn(async () => undefined), press() {}, hide() {} };
-const runner = (quiet = true) => createRunner({ screen: document, popups: () => null, cursor, personQuiet: async () => quiet, machines: () => ({ callerMachine: null, selectedMachine: null }) });
+const runner = (quiet = true) => createRunner({ screen: document, popups: () => null, cursor, personQuiet: async () => quiet, machines: () => ({ callerMachine: null, chosenMachine: null }) });
 const go = (steps: Parameters<ReturnType<typeof createRunner>["run"]>[0], quiet = true) => runner(quiet).run(steps, new AbortController().signal);
 
 let release: () => void;

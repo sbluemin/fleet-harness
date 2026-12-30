@@ -17,7 +17,7 @@ const outcomeSchema = z.object({
   error: z.object({ code: z.enum(CONSOLE_USE_STEP_ERRORS), candidates: z.array(label).max(50).optional() }).strict().optional(),
   pending: z.literal(true).optional(),
   view: z.object({
-    callerMachine: label.nullable(), selectedMachine: label.nullable(), dialog: label.nullable(),
+    callerMachine: label.nullable(), chosenMachine: label.nullable(), dialog: label.nullable(),
     lines: z.array(z.object({
       id: z.number().int().positive().optional(), role: label.optional(), name: label, value: label.optional(),
       states: z.array(label).max(12).optional(), context: label.optional(), personOnly: z.literal(true).optional(),

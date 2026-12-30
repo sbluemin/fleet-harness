@@ -13,7 +13,7 @@ import { WRITE_RULES, writeRule } from "../features/console-use/host/person-only
 import { bindConsoleUse, describe as describeReply } from "../features/console-use/host/tool.js";
 
 const view = (names: readonly string[], dialog: string | null = null): ConsoleUseView => ({
-  callerMachine: null, selectedMachine: null, dialog, lines: names.map((name, index) => ({ id: index + 1, role: "button", name })),
+  callerMachine: null, chosenMachine: null, dialog, lines: names.map((name, index) => ({ id: index + 1, role: "button", name })),
 });
 /** A window that finishes every step at once. */
 function screen(control: ReturnType<typeof createConsoleUseControl>, answer: (run: ConsoleUseRun) => boolean = () => true) {

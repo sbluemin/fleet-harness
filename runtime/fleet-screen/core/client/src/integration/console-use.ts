@@ -28,7 +28,7 @@ export function bindConsoleUse(slots: ScreenSlots): () => void {
     ...(slots.shell.window?.reveal ? { reveal: () => slots.shell.window!.reveal!() } : {}),
     machines: ({ commodoreId }) => ({
       callerMachine: label(commodoreId === null ? getFleetLead() : serverOfCommodore(commodoreId)),
-      selectedMachine: isStageViewOpen(MODELS_STAGE_ID) || isStageViewOpen(GLOBAL_PLUGINS_STAGE_ID) ? label(getChosenMachine()) : null,
+      chosenMachine: isStageViewOpen(MODELS_STAGE_ID) || isStageViewOpen(GLOBAL_PLUGINS_STAGE_ID) ? label(getChosenMachine()) : null,
     }),
     words: ({ commodoreId, name }) => {
       const t = getT(resolveDeviceLocale(getDisplaySettingsStoreState().state?.language));

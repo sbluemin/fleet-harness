@@ -82,7 +82,7 @@ export interface ConsoleUseLine {
 export interface ConsoleUseView {
   /** Labels as the screen shows them. Null when the fleet has one machine or the screen is not about one. */
   readonly callerMachine: string | null;
-  readonly selectedMachine: string | null;
+  readonly chosenMachine: string | null;
   /** The open dialog's title. Null when the whole screen is in view. */
   readonly dialog: string | null;
   readonly lines: readonly ConsoleUseLine[];

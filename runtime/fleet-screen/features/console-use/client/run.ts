@@ -29,7 +29,7 @@ export interface RunDeps {
   readonly cursor: AgentCursor;
   /** Resolves false when the person keeps using the screen. */
   readonly personQuiet: (signal: AbortSignal) => Promise<boolean>;
-  readonly machines: () => Pick<ConsoleUseView, "callerMachine" | "selectedMachine">;
+  readonly machines: () => Pick<ConsoleUseView, "callerMachine" | "chosenMachine">;
 }
 
 export function createRunner(deps: RunDeps) {

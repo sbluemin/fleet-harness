@@ -97,7 +97,7 @@ export function describe(reply: ConsoleUseReply, asked: { readonly steps: number
     }
   }
   const head = [
-    ...(view?.callerMachine ? [`Your machine=${view.callerMachine}`] : []), ...(view?.selectedMachine ? [`Selected=${view.selectedMachine}`] : []),
+    ...(view?.callerMachine ? [`Your machine=${view.callerMachine}`] : []), ...(view?.chosenMachine ? [`Selected=${view.chosenMachine}`] : []),
     ...(asked.steps ? [`Steps done=${done}/${asked.steps}`] : []), (view ? view.dialog === null ? "Screen" : `Dialog ${view.dialog}`.trim() : "No screen") + mode,
   ].join(" | ");
   const shown: string[] = [];
