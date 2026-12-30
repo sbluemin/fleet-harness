@@ -11,7 +11,6 @@ import {
 import {
   BUDGET_PROVIDERS,
   handleAntigravityRefresh,
-  handleConnect,
   handleProviderLogin,
   handleSpendBudget,
   handleSummary,
@@ -120,10 +119,6 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     await handleAntigravityRefresh(req, res, ctx, antigravity);
     return true;
   }, { method: "POST", path: "", summary: "Refresh Antigravity CLI quota now, sharing any read already running, and update its cached snapshot.", category: "Quota", gate: "origin-write", transport: "http" });
-  addRoute("connect", async ({ req, res }) => {
-    await handleConnect(req, res, ctx, service, antigravity);
-    return true;
-  }, { method: "POST", path: "", summary: "Answer the usage switch of older apps with the current summary. Changes nothing.", category: "Quota", gate: "origin-write", transport: "http" });
   // 지출 예산은 지출 원장과 같은 파일에 살고 원장은 모델 호스트가 소유한다. 플러그인은 저장하지 않고
   // 모델 호스트의 판정을 옮긴 뒤, 저장·초기화된 예산이 반영된 요약을 돌려준다(연결·로그아웃과 같은 규칙).
   const budget: SpendBudgetPort = {

@@ -360,10 +360,9 @@ describe("BrowserTabPreviewCard", () => {
     );
     await flushMicrotasks();
     expect(node.querySelector(".browser-tab-preview")).toBeNull();
-    expect(request.mock.calls.some(([path]) => path.includes("preview-frame"))).toBe(false);
   });
 
-  it("renders concurrent commodore/commander/member cards with matching chip & aria-label, isolates other commodores, opens clicked space+tab, and stops only docked or ended frame polling", async () => {
+  it("renders concurrent commodore/commander/member cards with matching chip & aria-label, isolates other commodores, opens clicked space+tab, and unsubscribes only docked or ended tabs", async () => {
     vi.useFakeTimers();
 
     const commodoreSelf: BrowserChatPreview = {
@@ -417,17 +416,12 @@ describe("BrowserTabPreviewCard", () => {
       action: "navigate",
     };
 
-    const framePaths: string[] = [];
     const tabSelectBodies: unknown[] = [];
     const request = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/v1/objective-use") {
         return new Response(JSON.stringify({
           browserPreviews: [commodoreSelf, commanderPreview, memberOne, memberTwo, otherCommodore],
         }), { status: 200 });
-      }
-      if (path.includes("/preview-frame")) {
-        framePaths.push(path);
-        return new Response(null, { status: 500 });
       }
       if (path === "/api/v1/browser/objectives/global/tabs" && init?.method === "POST") {
         tabSelectBodies.push(JSON.parse(String(init.body)));
@@ -517,18 +511,16 @@ describe("BrowserTabPreviewCard", () => {
       }
     }
 
-    // Not visible yet -> zero remote-stream subscriptions and zero legacy /preview-frame polling
-    expect(framePaths).toHaveLength(0);
+    // Not visible yet -> zero remote-stream subscriptions
     expect(activeStreamSockets).toHaveLength(0);
 
-    // Make all 4 cards visible -> 1 shared remote-stream WS subscribing all 4 tabs at quality="high", zero /preview-frame
+    // Make all 4 cards visible -> 1 shared remote-stream WS subscribing all 4 tabs at quality="high"
     const resolvesBeforeFrames = resolveActors.mock.calls.length;
     act(() => {
       for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
     });
     await flushMicrotasks(12);
 
-    expect(framePaths).toHaveLength(0);
     expect(activeStreamSockets).toHaveLength(1);
     expect(subscribedTabs()).toEqual([
       { targetId: "tab-self", quality: "high" },
@@ -632,7 +624,6 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector('[data-browser-preview-tab="tab-mem-2"]')).toBeNull();
     expect(unsubscribedTabs()).toContain("tab-mem-2");
     expect(node.querySelectorAll("canvas.browser-tab-preview-canvas")).toHaveLength(3);
-    expect(framePaths).toHaveLength(0);
   });
 
   it("unsubscribes old tab immediately, clears previous frame across tab switch, and closes remote-stream socket on end", async () => {
@@ -744,7 +735,6 @@ describe("BrowserTabPreviewCard", () => {
 
     expect(node.querySelector(".fc-share-stack-overlay")).toBeNull();
     expect(activeSock.readyState).toBe(3);
-    expect(request.mock.calls.some(([path]) => path.includes("preview-frame"))).toBe(false);
   });
 
   it("C1 + V2: auto-promotes handoff card to front, renders clickable handoff caption with countdown/reason/expired state, and dismisses open header popovers on maximize", async () => {

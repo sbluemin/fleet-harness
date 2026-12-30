@@ -862,7 +862,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const storeB = createServerStore({ connection: connB, screenStorage: storage });
     const received: string[] = [];
     bindFleetForTest(storeA);
-    const stop = createClientCapabilities().api.subscribe("/agent/events", (message) => { received.push(String(message.data)); });
+    const stop = createClientCapabilities().api.subscribe("/desktop/update/events", (message) => { received.push(String(message.data)); });
     connA.emitEvent("message", "a-1");
 
     bindFleetForTest(storeB);

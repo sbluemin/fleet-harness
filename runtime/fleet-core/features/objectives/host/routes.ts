@@ -12,7 +12,7 @@ import { z } from "zod";
 
 import { computerReferenceAllowed, toolReferenceSchema, tabReferenceSchema } from "../../execution/host/composer-tools.js";
 import { createObjectiveActions } from "./actions.js";
-import { attachmentName, imageInfo, MAX_ATTACHMENT_BYTES } from "./attachments.js";
+import { imageInfo } from "./attachments.js";
 import { MAX_LAUNCH_ATTACHMENTS_PER_LAUNCH } from "../../execution/host/agent/launch-attachments.js";
 import { createLaunchService, type LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
@@ -21,14 +21,14 @@ import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFileChunk, type SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "./archive/objective-archive-storage.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, MAX_RETURN_ANNOTATION, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_CONTEXT, MAX_RETURN_ANNOTATION, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
 import {
   OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
   OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
   OBJECTIVE_PHONE_HANDOFF_VERSION,
   sanitizePhoneHandoffText,
 } from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
-import { toolTitle, boardBrief, criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
+import { followupSelectionSchema, memberPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
 /**
  * 브라우저가 부르는 라우트. 전부 POST + JSON, 같은 origin 의 Console 만 지난다(`isTerminalAuthorized`).
@@ -88,35 +88,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     ctx.http.writeJson(res, 500, { error: code.length <= 64 && /^[a-z_]+$/.test(code) ? code : "objective_failed" });
   };
   const query = (req: http.IncomingMessage) => new URL(req.url ?? "/", "http://localhost").searchParams;
-  /** 이미지 바이트를 한도까지 읽는다 — 넘으면 나머지는 흘려보내고 null. JSON 본문 한도(1MB)를 피하려고 원시 본문으로 받는다. */
-  const readBytes = (req: http.IncomingMessage, limit: number): Promise<Buffer | null> => new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let over = false;
-    req.on("data", (chunk: Buffer) => { total += chunk.length; if (total > limit) { over = true; chunks.length = 0; return; } if (!over) chunks.push(chunk); });
-    req.on("end", () => resolve(over ? null : Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-
-  // 메모 첨부 — 올리기(원시 이미지 바이트, 형식은 머리 바이트로 판정)·받기(id 로, 경로는 브라우저에 나가지 않는다)·지우기.
-  const attachmentAdd: RouteHandler = async ({ req, res }) => {
-    if (req.method !== "POST") { ctx.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    if (!ctx.security.isTerminalAuthorized(req)) { ctx.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    const params = query(req);
-    const objectiveId = params.get("objectiveId");
-    if (!objectiveId || objectiveId.length > 128) { ctx.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
-    try {
-      const data = await readBytes(req, MAX_ATTACHMENT_BYTES);
-      if (!data) { ctx.http.writeJson(res, 413, { error: "attachment_too_large" }); return true; }
-      const info = imageInfo(data);
-      if (!info) { ctx.http.writeJson(res, 415, { error: "attachment_type" }); return true; }
-      // 첨부는 메모의 일부다 — 지휘관이 일하는 동안에도 받고, 지휘관이 있으면 「메모」 편집으로 쌓인다.
-      const add = steerable(() => true, ({ objectiveId: target }: { objectiveId: string }) => store.attachmentAdd(target, { name: attachmentName(params.get("name"), info.type), type: info.type, data, ...(info.width ? { width: info.width } : {}), ...(info.height ? { height: info.height } : {}) }));
-      const result = await add({ objectiveId });
-      ctx.http.writeJson(res, 200, { objective: actions.markEdited(objectiveId, ["note"]), attachmentId: result.attachment.id });
-    } catch (error) { fail(res, error); }
-    return true;
-  };
+  // 메모 첨부 받기(id 로, 경로는 브라우저에 나가지 않는다).
   const attachmentFile: RouteHandler = async ({ req, res }) => {
     if (req.method !== "GET") { ctx.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.security.isTerminalAuthorized(req)) { ctx.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
@@ -303,25 +275,6 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     // 완료는 보관하지 않는다 — 완료 목표 중 사람이 따로 보관해 /state 에서 빠진 것만 담는다. 폰 지휘관 목록 끝의 「보관한 완료 N」 접기가 그 목표들을 읽기 전용으로 다시 연다.
     { name: "finished", method: "POST", summary: "Read the completed objectives of a Commodore that a person archived (completion itself does not archive), most recent first (the phone's archived completed section).", handler: json(z.object({ commodoreId: ids, language }), ({ commodoreId }) => ({ objectives: store.all().filter((item) => item.commodoreId === commodoreId && item.archived === true && !!item.done && !item.removed && item.recorded !== false).sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0)) })) },
     // 따로 만든 Objective 도 목표다 — 화면이 처음 보는 에이전트 Objective 을 목표 모양으로 받아 간다.
-    { name: "objective/create", method: "POST", summary: "Register a human objective without starting it.", handler: json(z.object({
-      commodoreId: ids, requestId: ids, title: toolTitle, briefing: boardBrief.default(""), theaterId: ids.optional(),
-    }).strict(), async ({ commodoreId, requestId, title, briefing, theaterId }) => {
-      const owned = ctx.ownedTheaterIds?.(commodoreId) ?? [];
-      if (theaterId === undefined && owned.length > 1) throw new ObjectiveStoreError("theater_required");
-      if (theaterId !== undefined && !owned.includes(theaterId)) throw new ObjectiveStoreError("theater_not_owned");
-      const target = theaterId ?? owned[0] ?? "";
-      // 응답을 잃어 재전송해도 같은 사령관의 같은 목표를 찾는다. 생성과 저장은 첫 await 전에 끝난다.
-      const hex = createHash("sha256").update(JSON.stringify(["objectives.register", commodoreId, requestId])).digest("hex");
-      const objectiveId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-      const created = await launch.create({
-        objectiveId, commodoreId, title, note: briefing, theaterId: target, theaterIdSpecified: !!target,
-      }, { actor: "human" });
-      if (created.commodoreId !== commodoreId || created.title !== title || created.note !== briefing ||
-          (target ? created.theaterId !== target : store.pending(objectiveId)?.theaterIdExplicit)) {
-        throw new ObjectiveStoreError("request_conflict");
-      }
-      return { objectiveId };
-    }) },
     { name: "objective/get", method: "POST", summary: "Read one objective (any agent Objective of the Theater).", handler: json(objectiveRef, ({ objectiveId }) => { prStatus?.refresh(objectiveId); const found = store.find(objectiveId); if (!found) throw new ObjectiveStoreError("unknown_objective"); return objective(found); }) },
     // 라우팅 확인 스위치는 사람의 개시 방식이라 지휘관이 일하는 동안에도 받고, 지휘관에게 알릴 편집도 아니다.
     { name: "objective/patch", method: "POST", summary: "Edit an objective (its title is its Commander Objective's).", handler: json(objectiveRef.extend({ patch: patchObjectiveSchema }), actions.patch) },
@@ -339,7 +292,6 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "followup/discard", method: "POST", summary: "Discard an open follow-up candidate; its title and summary stay as a trace.", handler: json(objectiveRef.extend({ candidateId: ids }), actions.followupDiscard) },
     { name: "followup/adopt", method: "POST", summary: "Turn the chosen open follow-up candidates into dormant objectives without completing the objective; allowed while it awaits review or after it is done. batchId is the retry key.", handler: json(objectiveRef.extend({ batchId: followupSelectionSchema.shape.batchId, followups: followupSelectionSchema.shape.followups }), actions.followupAdopt) },
     { name: "followup/retry", method: "POST", summary: "Re-check or re-create a failed or unconfirmed follow-up with the same snapshot and key.", handler: json(objectiveRef.extend({ batchId: ids, candidateId: ids }), actions.followupRetry) },
-    { name: "member/add", method: "POST", summary: "Add a member to the roster.", handler: json(objectiveRef.extend({ member: memberAddSchema }), actions.memberAdd) },
     // 띄운 구성원의 모델만 바꾸면 그 세션의 좌표 변경이다(곧바로 또는 이번 턴 뒤) — 지휘관의 일과 무관한 값이라 편집으로 쌓지 않는다.
     { name: "member/patch", method: "POST", summary: "Edit a member's role, brief, or launch selection. For a member whose session exists, a launch selection switches that session's model now (dormant or idle) or after its current turn (working).", handler: json(objectiveRef.extend({ memberId: ids, patch: memberPatchSchema }), actions.memberPatch) },
     { name: "member/next-cancel", method: "POST", summary: "Cancel a member's after-turn model reservation (or dismiss its failure): the session keeps its running model and the earlier selection returns.", handler: json(objectiveRef.extend({ memberId: ids }), steerable(() => true, async ({ objectiveId, memberId }) => objective(await launch.memberNextCancel(objectiveId, memberId)))) },
@@ -366,18 +318,12 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
       const hits = [...open, ...done].slice(0, limit ?? 20);
       return { objectives: hits.map((candidate) => ({ id: candidate.id, title: candidate.title, ...(candidate.executionMode ? { executionMode: candidate.executionMode } : {}), ...(candidate.done ? { done: true } : {}), ...(candidate.archived ? { archived: true } : {}) })) };
     }) },
-    // 달성 기준 — 브리핑처럼 지휘관이 일하는 동안에도 받고, 지휘관이 있으면 「달성 기준」 편집으로 쌓여 스티어링이 알린다.
-    { name: "criterion/add", method: "POST", summary: "Add a success criterion below the missions.", handler: json(objectiveRef.extend({ criterion: criterionAddSchema }), actions.criterionAdd) },
-    { name: "criterion/patch", method: "POST", summary: "Edit a success criterion.", handler: json(objectiveRef.extend({ criterionId: ids, patch: criterionPatchSchema }), actions.criterionPatch) },
-    { name: "criterion/remove", method: "POST", summary: "Remove a success criterion.", handler: json(objectiveRef.extend({ criterionId: ids }), actions.criterionRemove) },
     // 제안에 대한 사람의 판단·어노테이션은 지휘관 자신의 제안에 대한 답이라 edited 종류를 쌓지 않는다.
     { name: "criterion/approve", method: "POST", summary: "Approve one proposed success criterion change.", handler: json(objectiveRef.extend({ proposalId: ids }), actions.approve) },
     { name: "criterion/approve-all", method: "POST", summary: "Approve all proposed success criterion changes.", handler: json(objectiveRef, actions.approveAll) },
     { name: "criterion/reject", method: "POST", summary: "Reject one proposed success criterion change.", handler: json(objectiveRef.extend({ proposalId: ids }), actions.reject) },
     { name: "criterion/annotate", method: "POST", summary: "Annotate a proposed success criterion change (empty text removes the annotation).", handler: json(objectiveRef.extend({ proposalId: ids, annotation: z.string().max(300) }), actions.annotate) },
-    { name: "consult/answer", method: "POST", summary: "Persist a reply to a Commander consultation and deliver notice to the Commander.", handler: json(objectiveRef.extend({ consultId: ids, answer: z.string().trim().min(1).max(MAX_CONSULTATION_TEXT).optional() }), actions.consultAnswer) },
     { name: "result/file", method: "GET", summary: "Read preserved evidence by objectiveId and resultId; images are inline, documents are plain UTF-8 text and sealed videos accept Range.", handler: resultFile },
-    { name: "attachment/add", method: "POST", summary: "Attach an image to an objective's brief (raw PNG/JPEG/WebP/GIF body, up to 10 MB, 20 per objective).", handler: attachmentAdd },
     { name: "attachment/file", method: "GET", summary: "Read an attached image by id.", handler: attachmentFile },
     { name: "modes", method: "GET", summary: "Read the latest execution mode of objectives by repeated objectiveId, covering active, completed, archived, and pending objectives.", handler: objectiveModes },
     { name: "shared/list", method: "GET", summary: "Read an objective's shared folder file list (read-only).", handler: sharedList },

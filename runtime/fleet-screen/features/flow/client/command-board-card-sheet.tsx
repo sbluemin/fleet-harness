@@ -1503,8 +1503,6 @@ function ObjectiveDetailBody({
                   objective={objective}
                   t={ot}
                   touchable={false}
-                  error={null}
-                  sending={0}
                   onRemove={() => {}}
                 />
               ) : null}

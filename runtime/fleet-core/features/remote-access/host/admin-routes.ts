@@ -134,7 +134,7 @@ export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
     }
     // 자격을 거두면서 그 자격으로 열려 있던 접속을 남겨 두면, 회수는 다음 요청까지만 참이다.
     // 끊긴 화면에는 회수로 알린다. 채널과 집 주소는 이 회수가 내는 종료 신호가 함께 닫는다.
-    access.revokeSessionsByPairing(removed.id, "reclaimed");
+    access.revokeSessionsByPairing(removed.id);
     onPairingRevoked?.(removed.id);
     // 페어링이 사라지면 그 페어링에 남은 끝난 사유도 조회할 키가 없다 — 함께 걷는다.
     access.clearSessionEnd(removed.id);

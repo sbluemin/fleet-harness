@@ -121,21 +121,6 @@ export async function handleAntigravityRefresh(
   ctx.host.http.writeJson(res, 200, provider);
 }
 
-/**
- * 이전 모바일 앱과 화면에 남아 있는 Claude 사용량 스위치의 요청. 사용량은 늘 자동으로 읽으므로 아무것도 바꾸지 않고
- * 현재 요약만 돌려줘, 그 화면이 오류를 띄우지 않고 실제 상태로 돌아가게 한다.
- */
-export async function handleConnect(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  ctx: QuotaRouteContext,
-  service: QuotaSummarySource,
-  antigravity?: Pick<AntigravityQuotaHost, "read">,
-): Promise<void> {
-  if (rejectUnlessJsonPost(req, res, ctx)) return;
-  ctx.host.http.writeJson(res, 200, withAntigravityCache(await service.getSummary(), antigravity));
-}
-
 export type { LoginAction } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 /**

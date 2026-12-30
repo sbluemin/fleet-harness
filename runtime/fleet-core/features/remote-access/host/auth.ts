@@ -97,8 +97,6 @@ export interface AccessRegistryDeps {
 export interface EndedSession {
   readonly handle: string;
   readonly pairingId: string | null;
-  /** 끊긴 화면에 무엇을 말할지. null이면 조용히 닫는다 — 만료·자기 잔상·리스너 종료. */
-  readonly notice: ControlReclaimedReason | null;
 }
 
 export interface AccessRegistry {
@@ -133,7 +131,7 @@ export interface AccessRegistry {
   /** 이미 열린 세션 하나를 끊는다. 회수 사유는 그 페어링의 다음 성공한 join까지 남긴다. */
   revokeSessionByHandle(handle: string, reason?: ControlReclaimedReason | null): boolean;
   /** 한 페어링으로 열린 접속을 전부 끊는다. 페어링 회수가 접속을 남겨 두지 않게 한다. */
-  revokeSessionsByPairing(pairingId: string, notice?: ControlReclaimedReason | null): boolean;
+  revokeSessionsByPairing(pairingId: string): boolean;
   /**
    * 그 handle의 세션이 아직 살아 있는가. 만료를 지금 시각으로 판정하되 유휴 수명을 늘리지 않는다 —
    * 서버가 내려보내는 일(저널·이벤트)은 사람의 활동이 아니다.
@@ -233,12 +231,12 @@ export function createAccessRegistry(deps: AccessRegistryDeps = {}): AccessRegis
    * 세션을 지우는 유일한 자리. 지운 뒤 한 번만 알린다 — 알리는 도중의 재진입이 지울 것을 다시
    * 찾지 못하도록, 맵을 먼저 고치고 나서 부른다.
    */
-  function endSessions(matches: (stored: StoredSession) => boolean, notice: (stored: StoredSession) => ControlReclaimedReason | null): EndedSession[] {
+  function endSessions(matches: (stored: StoredSession) => boolean): EndedSession[] {
     const ended: EndedSession[] = [];
     for (const [id, stored] of sessions) {
       if (!matches(stored)) continue;
       sessions.delete(id);
-      ended.push({ handle: stored.handle, pairingId: stored.pairingId, notice: notice(stored) });
+      ended.push({ handle: stored.handle, pairingId: stored.pairingId });
     }
     if (ended.length === 0) return ended;
     armExpiry();
@@ -345,24 +343,24 @@ export function createAccessRegistry(deps: AccessRegistryDeps = {}): AccessRegis
       if (reason !== null && stored.pairingId !== null) sessionEnds.set(stored.pairingId, reason);
       break;
     }
-    return endSessions((stored) => stored.handle === handle, () => reason).length > 0;
+    return endSessions((stored) => stored.handle === handle).length > 0;
   }
 
   function revokeSession(id: string): boolean {
     const target = sessions.get(id);
-    return target !== undefined && endSessions((stored) => stored === target, () => null).length > 0;
+    return target !== undefined && endSessions((stored) => stored === target).length > 0;
   }
 
-  function revokeSessionsByPairing(pairingId: string, notice: ControlReclaimedReason | null = null): boolean {
-    return endSessions((stored) => stored.pairingId === pairingId, () => notice).length > 0;
+  function revokeSessionsByPairing(pairingId: string): boolean {
+    return endSessions((stored) => stored.pairingId === pairingId).length > 0;
   }
 
   function revokeSessions(audience: AccessAudience): void {
-    endSessions((stored) => stored.audience === audience, () => null);
+    endSessions((stored) => stored.audience === audience);
   }
 
   function revokeAllSessions(): void {
-    endSessions(() => true, () => null);
+    endSessions(() => true);
   }
 
   function findByHandle(handle: string): StoredSession | null {
@@ -391,7 +389,7 @@ export function createAccessRegistry(deps: AccessRegistryDeps = {}): AccessRegis
       if (grant.expiresAt <= current) grants.delete(token);
     }
     // 만료는 조용히 끝난다 — 사유를 남기지 않아야 페어링된 기기가 다음 요청에서 말없이 다시 붙는다.
-    endSessions((stored) => stored.absoluteExpiresAt <= current || stored.idleExpiresAt <= current, () => null);
+    endSessions((stored) => stored.absoluteExpiresAt <= current || stored.idleExpiresAt <= current);
   }
 
   function lookupSessionEnd(pairingId: string): ControlReclaimedReason | null {

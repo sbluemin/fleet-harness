@@ -392,9 +392,6 @@ export interface ObjectiveStore {
   clearMet(objectiveId: string, by?: ObjectiveActor, steerContext?: string): Objective;
   /** 해당 목표에 스티어링으로 덧붙여 전달된 지휘관 전용 공지 목록. */
   steerNotices(objectiveId: string): readonly ObjectiveSteerNotice[];
-  criterionAdd(objectiveId: string, text: string, by: ObjectiveActor): Objective;
-  criterionPatch(objectiveId: string, criterionId: string, text: string): Objective;
-  criterionRemove(objectiveId: string, criterionId: string): Objective;
   /** 지휘관이 기준 하나를 충족(근거와 함께) 또는 미충족으로 표시한다. */
   criterionMet(objectiveId: string, criterionId: string, evidence: string | null): Objective;
   proposalApprove(objectiveId: string, proposalId: string, by?: ObjectiveActor): Objective;
@@ -413,7 +410,6 @@ export interface ObjectiveStore {
   /** 봉인한 동영상의 파일 — 크고 부분 요청으로 나가므로 읽지 않고 자리만 준다. 동영상이 아니면 null. */
   sealedVideo(objectiveId: string, videoId: string): { readonly file: string; readonly video: SealedVideo } | null;
   evidenceCollect(): void;
-  attachmentAdd(objectiveId: string, input: BriefAttachmentInput): { readonly objective: Objective; readonly attachment: ObjectiveAttachment };
   /** 브리핑·새 첨부·편집 귀속을 한 레코드 쓰기로 확정한다. 기존 첨부는 보존한다. */
   briefEdit(objectiveId: string, note: string, attachments: readonly BriefAttachmentInput[], by: ObjectiveActor): Objective;
   attachmentRemove(objectiveId: string, attachmentId: string): Objective;
@@ -2249,29 +2245,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }, kinds !== null);
     },
 
-    criterionAdd: (objectiveId, text, by) => update(objectiveId, (stored) => {
-      legacyBoard(stored);
-      const criteria = stored.criteria ?? [];
-      if (criteria.length >= MAX_CRITERIA) throw new ObjectiveStoreError("too_many_criteria");
-      return { ...stored, criteria: [...criteria, { id: randomUUID(), text: text.trim(), by }] };
-    }),
-    criterionPatch: (objectiveId, criterionId, text) => update(objectiveId, (stored) => {
-      legacyBoard(stored);
-      const criteria = stored.criteria ?? [];
-      const target = criteria.find((entry) => entry.id === criterionId);
-      if (!target) throw new ObjectiveStoreError("unknown_criterion");
-      const nextText = text.trim();
-      if (target.text === nextText) return stored;
-      // 문구가 바뀐 기준의 충족 근거는 옛 문구에 대한 것이다 — 그 기준만 미충족으로 돌린다.
-      // 그 기준을 겨냥한 제안도 옛 문구에 대한 것이다. 남겨 두면 승인이 사람이 고친 최신 문구를 덮는다.
-      return { ...stored, criteria: criteria.map((entry) => (entry.id === criterionId ? { id: entry.id, text: nextText, by: entry.by } : entry)), criteriaProposals: stored.criteriaProposals?.filter((proposal) => proposal.target !== criterionId) };
-    }),
-    criterionRemove: (objectiveId, criterionId) => update(objectiveId, (stored) => {
-      legacyBoard(stored);
-      const criteria = stored.criteria ?? [];
-      if (!criteria.some((entry) => entry.id === criterionId)) throw new ObjectiveStoreError("unknown_criterion");
-      return { ...stored, criteria: criteria.filter((entry) => entry.id !== criterionId), criteriaProposals: stored.criteriaProposals?.filter((proposal) => proposal.target !== criterionId) };
-    }),
     criterionMet: (objectiveId, criterionId, evidence) => update(objectiveId, (stored) => marked(legacyBoard(stored), criterionId, evidence)),
     proposalApprove: (objectiveId, proposalId, by = "human") => update(objectiveId, (stored) => {
       const proposal = stored.criteriaProposals?.find((entry) => entry.id === proposalId);
@@ -2389,14 +2362,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return video ? { file: videoFile(commodoreId, objectiveId, video), video } : null;
     },
     evidenceCollect() { for (const objective of store.all()) cleanEvidence(objective.id); },
-
-    attachmentAdd(objectiveId, input) {
-      const { commodoreId, stored } = locate(objectiveId);
-      if (stored.done) throw new ObjectiveStoreError("objective_done");
-      return withAttachmentFiles(commodoreId, objectiveId, stored.attachments ?? [], [input], (attachments) => ({
-        objective: update(objectiveId, (current) => ({ ...current, attachments: [...attachments] })), attachment: attachments.at(-1)!,
-      }));
-    },
 
     briefEdit(objectiveId, note, inputs, by) {
       const { commodoreId, stored } = locate(objectiveId);

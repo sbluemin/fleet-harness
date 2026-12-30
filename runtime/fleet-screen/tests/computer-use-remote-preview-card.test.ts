@@ -38,7 +38,7 @@ const {
 const { resolveCommodoreShareSpeaker } = await import("../features/commodore/client/commodore-conversation.js");
 const { useRemoteCaptures } = await import("../features/computer-use/client/use-remote-captures.js");
 const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
-const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
+const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 const { encodeRemoteStreamPacket, decodeRemoteStreamPacket } = await import("@fleet-console/protocol/foundation/remote-stream/wire");
 const { createRemoteStreamTargetSession } = await import("../foundation/remote-stream/index.js");
 
@@ -192,7 +192,6 @@ it("shows the remote stream canvas in the host card's place with a fixed name an
   // 정상일 때는 갱신 시각·상태 문구를 띄우지 않는다.
   expect(card.querySelector(".computer-screen-share-stale")).toBeNull();
   expect(card.querySelector('[role="status"]')?.textContent).toBe("");
-  expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith(REMOTE_PREVIEW_FRAME_PATH))).toBe(false);
 });
 
 it("keeps the last rendered canvas through a network delay and names the elapsed seconds after five, announcing it once", async () => {

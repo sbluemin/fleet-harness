@@ -99,7 +99,7 @@ Without a selected account, the seed warm-up and an Objective conversation can b
 
 ### Fake results that looked real
 
-- On 2026-10-21 CLI 2.1.302 omitted `ExitPlanMode` in both tested modes under `CONSOLE_DISABLED_TOOLS`. The fake can still force a question via `can_use_tool`; `AskUserQuestion` didn't create the waiting state. Use `chat-answer` on the active Objective with the emitted ask ID. An empty rejection gives `400 invalid_answer`. A completed conversation without that synthetic card isn't a regression.
+- On 2026-10-21 CLI 2.1.302 omitted `ExitPlanMode` in both tested modes under `CONSOLE_DISABLED_TOOLS`. The fake can still force a question via `can_use_tool`; `AskUserQuestion` didn't create the waiting state. Answer over the chat WebSocket with an `answer` command carrying the emitted ask ID ([seed-console.mjs `--answer`](../../console-handoff/scripts/seed-console.mjs)). An empty rejection gets a `nack` with `invalid_answer`. A completed conversation without that synthetic card isn't a regression.
 - `FAKE_CLAUDE_TOOLS`, `FAKE_CLAUDE_MODELS`, `FAKE_CLAUDE_REPLIES` and schema-only `FAKE_CLAUDE_STRUCTURED_OUTPUT` supply canned inputs. A listed tool doesn't mean the host executed it. Inspect the call result and the change it made.
 - The standard fake has no `complete-on-cancel`, `fail-turn`, `hold-experiments` or `calls/<name>.json` controls. Use a protocol fixture for those races. For an actually retrying runner, `POST /api/v1/commodore/retry` takes `{commodoreId}`.
 - Check roster changes in an isolated slot with synthetic account metadata and fake CLIs. A page-only fixture cannot demonstrate a host event. Never import subscription tokens or rely on a personal CLI login.

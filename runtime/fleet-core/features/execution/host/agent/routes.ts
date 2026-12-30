@@ -24,7 +24,6 @@ import { deriveObjectiveLabel } from "./auto-name.js";
 import { isLaunchEffortAllowed, prepareChatClaudeSession, resolveChatLaunchEffort } from "./launch.js";
 import { composeLaunchPromptWithAttachments, createLaunchAttachmentStore, LaunchAttachmentError, readLaunchAttachmentBody } from "./launch-attachments.js";
 import { createConsoleObservabilityStore } from "./observability-store.js";
-import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
 import { consoleRuntimeHosts, locateAgy, runtimeOfModel, type RuntimeHosts } from "./runtime-port.js";
@@ -113,10 +112,8 @@ export async function registerAgentRoutes(
   registerRouter(ctx, "agent", api.handle, [
     { method: "GET", path: "/state", summary: "Read Agent session state.", category: "Console Execution", gate: "loopback", transport: "http" },
     { method: "GET", path: "/cli-status", summary: "Read whether Agent chat can answer: the target session’s CLI is missing, signed out, or ready. Read-only.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "GET", path: "/events", summary: "Stream Agent session events.", category: "Console Execution", gate: "loopback", transport: "sse" },
     { method: "GET", path: "/sessions", summary: "List Agent sessions.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/sessions/:sessionId/message", summary: "Deliver a prompt to an Agent session.", category: "Console Execution", gate: "origin-write", transport: "http" },
-    { method: "POST", path: "/sessions/:sessionId/chat-answer", summary: "Answer a pending Agent chat question.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/sessions/:sessionId/chat-stop", summary: "Stop the in-flight Agent chat turn.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/sessions/:sessionId/chat-coordinates", summary: "Change an Agent chat session's model and effort.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "DELETE", path: "/sessions/:sessionId/chat-coordinates", summary: "Cancel a scheduled Agent chat model and effort change.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -591,11 +588,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       ctx.host.http.writeJson(res, 200, status);
       return true;
     }
-    if (path === "/events") {
-      if (req.method !== "GET") return methodNotAllowed(res);
-      writeAgentSessionEvents(req, res, observability);
-      return true;
-    }
     if (path === "/sessions") return handleSessions(req, res);
     const sessionMatch = path.match(/^\/sessions\/([^/]+)(?:\/([^/]+))?$/);
     if (sessionMatch) return handleSessionItem(req, res, decodeURIComponent(sessionMatch[1] ?? ""), sessionMatch[2] ?? "");
@@ -827,7 +819,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (action === "chat-history") return handleChatHistory(req, res, sessionId);
     if (ctx.host.objectiveRecords.isTransitioning?.(sessionId)) { ctx.host.http.writeJson(res, 409, { error: "objectiveRecord_busy" }); return true; }
     if (action === "message") return handleMessage(req, res, sessionId);
-    if (action === "chat-answer") return handleChatAnswer(req, res, sessionId);
     if (action === "chat-stop") return handleChatStop(req, res, sessionId);
     if (action === "chat-coordinates") return handleChatCoordinates(req, res, sessionId);
     if (action === "chat-job") return handleChatJob(req, res, sessionId);
@@ -1136,50 +1127,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (chatRegistry.generation(objectiveId) !== generation || !ctx.host.objectiveRecords.get(objectiveId) || ctx.host.objectiveRecords.isTransitioning?.(objectiveId)) throw new ConsoleControlError("objectiveRecord_busy");
     const chat = await chatRegistry.ensure(objectiveId, () => seed.seed);
     await chat.prepare();
-  }
-
-  /**
-   * 대기 중인 질문에 답한다.
-   *
-   * 기존 message 라우트를 쓰지 않는 이유는 그쪽이 **새 턴을 큐에 넣는** 자리이기 때문이다.
-   * 이 답은 진행 중 턴 안으로 들어가야 하므로, 붙들려 있는 권한 응답을 푸는 별도의 문이 필요하다.
-   */
-  async function handleChatAnswer(req: AgentRequest, res: AgentResponse, sessionId: string): Promise<boolean> {
-    if (!openChatSession(req, res, ["POST"], sessionId)) return true;
-    const chat = activeChat(res, sessionId);
-    if (!chat) return true;
-    const body = await ctx.host.http.readJsonBody<{
-      readonly askId?: unknown;
-      readonly answers?: unknown;
-      readonly approve?: unknown;
-      readonly message?: unknown;
-    }>(req);
-    const askId = typeof body?.askId === "string" ? body.askId : "";
-    if (askId.length === 0) {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_ask_id" });
-      return true;
-    }
-    const answers = Array.isArray(body?.answers)
-      ? body.answers.filter((value): value is string => typeof value === "string")
-      : undefined;
-    if (Array.isArray(body?.answers) && answers?.length !== body.answers.length) {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_answer" });
-      return true;
-    }
-    const result = chat.answer(askId, {
-      ...(answers ? { answers } : {}),
-      ...(body?.approve === true ? { approve: true } : {}),
-      ...(typeof body?.message === "string" ? { message: body.message.slice(0, MAX_CHAT_ANSWER_MESSAGE_CHARS) } : {}),
-    });
-    if (!result.ok) {
-      // 잘린 계획의 승인 거절은 409다 — 요청이 잘못된 것이 아니라, 보여 주지 못한 것을 승인할 수
-      // 없다는 세션의 상태가 거절한다. 옛 번들이 이 문을 두드렸을 때 그 구별이 화면에 도움이 된다.
-      const status = result.error === "ask_not_found" ? 404 : result.error === "plan_truncated" ? 409 : 400;
-      ctx.host.http.writeJson(res, status, { error: result.error });
-      return true;
-    }
-    ctx.host.http.writeJson(res, 200, { ok: true, outcome: result.outcome });
-    return true;
   }
 
   /**

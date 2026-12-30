@@ -79,10 +79,6 @@ export function browserSurfaceMode(input: { readonly loopback: boolean; readonly
 }
 
 export const DESKTOP_SHELL_PATH = "/api/v1/desktop/shell";
-/**
- * 게시가 도착할 때마다 그 창의 Objective SSE에 실리는 이벤트. SSE를 여는 구 앱만 받는다.
- */
-export const DESKTOP_SHELL_EVENT = "desktop:shell";
 
 /**
  * 창을 들고 있는 셸이 자기에 대해 알려 주는 한 가지 사실: 이 앱이 처음 띄운 콘솔이 어디인가.
@@ -101,8 +97,6 @@ export interface DesktopShellSnapshot {
    */
   readonly capabilities?: readonly string[];
 }
-
-export const emptyDesktopShell = (): DesktopShellSnapshot => ({ homeOrigin: null });
 
 const DESKTOP_VERSION_SHAPE = /^[0-9A-Za-z.+-]{1,64}$/u;
 const DESKTOP_CAPABILITY_SHAPE = /^[a-z][a-z0-9-]{0,31}$/u;

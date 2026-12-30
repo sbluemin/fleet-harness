@@ -54,7 +54,7 @@ async function api(method, pathname, body) {
   return json;
 }
 
-/** Read the chat journal over the ticketed WebSocket, calling onEvent for each entry. Returns when onEvent says stop. */
+/** Read the chat journal over the ticketed WebSocket, calling onEvent for each entry and command reply. Returns when onEvent says stop. */
 async function readChat(sessionId, onEvent, timeoutMs) {
   // chat-stream SSE는 제거됐다 — 채팅 관측은 티켓 WebSocket이 맡는다.
   const ticketRes = await fetch(`${base}/api/v1/agent/ticket`, {
@@ -86,10 +86,9 @@ async function readChat(sessionId, onEvent, timeoutMs) {
     ws.onmessage = (event) => {
       let entry = null;
       try { entry = JSON.parse(typeof event.data === "string" ? event.data : String(event.data)); } catch { return; }
-      // ack/nack 프레임은 저널이 아니다.
-      if (entry?.type === "ok" || entry?.type === "nack") return;
       try {
-        if (onEvent(entry.event ?? entry) === true) finish(null);
+        // ok·nack은 저널이 아니라 보낸 명령의 답이다.
+        if (onEvent(entry.event ?? entry, (command) => ws.send(JSON.stringify(command))) === true) finish(null);
       } catch (error) { finish(error); }
     };
     ws.onerror = () => finish(new Error("chat socket error"));
@@ -123,7 +122,15 @@ if (args.has("answer")) {
       answers: (ask.questions ?? []).map((question) => question.options[pick - 1]?.label ?? question.options[0].label),
     };
   }
-  const result = await api("POST", `/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-answer`, body);
+  // 화면과 같이 채팅 WebSocket으로 답한다. 소켓은 저널을 내려보낸 뒤에야 명령을 받으므로 그 질문을 다시 본 다음 보낸다.
+  let result = null;
+  let sent = false;
+  await readChat(sessionId, (event, send) => {
+    if (event.type === "ok" || event.type === "nack") { result = event; return true; }
+    if (!sent && event.kind === "ask" && event.id === ask.id) { sent = true; send({ type: "answer", id: "seed-answer", ...body }); }
+    return false;
+  }, 15_000);
+  if (result?.type !== "ok") fail(`answer -> ${result?.error ?? "no reply"}`);
   console.log(JSON.stringify({ mode: "answer", sessionId, form: ask.form, sent: body, result }, null, 1));
   process.exit(0);
 }

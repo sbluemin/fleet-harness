@@ -171,15 +171,6 @@ describe("session browser host contract", () => {
       expect(state.body).toEqual({ ...service.state(BROWSER_GLOBAL_ID), surfaceMode: "native" });
       expect(state.body.spaces).toMatchObject([{ id: DESKTOP_BROWSER_DEFAULT_SPACE_ID, kind: "default" }]);
     }
-    // 상태 API의 별칭이 프레임 구독 권한으로 이어지지 않는다.
-    const capture = vi.spyOn(service, "chatFrame");
-    for (const id of [BROWSER_GLOBAL_ID, "root", "child", "plugin-browser:s"]) {
-      const res = {} as ServerResponse & { status: number };
-      await router({ req: { method: "GET" } as IncomingMessage, res, pathname: `/api/v1/browser/objectives/${encodeURIComponent(id)}/preview-frame` });
-      expect(res.status).toBe(404);
-    }
-    expect(capture).not.toHaveBeenCalled();
-    capture.mockRestore();
     writeAdmitted = false;
     const denied = {} as ServerResponse & { status: number };
     await router({ req: { method: "GET" } as IncomingMessage, res: denied, pathname: "/api/v1/browser/objectives/global/state" });
@@ -217,7 +208,6 @@ describe("session browser host contract", () => {
     let historySnapshot: string | null = null;
     const historyWrites: string[] = [];
     let conflictNextHistoryWrite = false;
-    let duringCapture: (() => void) | undefined;
     let duringInsertText: (() => void) | undefined;
     const engine = new DesktopEngine({
       publish: (snapshot) => queueMicrotask(() => {
@@ -236,7 +226,6 @@ describe("session browser host contract", () => {
           } else if (command.method === "Runtime.evaluate") {
             result = { result: { value: urls.get(command.viewId)?.includes("unrecorded") ? "https://example.com/large-icon.avif" : undefined } };
           } else if (command.method === "Page.captureScreenshot") {
-            duringCapture?.();
             result = { data: Buffer.from(command.viewId).toString("base64") };
           } else if (command.method === "Input.insertText") {
             duringInsertText?.();
@@ -365,21 +354,10 @@ describe("session browser host contract", () => {
         [callers[2]!.spaceId, callers[2]!.ownerId, "other", sharedTabs[2]!.id],
       ]);
       expect(service.chatPreviews().find((p) => p.participantId === member.participantId)?.actorLabel).toBe("Neon");
-      const signal = new AbortController().signal;
-      expect(await service.chatFrame(team, "other", sharedTabs[2]!.id, signal)).toBeNull();
-      expect(await service.chatFrame(solo.spaceId, solo.participantId, soloTab.id, signal)).toBeNull();
       await service.closeOwner(solo.ownerId);
       const { participantId } = callers[0]!;
-      const frame = (tabId: string) => service.chatFrame(team, participantId, tabId, signal);
-      const beforeCapture = service.state(BROWSER_GLOBAL_ID).activeTabId;
-      expect(await frame(sharedTabs[1]!.id)).toBeNull();
-      expect((await frame(sharedTabs[0]!.id))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[0]!.id));
-      expect(service.state(BROWSER_GLOBAL_ID).activeTabId).toBe(beforeCapture);
-      duringCapture = () => service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
-      expect(await frame(sharedTabs[0]!.id)).toBeNull();
-      duringCapture = undefined;
+      service.endAgentSession(BROWSER_GLOBAL_ID, "turn", participantId);
       expect(service.chatPreviews().map((p) => p.participantId)).toEqual(["objective-b", member.participantId, commodore.participantId, "other"]);
-      expect((await service.chatFrame(team, member.participantId, sharedTabs[1]!.id, signal))?.toString()).toBe(service.viewIdOfTab(BROWSER_GLOBAL_ID, sharedTabs[1]!.id));
       for (const id of [member.participantId, commodore.participantId, "other"]) service.endAgentSession(BROWSER_GLOBAL_ID, "turn", id);
       await service.closeOwner("objective-a");
       expect(service.state(BROWSER_GLOBAL_ID).tabs.map((tab) => tab.id)).toEqual(sharedTabs.slice(1).map((tab) => tab.id));

@@ -35,7 +35,6 @@ Console runs agents, manages model selection, and serves the browser client from
 |---|---|---|
 | `/console/` | Browser client | Loopback |
 | `GET /api/v1/agent/state` | Session snapshot | Loopback |
-| `GET /api/v1/agent/events` | Server-sent events for older clients | Loopback |
 | `/api/v1/agent/sessions` | List agent sessions | Console Origin check |
 | `/api/v1/agent/ws` | Chat | Origin check and ticket from `POST /api/v1/agent/ticket` |
 | `/api/v1/events/ws` | Live screen updates | Origin check and ticket from `POST /api/v1/events/ticket` |

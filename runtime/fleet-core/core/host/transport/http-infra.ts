@@ -20,7 +20,7 @@ export function withSecurityHeaders(headers: http.OutgoingHttpHeaders = {}): htt
   return { ...CONSOLE_SECURITY_HEADERS, ...headers };
 }
 
-export const SSE_KEEPALIVE_INTERVAL_MS = 30_000;
+const SSE_KEEPALIVE_INTERVAL_MS = 30_000;
 
 export function encodeSseData(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -36,7 +36,6 @@ export function encodeSseData(event: string, data: unknown): string {
 export function startSseKeepaliveLifecycle(
   res: http.ServerResponse,
   onCleanup: () => void,
-  write: (data: string) => void = (data) => { res.write(data); },
 ): () => void {
   res.setTimeout?.(0);
   let cleanedUp = false;
@@ -52,7 +51,7 @@ export function startSseKeepaliveLifecycle(
       return;
     }
     try {
-      write(encodeSseData("heartbeat", {}));
+      res.write(encodeSseData("heartbeat", {}));
     } catch {
       cleanup();
     }

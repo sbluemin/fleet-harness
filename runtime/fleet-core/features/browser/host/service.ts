@@ -2137,27 +2137,6 @@ export class BrowserService {
     return previews;
   }
 
-  /** 채팅은 JPEG 한 장만 요청한다. 셸의 원격 뷰 감시(입력·파일 선택기 포함), 표시 탭, 에이전트 사용 수명에는 손대지 않는다. */
-  async chatFrame(spaceId: string, participantId: string, tabId: string, signal: AbortSignal): Promise<Buffer | null> {
-    const op = this.objectiveRecords.get(BROWSER_GLOBAL_ID);
-    const tab = op?.tabs.get(tabId);
-    if (!op || !tab || signal.aborted) return null;
-    const current = () => {
-      const space = op.spaces.get(spaceId);
-      return space !== undefined && this.chatTarget(op, space, participantId)?.tab === tab;
-    };
-    if (!current()) return null;
-    let changed = false;
-    const unsubscribe = this.onState(() => { if (!changed && !current()) changed = true; });
-    try {
-      const client = await this.engineClient();
-      if (changed || signal.aborted) return null;
-      // clip·에뮬레이션·레이아웃 보정 없이 현재 스크롤 위치의 실제 뷰포트를 찍는다.
-      const { data } = await client.send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 55, optimizeForSpeed: true, captureBeyondViewport: false }, tab.sessionId);
-      return !changed && !signal.aborted && current() && data ? Buffer.from(data, "base64") : null;
-    } finally { unsubscribe(); }
-  }
-
   /** 참가자를 기억에서 지운다 — 작업 탭·스페이스·묶음. */
   private dropParticipant(op: ObjectiveBrowser, participantId: string): void {
     op.currentTabs.delete(participantId);

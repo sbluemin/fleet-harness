@@ -160,9 +160,6 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       const result = await launch.memberRemoved(objectiveId, memberId);
       return objective(markEdited(objectiveId, ["members", ...(result.missionIds.length ? ["member" as const] : [])]));
     }),
-    criterionAdd: steerable(() => true, ({ objectiveId, criterion }: Ref & { criterion: { text: string } }) => edited(objectiveId, ["criteria"], () => store.criterionAdd(objectiveId, criterion.text, actor))),
-    criterionPatch: steerable(() => true, ({ objectiveId, criterionId, patch }: Ref & { criterionId: string; patch: { text: string } }) => edited(objectiveId, ["criteria"], () => store.criterionPatch(objectiveId, criterionId, patch.text))),
-    criterionRemove: steerable(() => true, ({ objectiveId, criterionId }: Ref & { criterionId: string }) => edited(objectiveId, ["criteria"], () => store.criterionRemove(objectiveId, criterionId))),
     approve: holding(() => ["criteria"], ({ objectiveId, proposalId }: Ref & { proposalId: string }) => objective(store.proposalApprove(objectiveId, proposalId, actor))),
     approveAll: noteRepeated((found) => !found.criteriaProposals.length, holding(() => ["criteria"], ({ objectiveId }: Ref) => objective(store.proposalsApproveAll(objectiveId, actor)))),
     reject: holding(() => ["criteria"], ({ objectiveId, proposalId }: Ref & { proposalId: string }) => objective(store.proposalReject(objectiveId, proposalId, actor))),
@@ -176,15 +173,5 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
       return objective(store.personHoldReturn(objectiveId, target, actor, annotation));
     },
     annotate: ({ objectiveId, proposalId, annotation }: Ref & { proposalId: string; annotation: string }) => objective(store.proposalAnnotate(objectiveId, proposalId, annotation, actor)),
-    consultAnswer: async ({ objectiveId, consultId, answer }: Ref & { readonly consultId: string; readonly answer?: string }) => {
-      const answered = store.consultAnswer(objectiveId, {
-        consultId,
-        ...(answer !== undefined ? { answer } : {}),
-        by: actor,
-      });
-      await launch.deliverConsultations(objectiveId);
-      const shown = store.find(objectiveId) ?? answered.objective;
-      return { objective: shown, consultId: answered.consultation.id };
-    },
   };
 }

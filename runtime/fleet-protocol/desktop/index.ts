@@ -176,8 +176,6 @@ export const DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY = "command-delta";
 export const DESKTOP_BROWSER_VIEW_HEADER = "x-fleet-browser-view";
 /** 관리 Desktop 메인 프로세스가 락 토큰과 함께 보내는 소유자 식별 헤더(소문자로 읽는다). 원격·렌더러 요청에는 없다. */
 export const DESKTOP_BROWSER_OWNER_HEADER = "x-fleet-browser-owner";
-/** 채팅 미리보기 프레임의 순번 헤더. */
-export const DESKTOP_BROWSER_FRAME_SEQ_HEADER = "x-fleet-frame-seq";
 /** 보기 전용 JPEG 프레임 1장의 바이트 상한. */
 export const DESKTOP_BROWSER_FRAME_MAX_BYTES = 4 * 1024 * 1024;
 

@@ -233,8 +233,6 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       board,
       dispose,
       listAll: store.all,
-      /** 화면이 만든 지휘관 레코드를 새 목표로 세운다. 방식을 보내지 않는 옛 앱의 목표도 여기서 Swarm이 된다. */
-      adoptCreated: (objectiveId: string) => { if (!store.recorded(objectiveId)) store.adopt(objectiveId, { by: "human" }); },
       executionModeOf: (objectiveId: string) => {
         const found = store.find(objectiveId);
         return found && !found.removed ? found.executionMode : undefined;
