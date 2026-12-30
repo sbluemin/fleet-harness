@@ -459,7 +459,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   // 숨김은 저장해 앱을 다시 켜거나 업데이트 재시작 뒤에도 유지한다.
   let snoozed = prefs.snoozed === true;
   /** 모니터마다 사람이 마지막으로 둔 콘솔 창. 자리는 그 모니터의 왼쪽 위에서 잰다. */
-  const consolePlaces = new Map((prefs.consolePlaces ?? []).map(({ displayId, ...place }) => [displayId, place]));
+  let consolePlaces = prefs.consolePlaces ?? [];
   let pinnedDisplayId: number | undefined = prefs.displayId;
   let activeDisplayId: number | undefined = prefs.displayId;
   let position: CompanionSavedPosition | undefined = prefs.position;
@@ -499,7 +499,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
       ...(position ? { position } : {}),
       ...(prefs.chatPlace ? { chatPlace: prefs.chatPlace } : {}),
-      ...(consolePlaces.size > 0 ? { consolePlaces: [...consolePlaces].map(([displayId, place]) => ({ displayId, ...place })) } : {}),
+      ...(consolePlaces.length > 0 ? { consolePlaces } : {}),
     });
   };
   let locale = deps.initialLocale;
@@ -1117,18 +1117,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const card = quickBounds();
     return { side, x: workArea.x + x - card.x + cardInRoom.x, y: workArea.y + y - card.y + cardInRoom.y };
   };
-  /** 모니터의 번호와, 창 자리를 재는 왼쪽 위. */
-  const displaySpot = (display: CompanionDisplayInfo | null | undefined): { readonly id: number; readonly x: number; readonly y: number } => {
+  /** 모니터와 창 자리를 재는 그 왼쪽 위, 거기서 기억한 창. */
+  const consoleSpot = (display: CompanionDisplayInfo | null | undefined) => {
     const { x, y } = display?.bounds ?? display?.workArea ?? workArea;
-    return { id: display?.id ?? activeDisplayId ?? 0, x, y };
+    const id = display?.id ?? activeDisplayId ?? 0;
+    const label = display?.label;
+    const connected = deps.displays.getAllDisplays?.() ?? [];
+    // macOS는 다시 꽂은 모니터에 새 번호를 주고, 쓰던 번호를 다른 모니터에 주기도 한다. 이름까지 같아야 그 모니터이고, 빠진 번호는 이름으로 잇는다.
+    const place = consolePlaces.find((entry) => entry.displayId === id && entry.label === label)
+      ?? (label ? consolePlaces.find((entry) => entry.label === label && !connected.some((other) => other.id === entry.displayId)) : undefined);
+    return { id, label, x, y, place };
   };
   /** 제독이 있는 모니터에서 마지막으로 쓰던 자리와 크기. 제독이나 사령관이 선 곳은 보지 않는다. */
   const consoleBounds = (): CompanionBounds => {
-    const at = displaySpot(deps.displays.getAllDisplays?.().find(({ id }) => id === activeDisplayId));
-    const place = consolePlaces.get(at.id);
+    const { place, ...at } = consoleSpot(deps.displays.getAllDisplays?.().find(({ id }) => id === activeDisplayId));
     const size = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
     // 모니터를 나누지 않던 때에 저장한 자리는 그 자리가 속한 모니터에서만 잇는다.
-    const kept = place ? { ...place, x: at.x + place.x, y: at.y + place.y } : prefs.chatPlace && { ...prefs.chatPlace, ...size };
+    const kept = place ? { x: at.x + place.x, y: at.y + place.y, width: place.width, height: place.height } : prefs.chatPlace && { ...prefs.chatPlace, ...size };
     if (!kept || (!place && !isPointInBounds(kept.x + kept.width / 2, kept.y + kept.height / 2, workArea))) {
       return computeCompanionChatBounds(workArea, size);
     }
@@ -1152,8 +1157,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const resized = Math.abs(at.width - from.width) > 1 || Math.abs(at.height - from.height) > 1;
     if (!moved && !resized) return;
     consolePlaced = at;
-    const { id, x, y } = displaySpot(deps.displays.getDisplayMatching?.(at));
-    consolePlaces.set(id, { x: at.x - x, y: at.y - y, width: at.width, height: at.height });
+    const { id, label, x, y, place } = consoleSpot(deps.displays.getDisplayMatching?.(at));
+    consolePlaces = [
+      ...consolePlaces.filter((entry) => entry !== place),
+      { displayId: id, ...(label ? { label } : {}), x: at.x - x, y: at.y - y, width: at.width, height: at.height },
+    ];
     savePrefs();
   };
 

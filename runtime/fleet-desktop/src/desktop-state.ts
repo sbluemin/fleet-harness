@@ -66,7 +66,7 @@ export interface CompanionShortcutPrefs {
 
 export interface CompanionPrefs {
   /** 모니터마다 사람이 마지막으로 둔 콘솔 창. `x`와 `y`는 그 모니터의 왼쪽 위에서 잰다. */
-  readonly consolePlaces?: readonly ({ readonly displayId: number } & CompanionBounds)[];
+  readonly consolePlaces?: readonly ({ readonly displayId: number; readonly label?: string } & CompanionBounds)[];
   /** 모니터를 나누지 않던 때의 창 크기. 아직 기억이 없는 모니터의 처음 크기로 쓴다. */
   readonly chatSize?: { readonly width: number; readonly height: number };
   /** 모니터를 나누지 않던 때의 창 자리. 기억이 없는 모니터에 이 자리가 있으면 쓴다. */
@@ -199,7 +199,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   const consolePlaces = Array.isArray(record.consolePlaces) ? record.consolePlaces.flatMap((entry: unknown) => {
     const size = parseSize(entry);
     return size && isRecord(entry) && isFiniteNumber(entry.displayId) && isFiniteNumber(entry.x) && isFiniteNumber(entry.y)
-      ? [{ displayId: entry.displayId, x: entry.x, y: entry.y, ...size }] : [];
+      ? [{ displayId: entry.displayId, ...(typeof entry.label === "string" ? { label: entry.label } : {}), x: entry.x, y: entry.y, ...size }] : [];
   }) : [];
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;

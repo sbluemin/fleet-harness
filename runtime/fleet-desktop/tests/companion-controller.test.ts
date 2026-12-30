@@ -2767,8 +2767,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const chat = createFakeScreen();
     let saved: CompanionPrefs = { enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } };
     const displays = [
-      { id: 1, primary: true, workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 } },
-      { id: 2, primary: false, workArea: { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 } },
+      { id: 1, label: "Built-in", primary: true, workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 } },
+      { id: 2, label: "External", primary: false, workArea: { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 } },
     ];
     const create = () => createCompanionController({
       platform: "darwin",
@@ -2814,11 +2814,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     controller.dispose();
 
-    // Rearranged monitors keep their windows.
+    // Rearranged monitors keep their windows, and so does one macOS renumbered when it was plugged back in.
     displays[1]!.workArea = { ...displays[1]!.workArea, x: 2000 };
+    displays[1]!.id = 3;
     const restarted = create();
     expect(restarted.getInitialBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
-    restarted.selectDisplay(2);
+    restarted.selectDisplay(3);
     expect(restarted.getInitialBounds()).toEqual({ x: 2060, y: 50, width: 700, height: 600 });
     restarted.dispose();
   });
