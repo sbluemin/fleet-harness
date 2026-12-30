@@ -133,7 +133,6 @@ import {
 } from "./fishing-controller.js";
 import {
   createLivingWorkflowFx,
-  type LandingPreviewInput,
   type OperationFlagFxInput,
   type SharedTheaterArcInput,
   type SharedTheaterNodeInput,
@@ -164,6 +163,7 @@ import {
   type CinemaAvatarOccluder,
   type CinemaCameraTarget,
   type LandingTargetOptions,
+  type ResolvedLanding,
 } from "./player-controller.js";
 import { createSkyAndLighting, SHADOW_SNAP_STEP } from "./sky-and-lighting.js";
 import {
@@ -417,6 +417,13 @@ export interface WorldPlayerScreenSpotReading {
   readonly sceneHidden: boolean;
 }
 
+interface FlightLanding {
+  readonly village: WorldVillageSpec | null;
+  readonly district: WorldDistrictSpec | null;
+  readonly landing: ResolvedLanding;
+  readonly guideFrom: Vector3 | null;
+}
+
 export interface WorldRuntimeHandle {
   applySnapshot(snapshot: WorldSnapshot): void;
   setMode(options: {
@@ -553,13 +560,14 @@ export interface WorldRuntimeHandle {
   teleport(x: number, z: number, options?: LandingTargetOptions): boolean;
   teleportToVillage(village: WorldVillageSpec): boolean;
   spawnAtVillage(village: WorldVillageSpec): void;
-  diveToPoint(x: number, z: number, options?: LandingTargetOptions): void;
-  setLandingPreview(position: LandingPreviewInput | null): void;
+  diveToPoint(landing: ResolvedLanding): void;
+  setLandingPreview(pick: FlightLanding | null): void;
   pushSpeech(actorId: string, text: string): void;
   pickActorAt(clientX: number, clientY: number): string | null;
   pickDistrictAt(clientX: number, clientY: number): WorldDistrictSpec | null;
   pickVillageAt(clientX: number, clientY: number): WorldVillageSpec | null;
-  pickGroundPointAt(clientX: number, clientY: number): { readonly x: number; readonly z: number } | null;
+  landingViewChanged(): boolean;
+  pickFlightLandingAt(clientX: number, clientY: number): FlightLanding | null;
   pickNoticeBoardAt(clientX: number, clientY: number): boolean;
   pickGuildHallAt(clientX: number, clientY: number): boolean;
   pickRoundtableAt(clientX: number, clientY: number): boolean;
@@ -1590,6 +1598,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let lastSyncedHeight = 0;
   let lastSyncedDpr = 0;
   const viewProj = new Matrix4();
+  const landingEye = new Vector3();
+  const landingRotation = new Quaternion();
+  const landingProjection = new Matrix4();
   const syncViewProjAndDecorFrustum = (): void => {
     camera.updateMatrixWorld();
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1854,6 +1865,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const commanderPositions: Vector3[] = [];
   const projTop: PlaceProjection = { x: 0, y: 0, w: 0 };
   const projBody: PlaceProjection = { x: 0, y: 0, w: 0 };
+  const groundRaycaster = new Raycaster(undefined, undefined, camera.near, WORLD_GROUND_PICK_MAX_DIST);
   const raycaster = new Raycaster();
   const pickNdc = new Vector2();
 
@@ -5972,6 +5984,65 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       && Math.hypot(mx - projTop.x, my - projTop.y - offset) <= radius;
   }
 
+  function pickGroundPointAt(clientX: number, clientY: number) {
+    const rect = config.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    pickNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    groundRaycaster.setFromCamera(pickNdc, camera);
+    const hit = meadow.raycastGround(groundRaycaster);
+    if (!hit || Math.hypot(hit.x, hit.z) > WORLD_GROUND_PICK_CLAMP) return null;
+    return hit;
+  }
+
+  const landingSample = new Vector3();
+  // 막힌 비탈을 누르면 수평 거리만으로는 화면 밖 골짜기가 더 가까울 수 있다.
+  // 첫 교점 주변에서 광선과 가깝고 발을 디딜 수 있는 곳을 고른다.
+  function nearbyLanding(hit: Vector3) {
+    const distance = camera.position.distanceTo(hit);
+    const metresPerNdc = distance / camera.projectionMatrix.elements[5]!;
+    let best = Infinity;
+    let x = hit.x;
+    let z = hit.z;
+    function consider(sx: number, sz: number) {
+      if (!meadow.isWalkable(sx, sz, 0.52)) return;
+      landingSample.set(sx, meadow.getGroundHeight(sx, sz), sz);
+      const offset = landingSample.distanceToSquared(hit);
+      landingSample.project(camera);
+      if (landingSample.z < -1 || landingSample.z > 1
+        || Math.abs(landingSample.x) > 0.98 || Math.abs(landingSample.y) > 0.94) return;
+      // 화면 오차를 첫 교점 깊이의 m로 환산한다. 겹쳐 보이면 교점에서 덜 벗어나는 쪽을 택한다.
+      const dx = (landingSample.x - pickNdc.x) * camera.aspect;
+      const dy = landingSample.y - pickNdc.y;
+      const score = (dx * dx + dy * dy) * metresPerNdc ** 2 + 0.01 * offset;
+      if (score < best) {
+        best = score;
+        x = sx;
+        z = sz;
+      }
+    }
+    for (const radius of [0.35, 0.8, 1.5, 2.5, 4, 6, 9, 12, 15, 18]) {
+      if (0.01 * radius * radius >= best) break;
+      const count = radius < 6 ? 16 : 32;
+      for (let i = 0; i < count; i++) {
+        const angle = i * 2 * Math.PI / count;
+        consider(hit.x + radius * Math.cos(angle), hit.z + radius * Math.sin(angle));
+      }
+    }
+    if (!Number.isFinite(best)) return null;
+    for (const step of [1, 0.4, 0.15]) {
+      const cx = x;
+      const cz = z;
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        consider(cx + step * Math.cos(angle), cz + step * Math.sin(angle));
+      }
+    }
+    return { x, z };
+  }
+
   return {
     applySnapshot(snapshot) {
       if (!bootSnapshotReady) {
@@ -6984,7 +7055,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       applySpawnAtVillageImmediate(village);
     },
-    diveToPoint(x, z, options) {
+    diveToPoint(landing) {
       if (admiralTrickScheduler.interruptForUserControl()) {
         emitAdmiralTrickStatus();
       }
@@ -6993,10 +7064,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         livingWorkflowFx.setLandingPreview(null);
         landingPreviewActive = false;
       }
-      playerCtrl.startMeteorDive(x, z, meadow.getGroundHeight, meadow.resolveMovement, {
-        ...options,
-        reducedMotion: options?.reducedMotion ?? config.isReducedMotion(),
-      });
+      playerCtrl.startMeteorDive(landing, meadow.getGroundHeight);
       director.spawnBurst(
         playerCtrl.player.x,
         playerCtrl.player.y + 0.55,
@@ -7005,9 +7073,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         10,
       );
     },
-    setLandingPreview(position) {
-      landingPreviewActive = position !== null;
-      livingWorkflowFx.setLandingPreview(position);
+    setLandingPreview(pick) {
+      landingPreviewActive = pick !== null;
+      livingWorkflowFx.setLandingPreview(pick ? {
+        x: pick.landing.x, y: pick.landing.endGy, z: pick.landing.z,
+        guideFrom: pick.guideFrom,
+        scale: pick.district ? 1.15 : pick.village ? 1.35 : 1,
+      } : null);
     },
     pushSpeech(actorId, text) {
       director.applySpeech(actorId, text);
@@ -7308,40 +7380,40 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       return best;
     },
-    pickGroundPointAt(clientX, clientY) {
-      const rect = config.canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-
-      pickNdc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
+    landingViewChanged() {
+      // 호버의 작은 상하 흔들림은 무시하되 휠 줌·회전·화각 변화는 실제 카메라를 따라간다.
+      return Math.hypot(camera.position.x - landingEye.x, camera.position.z - landingEye.z) > 0.05
+        || Math.abs(camera.position.y - landingEye.y) > 1
+        || camera.quaternion.angleTo(landingRotation) > 0.002
+        || !camera.projectionMatrix.equals(landingProjection);
+    },
+    pickFlightLandingAt(clientX, clientY) {
+      landingEye.copy(camera.position);
+      landingRotation.copy(camera.quaternion);
+      landingProjection.copy(camera.projectionMatrix);
+      // 마을과 건물이 겹치면 기존 클릭 순서를 따른다. 표시와 급강하가 보정까지 끝난 한 지점을 쓴다.
+      const village = this.pickVillageAt(clientX, clientY);
+      const district = village ? null : this.pickDistrictAt(clientX, clientY);
+      const place = village ?? district;
+      const hit = place ? null : pickGroundPointAt(clientX, clientY);
+      const target = place ?? hit;
+      if (!target) return null;
+      let landing = playerCtrl.resolveDiveTarget(
+        target.x, target.z, meadow.getGroundHeight, meadow.resolveMovement,
+        place ? { lookAtX: place.x, lookAtZ: place.z } : undefined,
       );
-      raycaster.setFromCamera(pickNdc, camera);
-      const { origin, direction } = raycaster.ray;
-      // 아래쪽 지면을 향한 광선만 허용 (하늘 클릭 제외)
-      if (direction.y >= -1e-4) return null;
-
-      const GROUND_CLAMP = WORLD_GROUND_PICK_CLAMP;
-      const t0 = -origin.y / direction.y;
-      if (t0 <= 0 || t0 > WORLD_GROUND_PICK_MAX_DIST) return null;
-      const wx0 = Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.x + direction.x * t0));
-      const wz0 = Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.z + direction.z * t0));
-
-      // 2차 실제 지형 높이 보정
-      const gy = meadow.getGroundHeight(wx0, wz0);
-      const t1 = (gy - origin.y) / direction.y;
-      const wx = t1 > 0 && t1 <= WORLD_GROUND_PICK_MAX_DIST
-        ? Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.x + direction.x * t1))
-        : wx0;
-      const wz = t1 > 0 && t1 <= WORLD_GROUND_PICK_MAX_DIST
-        ? Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.z + direction.z * t1))
-        : wz0;
-
-      const safe = meadow.resolveMovement(wx, wz, wx, wz, 0.55);
-      return {
-        x: Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, safe.x)),
-        z: Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, safe.z)),
-      };
+      if (!meadow.isWalkable(landing.x, landing.z, 0.52)) {
+        const safe = hit ? nearbyLanding(hit) : meadow.getNavGrid().snapToOpen(landing.x, landing.z, false);
+        if (!safe) return null;
+        landing = playerCtrl.resolveDiveTarget(safe.x, safe.z, meadow.getGroundHeight, meadow.resolveMovement, {
+          exactLanding: true, lookAtX: place?.x, lookAtZ: place?.z,
+        });
+        if (!meadow.isWalkable(landing.x, landing.z, 0.52)) return null;
+      }
+      // 안전 보정으로 커서가 링 바깥에 남으면 처음 짚은 면에서 링까지 안내한다.
+      landingSample.set(landing.x, landing.endGy, landing.z);
+      const guideFrom = hit && groundRaycaster.ray.distanceSqToPoint(landingSample) > 3.2 ** 2 ? hit : null;
+      return { village, district, landing, guideFrom };
     },
     pickNoticeBoardAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();

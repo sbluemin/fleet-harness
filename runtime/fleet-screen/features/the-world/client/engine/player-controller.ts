@@ -99,6 +99,16 @@ export interface LandingVillageHint {
   readonly overallTier?: number | undefined;
 }
 
+export interface ResolvedLanding {
+  readonly x: number;
+  readonly z: number;
+  readonly endGy: number;
+  readonly faceYaw: number;
+  readonly targetCamYaw: number;
+  readonly orbitX: number;
+  readonly orbitZ: number;
+}
+
 export interface LandingTargetOptions {
   /** 착지 후 아바타와 카메라가 정면으로 바라볼 월드 목표 X (예: 마을 광장 중심·랜드마크). */
   readonly lookAtX?: number | undefined;
@@ -213,13 +223,14 @@ export interface PlayerAndCameraController {
     readonly onFlightSpin?: (() => void) | undefined;
     readonly onBarrelRoll?: (() => void) | undefined;
   }): void;
-  startMeteorDive(
+  resolveDiveTarget(
     targetX: number,
     targetZ: number,
     getGroundHeight: (x: number, z: number) => number,
     resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number },
     options?: LandingTargetOptions,
-  ): void;
+  ): ResolvedLanding;
+  startMeteorDive(landing: ResolvedLanding, getGroundHeight: (x: number, z: number) => number): void;
   teleportTo(
     x: number,
     z: number,
@@ -841,6 +852,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const FLIGHT_TARGET_ALT = 18.0;
   const FLIGHT_REDUCED_MOTION_ALT = 10.0;
   const FLIGHT_MIN_GROUND_CLEARANCE = 3.2;
+  const LANDING_BRAKE_HEIGHT = 6;
   /** 앞 지형이 급히 솟을 때 봉우리·암벽 위로 여유 있게 넘기기 위한 추가 간격(m). */
   const FLIGHT_TERRAIN_AVOID_EXTRA_CLEARANCE = 2.6;
   /** 고산 주봉(약 110m) 위로도 여유 있게 넘어가고 이륙할 수 있는 절대 고도 상한(m). */
@@ -876,6 +888,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let chaseManualOrbitTimer = 0;
   let chaseDist = 8.4;
   let chasePitch = 0.22;
+  let belowCruiseFloor = false;
   let flightCruiseWorldY = FLIGHT_TARGET_ALT;
   let flightBaseWorldY = FLIGHT_TARGET_ALT;
   let flightVertVel = 0;
@@ -2128,16 +2141,6 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     return best;
   }
 
-  interface ResolvedLanding {
-    readonly x: number;
-    readonly z: number;
-    readonly endGy: number;
-    readonly faceYaw: number;
-    readonly targetCamYaw: number;
-    readonly orbitX: number;
-    readonly orbitZ: number;
-  }
-
   function resolveLandingTarget(
     x: number,
     z: number,
@@ -2596,13 +2599,15 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
       }
     },
-    startMeteorDive(targetX, targetZ, getGroundHeight, resolveMovement, options) {
+    resolveDiveTarget(x, z, getGroundHeight, resolveMovement, options) {
+      return resolveLandingTarget(x, z, "dive", getGroundHeight, resolveMovement, options);
+    },
+    startMeteorDive(landing, getGroundHeight) {
       autoWarpCam = null;
       spawnViewGuard = null;
       panelCamSnapshot = null;
       panelCamRestore = null;
       pondFocus = null;
-      const landing = resolveLandingTarget(targetX, targetZ, "dive", getGroundHeight, resolveMovement, options);
       beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, landing.targetCamYaw);
       orbitAnchor.set(
         Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, landing.orbitX)),
@@ -2973,6 +2978,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         flightBaseWorldY = takeoffTargetWorldY;
         flightVertVel = 0;
         prevAltInput = 0;
+        belowCruiseFloor = false;
         player.diving = false;
         player.flying = true;
         player.boosting = false;
@@ -3603,12 +3609,19 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
           let targetVx = 0;
           let targetVz = 0;
+          const altInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
+          const descending = altInput < 0 && ringBurstFactor === 0 && !spacePressed && player.barrelRollTimer <= 0;
+          const priorClearance = descending
+            ? flightBaseWorldY - Math.max(-0.05, opts.getGroundHeight(player.x, player.z))
+            : LANDING_BRAKE_HEIGHT;
+          const glide = Math.min(1, Math.max(0, priorClearance / LANDING_BRAKE_HEIGHT));
           let targetBankRoll = 0;
           if (ix !== 0 || iz !== 0) {
             const len = Math.hypot(ix, iz);
             const mx = cy * (ix / len) + sy * (iz / len);
             const mz = -sy * (ix / len) + cy * (iz / len);
-            const flySpeed = (manualBoost ? 44.0 : 24.0) + ringBurstFactor * 14.0;
+            const groundSpeed = manualBoost ? GROUND_SPRINT_SPEED : GROUND_WALK_SPEED;
+            const flySpeed = groundSpeed + ((manualBoost ? 44.0 : 24.0) - groundSpeed) * glide + ringBurstFactor * 14.0;
             targetVx = mx * flySpeed;
             targetVz = mz * flySpeed;
 
@@ -3631,8 +3644,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
           const speedMag = Math.hypot(player.vx, player.vz);
           player.moveSpeed = speedMag < 0.08 ? 0 : speedMag;
-          player.x += player.vx * opts.dt;
-          player.z += player.vz * opts.dt;
+          const nextX = player.x + player.vx * opts.dt;
+          const nextZ = player.z + player.vz * opts.dt;
+          // 발이 땅에 가까워지면 보행과 같은 충돌 판정으로 강둑이나 벽을 따라 미끄러진다.
+          if (descending && player.flightAlt < FLIGHT_MIN_GROUND_CLEARANCE && opts.isWalkable?.(player.x, player.z, 0.52)) {
+            const safe = opts.resolveMovement(player.x, player.z, nextX, nextZ, 0.55);
+            player.x = safe.x;
+            player.z = safe.z;
+          } else {
+            player.x = nextX;
+            player.z = nextZ;
+          }
           const flightRadius = Math.hypot(player.x, player.z);
           if (flightRadius > FLIGHT_CLAMP) {
             player.x *= FLIGHT_CLAMP / flightRadius;
@@ -3656,11 +3678,20 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             opts.getGroundHeight(player.x, player.z + FLIGHT_GROUND_FOOTPRINT),
             opts.getGroundHeight(player.x, player.z - FLIGHT_GROUND_FOOTPRINT),
           );
-          const hardFloorY = localGroundY + FLIGHT_MIN_GROUND_CLEARANCE;
-          const maxWorldY = Math.max(FLIGHT_MAX_WORLD_ALT, hardFloorY);
+          // Q를 누른 채 설 수 있는 땅에 접근할 때만 순항 여유와 먼 봉우리 예측을 내려놓는다.
+          const landing = descending && flightBaseWorldY - localGroundY <= LANDING_BRAKE_HEIGHT
+            && (opts.isWalkable?.(player.x, player.z, 0.52) ?? true);
+          const cruiseFloorY = localGroundY + FLIGHT_MIN_GROUND_CLEARANCE;
+          // 착지 직전에 Q를 놓아도 한 프레임에 순항 높이로 튀지 않는다.
+          belowCruiseFloor = landing || (belowCruiseFloor && flightBaseWorldY < cruiseFloorY);
+          const hardFloorY = landing ? gyUnder
+            : belowCruiseFloor ? Math.max(gyUnder, flightBaseWorldY) : cruiseFloorY;
+          const maxWorldY = Math.max(FLIGHT_MAX_WORLD_ALT, cruiseFloorY);
+          if (prevAltInput < 0 && altInput >= 0 && flightBaseWorldY < cruiseFloorY) {
+            flightVertVel = Math.max(0, flightVertVel);
+            flightCruiseWorldY = cruiseFloorY;
+          }
 
-          // (#5) 에이스 비행 자유 고도 조절(월드 절대 고도 기준): E 상승 / Q 하강 최우선 + 전진 비행 중 카메라 피치에 따른 부드러운 고도 연동
-          const altInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
           let pitchAltActive = false;
           if (altInput !== 0) {
             if (prevAltInput === 0 && Math.abs(flightBaseWorldY - flightCruiseWorldY) > 0.25) {
@@ -3689,7 +3720,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           }
           prevAltInput = altInput;
           flightCruiseWorldY = Math.max(
-            -0.05 + FLIGHT_MIN_GROUND_CLEARANCE,
+            landing ? gyUnder : -0.05 + FLIGHT_MIN_GROUND_CLEARANCE,
             Math.min(maxWorldY, flightCruiseWorldY),
           );
 
@@ -3697,9 +3728,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           // 키를 놓아 감속·정지 중에는 실제 정지 거리 안의 지형만 보아 먼 봉우리 때문에 솟구치지 않게 한다.
           const moveWeight = Math.min(1, speedMag / 6.0);
           const maxLookaheadDist = isThrusting ? Number.POSITIVE_INFINITY : (speedMag / 5.6 + 2.5);
-          let terrainEnvelopeY = hardFloorY;
+          let terrainEnvelopeY = landing ? gyUnder : cruiseFloorY;
           let maxReqClimbVel = 0;
-          if (moveWeight > 0.01) {
+          if (!landing && moveWeight > 0.01) {
             const dirX = player.vx / speedMag;
             const dirZ = player.vz / speedMag;
             const sideX = -dirZ;
@@ -3768,6 +3799,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 ? 10.0
                 : (targetVertVel > flightVertVel ? 5.5 : 4.2);
           flightVertVel += (targetVertVel - flightVertVel) * (1 - Math.exp(-opts.dt * velRate));
+          if (landing) {
+            // 마지막 몇 m는 내리막에서도 발밑과의 간격을 기준으로 감속한다.
+            const clearance = Math.max(0, Math.min(priorClearance, flightBaseWorldY - gyUnder));
+            flightVertVel = Math.max(-0.45 - clearance * 2.2, Math.min(flightVertVel, -0.45));
+            flightBaseWorldY = gyUnder + clearance;
+          }
           flightBaseWorldY += flightVertVel * opts.dt;
           if (flightBaseWorldY < hardFloorY) {
             flightBaseWorldY = hardFloorY;
@@ -3783,7 +3820,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           const bob = Math.sin(flightClock * 2.2) * 0.42 * motionScale;
           const spinLift = Math.sin(flightSpinWave * Math.PI) * 1.15 * motionScale;
           const prevY = player.y;
-          player.y = Math.max(hardFloorY, Math.min(maxWorldY, flightBaseWorldY + bob + spinLift));
+          const bobScale = Math.min(1, Math.max(0, (flightBaseWorldY - gyUnder) / FLIGHT_MIN_GROUND_CLEARANCE));
+          player.y = Math.max(hardFloorY, Math.min(maxWorldY, flightBaseWorldY + bob * bobScale + spinLift));
           player.flightAlt = Math.max(0, player.y - gyUnder);
           player.playerJumpY = player.flightAlt;
           player.jumpVel = opts.dt > 0.0005 ? (player.y - prevY) / opts.dt : 0;
@@ -3802,6 +3840,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             Math.min(0.56, (speedMag / 44.0) * 0.42 + (boostNow ? 0.08 : 0) + climbPitchBias),
           );
           player.flightPitch += (targetPitch - player.flightPitch) * Math.min(1, opts.dt * 8.0);
+
+          if (landing && flightBaseWorldY <= gyUnder + 0.06) {
+            // 급강하 연출 없이 방향과 수평 속도를 다음 보행 프레임에 넘긴다.
+            overviewMode = false;
+            player.flying = false;
+            player.boosting = false;
+            prevBoostActive = false;
+            player.walking = player.moveSpeed > 0.35;
+            player.onGround = true;
+            player.y = gyUnder;
+            player.vy = 0;
+            player.flightAlt = player.playerJumpY = player.jumpVel = 0;
+            player.flightRoll = player.flightPitch = 0;
+            opts.onOverviewAutoExit?.();
+          }
         } else if (opts.cameraMode === "orbit") {
           // 초원 조망 모드에서는 WASD로 카메라 주시점을 넓은 초원(±166m) 위로 부드럽게 패닝!
           player.campfireSitSec = 0;

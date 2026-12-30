@@ -1,6 +1,6 @@
 /** 거리별로 촘촘함이 달라지는 지형 메쉬. */
 
-import { BufferAttribute, BufferGeometry, Color, type Group, type Material, Mesh, Sphere, Vector3 } from "three";
+import { Box3, BufferAttribute, BufferGeometry, Color, type Group, type Intersection, type Material, Mesh, type Raycaster, Sphere, Vector3 } from "three";
 
 import { type Bounds, touchesAny } from "./scene-rebuild-diff.js";
 
@@ -46,6 +46,7 @@ export interface TerrainTilesOptions {
 }
 
 export interface TerrainTiles {
+  raycast(raycaster: Raycaster, hits: Intersection[]): void;
   /** 높이나 색이 바뀐 범위에 걸친 구획을 곧바로 다시 만든다. 아직 아무것도 없으면 카메라 둘레와 먼 바탕을 모두 만든다. */
   refresh(changed: readonly Bounds[]): void;
   update(cameraX: number, cameraY: number, cameraZ: number): void;
@@ -144,6 +145,7 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
     geometry.setAttribute("color", new BufferAttribute(new Float32Array(VERTEX_COUNT * 3), 3));
     geometry.setIndex(index);
     geometry.boundingSphere = new Sphere(new Vector3(), 0);
+    geometry.boundingBox = new Box3();
     const mesh = new Mesh(geometry, material);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
@@ -220,6 +222,8 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
     }
     for (const attribute of [position, normal, uv, tint]) attribute.needsUpdate = true;
 
+    geometry.boundingBox!.min.set(node.x, minY - skirt, node.z);
+    geometry.boundingBox!.max.set(node.x + node.size, maxY, node.z + node.size);
     node.maxY = maxY;
     const half = node.size / 2;
     const midY = (minY - skirt + maxY) / 2;
@@ -289,6 +293,18 @@ export function createTerrainTiles(options: TerrainTilesOptions): TerrainTiles {
   }
 
   return {
+    raycast(raycaster, hits) {
+      // 실제 화면에 쓰인 해상도의 표면만 고른다. 경계의 수직 치마는 땅이 아니다.
+      for (const node of live) {
+        const mesh = node.mesh!;
+        if (!mesh.visible || !raycaster.ray.intersectsBox(mesh.geometry.boundingBox!)) continue;
+        const start = hits.length;
+        mesh.raycast(raycaster, hits);
+        for (let i = hits.length - 1; i >= start; i--) {
+          if (hits[i]!.faceIndex! >= SEGMENTS * SEGMENTS * 2) hits.splice(i, 1);
+        }
+      }
+    },
     refresh(changed) {
       if (live.size === 0) {
         for (const root of roots) build(root);

@@ -398,7 +398,7 @@ function glacierSurface(ctx: RegionStageContext, snow: boolean): BufferGeometry 
 }
 
 /** 빙하 밑에 묻힌 얼음은 눕히고, 못과 산길 주변에는 큰 기둥과 작은 결정을 함께 세운다. */
-function addIceClusters(root: Group, ctx: RegionStageContext, ice: Material): void {
+function addIceClusters(root: Group, ctx: RegionStageContext, ice: Material) {
   const b = new PaintedMeshBuilder();
   const pillars = [iceForm("shelf"), iceForm("fin")];
   const spur = iceForm("spur");
@@ -418,17 +418,21 @@ function addIceClusters(root: Group, ctx: RegionStageContext, ice: Material): vo
   }
   for (const form of [...pillars, spur]) form.dispose();
   b.add(glacierSurface(ctx, false), null, null, true);
-  root.add(solidMesh(b.build(), ice, false));
-  root.add(solidMesh(glacierSurface(ctx, true), createAlpineSurfaceMaterial("snow"), false));
+  const glacier = solidMesh(b.build(), ice, false);
+  const snow = solidMesh(glacierSurface(ctx, true), createAlpineSurfaceMaterial("snow"), false);
+  root.add(glacier, snow);
+  return [glacier, snow];
 }
 
 export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
   const ice = createAlpineIceMaterial(ctx.uniforms);
   const trailMat = createTrailMaterial();
-  root.add(solidMesh(buildTrailSurfaceGeometry(ctx), trailMat, false));
-  addIceClusters(root, ctx, ice);
+  const trail = solidMesh(buildTrailSurfaceGeometry(ctx), trailMat, false);
+  root.add(trail);
+  const groundSurfaces = [trail, ...addIceClusters(root, ctx, ice)];
 
   return {
+    groundSurfaces,
     addArch() {
       const arch = new PaintedMeshBuilder();
       addIceArch(arch, ctx);

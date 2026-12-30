@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import type { Group } from "three";
+import type { Group, Intersection, Raycaster } from "three";
 import type { WorldGraphicsQuality } from "../../../shared/world-types.js";
 import { disposeObjectTree } from "../instanced-buckets.js";
 import type {
@@ -42,6 +42,7 @@ export interface RegionStagesFrame {
 }
 
 export interface RegionStages {
+  raycastGround(raycaster: Raycaster, hits: Intersection[]): void;
   update(frame: RegionStagesFrame): void;
   dispose(): void;
 }
@@ -121,6 +122,12 @@ export function createRegionStages(
   }
 
   return {
+    raycastGround(raycaster, hits) {
+      for (const slot of slots) {
+        if (slot.near?.root.visible) slot.near.raycastGround?.(raycaster, hits);
+        if (slot.far?.root.visible) slot.far.raycastGround?.(raycaster, hits);
+      }
+    },
     update(frame) {
       for (let i = 0; i < slots.length; i += 1) {
         const slot = slots[i]!;
