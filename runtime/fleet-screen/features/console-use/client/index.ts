@@ -123,8 +123,10 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
         caller = run.caller;
         control = run.control;
         try {
-          if (!isShown() && deps.reveal) {
-            await deps.reveal();
+          if (deps.reveal) {
+            // macOS calls a minimized window visible, so this page cannot tell. The Desktop knows and leaves a window in sight alone.
+            // It also limits how often it is asked. The steps go on when it refuses.
+            await deps.reveal().catch(() => undefined);
             for (const until = Date.now() + REVEAL_MS; !isShown() && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
           }
           cursor.show(deps.words(run.caller));

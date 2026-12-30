@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRunner, guardPersonOnly } from "../features/console-use/client/run.js";
 import { isAgentActing } from "../connection/actor.js";
+import { startConsoleUse } from "../features/console-use/client/index.js";
+import { CONSOLE_USE_RESULT_PATH, CONSOLE_USE_RUN_EVENT } from "@fleet-console/protocol/features/console-use/shared/contract";
 
 /** jsdom has no layout: every element is a 10x10 box in reading order, and a point hits the box it falls in. */
 function layOut() {
@@ -58,4 +60,29 @@ it("does not press a covered or ambiguous control, and stops when the person kee
   expect(await go([{ click: "Install · two" }], false)).toMatchObject({ done: 0, error: { code: "userBusy" } });
   document.body.insertAdjacentHTML("beforeend", "<div data-cover></div>");
   expect(await go([{ click: "Install · two" }])).toMatchObject({ done: 0, error: { code: "covered" } });
+});
+
+it("asks the Desktop to show the window even when the page is visible, and goes on when that is refused", async () => {
+  document.body.innerHTML = `<button>Plugins</button>`;
+  const reveal = vi.fn(async () => undefined).mockResolvedValueOnce(undefined).mockRejectedValue(new Error("rate_limited"));
+  const results: { readonly id: string; readonly outcome: { readonly done: number; readonly error?: unknown } }[] = [];
+  let run: (payload: unknown) => void = () => undefined;
+  const stop = startConsoleUse({
+    screen: document, reveal,
+    popups: { get: () => null, subscribe: () => () => undefined },
+    standing: { get: () => "console", subscribe: () => () => undefined },
+    machines: () => ({ callerMachine: null, chosenMachine: null }),
+    words: () => ({ name: "Bori", using: "Bori is using the Console", stop: "Stop" }),
+    home: {
+      request: async (path, init) => { if (path === CONSOLE_USE_RESULT_PATH) results.push(JSON.parse(init!.body as string)); return new Response("{}"); },
+      on: (event, listener) => { if (event === CONSOLE_USE_RUN_EVENT) run = listener; return () => undefined; },
+      onOpen: () => () => undefined, offer: () => true,
+    },
+  });
+  expect(document.hidden).toBe(false);
+  for (const id of ["shown", "refused"]) run({ id, control: "c1", caller: { commodoreId: "b", name: "Bori", machine: null }, steps: [{ wait: "Plugins" }] });
+  await vi.waitFor(() => expect(results).toHaveLength(2), 5_000);
+  expect(results.map(({ id, outcome }) => [id, outcome.done, outcome.error])).toEqual([["shown", 1, undefined], ["refused", 1, undefined]]);
+  expect(reveal).toHaveBeenCalledTimes(2);
+  stop();
 });
