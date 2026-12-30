@@ -1,3 +1,5 @@
+import { PersonOnlyError } from "../../console-use/host/person-only.js";
+
 /** 사령관 저장소의 거절 — 보드 구현에 의존하지 않는 feature 자체 오류다. */
 export class CommodoreStoreError extends Error {
   constructor(readonly code: string, message?: string, readonly details?: Record<string, unknown>) {
@@ -11,6 +13,7 @@ const INVALID = new Set(["invalid_request", "invalid_folder_grant", "invalid_ref
 
 /** 이 기능의 거절을 HTTP 응답으로. 이 기능의 거절이 아니면 null이다. */
 export function commodoreErrorResponse(error: unknown): { readonly status: number; readonly body: Record<string, unknown> } | null {
+  if (error instanceof PersonOnlyError) return { status: 403, body: { error: error.code } };
   if (!(error instanceof CommodoreStoreError)) return null;
   const status = NOT_FOUND.has(error.code) ? 404 : INVALID.has(error.code) || error.code.startsWith("attachment_") ? 400 : 409;
   return { status, body: { error: error.code, ...(error.details ? { details: error.details } : {}) } };

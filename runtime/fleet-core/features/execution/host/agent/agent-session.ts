@@ -19,6 +19,8 @@ export interface AgentSessionHostDeps extends AgentRuntimeDeps {
   readonly chromeMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
   readonly browserMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
   readonly recordMcp?: Pick<import("../../../record/host/mcp.js").RecordMcpHost, "bindCommodore">;
+  /** 콘솔 화면을 조작하는 도구. 상주 세션(제독·사령관)이 `tools.consoleUse`로 청할 때만 싣는다. */
+  readonly consoleUse?: { bind(seat: import("../../../console-use/host/tool.js").ConsoleUseSeat): AgentToolGroup };
 }
 
 export interface InternalAgentSession extends AgentSession {
@@ -59,6 +61,8 @@ type InternalComputerUse = PublicComputerUse & Pick<ComputerUsePluginOptions, "r
 type InternalTools = Omit<NonNullable<AgentSessionOptions["tools"]>, "builtins" | "computerUse"> & {
   readonly builtins?: readonly (NonNullable<NonNullable<AgentSessionOptions["tools"]>["builtins"]>[number] | WorkspaceBuiltin)[];
   readonly computerUse?: InternalComputerUse;
+  /** `null`은 제독이다. 플러그인 호스트의 공개 옵션에는 없다. */
+  readonly consoleUse?: { readonly commodoreId: string | null };
 };
 export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools"> {
   readonly cwd?: string;
@@ -466,6 +470,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           if (image && active && !closed && !cancelled) options.saveReadImage?.(image);
         }, chromeConnection);
         if (record) groups.push(record);
+      }
+      if (resources.resident && options.tools?.consoleUse && deps.consoleUse) {
+        groups.push(deps.consoleUse.bind({ commodoreId: options.tools.consoleUse.commodoreId, turn: () => turnController?.signal }));
       }
       fleetMcpServers = [...groups.map((group) => group.name), ...embeddedServers.map((server) => server.name)];
       const request: AgentRuntimeRequest = {

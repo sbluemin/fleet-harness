@@ -99,6 +99,12 @@ import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@flee
 import { ComputerUseService } from "../../../features/computer-use/host/computer-use.js";
 import { createComputerUseMcpHost } from "../../../features/computer-use/host/mcp.js";
 import { createRecordMcpHost } from "../../../features/record/host/mcp.js";
+import { createConsoleUseControl } from "../../../features/console-use/host/control.js";
+import { createConsoleHome, createConsoleMachine } from "../../../features/console-use/host/link.js";
+import { isAgentRequest, isPersonOnly } from "../../../features/console-use/host/person-only.js";
+import { bindConsoleUse, type ConsoleUseSeat } from "../../../features/console-use/host/tool.js";
+import { createConsoleUseRouter, readConsoleWindowFrame } from "../../../features/console-use/host/routes.js";
+import { PERSON_ONLY_ERROR } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { createUseRequestBroker, type ComputerUseLedger } from "../../../features/computer-use/host/use-requests.js";
 import { bindComputerUseApprovals } from "../../../features/computer-use/host/approval.js";
 import { createUseContext } from "../../../features/execution/host/use-context.js";
@@ -1252,6 +1258,21 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       return connected && (platform === "darwin" || platform === "win32") && (browserService.canRecord() || computerUseRelay.hello()?.recording === true || chrome.connected());
     },
   }) : undefined;
+  const screenControl = createConsoleUseControl({
+    reveal: () => {
+      if (![...desktopWindowCommandSseSubscribers.values()].includes("local")) return false;
+      publishDesktopWindowCommand("local", "show-window");
+      return true;
+    },
+  });
+  featureCleanupCallbacks.add(() => screenControl.dispose());
+  // 함대의 본체로 이어진 머신이면 본체의 화면을, 아니면 이 콘솔의 화면을 쓴다.
+  const consoleMachine = createConsoleMachine(screenControl.run);
+  const consoleHome = createConsoleHome(screenControl.run);
+  /** 제독과 사령관의 상주 세션에만 건넨다. 지휘관과 구성원의 세션은 이 바인딩을 받지 않는다. */
+  const consoleUse = {
+    bind: (seat: ConsoleUseSeat) => bindConsoleUse({ run: consoleMachine.run, nameOf: (id) => id === null ? "Admiral" : commodore?.label(id) || "Commodore" }, seat),
+  };
   const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
   pluginSseChannels.add(CONSOLE_REVEAL_EVENT_CHANNEL);
   pluginSseChannels.add(SIDEBAR_CHANNEL);
@@ -1716,6 +1737,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     canWrite: (key) => key.startsWith("theater:commodore:") ? writableCommodore(key.slice("theater:commodore:".length)) : key.startsWith("objective:") ? writableObjectiveAppearance(key.slice("objective:".length)) : true,
   });
   routeRegistry.register("/api/v1/avatars", avatarRouter);
+  routeRegistry.register("/api/v1/console-use", createConsoleUseRouter({
+    control: screenControl, isAuthorized: (req) => isLoopbackListener(req) && isExactConsoleOrigin(req), readJsonBody, writeJson,
+  }));
   routeRegistry.register("/api/v1/settings", async (ctx) => {
     const { req, res, pathname } = ctx;
     if (pathname === "/api/v1/settings/api-catalog") {
@@ -1923,17 +1947,22 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           isCongested: () => subscriber.ws.bufferedAmount > PRESENCE_CONGESTION_BUFFERED_BYTES,
         });
       }
+      const consoleWindow = context.audience === "local" && context.client !== "objective-browser"
+        ? screenControl.attach((event, payload) => writeConsoleEvent(subscriber, event, payload)) : null;
       let cleanedUp = false;
       const cleanup = () => {
         if (cleanedUp) return;
         cleanedUp = true;
         clearInterval(heartbeat);
+        consoleWindow?.detach();
         if (presenceSocketId !== null) presenceHub.disconnect(presenceSocketId);
         if (consoleEventSubscribers.delete(subscriber)) browserService.reconcile();
       };
       ws.on("close", cleanup);
       ws.on("error", cleanup);
       ws.on("message", (data) => {
+        const report = consoleWindow && readConsoleWindowFrame(data);
+        if (report) { consoleWindow.report(report.data); return; }
         if (presenceSocketId !== null) presenceHub.handleMessage(presenceSocketId, data);
       });
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청 스냅샷을 즉시 보낸다.
@@ -2234,6 +2263,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     if (archiveStorage.blocked() && (pathname.startsWith("/api/") || pathname.startsWith("/mcp/")) && pathname !== "/api/v1/health" && pathname !== CONSOLE_STOP_REQUEST_PATH) {
       writeJson(res, 503, { error: "archive_recovery_required" });
+      return;
+    }
+    // 에이전트가 화면에서 시작한 요청은 사람만 할 수 있는 일에 닿지 못한다. 화면이 놓친 것도 여기서 멈춘다.
+    if (isAgentRequest(req) && isPersonOnly(req.method ?? "GET", pathname)) {
+      writeJson(res, 403, { error: PERSON_ONLY_ERROR });
       return;
     }
     if (pathname === DESKTOP_MACHINES_PATH || pathname === RELAY_SESSIONS_PATH) {
@@ -3639,6 +3673,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agent: {
           computerUseMcp,
           recordMcp,
+          consoleUse,
           ...(browserHosts ? residentBrowserBindings("commodore", browserHosts) : {}),
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }),
           resolveExecutablePath: async () => {
@@ -3787,14 +3822,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 이 콘솔의 사령관을 함대의 제독에게 내준다. 관리 데스크톱이 연 연결만 받고, 짝지은 기기의 요청은 여기에 닿지 못한다.
       const fleetServe = createFleetServe({
         dataDir: path.join(durablePaths.dir, CONSOLE_DATA_DIRECTORIES.admiral), commodores: commodore.admiralBridge, objectives: admiralObjectives,
-        events: consoleFeaturePorts.events, rooms: commodore.rooms.machine, recordFailure,
+        events: consoleFeaturePorts.events, rooms: commodore.rooms.machine, consoleUse: consoleMachine, recordFailure,
       });
       upgradeRegistry.register(DESKTOP_FLEET_PATH, ({ req, socket, head }) =>
         isLoopbackListener(req) && isManagingDesktopProcess(req) && fleetServe.handleUpgrade(req, socket, head));
       featureCleanupCallbacks.add(() => fleetServe.dispose());
       const admiralFleet = createAdmiralFleet({
         dataDir: path.join(durablePaths.dir, CONSOLE_DATA_DIRECTORIES.admiral), machines: machineRelay.links,
-        commodores: commodore.admiralBridge, objectives: admiralObjectives, rooms: commodore.rooms.home, recordFailure,
+        commodores: commodore.admiralBridge, objectives: admiralObjectives, rooms: commodore.rooms.home, consoleUse: consoleHome, recordFailure,
       });
       featureCleanupCallbacks.add(() => admiralFleet.dispose());
       const admiralFeature = createAdmiralFeature({
@@ -3815,6 +3850,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agentDeps: {
           computerUseMcp,
           recordMcp,
+          consoleUse,
           ...(browserHosts ? residentBrowserBindings("admiral", browserHosts) : {}),
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }),
           resolveExecutablePath: async () => {

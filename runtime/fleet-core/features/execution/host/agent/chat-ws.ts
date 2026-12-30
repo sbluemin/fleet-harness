@@ -1,3 +1,4 @@
+import { AGENT_ACTOR, PERSON_ONLY_ERROR } from "@fleet-console/protocol/features/console-use/shared/contract";
 import type { RequestLifetime } from "../context.js";
 import type { ChatSocket, ChatSocketData } from "./chat-transport.js";
 
@@ -78,6 +79,11 @@ export function attachAgentChatSocket(
       sendJson(socket, { type: "ok", id: command.id });
       return;
     }
+    // 사람에게 물은 것이다. 에이전트가 화면에서 고른 답은 받지 않는다.
+    if (command.actor === AGENT_ACTOR) {
+      sendJson(socket, { type: "nack", id: command.id, error: PERSON_ONLY_ERROR });
+      return;
+    }
     const result = session.answer(command.askId, {
       ...(command.answers ? { answers: command.answers } : {}),
       ...(command.approve === true ? { approve: true } : {}),
@@ -144,6 +150,7 @@ type ChatSocketCommand =
       readonly answers?: readonly string[];
       readonly approve?: boolean;
       readonly message?: string;
+      readonly actor?: string;
     };
 
 function readChatSocketCommand(raw: string): ChatSocketCommand | null {
@@ -162,6 +169,7 @@ function readChatSocketCommand(raw: string): ChatSocketCommand | null {
     readonly answers?: unknown;
     readonly approve?: unknown;
     readonly message?: unknown;
+    readonly actor?: unknown;
   };
   if (typeof value.id !== "string" || value.id.length === 0) return null;
   if (value.type === "stop") return { type: "stop", id: value.id };
@@ -178,6 +186,7 @@ function readChatSocketCommand(raw: string): ChatSocketCommand | null {
     type: "answer",
     id: value.id,
     askId: value.askId,
+    ...(typeof value.actor === "string" ? { actor: value.actor } : {}),
     ...(answers ? { answers } : {}),
     ...(value.approve === true ? { approve: true } : {}),
     ...(typeof value.message === "string" ? { message: value.message } : {}),

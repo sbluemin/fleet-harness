@@ -9,23 +9,29 @@
 import { StringDecoder } from "node:string_decoder";
 import type { Duplex } from "node:stream";
 import type { HomeRoomMessage, MachineRoomMessage } from "../../../commodore/host/taskforce/fleet-link.js";
+import type { ConsoleHomeMessage, ConsoleMachineMessage } from "../../../console-use/host/link.js";
 import type { DelegationRouteRow } from "./routes.js";
 import type { AdmiralCommodoreRecord, AdmiralObjectiveDetail, AdmiralTaskforceRecord } from "../ports.js";
 
 /** 방을 두고 오가는 말. 이 연결은 내용을 보지 않고 싣기만 한다(`commodore/host/taskforce/fleet-link.ts`). */
 type RoomFrame<Message> = { readonly t: "rooms"; readonly m: Message };
+/** 콘솔 화면을 쓰겠다는 말과 그 답. 이것도 싣기만 한다(`console-use/host/link.ts`). */
+type ConsoleFrame<Message> = { readonly t: "console"; readonly m: Message };
 
 /** 그 머신의 포트에서 부를 메서드와 인자. */
 export type FleetCall = readonly [method: string, ...args: unknown[]];
 export const readKey = (call: FleetCall): string => JSON.stringify(call);
 
 export type HomeFrame =
-  /** `at`은 본체의 시계. `patches`는 `ReadPatch`를, `rooms`는 `rooms` 프레임을 받을 수 있다는 뜻이다. */
-  | { readonly t: "hello"; readonly at: number; readonly patches?: true; readonly rooms?: true; readonly routes: readonly DelegationRouteRow[]; readonly reads: readonly FleetCall[] }
+  /** `at`은 본체의 시계. `patches`는 `ReadPatch`를, `rooms`와 `console`은 그 프레임을 받을 수 있다는 뜻이다. */
+  | { readonly t: "hello"; readonly at: number; readonly patches?: true; readonly rooms?: true; readonly console?: true; readonly routes: readonly DelegationRouteRow[]; readonly reads: readonly FleetCall[] }
+  /** 본체의 제독이 꺼져 있다. 콘솔 화면만 잇고, 머신은 상태를 보내지도 맡은 일의 주인을 바꾸지도 않는다. */
+  | { readonly t: "hello"; readonly at: number; readonly console: true; readonly routes?: undefined }
   | { readonly t: "watch"; readonly routes: readonly DelegationRouteRow[]; readonly reads: readonly FleetCall[] }
   | { readonly t: "call"; readonly id: number; readonly call: FleetCall }
   | { readonly t: "cancel"; readonly id: number }
   | RoomFrame<HomeRoomMessage>
+  | ConsoleFrame<ConsoleHomeMessage>
   | { readonly t: "ping" };
 
 export interface MachineState {
@@ -89,6 +95,7 @@ export type MachineFrame =
   /** `at`은 그 머신의 시계. 첫 상태이고 전부를 담는다. */
   | { readonly t: "hello"; readonly at: number; readonly rooms?: true; readonly state: MachineState }
   | RoomFrame<MachineRoomMessage>
+  | ConsoleFrame<ConsoleMachineMessage>
   | { readonly t: "state"; readonly state: MachineState }
   | { readonly t: "done"; readonly id: number; readonly value?: unknown }
   | { readonly t: "fail"; readonly id: number; readonly code: string }
