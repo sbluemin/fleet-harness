@@ -494,8 +494,8 @@ export function DecisionPacket({
     const owner = step?.kind === "objective" ? step.entry.commodoreId : step?.item.commodoreId;
     return owner ? serverOf(owner) : null;
   };
-  const currentServer = serverOfStep(currentStep);
-  const objectiveSummaries = useObjectiveSummaries(currentServer);
+  const stepServer = serverOfStep(currentStep);
+  const objectiveSummaries = useObjectiveSummaries(stepServer);
 
   // 패킷 항목이 바뀔 때만(자동 전환·이전/다음·완료 화면 전환) 스크롤 컨테이너를 최상단으로 복원한다.
   // 초기 마운트는 건드리지 않아 보드↔대화 왕복 스크롤 복원(#3115)과 충돌하지 않는다.
@@ -514,8 +514,8 @@ export function DecisionPacket({
 
   // 현재 표시 목표 실시간 구독 + 전체 데이터 수화(results·consultations·decisions·followups·criteriaProposals)
   const readLiveObjective = useCallback(
-    () => (currentObjectiveId ? findAnyObjective(currentObjectiveId, currentServer) : null),
-    [currentObjectiveId, currentServer],
+    () => (currentObjectiveId ? findAnyObjective(currentObjectiveId, stepServer) : null),
+    [currentObjectiveId, stepServer],
   );
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLiveObjective, readLiveObjective);
 
@@ -524,16 +524,16 @@ export function DecisionPacket({
     [currentIndex, steps],
   );
   const nextObjectiveId = nextObjectiveStep?.kind === "objective" ? nextObjectiveStep.entry.id : null;
-  const nextServer = serverOfStep(nextObjectiveStep);
+  const nextStepServer = serverOfStep(nextObjectiveStep);
 
   useEffect(() => {
     if (!currentObjectiveId) return;
-    void loadObjective(currentObjectiveId, currentServer).catch(() => undefined);
+    void loadObjective(currentObjectiveId, stepServer).catch(() => undefined);
     // 다음 목표 항목도 미리 수화해 연속 전환 지연을 줄인다.
     if (nextObjectiveId && nextObjectiveId !== currentObjectiveId) {
-      void loadObjective(nextObjectiveId, nextServer).catch(() => undefined);
+      void loadObjective(nextObjectiveId, nextStepServer).catch(() => undefined);
     }
-  }, [currentObjectiveId, currentServer, nextObjectiveId, nextServer]);
+  }, [currentObjectiveId, stepServer, nextObjectiveId, nextStepServer]);
 
   // 항목 전환 시 펼침 토글 초기화
   useEffect(() => {
@@ -785,9 +785,9 @@ export function DecisionPacket({
     const summary = askOneLineSummary(ask);
     const reasonText = ask.reason.trim();
     const showReason = Boolean(reasonText && reasonText !== summary);
-    const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId, currentServer) : null;
+    const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId, stepServer) : null;
     return (
-      <MachineScope machine={currentServer}><section
+      <MachineScope machine={stepServer}><section
         className={`objectives-packet${closing ? " is-closing" : ""}`}
         data-motion-state={closing ? "closing" : "open"}
         data-decision-packet-step={currentStep.key}
@@ -937,7 +937,7 @@ export function DecisionPacket({
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
 
   return (
-    <MachineScope machine={currentServer}><section
+    <MachineScope machine={stepServer}><section
       className={`objectives-packet${closing ? " is-closing" : ""}`}
       data-motion-state={closing ? "closing" : "open"}
       data-decision-packet-step={currentStep.key}
@@ -1090,7 +1090,7 @@ export function DecisionPacket({
                 <button
                   type="button"
                   className="objectives-packet-link-btn"
-                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget, { server: currentServer })}
+                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget, { server: stepServer })}
                 >
                   <span>{t("objectives.packet.openEvidence")}</span>
                   <ExternalGlyph />
@@ -1244,7 +1244,7 @@ export function DecisionPacket({
                       key={result.id}
                       type="button"
                       className="objectives-packet-evidence-btn"
-                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: currentServer })}
+                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: stepServer })}
                     >
                       <span className="objectives-packet-evidence-info">
                         <span className="objectives-packet-evidence-name">{title}</span>
@@ -1343,7 +1343,7 @@ export function DecisionPacket({
                 memberMark={memberMarkOf}
                 onOpenResults={(missionId, opener) => {
                   const first = results.find((result) => result.sourceMissionId === missionId) ?? results[0];
-                  if (first && objective) openResultViewer(objective.id, first.id, opener, { server: currentServer });
+                  if (first && objective) openResultViewer(objective.id, first.id, opener, { server: stepServer });
                 }}
               />
               {decisions.length > MAX_COMPACT_DECISIONS ? (

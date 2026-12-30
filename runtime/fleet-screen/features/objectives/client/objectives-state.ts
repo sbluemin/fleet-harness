@@ -1426,10 +1426,6 @@ export function useObjectiveSummaries(server?: ServerStore | null): readonly Con
   );
 }
 
-export function viewedTheaterId(): string | null {
-  return installed?.consoleState.getViewedTheaterId?.() ?? null;
-}
-
 /** 지금 화면이 가리키는 사령관 — 호스트의 공용 규칙(`getViewedCommodoreId`)이다. Theater 에서 주인을 찾지 않는다. 없으면 null. */
 export function viewedCommodoreId(): string | null {
   return installed?.consoleState.getViewedCommodoreId?.() ?? null;

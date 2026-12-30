@@ -196,12 +196,6 @@ export interface ObjectiveClusterSource {
   readonly get: (server: ServerStore | null) => readonly ObjectiveCluster[];
 }
 
-/** 함대의 모든 머신 묶음을 한 목록으로 모은 것. */
-export interface FleetClusterSource {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly get: () => readonly ObjectiveCluster[];
-}
-
 /**
  * 사람에게 넘긴 기준·검토·후속이 이 묶음에 있는가 — 사이드바 사령관 머리가 접힌 채로도 그 사실을 아바타에
  * 남기는 판정이다. `personTurnAt` 이 있는 줄만 사람의 차례다.

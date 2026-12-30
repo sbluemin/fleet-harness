@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import { ApiError } from "../features/execution/client/objective-records.js";
 import { type ObjectiveDescription, type ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../core/client/src/runtime/fleet.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 
 vi.mock("../core/client/src/integration/feature-registry.js", () => ({ useFeatureRegistry: () => ({ archiveSections: [] }) }));
 const mocks = vi.hoisted(() => ({ fetchArchive: vi.fn(), preview: vi.fn(), purge: vi.fn(), undo: vi.fn(), restore: vi.fn(), saveSetting: vi.fn() }));
@@ -34,7 +36,7 @@ describe("archive destructive action safeguards", () => {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
     const onPurged = vi.fn(); const onRefused = vi.fn();
-    await act(async () => { root.render(createElement(ArchivePurgeButton, {
+    await act(async () => { root.render(createElement(ArchivePurgeButton<ObjectivePurgeConfirmation, unknown>, {
       title: "root", currentRevision: props.currentRevision, preview: async () => confirmation,
       purge: props.purge, onStart: vi.fn(), onRefused, onPurged,
     })); });
@@ -146,6 +148,51 @@ describe("archive destructive action safeguards", () => {
     expect(document.querySelector(".archive-sheet")).not.toBeNull();
     expect(document.activeElement).toBe(row("c").querySelector(".archive-sheet-restore"));
     expect(row("b").querySelector(".archive-sheet-open")).not.toBeNull();
+  });
+
+  it("lists every machine's archive together and restores and deletes each objective only on the machine that keeps it", async () => {
+    for (const mock of Object.values(mocks)) mock.mockReset();
+    const store = (id: string, kind: "home" | "remote") => createServerStore({
+      connection: createFakeServerConnection({ id, kind, label: id, accessPath: kind === "home" ? "loopback" : "ssh", status: "open" }), screenStorage: testStorage!.storage,
+    });
+    const machines = [store("home", "home"), store("build-box", "remote")];
+    const unbind = bindFleetForTest(machines);
+    const kept = new Map(machines.map((server) => [server.id, ["1", "2"].map((n) => `${server.id}-${n}`)]));
+    mocks.fetchArchive.mockImplementation(async (_theater: undefined, _signal: undefined, server: ServerStore) => ({
+      total: 2, revision: server.id === "home" ? 3 : 8,
+      entries: kept.get(server.id)!.map((id) => ({ location: "archived", rootObjectiveId: id, archivedAt: Date.now(),
+        objectiveRecord: { id, commodoreId: `c-${server.id}`, theaterId: "theater", title: id, ts: { createdAt: 1, updatedAt: 1 } } })),
+    }));
+    mocks.preview.mockImplementation(async (id: string, _signal: undefined, server: ServerStore) => ({ targetId: id, objectiveIds: [id], revision: server.id === "home" ? 3 : 8 }));
+    mocks.purge.mockImplementation(async (confirmation: ObjectivePurgeConfirmation) => ({ objectiveIds: confirmation.objectiveIds, purgeId: confirmation.targetId, purgeAt: Date.now() + 10_000, revision: 9 }));
+    mocks.restore.mockImplementation(async (id: string, _signal: undefined, server: ServerStore) => {
+      kept.set(server.id, kept.get(server.id)!.filter((item) => item !== id));
+      return { rootObjectiveId: id, objectiveRecords: [] };
+    });
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    cleanup = () => { act(() => root.unmount()); container.remove(); unbind(); for (const server of machines) server.dispose(); };
+    await act(async () => { root.render(createElement(ArchiveContent, { deps: { commodores: [] } })); });
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-objective-id="${id}"]`)!;
+    const pick = async (...ids: string[]) => { for (const id of ids) await act(async () => { row(id).querySelector<HTMLButtonElement>('[role="checkbox"]')!.click(); }); };
+    const footer = (name: string) => container.querySelector<HTMLButtonElement>(`.archive-sheet-selection ${name}`)!;
+    const sentTo = (mock: typeof mocks.purge) => mock.mock.calls.map((call) => [typeof call[0] === "string" ? call[0] : (call[0] as ObjectivePurgeConfirmation).targetId, (call[2] as ServerStore).id]);
+    expect(container.querySelectorAll(".archive-sheet-item")).toHaveLength(4);
+    expect(row("build-box-1").textContent).toContain("build-box");
+    // Each machine keeps its own retention.
+    expect(container.querySelectorAll(".archive-retention")).toHaveLength(2);
+
+    await pick("home-1", "build-box-1");
+    await act(async () => { footer(".archive-sheet-purge").click(); });
+    expect(mocks.purge).not.toHaveBeenCalled();
+    await act(async () => { footer(".archive-sheet-purge").click(); });
+    expect(sentTo(mocks.purge)).toEqual([["home-1", "home"], ["build-box-1", "build-box"]]);
+    expect(container.querySelectorAll(".archive-sheet-undo")).toHaveLength(2);
+
+    await pick("home-2", "build-box-2");
+    await act(async () => { footer(".archive-sheet-restore").click(); });
+    expect(sentTo(mocks.restore)).toEqual([["home-2", "home"], ["build-box-2", "build-box"]]);
+    expect(container.querySelectorAll(".archive-sheet-open")).toHaveLength(2);
   });
 
   it("blocks invalid custom retention days and requires confirmation when items would be deleted immediately", async () => {
