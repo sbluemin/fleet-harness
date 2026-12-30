@@ -117,7 +117,7 @@ export function RosterScope({ store, use, roster, children }: {
   return <ServerScope server={store}><ComputerUseServerScope server={store} use={use}><AvatarBookScope.Provider value={book}>{children}</AvatarBookScope.Provider></ComputerUseServerScope></ServerScope>;
 }
 
-type HeaderFrame = Pick<ComponentProps<typeof TheaterSectionHeader>, "accessory" | "active" | "dragging" | "dropTarget" | "dragOffsetY" | "menuTarget" | "onContextMenu" | "onPointerDragStart" | "unavailable">;
+type HeaderFrame = Pick<ComponentProps<typeof TheaterSectionHeader>, "accessory" | "active" | "dragging" | "dropTarget" | "dragOffsetY" | "menuTarget" | "onContextMenu" | "onPointerDragStart" | "unavailable" | "editingAvatar" | "avatarEditRequest" | "onFinishAvatarEdit">;
 
 /** 명부로 그리는 머리. 이름 변경은 그 머신을 고른 뒤에 한다. */
 export function rosterHeader({ commodoreId, name, preview, look, board, run, taskforce, hat, outfit, language, frame, onOpen }: {

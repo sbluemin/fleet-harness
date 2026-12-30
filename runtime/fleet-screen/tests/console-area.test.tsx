@@ -525,12 +525,6 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
 
     // 2. DirectoryBrowserModal: inside console-area-popup-root, filter-first Esc, stacked LIFO Esc, Tab trap, scrim, dismissAllLayers
     let openDirBrowser!: (childOpen?: boolean) => void;
-    const listFoldersMock = vi.fn(async () => ({
-      path: "/Users/test",
-      parentPath: "/Users",
-      roots: ["/"],
-      entries: [{ name: "alpha", path: "/Users/test/alpha", kind: "dir" as const, accessible: true }],
-    }));
     function DirBrowserHarness() {
       const openerRef = useRef<HTMLButtonElement>(null);
       const [open, setOpen] = useState(false);
@@ -547,7 +541,6 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
             open={open}
             onCancel={() => setOpen(false)}
             onConfirm={() => setOpen(false)}
-            listFolders={listFoldersMock}
           />
           <ChildMenu open={childOpen} onClose={() => setChildOpen(false)} />
         </>

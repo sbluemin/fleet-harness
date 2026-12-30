@@ -64,6 +64,7 @@
 }
 .workbench-sidebar-section-submenu.theater-menu { z-index: 1; }
 .workbench-sidebar-section-menu .theater-menu-item:disabled { color: var(--text-tertiary); background: transparent; cursor: default; }
+.workbench-sidebar-section-menu .theater-menu-item:disabled .theater-menu-check { color: inherit; }
 .workbench-sidebar-section-move > .theater-menu-item > .theater-menu-label { flex: 1; }
 @media (forced-colors: active) {
   .workbench-sidebar-section-head:focus-visible,

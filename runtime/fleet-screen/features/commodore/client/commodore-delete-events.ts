@@ -6,6 +6,8 @@ export interface CommodoreDeletionNotice {
   readonly message: string;
   readonly warning?: string;
   readonly focusId: string | null;
+  /** 화면의 서버가 아닌 머신의 사령관이었다. 열린 화면은 그대로 둔다. */
+  readonly elsewhere?: true;
 }
 const removed = new Set<string>();
 const flows = new Set<string>();

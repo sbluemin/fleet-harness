@@ -1,8 +1,11 @@
-import { CommodoreDesktopItem, desktopSeatProps, useCommodoreRecall, useOutCommodores } from "./commodore-desktop.js";
+import { desktopSeatProps, useCommodoreRecall, useOutCommodores } from "./commodore-desktop.js";
 import { useSidebarOrder } from "./sidebar-state.js";
 import { saveSidebarOrder, sectionedRows } from "./sidebar-commands.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
-import { FolderIcon, PencilIcon, PlusIcon, TaskforceIcon, TrashIcon } from "./sidebar-menu-icons.js";
+import { PlusIcon } from "./sidebar-menu-icons.js";
+import { SidebarRowMenu, type SidebarRowActions } from "./sidebar-row-menu.js";
+import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /** 사령관·TF 한 줄 — 서버가 내린 전체 순서(order)로 섞어 세운다. 행 id는 두 종류의 UUID를 함께 든다. */
 type SideBarFace =
@@ -10,24 +13,16 @@ type SideBarFace =
   | { readonly kind: "taskforce"; readonly id: string; readonly row: TaskforceSummary };
 export { theaterInitials } from "../../../commodore/client/theaters/theater-initials.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import {
-  PopupPortal,
-  getOwnerWindow,
-  usePopupDismiss,
-  usePopupLayer,
-  usePopupLayerId,
-} from "@fleet-console/ui/popup-layer";
+import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 
-import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
-import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, TaskforceRowMenu, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
+import { useT } from "../../../../core/client/src/i18n/index.js";
+import { TASKFORCE_SURFACE_ID, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
 import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
@@ -35,19 +30,18 @@ import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js"
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { requestCommodoreDelete } from "../../../commodore/client/commodore-delete-modal.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { refreshCommodoreList, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
-import { resolveTheaterInboxAddress, TheaterContributionMenuItems } from "../../../commodore/client/theaters/theater-contributions.js";
+import { resolveTheaterInboxAddress } from "../../../commodore/client/theaters/theater-contributions.js";
 import { openTheaterInbox } from "../../../commodore/client/theaters/theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
 import { commodoreSectionDropFromPoint, type CommodoreSectionDrop, reorderTheaterIds, theaterDropIndexFromPoint } from "./objective-records-side-bar-hit-test.js";
-import { SidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections, type SidebarSectionsController } from "./commodore-sidebar-sections.js";
-import { UnifiedSidebarList, type UnifiedStandingMenu } from "./unified-sidebar-sections.js";
+import { SidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "./commodore-sidebar-sections.js";
+import { UnifiedSidebarList, type UnifiedStandingView } from "./unified-sidebar-sections.js";
 import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
 import { FleetSwitcher } from "./fleet-switcher.js";
@@ -56,9 +50,8 @@ import {
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
 import { consumePendingServerJump, usePendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
-import { restoreContextMenuFocus, useContextMenuKeyboard } from "@fleet-console/ui/context-menu-keyboard";
+import { restoreContextMenuFocus } from "@fleet-console/ui/context-menu-keyboard";
 import { useAvatarClaims } from "../../../commodore/client/avatars/avatars.js";
-import { anchorElementAt, scrollMovesAnchor } from "@fleet-console/ui/anchored-scroll-dismissal";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
@@ -98,15 +91,13 @@ interface ObjectiveRecordsSideBarProps {
   readonly objectiveRecords: readonly ObjectiveRecord[];
   /** 사령관 별칭 지정 — null 은 해제다. */
   readonly clampAlias: (value: string) => string;
-  readonly onAddTheater: (commodoreId: string, path: string) => Promise<void>;
+  readonly onAddTheater: (commodoreId: string, path: string, server: ServerStore | null) => Promise<void>;
 }
 
-/** atCursor — 우클릭으로 열었으면 앵커는 커서 한 점이고 메뉴는 그 자리에 선다. 아니면(키·길게 누르기) 앵커 아래에 선다. */
 interface ActiveContextMenu {
   readonly theaterId: string;
   readonly anchor: DOMRect;
   readonly returnFocus?: HTMLElement | null;
-  readonly atCursor?: boolean;
   readonly focusFirst?: boolean;
 }
 
@@ -119,20 +110,6 @@ interface TheaterDragState {
   readonly dragging: boolean;
   readonly dropIndex: number;
   readonly sectionDrop?: CommodoreSectionDrop | null;
-}
-
-interface TheaterActionsMenuProps {
-  readonly sections: SidebarSectionsController;
-  readonly theater: SideBarHead;
-  readonly anchor: DOMRect;
-  /** 앵커가 커서 한 점이다 — 메뉴 윗변을 커서에 두고, 아래가 모자라면 커서 위로 뒤집는다. */
-  readonly atCursor?: boolean;
-  readonly focusFirst?: boolean;
-  readonly onDeleteCommodore?: (() => void) | undefined;
-  readonly onAddTheater: () => void;
-  readonly onEditSettings: () => void;
-  readonly connectionId: string | null;
-  readonly onClose: () => void;
 }
 
 const DRAG_THRESHOLD_PX = 6;
@@ -170,13 +147,11 @@ export function ObjectiveRecordsSideBar({
   const [drag, setDrag] = useState<TheaterDragState | null>(null);
   const dragRef = useRef<TheaterDragState | null>(null);
   const orderedTheaterIdsRef = useRef<string[]>([]);
-  const contextMenuReturnFocusRef = useRef<HTMLElement | null>(null);
   const [activeContextMenu, setActiveContextMenu] = useState<ActiveContextMenu | null>(null);
-  const [browserOpen, setBrowserOpen] = useState(false);
-  const [browserCommodoreId, setBrowserCommodoreId] = useState<string | null>(null);
+  const [browser, setBrowser] = useState<{ readonly commodoreId: string; readonly server: ServerStore | null } | null>(null);
   const [addFailure, setAddFailure] = useState<string | null>(null);
   const [aliasEditingTheaterId, setAliasEditingTheaterId] = useState<string | null>(null);
-  const [avatarEditing, setAvatarEditing] = useState<{ readonly theaterId: string; readonly request: number } | null>(null);
+  const [avatarEditing, setAvatarEditing] = useState<{ readonly server: ServerStore | null; readonly commodoreId: string; readonly request: number } | null>(null);
   const [aliasError, setAliasError] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [pendingOrder, setPendingOrder] = useState<readonly string[] | null>(null);
@@ -219,7 +194,6 @@ export function ObjectiveRecordsSideBar({
   // 순위에 없는 행(저장 전 새 행)은 뒤에 붙는다. TF 미리보기가 비었으면 원장을 읽어 채운다.
   const commodoreSections = useSidebarCommodores(objectiveRecords, t("sidebar.commodore.fallback"));
   const commodoresLoaded = useCommodoreListLoaded();
-  const tfStanding = taskforceT(useConsoleLocale());
   const tfSummaries = useTaskforces();
   const sidebarOrder = useSidebarOrder();
   useEffect(() => {
@@ -385,29 +359,22 @@ export function ObjectiveRecordsSideBar({
 
   // 사령관 메뉴는 누른 그 사령관을 대상으로 한다(전환하지 않는다). 길게 누르기는 손가락이 아직 머리 위에 있을 때 열리므로,
   // 그 누름이 세워 둔 끌기 대기를 거둔다 — 메뉴가 열린 뒤 손가락이 미끄러져도 사령관이 옮겨지지 않는다.
-  const openTheaterMenu = (theaterId: string, anchor: DOMRect, returnFocus: HTMLElement | null, atCursor: boolean, focusFirst = false) => {
+  const openTheaterMenu = (theaterId: string, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst = false) => {
     if (dragRef.current && !dragRef.current.dragging) updateDrag(null);
-    setActiveContextMenu({ theaterId, anchor, returnFocus, atCursor, focusFirst });
+    setActiveContextMenu({ theaterId, anchor, returnFocus, focusFirst });
   };
 
-  const openTheaterBrowser = (commodoreId: string) => {
+  /** 폴더 목록과 등록은 그 사령관이 사는 머신에 묻는다. */
+  const openTheaterBrowser = (commodoreId: string, server: ServerStore | null) => {
     setActiveContextMenu(null);
-    setBrowserCommodoreId(commodoreId);
     setAddFailure(null);
-    setBrowserOpen(true);
-  };
-
-  const cancelTheaterBrowser = () => {
-    setBrowserOpen(false);
-    setBrowserCommodoreId(null);
+    setBrowser({ commodoreId, server });
   };
 
   const confirmTheaterBrowser = (path: string) => {
-    const commodoreId = browserCommodoreId;
-    setBrowserOpen(false);
-    setBrowserCommodoreId(null);
-    if (!commodoreId) return;
-    void onAddTheater(commodoreId, path).catch((error: unknown) => {
+    setBrowser(null);
+    if (!browser) return;
+    void onAddTheater(browser.commodoreId, path, browser.server).catch((error: unknown) => {
       setAddFailure(error instanceof Error ? error.message : String(error));
     });
   };
@@ -418,14 +385,6 @@ export function ObjectiveRecordsSideBar({
     setActiveContextMenu(null);
     restoreContextMenuFocus(returnFocus, popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
   }, [activeContextMenu, popup]);
-  contextMenuReturnFocusRef.current = activeContextMenu?.returnFocus ?? null;
-  useContextMenuKeyboard({
-    open: activeContextMenu !== null,
-    menuSelector: '.side-bar-theater-menu[role="menu"]',
-    returnFocusRef: contextMenuReturnFocusRef,
-    focusFirst: activeContextMenu?.focusFirst,
-    onEscape: closeActiveContextMenu,
-  });
 
   const reselectCommodoreInConsole = (commodoreId: string) => {
     if (stageOverlayOpen) return;
@@ -495,7 +454,7 @@ export function ObjectiveRecordsSideBar({
     const commodoreId = pendingSideBarAddTheater;
     if (!commodoreId) return;
     consumeSideBarAddTheater();
-    openTheaterBrowser(commodoreId);
+    openTheaterBrowser(commodoreId, activeServerStore);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingSideBarAddTheater]);
 
@@ -505,13 +464,22 @@ export function ObjectiveRecordsSideBar({
     setAliasEditingTheaterId(theaterId);
   };
   // 「사령관 설정」 — 이름은 F2·이름 더블클릭이 맡고, 메뉴는 우측 패널 머리와 같은 아바타 편집기를 행의 아바타 자리에 연다.
-  const startAvatarEdit = (theaterId: string) => {
+  const startAvatarEdit = (commodoreId: string, server: ServerStore | null) => {
     setActiveContextMenu(null);
     setAliasEditingTheaterId(null);
-    setAvatarEditing((current) => ({ theaterId, request: (current?.request ?? 0) + 1 }));
+    setAvatarEditing((current) => ({ server, commodoreId, request: (current?.request ?? 0) + 1 }));
   };
-  const finishAvatarEdit = (theaterId: string) => {
-    setAvatarEditing((current) => (current?.theaterId === theaterId ? null : current));
+  const avatarEditingFor = (server: ServerStore | null, commodoreId: string): TheaterAvatarEditing => {
+    const editing = (current: typeof avatarEditing) => current?.server === server && current?.commodoreId === commodoreId;
+    return {
+      editingAvatar: editing(avatarEditing),
+      avatarEditRequest: avatarEditing?.request ?? 0,
+      onFinishAvatarEdit: () => setAvatarEditing((current) => (editing(current) ? null : current)),
+    };
+  };
+  const rowActions: SidebarRowActions = {
+    onEditSettings: ({ id, server }) => startAvatarEdit(id, server),
+    onAddTheater: ({ id, server }) => openTheaterBrowser(id, server),
   };
   const finishAliasEdit = (theaterId: string, alias: string | null | undefined) => {
     setAliasEditingTheaterId((current) => (current === theaterId ? null : current));
@@ -525,13 +493,9 @@ export function ObjectiveRecordsSideBar({
     editingAlias: aliasEditingTheaterId === theaterId,
     onStartAliasEdit: startAliasEdit,
     onFinishAliasEdit: finishAliasEdit,
-    editingAvatar: avatarEditing?.theaterId === theaterId,
-    avatarEditRequest: avatarEditing?.request ?? 0,
-    onFinishAvatarEdit: finishAvatarEdit,
+    ...avatarEditingFor(activeServerStore, theaterId),
   });
 
-  // 통합 행의 서 있는 콘솔 동작 — 항목과 조건은 비통합 분기의 TheaterActionsMenu와 같고, 로컬 섹션 옮기기만
-  // 통합 이동·새 섹션(행 ⋯ 메뉴 앞부분)으로 갈음한다. 다른 머신 행에는 주지 않는다.
   const standingTheaterFor = (row: UnifiedSidebarRow): SideBarHead => {
     const face = faces.find((item) => item.kind === "commodore" && item.section.commodoreId === row.commodoreId);
     const section = face?.kind === "commodore" ? face.section : null;
@@ -546,7 +510,7 @@ export function ObjectiveRecordsSideBar({
   };
   const outCommodores = useOutCommodores();
   useCommodoreRecall();
-  const standingMenu: UnifiedStandingMenu = {
+  const standingView: UnifiedStandingView = {
     renderHeader: (row, frame) => {
       const taskforce = row.commodoreId.startsWith("taskforce:") ? tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId) : null;
       if (taskforce) return <TheaterSectionHeader theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
@@ -567,34 +531,6 @@ export function ObjectiveRecordsSideBar({
     },
     selectedObjective: (row) => selectedObjectiveFor(row.commodoreId),
     taskforceSeq: (row) => tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId)?.lastSeq ?? null,
-    renderItems: (row, onClose, opener) => {
-      if (row.commodoreId.startsWith("taskforce:")) return <button type="button" role="menuitem" className="theater-menu-item theater-menu-forget" onClick={() => { onClose(); requestTaskforceDelete(row.commodoreId.slice("taskforce:".length)); }}>
-        <span className="theater-menu-check" aria-hidden="true"><TrashIcon /></span><span className="theater-menu-label">{tfStanding("taskforce.delete")}</span>
-      </button>;
-      const theater = standingTheaterFor(row);
-      return <>
-        <div className="theater-menu-divider" aria-hidden="true" />
-        <button type="button" role="menuitem" className="theater-menu-item theater-menu-settings" onClick={() => { onClose(); startAvatarEdit(row.commodoreId); }}>
-          <span className="theater-menu-check" aria-hidden="true"><PencilIcon /></span>
-          <span className="theater-menu-label">{t("sidebar.commodore.settings")}</span>
-        </button>
-        <div className="theater-menu-divider" aria-hidden="true" />
-        <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(row.commodoreId); }}>
-          <span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span>
-          <span className="theater-menu-label">{tfStanding("taskforce.fromCommodore")}</span>
-        </button>
-        <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); openTheaterBrowser(row.commodoreId); }}>
-          <span className="theater-menu-check" aria-hidden="true"><FolderIcon /></span>
-          <span className="theater-menu-label">{t("sidebar.commodore.addTheater")}</span>
-        </button>
-        <TheaterContributionMenuItems theater={theater} onClose={onClose} />
-        <div className="theater-menu-divider" aria-hidden="true" />
-        <button type="button" role="menuitem" className="theater-menu-item theater-menu-forget" onClick={() => { onClose(); requestCommodoreDelete(row.commodoreId, opener); }}>
-          <span className="theater-menu-check" aria-hidden="true"><TrashIcon /></span>
-          <span className="theater-menu-label">{t("sidebar.commodore.delete")}</span>
-        </button>
-      </>;
-    },
   };
 
   // 비활성 서버의 사령관·지휘관 클릭으로 전환 도착한 경우, 대상 서버 목록이 수화되는 즉시 그 대화로 이동한다.
@@ -671,7 +607,7 @@ export function ObjectiveRecordsSideBar({
           <UnifiedSidebarList list={() => listRef.current} unified={unified}
             standingCommodores={faces.map((face): SidebarCommodore => face.kind === "commodore" ? face.section : { commodoreId: `taskforce:${face.id}`, label: face.row.name, theaters: [] })}
             commodoresLoaded={commodoresLoaded}
-            owningCommodoreId={selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId} onOpenHomeCommodore={openUnifiedHomeCommodore} standingMenu={standingMenu} />
+            owningCommodoreId={selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId} onOpenHomeCommodore={openUnifiedHomeCommodore} standingView={standingView} rowActions={rowActions} avatarEditingFor={avatarEditingFor} />
           {unified.rows.length === 0 && faces.length === 0 && commodoresLoaded && activeServerManaged.canCreate ? <SideBarStarter compact={compact} /> : null}
         </> : <>
         {sidebarBuckets.map((bucket) => {
@@ -698,7 +634,7 @@ export function ObjectiveRecordsSideBar({
                 menuTarget={activeContextMenu?.theaterId === face.id}
                 clampAlias={clampAlias}
                 onOpen={() => sidebarNav.openTaskforce(face.id)}
-                onMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, atCursor, focusFirst)}
+                onMenu={(anchor, returnFocus, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, focusFirst)}
                 onPointerDragStart={beginTheaterPointerDrag}
               />
             );
@@ -744,7 +680,7 @@ export function ObjectiveRecordsSideBar({
                 dropTarget={theaterDropBefore}
                 dragOffsetY={theaterDragOffsetY}
                 onOpenInbox={openTheaterHeaderInbox}
-                onContextMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(theater.id, anchor, returnFocus, atCursor, focusFirst)}
+                onContextMenu={(anchor, returnFocus, focusFirst) => openTheaterMenu(theater.id, anchor, returnFocus, focusFirst)}
                 menuTarget={activeContextMenu?.theaterId === theater.id}
                 onPointerDragStart={beginTheaterPointerDrag}
               />
@@ -770,41 +706,25 @@ export function ObjectiveRecordsSideBar({
 
       <SideBarResizeHandle onPointerDown={onResizePointerDown} />
 
-      {activeContextMenu && contextMenuFace?.kind === "commodore" ? (
-        <TheaterActionsMenu
-          connectionId={activeServerStore?.id ?? null}
-          sections={sidebarSections}
-          theater={{
-            id: contextMenuFace.section.commodoreId,
-            label: contextMenuFace.section.alias ?? contextMenuFace.section.label,
-            createdAt: "",
-            lastOpenedAt: "",
-            activeAdmiralCount: 0,
-            commodore: { id: contextMenuFace.section.commodoreId, ...(contextMenuFace.section.alias ? { alias: contextMenuFace.section.alias } : {}) },
+      {activeContextMenu && contextMenuFace ? (
+        <SidebarRowMenu
+          target={{
+            kind: contextMenuFace.kind,
+            id: contextMenuFace.id,
+            name: contextMenuFace.kind === "commodore" ? contextMenuFace.section.alias ?? contextMenuFace.section.label : contextMenuFace.row.name,
+            server: activeServerStore,
           }}
-          anchor={activeContextMenu.anchor}
-          atCursor={activeContextMenu.atCursor === true}
-          onDeleteCommodore={() => {
-            const id = contextMenuFace.section.commodoreId;
-            const opener = document.querySelector<HTMLElement>(`[data-theater-id="${CSS.escape(id)}"] .side-bar-theater-activate`);
-            setActiveContextMenu(null);
-            requestCommodoreDelete(id, opener);
-          }}
-          onAddTheater={() => openTheaterBrowser(contextMenuFace.section.commodoreId)}
-          onEditSettings={() => startAvatarEdit(contextMenuFace.section.commodoreId)}
-          onClose={closeActiveContextMenu}
-        />
-      ) : null}
-      {activeContextMenu && contextMenuFace?.kind === "taskforce" ? (
-        <TaskforceRowMenu
-          id={contextMenuFace.id}
+          actions={rowActions}
+          placement={<CommodoreSectionMoveMenu rowId={contextMenuFace.id} controller={sidebarSections} onClose={closeActiveContextMenu} />}
           anchor={activeContextMenu.anchor}
           focusFirst={activeContextMenu.focusFirst}
-          returnFocus={activeContextMenu.returnFocus ?? null}
+          opener={activeContextMenu.returnFocus ?? null}
           onClose={closeActiveContextMenu}
         />
       ) : null}
-      <DirectoryBrowserModal open={browserOpen} onCancel={cancelTheaterBrowser} onConfirm={confirmTheaterBrowser} />
+      <ServerScope server={browser?.server ?? null}>
+        <DirectoryBrowserModal open={browser !== null} onCancel={() => setBrowser(null)} onConfirm={confirmTheaterBrowser} />
+      </ServerScope>
     </aside>
   );
   return sidebar;
@@ -830,7 +750,7 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
   readonly menuTarget: boolean;
   readonly clampAlias: ObjectiveRecordsSideBarProps["clampAlias"];
   readonly onOpen: () => void;
-  readonly onMenu: (anchor: DOMRect, returnFocus: HTMLElement | null, atCursor: boolean, focusFirst?: boolean) => void;
+  readonly onMenu: (anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => void;
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, theaterId: string) => void;
 }) {
   return (
@@ -915,106 +835,6 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
         </p>
       </> : null}
     </li>
-  );
-}
-
-function TheaterActionsMenu({ connectionId, sections, theater, anchor, atCursor = false, onDeleteCommodore, onAddTheater, onEditSettings, onClose }: TheaterActionsMenuProps) {
-  const t = useT();
-  const tf = taskforceT(useConsoleLocale());
-  const layerId = usePopupLayerId();
-  const popup = usePopupLayer();
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const anchorElementRef = useRef<Element | null>(null);
-  // 사이드바 하단 행에서 anchor.bottom+6 고정 배치가 뷰포트 아래로 밀리면 스크롤로 닫혀
-  // Forget/New group에 도달할 수 없다(Codex P2) — 실측 크기로 상단을 클램프한다. 커서 자리 메뉴는 아래가 모자라면
-  // 커서 위로 뒤집고, 좁은 창의 오른쪽 끝 우클릭이 메뉴를 창 밖으로 밀지 않게 왼쪽도 클램프한다.
-  const [menuPosition, setMenuPosition] = useState(() => ({ left: anchor.left, top: atCursor ? anchor.top : anchor.bottom + 6 }));
-
-  useLayoutEffect(() => {
-    const menu = menuRef.current;
-    const win = getOwnerWindow(menu) ?? window;
-    const area = getConsoleAreaRect(win);
-    const origin = getFixedOrigin(menu);
-    const rect = menu?.getBoundingClientRect();
-    const height = rect?.height ?? 0;
-    const width = rect?.width ?? 0;
-    const maxTop = area.bottom - height - 8;
-    const below = atCursor ? anchor.top : anchor.bottom + 6;
-    const winTop = atCursor && below > maxTop ? anchor.top - height : below;
-    setMenuPosition({
-      left: Math.max(area.left + 8, Math.min(anchor.left, area.right - width - 8)) - origin.x,
-      top: Math.max(area.top + 8, Math.min(winTop, maxTop)) - origin.y,
-    });
-  }, [anchor, atCursor]);
-
-  useEffect(() => {
-    // 앵커 자리의 주인은 열린 뒤 한 번만 짚는다 — 오버레이가 덮은 뒤라 오버레이는 건너뛴다.
-    anchorElementRef.current = anchorElementAt(anchor, menuRef.current?.parentElement, popup?.screenDocument ?? document);
-  }, [anchor, popup]);
-
-  usePopupDismiss({
-    open: true,
-    layerId,
-    surfaceRef: menuRef,
-    dismissOnOutsidePointer: true,
-    dismissOnEscape: true,
-    dismissOnBlur: true,
-    dismissOnResize: true,
-    dismissOnScroll: (event) => scrollMovesAnchor(event, anchor, anchorElementRef.current, menuRef.current),
-    outsidePolicy: "cascade",
-    onDismiss: () => onClose(),
-  });
-
-  return (
-    <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()}>
-        <div
-          ref={menuRef}
-          className="theater-menu side-bar-theater-menu"
-          role="menu"
-          aria-label={t("sidebar.theater.actionsMenuAria", { theater: theater.commodore?.alias ?? theater.label })}
-          style={{
-            position: "fixed",
-            left: menuPosition.left,
-            top: menuPosition.top,
-          }}
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <CommodoreDesktopItem connectionId={connectionId} commodoreId={theater.id} onClose={onClose} />
-          <CommodoreSectionMoveMenu rowId={theater.id} controller={sections} onClose={onClose} />
-          <div className="theater-menu-divider" aria-hidden="true" />
-          {/* 사령관 설정 — 행의 아바타 자리에 아바타 편집기를 연다. 이름은 F2·이름 더블클릭으로 바꾼다. */}
-          <button type="button" role="menuitem" className="theater-menu-item theater-menu-settings" onClick={onEditSettings}>
-            <span className="theater-menu-check" aria-hidden="true"><PencilIcon /></span>
-            <span className="theater-menu-label">{t("sidebar.commodore.settings")}</span>
-          </button>
-          <div className="theater-menu-divider" aria-hidden="true" />
-          <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { onClose(); requestTaskforceCreate(theater.id); }}>
-            <span className="theater-menu-check" aria-hidden="true"><TaskforceIcon /></span>
-            <span className="theater-menu-label">{tf("taskforce.fromCommodore")}</span>
-          </button>
-          <button type="button" role="menuitem" className="theater-menu-item" onClick={onAddTheater}>
-            <span className="theater-menu-check" aria-hidden="true"><FolderIcon /></span>
-            <span className="theater-menu-label">{t("sidebar.commodore.addTheater")}</span>
-          </button>
-          <TheaterContributionMenuItems theater={theater} onClose={onClose} />
-          {onDeleteCommodore ? (
-            <>
-              <div className="theater-menu-divider" aria-hidden="true" />
-              <button
-                type="button"
-                role="menuitem"
-                className="theater-menu-item theater-menu-forget"
-                onClick={onDeleteCommodore}
-              >
-                <span className="theater-menu-check" aria-hidden="true"><TrashIcon /></span>
-                <span className="theater-menu-label">{t("sidebar.commodore.delete")}</span>
-              </button>
-            </>
-          ) : null}
-        </div>
-      </div>
-    </PopupPortal>
   );
 }
 

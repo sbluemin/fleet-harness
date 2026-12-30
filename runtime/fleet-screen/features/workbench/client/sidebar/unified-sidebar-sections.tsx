@@ -42,12 +42,14 @@ import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js"
 import { RosterScope, legacyRosterRow, liveSignature, rosterEntry, rosterHeader, rosterSignature, useRosterHandover } from "./console-roster.js";
 import { useCommanderExpanded } from "./commander-expansion.js";
 import { readConsoleRosterBoard, readConsoleRosterTaskforces } from "@fleet-console/protocol/desktop/console-section";
-import { CommodoreDesktopItem, useDesktopSeat } from "./commodore-desktop.js";
+import { useDesktopSeat } from "./commodore-desktop.js";
 import { CommodoreSectionMoveMenu, CompactSectionRule, MenuItem, SectionMenu, SectionNameInput } from "./commodore-sidebar-sections.js";
 import { PlusIcon, TrashIcon, PencilIcon } from "./sidebar-menu-icons.js";
+import { SidebarRowMenu, type SidebarRowActions } from "./sidebar-row-menu.js";
 import { commodoreSectionDropFromPoint, theaterDropIndexFromPoint, type CommodoreSectionDrop } from "./objective-records-side-bar-hit-test.js";
 import type { UnifiedSidebarController } from "./unified-sidebar.js";
 import type { SidebarCommodore } from "../../../commodore/client/commodore-list.js";
+import type { TheaterAvatarEditing } from "../../../commodore/client/theaters/theater-section-header.js";
 import "./commodore-sidebar-sections.css";
 import "../../../remote-access/client/console-sections.css";
 
@@ -88,12 +90,8 @@ interface UnifiedDragState {
   readonly sectionDrop: CommodoreSectionDrop | null;
 }
 
-/**
- * 서 있는 콘솔 행에만 붙는 기존 사령관 동작과 화면의 상태. 항목과 조건은 비통합 분기의 TheaterActionsMenu와 같고,
- * 자리만 통합 행의 ⋯ 메뉴(통합 이동·새 섹션 아래)와 행 머리(별칭 입력)다. 다른 머신 행에는 주지 않는다.
- */
-export interface UnifiedStandingMenu {
-  readonly renderItems: (row: UnifiedSidebarRow, onClose: () => void, opener: HTMLElement | null) => ReactNode;
+/** 서 있는 콘솔 행이 읽는 화면의 상태. 다른 머신 행은 명부로 그린다. */
+export interface UnifiedStandingView {
   /** 배치는 통합 스토어가, 현재 Console의 얼굴·목록·상호작용은 원래 라이브 렌더러가 소유한다. */
   readonly renderHeader: (row: UnifiedSidebarRow, frame: UnifiedStandingFrame) => ReactNode;
   /** 지금 대화가 가리키는 지휘관. */
@@ -108,7 +106,7 @@ export interface UnifiedStandingFrame {
   readonly dropTarget: boolean;
   readonly dragOffsetY: number;
   readonly menuTarget: boolean;
-  readonly onMenu: (anchor: DOMRect, opener: HTMLElement | null, atCursor: boolean, focusFirst?: boolean) => void;
+  readonly onMenu: (anchor: DOMRect, opener: HTMLElement | null, focusFirst?: boolean) => void;
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, id: string) => void;
 }
 
@@ -116,7 +114,7 @@ export interface UnifiedStandingFrame {
  * 통합 사이드바 — 머신 머리글과 머신별 섹션 반복 없이, 배치 한 벌에 모든 머신의 사령관을 그린다.
  * 슬롯 기반 단일 경로만 유지하며, 브라우저는 호출자가 로컬 섹션 경로를 그린다.
  */
-export function UnifiedSidebarList({ list, unified, standingCommodores, commodoresLoaded = true, owningCommodoreId, onOpenHomeCommodore, standingMenu }: {
+export function UnifiedSidebarList({ list, unified, standingCommodores, commodoresLoaded = true, owningCommodoreId, onOpenHomeCommodore, standingView, rowActions, avatarEditingFor }: {
   readonly standingCommodores: readonly SidebarCommodore[];
   readonly commodoresLoaded?: boolean;
   readonly list: () => HTMLElement | null;
@@ -125,8 +123,10 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
   readonly owningCommodoreId: string | null;
   /** 집 행을 지금 문서(집)에서 여는 일 — 부모의 사령관 머리 열기와 같다. */
   readonly onOpenHomeCommodore: (row: UnifiedSidebarRow) => void;
-  /** 서 있는 콘솔 행의 기존 사령관 동작. 없으면 통합 이동·새 섹션만 둔다. */
-  readonly standingMenu?: UnifiedStandingMenu | null;
+  readonly standingView: UnifiedStandingView;
+  readonly rowActions: SidebarRowActions;
+  /** 그 머신의 그 사령관에 「사령관 설정」이 열려 있으면 행의 아바타 자리에 편집기를 세운다. */
+  readonly avatarEditingFor: (server: ServerStore | null, commodoreId: string) => TheaterAvatarEditing;
 }) {
   const t = useT();
   const compact = useSideBarContentCompact();
@@ -304,7 +304,7 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
     return <UnifiedCommodoreRow key={key} rowKey={key} row={row}
       screenStore={targetStore}
       screenActive={activeServerStore !== null && row.entryId === activeServerStore.id}
-      compact={compact} hideCommanders={hideSidebarCommanders} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
+      compact={compact} hideCommanders={hideSidebarCommanders} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingView={standingView} rowActions={rowActions} avatarEditingFor={avatarEditingFor}
       dragging={drag?.sourceKey === key && drag.dragging} dragOffsetY={drag?.sourceKey === key && drag.dragging ? drag.currentY - drag.startY : 0}
       dropBefore={drag !== null && drag.dragging && drag.sourceKey !== key
         && (flat ? !drag.sectionDrop && drag.dropIndex === index : target && drag.sectionDrop?.after !== true)}
@@ -407,7 +407,7 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
 }
 
 /** 통합 배치의 사령관 행 — 비홈 행의 이름 바로 오른쪽에 머신 칩이 선다. 칩은 행 전환과 따로 머신 관리를 연다. */
-function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, hideCommanders, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
+function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, hideCommanders, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingView, rowActions, avatarEditingFor, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
   readonly rowKey: string;
   readonly row: UnifiedSidebarRow;
   readonly screenStore: ServerStore | null;
@@ -418,7 +418,9 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   readonly unified: UnifiedSidebarController;
   readonly owningCommodoreId: string | null;
   readonly onOpenHomeCommodore: (row: UnifiedSidebarRow) => void;
-  readonly standingMenu?: UnifiedStandingMenu | null;
+  readonly standingView: UnifiedStandingView;
+  readonly rowActions: SidebarRowActions;
+  readonly avatarEditingFor: (server: ServerStore | null, commodoreId: string) => TheaterAvatarEditing;
   readonly dragging: boolean;
   readonly dragOffsetY: number;
   readonly dropBefore: boolean;
@@ -484,7 +486,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   };
 
   // 모든 머신의 줄은 같은 머리·목록 컴포넌트로 선다. 다른 것은 값의 출처뿐이다 — 고른 머신은 화면의 상태, 나머지는 명부다.
-  const standingRow = standingHere && standingMenu && row.status !== "unreachable" ? row : null;
+  const standingRow = standingHere && row.status !== "unreachable" ? row : null;
   const isTaskforce = row.commodoreId.startsWith("taskforce:");
   const connectionId = screenStore?.id ?? null;
   const desktopSeat = useDesktopSeat(connectionId, row.commodoreId);
@@ -505,7 +507,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   const live = liveFace && liveState.objectiveRecordsHydrated ? liveSignature(liveFace, sorted.filter((item) => isActiveSidebarRow(item.row)), liveState) : null;
   const rosterKey = useMemo(() => board ? rosterSignature(board) : null, [board]);
   const commodoreSettled = useRosterHandover(standingId !== "", live, rosterKey);
-  const settled = isTaskforce ? standingRow !== null && (taskforce === null || (standingMenu?.taskforceSeq(row) ?? -1) >= taskforce.lastSeq) : commodoreSettled;
+  const settled = isTaskforce ? standingRow !== null && (taskforce === null || (standingView.taskforceSeq(row) ?? -1) >= taskforce.lastSeq) : commodoreSettled;
   const expanded = useCommanderExpanded(screenStore).has(row.commodoreId);
   const today = useLocalTodayIso();
   const readUnseen = useCallback(() => getIdleArrivalIds(screenStore), [screenStore]);
@@ -520,23 +522,25 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
 
   const frame: UnifiedStandingFrame = {
     accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
-    onMenu: (anchor, opener, _atCursor, focusFirst) => openMenu(anchor, opener, focusFirst),
+    onMenu: openMenu,
     onPointerDragStart: (event) => onPointerDragStart(event, rowKey),
   };
   const { onMenu, ...headerFrame } = frame;
   return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
     data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId} {...desktopSeat}>
     <RosterScope store={settled ? null : screenStore} use={attention.use} roster={roster}>
-      {settled && standingMenu ? standingMenu.renderHeader(row, frame) : rosterHeader({
+      {settled ? standingView.renderHeader(row, frame) : rosterHeader({
         commodoreId: row.commodoreId, name: row.name, preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, outfit, language: locale,
-        frame: { ...headerFrame, onContextMenu: onMenu, active: current, unavailable: blocked && !homeHere }, onOpen: () => open(null),
+        frame: { ...headerFrame, onContextMenu: onMenu, active: current, unavailable: blocked && !homeHere, ...avatarEditingFor(screenStore, row.commodoreId) }, onOpen: () => open(null),
       })}
       {!compact && !hideCommanders && !isTaskforce && expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
-        <SidebarCommanderList commodoreId={row.commodoreId} selectedId={standingRow ? standingMenu?.selectedObjective(row) ?? null : null}
+        <SidebarCommanderList commodoreId={row.commodoreId} selectedId={standingRow ? standingView.selectedObjective(row) : null}
           roster={settled ? null : { entries, more: board ? board.more ?? 0 : legacyRows.length > 0 ? row.moreCommanders ?? 0 : 0, onOpen: open }} />
       </div> : null}
     </RosterScope>
-    {menu ? <UnifiedRowMenu desktop={isTaskforce ? null : <CommodoreDesktopItem connectionId={connectionId} commodoreId={row.commodoreId} onClose={closeMenu} />} anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
+    {menu ? <SidebarRowMenu target={{ kind: isTaskforce ? "taskforce" : "commodore", id: isTaskforce ? row.commodoreId.slice("taskforce:".length) : row.commodoreId, name: row.name, server: screenStore }}
+      actions={rowActions} placement={<UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={closeMenu} />}
+      anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} onClose={closeMenu} /> : null}
     {renderMachineCard()}
   </li>;
 }
@@ -580,29 +584,6 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
     <MachineGlyph className="unified-machine-chip-glyph" />
     <span className="unified-machine-chip-label">{machine}</span>
   </button>;
-}
-
-/** 행의 ⋯·우클릭 메뉴 — 어느 머신 행이든 임의 섹션에 넣는다. 통합 명령으로만 기록한다. */
-function UnifiedRowMenu({ desktop, anchor, focusFirst, opener, label, unified, rowKey, onClose, standingRow, standingMenu }: {
-  /** 바탕화면에 꺼내거나 돌려보내는 항목. */
-  readonly desktop: ReactNode;
-  readonly anchor: DOMRect;
-  readonly focusFirst: boolean;
-  readonly opener: HTMLElement | null;
-  readonly label: string;
-  readonly unified: UnifiedSidebarController;
-  readonly rowKey: string;
-  readonly onClose: () => void;
-  /** 서 있는 콘솔의 행에만 든다. 없으면 통합 이동·새 섹션만 보인다. */
-  readonly standingRow?: UnifiedSidebarRow | null;
-  readonly standingMenu?: UnifiedStandingMenu | null;
-}) {
-  const t = useT();
-  return <SectionMenu anchor={anchor} focusFirst={focusFirst} opener={opener} label={t("sidebar.commodoreSection.actions", { name: label })} onClose={onClose}>
-    {desktop}
-    <UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={onClose} />
-    {standingRow && standingMenu ? standingMenu.renderItems(standingRow, onClose, opener) : null}
-  </SectionMenu>;
 }
 
 /** 입력·초점은 기존 섹션 이동 메뉴, 배치만 통합 저장소로 보낸다. */

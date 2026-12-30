@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
@@ -9,14 +9,17 @@ import {
 } from "@fleet-console/ui/popup-layer";
 
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { claimMongleLooks, drawMongleBase, resolveMongleLook, setMongleLook, useAvatarBook, useMongleLook } from "./avatar-events.js";
+import { avatarBookOf, claimMongleLooks, drawMongleBase, loadAvatarBookOf, resolveMongleLook, setMongleLook, subscribeAvatarBooks, useAvatarBook, useMongleLook } from "./avatar-events.js";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { MonglePlacement } from "../../../character/portrait/mongle-renderer.js";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import { MongleAvatarPicker, type MongleAvatarPickerLabels, type MongleAvatarPreviewState } from "./mongle-avatar-picker.js";
 import { IDENTITY_TONES, type IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useConsoleState, useScopedConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useOtherServer, useOtherServerValue } from "../../../../core/client/src/runtime/other-server.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { resolveObjectiveActivity, type ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
@@ -152,8 +155,8 @@ export function useAvatarClaims(): void {
 }
 
 /** 편집기의 「다시 뽑기」가 피할 형제 키. */
-function siblingKeysOf(state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords">, key: string): string[] {
-  return avatarClaimGroups(readCommodoreList().map((row) => row.commodoreId), state).find((group) => group.includes(key))?.filter((candidate) => candidate !== key) ?? [];
+function siblingKeysOf(state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords">, key: string, server?: ServerStore | null): string[] {
+  return avatarClaimGroups(readCommodoreList(server).map((row) => row.commodoreId), state).find((group) => group.includes(key))?.filter((candidate) => candidate !== key) ?? [];
 }
 
 interface ObjectiveAvatarProps {
@@ -245,6 +248,8 @@ interface AvatarEditorSession {
   readonly avatarKey: string;
   readonly role: MongleRole;
   readonly look: ReturnType<typeof resolveMongleLook>;
+  /** 고칠 얼굴을 읽었다. 화면의 서버가 아닌 머신은 책을 먼저 받는다. */
+  readonly ready: boolean;
   readonly draft: Draft | null;
   readonly busy: boolean;
   readonly undo: Undo | null;
@@ -257,10 +262,18 @@ interface AvatarEditorSession {
   readonly revert: () => Promise<void>;
 }
 
+const readOtherBook = (server: ServerStore) => loadAvatarBookOf(server).then(() => true);
+
 function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: MongleState): AvatarEditorSession {
-  const consoleState = useConsoleState();
-  const book = useAvatarBook();
+  const consoleState = useScopedConsoleState();
+  // 다른 머신의 얼굴은 명부로 그리지만, 고칠 때는 처음 뽑힌 캐릭터까지 아는 그 머신의 책을 읽는다.
+  const other = useOtherServer();
+  const ready = useOtherServerValue(other, readOtherBook) !== null || other === null;
+  const scoped = useAvatarBook();
+  const readTheirs = () => (other && ready ? avatarBookOf(other) : null);
+  const book = useSyncExternalStore(subscribeAvatarBooks, readTheirs, readTheirs) ?? scoped;
   const look = resolveMongleLook(book, avatarKey);
+  const server = useOptionalActiveServerStore();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -272,18 +285,19 @@ function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: Mong
     avatarKey,
     role,
     look,
+    ready,
     draft,
     busy,
     undo,
     begin: () => setDraft({ base: look.base, tone: look.tone, dirty: false, previewState: state === "running" || state === "awaiting" || state === "unseen" || state === "ended" ? state : "idle" }),
     discard: () => setDraft(null),
     update: setDraft,
-    reroll: () => { if (draft) setDraft({ ...draft, base: drawMongleBase(book, siblingKeysOf(consoleState, avatarKey), draft.base), tone: null, dirty: true }); },
+    reroll: () => { if (draft) setDraft({ ...draft, base: drawMongleBase(book, siblingKeysOf(consoleState, avatarKey, server ?? undefined), draft.base), tone: null, dirty: true }); },
     apply: async () => {
       if (!draft) return false;
       const previous = { base: look.base, tone: look.tone };
       setBusy(true);
-      const ok = await setMongleLook(avatarKey, draft.base, draft.tone);
+      const ok = await setMongleLook(avatarKey, draft.base, draft.tone, server);
       setBusy(false);
       if (!ok) return false;
       setDraft(null);
@@ -297,7 +311,7 @@ function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: Mong
       if (!undo) return;
       const target = undo;
       setUndo(null);
-      await setMongleLook(avatarKey, target.base, target.tone);
+      await setMongleLook(avatarKey, target.base, target.tone, server);
     },
   };
 }
@@ -515,8 +529,8 @@ export function AnchoredAvatarEditor({ avatarKey, role, state, size, figure, onR
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const undoRef = useRef<HTMLDivElement | null>(null);
   const startedRef = useRef(false);
-  const { draft, look, undo } = session;
-  useEffect(() => { session.begin(); }, []);
+  const { draft, look, undo, ready } = session;
+  useEffect(() => { if (ready) session.begin(); }, [ready]);
   useEffect(() => {
     if (draft) startedRef.current = true;
     else if (startedRef.current && !undo) onDone();
