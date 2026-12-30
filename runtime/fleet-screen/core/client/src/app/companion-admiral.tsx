@@ -64,6 +64,7 @@ import { closeCommandBoard, isCommandBoardDirect, isCommandBoardOpen, leaveComma
 import { GoalComposer } from "../../../../features/flow/client/command-board.js";
 import { BehindConversationContext, InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
 import type { FlowNavigation } from "../../../../features/flow/client/flow-navigation.js";
+import { useStartResume } from "../../../../features/onboarding/client/start/start-onboarding.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { FreshCommanderBody, useCommanderSession, useCompanionCommanders } from "./companion-commander.js";
@@ -332,6 +333,7 @@ function CompanionAdmiralStageContent({
       openTaskforce(id, seq === undefined ? {} : { requestSeq: seq, focusComposer: false });
     },
   }), [openCommander, turnTo]);
+  const resumeStart = useStartResume(language === "ko" ? "ko" : "en");
   const links = useMemo<AdmiralNavigationOverrides>(() => ({
     openObjective: openCommander,
     openCommodore: (id, options) => {
@@ -339,7 +341,8 @@ function CompanionAdmiralStageContent({
       else openCommodoreConversation(id, options?.askId ? { askId: options.askId } : {});
     },
     openTaskforce: here.openTaskforce,
-  }), [here, openCommander]);
+    createFirstCommodore: resumeStart,
+  }), [here, openCommander, resumeStart]);
   const flow = useMemo<FlowNavigation>(() => ({
     ...flowNavigation,
     openObjective: (commodoreId, objectiveId) => openCommander(objectiveId, commodoreId),

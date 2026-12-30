@@ -4,6 +4,7 @@ import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { getScreenStorage, hasScreenStorage } from "../runtime/screen-runtime.js";
 import { COMMISSIONING_SEEN_KEY, rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
+import { startAwaitsFirstRequest } from "../../../../features/onboarding/client/start/start-progress.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
 import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
@@ -993,7 +994,11 @@ export function resolveOnboardingOnBootstrap(targetStore?: ServerStore | null): 
   }
   const commissioningSeen = settings.state.seenFeatureTours.includes(COMMISSIONING_SEEN_KEY)
     || readStoredCommissioningSeen();
-  const shouldOpen = readCommodoreList().length === 0 && !commissioningSeen;
+  const commodores = readCommodoreList();
+  // 첫 사령관을 만들고 첫 부탁을 보내기 전에 앱을 껐으면 하던 데서 잇는다. 「나중에」로 나갔으면 그 기록이 없다.
+  const shouldOpen = commodores.length === 0
+    ? !commissioningSeen
+    : startAwaitsFirstRequest(commodores.map((row) => row.commodoreId));
   applyPatchToBucket(bucket, { bootstrapped: true, onboardingOpen: shouldOpen ? true : bucket.serverState.onboardingOpen });
 }
 

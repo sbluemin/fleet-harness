@@ -21,6 +21,7 @@ import {
 import type { CommodoreReveal } from "./commodore-conversation-nav.js";
 import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
+import { StartRepick } from "../../onboarding/client/start/start-repick.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreChatWidthButton } from "./commodore-chat-width.js";
 import { CommodoreClearButton, CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
@@ -385,6 +386,7 @@ export function CommodoreChatPane({
     <>
       {inline ? null : retryCard}
       <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />
+      <StartRepick commodoreId={commodoreId} entries={entries} language={language === "ko" ? "ko" : "en"} />
     </>
   );
 
