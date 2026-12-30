@@ -5,7 +5,7 @@ import { AdmiralAnswerFixes } from "../../admiral/client/admiral-ask-lines.js";
 import { admiralLineLabel, AdmiralOperationLine } from "../../admiral/client/admiral-lines.js";
 import { formatAdmiralFixNote, getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
 import { admiralReplyBody } from "../../admiral/client/admiral-summary-line.js";
-import { ChatGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
+import { ChatGoalLine, ChatReportGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
 import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
@@ -136,7 +136,8 @@ function QuickBubbleLines({ lines, speakerName, language }: {
         return (
           <span key={line.id} className="companion-quick-bubble-line">
             {speakerName && index === 0 ? <b>{speakerName}</b> : null}
-            {line.objectiveId ? <ChatGoalLine id={line.objectiveId} title={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} />
+            {line.objectiveId && !line.state ? <ChatReportGoalLine id={line.objectiveId} title={line.title} state={line.goalState} language={language} />
+              : line.objectiveId ? <ChatGoalLine id={line.objectiveId} title={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} />
               : line.emoji ? <AdmiralOperationLine title={line.title} emoji={line.emoji} state={line.state} language={language} />
                 : <ChatInlineHeaderItem glyph={null} label={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} tone="amber" />}
           </span>

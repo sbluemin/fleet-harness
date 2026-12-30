@@ -40,47 +40,65 @@ const RELAY_ERROR_HEADER = "x-fleet-relay-error";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** 사람의 말과 그 답을 짝짓는다. 제독이 맡긴 일, 단체방, 목표에 딸린 말은 저마다 보이는 곳이 있다. */
+/**
+ * 사람의 말과 그 답을 짝짓고, 목표 보고처럼 사령관이 먼저 꺼낸 말도 턴이 끝날 때 한 번 알린다.
+ * 제독이 맡긴 일과 단체방의 말은 저마다 보이는 곳이 있다. 목표 화면에서 보낸 말은 여기서 건넨 말이 아니다.
+ */
 export function createCommodoreSpeechReader(): (entry: CommodoreTranscriptEntry) => AdmiralSpeech | null {
   let turn: string | null = null;
   /** 이 말보다 먼저 돌던 턴. 그 턴의 말은 이 말의 답이 아니다. */
   let before: string | null = null;
   let asked: number | null = null;
   let waiting = false;
-  let text = "";
+  /** 돌던 턴이 이 말을 받았다. */
+  let joined = false;
+  /** 이번 턴의 말. 보고는 모두 남기고, 하는 중에 적은 말은 다음 말이 대신한다. */
+  let said: { readonly text: string; readonly report: boolean }[] = [];
+  /** 연결이 끊겨 끝을 보지 못한 턴의 말이 다음 턴에 섞이지 않게 한다. */
+  const enter = (turnId: string | null): void => {
+    if (turnId === null || turnId === turn) return;
+    turn = turnId;
+    said = [];
+  };
   return (entry) => {
-    if (isAdmiralDelegationEntry(entry) || ("taskforceId" in entry && entry.taskforceId) || ("threadObjectiveId" in entry && entry.threadObjectiveId)) return null;
+    if (isAdmiralDelegationEntry(entry) || ("taskforceId" in entry && entry.taskforceId)) return null;
     const turnId = "turnId" in entry ? entry.turnId ?? null : null;
     switch (entry.kind) {
       case "message":
+        if (entry.threadObjectiveId) return null;
         waiting = true;
+        joined = false;
         before = turn;
         asked = entry.seq;
-        text = "";
         return { kind: "said", text: referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))) };
       case "wake":
         turn = turnId;
-        text = "";
+        said = [];
         return null;
       case "delivered":
         // 돌던 턴이 이 말을 받았다. 이제부터는 그 턴의 말이 답이다.
-        if (asked !== null && entry.seqs.includes(asked)) { before = null; text = ""; }
+        if (asked !== null && entry.seqs.includes(asked)) { joined = waiting; before = null; said = []; }
         return null;
-      case "text":
-        turn = turnId ?? turn;
-        text = stripCommodoreReportMarkers(entry.text).trim() || text;
+      case "text": {
+        enter(turnId);
+        const text = stripCommodoreReportMarkers(entry.text).trim();
+        if (text) said = [...(said.at(-1)?.report === false ? said.slice(0, -1) : said), { text, report: entry.report !== undefined }];
         return null;
+      }
       case "undelivered":
       case "skipped":
         if (!waiting || asked === null || !entry.seqs.includes(asked)) return null;
         waiting = false;
         return { kind: "silent" };
       case "result": {
-        const reply = text;
-        const answers = waiting && (turnId === null || turnId !== before);
+        enter(turnId);
+        const reply = said.map(({ text }) => text).join("\n\n");
+        // 사람의 말을 받지 않고 끝난 턴(`wake`)은 기다리는 말의 답이 아니다. 도중에 말을 받았으면 답이다.
+        const answers = waiting && (joined || entry.source !== "wake") && (turnId === null || turnId !== before);
         turn = null;
         before = null;
-        text = "";
+        joined = false;
+        said = [];
         if (answers) {
           waiting = false;
           return reply ? { kind: "replied", text: reply } : { kind: "silent" };

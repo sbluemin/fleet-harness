@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { isAdmiralDelegationEntry, type CommodoreLiveEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 
 import { renderAdmiralOpenUIEntityAvatar } from "../../../../features/admiral/client/openui-ports.js";
 import { admiralReplyText, admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
-import { actionFailureWord, commodoreCliFailure } from "../../../../features/commodore/client/commodore-chat.js";
+import { actionFailureWord, commodoreCliFailure, commodoreConversationEntries, commodoreConversationLiveEntries } from "../../../../features/commodore/client/commodore-chat.js";
 import { openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CommodoreComposer, fillCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import { useCommodoreObjectiveIndex } from "../../../../features/commodore/client/commodore-reference-input.js";
 import { useCommodoreDecisionDock } from "../../../../features/commodore/client/commodore-person-inbox.js";
 import { loadCommodore, loadTranscript, messageCommodore, noteCommodoreLanguage, transcriptNeeded, useCommodore, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
 import { getT } from "../../../../features/commodore/client/i18n/index.js";
@@ -17,38 +17,60 @@ import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/op
 import { QuickAdmiralBubbleStack } from "../../../../features/companion/client/quick-admiral-bubbles.js";
 import { QUICK_ADMIRAL_BUBBLE_MAX, type QuickAdmiralBubbleMessage } from "../../../../features/companion/client/quick-admiral-bubbles-model.js";
 import { OpenUIEntityAvatarContext, OpenUINavigationContext } from "../../../../features/execution/client/agent/openui-boundary.js";
+import type { AgentConversationEntry } from "../../../../features/execution/shared/chat-renderer.js";
 import { openCommanderConversation } from "../../../../features/objectives/client/commanders/commander-navigation.js";
 import { useQuickHeight } from "./companion-admiral.js";
 
-/** 사람과 나눈 말만 본다. 제독이 맡긴 일, 단체방, 목표에 딸린 말은 저마다 보이는 곳이 있다. */
-const isOwnTalk = (entry: CommodoreTranscriptEntry | CommodoreLiveEvent): boolean =>
-  !isAdmiralDelegationEntry(entry)
-  && !("taskforceId" in entry && entry.taskforceId)
-  && !("threadObjectiveId" in entry && entry.threadObjectiveId);
+/** 방금 보낸 말. 제독이 맡긴 일과 목표 화면에서 보낸 말은 이 입력창에서 보낸 말이 아니다. */
+const isOwnMessage = (entry: CommodoreTranscriptEntry): boolean =>
+  entry.kind === "message"
+  && !isAdmiralDelegationEntry(entry)
+  && !entry.threadObjectiveId;
 
-export function selectQuickCommodoreMessages(
+type CommodoreReply = Extract<AgentConversationEntry, { kind: "message" }>;
+
+const isReply = (item: AgentConversationEntry): item is CommodoreReply => item.kind === "message" && item.speaker.kind === "commodore";
+
+function readBubble(id: string, { text: source, streaming, report }: CommodoreReply): readonly QuickAdmiralBubbleMessage[] {
+  const { text, hasCard } = admiralReplyText(source);
+  if (!text.trim() && !hasCard) return [];
+  const lines = report?.objectives.map((goal) => ({ id: goal.id, title: goal.title, objectiveId: goal.id, goalState: goal.state }));
+  return [{ id, text, hasCard, source, ...(streaming ? { streaming } : {}), ...(lines?.length ? { lines } : {}) }];
+}
+
+/**
+ * 콘솔 채팅이 그리는 대화(`confirmed`)에서 사령관의 말만 말풍선으로 옮긴다. 무엇을 보일지는 채팅이 정하고 여기서 더 거르지 않는다.
+ * 글이 흘러나오는 동안에는 확정된 말을 다시 풀지 않는다.
+ */
+export function prepareQuickCommodoreMessages(
   entries: readonly CommodoreTranscriptEntry[],
-  live: readonly CommodoreLiveEvent[],
+  confirmed: readonly AgentConversationEntry[],
   keepId: string | null,
-): readonly QuickAdmiralBubbleMessage[] {
+): (live: readonly CommodoreLiveEvent[]) => readonly QuickAdmiralBubbleMessage[] {
+  const texts = new Map<string, Extract<CommodoreTranscriptEntry, { kind: "text" }>>(entries.flatMap((entry) => entry.kind === "text" ? [[`c${entry.seq}`, entry] as const] : []));
   const counts = new Map<string, number>();
-  const all: QuickAdmiralBubbleMessage[] = [];
-  const add = (turnId: string | undefined, fallback: string, raw: string, streaming: boolean): void => {
-    const source = stripCommodoreReportMarkers(raw);
-    const { text, hasCard } = admiralReplyText(source);
-    // 흘러나오던 말이 확정돼도 같은 말풍선이 이어진다.
-    const count = turnId ? counts.get(turnId) ?? 0 : 0;
-    if (turnId && !streaming) counts.set(turnId, count + 1);
-    if (!text.trim() && !hasCard) return;
-    all.push({ id: turnId ? `turn:${turnId}:${count}` : fallback, text, hasCard, source, ...(streaming ? { streaming: true } : {}) });
+  // 흘러나오던 말이 확정돼도 같은 말풍선이 이어진다. 보고는 블록 번호로, 나머지는 턴 안의 차례로 잇는다.
+  const idIn = (seen: Map<string, number>, turnId: string | undefined, blockId: string | undefined, fallback: string): string => {
+    if (blockId) return `report:${blockId}`;
+    if (!turnId) return fallback;
+    const count = seen.get(turnId) ?? 0;
+    seen.set(turnId, count + 1);
+    return `turn:${turnId}:${count}`;
   };
-  for (const entry of entries) if (entry.kind === "text" && isOwnTalk(entry)) add(entry.turnId, `seq:${entry.seq}`, entry.text, false);
-  const flowing = live.filter((event) => event.kind === "text-delta" && isOwnTalk(event));
-  const last = flowing.at(-1);
-  if (last) add(last.turnId, "live", flowing.map((event) => event.kind === "text-delta" && event.turnId === last.turnId ? event.text : "").join(""), true);
-  const recent = all.slice(-QUICK_ADMIRAL_BUBBLE_MAX);
-  const kept = keepId ? all.slice(0, -QUICK_ADMIRAL_BUBBLE_MAX).find(({ id }) => id === keepId) : undefined;
-  return kept ? [kept, ...recent] : recent;
+  const settled = confirmed.filter(isReply).flatMap((item) => {
+    const entry = texts.get(item.id);
+    return entry ? readBubble(idIn(counts, entry.turnId, entry.report?.blockId, item.id), item) : [];
+  });
+  return (live) => {
+    const turnId = live.findLast((event) => event.kind === "text-delta")?.turnId;
+    const seen = new Map(counts);
+    const flowing = commodoreConversationLiveEntries(getT("en"), entries, live, []).filter(isReply)
+      .flatMap((item) => readBubble(idIn(seen, turnId, item.report?.blockId, item.id), item));
+    const all = flowing.length ? [...settled, ...flowing] : settled;
+    const recent = all.slice(-QUICK_ADMIRAL_BUBBLE_MAX);
+    const kept = keepId ? all.slice(0, -QUICK_ADMIRAL_BUBBLE_MAX).find(({ id }) => id === keepId) : undefined;
+    return kept ? [kept, ...recent] : recent;
+  };
 }
 
 /** 바탕화면에 꺼낸 사령관의 퀵 입력. 제독의 퀵 입력과 같은 카드에 사령관 대화의 입력창을 세운다. */
@@ -105,7 +127,14 @@ export function CompanionCommodoreQuick({ commodoreId, root, talk, onTalk, onQui
     return () => cancelAnimationFrame(frame);
   }, [openComposer, selectionNonce, stage, usable]);
 
-  const messages = useMemo(() => selectQuickCommodoreMessages(entries, live, expandedId), [entries, expandedId, live]);
+  const index = useCommodoreObjectiveIndex(commodoreId);
+  // 자문은 말풍선이 되지 않으므로 싣지 않는다.
+  const confirmed = useMemo(
+    () => commodoreConversationEntries(t, commodoreId, entries, [], index.live, undefined, index.finished, name, Number.POSITIVE_INFINITY, index.archived),
+    [commodoreId, entries, index, name, t],
+  );
+  const selectMessages = useMemo(() => prepareQuickCommodoreMessages(entries, confirmed, expandedId), [confirmed, entries, expandedId]);
+  const messages = useMemo(() => selectMessages(live), [live, selectMessages]);
   const send = async (...args: Parameters<typeof messageCommodore>) => {
     const receipt = await messageCommodore(...args);
     onTalk({ type: "sent" });
@@ -116,7 +145,7 @@ export function CompanionCommodoreQuick({ commodoreId, root, talk, onTalk, onQui
     draft: (text: string) => fillCommodoreComposerDraft(commodoreId, text),
   };
   const port = useCommodoreOpenUIPort(commodoreId, (id) => openCommanderConversation(commodoreId, id), openCommodoreConversation);
-  const said = talk.words?.phase === "sent" ? entries.findLast((entry) => entry.kind === "message" && isOwnTalk(entry)) : undefined;
+  const said = talk.words?.phase === "sent" ? entries.findLast(isOwnMessage) : undefined;
 
   const content = (
     <div ref={setStage} className="conversation-stage companion-admiral-stage companion-commodore-quick" data-form="quick" data-commodore-id={commodoreId}>
