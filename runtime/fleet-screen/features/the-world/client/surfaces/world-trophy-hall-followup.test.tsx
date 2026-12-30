@@ -9,7 +9,10 @@ import {
   renderFollowupBatchResultsInWorld,
   renderFollowupDiscardButtonInWorld,
 } from "../../../../core/client/src/integration/world-bridge.js";
-import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
+import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../../core/client/src/runtime/fleet.js";
+import { ensureServerSseConnected } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { createServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
   applyObjectiveResponse,
   findAnyObjective,
@@ -450,29 +453,18 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
   });
 
   it("never regresses an SSE-settled followup batch item back to creating when a stale HTTP response resolves later", () => {
-    const handlers = new Map<string, (payload: unknown) => void>();
-    const disposeObjectives = installObjectiveState({
-      api: {
-        fetch: vi.fn(() => Promise.resolve(new Response(JSON.stringify({ objectives: [], launch: { available: false } }), { status: 200 }))),
-      },
-      consoleEvents: {
-        subscribe: (channel: string, handler: (payload: unknown) => void) => {
-          handlers.set(channel, handler);
-          return () => handlers.delete(channel);
-        },
-      },
-      consoleState: {
-        getObjectiveRecords: () => [],
-        getActiveObjectiveId: () => null,
-        subscribe: () => () => undefined,
-      },
-      objectiveRecords: { focus: () => undefined },
-      rail: { open: () => undefined },
-    } as never);
-    cleanups.push(disposeObjectives);
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+    const connection = createFakeServerConnection({ id: "home", kind: "home" });
+    const server = createServerStore({ connection, screenStorage: testStorage.storage });
+    cleanups.push(() => server.dispose(), bindFleetForTest(server), installObjectiveState({ objectiveRecords: { focus: () => undefined } } as never));
+    ensureServerSseConnected(server);
+    const settle = (objective: Objective): void => {
+      act(() => { connection.emitEvent("objectives:objective", JSON.stringify({ op: "upsert", commodoreId: objective.commodoreId, objectiveId: objective.id, objective })); });
+    };
 
     const base = makeObjectiveWithBatches();
-    applyObjectiveResponse(base, null);
+    applyObjectiveResponse(base, server);
 
     // 1. Adopt race (same millisecond): SSE settles creating(attempts=0) -> created(attempts=1) before HTTP response applies.
     const sameMs = 2_000_000;
@@ -513,17 +505,10 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
       ],
     };
 
-    act(() => {
-      handlers.get("objectives:objective")?.({
-        op: "upsert",
-        commodoreId: base.commodoreId,
-        objectiveId: base.id,
-        objective: sseSettledAdopt,
-      });
-    });
-    applyObjectiveResponse(staleHttpAdopt, null);
+    settle(sseSettledAdopt);
+    applyObjectiveResponse(staleHttpAdopt, server);
 
-    const afterAdopt = findAnyObjective(base.id, null);
+    const afterAdopt = findAnyObjective(base.id, server);
     const adoptItem = afterAdopt?.followupBatches.find((b) => b.id === "batch-adopt-race")?.items[0];
     expect(adoptItem?.state).toBe("created");
     expect(adoptItem?.objectiveId).toBe("obj-adopt-child");
@@ -546,9 +531,9 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
             },
       ),
     };
-    applyObjectiveResponse(retryInFlight, null);
+    applyObjectiveResponse(retryInFlight, server);
     expect(
-      findAnyObjective(base.id, null)?.followupBatches.find((b) => b.id === "batch-1")?.items.find((i) => i.candidateId === "cand-failed")?.state,
+      findAnyObjective(base.id, server)?.followupBatches.find((b) => b.id === "batch-1")?.items.find((i) => i.candidateId === "cand-failed")?.state,
     ).toBe("creating");
 
     // 3. Retry race: SSE settles to created(attempts=2) before stale HTTP retry response(creating, attempts=1) applies.
@@ -568,17 +553,10 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
             },
       ),
     };
-    act(() => {
-      handlers.get("objectives:objective")?.({
-        op: "upsert",
-        commodoreId: base.commodoreId,
-        objectiveId: base.id,
-        objective: sseSettledRetry,
-      });
-    });
-    applyObjectiveResponse(retryInFlight, null);
+    settle(sseSettledRetry);
+    applyObjectiveResponse(retryInFlight, server);
 
-    const retriedItem = findAnyObjective(base.id, null)
+    const retriedItem = findAnyObjective(base.id, server)
       ?.followupBatches.find((b) => b.id === "batch-1")
       ?.items.find((i) => i.candidateId === "cand-failed");
     expect(retriedItem?.state).toBe("created");

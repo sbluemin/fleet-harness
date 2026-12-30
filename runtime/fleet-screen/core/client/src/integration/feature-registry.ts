@@ -46,7 +46,6 @@ import { getServerConsoleState } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { MobileCommodoreSessions, useMobileCommodoreAttentionCount } from "../chrome/mobile/mobile-commodore-sessions.js";
 import { openCommodoreDeleteSheet, openCommodoreLookSheet } from "../chrome/mobile/mobile-sheet-host.js";
-const builtInPlugins = [quotaClient];
 import { expandedPaneSurface } from "../chrome/pane/expanded-pane-surface.js";
 
 export {
@@ -59,15 +58,16 @@ export {
   type ResolvedRailEntry,
 };
 
-// 모듈 평가 때 createFeatureRegistry 가 돈다 — 그 안에서 읽는 상수는 이 줄보다 위에 있어야 한다(TDZ).
-const EMPTY_FEATURE_REGISTRY: FeatureRegistry = createFeatureRegistry(builtInPlugins);
+let built: FeatureRegistry | null = null;
+/** 처음 쓸 때 만든다. 기능끼리 서로 가져와도 모듈을 읽는 순서에 걸리지 않는다. */
+const builtInRegistry = (): FeatureRegistry => built ??= createFeatureRegistry([quotaClient]);
 
 export async function loadFeatureRegistry(): Promise<FeatureRegistry> {
-  return EMPTY_FEATURE_REGISTRY;
+  return builtInRegistry();
 }
 
 export function useFeatureRegistry(): FeatureRegistry {
-  return useProvidedFeatureRegistry() ?? EMPTY_FEATURE_REGISTRY;
+  return useProvidedFeatureRegistry() ?? builtInRegistry();
 }
 
 function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): FeatureRegistry {
