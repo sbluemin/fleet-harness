@@ -143,7 +143,12 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     return next;
   }, [unified.rows, unified.machines, names, storeById]);
 
-  const byKey = useMemo(() => new Map(rows.map((row) => [row.commodoreId, row])), [rows]);
+  // 옮겨 가는 동안 두 머신에 다 있는 방은 대표의 줄 하나만 그린다.
+  const byKey = useMemo(() => {
+    const found = new Map<string, UnifiedSidebarRow>();
+    for (const row of rows) if (!found.has(row.commodoreId) || row.home) found.set(row.commodoreId, row);
+    return found;
+  }, [rows]);
   const orderedKeys = useMemo(() => [...new Set([...layout.order, ...byKey.keys()])], [layout, byKey]);
   useEffect(() => { orderedKeysRef.current = orderedKeys; });
 

@@ -1,6 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
 import { EMPTY_SIDEBAR_LAYOUT, type SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
-import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
@@ -25,7 +23,7 @@ const buckets = createServerBucket<SidebarBucket>({
 /** 서버가 준 배치로 바꾼다. 응답에 없는 쪽은 그대로 둔다. */
 export function adoptSidebar(next: { readonly layout?: SidebarLayout; readonly order?: readonly string[] }, server: ServerStore | null): void {
   const bucket = buckets.of(server);
-  // 떠난 서버의 늦은 응답은 버린다.
+  // 닫힌 머신의 늦은 응답은 버린다.
   if (bucket.disposed) return;
   bucket.layout = next.layout ?? bucket.layout;
   bucket.order = next.order ?? bucket.order;
@@ -40,11 +38,3 @@ export function subscribeSidebar(listener: () => void, server: ServerStore | nul
 
 export const readSidebarLayout = (server: ServerStore | null): SidebarLayout => buckets.of(server).layout;
 export const readSidebarOrder = (server: ServerStore | null): readonly string[] => buckets.of(server).order;
-export const useSidebarOrder = (): readonly string[] => useSidebar(readSidebarOrder);
-
-function useSidebar<T>(read: (server: ServerStore | null) => T): T {
-  const machine = useMachine();
-  const subscribe = useCallback((listener: () => void) => subscribeSidebar(listener, machine), [machine]);
-  const snapshot = useCallback(() => read(machine), [read, machine]);
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
-}
