@@ -4,7 +4,6 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   createFakeSocket,
@@ -13,6 +12,7 @@ import {
   type FakeServerConnection,
   type FakeSocketLike,
 } from "../../../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../../../core/client/src/runtime/fleet.js";
 import { createServerStore, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { createSocketOpenError } from "../../../../../connection/index.js";
 
@@ -22,7 +22,7 @@ import { AgentChatView } from "./chat-view.js";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
-import { clearObjectiveRuntime, getState, setObjectiveRuntime, setState } from "../../../../../core/client/src/integration/store.js";
+import { clearObjectiveRuntime, getServerConsoleState, hydrateServerObjectiveRecords, setObjectiveRuntime, setServerConsoleState } from "../../../../../core/client/src/integration/store.js";
 import { getAgentState, setAgentState } from "../store.js";
 import {
   demandGroupTimeline,
@@ -30,11 +30,9 @@ import {
   INACTIVE_GROUP_SOCKET_GRACE_MS,
   installGroupTimeline,
   resetGroupTimelineStore,
-  useConversationPreviews,
   useGroupTimeline,
 } from "./group-timeline-store.js";
 import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState } from "../../objective-view-state.js";
-import type { ClientConsoleStateCapability } from "../../../../workbench/shared/console-state.js";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -102,7 +100,7 @@ beforeEach(() => {
     screenStorage: testStorage.storage,
     onMonitoringReadOnly: (info) => { monitoringNotices.push(info); },
   });
-  unbindServer = bindActiveServerForTest(fakeServer);
+  unbindServer = bindFleetForTest(fakeServer);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -130,12 +128,12 @@ describe("Objective composer lifetime", () => {
     let finish!: (response: Response) => void;
     const onRequest = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
     bindFakeServer(onRequest);
-    const draft = getComposerDraft("op-send-lifetime");
+    const draft = getComposerDraft("op-send-lifetime", fakeServer);
     const unsubscribe = draft.subscribe(() => {});
     draft.setText("send once");
     const sending = draft.send(draft.read().text);
     unsubscribe(); // HTTP 응답을 기다리는 동안 표시 본문만 레이아웃에서 내려간다.
-    const returned = getComposerDraft("op-send-lifetime");
+    const returned = getComposerDraft("op-send-lifetime", fakeServer);
     expect(returned.read()).toMatchObject({ text: "send once", sending: true });
     expect(await returned.send("send once")).toBe(false);
     returned.setText("next instruction");
@@ -153,7 +151,7 @@ describe("Objective composer lifetime", () => {
     finish(new Response(null, { status: 200 }));
     expect(await retry).toEqual({});
     expect(returned.read()).toMatchObject({ text: "", sending: false, failed: false, sentEpoch: 2 });
-    disposeObjectiveViewState("op-send-lifetime");
+    disposeObjectiveViewState("op-send-lifetime", fakeServer);
   });
 
   it("releases deleted Objective drafts and rejects a late upload and terminal cleanup", async () => {
@@ -164,18 +162,13 @@ describe("Objective composer lifetime", () => {
       ? new Promise<Response>((resolve) => { finish = resolve; })
       : Promise.resolve(new Response(null, { status: 200 })));
     bindFakeServer(onRequest);
-    let ids = ["op-upload-lifetime"];
-    let changed!: () => void;
-    const dispose = installObjectiveViewState({
-      getObjectiveRecords: () => ids.map((id) => ({ id })),
-      subscribe: (listener: () => void) => { changed = listener; return () => {}; },
-    } as unknown as ClientConsoleStateCapability);
-    const draft = getComposerDraft(ids[0]!);
+    hydrateServerObjectiveRecords(fakeServer, [{ id: "op-upload-lifetime", commodoreId: "c1", theaterId: "theater", title: "Upload", ts: { createdAt: 1, updatedAt: 1 } }]);
+    const dispose = installObjectiveViewState();
+    const draft = getComposerDraft("op-upload-lifetime", fakeServer);
     draft.setText("keep until closed");
     draft.addFile(new File(["image"], "owned.png", { type: "image/png" }));
-    expect(getComposerDraft(ids[0]!).read().attachments).toHaveLength(1);
-    ids = [];
-    changed();
+    expect(getComposerDraft("op-upload-lifetime", fakeServer).read().attachments).toHaveLength(1);
+    hydrateServerObjectiveRecords(fakeServer, []);
     expect(revoke).toHaveBeenCalledWith("blob:owned-draft");
     finish(new Response(JSON.stringify({ id: "late-attachment" }), { status: 200, headers: { "content-type": "application/json" } }));
     await vi.waitFor(() => {
@@ -441,14 +434,14 @@ describe("AgentChatView history auto-fold", () => {
 });
 
 it("keeps independent group journals alive across view closure, merges only confirmed message identities, and reads dormant history without waking", async () => {
-  const previous = getState();
-  const previousAgent = getAgentState();
+  const previous = getServerConsoleState(fakeServer);
+  const previousAgent = getAgentState(fakeServer);
   let group: GroupTimelineSnapshot | undefined;
   const board = { objectiveId: "root", members: [{ kind: "member" as const, objectiveId: "member", name: "Verifier", mark: { number: 1, tone: "teal" } }], events: [], decision: null };
   const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root", members: [], conversation: board }];
   const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
   const session = (id: string) => ({ sessionId: id, cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1 });
-  setState({ objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
+  setServerConsoleState(fakeServer, { objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
     ts: { createdAt: 1, updatedAt: 1 }, sessions: [{ id: "member", ts: { createdAt: 2, updatedAt: 2 } },
       { id: "archived", ts: { createdAt: 3, updatedAt: 3 } }, { id: "waking", ts: { createdAt: 4, updatedAt: 4 } }] }],
     objectiveRecordRuntime: { root: { lifecycle: "live", activity: "running" }, member: { lifecycle: "live", activity: "running" } } });
@@ -457,7 +450,7 @@ it("keeps independent group journals alive across view closure, merges only conf
   setObjectiveRuntime("archived", { lifecycle: "dormant" });
   setObjectiveRuntime("waking", { lifecycle: "dormant" });
   const dormant = (id: string) => ({ ...session(id), status: "dormant" as const, chatActive: false });
-  setAgentState({ sessions: { root: session("root"), member: session("member"), archived: dormant("archived"), waking: dormant("waking") } });
+  setAgentState({ sessions: { root: session("root"), member: session("member"), archived: dormant("archived"), waking: dormant("waking") } }, fakeServer);
   // 휴면 참여자의 지난 대화는 연결 객체의 파일 읽기 라우트로만 온다. 응답 시점은 테스트가 쥔다.
   const histories = new Map<string, (text: string) => void>();
   bindFakeServer(async (path) => {
@@ -517,7 +510,7 @@ it("keeps independent group journals alive across view closure, merges only conf
     // 이력을 받기 전에 재개되면 live 스냅숏이 권위다 — 늦게 도착한 이력이 그것을 덮지 않는다.
     act(() => {
       setObjectiveRuntime("waking", { lifecycle: "live", activity: "idle" });
-      setAgentState({ sessions: { ...getAgentState().sessions, waking: session("waking") } });
+      setAgentState({ sessions: { ...getAgentState(fakeServer).sessions, waking: session("waking") } }, fakeServer);
     });
     await act(async () => { await Promise.resolve(); });
     const waking = fakeConnection.sockets.find((entry) => entry.fields.objectiveId === "waking")!.socket;
@@ -543,24 +536,24 @@ it("keeps independent group journals alive across view closure, merges only conf
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
     clearObjectiveRuntime("root"); clearObjectiveRuntime("member"); clearObjectiveRuntime("archived"); clearObjectiveRuntime("waking");
-    setState(previous); setAgentState(previousAgent);
+    setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
   expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
 });
 
 it("keeps group timeline sockets and dormant history closed until the conversation layout is active and a view demands the root", async () => {
-  const previous = getState();
-  const previousAgent = getAgentState();
+  const previous = getServerConsoleState(fakeServer);
+  const previousAgent = getAgentState(fakeServer);
   let active = false;
   const listeners = new Set<() => void>();
-  setState({ objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
+  setServerConsoleState(fakeServer, { objectiveRecords: [{ id: "root", commodoreId: "c1", theaterId: "theater", title: "Commander",
     ts: { createdAt: 1, updatedAt: 1 }, sessions: [{ id: "archived", ts: { createdAt: 3, updatedAt: 3 } }] },
   { id: "unviewed", commodoreId: "c1", theaterId: "theater", title: "Elsewhere", ts: { createdAt: 5, updatedAt: 5 } }],
     objectiveRecordRuntime: { root: { lifecycle: "live", activity: "running" }, archived: { lifecycle: "dormant" }, unviewed: { lifecycle: "live", activity: "idle" } } });
   setObjectiveRuntime("root", { lifecycle: "live", activity: "running" });
   setObjectiveRuntime("archived", { lifecycle: "dormant" });
   const session = { sessionId: "root", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1 };
-  setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed" } } });
+  setAgentState({ sessions: { root: session, archived: { ...session, sessionId: "archived", status: "dormant" as const, chatActive: false }, unviewed: { ...session, sessionId: "unviewed" } } }, fakeServer);
   const historyRequests: string[] = [];
   bindFakeServer(async (path) => {
     historyRequests.push(path);
@@ -595,29 +588,27 @@ it("keeps group timeline sockets and dormant history closed until the conversati
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
     clearObjectiveRuntime("root"); clearObjectiveRuntime("archived");
-    setState(previous); setAgentState(previousAgent);
+    setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
 });
 
-it("closes inactive group sockets after grace, trims journal to tail preview, replays on return without blank flash, and resets synchronously on server switch", async () => {
+it("closes inactive group sockets after grace, trims journal to its tail and replays on return without a blank flash", async () => {
   vi.useFakeTimers();
-  const previous = getState();
-  const previousAgent = getAgentState();
+  const previous = getServerConsoleState(fakeServer);
+  const previousAgent = getAgentState(fakeServer);
   let group: GroupTimelineSnapshot | undefined;
-  let previews: ReturnType<typeof useConversationPreviews> = {};
   const board = { objectiveId: "root-idle", members: [], events: [], decision: null };
   const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root-idle", members: [], conversation: board }];
   const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
   const session = { sessionId: "root-idle", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1 };
-  setState({
+  setServerConsoleState(fakeServer, {
     objectiveRecords: [{ id: "root-idle", commodoreId: "c1", theaterId: "theater", title: "IdleRoot", ts: { createdAt: 1, updatedAt: 1 }, sessions: [] }],
     objectiveRecordRuntime: { "root-idle": { lifecycle: "live", activity: "idle" } },
   });
   setObjectiveRuntime("root-idle", { lifecycle: "live", activity: "idle" });
-  setAgentState({ sessions: { "root-idle": session } });
+  setAgentState({ sessions: { "root-idle": session } }, fakeServer);
   const dispose = installGroupTimeline({ experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} } });
   function GroupProbe({ active }: { active: boolean }) {
-    previews = useConversationPreviews();
     const snap = useGroupTimeline(active ? "root-idle" : null);
     group = active ? snap : undefined;
     return null;
@@ -637,14 +628,12 @@ it("closes inactive group sockets after grace, trims journal to tail preview, re
       emit(firstSocket, 41, { kind: "snapshot-end", turns: 40 });
     });
     expect(group!.entries).toHaveLength(40);
-    expect(previews["root-idle"]?.text).toBe("msg-40");
 
-    // 뷰에서 내려가도 유예 전에는 소켓이 살아 있고, 유예 만료 후에는 닫히고 원장은 꼬리(<=24)만 남기되 미리보기는 유지한다.
+    // 뷰에서 내려가도 유예 전에는 소켓이 살아 있고, 유예 만료 후에는 닫히고 원장은 꼬리(<=24)만 남긴다.
     act(() => { root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe, { active: false }))); });
     expect(firstSocket.readyState).not.toBe(3);
     act(() => { vi.advanceTimersByTime(INACTIVE_GROUP_SOCKET_GRACE_MS + 50); });
     expect(firstSocket.readyState).toBe(3);
-    expect(previews["root-idle"]?.text).toBe("msg-40");
 
     // 다시 돌아오면 첫 렌더에서 빈 화면 없이 보존된 꼬리가 즉시 보이고, 재연결된 소켓의 snapshot-end로 부재중 메시지까지 복원한다.
     act(() => { root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe, { active: true }))); });
@@ -666,11 +655,10 @@ it("closes inactive group sockets after grace, trims journal to tail preview, re
     act(() => { demandGroupTimeline("root-idle"); });
     act(() => { resetGroupTimelineStore(); });
     expect(reconnected.readyState).toBe(3);
-    expect(previews["root-idle"]).toBeUndefined();
   } finally {
     vi.useRealTimers();
     act(() => { dispose(); resetGroupTimelineStore(); root?.unmount(); root = null; });
     clearObjectiveRuntime("root-idle");
-    setState(previous); setAgentState(previousAgent);
+    setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
 });

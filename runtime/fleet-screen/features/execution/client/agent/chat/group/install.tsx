@@ -6,7 +6,7 @@ import type { ConversationSpeaker, GroupConversationActions } from "../../../../
 import * as React from "react";
 
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
-import { getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
 import type { ObjectiveRecord } from "../../../../../../core/client/src/integration/types.js";
 import {
   setConversationBodyRenderer,
@@ -51,7 +51,7 @@ function renderConversationBody(context: ConversationBodyContext): React.ReactNo
 }
 
 /**
- * 첫 방문 서버의 `objectives/state` 판정이 끝나기 전(`"unknown"`)에는 소켓을 여는 `defaultBody`나 `RootBody`를
+ * 처음 읽는 머신의 `objectives/state` 판정이 끝나기 전(`"unknown"`)에는 소켓을 여는 `defaultBody`나 `RootBody`를
  * 세우지 않고 비워 둔 채 기다렸다가, 판정이 정해지면 한 번만 마운트한다.
  */
 function GroupConversationBody({ context }: { readonly context: ConversationBodyContext }) {
@@ -59,8 +59,7 @@ function GroupConversationBody({ context }: { readonly context: ConversationBody
   if (status === "unknown") return null;
   if (status === "single") return <>{context.defaultBody}</>;
   // 데스크톱 가운데 칸의 그룹 대화는 루트(지휘관) Objective 본문 대신 선다 — 그 본문의 채팅 링크 경계를 잃지 않게 같은 길로 감싼다.
-  const links: GroupLinkPorts = { navigate: context.navigate, ...(context.openObjectiveBrowser ? { openObjectiveBrowser: context.openObjectiveBrowser } : {}) };
-  return <RootBody root={context.objectiveRecord} language={context.language} phone={context.narrow} links={links} />;
+  return <RootBody root={context.objectiveRecord} language={context.language} phone={context.narrow} navigate={context.navigate} />;
 }
 
 /** 모바일 Objective 화면의 그룹 대화 — 살아 있는 그룹 채팅 루트에서 0.31.0 수직 thread 문법으로 세운다. */
@@ -68,15 +67,10 @@ export function MobileGroupConversation({ root, language }: { readonly root: Obj
   return <RootBody root={root} language={language} phone />;
 }
 
-/** 가운데 칸이 기본 본문 대신 그룹 대화를 세울 때 넘겨받는 링크 창구 — 기본 본문(루트 Objective 본문)이 받는 것과 같은 자리다. */
-interface GroupLinkPorts {
-  readonly navigate: ConversationBodyContext["navigate"];
-  readonly openObjectiveBrowser?: () => void;
-}
-
-function RootBody({ root, language, phone = false, links }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; readonly links?: GroupLinkPorts }) {
-  return links
-    ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} phone={phone} /></GroupLinkBoundary>
+/** `navigate`는 기본 본문(루트 Objective 본문)이 받는 것과 같은 파일 링크 창구다. */
+function RootBody({ root, language, phone = false, navigate }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; readonly navigate?: ConversationBodyContext["navigate"] }) {
+  return navigate
+    ? <GroupLinkBoundary root={root} language={language} navigate={navigate}><RootConversation root={root} language={language} phone={phone} /></GroupLinkBoundary>
     : <RootConversation root={root} language={language} phone={phone} />;
 }
 
@@ -84,15 +78,13 @@ function RootBody({ root, language, phone = false, links }: { readonly root: Obj
  * 그룹 대화의 링크 경계 — 루트(지휘관) Objective 의 1:1 채팅과 같은 길(useObjectiveLinks)이다: 파일·좌표 링크 분류와 열기, 왼클릭의 3행 카드
  * (Objective 브라우저 행은 이 대화의 오른쪽 칸), 수정키·가운데 클릭의 직접 열기. 문서 링크 라우터는 이 영역을 건너뛴다(`self`).
  */
-function GroupLinkBoundary({ root, language, ports, children }: {
+function GroupLinkBoundary({ root, language, navigate, children }: {
   readonly root: ObjectiveRecord;
   readonly language: "en" | "ko";
-  readonly ports: GroupLinkPorts;
+  readonly navigate: ConversationBodyContext["navigate"];
   readonly children: React.ReactNode;
 }) {
-  const { navigate, openObjectiveBrowser } = ports;
-  const openCompanion = React.useCallback(() => openObjectiveBrowser?.(), [openObjectiveBrowser]);
-  const links = useObjectiveLinks({ commodoreId: root.commodoreId, objectiveId: root.id, theaterId: root.theaterId, language, navigate, openCompanion });
+  const links = useObjectiveLinks({ commodoreId: root.commodoreId, objectiveId: root.id, theaterId: root.theaterId, language, navigate });
   return (
     <MarkdownLinkBoundary className="group-chat-link-boundary" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
       {children}
@@ -119,6 +111,8 @@ function useGroupUseRequests(rootObjectiveId: string | null): readonly Objective
 }
 
 function RootConversation({ root, language, phone = false }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean }) {
+  const server = useMachine();
+  const stopOne = useStopOne();
   const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
   const actions = useGroupConversationActions(root.id);
   const useRequests = useGroupUseRequests(root.id);
@@ -174,8 +168,8 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
     void actionsRef.current?.send({ kind: speaker.kind === "commodore" ? "commodore" : "commander" }, text).catch(() => {});
   }, []);
   const draftOpenUI = React.useCallback((text: string) => {
-    fillGroupComposerDraft(root.id, text);
-  }, [root.id]);
+    fillGroupComposerDraft(root.id, text, server);
+  }, [root.id, server]);
   const composer = (
     <GroupComposer
       key={root.id}
@@ -210,6 +204,7 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
 export function StandInComposer({ rootId, language }: { readonly rootId: string; readonly language: "en" | "ko" }) {
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   useConversationDockHeight(dockRef);
+  const stopOne = useStopOne();
   const snapshot = useLocalizedSnapshot(useGroupTimeline(rootId), language);
   const actions = useGroupConversationActions(rootId);
   return <div ref={dockRef} className="group-standin-dock">
@@ -218,6 +213,7 @@ export function StandInComposer({ rootId, language }: { readonly rootId: string;
 }
 
 /** 한 명 정지 — 기존 실행 중 중지 경로(채팅 턴만 닫는다. 백그라운드 작업은 그대로). */
-function stopOne(speaker: ConversationSpeaker): Promise<void> {
-  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
+function useStopOne(): (speaker: ConversationSpeaker) => Promise<void> {
+  const server = useMachine();
+  return React.useCallback((speaker) => speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, server) : Promise.resolve(), [server]);
 }

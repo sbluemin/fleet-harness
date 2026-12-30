@@ -9,7 +9,8 @@ beforeAll(() => {
 import { createScreenStorage } from "../../../../../../core/client/src/runtime/screen-storage.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerStoreRegistry } from "../../../../../../core/client/src/runtime/server-store.js";
-import { bindActiveServerForTest, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../../../../core/client/src/runtime/fleet.js";
+import { createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
 import { getServerScrollMemory } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { openConversationSurface } from "../../../../../workbench/client/conversation/conversation-surface-store.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
@@ -648,7 +649,7 @@ describe("GroupConversation mount-window integration contracts", () => {
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
     const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers };
     const serverA = servers.get("srv-a")!;
-    const unbind = bindActiveServerForTest(serverA);
+    const unbind = bindFleetForTest(serverA);
     cleanups.push(() => {
       unbind();
       servers.disposeAll();

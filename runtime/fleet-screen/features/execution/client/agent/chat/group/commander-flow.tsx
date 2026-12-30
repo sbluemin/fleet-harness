@@ -4,7 +4,7 @@ import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { useAvatarAccent } from "../../../../../commodore/client/avatars/avatar-accent.js";
 import { useConversationDockHeight } from "../../../../../workbench/client/conversation/conversation-dock-height.js";
@@ -195,7 +195,7 @@ export function CommanderFlowConversation({
   const pendingAnchorRef = React.useRef<{ readonly loopId: string; readonly offsetTop: number } | null>(null);
   const pendingFocusRestoreRef = React.useRef<string | null>(null);
 
-  const server = useOptionalActiveServerStore();
+  const server = useMachine();
   const motion = useSentBubble({
     scope: commanderId ? `${server?.id ?? ""}:${commanderId}:${variant}` : null,
     logRef,

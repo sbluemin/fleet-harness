@@ -1,5 +1,5 @@
 import { useAdmiralSettled } from "../../../admiral/client/admiral-state.js";
-import { useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../settings/client/global-settings-store.js";
 import { ConsoleChat } from "../../../../core/client/src/app/console-chat.js";
 import { selectAdmiral, showConsoleChat } from "./show-console-chat.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
@@ -29,9 +29,11 @@ export { SideBarRosterFailureBar } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
+import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
 import { useServerBootState } from "../../../../core/client/src/runtime/server-boot.js";
-import { useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
+import { useFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { StoppedConnectionCard } from "../../../../core/client/src/app/connection-status-card.js";
 import { mountConversationObjectiveTabsHost, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
@@ -49,11 +51,8 @@ import { openBrowserWindow, closeBrowserSurface, useBrowserSurface } from "../..
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import {
-  isNonHomeScopedRecoveryMode,
   isServerConnectionStoppedForStage,
   openAddServerModal,
-  usePendingServerJump,
-  type PendingServerJump,
 } from "../../../../core/client/src/runtime/server-navigation.js";
 import { ObjectiveCaptionContributions } from "../../../objectives/client/objective-contributions.js";
 import { useObjectiveClusters } from "../../../objectives/client/objective-clusters.js";
@@ -165,17 +164,28 @@ export function ConversationSideBarActions() {
 }
 
 /**
+ * 대화의 머신이 끊겨 대화 칸에만 복구 카드를 세울 때다. 대표가 끊겨 화면 전체가 덮이는 동안에는 겹쳐 세우지 않는다(`FleetAppHost`).
+ */
+function useStageConnectionStopped(machine: ServerStore | null): boolean {
+  const home = useOptionalScreenSlots()?.connections.home ?? null;
+  const lead = useFleetLead();
+  const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, "open");
+  const status = useOptionalSlotValue(machine?.connection.status ?? null, "open");
+  const boot = useServerBootState(machine);
+  const { lifecycle } = useManagedServer(machine);
+  if (machine === null || lead === null) return false;
+  // 이 기기의 함대가 아니면 대표가 끊겨도 화면을 덮지 않는다. 그 카드도 대화 칸이 맡는다.
+  const leadCoversScreen = home === null || lead.id === home.id;
+  if (leadCoversScreen && (machine === lead || leadStatus !== "open" && leadStatus !== "reconnecting")) return false;
+  return isServerConnectionStoppedForStage(status, boot, lifecycle);
+}
+
+/**
  * 오른쪽 패널 머리 — 탭을 선언한 표면(TaskForce 등)이나 Theater 설정만 선다. 작전구역 도구 글리프는 이 머리가 아니라
  * 가운데 대화 머리 줄의 공통 도구모음(ConversationToolbar)에 선다.
  */
 export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
-  const slots = useOptionalScreenSlots();
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
-  const activeServerBoot = useServerBootState(activeServer);
-  const activeServerManaged = useManagedServer(activeServer);
-  const stageConnectionStopped = isNonHomeScopedRecoveryMode(slots, activeServer)
-    && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, activeServerManaged.lifecycle);
+  const stageConnectionStopped = useStageConnectionStopped(useMachine());
   const surface = useConversationSurface();
   const { conversationSurfaces, stageViews } = useFeatureRegistry();
   const activeStageViewId = useActiveStageViewId();
@@ -520,23 +530,11 @@ interface ConversationStageProps {
 /**
  * 직접 연 목표만 채팅을 덮는다. 도구를 눌러 활성이 풀려도 방금 보던 대화는 남긴다.
  */
-function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | null): ObjectiveRecord | null {
-  const activeServerId = useOptionalActiveServerStore()?.id ?? null;
-  const prevServerIdRef = useRef<string | null>(activeServerId);
+function useStageSubject(state: ConsoleState): ObjectiveRecord | null {
   const lastRef = useRef<string | null>(null);
-  if (prevServerIdRef.current !== activeServerId) {
-    prevServerIdRef.current = activeServerId;
-    lastRef.current = null;
-  }
   const empty = useConversationStageEmpty();
   if (empty) { lastRef.current = null; return null; }
   const objectiveRecordOf = (id: string | null) => id === null ? null : state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id) ?? null;
-  if (pendingJump !== null) {
-    // 서버 간 점프 대상이 정해져 있으면 기본 선택(active·lastRef) 마운트를 건너뛰어 다른 Objective 소켓이 먼저 열리지 않게 한다.
-    // 좌측 목표 행 점프도 명단이 준비된 뒤 선택한 지휘관의 소켓만 연다.
-    lastRef.current = null;
-    return null;
-  }
   const active = objectiveRecordOf(state.activeObjectiveId);
   const subject = active ?? objectiveRecordOf(lastRef.current);
   lastRef.current = subject?.id ?? null;
@@ -545,26 +543,25 @@ function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | n
 
 export function ConversationStage({ state, insets, language, objectiveRecordKinds, onClose, toolContext }: ConversationStageProps) {
   const t = useT();
-  const slots = useOptionalScreenSlots();
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
-  const activeServerLabel = useOptionalSlotValue(activeServer?.connection.label ?? null, "");
-  const activeServerBoot = useServerBootState(activeServer);
-  const pendingJump = usePendingServerJump(activeServer?.id ?? null);
-  const subject = useStageSubject(state, pendingJump);
+  const machine = useMachine();
+  const lead = useFleetLead();
+  const machineStatus = useOptionalSlotValue(machine?.connection.status ?? null, "open");
+  const machineLabel = useOptionalSlotValue(machine?.connection.label ?? null, "");
+  const machineBoot = useServerBootState(machine);
+  const subject = useStageSubject(state);
   // 플러그인 대화(사령관 등)가 가운데 칸을 가지면 Objective 대신 선다.
   const surface = useConversationSurface();
   const { conversationSurfaces } = useFeatureRegistry();
   const surfaceDescriptor = surface === null ? null : conversationSurfaces.find((descriptor) => descriptor.id === surface.surfaceId) ?? null;
   const stageSubject = surfaceDescriptor ? null : subject;
   const admiral = useAdmiralSettled();
-  const settings = useGlobalSettingsStore();
+  const settings = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeGlobalSettings(listener, lead), [lead]),
+    () => getGlobalSettingsStoreState(lead),
+  );
   // 첫 설정을 읽는 동안 대체 화면의 본문과 소켓을 먼저 열지 않는다.
   const unified = admiral.installed && (settings.loadStatus === "pending" || settings.state?.experiments.admiral === true);
-  const server = useManagedServer(activeServer);
-  const stageConnectionStopped = activeServer !== null
-    && isNonHomeScopedRecoveryMode(slots, activeServer)
-    && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, server.lifecycle);
+  const stageConnectionStopped = useStageConnectionStopped(machine);
   useEffect(() => { publishConversationSubject(stageConnectionStopped || surfaceDescriptor ? null : stageSubject); }, [stageConnectionStopped, stageSubject, surfaceDescriptor]);
   // 플러그인 대화가 아직 서지 않은 Objective 을 대신하면(시작 전 목표) 가운데 목표 대화를 세운다 — 우측 패널은 같은 사령관을 유지한다.
   let standInId: string | null = null;
@@ -617,7 +614,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useEffect(() => () => { publishConversationSubject(null); publishConversationStandIn(null); }, []);
   // 구성원 탭의 아바타가 같은 묶음 사실(검토 대기·사람 차례·임무 완료)로 얼굴을 고르게 묶음을 내건다.
   const objectiveRecordClusters = useObjectiveClusters();
-  useEffect(() => { publishConversationClusters(objectiveRecordClusters); }, [objectiveRecordClusters]);
+  useEffect(() => { publishConversationClusters(objectiveRecordClusters, machine); }, [machine, objectiveRecordClusters]);
 
   // ── 도구 분할 — 목표·구성원도 소유 사령관의 배치·문서·Shell을 그대로 쓴다 ──
   // 브라우저만 지금 대화의 세션을 따른다. 기존 사령관 키를 유지하므로 배치를 옮길 필요는 없다.
@@ -740,26 +737,19 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   }, [surfaceDescriptor, surface, subject]);
   const prevStageCoveredRef = useRef(stageCovered);
   const prevStageConversationIdRef = useRef(activeStageConversationId);
-  const prevStageServerRef = useRef(activeServer);
   const pendingStageReturnRef = useRef(false);
   useLayoutEffect(() => {
-    const serverChanged = prevStageServerRef.current !== activeServer;
     const wasCovered = prevStageCoveredRef.current;
     const prevConversationId = prevStageConversationIdRef.current;
-    prevStageServerRef.current = activeServer;
     prevStageCoveredRef.current = stageCovered;
     prevStageConversationIdRef.current = activeStageConversationId;
-    setStageComposerCovered(stageCovered, activeServer);
-    if (serverChanged) {
-      pendingStageReturnRef.current = false;
-      return;
-    }
+    setStageComposerCovered(stageCovered);
     if (!wasCovered && stageCovered) {
-      const engagedId = getEngagedStageComposerConversationId(activeServer);
+      const engagedId = getEngagedStageComposerConversationId();
       if (engagedId !== null && engagedId === prevConversationId) {
-        armStageComposerReturn(engagedId, activeServer);
+        armStageComposerReturn(engagedId);
       } else {
-        clearStageComposerReturn(activeServer);
+        clearStageComposerReturn();
       }
       pendingStageReturnRef.current = false;
       return;
@@ -770,19 +760,19 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     }
     if (!stageCovered && prevConversationId !== activeStageConversationId) {
       pendingStageReturnRef.current = false;
-      clearStageComposerReturn(activeServer);
+      clearStageComposerReturn();
     }
-  }, [stageCovered, activeStageConversationId, activeServer]);
+  }, [stageCovered, activeStageConversationId]);
   // 더 월드의 inert 해제는 passive cleanup에서 돌므로 복원 포커스는 passive effect에서 실행한다.
   useEffect(() => {
     if (stageCovered || !pendingStageReturnRef.current) return;
     pendingStageReturnRef.current = false;
-    consumeStageComposerReturn(activeStageConversationId, activeServer);
-  }, [stageCovered, activeStageConversationId, activeServer]);
+    consumeStageComposerReturn(activeStageConversationId);
+  }, [stageCovered, activeStageConversationId]);
   const commanderPanelState = useCommanderObjectivePanelState();
   const stageObjective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => stageSubject ? findAnyObjective(stageSubject.id) : null,
+    () => stageSubject ? findAnyObjective(stageSubject.id, machine) : null,
     () => null,
   );
   const subjectCluster = stageSubject
@@ -808,7 +798,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   }
   // 제독 채팅은 실측 폭이 모자라면 자체 서랍을 쓴다. 바깥 셸에서 사이드바까지 접으면 지휘관과 연결 복구 단추가 사라진다.
   const fallbackPanelOpen = fallbackPanel !== null && (commanderPanelState.dockedOpen ?? true);
-  const chatVisible = !worldActive && !stageViewOpen && (unified || (!surfaceDescriptor && !subject)) && !pendingJump;
+  const chatVisible = !worldActive && !stageViewOpen && (unified || (!surfaceDescriptor && !subject));
   const backLabel = language === "ko" ? "채팅으로 돌아가기" : "Back to chat";
   const splitRight = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
   const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
@@ -836,10 +826,10 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const surfaceContext = unified && surface && surfaceDescriptor ? {
     params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(surfaceDescriptor.id),
   } : null;
-  if (stageConnectionStopped && activeServer !== null) {
+  if (stageConnectionStopped && machine !== null) {
     // 월드가 앞에 있으면 그 안의 대화 자리가 같은 안내를 보인다.
     if (worldActive) return null;
-    const opaque = activeServerStatus === "unauthorized" || !activeServerBoot.everOpened;
+    const opaque = machineStatus === "unauthorized" || !machineBoot.everOpened;
     return (
       <section
         ref={setStageElement}
@@ -850,11 +840,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         <section
           className="conversation-stage-connection-state"
           role="region"
-          aria-label={activeServerLabel || t("conversation.stage.aria")}
-          data-screen-state={activeServerStatus}
+          aria-label={machineLabel || t("conversation.stage.aria")}
+          data-screen-state={machineStatus}
           data-opaque={opaque ? "true" : undefined}
         >
-          <StoppedConnectionCard store={activeServer} scoped />
+          <StoppedConnectionCard store={machine} scoped />
         </section>
       </section>
     );
@@ -862,7 +852,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 
   return (
     <>
-    {!worldActive && !chatVisible && !pendingJump ? (
+    {!worldActive && !chatVisible ? (
       <button
         className="conversation-chat-action is-back"
         style={{ left: `calc(var(--objective-panel-sidebar-width, ${insets.left}px) + 8px)` }}
@@ -898,7 +888,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       <ConversationDockHost.Provider value={stageElement}>
       <ConversationStageComposerContext.Provider value={activeStageConversationId}>
       <div className="conversation-chat" hidden={!chatVisible}>
-        <ConsoleChat visible={chatVisible} destination={{
+        {/* 연 대화가 없으면 제독이 선다. 제독은 함대의 대표에 있다. */}
+        <MachineScope machine={surface || subject ? machine : lead}><ConsoleChat visible={chatVisible} destination={{
           surface, objectiveId, memberId, objectiveBody,
           tools: surfaceContext && surfaceDescriptor ? (
             <div className="conversation-pill-row companion-tools">
@@ -907,15 +898,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
               {tools(null, surfaceDescriptor.toolbarTail?.(surfaceContext))}
             </div>
           ) : null,
-        }} />
+        }} /></MachineScope>
       </div>
       {activeStageView ? (
         <div className="conversation-stage-view" data-stage-view-id={activeStageView.id}>
-          <FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary>
-        </div>
-      ) : pendingJump ? (
-        <div className="conversation-column">
-          <div className="conversation-pill-row">{tools(null)}</div>
+          <MachineScope machine={lead}><FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary></MachineScope>
         </div>
       ) : unified ? null : surfaceDescriptor && surface ? (
         <FallbackSurfaceColumn
@@ -967,13 +954,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
  */
 export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInsets }) {
   const { theWorld } = useFeatureRegistry();
-  const slots = useOptionalScreenSlots();
   // 월드는 함대 대표의 것이다. 끊긴 머신의 사령관을 보는 동안에도 그대로 서 있다.
-  const lead = useFleetLead();
-  const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, "open");
-  const leadBoot = useServerBootState(lead);
-  const { lifecycle } = useManagedServer(lead);
-  if (lead !== null && isNonHomeScopedRecoveryMode(slots, lead) && isServerConnectionStoppedForStage(leadStatus, leadBoot, lifecycle)) return null;
+  if (useStageConnectionStopped(useFleetLead())) return null;
   const worldSidebarInset = insets.left > 0 ? insets.left : 0;
   return (
     <div
@@ -1457,6 +1439,7 @@ function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppres
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
+  const machine = useMachine();
   useConversationSurfaceHead(descriptor);
   // 대신하는 Objective 이 있으면 그 입력창을 문맥에 싣는다 — 플러그인은 자리만 고르고, 입력창은 호스트의 그룹 입력창이다.
   const standInId = useConversationStandIn();
@@ -1509,7 +1492,7 @@ function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppres
     }
   })();
   const standInMode = useSyncExternalStore(subscribeObjectiveOrFinished,
-    () => surfaceStandInId ? findAnyObjective(surfaceStandInId)?.executionMode : undefined, () => undefined);
+    () => surfaceStandInId ? findAnyObjective(surfaceStandInId, machine)?.executionMode : undefined, () => undefined);
   const surfaceTitle = <><SwarmGlyph mode={standInMode} />{title}</>;
 
   const chipCommodoreId = (() => {
@@ -1633,6 +1616,7 @@ function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, 
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
+  const machine = useMachine();
   const capabilities = useHostCapabilities();
   const bodyRenderer = useConversationBodyRenderer();
   const renameObjective = useConversationObjectiveRename();
@@ -1682,9 +1666,9 @@ function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, 
   const offersBrowser = descriptor?.companions?.some((panel) => panel.id === BROWSER_COMPANION_ID) === true;
   // 독립 창의 브라우저의 주인은 늘 이 대화의 루트다 — 구성원(자식 세션)은 Objective 이 아니라 루트의 브라우저를 함께 쓰므로,
   // 구성원에 초점이 있을 때 링크로 열어도 그룹채팅과 같은 탭 집합이 열린다.
-  // 브라우저 표면은 Console 전역 수명이므로 대화를 바꿔도 유지한다.
-  const openObjectiveBrowser = useCallback(() => { openBrowserWindow(); }, []);
-  const closeBrowser = useCallback(() => { closeBrowserSurface(); }, []);
+  // 브라우저 표면은 머신마다 하나이고 Console 전역 수명이므로 대화를 바꿔도 유지한다.
+  const openObjectiveBrowser = useCallback(() => { openBrowserWindow(machine); }, [machine]);
+  const closeBrowser = useCallback(() => { closeBrowserSurface(machine); }, [machine]);
   const onCaptionCompanion = useCallback((companionPanelId: string, visible: boolean) => {
     if (companionPanelId !== BROWSER_COMPANION_ID) return;
     if (!visible) { closeBrowser(); return; }
@@ -1723,7 +1707,6 @@ function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, 
   const custom = bodyRenderer?.({
     objectiveRecord, bodyObjective: bodyOwner, nestedObjectiveRecords: nested, language, defaultBody, narrow: unified && isDrawer,
     navigate: capabilities.navigate,
-    ...(offersBrowser ? { openObjectiveBrowser } : {}),
   }) ?? null;
   const captionRender = {
     active: config.active,

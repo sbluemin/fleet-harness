@@ -54,16 +54,16 @@ const objectiveMarksBucket = createServerBucket<ObjectiveMarksBucket>({
   dispose: disposeBucket,
 });
 
-function getBucket(targetStore?: ServerStore | null): ObjectiveMarksBucket {
-  return objectiveMarksBucket.current(targetStore);
+function getBucket(server: ServerStore | null): ObjectiveMarksBucket {
+  return objectiveMarksBucket.of(server);
 }
 
 // ─── departure ─────────────────────────────────────────────────────────────────
 
 const departureListeners = new Set<() => void>();
 
-export function markDeparture(id: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function markDeparture(id: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   const now = Date.now();
   pruneCooldowns(bucket, now);
   const lastMarkedAt = bucket.lastDepartureAt.get(id);
@@ -74,8 +74,8 @@ export function markDeparture(id: string, targetStore?: ServerStore | null): voi
   emitDeparture();
 }
 
-export function clearDeparture(id: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function clearDeparture(id: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if (!bucket.departureMarkedAt.has(id)) return;
   bucket.departureMarkedAt = new Map(bucket.departureMarkedAt);
   bucket.departureMarkedAt.delete(id);
@@ -83,8 +83,8 @@ export function clearDeparture(id: string, targetStore?: ServerStore | null): vo
   emitDeparture();
 }
 
-export function getDepartureIds(targetStore?: ServerStore | null): ReadonlySet<string> {
-  const bucket = getBucket(targetStore);
+export function getDepartureIds(server: ServerStore | null): ReadonlySet<string> {
+  const bucket = getBucket(server);
   const now = Date.now();
   if (sweepExpired(bucket, now)) {
     scheduleExpirySweep(bucket, now);
@@ -100,8 +100,8 @@ export function subscribeDeparture(listener: () => void): () => void {
   };
 }
 
-export function resetDepartureForTests(targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function resetDepartureForTests(server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
   bucket.expiryTimer = null;
   bucket.departureMarkedAt = new Map();
@@ -160,39 +160,39 @@ function emitIdleArrival(): void {
   for (const listener of [...idleArrivalListeners]) listener();
 }
 
-export function markIdleArrival(id: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function markIdleArrival(id: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if (bucket.idleArrivalIds.has(id)) return;
   bucket.idleArrivalIds = new Set(bucket.idleArrivalIds);
   bucket.idleArrivalIds.add(id);
   emitIdleArrival();
 }
 
-export function acknowledgeIdleArrival(id: string, targetStore?: ServerStore | null): boolean {
-  const bucket = getBucket(targetStore);
+export function acknowledgeIdleArrival(id: string, server: ServerStore | null): boolean {
+  const bucket = getBucket(server);
   if (bucket.acknowledgementSuspended) return false;
-  clearIdleArrival(id, targetStore);
+  clearIdleArrival(id, server);
   return true;
 }
 
-export function setIdleArrivalAcknowledgementSuspended(suspended: boolean, targetStore?: ServerStore | null): void {
-  getBucket(targetStore).acknowledgementSuspended = suspended;
+export function setIdleArrivalAcknowledgementSuspended(suspended: boolean, server: ServerStore | null): void {
+  getBucket(server).acknowledgementSuspended = suspended;
 }
 
-export function isIdleArrivalAcknowledgementSuspended(targetStore?: ServerStore | null): boolean {
-  return getBucket(targetStore).acknowledgementSuspended;
+export function isIdleArrivalAcknowledgementSuspended(server: ServerStore | null): boolean {
+  return getBucket(server).acknowledgementSuspended;
 }
 
-export function clearIdleArrival(id: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function clearIdleArrival(id: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if (!bucket.idleArrivalIds.has(id)) return;
   bucket.idleArrivalIds = new Set(bucket.idleArrivalIds);
   bucket.idleArrivalIds.delete(id);
   emitIdleArrival();
 }
 
-export function getIdleArrivalIds(targetStore?: ServerStore | null): ReadonlySet<string> {
-  return getBucket(targetStore).idleArrivalIds;
+export function getIdleArrivalIds(server: ServerStore | null): ReadonlySet<string> {
+  return getBucket(server).idleArrivalIds;
 }
 
 export function subscribeIdleArrival(listener: () => void): () => void {
@@ -202,8 +202,8 @@ export function subscribeIdleArrival(listener: () => void): () => void {
   };
 }
 
-export function resetIdleArrivalForTests(targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function resetIdleArrivalForTests(server: ServerStore | null): void {
+  const bucket = getBucket(server);
   bucket.idleArrivalIds = new Set();
   bucket.acknowledgementSuspended = false;
 }
@@ -215,26 +215,26 @@ export interface ObjectiveStatusDetailSnapshot {
   readonly activityChangedAt: number | null;
 }
 
-export function setObjectiveStatusDetail(objectiveId: string, detail: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function setObjectiveStatusDetail(objectiveId: string, detail: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if (bucket.details.get(objectiveId) === detail) return;
   bucket.details.set(objectiveId, detail);
 }
 
-export function clearObjectiveStatusDetail(objectiveId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function clearObjectiveStatusDetail(objectiveId: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   bucket.details.delete(objectiveId);
   bucket.activities.delete(objectiveId);
   bucket.activityChangedAt.delete(objectiveId);
 }
 
-export function clearObjectiveMarks(objectiveId: string, targetStore?: ServerStore | null): void {
-  clearIdleArrival(objectiveId, targetStore);
-  clearObjectiveStatusDetail(objectiveId, targetStore);
+export function clearObjectiveMarks(objectiveId: string, server: ServerStore | null): void {
+  clearIdleArrival(objectiveId, server);
+  clearObjectiveStatusDetail(objectiveId, server);
 }
 
-export function pruneObjectiveMarks(liveIds: ReadonlySet<string>, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function pruneObjectiveMarks(liveIds: ReadonlySet<string>, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   let idleChanged = false;
   for (const id of bucket.idleArrivalIds) {
     if (!liveIds.has(id)) {
@@ -265,23 +265,18 @@ export function recordObjectiveActivityTransition(
   objectiveId: string,
   activity: ObjectiveActivityVisual,
   now = Date.now(),
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
 ): void {
-  const bucket = getBucket(targetStore);
+  const bucket = getBucket(server);
   if (bucket.activities.get(objectiveId) === activity) return;
   bucket.activities.set(objectiveId, activity);
   bucket.activityChangedAt.set(objectiveId, now);
 }
 
-export function getObjectiveStatusDetailSnapshot(objectiveId: string, targetStore?: ServerStore | null): ObjectiveStatusDetailSnapshot {
-  const bucket = getBucket(targetStore);
+export function getObjectiveStatusDetailSnapshot(objectiveId: string, server: ServerStore | null): ObjectiveStatusDetailSnapshot {
+  const bucket = getBucket(server);
   return {
     detail: bucket.details.get(objectiveId) ?? null,
     activityChangedAt: bucket.activityChangedAt.get(objectiveId) ?? null,
   };
 }
-
-objectiveMarksBucket.subscribeActive(() => {
-  emitDeparture();
-  emitIdleArrival();
-}, { immediate: false });

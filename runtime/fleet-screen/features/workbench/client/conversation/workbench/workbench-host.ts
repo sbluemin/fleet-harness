@@ -9,7 +9,8 @@ import {
 } from "../../../../../core/client/src/chrome/expanded-surface/store.js";
 import { adoptRailToolPanel, bindRailToolHost, type RailToolHost } from "../../../../../core/client/src/chrome/rail/rail-store.js";
 import { closePane, getPaneStoreSnapshot, openPane } from "../../../../../core/client/src/chrome/pane/pane-store.js";
-import { subscribeConsoleReconnect } from "../../../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeLiveConsoleReconnect } from "../../../../../core/client/src/integration/objective-records-sse.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
 import {
   bindWorkbenchSurfaceCloseNotifier,
   closeAllWorkbenchSurfaces,
@@ -27,6 +28,7 @@ import {
   openWorkbenchEntry,
   openWorkbenchSurface,
   ownsWorkbenchEntry,
+  reloadWorkbenchLayouts,
   replaceWorkbenchTileParams,
   revealWorkbenchConversation,
   setWorkbenchConversation,
@@ -68,6 +70,7 @@ const TOOL_HOST: RailToolHost = {
 };
 
 export function useConversationWorkbenchHost(conversationKey: string | null, toolEntryIds: readonly string[]): void {
+  const server = useMachine();
   // 대화가 바뀌면 그 대화의 배치가 선다 — 칠하기 전에 바꿔 앞 대화의 칸이 한 프레임도 남지 않게 한다.
   useLayoutEffect(() => {
     const leaving = getWorkbenchKey();
@@ -78,8 +81,9 @@ export function useConversationWorkbenchHost(conversationKey: string | null, too
       // 않는다(플러그인이 그 대화의 문서를 잊으면 돌아왔을 때 되살릴 수 없다). 도착하는 대화에는 아래에서 그 대화의 세트만 다시 세운다.
       for (const pane of visible) closePane(pane.paneId, { keepAlive: true });
     }
-    setWorkbenchConversation(conversationKey);
-  }, [conversationKey]);
+    setWorkbenchConversation(conversationKey, server);
+    loadWorkbenchLayouts();
+  }, [conversationKey, server]);
   useEffect(() => {
     const saved = getWorkbenchParkedPanes(conversationKey ?? "console");
     for (const pane of saved ?? []) openPane({ paneId: pane.paneId, params: pane.params, focus: false });
@@ -94,11 +98,7 @@ export function useConversationWorkbenchHost(conversationKey: string | null, too
   }, [toolKey]);
 
   useEffect(() => {
-    loadWorkbenchLayouts();
-    // 호스트가 리마운트되지 않는 전환·재연결에서도 활성 서버의 저장 배치를 다시 읽는다.
-    const stopReconnect = subscribeConsoleReconnect(() => {
-      loadWorkbenchLayouts(undefined, { force: true });
-    });
+    const stopReconnect = subscribeLiveConsoleReconnect(reloadWorkbenchLayouts);
     const releaseClose = bindWorkbenchSurfaceCloseNotifier(announceExpandedSurfacesClosed);
     for (const instance of takeUnhostedExpandedSurfaces()) {
       openWorkbenchSurface({ surfaceId: instance.surfaceId, params: instance.params });

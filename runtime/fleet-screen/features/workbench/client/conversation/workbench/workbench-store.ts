@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 import type { ExpandedSurfaceOpenRequest } from "../../../shared/expanded-surface.js";
 
@@ -17,7 +17,8 @@ import {
   type WorkbenchTileSource,
 } from "@fleet-console/protocol/features/workbench/shared/conversation";
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
-import { createServerBucket, getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { getFleetLead, getFleetMachines } from "../../../../../core/client/src/runtime/fleet.js";
+import { createServerBucket } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { drainResponse } from "../../../../../connection/response-body.js";
 
@@ -28,7 +29,8 @@ import { drainResponse } from "../../../../../connection/response-body.js";
  * 잠시 모아 쓴다. 칸이 무엇을 그리는지는 이 스토어가 모른다 — 칸의 출처(entry·surface)와 자리만 안다.
  *
  * 포커스(어느 칸을 마지막에 만졌는가)는 저장하지 않는 화면 상태다.
- * 서버별 상태는 `ServerStore.retain("workbench:conversation")`에 분리 보관하고, 호스트 포트(`toolEntryIds`·`surfaceClosed`·`closeGuard`)는 문서 수명 동안 유지한다.
+ * 배치는 그 대화의 머신이 저장한다. 다른 머신은 모르는 사령관의 배치를 받지 않는다. 대화가 아닌 자리의 배치는 함대의 대표에 있다.
+ * 호스트 포트(`toolEntryIds`·`surfaceClosed`·`closeGuard`)는 문서 수명 동안 유지한다.
  */
 
 export const WORKBENCH_RETAIN_KEY = "workbench:conversation";
@@ -135,28 +137,24 @@ const workbenchBucket = createServerBucket<WorkbenchBucket>({
 const listeners = new Set<Listener>();
 let globalVersion = 0;
 
-function resolveBucket(target?: ServerStore | null): { readonly bucket: WorkbenchBucket; readonly server: ServerStore | null } {
-  return workbenchBucket.resolve(target);
+/** 지금 칸을 세운 대화의 머신. 대화 칸이 `setWorkbenchConversation`으로 알린다. */
+let shownServer: ServerStore | null = null;
+
+function shown(): { readonly bucket: WorkbenchBucket; readonly server: ServerStore | null } {
+  const server = shownServer ?? getFleetLead();
+  return { server, bucket: workbenchBucket.of(server) };
 }
 
 function emitAllListeners(): void {
   for (const listener of [...listeners]) listener();
 }
 
-function notifyBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
+function notifyBucket(bucket: WorkbenchBucket): void {
   if (bucket.disposed) return;
   bucket.version += 1;
   globalVersion += 1;
-  if (bucket.replayingChanges) return;
-  if (server === getActiveServer()) emitAllListeners();
+  if (!bucket.replayingChanges) emitAllListeners();
 }
-
-workbenchBucket.subscribeActive((nextStore, reason, previousStore) => {
-  if (reason !== "initial" && previousStore !== nextStore) {
-    globalVersion += 1;
-    emitAllListeners();
-  }
-});
 
 export function subscribeWorkbench(listener: Listener): () => void {
   listeners.add(listener);
@@ -172,50 +170,46 @@ function getBucketLayout(bucket: WorkbenchBucket): WorkbenchLayout {
 }
 
 /** 지금 대화의 배치. 같은 상태에는 같은 객체다. */
-export function getWorkbenchLayout(server?: ServerStore | null): WorkbenchLayout {
-  return getBucketLayout(resolveBucket(server).bucket);
+export function getWorkbenchLayout(): WorkbenchLayout {
+  return getBucketLayout(shown().bucket);
 }
 
-export function getWorkbenchKey(server?: ServerStore | null): string {
-  return resolveBucket(server).bucket.currentKey;
+export function getWorkbenchKey(): string {
+  return shown().bucket.currentKey;
 }
 
-export function getWorkbenchFocusedTileId(server?: ServerStore | null): string | null {
-  return resolveBucket(server).bucket.focusedTileId;
+export function getWorkbenchFocusedTileId(): string | null {
+  return shown().bucket.focusedTileId;
 }
 
 export function useWorkbenchLayout(): WorkbenchLayout {
-  const bucket = workbenchBucket.useActive();
-  const getSnapshot = useCallback(
-    () => getBucketLayout(bucket),
-    [bucket],
-  );
-  return useSyncExternalStore(subscribeWorkbench, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeWorkbench, getWorkbenchLayout, getWorkbenchLayout);
 }
 
 export function useWorkbenchFocusedTileId(): string | null {
-  const bucket = workbenchBucket.useActive();
-  const getSnapshot = useCallback(
-    () => bucket.focusedTileId,
-    [bucket],
-  );
-  return useSyncExternalStore(subscribeWorkbench, getSnapshot, () => null);
+  return useSyncExternalStore(subscribeWorkbench, getWorkbenchFocusedTileId, () => null);
 }
 
 /** 대화 칸이 보이는 대화를 알린다. 대화가 아닌 화면(새 세션·빈 칸)은 null — 그 자리의 Console 도구는 한 배치를 함께 쓴다. */
-export function setWorkbenchConversation(key: string | null, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function setWorkbenchConversation(key: string | null, server: ServerStore | null): void {
+  const place = key === null ? null : server;
+  const moved = place !== shownServer;
+  shownServer = place;
+  const { bucket } = shown();
   const next = key && !bucket.forgottenKeys.has(key) ? key : NON_CONVERSATION_KEY;
-  if (next === bucket.currentKey) return;
+  if (next === bucket.currentKey) {
+    if (moved) notifyBucket(bucket);
+    return;
+  }
   bucket.currentKey = next;
   bucket.focusedTileId = null;
   bucket.pendingClose = null;
-  notifyBucket(bucket, server);
+  notifyBucket(bucket);
 }
 
 /** 삭제된 대화의 읽기·보류 저장도 폐기한다. 서버 삭제를 빈 배치 쓰기로 흉내 내지 않는다. */
-export function forgetWorkbenchConversation(key: string, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function forgetWorkbenchConversation(key: string, server: ServerStore | null): void {
+  const bucket = workbenchBucket.of(server);
   bucket.forgottenKeys.add(key);
   bucket.layouts.delete(key);
   bucket.parkedPanes.delete(key);
@@ -231,16 +225,15 @@ export function forgetWorkbenchConversation(key: string, targetServer?: ServerSt
     bucket.focusedTileId = null;
     bucket.pendingClose = null;
   }
-  notifyBucket(bucket, server);
+  notifyBucket(bucket);
 }
 
 /** 대화를 떠날 때 보이던 레일 페인을 서버 버킷에 보관한다. 빈 목록은 엔트리를 지운다. */
 export function setWorkbenchParkedPanes(
   key: string,
   panes: readonly WorkbenchParkedPane[],
-  targetServer?: ServerStore | null,
 ): void {
-  const { bucket } = resolveBucket(targetServer);
+  const { bucket } = shown();
   if (panes.length === 0 || bucket.forgottenKeys.has(key)) {
     bucket.parkedPanes.delete(key);
     return;
@@ -248,11 +241,8 @@ export function setWorkbenchParkedPanes(
   bucket.parkedPanes.set(key, panes);
 }
 
-export function getWorkbenchParkedPanes(
-  key: string,
-  targetServer?: ServerStore | null,
-): readonly WorkbenchParkedPane[] | undefined {
-  return resolveBucket(targetServer).bucket.parkedPanes.get(key);
+export function getWorkbenchParkedPanes(key: string): readonly WorkbenchParkedPane[] | undefined {
+  return shown().bucket.parkedPanes.get(key);
 }
 
 // ── 저장 ──────────────────────────────────────────────────────────────────
@@ -304,7 +294,7 @@ function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerSto
         bucket.pendingClose = closeByKey.get(activeKey) ?? null;
         bucket.replayingChanges = false;
       }
-      notifyBucket(bucket, server);
+      notifyBucket(bucket);
     }, () => {
       if (bucket.disposed || capturedGeneration !== bucket.loadGeneration) return;
       // 이미 읽은 배치가 있으면 유지하고, 첫 읽기 실패만 idle로 되돌린다.
@@ -313,9 +303,15 @@ function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerSto
 }
 
 /** 서버의 배치를 먼저 읽고, 기다리던 조작을 그 배치 위에 순서대로 적용한다. 읽기 실패를 빈 배치로 저장하지 않는다. */
-export function loadWorkbenchLayouts(targetServer?: ServerStore | null, options?: { readonly force?: boolean }): void {
-  const { bucket, server } = resolveBucket(targetServer);
-  loadWorkbenchLayoutsInBucket(bucket, server, options?.force === true);
+export function loadWorkbenchLayouts(): void {
+  const { bucket, server } = shown();
+  loadWorkbenchLayoutsInBucket(bucket, server);
+}
+
+/** 다시 이어진 머신의 배치를 다시 읽는다. 한 번도 읽지 않은 머신은 그 대화를 열 때 읽는다. */
+export function reloadWorkbenchLayouts(server: ServerStore): void {
+  const bucket = workbenchBucket.of(server);
+  if (bucket.loadState !== "idle" || server === shown().server) loadWorkbenchLayoutsInBucket(bucket, server, true);
 }
 
 function deferUntilLoaded(bucket: WorkbenchBucket, server: ServerStore | null, apply: () => void): boolean {
@@ -361,9 +357,11 @@ function flushWorkbenchSavesInBucket(bucket: WorkbenchBucket, server: ServerStor
 }
 
 /** 모아 둔 배치를 지금 쓴다. 실패해도 화면의 배치는 그대로다 — 다음 변경이 다시 쓴다. */
-export function flushWorkbenchSaves(targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
-  flushWorkbenchSavesInBucket(bucket, server);
+export function flushWorkbenchSaves(): void {
+  for (const server of getFleetMachines()) {
+    const bucket = workbenchBucket.peek(server);
+    if (bucket) flushWorkbenchSavesInBucket(bucket, server);
+  }
 }
 
 /** 저장하는 모양 — 펼침은 남기되(재시작 뒤에도 돌아온다) 화면 상태(포커스)는 싣지 않는다. */
@@ -386,7 +384,7 @@ function commit(
   else map.set(key, next);
   bucket.layouts = map;
   if (options.persist !== false) scheduleSave(bucket, server, key);
-  notifyBucket(bucket, server);
+  notifyBucket(bucket);
 }
 
 // ── 순수 조작 ─────────────────────────────────────────────────────────────
@@ -565,8 +563,8 @@ function openWorkbenchTileInBucket(
 }
 
 /** 칸을 연다. 같은 출처는 재사용한다(표면은 params 를 갈아탄다). 수화 전에는 후속 조작용 임시 id, 수화 뒤 자리가 없으면 null. */
-export function openWorkbenchTile(source: WorkbenchTileSource, options: OpenTileOptions = {}, targetServer?: ServerStore | null): string | null {
-  const { bucket, server } = resolveBucket(targetServer);
+export function openWorkbenchTile(source: WorkbenchTileSource, options: OpenTileOptions = {}): string | null {
+  const { bucket, server } = shown();
   return openWorkbenchTileInBucket(bucket, server, source, options);
 }
 
@@ -637,24 +635,19 @@ export function bindWorkbenchCloseGuard(guard: CloseGuard): () => void {
 }
 
 export function useWorkbenchPendingClose(): { readonly tileId: string; readonly message: string } | null {
-  const bucket = workbenchBucket.useActive();
-  const getSnapshot = useCallback(
-    () => bucket.pendingClose,
-    [bucket],
-  );
-  return useSyncExternalStore(subscribeWorkbench, getSnapshot, () => null);
+  return useSyncExternalStore(subscribeWorkbench, () => shown().bucket.pendingClose, () => null);
 }
 
 function askBeforeClose(bucket: WorkbenchBucket, server: ServerStore | null, tileId: string, message: string): void {
   bucket.pendingClose = { tileId, message };
-  notifyBucket(bucket, server);
+  notifyBucket(bucket);
 }
 
 export function cancelWorkbenchClose(): void {
-  const { bucket, server } = resolveBucket();
+  const { bucket, server } = shown();
   if (bucket.pendingClose === null) return;
   bucket.pendingClose = null;
-  notifyBucket(bucket, server);
+  notifyBucket(bucket);
 }
 
 function closeWorkbenchTileInBucket(
@@ -698,8 +691,8 @@ function closeWorkbenchTileInBucket(
  * 칸을 닫는다. 사람이 닫는 길이면 먼저 물을 말이 있는지 보고, 있으면 칸이 한 줄로 묻는다(`confirmed`로 다시 부르면 닫는다).
  * 표면이 스스로 부르는 `close()`와 확인을 마친 닫기는 묻지 않는다.
  */
-export function closeWorkbenchTile(tileId: string, options: { readonly confirmed?: boolean } = {}, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function closeWorkbenchTile(tileId: string, options: { readonly confirmed?: boolean } = {}): void {
+  const { bucket, server } = shown();
   closeWorkbenchTileInBucket(bucket, server, tileId, options);
 }
 
@@ -717,11 +710,11 @@ function focusWorkbenchTileInBucket(bucket: WorkbenchBucket, server: ServerStore
   }
   if (bucket.focusedTileId === tileId) return;
   bucket.focusedTileId = tileId;
-  notifyBucket(bucket, server);
+  notifyBucket(bucket);
 }
 
-export function focusWorkbenchTile(tileId: string | null, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function focusWorkbenchTile(tileId: string | null): void {
+  const { bucket, server } = shown();
   focusWorkbenchTileInBucket(bucket, server, tileId);
 }
 
@@ -735,8 +728,8 @@ function setWorkbenchExpandedInBucket(bucket: WorkbenchBucket, server: ServerSto
   commit(bucket, server, { ...layout, expandedTileId: tileId });
 }
 
-export function setWorkbenchExpanded(tileId: string | null, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function setWorkbenchExpanded(tileId: string | null): void {
+  const { bucket, server } = shown();
   setWorkbenchExpandedInBucket(bucket, server, tileId);
 }
 
@@ -756,8 +749,8 @@ function replaceWorkbenchTileParamsInBucket(
   commit(bucket, server, replaceTile(layout, tileId, { ...found.tile, params: clean }));
 }
 
-export function replaceWorkbenchTileParams(tileId: string, params: Readonly<Record<string, string>>, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function replaceWorkbenchTileParams(tileId: string, params: Readonly<Record<string, string>>): void {
+  const { bucket, server } = shown();
   replaceWorkbenchTileParamsInBucket(bucket, server, tileId, params);
 }
 
@@ -774,8 +767,8 @@ function setWorkbenchSplitRatioInBucket(
   commit(bucket, server, { ...layout, splitRatio: next }, options);
 }
 
-export function setWorkbenchSplitRatio(ratio: number | null, options: { readonly persist?: boolean } = {}, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function setWorkbenchSplitRatio(ratio: number | null, options: { readonly persist?: boolean } = {}): void {
+  const { bucket, server } = shown();
   setWorkbenchSplitRatioInBucket(bucket, server, ratio, options);
 }
 
@@ -792,8 +785,8 @@ function setWorkbenchBelowRatioInBucket(
   commit(bucket, server, { ...layout, belowRatio: next }, options);
 }
 
-export function setWorkbenchBelowRatio(ratio: number | null, options: { readonly persist?: boolean } = {}, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function setWorkbenchBelowRatio(ratio: number | null, options: { readonly persist?: boolean } = {}): void {
+  const { bucket, server } = shown();
   setWorkbenchBelowRatioInBucket(bucket, server, ratio, options);
 }
 
@@ -827,9 +820,8 @@ export function setWorkbenchWeights(
   target: { readonly area: "columns" } | { readonly area: "column"; readonly column: number } | { readonly area: "below" },
   weights: readonly number[],
   options: { readonly persist?: boolean } = {},
-  targetServer?: ServerStore | null,
 ): void {
-  const { bucket, server } = resolveBucket(targetServer);
+  const { bucket, server } = shown();
   setWorkbenchWeightsInBucket(bucket, server, target, weights, options);
 }
 
@@ -839,8 +831,8 @@ function persistWorkbenchInBucket(bucket: WorkbenchBucket, server: ServerStore |
 }
 
 /** 끌기가 끝났다 — 그 사이 따라간 값을 쓴다. */
-export function persistWorkbench(targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function persistWorkbench(): void {
+  const { bucket, server } = shown();
   persistWorkbenchInBucket(bucket, server);
 }
 
@@ -867,20 +859,20 @@ function isWorkbenchShownInBucket(bucket: WorkbenchBucket, predicate: (tile: Wor
   return workbenchTiles(layout).some((tile) => predicate(tile) && isTileShown(layout, tile));
 }
 
-export function isWorkbenchEntryShown(entryId: string, targetServer?: ServerStore | null): boolean {
-  return isWorkbenchShownInBucket(resolveBucket(targetServer).bucket, (tile) => tile.kind === "entry" && tile.entryId === entryId);
+export function isWorkbenchEntryShown(entryId: string): boolean {
+  return isWorkbenchShownInBucket(shown().bucket, (tile) => tile.kind === "entry" && tile.entryId === entryId);
 }
 
-export function isWorkbenchSurfaceShown(surfaceId: string, targetServer?: ServerStore | null): boolean {
-  return isWorkbenchShownInBucket(resolveBucket(targetServer).bucket, (tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
+export function isWorkbenchSurfaceShown(surfaceId: string): boolean {
+  return isWorkbenchShownInBucket(shown().bucket, (tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
 }
 
-export function openWorkbenchEntry(entryId: string, targetServer?: ServerStore | null): void {
-  openWorkbenchTile({ kind: "entry", entryId }, {}, targetServer);
+export function openWorkbenchEntry(entryId: string): void {
+  openWorkbenchTile({ kind: "entry", entryId });
 }
 
-export function closeWorkbenchEntry(entryId: string, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function closeWorkbenchEntry(entryId: string): void {
+  const { bucket, server } = shown();
   closeWhereInBucket(bucket, server, (tile) => tile.kind === "entry" && tile.entryId === entryId);
 }
 
@@ -894,16 +886,16 @@ function toggleWorkbenchEntryInBucket(bucket: WorkbenchBucket, server: ServerSto
 }
 
 /** 보이는 칸은 닫고, 없거나 다른 칸에 가려 있으면 연다. 가려진 칸은 다시 열기 경로가 펼침을 접고 초점을 준다. */
-export function toggleWorkbenchEntry(entryId: string, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function toggleWorkbenchEntry(entryId: string): void {
+  const { bucket, server } = shown();
   toggleWorkbenchEntryInBucket(bucket, server, entryId);
 }
 
 // ── 확대 표면 호스트 ──────────────────────────────────────────────────────
 
 /** 지금 대화의 표면 칸 — 확대 표면 스토어가 호스트 상태로 읽는다. 같은 상태에는 같은 객체다. */
-export function getWorkbenchSurfaceSnapshot(targetServer?: ServerStore | null): SurfaceSnapshot {
-  const { bucket } = resolveBucket(targetServer);
+export function getWorkbenchSurfaceSnapshot(): SurfaceSnapshot {
+  const { bucket } = shown();
   if (bucket.surfaceSnapshotVersion === bucket.version) return bucket.surfaceSnapshot;
   bucket.surfaceSnapshotVersion = bucket.version;
   const instances = workbenchTiles(getBucketLayout(bucket)).flatMap((tile) => tile.kind === "surface"
@@ -921,18 +913,18 @@ export function getWorkbenchSurfaceSnapshot(targetServer?: ServerStore | null): 
   return bucket.surfaceSnapshot;
 }
 
-export function openWorkbenchSurface(request: ExpandedSurfaceOpenRequest, targetServer?: ServerStore | null): string {
+export function openWorkbenchSurface(request: ExpandedSurfaceOpenRequest): string {
   const params = request.params ?? {};
-  return openWorkbenchTile({ kind: "surface", surfaceId: request.surfaceId, params }, { reuse: request.mode !== "split" }, targetServer) ?? "";
+  return openWorkbenchTile({ kind: "surface", surfaceId: request.surfaceId, params }, { reuse: request.mode !== "split" }) ?? "";
 }
 
-export function closeWorkbenchSurfacesOf(surfaceId: string, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function closeWorkbenchSurfacesOf(surfaceId: string): void {
+  const { bucket, server } = shown();
   closeWhereInBucket(bucket, server, (tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
 }
 
-export function closeAllWorkbenchSurfaces(targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function closeAllWorkbenchSurfaces(): void {
+  const { bucket, server } = shown();
   closeWhereInBucket(bucket, server, (tile) => tile.kind === "surface");
 }
 
@@ -942,15 +934,15 @@ function revealWorkbenchConversationInBucket(bucket: WorkbenchBucket, server: Se
 }
 
 /** 대화를 드러낸다 — 펼친 칸을 접는다. */
-export function revealWorkbenchConversation(targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function revealWorkbenchConversation(): void {
+  const { bucket, server } = shown();
   revealWorkbenchConversationInBucket(bucket, server);
 }
 
 /** 테스트·핫 리로드 전용 — 현재 버킷 상태를 비운다. */
-export function resetWorkbenchForTest(targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
-  resetBucket(bucket);
+export function resetWorkbenchForTest(): void {
+  resetBucket(shown().bucket);
+  shownServer = null;
   globalVersion += 1;
-  if (server === getActiveServer()) emitAllListeners();
+  emitAllListeners();
 }

@@ -1,4 +1,3 @@
-import { useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { usePaneOverlay } from "../pane/use-pane-overlay.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
@@ -17,8 +16,10 @@ import { CORE_SHORTCUT_COMMANDS, shortcutCommandLabel, useShortcutOverrides } fr
 import { useDeviceDisplaySettingsStore } from "../../../../../features/settings/client/global-settings-store.js";
 import { useT } from "../../i18n/index.js";
 import { ReconnectButton } from "../components/reconnect-button.js";
-import { getState, subscribe } from "../../integration/store.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { subscribeViewedTheater, useViewedCommodoreId } from "../../integration/viewed-theater.js";
+import { useChromeState } from "../../hooks/use-store.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../integration/store.js";
+import { useMachine } from "../../runtime/machine-scope.js";
 import { sideBarOccupiedWidth, useSideBarState } from "../../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
 import type { ConnectionState } from "../../integration/types.js";
 import { resolveConsoleLanguage } from "../../../../../features/updates/client/whatsnew-i18n.js";
@@ -81,8 +82,10 @@ function declaredWidthOf(binding: RailEntryBinding | null): number {
 // 부모(ObjectiveRecords)는 운영 상태가 바뀔 때마다 다시 그린다 — 받는 값이 그대로면 레일(과 열린 패널 본문)은 따라 그리지 않는다.
 export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjective, header, panelClassName, panelStyle, reservedArenaWidth = 148, hidden = false }: RightRailProps) {
   const t = useT();
-  const connection = useSyncExternalStore(subscribe, () => getState().connection, () => "connecting" as const);
-  const connectionLostAt = useSyncExternalStore(subscribe, () => getState().connectionLostAt, () => null);
+  const server = useMachine();
+  const subscribeState = useCallback((listener: () => void) => subscribeServerConsoleState(server, listener), [server]);
+  const connection = useSyncExternalStore(subscribeState, () => getServerConsoleState(server).connection, () => "connecting" as const);
+  const connectionLostAt = useSyncExternalStore(subscribeState, () => getServerConsoleState(server).connectionLostAt, () => null);
   const baseCtx = useRailPanelContext(theaterId, api, onLaunchObjective);
   const language = baseCtx.language;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -215,15 +218,8 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
   }, [activePanelId, overlayDetails, overlayAtRailEnd, overlayInRail, requestedExtraWidth, slotWidth]);
   useLayoutEffect(() => () => reportDetailOverlayLeft(null), []);
 
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const prevServerKeyRef = useRef(activeServerKey);
   const lastPanelRef = useRef<string | null>(null);
   const overlayReturnRef = useRef<{ id: string; previous: string | null; occupied: number } | null>(null);
-  if (prevServerKeyRef.current !== activeServerKey) {
-    prevServerKeyRef.current = activeServerKey;
-    overlayReturnRef.current = null;
-    lastPanelRef.current = activePanelId;
-  }
   if (wholeOverlay && activePanelId !== overlayReturnRef.current?.id) {
     overlayReturnRef.current = { id: activePanelId!, previous: lastPanelRef.current, occupied: getRailStoreSnapshot().railOccupiedPx };
   }
@@ -418,11 +414,11 @@ export function useRailPanelContext(
   const t = useT();
   const theaterFallback = t("rail.theater.fallback");
   const theaterLabel = useSyncExternalStore(
-    subscribe,
+    subscribeViewedTheater,
     () => theaterLabelOf(commodoreId, theaterId, theaterFallback),
     () => theaterFallback,
   );
-  const theme = useSyncExternalStore(subscribe, () => getState().activeTheme, () => "dark" as const);
+  const theme = useChromeState().activeTheme;
   const displaySettings = useDeviceDisplaySettingsStore();
   const language = resolveConsoleLanguage(displaySettings.state?.language ?? "auto");
   return useMemo(() => ({
@@ -582,6 +578,7 @@ interface RailPanelBodyProps {
 // pane 계약의 RailSurface가 소유한다(#957) — 이 껍데기는 stale 덮개와 포커스 복원만 진다.
 const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, connectionLostAt, language, overlayDetails }: RailPanelBodyProps) {
   const t = useT();
+  const server = useMachine();
   const connectionLostTime = connectionLostAt === null ? "" : new Date(connectionLostAt).toLocaleTimeString(language);
   const staleVisible = connection !== "live" && connectionLostAt !== null;
   const panelBodyRef = useRef<HTMLDivElement>(null);
@@ -626,7 +623,6 @@ const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, co
 
   // 독점 섹션도 region이다. 설정은 탭이 아니라 문(톱니 토글)이 열므로 문을 라벨로
   // 삼고, 나머지 섹션은 자기 레일 탭(rail-tab-*)을 라벨로 삼는다.
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const doorSurface = binding.entry.id === SETTINGS_RAIL_ENTRY_ID;
   return (
     <div
@@ -639,7 +635,7 @@ const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, co
     >
       <div ref={panelContentRef} className="right-rail-panel-content" inert={staleVisible || undefined}>
         <RailSurface
-          key={`${activeServerKey}:${binding.entry.id}`}
+          key={binding.entry.id}
           binding={binding}
           overlayDetails={overlayDetails}
           theaterId={ctx.theaterId}
@@ -658,7 +654,7 @@ const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, co
         <div ref={staleVeilRef} className="right-rail-stale-veil">
           <strong>{t("chrome.link.staleHeadline")}</strong>
           <span>{t("chrome.link.staleDetail", { time: connectionLostTime })}</span>
-          <ReconnectButton buttonRef={reconnectButtonRef} />
+          {server ? <ReconnectButton server={server} buttonRef={reconnectButtonRef} /> : null}
         </div>
       ) : null}
     </div>

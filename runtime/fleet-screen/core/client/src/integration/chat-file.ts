@@ -1,10 +1,9 @@
 import { CHAT_FILE_PREVIEW_PATH, isChatDocument, type ChatFilePreview } from "@fleet-console/protocol/features/execution/shared/chat-file";
 import type { OpenFileRequest, OpenResult } from "../../../../features/workbench/shared/navigation.js";
 import type { ShellSlot } from "../../../../slots/index.js";
-import type { ActiveServerAccess } from "../runtime/server-bucket.js";
+import type { ServerStore } from "../runtime/server-store.js";
 
-export async function openChatFile(request: OpenFileRequest, gesture: MouseEvent | KeyboardEvent | undefined, servers: ActiveServerAccess, shell?: ShellSlot): Promise<OpenResult> {
-  const server = servers.active();
+export async function openChatFile(request: OpenFileRequest, gesture: MouseEvent | KeyboardEvent | undefined, server: ServerStore | null, shell?: ShellSlot): Promise<OpenResult> {
   if (request.source !== "agent-chat" || !server || (!request.objectiveId && !request.commodoreId)) return { ok: false, reason: "no_handler" };
   const direct = gesture?.isTrusted && (gesture.type === "click" && "button" in gesture && gesture.button === 0
     || gesture.type === "keydown" && "key" in gesture && gesture.key === "Enter" && !gesture.repeat);
@@ -15,7 +14,6 @@ export async function openChatFile(request: OpenFileRequest, gesture: MouseEvent
   });
   if (!response.ok) return { ok: false, reason: response.status === 403 ? "outside_theater" : "unsupported" };
   const preview: ChatFilePreview = await response.json();
-  if (servers.active() !== server) return { ok: false, reason: "no_handler" };
   switch (preview.kind) {
     case "error": return { ok: false, reason: preview.reason };
     case "text": if (typeof preview.text === "string") return { ok: true, preview }; break;

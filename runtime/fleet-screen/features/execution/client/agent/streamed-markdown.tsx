@@ -1,6 +1,6 @@
 import { ObjectiveIcon, SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { createRoot } from "react-dom/client";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useOpenUIEntityAvatarRenderer, useOpenUIOpenPort } from "./openui-boundary.js";
 import { bindChatLinkTooltip } from "./chat-link-tooltip.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
@@ -171,7 +171,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
 }) {
   const inheritedResolveLink = useMarkdownLinkResolver();
   const openPort = useOpenUIOpenPort();
-  const server = useOptionalActiveServerStore();
+  const server = useMachine();
   const renderEntityAvatar = useOpenUIEntityAvatarRenderer();
   const internalPort = /(?:objective|commodore):/i.test(text) ? openPort : null;
   const resolveLink = React.useMemo<RenderMarkdownOptions["resolveLink"]>(() => {

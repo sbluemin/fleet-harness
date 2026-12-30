@@ -9,8 +9,7 @@ import {
   usePopupDismiss,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
 import { fetchObjectiveCatalog, OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../objective-records.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../../../models/client/components/launch-provider-glyphs.js";
 
@@ -84,9 +83,7 @@ export function SessionCoordinateMenu({
   /** 문맥을 줄이는 길 — `/compact`를 보낸다. */
   readonly onCompact: () => void;
 }) {
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerRef = React.useRef(activeServer);
-  activeServerRef.current = activeServer;
+  const server = useMachine();
   const t = getT(language);
   const mobile = useMobileSurface();
   const [open, setOpen] = React.useState(false);
@@ -101,12 +98,6 @@ export function SessionCoordinateMenu({
   const seenRequest = React.useRef(openRequest?.seq ?? 0);
 
   const loadedCatalogKeyRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    loadedCatalogKeyRef.current = null;
-    setGroups(null);
-    setBusy(false);
-    setFailed(false);
-  }, [activeServer]);
 
   const coordinates = readAgentChatSessionCoordinates(payload);
   const current = readCurrentPair(payload);
@@ -140,13 +131,12 @@ export function SessionCoordinateMenu({
   React.useEffect(() => {
     if (!open) return;
     setFailed(false);
-    const catalogKey = `${activeServer?.id ?? ""}:${catalogEpoch}`;
+    const catalogKey = `${server?.id ?? ""}:${catalogEpoch}`;
     if (loadedCatalogKeyRef.current === catalogKey) return;
     const abort = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
-    void fetchObjectiveCatalog(abort.signal, originStore)
+    void fetchObjectiveCatalog(abort.signal, server)
       .then((catalog) => {
-        if (abort.signal.aborted || originStore !== getActiveServer()) return;
+        if (abort.signal.aborted) return;
         const next: LaunchGroup[] = [];
         const seen = new Set<string>();
         for (const plugin of catalog) {
@@ -169,10 +159,10 @@ export function SessionCoordinateMenu({
         setGroups(next);
       })
       .catch(() => {
-        if (!abort.signal.aborted && originStore === getActiveServer()) setGroups([]);
+        if (!abort.signal.aborted) setGroups([]);
       });
     return () => abort.abort();
-  }, [open, catalogEpoch, activeServer]);
+  }, [open, catalogEpoch, server]);
 
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.
@@ -242,24 +232,22 @@ export function SessionCoordinateMenu({
 
   const apply = React.useCallback(async (next: AgentChatCoordinatePair) => {
     if (busy) return;
-    const originView = activeServer;
-    const originStore = activeServer ?? getActiveServer();
     setBusy(true);
     setFailed(false);
     try {
-      await changeAgentChatCoordinates(objectiveId, next, undefined, originStore);
+      await changeAgentChatCoordinates(objectiveId, next, undefined, server);
     } catch {
       // 거절이든 적용 실패든 세션은 지금 설정 그대로다. 창 초과는 행이 먼저 막으므로, 여기에는
       // 그 사이 문맥이 자란 경우만 온다.
-      if (activeServerRef.current === originView) setFailed(true);
+      setFailed(true);
     } finally {
-      if (activeServerRef.current === originView) setBusy(false);
+      setBusy(false);
     }
-  }, [busy, objectiveId, activeServer]);
+  }, [busy, objectiveId, server]);
 
   const cancelPending = React.useCallback(() => {
-    void cancelAgentChatCoordinates(objectiveId, undefined, activeServer ?? getActiveServer()).catch(() => undefined);
-  }, [objectiveId, activeServer]);
+    void cancelAgentChatCoordinates(objectiveId, undefined, server).catch(() => undefined);
+  }, [objectiveId, server]);
 
   const rows = (groups ?? []).flatMap((group) => group.rows);
   const targetRow = target ? rows.find((row) => row.launch.model === target.model) ?? null : null;

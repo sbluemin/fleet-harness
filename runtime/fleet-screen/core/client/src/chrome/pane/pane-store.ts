@@ -2,11 +2,11 @@ import { useSyncExternalStore } from "react";
 
 import type { PaneCloseContext, PaneMount, PaneOpenRequest, PaneRole } from "../../../../../features/workbench/shared/pane.js";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { getFleetLead, subscribeFleetLead } from "../../runtime/fleet.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
-import type { ServerStore } from "../../runtime/server-store.js";
 
 /**
- * 표면에 서 있는 페인 인스턴스들(`core:pane`, 서버별 `ServerStore.retain` 분리).
+ * 표면에 서 있는 페인 인스턴스들. 화면의 틀이라 함대의 대표에 하나만 둔다.
  *
  * primary 페인은 보통 여기 없다 — 엔트리가 열리면 그 엔트리의 primary가 자동으로 선다. 다만
  * primary가 `replaceParams`로 주소를 얻었거나 팔레트·딥링크가 착지 params를 먼저 심은 뒤에는
@@ -49,9 +49,8 @@ const buckets = createServerBucket<PaneStoreBucket>({
   },
 });
 
-function getBucket(targetStore?: ServerStore | null): PaneStoreBucket {
-  return buckets.current(targetStore);
-}
+const getBucket = (): PaneStoreBucket => buckets.of(getFleetLead());
+subscribeFleetLead(listeners.emit);
 
 function emit(bucket: PaneStoreBucket, next: PaneStoreState): void {
   bucket.state = next;
@@ -60,13 +59,8 @@ function emit(bucket: PaneStoreBucket, next: PaneStoreState): void {
 
 export const subscribePaneStore = listeners.subscribe;
 
-/** 활성 서버 전환 시 구독자가 새 서버의 페인 상태를 즉시 읽도록 알린다. */
-export function notifyPaneStoreActiveServerChanged(): void {
-  listeners.emit();
-}
-
-export function getPaneStoreSnapshot(targetStore?: ServerStore | null): PaneStoreState {
-  return getBucket(targetStore).state;
+export function getPaneStoreSnapshot(): PaneStoreState {
+  return getBucket().state;
 }
 
 /**
@@ -215,9 +209,9 @@ export function useFocusedPaneId(): string | null {
 
 /** 테스트 전용 — 모듈 스코프 상태를 초기화한다. */
 export function __resetPaneStoreForTests(): void {
-  const active = getBucket();
-  active.state = EMPTY_PANE_STATE;
-  active.instanceSeq = 0;
+  const bucket = getBucket();
+  bucket.state = EMPTY_PANE_STATE;
+  bucket.instanceSeq = 0;
   buckets.unbound.state = EMPTY_PANE_STATE;
   buckets.unbound.instanceSeq = 0;
 }

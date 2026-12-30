@@ -3,7 +3,7 @@
  *
  * - 최근 실행한 명령: 기기별 저장소(`storage.device`). 명령 홈의 첫 구역이
  *   이 목록이라, 빈 첫 실행에서는 구역 자체가 서지 않는다.
- * - 최근 포커스한 Objective: 서버별 세션 메모리(`core:palette-recent`). 검색 결과의 활성 Theater 묶음 안
+ * - 최근 포커스한 Objective: 서버별 세션 메모리(`core:palette-recent`). 검색 결과의 같은 Theater 묶음 안
  *   정렬만 바꾸므로 영속할 이유가 없고, 서버마다 독립적으로 유지한다.
  */
 
@@ -26,18 +26,14 @@ const buckets = createServerBucket<PaletteRecentBucket>({
   dispose: (bucket) => { bucket.recentObjectiveIds = []; },
 });
 
-function getBucket(targetStore?: ServerStore | null): PaletteRecentBucket {
-  return buckets.current(targetStore);
-}
-
-export function noteObjectiveFocused(objectiveId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function noteObjectiveFocused(objectiveId: string, server: ServerStore | null): void {
+  const bucket = buckets.of(server);
   bucket.recentObjectiveIds = [objectiveId, ...bucket.recentObjectiveIds.filter((id) => id !== objectiveId)].slice(0, 32);
 }
 
 /** 최근 포커스 순위. 모르는 Objective은 `Number.MAX_SAFE_INTEGER`라 정렬에서 뒤로 간다. */
-export function recentObjectiveRank(objectiveId: string, targetStore?: ServerStore | null): number {
-  const index = getBucket(targetStore).recentObjectiveIds.indexOf(objectiveId);
+export function recentObjectiveRank(objectiveId: string, server: ServerStore | null): number {
+  const index = buckets.of(server).recentObjectiveIds.indexOf(objectiveId);
   return index === -1 ? Number.MAX_SAFE_INTEGER : index;
 }
 

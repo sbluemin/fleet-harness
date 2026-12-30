@@ -3,18 +3,16 @@ import { useSyncExternalStore } from "react";
 import type { ExpandedSurfaceCloseContext, ExpandedSurfaceOpenRequest } from "../../../../../features/workbench/shared/expanded-surface.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 import type { KeyValueStore } from "../../runtime/screen-storage.js";
+import { getFleetLead, subscribeFleetLead } from "../../runtime/fleet.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
-import type { ServerStore } from "../../runtime/server-store.js";
 
 /**
- * 확대 표면 스토어(`core:expanded-surface`, 서버별 `ServerStore.retain` 분리) — 열린 페인의 순서 있는 목록과 폭 가중치를 소유한다.
+ * 확대 표면 스토어 — 열린 페인의 순서 있는 목록과 폭 가중치를 소유한다. 화면의 틀이라 함대의 대표에 하나만 둔다.
  *
  * 데스크톱 대화 화면에서는 이 목록이 아니라 **대화별 도구 작업대**가 표면을 세운다: 대화 칸이 서 있는 동안
  * `bindExpandedSurfaceHost`로 작업대를 묶으면 열기·닫기·조회가 모두 그 대화의 도구 칸으로 간다(공개 `surfaces` 능력의
  * 모양은 그대로다). 묶인 호스트가 없을 때(폰 배치·대화 화면이 내려간 동안)만 아래 목록이 쓰인다 — 그 사이 열린 표면은
  * 호스트가 다시 묶일 때 `takeUnhostedExpandedSurfaces`로 넘겨받는다.
- *
- * 활성 `ServerStore`가 묶여 있으면 `serverStore.sessionStorage`(`c:<id>:...`)에 서버별로 분리 저장한다.
  */
 
 export const EXPANDED_SURFACE_RETAIN_KEY = "core:expanded-surface";
@@ -119,9 +117,8 @@ const buckets = createServerBucket<ExpandedSurfaceBucket>({
   },
 });
 
-function getBucket(targetStore?: ServerStore | null): ExpandedSurfaceBucket {
-  return buckets.current(targetStore);
-}
+const getBucket = (): ExpandedSurfaceBucket => buckets.of(getFleetLead());
+subscribeFleetLead(listeners.emit);
 
 type CloseNotifier = (ctx: ExpandedSurfaceCloseContext) => void;
 let notifyClosed: CloseNotifier = () => undefined;
@@ -158,11 +155,6 @@ let host: ExpandedSurfaceHost | null = null;
 let releaseHost: (() => void) | null = null;
 
 function notifyListeners(): void {
-  listeners.emit();
-}
-
-/** 활성 서버 전환 시 구독자가 새 서버의 확대 표면 상태를 읽도록 깨운다. */
-export function notifyExpandedSurfacesActiveServerChanged(): void {
   listeners.emit();
 }
 
@@ -207,8 +199,7 @@ export function announceExpandedSurfacesClosed(instances: readonly ExpandedSurfa
 
 export const subscribeExpandedSurfaces = listeners.subscribe;
 
-export function getExpandedSurfaceState(targetStore?: ServerStore | null): ExpandedSurfaceState {
-  if (targetStore !== undefined) return getBucket(targetStore).state;
+export function getExpandedSurfaceState(): ExpandedSurfaceState {
   return host ? host.state() : getBucket().state;
 }
 
@@ -390,9 +381,9 @@ export function useExpandedSurfaces(): ExpandedSurfaceState {
 
 /** 테스트 전용 — 모듈 싱글턴을 초기 상태로 되돌린다. */
 export function resetExpandedSurfacesForTest(): void {
-  const active = getBucket();
-  active.state = EMPTY;
-  active.instanceSeq = 0;
+  const bucket = getBucket();
+  bucket.state = EMPTY;
+  bucket.instanceSeq = 0;
   buckets.unbound.state = EMPTY;
   buckets.unbound.instanceSeq = 0;
   releaseHost?.();

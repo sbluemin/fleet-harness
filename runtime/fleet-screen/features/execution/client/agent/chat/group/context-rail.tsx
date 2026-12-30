@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
+import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
 import { useConsoleLocale, useT } from "../../../../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "../../../../../commodore/client/avatars/avatar-accent.js";
 import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../commodore/client/avatars/avatars.js";
@@ -43,6 +44,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const ct = getCommodoreT(language);
+  const server = useMachine();
   const state = useConsoleState();
   const faceClusters = useConversationClusters();
   const clusters = useGroupClusters();
@@ -56,14 +58,14 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   useCommanderObjectivePanelState();
   const liveObjective = React.useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => (root ? findAnyObjective(root) : null),
+    () => (root ? findAnyObjective(root, server) : null),
     () => null,
   );
   const groupStatus = useGroupConversationStatus(
     rootRecord ?? { id: root ?? "", commodoreId: "", parentObjectiveId: undefined },
     nested.length > 0,
   );
-  // 첫 방문 서버의 그룹 판정 전에는 레일 구독이 소켓을 먼저 열지 않게 기다린다.
+  // 처음 읽는 머신의 그룹 판정 전에는 레일 구독이 소켓을 먼저 열지 않게 기다린다.
   const contexts = useParticipantContexts(root !== null && rootRecord !== null && groupStatus !== "unknown" ? root : null);
   const faceOf = (id: string, role: "commander" | "member") => {
     const record = state.nestedObjectiveRecords.find((item) => item.id === id) ?? state.objectiveRecords.find((item) => item.id === id);

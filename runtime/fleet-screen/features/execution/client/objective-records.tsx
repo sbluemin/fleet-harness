@@ -3,7 +3,7 @@ export { readObjectiveLaunch, wasObjectiveBornDormant } from "@fleet-console/pro
 
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export class ApiError extends Error {
@@ -24,50 +24,50 @@ export const OBJECTIVE_CATALOG_CHANGED_EVENT = "fleet:objective-catalog-changed"
 import { OBJECTIVE_DESCRIPTIONS_PATH, type ObjectiveDescriptionsResponse } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveArchiveReceipt, ObjectiveArchiveRestoreResult, ObjectiveArchiveSnapshot, ObjectiveDescription, ObjectivePurgeConfirmation, ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 
-async function archiveRequest<T>(path: string, body?: unknown, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<T> {
-  const response = await requestServer(`/api/v1/objectives/records${path}`, {
+async function archiveRequest<T>(path: string, body: unknown, signal: AbortSignal | undefined, server: ServerStore | null): Promise<T> {
+  const response = await requestTo(server, `/api/v1/objectives/records${path}`, {
     method: body === undefined ? "GET" : "POST",
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     signal,
-  }, targetStore ?? getActiveServer());
+  });
   const payload = await response.json();
   if (!response.ok) throw new ApiError(response.status, typeof payload?.error === "string" ? payload.error : "Objective archive request failed", payload);
   return payload as T;
 }
 
-export function archiveObjective(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveArchiveReceipt> {
-  return archiveRequest(`/${encodeURIComponent(objectiveId)}/archive`, {}, signal, targetStore);
+export function archiveObjective(objectiveId: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectiveArchiveReceipt> {
+  return archiveRequest(`/${encodeURIComponent(objectiveId)}/archive`, {}, signal, server);
 }
 export async function accessObjective(
   objectiveId: string,
-  intent: ObjectiveAccessIntent = "ensure-active",
-  signal?: AbortSignal,
-  targetStore?: ServerStore | null,
+  intent: ObjectiveAccessIntent,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<ObjectiveAccessResult> {
-  const result = await archiveRequest<ObjectiveAccessResult>(`/${encodeURIComponent(objectiveId)}/access`, { intent }, signal, targetStore);
+  const result = await archiveRequest<ObjectiveAccessResult>(`/${encodeURIComponent(objectiveId)}/access`, { intent }, signal, server);
   return { ...result, objectiveRecords: result.objectiveRecords.map(assertObjectiveRecord) };
 }
-export function restoreObjectiveCluster(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveAccessResult> {
-  return accessObjective(objectiveId, "ensure-active", signal, targetStore);
+export function restoreObjectiveCluster(objectiveId: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectiveAccessResult> {
+  return accessObjective(objectiveId, "ensure-active", signal, server);
 }
 export async function undoObjectiveArchive(
   receipt: Pick<ObjectiveArchiveReceipt, "targetId" | "archiveId">,
-  signal?: AbortSignal,
-  targetStore?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<ObjectiveAccessResult> {
-  const result = await archiveRequest<ObjectiveAccessResult>("/archive/undo", receipt, signal, targetStore);
+  const result = await archiveRequest<ObjectiveAccessResult>("/archive/undo", receipt, signal, server);
   return { ...result, objectiveRecords: result.objectiveRecords.map(assertObjectiveRecord) };
 }
-export async function describeObjective(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveDescription | null> {
-  const result = await archiveRequest<ObjectiveDescription | null>(`/${encodeURIComponent(objectiveId)}/describe`, undefined, signal, targetStore);
+export async function describeObjective(objectiveId: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectiveDescription | null> {
+  const result = await archiveRequest<ObjectiveDescription | null>(`/${encodeURIComponent(objectiveId)}/describe`, undefined, signal, server);
   return result ? { ...result, objectiveRecord: assertObjectiveRecord(result.objectiveRecord) } : null;
 }
 /** 개별 조회처럼 자식 ID의 설명은 부모 레코드를 담을 수 있다. 요청 ID로 응답 순서를 확인한다. */
-export async function describeObjectives(ids: readonly string[], store: ServerStore): Promise<readonly (ObjectiveDescription | null)[]> {
-  if (ids.length === 1) return [await describeObjective(ids[0]!, undefined, store)];
+export async function describeObjectives(ids: readonly string[], server: ServerStore): Promise<readonly (ObjectiveDescription | null)[]> {
+  if (ids.length === 1) return [await describeObjective(ids[0]!, undefined, server)];
   const query = new URLSearchParams();
   for (const id of ids) query.append("objectiveId", id);
-  const response = await requestServer(`${OBJECTIVE_DESCRIPTIONS_PATH}?${query}`, { method: "GET" }, store);
+  const response = await requestTo(server, `${OBJECTIVE_DESCRIPTIONS_PATH}?${query}`, { method: "GET" });
   if (!response.ok) throw new ApiError(response.status, "Objective descriptions request failed");
   const { descriptions } = await response.json() as ObjectiveDescriptionsResponse;
   if (!Array.isArray(descriptions) || descriptions.length !== ids.length) throw new ApiError(500, "Invalid objective descriptions");
@@ -77,33 +77,33 @@ export async function describeObjectives(ids: readonly string[], store: ServerSt
   });
 }
 
-export async function fetchObjectiveArchive(theaterId?: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveArchiveSnapshot> {
-  const result = await archiveRequest<ObjectiveArchiveSnapshot>(`/archive${theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : ""}`, undefined, signal, targetStore);
+export async function fetchObjectiveArchive(theaterId: string | undefined, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectiveArchiveSnapshot> {
+  const result = await archiveRequest<ObjectiveArchiveSnapshot>(`/archive${theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : ""}`, undefined, signal, server);
   return { ...result, entries: result.entries.map((entry) => ({ ...entry, objectiveRecord: assertObjectiveRecord(entry.objectiveRecord) })) };
 }
-export function previewObjectivePurge(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeConfirmation> {
-  return archiveRequest(`/archive/${encodeURIComponent(objectiveId)}/purge-preview`, undefined, signal, targetStore);
+export function previewObjectivePurge(objectiveId: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectivePurgeConfirmation> {
+  return archiveRequest(`/archive/${encodeURIComponent(objectiveId)}/purge-preview`, undefined, signal, server);
 }
-export function purgeArchivedObjectiveRecords(confirmation: ObjectivePurgeConfirmation, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeResult> {
-  return archiveRequest("/archive/purge", confirmation, signal, targetStore);
+export function purgeArchivedObjectiveRecords(confirmation: ObjectivePurgeConfirmation, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectivePurgeResult> {
+  return archiveRequest("/archive/purge", confirmation, signal, server);
 }
-export function previewObjectiveBatch(objectiveIds: readonly string[], signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeConfirmation> {
-  return archiveRequest("/archive/purge-preview", { objectiveIds }, signal, targetStore);
+export function previewObjectiveBatch(objectiveIds: readonly string[], signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectivePurgeConfirmation> {
+  return archiveRequest("/archive/purge-preview", { objectiveIds }, signal, server);
 }
-export function undoObjectivePurge(purgeId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeResult> {
-  return archiveRequest("/archive/purge-undo", { purgeId }, signal, targetStore);
+export function undoObjectivePurge(purgeId: string, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectivePurgeResult> {
+  return archiveRequest("/archive/purge-undo", { purgeId }, signal, server);
 }
 export async function restoreArchivedObjectiveRecords(
   confirmation: ObjectivePurgeConfirmation,
-  signal?: AbortSignal,
-  targetStore?: ServerStore | null,
+  signal: AbortSignal | undefined,
+  server: ServerStore | null,
 ): Promise<ObjectiveArchiveRestoreResult> {
-  const result = await archiveRequest<ObjectiveArchiveRestoreResult>("/archive/restore", confirmation, signal, targetStore);
+  const result = await archiveRequest<ObjectiveArchiveRestoreResult>("/archive/restore", confirmation, signal, server);
   return { ...result, objectiveRecords: result.objectiveRecords.map(assertObjectiveRecord) };
 }
 
-export async function fetchObjectiveCatalog(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveCatalogPlugin[]> {
-  const response = await requestServer("/api/v1/objectives/records/catalog", { signal }, targetStore ?? getActiveServer());
+export async function fetchObjectiveCatalog(signal: AbortSignal | undefined, server: ServerStore | null): Promise<readonly ObjectiveCatalogPlugin[]> {
+  const response = await requestTo(server, "/api/v1/objectives/records/catalog", { signal });
   if (!response.ok) throw new ApiError(response.status, `Objective catalog request failed: ${response.status}`);
   const payload = await response.json() as { readonly plugins?: unknown };
   return Array.isArray(payload.plugins) ? payload.plugins.map(readCatalogPlugin).filter((plugin): plugin is ObjectiveCatalogPlugin => plugin !== null) : [];

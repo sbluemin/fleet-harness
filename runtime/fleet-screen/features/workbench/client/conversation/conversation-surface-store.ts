@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { getConversationMachine, moveConversation } from "../../../../core/client/src/runtime/conversation-machine.js";
+import { moveConversation } from "../../../../core/client/src/runtime/conversation-machine.js";
 import { getFleetLead, subscribeFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
@@ -93,6 +93,8 @@ export function useConversationSurface(): ConversationSurfaceSelection | null {
 
 /** 삭제한 대화 대신 다른 수신자를 자동으로 고르지 않는다. 명시적인 대화 열기만 이 상태를 푼다. */
 export function clearConversationStage(): void {
+  // 연 대화가 없으면 대화 칸은 함대의 대표를 읽는다.
+  moveConversation(getFleetLead());
   const bucket = getBucket();
   bucket.emptyStage = true;
   clearBucket(bucket);
@@ -113,11 +115,11 @@ export function resumeConversationStage(): void {
   emit();
 }
 
-/** `server`는 이 대화가 사는 머신이다. 생략하면 지금 대화의 머신에 연다. */
+/** `server`는 이 대화가 사는 머신이다. */
 export function openConversationSurface(
   surfaceId: string,
-  params: Readonly<Record<string, unknown>> = {},
-  server: ServerStore | null = getConversationMachine(),
+  params: Readonly<Record<string, unknown>>,
+  server: ServerStore | null,
 ): boolean {
   moveConversation(server);
   const bucket = getBucket();

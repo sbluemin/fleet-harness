@@ -24,8 +24,7 @@ import type { ChatConsoleCommand } from "./composer-deck.js";
 import { fetchAgentCliStatus, readAgentChatCatalog } from "../api.js";
 import { CommodoreCliGate, cliGateBlocks, useCliStatusProbe } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { claimComposerKeyboardFocus } from "./composer-keyboard-focus.js";
 import { drainComposerInbox, subscribeComposerInbox } from "./composer-inbox.js";
@@ -124,11 +123,11 @@ export function AgentChatComposer({
   const t = getT(language);
   const cliT = getCommodoreT(language);
   const ct = composerT(language);
-  const activeServer = useOptionalActiveServerStore();
-  const cliScopeKey = activeServer ? `${activeServer.id}:${context.objectiveId}` : context.objectiveId;
+  const server = useMachine();
+  const cliScopeKey = server ? `${server.id}:${context.objectiveId}` : context.objectiveId;
   const readCliStatus = React.useCallback(
-    () => fetchAgentCliStatus(context.objectiveId, activeServer ?? getActiveServer()),
-    [activeServer, context.objectiveId],
+    () => fetchAgentCliStatus(context.objectiveId, server),
+    [server, context.objectiveId],
   );
   const cli = useCliStatusProbe(`${cliScopeKey}:${readObjectiveLaunch(context.objectiveRecord).model ?? ""}`, !disabled, cliFailure, readCliStatus);
   const cliBlocked = !disabled && cliGateBlocks(cli.status);
@@ -137,7 +136,7 @@ export function AgentChatComposer({
   const beginSend = React.useContext(SentBubbleContext);
   useConversationDockHeight(composerRef);
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const draftState = getComposerDraft(context.objectiveId, activeServer ?? undefined);
+  const draftState = getComposerDraft(context.objectiveId, server);
   const { text: draft, attachments, attachmentNotice, quotes, sending, sentEpoch, failed } = React.useSyncExternalStore(draftState.subscribe, draftState.read, draftState.read);
   const setDraft = draftState.setText;
   const [queueRejection, setQueueRejection] = React.useState<QueueRejection | null>(null);
@@ -285,12 +284,6 @@ export function AgentChatComposer({
   const rawQuery = rawToken === null ? null : `${rawToken.kind}:${rawToken.query}`;
   React.useEffect(() => { setDeckDismissed(false); }, [rawQuery]);
 
-  React.useEffect(() => {
-    setCatalog(null);
-    setCatalogTried(false);
-    fetchedEpoch.current = null;
-  }, [activeServer]);
-
   // 덱이 처음 열릴 때 한 번만 읽는다. 이 요청이 자식을 여는 쪽이므로(결정: 첫 `/`에 세션을 연다)
   // 사용자가 묻지 않았는데 미리 부르지 않는다.
   React.useEffect(() => {
@@ -300,22 +293,21 @@ export function AgentChatComposer({
     // 캐시를 버리는 것만으로는 여기까지 오지 않는다.
     if (catalog !== null && fetchedEpoch.current === catalogEpoch) return;
     const abort = new AbortController();
-    const originStore = activeServer ?? getActiveServer();
     // 판본은 **받아 낸 사본에만** 붙인다. 요청 전에 적으면, 그 요청이 빈손으로 돌아왔을 때
     // (404·409는 이 API의 정상 응답이다) 옛 사본이 새 판본의 것으로 둔갑해 다시 물어볼 길이 없다.
     const requestedEpoch = catalogEpoch;
-    void readAgentChatCatalog(context.objectiveId, abort.signal, originStore)
+    void readAgentChatCatalog(context.objectiveId, abort.signal, server)
       .then((value) => {
-        if (!value || abort.signal.aborted || originStore !== getActiveServer()) return;
+        if (!value || abort.signal.aborted) return;
         setCatalog(value);
         fetchedEpoch.current = requestedEpoch;
       })
       .catch(() => {})
       .finally(() => {
-        if (!abort.signal.aborted && originStore === getActiveServer()) setCatalogTried(true);
+        if (!abort.signal.aborted) setCatalogTried(true);
       });
     return () => abort.abort();
-  }, [context.objectiveId, deckOpen, catalog, catalogEpoch, activeServer]);
+  }, [context.objectiveId, deckOpen, catalog, catalogEpoch, server]);
 
   const deckId = `agent-chat-deck-${context.objectiveId}`;
   const deckOptionId = React.useCallback((index: number) => `${deckId}-opt-${index}`, [deckId]);
@@ -331,7 +323,7 @@ export function AgentChatComposer({
     switch (command.target) {
       case "context":
         // 컨텍스트 창은 대화 옆 레일이 그린다 — 이 세션의 카드를 펼친다.
-        revealContextCard(context.objectiveId);
+        revealContextCard(context.objectiveId, server);
         return t("terminal.chat.consoleContextOpened");
       // 메뉴가 열리는 것 자체가 답이다. 알림은 좌표 자리를 빌려 서므로, 여기서 말하면 방금 연
       // 메뉴의 닻인 좌표를 알림이 가려 메뉴가 서지 못한다.
@@ -345,7 +337,7 @@ export function AgentChatComposer({
       default:
         return "";
     }
-  }, [context.objectiveId, onOpenCoordinates, t]);
+  }, [context.objectiveId, onOpenCoordinates, server, t]);
 
   // `override`는 덱이 확정한 문면이다. 상태 갱신은 배치되므로 방금 고른 항목을 `setDraft` 뒤에
   // 그냥 보내면 이 클로저가 **직전** 초안을 읽는다 — 보낼 문면을 인자로 받아야 그 한 틱이 안전하다.
@@ -410,14 +402,14 @@ export function AgentChatComposer({
   // 수신함 — Objective Browser 가 맡긴 스크린샷을 붙여넣기와 같은 길로 이 컴포저에 세운다. 보내지는 않는다.
   React.useEffect(() => {
     const take = () => {
-      const entries = drainComposerInbox(context.objectiveId, activeServer ?? undefined);
+      const entries = drainComposerInbox(context.objectiveId, server);
       if (entries.length === 0) return;
       addFiles(entries.flatMap((entry) => entry.files));
       inputRef.current?.focus();
     };
     take();
-    return subscribeComposerInbox(context.objectiveId, take, activeServer ?? undefined);
-  }, [context.objectiveId, addFiles, activeServer]);
+    return subscribeComposerInbox(context.objectiveId, take, server);
+  }, [context.objectiveId, addFiles, server]);
 
   // 다른 표면(파일 문서)이 인용을 붙이면 커서가 이 입력창으로 온다 — 다음 할 일은 지시를 쓰는 것이다. 처음 서는 순간의
   // 이미 있던 칩은 초점을 가져가지 않는다.

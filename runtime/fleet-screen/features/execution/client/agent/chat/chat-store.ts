@@ -1,8 +1,7 @@
 import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
 import {
   isNoActiveConnectionError,
   isSocketOpenError,
@@ -54,7 +53,7 @@ const COMMAND_WAIT_MS = 8_000;
  * 그려지므로 live로 남긴다.
  */
 export function useAgentChatStream(objectiveId: string, live = true): AgentChatViewState {
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const [connection, setConnection] = React.useState<AgentChatConnection>(live ? "connecting" : "idle");
   const [log, setLog] = React.useState<AgentChatLogState>(initialAgentChatLogState);
   const sessionRef = React.useRef<ChatSocketSession | null>(null);
@@ -78,7 +77,7 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
     });
     const session = createChatSocketSession({
       objectiveId,
-      serverStore: activeServer,
+      server,
       onConnection: (next) => {
         // 서버는 접속마다 보유 저널을 처음부터 되쓴다. 채팅 출생은 replay-start를 남기지
         // 않고, JOURNAL_CAP에 걸린 세션은 그 마커가 앞에서 잘린다. 열릴 때 비우지 않으면
@@ -106,7 +105,7 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
       session.dispose();
       if (sessionRef.current === session) sessionRef.current = null;
     };
-  }, [objectiveId, live, activeServer]);
+  }, [objectiveId, live, server]);
 
   const stopTurn = React.useCallback(async () => {
     await sessionRef.current?.send({ type: "stop" });
@@ -144,9 +143,9 @@ interface ChatSocketSessionOptions {
   readonly objectiveId: string;
   readonly onConnection: (connection: AgentChatConnection) => void;
   readonly onEvent: (raw: string) => void;
-  /** 명시적 서버 스토어(지정 시 이 서버의 소켓과 재개방 대기를 직접 사용; 생략 시 생성 시점의 `getActiveServer()`로 고정). */
-  readonly serverStore?: ServerStore | null;
-  /** 선택적 소켓 열기 주입(기본: `serverStore.socket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  /** 이 대화가 사는 머신. 소켓을 열고 다시 열리기를 기다린다. */
+  readonly server: ServerStore | null;
+  /** 선택적 소켓 열기 주입(기본: `server.socket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
   readonly openSocket?: ChatSocketOpener;
 }
 
@@ -171,11 +170,11 @@ function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<
 
 export function createChatSocketSession(options: ChatSocketSessionOptions): ChatSocketSession {
   const abort = new AbortController();
-  const serverStore = options.serverStore ?? getActiveServer();
+  const { server } = options;
   const openSocket: ChatSocketOpener = options.openSocket
     ?? ((kind, fields) => {
-      if (!serverStore) return Promise.reject(new NoActiveConnectionError());
-      return serverStore.socket(kind, fields);
+      if (!server) return Promise.reject(new NoActiveConnectionError());
+      return server.socket(kind, fields);
     });
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let socket: SocketLike | null = null;
@@ -277,8 +276,8 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
             options.onEvent(JSON.stringify({ seq: 0, event: { kind: "error", code: error.code } }));
             return;
           }
-          if (error.kind === "unavailable" && !options.openSocket && serverStore && !serverStore.isOpen()) {
-            await waitForServerReopen(serverStore, abort.signal);
+          if (error.kind === "unavailable" && !options.openSocket && server && !server.isOpen()) {
+            await waitForServerReopen(server, abort.signal);
             waitedForReopen = true;
             reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
           }

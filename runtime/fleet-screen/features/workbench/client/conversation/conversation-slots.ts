@@ -1,5 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 import type { ClientNavigateCapability } from "../../shared/navigation.js";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
@@ -88,33 +90,30 @@ export function useConversationStandIn(): string | null {
 
 /**
  * 셸이 읽은 목표 묶음 — 탭 본문이 아바타 얼굴의 검토 대기·사람 차례·임무 완료를 다른 표면과 같은 사실로 고르게 한다.
- * 탭은 묶음 훅(플러그인 레지스트리)을 직접 가져오지 않고 이 자리에서 읽는다.
+ * 탭은 묶음 훅(플러그인 레지스트리)을 직접 가져오지 않고 이 자리에서 읽는다. 묶음은 그 대화의 머신에 둔다.
  */
-let clusters: readonly ObjectiveCluster[] = [];
+const NO_CLUSTERS: readonly ObjectiveCluster[] = [];
+const clusters = createServerBucket<{ list: readonly ObjectiveCluster[] }>({
+  key: "workbench:conversation-slots",
+  create: () => ({ list: NO_CLUSTERS }),
+});
 const clusterListeners = new Set<() => void>();
+const subscribeConversationClusters = (listener: () => void): (() => void) => {
+  clusterListeners.add(listener);
+  return () => { clusterListeners.delete(listener); };
+};
 
-export function publishConversationClusters(next: readonly ObjectiveCluster[]): void {
-  if (clusters === next) return;
-  clusters = next;
+export function publishConversationClusters(next: readonly ObjectiveCluster[], server: ServerStore | null): void {
+  const bucket = clusters.of(server);
+  if (bucket.list === next) return;
+  bucket.list = next;
   for (const listener of clusterListeners) listener();
 }
 
 export function useConversationClusters(): readonly ObjectiveCluster[] {
-  return useSyncExternalStore(
-    (listener) => { clusterListeners.add(listener); return () => { clusterListeners.delete(listener); }; },
-    () => clusters,
-    () => clusters,
-  );
+  const bucket = clusters.use();
+  return useSyncExternalStore(subscribeConversationClusters, () => bucket.list, () => bucket.list);
 }
-
-// 활성 서버 전환 시 현재 화면 상태만 동기 초기화한다(호스트 기능 등록 5종은 문서 수명으로 유지).
-// 초기화 도중 구독자를 동기 발화하면 아직 초기화되지 않은 다른 스토어(예: objectives-state)가
-// 옛 서버 id로 서버 조회를 쏘므로, 여기서는 값만 비우고 리스너는 부르지 않는다.
-registerConnectionSwitchReset("workbench:conversation-slots", () => {
-  subject = null;
-  standIn = null;
-  clusters = [];
-});
 
 function createConversationSlot<T>(empty: T) {
   let current = empty;
@@ -156,8 +155,6 @@ export interface ConversationBodyContext {
   readonly defaultBody: ReactNode;
   /** 기본 본문 대신 세운 글의 파일 링크 열기 — 기본 본문(Objective 본문)이 받는 것과 같은 창구. */
   readonly navigate: ClientNavigateCapability;
-  /** 이 대화의 Objective 브라우저 창을 연다(여는 일만) — 기본 본문의 링크 카드 「Objective 브라우저」 행과 같은 자리. 본문 Objective 이 브라우저를 내주지 않으면 없다. */
-  readonly openObjectiveBrowser?: () => void;
 }
 
 export type ConversationBodyRenderer = (context: ConversationBodyContext) => ReactNode | null;

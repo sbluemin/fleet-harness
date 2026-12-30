@@ -40,12 +40,12 @@ const composerInboxBucket = createServerBucket<ComposerInboxBucket>({
   dispose: disposeBucket,
 });
 
-function getBucket(targetStore?: ServerStore | null): ComposerInboxBucket {
-  return composerInboxBucket.current(targetStore);
+function getBucket(server: ServerStore | null): ComposerInboxBucket {
+  return composerInboxBucket.of(server);
 }
 
-export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   // 이 Objective 의 입력창 자리를 다른 입력창이 쥐고 있으면(대화 중심 화면의 그룹 입력창) 그쪽이 받는다 — 주차된 원장 채팅의
   // 컴포저는 화면에 없으므로 거기에 쌓지 않는다.
   const stack = bucket.claims.get(objectiveId);
@@ -57,20 +57,20 @@ export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry
   for (const listener of [...(bucket.listeners.get(objectiveId) ?? [])]) listener();
 }
 
-export function drainComposerInbox(objectiveId: string, targetStore?: ServerStore | null): ComposerInboxEntry[] {
-  const bucket = getBucket(targetStore);
+export function drainComposerInbox(objectiveId: string, server: ServerStore | null): ComposerInboxEntry[] {
+  const bucket = getBucket(server);
   const queue = bucket.pending.get(objectiveId) ?? [];
   bucket.pending.delete(objectiveId);
   return queue;
 }
 
-export function clearComposerInbox(objectiveId: string, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function clearComposerInbox(objectiveId: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   bucket.pending.delete(objectiveId);
 }
 
-export function subscribeComposerInbox(objectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
-  const bucket = getBucket(targetStore);
+export function subscribeComposerInbox(objectiveId: string, listener: () => void, server: ServerStore | null): () => void {
+  const bucket = getBucket(server);
   const set = bucket.listeners.get(objectiveId) ?? new Set<() => void>();
   set.add(listener);
   bucket.listeners.set(objectiveId, set);
@@ -84,13 +84,13 @@ export function subscribeComposerInbox(objectiveId: string, listener: () => void
 export function claimComposerInbox(
   objectiveId: string,
   receive: (entry: ComposerInboxEntry) => void,
-  targetStore?: ServerStore | null,
+  server: ServerStore | null,
 ): () => void {
-  const bucket = getBucket(targetStore);
+  const bucket = getBucket(server);
   const stack = bucket.claims.get(objectiveId) ?? [];
   stack.push(receive);
   bucket.claims.set(objectiveId, stack);
-  for (const entry of drainComposerInbox(objectiveId, targetStore)) receive(entry);
+  for (const entry of drainComposerInbox(objectiveId, server)) receive(entry);
   return () => {
     const index = stack.lastIndexOf(receive);
     if (index >= 0) stack.splice(index, 1);
