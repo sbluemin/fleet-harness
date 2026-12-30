@@ -23,6 +23,7 @@ import { useModelRoster } from "../../models/client/use-model-roster.js";
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreMessageReferenceInput, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { appendAdmiralLine, joinAdmiralLines, type CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
 import { chatCliGateStatus, type ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
 import { noteSentBubbleEcho } from "../../execution/client/composer-primitives/sent-bubble.js";
@@ -59,6 +60,8 @@ interface TheaterCommodore {
   readonly transcriptLoaded: boolean;
   /** 기록 읽기 실패 코드. 없으면 null. */
   readonly transcriptError: string | null;
+  /** 제독과 주고받은 줄. 사람의 기록(`entries`)과 섞지 않으므로 읽음·미읽음·쪽 계산은 이 줄을 모른다. */
+  readonly admiral: readonly CommodoreAdmiralLine[];
   readonly clearedThrough: number;
   readonly clearedAt: number | null;
   /** 마지막 확정 줄 뒤의 라이브 사건(글자 흐름·진행 중 도구) — 저장되지 않고, 확정 줄이 오면 그 몫을 걷는다. */
@@ -67,7 +70,7 @@ interface TheaterCommodore {
   readonly reportStarts?: Readonly<Record<string, number>> | undefined;
 }
 
-const EMPTY: TheaterCommodore = { view: null, entries: [], hasMore: false, transcriptLoaded: false, transcriptError: null, clearedThrough: 0, clearedAt: null, live: [] };
+const EMPTY: TheaterCommodore = { view: null, entries: [], admiral: [], hasMore: false, transcriptLoaded: false, transcriptError: null, clearedThrough: 0, clearedAt: null, live: [] };
 /** 라이브 글자는 한 덩어리로 잇는다 — 확정 줄이 늦어도 사건 배열이 델타 수만큼 자라지 않게. */
 const MAX_LIVE_TEXT = 60_000;
 const MAX_TRACKED_REPORT_STARTS = 32;
@@ -332,7 +335,7 @@ function touchCommodoreTranscript(bucket: CommodoreStateBucket, commodoreId: str
     const current = bucket.theaters.get(oldest);
     if (!current || (!current.transcriptLoaded && current.entries.length === 0 && current.live.length === 0)) continue;
     // 사이드바 배지·알림·질문이 읽는 `view`·`clearedThrough`·`clearedAt`는 그대로 두고 무거운 기록 본문만 회수한다.
-    bucket.theaters.set(oldest, { ...current, entries: [], live: [], reportStarts: undefined, hasMore: false, transcriptLoaded: false, transcriptError: null });
+    bucket.theaters.set(oldest, { ...current, entries: [], admiral: [], live: [], reportStarts: undefined, hasMore: false, transcriptLoaded: false, transcriptError: null });
   }
 }
 
@@ -409,7 +412,7 @@ function setTheaterInBucket(
   const clearedAt = maxTimestamp(current.clearedAt, maxTimestamp(patch.clearedAt, patch.view?.state.transcriptClearedAt));
   const cleared = clearedThrough > current.clearedThrough;
   const next = { ...current, ...patch, clearedThrough, clearedAt };
-  if (cleared) { next.entries = []; next.live = []; next.reportStarts = undefined; next.hasMore = false; }
+  if (cleared) { next.entries = []; next.admiral = []; next.live = []; next.reportStarts = undefined; next.hasMore = false; }
   if (patch.entries || cleared) next.entries = (patch.entries ?? next.entries).filter((entry) => entry.seq > clearedThrough);
   const drafts = bucket.askDrafts.get(theaterId);
   if (drafts && patch.view && patch.view.state.asks !== current.view?.state.asks) {
@@ -563,6 +566,12 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
           ? undefined
           : current.reportStarts;
       setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, confirmed].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, entry), reportStarts: nextReportStarts }, false);
+      return;
+    }
+    if (event.op === "admiral") {
+      if (!current?.transcriptLoaded || event.line.seq <= current.clearedThrough) return;
+      const admiral = appendAdmiralLine(current.admiral, event.line);
+      if (admiral !== current.admiral) setTheaterInBucket(bucket, server, commodoreId, { admiral: admiral.slice(-MAX_HELD_ENTRIES) }, false);
       return;
     }
     if (event.op === "live") {
@@ -845,9 +854,10 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
   if (!client || !commodoreId || bucket.disposed || wasCommodoreRemoved(commodoreId)) return;
   const current = bucket.theaters.get(commodoreId) ?? EMPTY;
   const before = options.older && !options.reset ? current.entries[0]?.seq : undefined;
-  let page: { readonly entries: readonly CommodoreTranscriptEntry[]; readonly hasMore: boolean; readonly clearedThrough: number };
+  type Page = { readonly entries: readonly CommodoreTranscriptEntry[]; readonly admiral?: readonly CommodoreAdmiralLine[]; readonly hasMore: boolean; readonly clearedThrough: number };
+  let page: Page;
   try {
-    page = await post<{ readonly entries: readonly CommodoreTranscriptEntry[]; readonly hasMore: boolean; readonly clearedThrough: number }>(
+    page = await post<Page>(
       client,
       "/commodore/transcript",
       withBucketLanguage(bucket, { commodoreId, limit: TRANSCRIPT_PAGE, ...(before !== undefined ? { before } : {}) }),
@@ -869,12 +879,12 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
   if (options.older && !options.reset) {
     const known = new Set(latest.entries.map((entry) => entry.seq));
     touchCommodoreTranscript(bucket, commodoreId);
-    setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries.filter((entry) => !known.has(entry.seq)), ...latest.entries], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null });
+    setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries.filter((entry) => !known.has(entry.seq)), ...latest.entries], admiral: joinAdmiralLines(page.admiral ?? [], latest.admiral), hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null });
     return;
   }
   const tail = latest.transcriptLoaded ? latest.entries.filter((entry) => entry.seq > (page.entries.at(-1)?.seq ?? -1)) : [];
   touchCommodoreTranscript(bucket, commodoreId);
-  setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries, ...tail], hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null, ...(options.reset ? { live: [] } : {}) });
+  setTheaterInBucket(bucket, server, commodoreId, { entries: [...page.entries, ...tail], admiral: joinAdmiralLines(page.admiral ?? [], latest.transcriptLoaded ? latest.admiral.filter((line) => !(line.kind === "request" && line.earlier)) : []), hasMore: page.hasMore, transcriptLoaded: true, transcriptError: null, ...(options.reset ? { live: [] } : {}) });
 }
 
 

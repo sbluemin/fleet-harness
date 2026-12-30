@@ -42,6 +42,7 @@ import { commodoreChatState, createCommodoreStore, type DelegationRoute } from "
 import { createTaskforceFeature } from "./taskforce/index.js";
 import { createRoomHome } from "./taskforce/fleet-home.js";
 import { createRoomMachine } from "./taskforce/fleet-machine.js";
+import { admiralLine, isAdmiralExchangeEntry } from "./admiral-lines.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
 import { createDeckSpeech, type DeckTurn } from "./deck-speech.js";
@@ -109,13 +110,16 @@ export interface CommodoreFeatureDeps {
 }
 
 /**
- * `commodore` 채널에서 화면(브라우저·앱 이벤트 스트림)으로 나가는 사건. 제독 위임 턴은 원장에 남기되 사람의 1:1 대화·미읽음으로는
- * 흘리지 않는다 — 답은 admiral_report로 제독에게 간다. in-process 구독자(제독 위임 추적)는 원래 사건을 그대로 받는다.
+ * `commodore` 채널에서 화면(브라우저·앱 이벤트 스트림)으로 나가는 사건. 제독 위임 턴과 질문은 사람의 1:1 기록·미읽음에 섞지 않고
+ * 접은 줄(`admiral`)로만 보낸다. 흐르는 글(`live`)은 보내지 않는다. in-process 구독자(제독 위임 추적)는 원래 사건을 그대로 받는다.
  */
 export function commodoreScreenEvent(payload: unknown): unknown | null {
   const event = payload as CommodoreEvent | null;
   if (event?.op === "state") return { ...event, state: commodoreChatState(event.state) };
-  if (event?.op === "transcript" && isAdmiralDelegationEntry(event.entry)) return null;
+  if (event?.op === "transcript" && isAdmiralExchangeEntry(event.entry)) {
+    const line = admiralLine(event.entry);
+    return line ? { op: "admiral", commodoreId: event.commodoreId, theaterIds: event.theaterIds, line } satisfies CommodoreEvent : null;
+  }
   if (event?.op === "live" && isAdmiralDelegationEntry(event.live)) return null;
   return payload;
 }

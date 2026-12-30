@@ -2490,13 +2490,15 @@ describe("Admiral feature contract", () => {
     expect(turns[1]?.prompt).toContain("How often are tasks deleted?");
     expect(turns[1]?.prompt).not.toContain("person talks to Keeper");
 
-    // 질의 중에도 phase·step·turn은 일반 턴과 같이 방송되지만 채팅 출력·기록·스트리밍·미읽음에는 보내지 않는다.
+    // 질의 중에도 phase·step·turn은 일반 턴과 같이 방송되지만 사람의 1:1 기록·스트리밍·미읽음에는 보내지 않는다. 묻고 답한 말만 따로 남는다.
     expect(supervisor.status(commodoreId)).toMatchObject({ phase: "turn", turn: { turnId: `q_${asked.queryId}`, source: "wake" } });
-    const chat = () => commodoreStore.transcriptRead(commodoreId, { limit: 100 }).entries;
+    const page = () => commodoreStore.transcriptRead(commodoreId, { limit: 100, person: true });
+    const chat = () => page().entries;
     const chatBefore = chat();
     expect(chatBefore.at(-1)).toMatchObject({ kind: "result", outcome: "ok" });
     expect(commodoreStore.transcriptLast(commodoreId)).toMatchObject({ text: "Hello there." });
-    expect(JSON.stringify([chatBefore, commodoreEvents])).not.toContain("How often are tasks deleted?");
+    const spoken = (rows: readonly { readonly op: string; readonly entry?: { readonly kind: string } }[]) => rows.filter(({ op, entry }) => op === "live" || (op === "transcript" && !entry!.kind.startsWith("admiral-")));
+    expect(JSON.stringify([chatBefore, spoken(commodoreEvents as never)])).not.toContain("How often are tasks deleted?");
     commodoreEvents.length = 0;
     session.onEvent?.({ kind: "thinking", text: "private reasoning" });
     session.onEvent?.({ kind: "text", text: "private draft" });
@@ -2547,8 +2549,16 @@ describe("Admiral feature contract", () => {
     expect(admiralPrompts.filter((prompt) => prompt.includes(queued))).toHaveLength(1);
     expect(readLedger().questions.map((row) => row.status)).toEqual(["answered", "failed", "expired", "expired"]);
     expect(chat()).toEqual(chatBefore);
-    expect(commodoreEvents.filter(({ op }) => op === "live" || op === "transcript")).toEqual([]);
-    expect(JSON.stringify(commodoreEvents)).not.toMatch(/private|How often|store.ts:812/);
+    expect(spoken(commodoreEvents as never)).toEqual([]);
+    expect(JSON.stringify(commodoreEvents)).not.toContain("private");
+    expect(page().admiral).toMatchObject([
+      { kind: "request", question: true, text: "How often are tasks deleted?" },
+      { kind: "end", outcome: "ok", counts: { read: 1 }, reports: [{ text: answer }] },
+      { kind: "request", question: true }, { kind: "end", outcome: "error", reports: [] },
+      // 만료된 질문의 턴이 끝나기 전에 다음 질문이 줄을 섰다.
+      { kind: "request", question: true }, { kind: "request", question: true },
+      { kind: "end", outcome: "error", reports: [] }, { kind: "end", outcome: "error", reports: [] },
+    ]);
     expect(admiral.store.listTasks()).toEqual([]);
     expect(admiral.store.listDelegations()).toEqual([]);
     // 갑판의 말은 쓰기 도구를 막은 턴에서 하고, 사람의 1:1 말이 오면 다음 말은 그 뒤로 물러난다.
@@ -2570,6 +2580,8 @@ describe("Admiral feature contract", () => {
     expect(turns.at(-1)!.prompt).toContain("On deck again");
     turns.at(-1)!.finish();
     await tick();
+    // 작전 입안 중의 말은 사령관 대화에 남기지 않는다.
+    expect(JSON.stringify(page().admiral)).not.toMatch(/On deck|Ready/);
     await admiral.dispose();
     mailbox.dispose();
     await supervisor.dispose();

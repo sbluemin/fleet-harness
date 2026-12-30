@@ -27,11 +27,13 @@ export { writeFileAtomic } from "./memory.js";
 
 import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
+import { admiralLine, admiralLines, isAdmiralExchangeEntry } from "./admiral-lines.js";
 import { migrateCommodoreState } from "./state-migration.js";
+import type { CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
 import type { CommodoreLastMessage, CommodoreReplySummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { pairedCliFailureError, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, isAdmiralDelegationEntry, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreErrand, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ERRANDS, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreErrand, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ERRANDS, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, errandInputSchema, routineInputSchema } from "./schemas/types.js";
 
 /**
@@ -69,6 +71,8 @@ export interface CommodoreTranscriptPage {
   /** 더 오래된 항목이 남아 있다 — 첫 항목의 seq 를 `before` 로 넘겨 이어 읽는다. */
   readonly hasMore: boolean;
   readonly clearedThrough: number;
+  /** `person`으로 읽은 쪽과 같은 구간에서 제독과 주고받은 줄. */
+  readonly admiral?: readonly CommodoreAdmiralLine[];
 }
 
 export interface CommodoreStoreEventMeta {
@@ -130,7 +134,7 @@ export interface CommodoreStore {
   readonly memoryConsolidation: CommodoreMemoryConsolidation;
   transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry;
   delegationEntries(commodoreId: string, delegationId: string, afterSeq: number): readonly CommodoreTranscriptEntry[];
-  /** `person`이면 사람의 1:1 대화로 읽는다 — 제독 위임 턴의 줄은 원장에만 두고 싣지 않는다. 내부 소비자는 원장 전체를 읽는다. */
+  /** `person`이면 사람의 1:1 대화로 읽는다 — 제독과 주고받은 줄은 `entries`와 `limit`에 넣지 않고 같은 구간의 것을 접어 `admiral`로 준다. 내부 소비자는 원장 전체를 읽는다. */
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number; readonly person?: boolean }): CommodoreTranscriptPage;
   /** 원장 검색용. 화면의 턴 경계 확장 없이 before 미만의 최근 limit개만 검증해 돌려준다. */
   transcriptScan(commodoreId: string, limit: number, before?: number): CommodoreTranscriptPage;
@@ -735,7 +739,8 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
         if (cliError && cliError.seq > floor) pairedErrors.add(cliError.seq);
       }
       return all.filter((entry) => entry.seq > floor && (
-        ("admiralDelegationId" in entry && entry.admiralDelegationId === delegationId)
+        // 실패 줄은 아래처럼 그 말의 미배달과 짝지은 것만 제독이 읽는다.
+        ("admiralDelegationId" in entry && entry.admiralDelegationId === delegationId && entry.kind !== "error")
         || ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(afterSeq))
         || (entry.kind === "error" && pairedErrors.has(entry.seq))
       ));
@@ -760,11 +765,12 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const cached = recovery?.file === file && recovery.raw === raw ? recovery.entries : undefined;
       const before = pageOptions?.before;
       const entries: CommodoreTranscriptEntry[] = [];
+      const exchanged: CommodoreTranscriptEntry[] = [];
       let keep = limit;
       let seekWake = false;
       for (const entry of transcriptFromEnd(raw, cached)) {
         if (entry.seq <= clearedThrough || (before !== undefined && entry.seq >= before)) continue;
-        if (pageOptions?.person && isAdmiralDelegationEntry(entry)) continue;
+        if (pageOptions?.person && isAdmiralExchangeEntry(entry)) { exchanged.push(entry); continue; }
         entries.push(entry);
         if (entries.length < limit) continue;
         if (entries.length === limit) {
@@ -782,7 +788,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const hasMore = entries.length > keep;
       if (hasMore) entries.length = keep;
       entries.reverse();
-      return { entries: cached ? structuredClone(entries) : entries, hasMore, clearedThrough };
+      return { entries: cached ? structuredClone(entries) : entries, hasMore, clearedThrough, ...(pageOptions?.person ? { admiral: admiralPage(raw, exchanged.reverse(), hasMore ? entries[0]!.seq : 0, clearedThrough) } : {}) };
     },
     transcriptRequest(commodoreId, requestSeq) {
       const cleared = load(commodoreId).transcriptClearedThrough ?? 0;
@@ -1125,6 +1131,23 @@ function* transcriptFromEnd(raw: string, cached?: readonly CommodoreTranscriptEn
     end = start - 1;
     if (entry) yield entry;
   }
+}
+
+/** 쪽의 구간에 든 주고받음. 앞 쪽에서 맡은 일이 이 구간에서 이어지면 그 요청의 글도 함께 준다. */
+function admiralPage(raw: string, exchanged: readonly CommodoreTranscriptEntry[], from: number, clearedThrough: number): readonly CommodoreAdmiralLine[] {
+  const lines = admiralLines(exchanged.filter((entry) => entry.seq >= from));
+  const asked = new Set(lines.flatMap((line) => line.kind === "request" ? [line.id] : []));
+  const earlier: CommodoreAdmiralLine[] = [];
+  for (const id of new Set(lines.map((line) => line.id))) {
+    if (asked.has(id)) continue;
+    // 위임의 첫 줄은 요청이다. 앞부분을 모두 검증하지 않고 그 줄만 읽는다.
+    const found = raw.indexOf(JSON.stringify(id));
+    const end = raw.indexOf("\n", found);
+    const entry = found < 0 ? undefined : parseTranscriptLine(raw.slice(raw.lastIndexOf("\n", found) + 1, end < 0 ? undefined : end));
+    const line = entry && entry.seq > clearedThrough ? admiralLine(entry) : null;
+    if (line?.kind === "request") earlier.push({ ...line, earlier: true });
+  }
+  return [...earlier, ...lines];
 }
 
 function parseTranscript(raw: string): CommodoreTranscriptEntry[] {

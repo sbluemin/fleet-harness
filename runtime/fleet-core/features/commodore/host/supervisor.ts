@@ -184,7 +184,9 @@ export type WakeCode = "settled" | "routine" | "description" | "description-prop
 
 const STATUS_DETAILS = 8;
 /** 제독이 거둔 위임의 `skipped` 사유. */
-const RECALLED = "delegation_recalled";
+export const RECALLED = "delegation_recalled";
+/** 위임은 한 건씩 돈다. 묶음의 첫 말이 위임이면 나머지도 그 위임이다. */
+const skippedOf = (message: { readonly admiralDelegationId?: string } | undefined) => message?.admiralDelegationId ? { admiralDelegationId: message.admiralDelegationId } : {};
 /** 거둔 요청이 남은 세션에 알리는 말. 다시 맡기면 할 수 있어야 한다. */
 const recalledSentence = (request: string) => `The Admiral canceled ${JSON.stringify(request)}. Unless asked again, don't resume it or save it as an errand`;
 
@@ -647,6 +649,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     try { deps.store.transcriptAppend(runner.commodoreId, entry); }
     catch (error) { console.warn(`[objectives] commodore log failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
+  /** 제독 위임을 하던 턴의 실패는 그 위임의 줄이다. 사람의 대화에는 까닭 모를 오류로 서지 않는다. */
+  const delegationOf = (runner: Runner) => runner.turnDelegation ? { admiralDelegationId: runner.turnDelegation.id } : {};
   /**
    * CLI 원인(없음·미로그인)으로 끝난 턴 — 보낸 말은 「보내지 못함」으로 남기고 재시도 타이머를 세우지 않는다.
    * 기록 순서는 말 → undelivered(숨김) → error(카드)라 화면이 실패한 말풍선 아래에서 원인을 읽는다.
@@ -656,7 +660,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.nextWakeAt = undefined;
     for (let at = 0; at < seqs.length; at += MAX_TRANSCRIPT_PAGE) record(runner, { kind: "undelivered", seqs: seqs.slice(at, at + MAX_TRANSCRIPT_PAGE) });
     for (const seq of seqs) runner.cliUndelivered.add(seq);
-    record(runner, { kind: "error", code, ...(detail ? { detail } : {}) });
+    record(runner, { kind: "error", ...delegationOf(runner), code, ...(detail ? { detail } : {}) });
     setPhase(runner, "error", code);
   };
   const clearCoalesce = (runner: Runner) => {
@@ -698,7 +702,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     releaseMessages(runner, [message]);
     runner.cliUndelivered.delete(message.seq);
     if (message.messageId) { try { deps.store.images.trim(runner.commodoreId); } catch { /* 다음 정리가 다시 거둔다. */ } }
-    record(runner, { kind: "skipped", seqs: [message.seq], code, ...(detail ? { detail } : {}) });
+    record(runner, { kind: "skipped", ...skippedOf(message), seqs: [message.seq], code, ...(detail ? { detail } : {}) });
     // 격리는 실패 재시도가 아니다 — 다음 시도를 다시 재우지 않는다.
     runner.resident.resetRetry();
     runner.failedBatch = null;
@@ -826,7 +830,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   ) => {
     if (!canRun(runner.commodoreId)) {
       runner.nextWakeAt = undefined;
-      record(runner, { kind: "error", code, ...(detail ? { detail } : {}) });
+      record(runner, { kind: "error", ...delegationOf(runner), code, ...(detail ? { detail } : {}) });
       setPhase(runner, "error", code);
       return;
     }
@@ -835,7 +839,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (!runner.stopping && !disposed) void runTurn(runner);
     });
     runner.nextWakeAt = at;
-    record(runner, { kind: "error", code, ...(detail ? { detail } : {}), retryAt: at });
+    record(runner, { kind: "error", ...delegationOf(runner), code, ...(detail ? { detail } : {}), retryAt: at });
     setPhase(runner, steady ? "error" : "retrying", code);
   };
 
@@ -1977,7 +1981,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (recalled && messages.length) {
         releaseMessages(runner, messages);
         for (const { seq } of messages) runner.cliUndelivered.delete(seq);
-        record(runner, { kind: "skipped", seqs: messages.map((message) => message.seq), code: RECALLED });
+        record(runner, { kind: "skipped", ...skippedOf(messages[0]), seqs: messages.map((message) => message.seq), code: RECALLED });
       }
       /** 실패·취소된 TF 턴의 항목은 다시 줄을 선다 — 말한 성원은 말할 때 이미 spoke로 남았다. */
       const markTurnTfFailed = () => {
@@ -2447,7 +2451,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 턴은 마쳤지만 동료의 답을 기다리는 위임도 기록에서 닫는다. 다시 켠 뒤에 온 답이 거둔 일을 잇지 않는다.
     const seq = undelivered ? messageSeq : deps.store.unfinishedDelegation(commodoreId, delegationId)?.seq;
     if (seq === undefined) return "none";
-    deps.store.transcriptAppend(commodoreId, { kind: "skipped", seqs: [seq], code: RECALLED });
+    deps.store.transcriptAppend(commodoreId, { kind: "skipped", admiralDelegationId: delegationId, seqs: [seq], code: RECALLED });
     return undelivered ? "queued" : "none";
   };
 
@@ -2526,7 +2530,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         releaseMessages(runner, [message]);
         runner.cliUndelivered.delete(message.seq);
         if (message.messageId) { try { deps.store.images.trim(commodoreId); } catch { /* 다음 정리가 다시 거둔다. */ } }
-        record(runner, { kind: "skipped", seqs: [message.seq], code: RECALLED });
+        record(runner, { kind: "skipped", ...skippedOf(message), seqs: [message.seq], code: RECALLED });
         if (!runner.messages.length) runner.pending.delete("message");
       }
       settleRecall(runner);
