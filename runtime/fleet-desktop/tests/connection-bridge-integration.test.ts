@@ -1622,6 +1622,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         motionMode: "calm",
         hideOnFullScreen: false,
         stillOnBattery: false,
+        smoothMotion: false,
       },
     });
     bridge.emit("companion.powerPaused", { paused: false });

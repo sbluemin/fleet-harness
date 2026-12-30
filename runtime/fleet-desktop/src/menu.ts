@@ -54,6 +54,7 @@ export interface NativeMenuLabels {
   readonly companionMotionCalm: string;
   readonly companionMotionLively: string;
   readonly companionMotionStill: string;
+  readonly companionSmoothMotion: string;
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
   readonly companionDisplay: string;
@@ -102,6 +103,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionMotionCalm: "차분하게",
       companionMotionLively: "활발하게",
       companionMotionStill: "가만히",
+      companionSmoothMotion: "부드럽게 움직이기",
       companionHideOnFullScreen: "전체 화면에서 숨기기",
       companionStillOnBattery: "배터리 사용 시 멈춤",
       companionDisplay: "모니터 전환",
@@ -144,6 +146,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionMotionCalm: "Calm",
     companionMotionLively: "Lively",
     companionMotionStill: "Still",
+    companionSmoothMotion: "Smooth Motion",
     companionHideOnFullScreen: "Hide in Full Screen",
     companionStillOnBattery: "Stop on Battery",
     companionDisplay: "Switch Display",
@@ -226,6 +229,12 @@ export function buildCompanionMenuItems(
         })),
       },
       separator,
+      {
+        label: labels.companionSmoothMotion,
+        type: "checkbox",
+        checked: prefs.smoothMotion,
+        click: () => setPreferences({ smoothMotion: !prefs.smoothMotion }),
+      },
       {
         label: labels.companionStillOnBattery,
         type: "checkbox",

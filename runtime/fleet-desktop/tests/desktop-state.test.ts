@@ -63,7 +63,7 @@ describe("desktop state", () => {
     const migrated = {
       enabled: true,
       position: { xRatio: 0.8, yRatio: 0.4 },
-      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: true },
+      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: true, smoothMotion: false },
     };
     expect(state.companion.load()).toEqual(migrated);
     // The previous version still finds the place after any later save, including one for another field.
@@ -75,8 +75,8 @@ describe("desktop state", () => {
     fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { motionMode: "calm", roamRange: "pinned" } } }));
     expect(state.companion.load().preferences?.motionMode).toBe("still");
 
-    // A chosen size survives a restart; one this version does not offer falls back to automatic.
-    const sized = { actorSize: 78, motionMode: "calm", hideOnFullScreen: true, stillOnBattery: false } as const;
+    // Chosen settings survive a restart; one this version does not offer falls back to automatic.
+    const sized = { actorSize: 78, motionMode: "calm", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: true } as const;
     state.companion.save({ enabled: true, preferences: sized });
     expect(createDesktopState(file).companion.load().preferences).toEqual(sized);
     fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { ...sized, actorSize: 400 } } }));

@@ -918,6 +918,7 @@ export function createCompanionRoamSimulation(
         && preferences.motionMode === next.motionMode
         && preferences.hideOnFullScreen === next.hideOnFullScreen
         && preferences.stillOnBattery === next.stillOnBattery
+        && preferences.smoothMotion === next.smoothMotion
       ) {
         return false;
       }
@@ -927,6 +928,7 @@ export function createCompanionRoamSimulation(
         motionMode: next.motionMode,
         hideOnFullScreen: next.hideOnFullScreen,
         stillOnBattery: next.stillOnBattery,
+        smoothMotion: next.smoothMotion,
       };
       if (resized) {
         // 발이 닿은 자리에서 그대로 커지고 작아진다.

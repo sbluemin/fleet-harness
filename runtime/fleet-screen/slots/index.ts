@@ -284,6 +284,7 @@ export interface DesktopCompanionPreferences {
   readonly motionMode: "calm" | "lively" | "still";
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
+  readonly smoothMotion: boolean;
 }
 
 export interface DesktopCompanionBehavior {

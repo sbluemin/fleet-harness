@@ -61,6 +61,8 @@ export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
+  /** 화면 주사율대로 그린다. 가만히 서 있거나 움직임을 줄인 동안에는 따르지 않는다. */
+  readonly smoothMotion: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -70,6 +72,7 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   motionMode: "calm",
   hideOnFullScreen: true,
   stillOnBattery: false,
+  smoothMotion: false,
 };
 
 /** `plan`은 작전 입안을 고른 채 연다. */
@@ -225,7 +228,8 @@ export interface CompanionRenderPerfStats {
   readonly rafActive: boolean;
   readonly renderState: CompanionRenderState;
   readonly idleThrottled: boolean;
-  readonly targetFps: number;
+  /** `display`는 화면 주사율을 따른다. */
+  readonly targetFps: number | "display";
   readonly effectiveDpr: number;
   readonly visible: boolean;
   readonly paused: boolean;

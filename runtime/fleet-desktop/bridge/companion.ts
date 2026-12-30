@@ -66,6 +66,8 @@ export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
+  /** 화면 주사율대로 그린다. 가만히 서 있거나 움직임을 줄인 동안에는 따르지 않는다. */
+  readonly smoothMotion: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -75,6 +77,7 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   motionMode: "calm",
   hideOnFullScreen: true,
   stillOnBattery: false,
+  smoothMotion: false,
 };
 
 /** 작업 영역 대비 정규화(0..1)된 제독 위치. */
@@ -738,14 +741,15 @@ export function normalizeCompanionBehaviorPreferences(
     motionMode: isValidCompanionMotionMode(raw.motionMode) ? raw.motionMode : fallback.motionMode,
     hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
     stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
+    smoothMotion: typeof raw.smoothMotion === "boolean" ? raw.smoothMotion : fallback.smoothMotion,
   };
 }
 
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 4) return null;
-  const patch: { actorSize?: CompanionActorSize; motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean } = {};
+  if (keys.length === 0 || keys.length > 5) return null;
+  const patch: { actorSize?: CompanionActorSize; motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean; smoothMotion?: boolean } = {};
   for (const key of keys) {
     const value = raw[key];
     if (key === "motionMode") {
@@ -754,7 +758,7 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "actorSize") {
       if (!isValidCompanionActorSize(value)) return null;
       patch.actorSize = value;
-    } else if (key === "hideOnFullScreen" || key === "stillOnBattery") {
+    } else if (key === "hideOnFullScreen" || key === "stillOnBattery" || key === "smoothMotion") {
       if (typeof value !== "boolean") return null;
       patch[key] = value;
     } else {

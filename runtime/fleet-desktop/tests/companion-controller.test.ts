@@ -2266,7 +2266,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
       // Phase 4: setPreferences persists & emits preferencesChanged.
       const prefSnap = controller.setPreferences({ motionMode: "lively" });
-      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: false });
+      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: false });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
 

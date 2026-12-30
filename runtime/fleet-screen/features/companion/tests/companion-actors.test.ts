@@ -460,7 +460,7 @@ describe("desktop companion Admiral", () => {
       expect(sim.nextRestDelayMs()).toBeNull();
     }
     sim.syncAdmiral(makeAdmiral());
-    sim.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: false, stillOnBattery: false });
+    sim.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: false, stillOnBattery: false, smoothMotion: false });
     expect(sim.startWalk()).toBe(false);
     // 가만히 있을 때도 사람은 옮길 수 있다.
     expect(sim.beginDrag(200, 200)).toBe(true);
@@ -540,7 +540,7 @@ describe("desktop companion Admiral", () => {
     sim.beginDrag(500, 600);
     sim.endDrag();
     const resize = (actorSize: "auto" | number) => {
-      sim.setBehaviorPreferences({ actorSize, motionMode: "calm", hideOnFullScreen: false, stillOnBattery: false });
+      sim.setBehaviorPreferences({ actorSize, motionMode: "calm", hideOnFullScreen: false, stillOnBattery: false, smoothMotion: false });
       return sim.getPose()!;
     };
     expect(sim.getPose()!.actorSizePx).toBe(45);

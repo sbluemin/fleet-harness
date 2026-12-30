@@ -682,7 +682,7 @@ export function HarnessApp() {
               </span>
               <span className="companion-harness-stat-value" data-testid="harness-target-fps">
                 {perfStats
-                  ? `${perfStats.targetFps}fps${perfStats.idleThrottled ? " (idle)" : ""}`
+                  ? `${perfStats.targetFps === "display" ? "display " : perfStats.targetFps}fps${perfStats.idleThrottled ? " (idle)" : ""}`
                   : "-"}
               </span>
             </div>
