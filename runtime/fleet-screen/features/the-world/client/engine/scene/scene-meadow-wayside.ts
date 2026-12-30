@@ -84,16 +84,10 @@ function camp(ctx: SceneContext, b: InstancedBucketBuilder, color: number): void
 
 /** 얕은 도랑은 길과 직각, 다리는 길과 나란하다. 난간으로 아치를 그리고 판자는 땅을 따라간다. */
 function bridge(ctx: SceneContext, b: InstancedBucketBuilder, ground: (dx: number, dz: number) => number): void {
-  const { matAccentBase, matTimber, matWoodLight, matBushCrown } = ctx.materials;
-  // 분수 전용 셰이더 변형을 추가하지 않고 같은 원통 묶음에 물빛과 잔물결을 겹친다.
-  b.addCylinder(matAccentBase, [0, -0.03, 0], [2.52, 0.12, 6.2], undefined, { color: 0x5ed9cc });
-  b.addCylinder(matAccentBase, [0, -0.02, 0], [1.98, 0.12, 5.4], undefined, { color: 0x28aab9 });
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 3; i++) {
-      b.addCylinder(matAccentBase, [side * (i % 2 ? 0.21 : -0.19), 0.046, side * (1.47 + i * 0.36)],
-        [0.49 - 0.09 * i, 0.012, 0.068], undefined, { color: 0xb7f7e7 });
-    }
-  }
+  const { matWaterTile, matTimber, matWoodLight, matBushCrown } = ctx.materials;
+  // 물길과 높이는 그대로 두고 칠해 둔 줄무늬를 수면의 잔결로 바꾼다.
+  b.addCylinder(matWaterTile, [0, -0.03, 0], [2.52, 0.12, 6.2]);
+  b.addCylinder(matWaterTile, [0, -0.02, 0], [1.98, 0.12, 5.4]);
   for (let i = -6; i <= 6; i++) {
     const dx = i * 0.32;
     const rise = 1 - (i / 6) ** 2;
