@@ -99,7 +99,8 @@ export function useReferenceGroups(
     const local = finished ? orderedObjectives(currentId, objectives, finished) : [];
     const search = query ?? "";
     const needle = search.toLocaleLowerCase();
-    const commodores = referenceSection(peers, MAX_COMMODORES, search, (row) => ownerOf(row, fallback), (owner) => {
+    // 방에서는 부를 수 있는 성원을 모두 보인다.
+    const commodores = referenceSection(peers, taskforce ? peers.length : MAX_COMMODORES, search, (row) => ownerOf(row, fallback), (owner) => {
       const aliases = owner.id.toLowerCase().includes(needle) ? [...owner.aliases, owner.id] : owner.aliases;
       return bestPaletteMatch({ label: owner.label, aliases }, search);
     });
