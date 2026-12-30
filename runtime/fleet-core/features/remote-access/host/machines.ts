@@ -19,6 +19,7 @@ import {
   type MachinesAnswer,
   type MachineSummary,
 } from "@fleet-console/protocol/remote/machines";
+import { ACTOR_HEADER } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { PRESENCE_NEGOTIATION_HEADER } from "@fleet-console/protocol/foundation/presence/contract";
 
 import type { AccessClass } from "./auth.js";
@@ -46,7 +47,7 @@ export interface MachineLinks {
 
 const REQUEST_HEADERS = [
   "content-type", "content-length", "accept", "accept-language", "last-event-id", "if-none-match", "if-modified-since", "range",
-  "cache-control", "user-agent", "sec-fetch-site", "x-fleet-client-send", PRESENCE_NEGOTIATION_HEADER.toLowerCase(),
+  "cache-control", "user-agent", "sec-fetch-site", "x-fleet-client-send", ACTOR_HEADER.toLowerCase(), PRESENCE_NEGOTIATION_HEADER.toLowerCase(),
 ] as const;
 const SOCKET_HEADERS = ["sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol"] as const;
 /** Hop-by-hop headers (HTTP/2 refuses them) and what would speak for the machine's own origin. */

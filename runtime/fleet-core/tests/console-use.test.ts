@@ -97,6 +97,18 @@ describe("one cursor for the fleet", () => {
     expect(runs().at(-1)?.caller.name).toBe("haru");
   });
 
+  it("gives the screen to one of two callers that ask at the same moment", async () => {
+    const control = createConsoleUseControl();
+    const { runs } = screen(control, () => false);
+    const [bori, haru] = [new AbortController(), new AbortController()];
+    const both = [control.run(asking("bori", bori.signal)), control.run(asking("haru", haru.signal))].map((run) => run.catch(() => null));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runs().map(({ caller }) => caller.name)).toEqual(["bori"]);
+    bori.abort();
+    haru.abort();
+    await Promise.all(both);
+  });
+
   it("holds the person's stop until the turn ends", async () => {
     const control = createConsoleUseControl();
     const { runs } = screen(control, ({ steps }) => steps.length > 0);

@@ -96,7 +96,9 @@ export function createConsoleUseControl() {
   };
   const take = async (request: ConsoleUseRequest, signal: AbortSignal): Promise<Control | null> => {
     const free = () => !control || control.key === request.key || (control.running === 0 && Date.now() - control.quietSince >= IDLE_MS);
-    if (!await until(free, QUEUE_MS, signal)) return null;
+    const deadline = Date.now() + QUEUE_MS;
+    // Several callers can be woken by the same release, and a turn can end between being woken and going on.
+    do { if (!await until(free, deadline - Date.now(), signal) || signal.aborted) return null; } while (!free());
     if (control?.key === request.key && control.turn === request.turn) return control;
     if (control) release(control);
     const end = () => release(taken);
