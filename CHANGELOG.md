@@ -5,6 +5,29 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.389.0] - 2026-12-30
+
+### fleet-console
+
+#### Changed
+- The list of who to talk to in Admiral chat now leaves out Commanders while you are talking to Admiral, so Commodores are easier to find.
+- Installed plugins and MCP logins now share one folder and stay as they are after the update. Going back to v1.388.0 hides them until you update again, which discards plugins and logins added there in the meantime. Starting v1.387.0 or earlier deletes them.
+
+#### Fixed
+- The camera stays steady when you steer, change speed or miss a ring in The World's Angel Rings and Devil Rings.
+- Typing @ in a TaskForce now lists members who live on your other machines.
+
+#### Removed
+- Retire the current set of new feature cards shown at startup and from the Help menu.
+
+### fleet-desktop
+
+#### Added
+- Right-click a Commodore in the sidebar to bring it out to the desktop. It stays there whether the Console is open, closed or minimized, and you can talk to it right where it stands.
+
+#### Fixed
+- Restoring a minimized Console no longer leaves the Admiral on the desktop or shows it twice.
+
 ## [1.388.0] - 2026-12-29
 
 ### fleet-console
