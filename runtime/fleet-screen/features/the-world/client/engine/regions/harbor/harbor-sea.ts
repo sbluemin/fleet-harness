@@ -3,20 +3,22 @@ import {
 } from "three";
 import { brookProfile } from "../../brook-geometry.js";
 import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
+import { WATER_SURFACE_GLSL } from "../../water-shaders.js";
 import { WORLD_CAMERA_FAR, WORLD_TERRAIN_SIZE, worldGlslFloat } from "../../world-scale.js";
-import type { RegionFrame, RegionSharedUniforms } from "../region-contract.js";
+import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import { REGION_PLACEMENTS, WORLD_WATER_Y } from "../region-layout.js";
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT, NAVAL_PIER_LIGHTS } from "../naval-base/layout.js";
 import { navalSeaDistance } from "../naval-base/ground.js";
-import { LAMP_POSTS, LIGHTHOUSE, shoreDistance, smooth } from "./harbor-ground.js";
+import { LAMP_POSTS, LIGHTHOUSE, PIER_DECKS, quayDistance, type Rect, shoreDistance, smooth } from "./harbor-ground.js";
 
 /**
- * 바다와 강어귀 수면. 정점의 `aSea`가 (물가까지의 거리, 강물 비율, 파도 세기)를 들고 있어
+ * 바다와 강어귀 수면. 정점의 `aSea`가 (물가까지의 거리, 강물 비율, 파도 세기, 얕은 바닥 비율)를 들고 있어
  * 물가 포말과 수심 색이 땅의 해안선과 같은 값에서 나온다.
  */
 
 const PLACE = REGION_PLACEMENTS.harbor;
 const LIGHT_COUNT = 9;
+const SOUTH_MOLE = NAVAL_BASE_LAYOUT.breakwaters[1];
 /** 강 띠의 `aSea.x`가 0이 되는 물가 비율(중심선 0, 강둑 1). */
 const RIVER_SHORE = 1.12;
 /** 시냇물 수면이 끝나는 자리와 겹쳐 서로 옅어지는 구간. */
@@ -32,10 +34,10 @@ const HORIZON_FADE_END = WORLD_CAMERA_FAR * 0.93;
 const SEA_REACH = Math.ceil(WORLD_TERRAIN_SIZE / 2 + HORIZON_FADE_END);
 
 const SEA_VERTEX = /* glsl */ `
-in vec3 aSea;
+in vec4 aSea;
 uniform float uTime;
 out vec3 vWorld;
-out vec3 vSea;
+out vec4 vSea;
 
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -48,9 +50,14 @@ void main() {
 }
 `;
 
-const SEA_FRAGMENT = /* glsl */ `
+function seaFragment(crestShader = ""): string {
+  return /* glsl */ `
 in vec3 vWorld;
-in vec3 vSea;
+in vec4 vSea;
+#ifdef SURF_WAVE
+in vec3 vWave;
+in float vRim;
+#endif
 out vec4 fragColor;
 
 uniform float uTime;
@@ -64,6 +71,11 @@ uniform vec3 fogColor;
 uniform vec3 uHazeColor;
 uniform float fogDensity;
 
+// 시냇물과 바다가 자갈 타일 하나를 쓴다. 물결 함수의 본문은 BROOK_SHARED_GLSL에 있다.
+vec3 waveNoise(vec2 p);
+${WATER_SURFACE_GLSL}
+#define BROOK_BED
+vec2 bedDx, bedDy;
 ${BROOK_SHARED_GLSL}
 // 물가까지의 거리 d를 시냇물의 물가 비율로 바꾼다.
 float streamShore(vec2 p, float d) {
@@ -72,6 +84,8 @@ float streamShore(vec2 p, float d) {
 
 void main() {
   vec2 p = vWorld.xz;
+  bedDx = dFdx(p) * 0.36;
+  bedDy = dFdy(p) * 0.36;
   float river = vSea.y;
   vec3 toCam = cameraPosition - vWorld;
   float dist = length(toCam);
@@ -81,7 +95,11 @@ void main() {
   float mid = 1.0 - smoothstep(160.0, 620.0, dist);
   float night = smoothstep(0.46, 0.94, uNight);
 
-  float wobble = (vnoise(p * 0.55) - 0.5) * 1.1 + (vnoise(p * 1.9) - 0.5) * 0.35;
+  float wobble = 0.0;
+  if (vSea.x < 26.0) {
+    wobble = (vnoise(p * 0.55) - 0.5) * 1.1 + (vnoise(p * 1.9) - 0.5) * 0.35;
+    wobble *= 1.0 - smoothstep(16.0, 26.0, vSea.x);
+  }
   float d = vSea.x + wobble * mix(1.0, 0.25, river);
   float alongRiver = smoothstep(246.5, 250.5, p.x);
   float edge = smoothstep(0.0, mix(0.65, 0.4, river), d) * alongRiver;
@@ -89,20 +107,25 @@ void main() {
   float horizon = 1.0 - smoothstep(${worldGlslFloat(HORIZON_FADE_START)}, ${worldGlslFloat(HORIZON_FADE_END)}, dist);
   // 지형 모서리 바깥의 남북쪽 바다는 하늘의 산줄기가 시작되는 방위에서 거둔다.
   horizon *= 1.0 - smoothstep(0.80, 1.08, atan(abs(p.y), max(p.x, 1.0))) * smoothstep(${worldGlslFloat(WORLD_TERRAIN_SIZE / 2 - 40)}, ${worldGlslFloat(WORLD_TERRAIN_SIZE / 2)}, abs(p.y));
-  if (horizon < 0.004 || (edge < 0.01 && river < 0.01)) discard;
-
-  // 물결: 바다는 해안으로 밀려오고, 강물은 하류로 흐른다.
-  vec2 drift = vec2(uTime * 0.55, uTime * 0.18);
-  float n1 = vnoise(p * vec2(0.34, 0.22) + drift);
-  float n2 = vnoise(p * vec2(0.92, 0.61) + drift.yx * vec2(-1.4, 1.9) + n1 * 1.7);
-  float n3 = mix(0.5, vnoise(p * 2.3 + drift * 2.1), fine);
-  float flow = sin((p.x - uTime * 0.62) * 1.85 + (p.y - 14.0) * 2.4);
-  float chop = (n1 * 0.52 + n2 * 0.33 + n3 * 0.15) * 2.0 - 1.0;
-  chop = mix(chop, flow * 0.34 + chop * 0.4, river);
-  vec3 N = normalize(vec3(-chop * 0.16, 1.0, (n2 - n1) * 0.24));
+  // 해안으로 밀려오는 너울에 더 짧은 잔결을 포갠다. 수평선에는 너울만 남긴다.
+  vec3 swell = waveNoise(p * vec2(0.24, 0.13) + uTime * vec2(0.33, 0.09));
+  WaterRipples w = WaterRipples(vec2(0.0), 0.0, 0.0);
+  if (fine > 0.0) {
+    w = waterRipples(vec2(-p.x * 0.88, p.y * 0.52), uTime * 0.95, dist);
+    w.tilt *= vec2(-1.0, 0.76) * fine;
+    w.fleck *= fine;
+    w.swell *= fine;
+  }
+  float chop = swell.x * 0.64 + w.swell * 0.36;
+  w.tilt += swell.yz * vec2(0.054, 0.035) * mid;
+  vec2 slope = -w.tilt;
+  #ifdef SURF_WAVE
+  slope += vWave.xz;
+  #endif
+  vec3 N = normalize(vec3(slope.x, 1.0, slope.y));
 
   float depth = 1.0 - exp(-max(d, 0.0) * mix(0.052, 0.5, river));
-  vec3 shallow = mix(vec3(0.17, 0.74, 0.62), vec3(0.24, 0.73, 0.58), river);
+  vec3 shallow = vec3(0.095, 0.53, 0.47);
   vec3 middle = vec3(0.030, 0.47, 0.62);
   vec3 deep = mix(vec3(0.018, 0.205, 0.47), vec3(0.038, 0.29, 0.48), river);
   vec3 day = mix(mix(shallow, middle, smoothstep(0.05, 0.48, depth)), deep, smoothstep(0.42, 0.98, depth));
@@ -110,6 +133,25 @@ void main() {
   vec3 dark = mix(vec3(0.030, 0.150, 0.190), vec3(0.010, 0.034, 0.098), smoothstep(0.05, 0.8, depth));
   vec3 col = mix(mix(day, dusk, uSunset * 0.82), dark, night);
   col = mix(col, col * vec3(0.80, 0.90, 0.98) + vec3(0.02, 0.04, 0.05), uRain * 0.45 + uSnow * 0.22);
+
+  #ifndef SURF_WAVE
+  float shelf = vSea.w;
+  float wetEdge = d;
+  #ifdef NAVAL_SEA
+  // 두 방파제는 성긴 원경 격자에 있어 물가를 좌표로 직접 잰다.
+  vec2 mole = abs(vec2(p.x, abs(p.y)) - vec2(${worldGlslFloat(SOUTH_MOLE.x)}, ${worldGlslFloat(SOUTH_MOLE.z)}));
+  float rocks = length(max(mole - vec2(4.0, 62.0), vec2(0.0)));
+  wetEdge = min(wetEdge, rocks);
+  shelf = max(shelf, 0.85 * (1.0 - smoothstep(0.0, 9.0, rocks)));
+  #endif
+  // 미분이 필요한 자갈은 discard 전에 읽는다. 얕은 곳에는 모래, 깊은 곳에는 청록빛을 남긴다.
+  vec3 light = mix(vec3(1.09, 1.03, 0.93), vec3(1.09, 0.76, 0.54), uSunset);
+  light = mix(light, vec3(0.05, 0.10, 0.17), night);
+  float shallows = smoothstep(0.0, 0.25, shelf) * (1.0 - smoothstep(30.0, 82.0, dist));
+  vec3 bed = waterBed(p * 0.42, w, shelf + 0.046 * chop, col, light);
+  col = mix(col, bed, shallows);
+  #endif
+  if (horizon < 0.004 || (edge < 0.01 && river < 0.01)) discard;
 
   // 넓은 해류 얼룩이 수평선까지 단색 판으로 보이지 않게 한다.
   float current = vnoise(p * vec2(0.012, 0.028) + vec2(uTime * 0.008, 0.0)) - 0.5;
@@ -120,30 +162,23 @@ void main() {
   col *= mix(0.62, 1.0, smoothstep(0.5, 4.8, d));
   #endif
 
-  // 얕은 물의 햇살 그물.
-  if (fine > 0.01 && d < 26.0) {
-    float lace = 1.0 - smoothstep(0.02, 0.17, cellEdge(p * 0.52 + vec2(n1, n2) * 0.9 + uTime * 0.05));
-    float sunLace = lace * (1.0 - smoothstep(4.0, 26.0, d)) * smoothstep(0.4, 2.4, d) * fine;
-    col = mix(col, mix(vec3(0.78, 0.98, 0.92), vec3(0.98, 0.76, 0.50), uSunset), sunLace * 0.30 * (1.0 - night * 0.86) * (1.0 - uRain * 0.6));
-  }
-
-  // 해변으로 밀려왔다 스러지는 세 겹 물띠.
-  float reach = d + sin(uTime * 0.55 + p.y * 0.09) * 0.55;
-  float phase = fract(reach * 0.21 + uTime * 0.105 + n1 * 0.16);
-  float roll = smoothstep(0.70, 0.92, phase) * (1.0 - smoothstep(0.92, 1.0, phase));
-  float ragged = smoothstep(0.24, 0.62, vnoise(p * vec2(0.8, 0.55) + vec2(uTime * 0.12, 0.0)) + roll * 0.30);
-  float rollers = roll * ragged * smoothstep(14.5, 3.0, d) * smoothstep(0.1, 1.2, d);
-  float lip = 1.0 - smoothstep(0.10, 0.62, abs(d - 0.50 - 0.28 * sin(uTime * 0.7 + p.y * 0.16)));
-  float foam = max(rollers * 0.86, lip * mix(0.80, 0.34, river)) * (1.0 - river * 0.6);
-
-  // 열린 바다의 짧은 흰 물마루.
-  float crest = smoothstep(0.66, 0.80, n1 * 0.62 + n2 * 0.38) * smoothstep(0.52, 0.72, vnoise(p * vec2(1.5, 0.42) + drift * 1.6));
-  foam = max(foam, crest * smoothstep(12.0, 34.0, d) * (0.50 + uRain * 0.3) * mid * mix(0.35, 1.0, fine));
+  // 햇살은 물결의 경사진 면을 따라 잘게 부서진다. 넓은 물마루는 부분적으로만 하얗게 인다.
+  float sparkle = smoothstep(0.12, 0.66, w.fleck * 0.56 + chop * 0.65);
+  float crest = smoothstep(0.35, 0.73, chop) * smoothstep(0.05, 0.72, w.fleck + w.swell);
+  float foam = crest * smoothstep(8.0, 26.0, d) * (0.43 + uRain * 0.3) * mid;
+  #ifndef SURF_WAVE
+  col += vec3(0.06, 0.09, 0.08) * sparkle * shallows * (1.0 - night) * (1.0 - uRain * 0.8);
+  float lap = wetEdge + 0.46 * sin(uTime * 0.68 + p.y * 0.22) + 0.31 * chop;
+  float wash = waterWash(1.0 - lap * 0.17, w);
+  float backwash = waterWash(1.0 - (lap - 2.6 + 0.94 * swell.x) * 0.20, w);
+  foam = max(foam, (wash + backwash * 0.55) * fine);
+  #endif
+${crestShader}
   vec3 foamCol = mix(mix(vec3(0.95, 0.99, 0.98), vec3(1.0, 0.82, 0.66), uSunset * 0.8), vec3(0.20, 0.33, 0.50), night);
   col = mix(col, foamCol, foam * mix(1.0, 0.66, night));
 
   // 하늘 반사: 수평선 색으로 스며들어 바다와 하늘이 이어진다.
-  float fres = pow(1.0 - max(dot(N, V), 0.0), 4.2);
+  float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.2);
   vec3 sky = mix(fogColor, mix(vec3(0.46, 0.78, 0.96), vec3(0.05, 0.11, 0.24), night), 0.42);
   sky = mix(sky, vec3(0.98, 0.66, 0.44), uSunset * 0.42);
   col = mix(col, sky, clamp(fres, 0.0, 1.0) * mix(0.46, 0.34, night) * (1.0 - foam));
@@ -151,7 +186,6 @@ void main() {
   // 햇빛·달빛 길.
   vec3 L = normalize(uSunDir);
   vec3 H = normalize(L + V);
-  float sparkle = smoothstep(0.52, 0.86, n2 * 0.55 + n3 * 0.45);
   float sun = pow(max(dot(N, H), 0.0), 90.0) * (0.35 + sparkle) * (1.0 - uRain * 0.8);
   vec3 moonH = normalize(normalize(vec3(0.62, 0.42, -0.30)) + V);
   float moon = pow(max(dot(N, moonH), 0.0), 70.0) * (0.25 + sparkle) * night;
@@ -189,15 +223,35 @@ void main() {
   }
 
   if (uRain > 0.01 && fine > 0.01) {
+    #ifdef SURF_WAVE
+    vec2 rp = p * 2.1 + w.tilt * 0.55;
+    #else
     vec2 rp = p * 1.5;
+    #endif
     vec2 cell = floor(rp);
     vec2 rnd = hash22(cell);
     float ph = fract(uTime * 1.4 + rnd.x * 3.7 + rnd.y * 5.3);
-    float ring = smoothstep(0.05, 0.0, abs(length(fract(rp) - 0.5 - (rnd - 0.5) * 0.5) - ph * 0.42)) * (1.0 - ph) * (1.0 - ph);
-    col = mix(col, mix(vec3(0.88, 0.96, 0.99), vec3(0.30, 0.44, 0.64), uNight), ring * uRain * fine * 0.5);
+    #ifdef SURF_WAVE
+    float radius = 0.07 + 0.36 * rnd.y * rnd.y;
+    float intensity = 0.34 * smoothstep(0.35, 1.0, rnd.x);
+    #else
+    float radius = 0.42;
+    float intensity = 0.5;
+    #endif
+    float delta = abs(length(fract(rp) - 0.5 - (rnd - 0.5) * 0.5) - ph * radius);
+    float ring = (1.0 - smoothstep(0.0, 0.05, delta)) * (1.0 - ph) * (1.0 - ph);
+    col = mix(col, mix(vec3(0.88, 0.96, 0.99), vec3(0.30, 0.44, 0.64), uNight), ring * uRain * fine * intensity);
   }
 
   float alpha = edge * mix(mix(0.62, 0.70, river), 0.985, smoothstep(0.0, mix(15.0, 2.2, river), d));
+  #ifndef SURF_WAVE
+  // 부두 밑의 수직 구조물과 선체 그림자가 굴절된 바닥을 직선으로 가르지 않게 한다.
+  #ifdef NAVAL_SEA
+  alpha = mix(alpha, edge * 0.985, shallows);
+  #else
+  alpha = mix(alpha, edge * 0.86, shallows);
+  #endif
+  #endif
   alpha = max(alpha, edge * foam * 0.95);
   alpha = mix(alpha, streamAlpha * alongRiver, river);
 
@@ -219,20 +273,24 @@ void main() {
   // 하늘 돔은 수평선에서도 위쪽 색이 조금 섞여 있어, 낮에는 그만큼 눌러 맞춘다.
   col = mix(col, uHazeColor * mix(vec3(0.90, 0.92, 0.97), vec3(1.0), night), fog);
   if (alpha < 0.012) discard;
+  #ifdef SURF_WAVE
+  alpha = max(alpha, 0.99) * vRim;
+  #endif
   fragColor = vec4(col, alpha * horizon);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
+}
 
 const SEA_MATERIAL = "harbor-sea";
 
 /**
  * 앞바다와 같은 색·빛·안개를 쓰는 별도 수면 재질. 시간과 날씨 값은 장면의 바다와 같은 객체를 읽는다.
- * 바다가 아직 없으면 null이다. 정점 셰이더는 `vWorld`와 `vSea`를 채워야 한다.
+ * 바다가 아직 없으면 null이다. 파도타기 정점 셰이더가 `vWorld`, `vSea`, `vWave`, `vRim`을 채운다.
  */
 export function deriveSeaMaterial(scene: Object3D, options: {
   readonly vertexShader: string;
-  readonly fragment: (source: string) => string;
+  readonly crestShader: string;
   readonly uniforms: Record<string, IUniform>;
 }): ShaderMaterial | null {
   let source: ShaderMaterial | null = null;
@@ -245,11 +303,11 @@ export function deriveSeaMaterial(scene: Object3D, options: {
   if (!sea) return null;
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
-    defines: { ...sea.defines },
+    defines: { ...sea.defines, SURF_WAVE: 1 },
     transparent: true,
     fog: true,
     vertexShader: options.vertexShader,
-    fragmentShader: options.fragment(SEA_FRAGMENT),
+    fragmentShader: seaFragment(options.crestShader),
   });
   material.uniforms = { ...sea.uniforms, ...options.uniforms };
   return material;
@@ -260,7 +318,7 @@ export interface SeaSurface {
   update(frame: RegionFrame): void;
 }
 
-export function createSeaSurface(uniforms: RegionSharedUniforms): SeaSurface {
+export function createSeaSurface({ uniforms, gravelTile }: RegionStageContext): SeaSurface {
   const pier = NAVAL_BASE_LAYOUT.pier;
   const lights = NAVAL_BASE_ENABLED ? [
     ...NAVAL_PIER_LIGHTS.map(({ x, side }) =>
@@ -278,6 +336,7 @@ export function createSeaSurface(uniforms: RegionSharedUniforms): SeaSurface {
     depthWrite: false,
     fog: true,
     uniforms: {
+      uBed: { value: gravelTile },
       uTime: uniforms.uTime,
       uNight: uniforms.uNight,
       uSnow: uniforms.uSnow,
@@ -290,7 +349,7 @@ export function createSeaSurface(uniforms: RegionSharedUniforms): SeaSurface {
       uHazeColor: { value: new Color() },
     },
     vertexShader: SEA_VERTEX,
-    fragmentShader: SEA_FRAGMENT,
+    fragmentShader: seaFragment(),
   });
   return {
     createMesh(geometry) {
@@ -328,6 +387,49 @@ function seaDistance(x: number, z: number): number {
   return beyond > 0 ? Math.max(d, Math.min(80, beyond * 3)) : d;
 }
 
+// Blender에서 해저 굴곡을 따라 잰 수심(cm). 해안선 방향 4m, 바다 방향 2m 간격이다.
+// 해저를 따로 그리지 않고 수면 격자를 만들 때만 바닥이 비치는 정도를 구한다.
+const SHELF = [
+  [12, 32, 39, 52, 65, 93, 124, 166, 236],
+  [12, 35, 39, 45, 53, 59, 103, 161, 232],
+  [12, 25, 24, 34, 54, 70, 86, 142, 209],
+  [12, 26, 17, 18, 34, 66, 103, 145, 218],
+  [12, 28, 31, 31, 36, 50, 94, 152, 226],
+  [10, 24, 30, 32, 48, 75, 106, 158, 230],
+  [9, 30, 34, 41, 48, 80, 129, 177, 253],
+  [12, 33, 47, 54, 72, 85, 115, 174, 244],
+] as const;
+
+function deckDistance(x: number, z: number, deck: Rect): number {
+  return Math.hypot(Math.max(deck.x0 - x, x - deck.x1, 0), Math.max(deck.z0 - z, z - deck.z1, 0));
+}
+
+// 상판을 따라 자갈과 포말이 이어지되, 수면은 돌벽 아래까지 닿아야 한다.
+function dockDistance(x: number, z: number): number {
+  if (NAVAL_BASE_ENABLED) {
+    const { deck, lookout } = NAVAL_BASE_LAYOUT.pier;
+    const wx = x + PLACE.x;
+    return Math.min(deckDistance(wx, z, deck), deckDistance(wx, z, lookout));
+  }
+  let d = Math.max(0, quayDistance(x, z));
+  for (const deck of PIER_DECKS) d = Math.min(d, deckDistance(x, z, deck));
+  return d;
+}
+
+function shoal(x: number, z: number, d: number): number {
+  if (d >= 16) return 0;
+  const u = Math.max(0, d) / 2;
+  const v = (x + z) / 4;
+  const i = Math.floor(u), j = Math.floor(v);
+  const sample = (row: number) => {
+    const line = SHELF[((row % SHELF.length) + SHELF.length) % SHELF.length]!;
+    return line[i]! + (line[i + 1]! - line[i]!) * (u - i);
+  };
+  const a = sample(j);
+  const depth = a + (sample(j + 1) - a) * (v - j);
+  return Math.max(0, 0.85 - depth * 0.0048);
+}
+
 function createSeaGrid(
   grids: readonly { readonly xs: readonly number[]; readonly zs: readonly number[]; skip?(x: number, z: number): boolean }[],
   riverStep: number,
@@ -338,7 +440,9 @@ function createSeaGrid(
   const push = (x: number, z: number, d: number, river: number): number => {
     const calm = smooth(0, 14, INNER.x1 - x) * smooth(0, 14, INNER.z - Math.abs(z));
     positions.push(x, WORLD_WATER_Y, z);
-    sea.push(d, river, smooth(1, 24, d) * calm);
+    const dock = dockDistance(x, z);
+    const edge = Math.min(d, 1.4 + 1.6 * dock);
+    sea.push(edge, river, smooth(1, 24, d) * calm, shoal(x, z, edge));
     return positions.length / 3 - 1;
   };
 
@@ -388,7 +492,7 @@ function createSeaGrid(
 
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("aSea", new BufferAttribute(new Float32Array(sea), 3));
+  geo.setAttribute("aSea", new BufferAttribute(new Float32Array(sea), 4));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;

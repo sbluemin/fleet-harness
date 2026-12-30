@@ -3,6 +3,7 @@ import {
   QuadraticBezierCurve3, Quaternion, ShaderMaterial, TubeGeometry, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../../water-shaders.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
 
@@ -112,19 +113,35 @@ export function waterline(ctx: SceneContext) {
     uniforms: { time: ctx.core.windTimeUniform, night: ctx.core.meadowNightUniform, motion: { value: 1 } },
     vertexShader: `
       varying vec2 along;
+      varying vec3 world;
       void main() {
         along = uv;
+        world = (modelMatrix * vec4(position, 1.)).xyz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
       varying vec2 along;
+      varying vec3 world;
       uniform float time, night, motion;
+      ${WATER_NOISE_GLSL}
+      ${WATER_SURFACE_GLSL}
       void main() {
         float t = time * motion;
         float x = along.x;
-        float v = max(0., along.y + .13 * sin(2.1*x + t) + .07 * sin(3.7*x - 1.3*t));
+        // Fine foam clings to the hull, then breaks up on the returning wave.
+        float dist = distance(cameraPosition, world);
+        float detail = 1. - smoothstep(35., 125., dist);
+        float v = along.y + .12 * sin(2.1*x + t);
         float ripple = sin(9.*v - 1.2*t + .5*sin(1.4*x));
-        float foam = exp(-v*2.8) * (.56 + .24*ripple + .16*sin(5.*x + t));
+        float foam = .16 * exp(-max(v, 0.) * 3.);
+        if (detail > 0.) {
+          WaterRipples w = waterRipples(vec2(-x, v), t, dist);
+          float lap = v + .23 * w.swell;
+          float bubbles = smoothstep(-.28, .64, w.fleck + .5 * w.swell);
+          float lace = waterWash(.98 - .39 * lap, w);
+          foam += detail * (lace + .52 * bubbles * exp(-abs(lap) * 2.6));
+          ripple = mix(ripple, w.swell, .42 * detail);
+        }
         float glint = pow(max(0., cos(1.047*x + .83*ripple + .44*sin(4.*v - t))), 7.) * (.55 + .45*ripple);
         float reach = 3. + 1.7*sin(.43*x + .8);
         float light = night * (.47+.43*sin(.56*x)) * glint * (1.-smoothstep(.2,reach,v));
