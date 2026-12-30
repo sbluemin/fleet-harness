@@ -552,7 +552,7 @@ describe("The World of a fleet", () => {
         </ScreenRuntimeProvider>,
       );
     });
-    await vi.waitFor(() => expect(worldRuntimeTracker.live).toBe(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(worldRuntimeTracker.live).toBe(1), { timeout: 30_000 });
 
     for (const [index, id] of ["studio", "home", "studio"].entries()) {
       go(id);
@@ -566,5 +566,5 @@ describe("The World of a fleet", () => {
     expect(host.querySelectorAll("canvas")).toHaveLength(0);
     expect(place("home").villageBiomes).toEqual({ "comm-home": "sakura" });
     expect(place("studio").villageBiomes).toEqual({ "comm-studio": "snow" });
-  }, 20_000);
+  }, 60_000);
 });

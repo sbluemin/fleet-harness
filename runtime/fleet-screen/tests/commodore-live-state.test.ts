@@ -8,7 +8,7 @@ import { bindFleetForTest } from "../core/client/src/runtime/fleet.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import { installCommodoreList, readCommodoreList, refreshCommodoreList } from "../features/commodore/client/commodore-list.js";
-import { answerCommodoreAsk, installCommodoreState, loadCommodore, openAsks, readCommodore } from "../features/commodore/client/commodore-state.js";
+import { answerCommodoreAsk, installCommodoreState, loadCommodore, loadTranscript, openAsks, readCommodore } from "../features/commodore/client/commodore-state.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 
 /** A Commodore's state as two sources tell it: the answer to a request and the machine's own news. */
@@ -114,6 +114,22 @@ describe("a Commodore's live state", () => {
     tell("live", "alias");
     await vi.waitFor(() => expect(readCommodoreList(server)[0]?.alias).toBe("Dusk"));
     expect(asked("list")).toBe(lists + 1);
+  });
+
+  it("keeps the Admiral's exchanges apart from the person's record, on the machine the Commodore lives on", async () => {
+    const lead = createServerStore({ connection: createFakeServerConnection({ id: "home", kind: "home", onRequest: () => Response.json({}) }), screenStorage: storage.storage });
+    cleanups.push(() => lead.dispose(), bindFleetForTest([lead, server]));
+    names.set("live", "Dawn");
+    const entries = [{ seq: 1, at: 1, kind: "message", text: "hello" }];
+    answer = (path) => Response.json(path.endsWith("/transcript")
+      ? { entries, admiral: [{ seq: 2, at: 2, id: "d1", kind: "request", text: "from the Admiral" }], hasMore: false, clearedThrough: 0 } : view("live"));
+    await refreshCommodoreList(server);
+    await loadTranscript("live");
+    connection.emitEvent("commodore", JSON.stringify({ op: "admiral", commodoreId: "live", theaterIds: ["folder"], line: { seq: 3, at: 3, id: "d1", kind: "turn" } }));
+    await vi.waitFor(() => expect(readCommodore("live", server).admiral.map(({ kind }) => kind)).toEqual(["request", "turn"]));
+    expect(readCommodore("live", server).entries).toEqual(entries);
+    expect(readCommodore("live", lead).admiral).toEqual([]);
+    expect(asked("transcript", "live")).toBe(1);
   });
 
   it("forgets a Commodore the machine no longer has, and asks nothing about it after the line comes back", async () => {

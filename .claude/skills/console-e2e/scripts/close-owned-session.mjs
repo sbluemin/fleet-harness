@@ -118,11 +118,8 @@ function wait(intervalMs) {
   return new Promise((resolve) => setTimeout(resolve, intervalMs));
 }
 
-// The web stale-switch runner passes its agent-browser --session/--profile
-// pair. Closing the named daemon does not require opening its profile.
 const args = process.argv.slice(2);
-const session = args.length === 1 ? args[0]
-  : args.length === 4 && args[0] === '--session' && args[2] === '--profile' ? args[1] : '';
+const session = args.length === 1 ? args[0] : '';
 if (!SESSION_PATTERN.test(session)) {
   fail('session id must match fleet-console-e2e-[A-Za-z0-9][A-Za-z0-9_-]{0,63}');
 }
