@@ -301,7 +301,6 @@ export interface WorldFrameOverlayPositions {
   readonly actorCount: number;
   readonly player: WorldFramePointPosition;
   readonly playerWorldX: number;
-  readonly playerWorldY: number;
   readonly playerWorldZ: number;
   readonly playerYaw: number;
   readonly nearActorDist: number;
@@ -567,6 +566,7 @@ export interface WorldRuntimeHandle {
   pickActorAt(clientX: number, clientY: number): string | null;
   pickDistrictAt(clientX: number, clientY: number): WorldDistrictSpec | null;
   pickVillageAt(clientX: number, clientY: number): WorldVillageSpec | null;
+  landingViewChanged(): boolean;
   pickFlightLandingAt(clientX: number, clientY: number): FlightLanding | null;
   pickNoticeBoardAt(clientX: number, clientY: number): boolean;
   pickGuildHallAt(clientX: number, clientY: number): boolean;
@@ -1598,6 +1598,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let lastSyncedHeight = 0;
   let lastSyncedDpr = 0;
   const viewProj = new Matrix4();
+  const landingEye = new Vector3();
+  const landingRotation = new Quaternion();
+  const landingProjection = new Matrix4();
   const syncViewProjAndDecorFrustum = (): void => {
     camera.updateMatrixWorld();
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1933,7 +1936,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     actorCount: number;
     player: WorldFramePointPosition;
     playerWorldX: number;
-    playerWorldY: number;
     playerWorldZ: number;
     playerYaw: number;
     nearActorDist: number;
@@ -1949,7 +1951,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     actorCount: 0,
     player: { x: 0, y: 0, visible: false },
     playerWorldX: 0,
-    playerWorldY: 0,
     playerWorldZ: 0,
     playerYaw: 0,
     nearActorDist: Number.POSITIVE_INFINITY,
@@ -3472,7 +3473,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
     framePositions.playerWorldX = playerCtrl.player.x;
-    framePositions.playerWorldY = playerCtrl.player.y;
     framePositions.playerWorldZ = playerCtrl.player.z;
     framePositions.playerYaw = playerCtrl.player.yaw;
 
@@ -7380,7 +7380,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       return best;
     },
+    landingViewChanged() {
+      // 호버의 작은 상하 흔들림은 무시하되 휠 줌·회전·화각 변화는 실제 카메라를 따라간다.
+      return Math.hypot(camera.position.x - landingEye.x, camera.position.z - landingEye.z) > 0.05
+        || Math.abs(camera.position.y - landingEye.y) > 1
+        || camera.quaternion.angleTo(landingRotation) > 0.002
+        || !camera.projectionMatrix.equals(landingProjection);
+    },
     pickFlightLandingAt(clientX, clientY) {
+      landingEye.copy(camera.position);
+      landingRotation.copy(camera.quaternion);
+      landingProjection.copy(camera.projectionMatrix);
       // 마을과 건물이 겹치면 기존 클릭 순서를 따른다. 표시와 급강하가 보정까지 끝난 한 지점을 쓴다.
       const village = this.pickVillageAt(clientX, clientY);
       const district = village ? null : this.pickDistrictAt(clientX, clientY);

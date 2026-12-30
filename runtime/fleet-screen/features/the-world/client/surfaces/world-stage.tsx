@@ -1148,10 +1148,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const flightPickRef = useRef<{
     x: number;
     y: number;
-    picked: ReturnType<WorldRuntimeHandle["pickFlightLandingAt"]>;
-    playerX: number;
-    playerY: number;
-    playerZ: number;
+    picked?: ReturnType<WorldRuntimeHandle["pickFlightLandingAt"]>;
   } | null>(null);
 
   const nextPropCheck = useRef(0);
@@ -1171,12 +1168,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (overviewModeRef.current) {
       const hover = flightPickRef.current;
       if (hover && !pointerDownRef.current && now - lastHoverPickRef.current >= HOVER_PICK_THROTTLE_MS
-        && (Math.hypot(px - hover.playerX, pz - hover.playerZ) > 0.35
-          || Math.abs(positions.playerWorldY - hover.playerY) > 1)) {
+        && (hover.picked === undefined || runtimeRef.current?.landingViewChanged())) {
         lastHoverPickRef.current = now;
-        hover.playerX = px;
-        hover.playerY = positions.playerWorldY;
-        hover.playerZ = pz;
         const picked = runtimeRef.current?.pickFlightLandingAt(hover.x, hover.y) ?? null;
         hover.picked = picked;
         runtimeRef.current?.setLandingPreview(picked);
@@ -4605,10 +4598,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       // 클릭 직전 같은 좌표로 오는 이동 이벤트는 화면에 보이는 착지점을 그대로 둔다.
       const last = flightPickRef.current;
       if (last && last.x === e.clientX && last.y === e.clientY) return;
-      flightPickRef.current = {
-        x: e.clientX, y: e.clientY, picked: null,
-        playerX: Infinity, playerY: Infinity, playerZ: Infinity,
-      };
+      flightPickRef.current = { x: e.clientX, y: e.clientY };
       return;
     }
 
