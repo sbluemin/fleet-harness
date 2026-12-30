@@ -1,11 +1,13 @@
 import { WindowChatContext } from "./window-chat-context.js";
 import { getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
-import { afterBootLane, bootLanePending, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
+import { getConversationMachine } from "../runtime/conversation-machine.js";
+import { getFleetMachines } from "../runtime/fleet.js";
+import { useMachine } from "../runtime/machine-scope.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
 import { useStartOnboardingHost } from "../../../../features/onboarding/client/start/start-host.js";
 import { StartOnboarding } from "../../../../features/onboarding/client/start/start-onboarding.js";
@@ -28,7 +30,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { applyExternalExperiments, applyExternalMotion, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { applyExternalExperiments, applyExternalMotion, getDisplaySettingsOwnerServer, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -51,17 +53,14 @@ import { refreshObserverStatus, subscribeServerConsoleChannel, subscribeServerCo
 import {
   closeKeyboardShortcuts,
   closeObjectiveSearch,
+  getChromeState,
   getServerConsoleState,
-  getState,
-  hydrateInitialObjectiveRecords,
-  hydrateInitialServerObjectiveRecords,
-  hydrateObjectiveRecords,
   hydrateServerObjectiveRecords,
   openObjectiveSearch,
   resolveOnboardingOnBootstrap,
   setObjectiveRecordsViewActive,
 } from "../integration/store.js";
-import { commodoreListLoaded, refreshCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { commodoreListLoaded, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterLabelOf } from "../../../../features/commodore/client/theater-owner.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { setDeviceLocale } from "../i18n/index.js";
@@ -80,8 +79,7 @@ import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/commodore/
 import { setAvatarFuzzSetting } from "../../../../features/character/portrait/mongle-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
-import { isNonHomeScopedRecoveryMode } from "../runtime/server-navigation.js";
-import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
@@ -103,12 +101,11 @@ export const ALL_SCREEN_ROUTE_PATHS: readonly string[] = Object.values(SCREEN_RO
 
 export interface AppProps {
   readonly managed?: ManagedConsoleControls | null;
-  readonly connectionId?: string | null;
   /** 멈춤 오버레이가 작업 영역을 덮고 있는 동안 단축키와 토스트를 억제한다(`design.md` 2.3절). */
   readonly stopOverlayOpen?: boolean;
 }
 
-export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
+export function App({ managed, stopOverlayOpen }: AppProps = {}) {
   const settings = useDeviceDisplaySettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
@@ -131,92 +128,55 @@ export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
     if (taskforceBubbleColor) root.dataset.taskforceBubbleColor = "on";
     else delete root.dataset.taskforceBubbleColor;
   }, [taskforceBubbleColor]);
-  return <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />;
+  return <ConnectedApp managed={managed} stopOverlayOpen={stopOverlayOpen} />;
 }
 
-function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppProps) {
+function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   useViewedTheaterId();
-  const screenRuntime = useOptionalScreenRuntime();
-  const serverAccess = screenRuntime?.serverAccess;
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerRef = useRef(activeServer);
-  activeServerRef.current = activeServer;
-  const activeServerKey = activeServer?.id ?? "__standalone__";
+  // 화면의 틀은 함대의 대표가 가진다. 다른 함대로 가면 이 컴포넌트가 새로 선다.
+  const lead = useMachine();
   const stopOverlayOpenRef = useRef(stopOverlayOpen);
   stopOverlayOpenRef.current = stopOverlayOpen;
   const state = useConsoleState();
-  const updateProgress = useUpdateProgress(activeServer);
+  const updateProgress = useUpdateProgress(lead);
   const location = useLocation();
   const registry = useFeatureRegistry();
   const surfaceDescriptors = useExpandedSurfaceDescriptors();
-  const globalSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
   const slots = useOptionalScreenSlots();
-  const homeConnectionId = slots?.connections.home?.id ?? null;
-  const homeServerStore = homeConnectionId !== null ? screenRuntime?.servers.get(homeConnectionId) ?? null : null;
-  const activeConnectionId = connectionId ?? activeServer?.id ?? null;
-  const isActiveHomeServer = homeConnectionId === null || activeConnectionId === null || activeConnectionId === homeConnectionId;
+  // 표시 설정과 실험은 이 기기의 콘솔이 가진다. 휴대폰처럼 없으면 대표의 것이다.
+  const settingsOwner = slots?.connections.home ? getDisplaySettingsOwnerServer() : lead;
 
-  // 외부에서 실험 설정이 바뀌면 숨긴 창에서도 즉시 반영한다.
   useEffect(() => {
-    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
-    if (!targetStore) return;
-    return subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
-      try {
-        const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly experiments?: unknown } | null;
+    if (!settingsOwner) return undefined;
+    const readFrame = (raw: unknown): unknown => { try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; } };
+    const reload = (): void => { void loadGlobalSettings(undefined, settingsOwner); };
+    const reloadIfUnread = (): void => { if (!getGlobalSettingsStoreState(settingsOwner).state) reload(); };
+    const offs = [
+      subscribeServerConsoleChannel(settingsOwner, "settings:experiments", (raw) => {
+        const parsed = readFrame(raw) as { readonly experiments?: unknown } | null;
         if (!parsed || typeof parsed !== "object") return;
-        applyExternalExperiments(parsed.experiments, targetStore);
-        if (!getGlobalSettingsStoreState(targetStore).state) {
-          void loadGlobalSettings(undefined, targetStore);
-        }
-      } catch {
-        // 잘못된 SSE 프레임 무시
-      }
-    });
-  }, [activeServer, homeServerStore, isActiveHomeServer]);
-
-  useEffect(() => {
-    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
-    if (!targetStore) return;
-    // P3(고칠 것 8): 외부 PUT /api/v1/settings/global 언어 변경도 숨긴 데스크톱 메인 창이 즉시 수신해
-    // ScreenAppearanceBridge -> shell.setLocale -> macOS 앱/트레이·열린 컴패니언 메뉴까지 단일 동기화한다.
-    return subscribeServerConsoleChannel(targetStore, "settings:language", (raw) => {
-      try {
-        const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly language?: unknown } | null;
-        const nextLang = parsed?.language;
-        if (nextLang !== "auto" && nextLang !== "en" && nextLang !== "ko") return;
-        setDeviceLocale(resolveConsoleLanguage(nextLang));
-        void loadGlobalSettings(undefined, targetStore);
-      } catch {
-        // 잘못된 SSE 프레임 무시
-      }
-    });
-  }, [activeServer, homeServerStore, isActiveHomeServer]);
-
-  useEffect(() => {
-    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
-    if (!targetStore) return;
-    // 표시 설정은 홈 서버 소유다. 다른 기기/원격 서버 소식으로 로컬 모션 설정이 바뀌지 않도록 홈 서버만 구독한다.
-    const offMotion = subscribeServerConsoleChannel(targetStore, "settings:motion", (raw) => {
-      try {
-        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-        applyExternalMotion(parsed, targetStore);
-        if (!getGlobalSettingsStoreState(targetStore).state) {
-          void loadGlobalSettings(undefined, targetStore);
-        }
-      } catch {
-        // 잘못된 SSE 프레임 무시
-      }
-    });
-    const offReconnect = subscribeServerConsoleReconnect(targetStore, () => {
-      void loadGlobalSettings(undefined, targetStore);
-    });
-    return () => {
-      offMotion();
-      offReconnect();
-    };
-  }, [activeServer, homeServerStore, isActiveHomeServer]);
-  const undoLast = useUndoLastClose(activeServer);
+        applyExternalExperiments(parsed.experiments, settingsOwner);
+        reloadIfUnread();
+      }),
+      // 숨긴 데스크톱 창도 바로 받아 앱 메뉴와 트레이까지 같은 언어로 맞춘다.
+      subscribeServerConsoleChannel(settingsOwner, "settings:language", (raw) => {
+        const next = (readFrame(raw) as { readonly language?: unknown } | null)?.language;
+        if (next !== "auto" && next !== "en" && next !== "ko") return;
+        setDeviceLocale(resolveConsoleLanguage(next));
+        reload();
+      }),
+      subscribeServerConsoleChannel(settingsOwner, "settings:motion", (raw) => {
+        const parsed = readFrame(raw);
+        if (!parsed) return;
+        applyExternalMotion(parsed, settingsOwner);
+        reloadIfUnread();
+      }),
+      subscribeServerConsoleReconnect(settingsOwner, reload),
+    ];
+    return () => { for (const off of offs) off(); };
+  }, [settingsOwner]);
+  const undoLast = useUndoLastClose();
   const { active: activeUndo, enqueueArchive, undo: undoLastClose, canUndo: canUndoLastClose, lastKind: lastUndoKind } = undoLast;
   const t = useT();
   const consoleLocale = useConsoleLocale();
@@ -233,25 +193,21 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const objectiveRecordsViewVisible = pathname.startsWith("/objectives");
   const mobileLayout = useViewMode().effective === "mobile";
   const desktopObjectiveRecordsVisible = !mobileLayout && objectiveRecordsViewVisible;
-  const activeServerManaged = useManagedServer(activeServer);
-  const activeServerLabel = useOptionalSlotValue(activeServer?.connection.label ?? null, null);
+  const leadManaged = useManagedServer(lead);
+  const leadLabel = useOptionalSlotValue(lead?.connection.label ?? null, null);
+  // 띠는 대표의 연결만 말한다. 다른 머신이 끊기면 그 머신의 줄과 대화 칸이 말한다.
   const connectionDropped = state.connection !== "live" && state.connectionLostAt !== null && (!updateProgress.watching || updateProgress.minimized);
-  const managedRestartingBanner = activeServerManaged.isManaged
-    && activeServerManaged.displayState === "restarting"
+  const managedRestartingBanner = leadManaged.isManaged
+    && leadManaged.displayState === "restarting"
     && connectionDropped;
-  const restartingConsoleLabel = activeServerLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
-  // 가운데 화면이 이미 끊김과 다시 연결을 말하는 동안에는 띠로 되풀이하지 않는다.
-  const screenSlots = useOptionalScreenSlots();
-  const activeStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
-  const stageSaysStopped = isNonHomeScopedRecoveryMode(screenSlots, activeServer, mobileLayout)
-    && (activeStatus === "closed" || activeStatus === "unauthorized" || activeStatus === "incompatible" || activeStatus === "connecting");
-  const linkDown = (activeServerManaged.displayState == null || activeServerManaged.displayState === "running") && connectionDropped && !stageSaysStopped;
+  const restartingConsoleLabel = leadLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
+  const linkDown = (leadManaged.displayState == null || leadManaged.displayState === "running") && connectionDropped;
   const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
   const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
-  const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);
+  const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, lead?.id ?? "");
   const mobileLinkBandDue = mobileLinkBandHeld || mobileLinkBandTapped;
   const runtimeDegraded = state.connection === "live" && state.objectiveRecordRuntimeHydration === "degraded" && (!updateProgress.watching || updateProgress.minimized);
-  const runtimeDegradedDue = useHeldFor(useActiveSince(runtimeDegraded, activeServerKey), MOBILE_QUIET_MS);
+  const runtimeDegradedDue = useHeldFor(useActiveSince(runtimeDegraded, lead?.id ?? ""), MOBILE_QUIET_MS);
 
   useEffect(() => {
     document.documentElement.dataset.viewMode = mobileLayout ? "mobile" : "desktop";
@@ -316,35 +272,15 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
 
   // 플러그인 설치는 레일 목록을 부를 때마다 읽는다 — 대화 중심 화면의 탭(사령관·Theater 칸)이 서고 걷힐 때마다 레일 목록이
   // 바뀌는데, 그때마다 모든 플러그인을 다시 설치하면 플러그인이 쥔 상태(사령관 기록·상태)가 비워진다.
-  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
-  const serverBootAllowed = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
-
   // 폰에서는 폰에만 서는 엔트리(사령관·목표)도 연다. 데스크톱 목록에는 그것들이 없다.
   const installBindings = mobileLayout ? paletteBindings : railBindings;
   const railBindingsRef = useRef(installBindings);
   railBindingsRef.current = installBindings;
-  useEffect(() => {
-    let cancelled = false;
-    const cleanups: Array<() => void> = [];
-    // 플러그인 설치가 여는 조회는 목록을 그리는 데 필요 없다. 데스크톱에서는 ready를 보낸 뒤에 세운다.
-    const install = (): void => {
-      if (cancelled) return;
-      const capabilities = createHostCapabilities(() => {
-        const originServer = activeServerRef.current;
-        void fetchObjectiveRecords(null, undefined, originServer).then((records) => {
-          if (originServer) hydrateServerObjectiveRecords(originServer, records);
-          else hydrateObjectiveRecords(records);
-        }).catch(() => {});
-      }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore, servers: serverAccess });
-      cleanups.push(registry.install(capabilities));
-    };
-    if (bootLanePending()) void afterBootLane().then(install);
-    else install();
-    return () => {
-      cancelled = true;
-      for (const cleanup of cleanups) cleanup();
-    };
-  }, [registry.providers, serverAccess]);
+  useEffect(() => registry.install(createHostCapabilities(() => {
+    for (const server of getFleetMachines()) {
+      void fetchObjectiveRecords(null, undefined, server).then((records) => hydrateServerObjectiveRecords(server, records)).catch(() => {});
+    }
+  }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore })), [registry]);
 
   useEffect(() => {
     setObjectiveRecordsViewActive(objectiveRecordsViewVisible);
@@ -352,67 +288,33 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
 
   useEffect(() => subscribeObjectiveActivityTracking(), []);
 
+  // 첫 안내를 띄울지는 대표의 사령관 목록과 설정이 모두 닿은 뒤(실패 포함) 한 번 정한다.
   useEffect(() => {
-    if (!serverBootAllowed) return undefined;
-    // 부팅이 설정·매니페스트와 함께 시작한 약속이다. 여기서 다시 열면 같은 목록을 두 번 받는다.
-    // 늦은 HTTP 응답이 전환 뒤 다른 서버 버킷에 섞이지 않도록 요청 시점의 서버(`bootServer`) 버킷에만 명시적으로 수화한다.
-    let cancelled = false;
-    const bootServer = activeServer;
-    const snapshots = startBootSnapshots(bootServer);
-    // 온보딩·부트스트랩 판정은 사령관 목록과 전역 설정이 모두 닿은 뒤(실패 포함)에 1회 확정한다.
-    // 어느 쪽이 먼저 끝나더라도 `state.bootstrapped`가 false에 갇히지 않도록 두 스토어를 모두 구독한다.
-    let onboardingResolved = false;
-    const tryResolveOnboarding = () => {
-      if (onboardingResolved || cancelled) return;
-      if (bootServer && activeServerRef.current !== bootServer) return;
-      if (!commodoreListLoaded() || getGlobalSettingsStoreState().loadStatus === "pending") return;
-      resolveOnboardingOnBootstrap(bootServer);
-      const bucketState = bootServer ? getServerConsoleState(bootServer) : getState();
-      if (bucketState.bootstrapped) {
-        onboardingResolved = true;
-        offCommodoreOnboarding();
-        offSettingsOnboarding();
-      }
+    let done = false;
+    const resolve = (): void => {
+      if (done || !commodoreListLoaded(lead) || getGlobalSettingsStoreState(lead).loadStatus === "pending") return;
+      resolveOnboardingOnBootstrap(lead);
+      done = getServerConsoleState(lead).bootstrapped;
     };
-    const offCommodoreOnboarding = subscribeCommodoreList(tryResolveOnboarding);
-    const offSettingsOnboarding = subscribeGlobalSettings(tryResolveOnboarding);
-    if (!commodoreListLoaded()) {
-      void refreshCommodoreList().catch(() => {}).then(tryResolveOnboarding);
-    }
-    tryResolveOnboarding();
-    // 부팅 스냅숏은 서버당 최초 1회만 수화한다 — 복귀 전환 때 t=0 스냅숏이 실시간 SSE 변경을 덮어쓰지 않게 막는다.
-    if (!snapshots.objectiveRecordsHydrated) {
-      void snapshots.objectiveRecords.then((objectiveRecords) => {
-        if (snapshots.objectiveRecordsHydrated) return;
-        if (bootServer) {
-          snapshots.objectiveRecordsHydrated = true;
-          hydrateInitialServerObjectiveRecords(bootServer, objectiveRecords);
-        } else if (!cancelled) {
-          snapshots.objectiveRecordsHydrated = true;
-          hydrateInitialObjectiveRecords(objectiveRecords);
-        }
-      }).catch(() => {
-        if (!cancelled) openBootLane();
-      });
-    }
-    refreshObserverStatus(bootServer);
-    // cold-start 보정: 서버 백그라운드 refresh 완료를 기다렸다가 한 번 더 읽어 배지를 채운다.
+    const offs = [subscribeCommodoreList(resolve, lead), subscribeGlobalSettings(resolve, lead)];
+    resolve();
+    // 서버의 업데이트 확인이 스트림보다 늦게 끝날 수 있어 한 번 더 읽는다(폴링 아님).
     const recheckTimer = window.setTimeout(() => {
-      if (!bootServer || (activeServerRef.current === bootServer && isServerBootAuthorized(bootServer))) refreshObserverStatus(bootServer);
+      for (const server of getFleetMachines()) if (isServerBootAuthorized(server)) refreshObserverStatus(server);
     }, UPDATE_STATUS_RECHECK_DELAY_MS);
     return () => {
-      cancelled = true;
-      offCommodoreOnboarding();
-      offSettingsOnboarding();
+      for (const off of offs) off();
       window.clearTimeout(recheckTimer);
     };
-  }, [activeServer, serverBootAllowed]);
+  }, [lead]);
 
+  const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, "open");
+  const leadReachable = leadStatus === "open" || leadStatus === "reconnecting";
   useEffect(() => {
-    if (!serverBootAllowed) return undefined;
+    if (!leadReachable) return undefined;
     void requestReleaseNotes({ locale: releaseNotesLocale });
     return abortReleaseNotesFetch;
-  }, [activeServer, releaseNotesLocale, serverBootAllowed]);
+  }, [leadReachable, releaseNotesLocale]);
 
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -445,7 +347,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       isBlocked: () => stopOverlayOpenRef.current,
       openObjectiveSearch,
       closeObjectiveSearch,
-      getObjectiveSearchMode: () => getState().objectiveRecordSearchMode,
+      getObjectiveSearchMode: () => getChromeState().objectiveRecordSearchMode,
       toggleCommandBoard: () => {
         const outcome = resolvePanelShortcut();
         if (outcome === "suppress") return false;
@@ -470,7 +372,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         }
         if (outcome === "reveal") navigate("/objectives");
         if (entry.activate) {
-          const capabilities = createHostCapabilities(undefined, { railBindings, servers: serverAccess });
+          const capabilities = createHostCapabilities(undefined, { railBindings, server: getConversationMachine() });
           entry.activate({
             theaterId: getViewedTheaterId(),
             pathContext: { kind: "root", relPath: null, label: theaterLabelOf(null, getViewedTheaterId()) },
@@ -478,7 +380,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             surfaces: capabilities.surfaces,
             rail: capabilities.rail,
             language: consoleLocale,
-            theme: getState().activeTheme,
+            theme: getChromeState().activeTheme,
           });
           return true;
         }
@@ -538,11 +440,11 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           <span>{t("chrome.link.restartingManaged", { label: restartingConsoleLabel })}</span>
         </div>
       ) : linkDown && mobileLayout ? (
-        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen ? null : <ReconnectButton />}</MobileConnectionBand> : null
+        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen || !lead ? null : <ReconnectButton server={lead} />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">
           <span>{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
-          {stopOverlayOpen ? null : <ReconnectButton />}
+          {stopOverlayOpen || !lead ? null : <ReconnectButton server={lead} />}
         </div>
       ) : null}
       {runtimeDegradedDue ? (
@@ -580,7 +482,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   }, [registry.theWorld, settingsModalOpen]);
 
   return (
-    <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
+    <ComputerScreenShareProvider managed={managed}>
       <div className="console-layout-frame">
         <div className="console-area" ref={floating ? undefined : bindConsoleAreaRef}>
           <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
@@ -588,7 +490,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             <PersistentPluginComponents />
             <ApprovalHost suppressPassivePopups={theWorldActive} />
             {!mobileLayout && <FloatingWidgetLayer />}
-            {activeServer && <UpdateCurtain key={activeServer.id} store={activeServer} />}
+            {lead && <UpdateCurtain store={lead} />}
             {mobileLayout ? null : shellBars}
             {(() => {
               const normalizedPath = pathname.replace(/\/+$/, "") || "/";
@@ -600,9 +502,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
                     isKnownMobileRoute ? (
                       <MobileRouteStage
                         isSettings={isSettingsRoute}
-                        activeServerKey={activeServerKey}
                         objectives={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={null} />}
-                        settings={<MobileSettingsPage key={`settings:${activeServerKey}`} />}
+                        settings={<MobileSettingsPage />}
                       />
                     ) : (
                       <Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />
@@ -624,7 +525,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
               ) : routeContent;
             })()}
             <ObjectiveSearch
-              key={`search:${activeServerKey}`}
               state={state}
               railPanels={paletteRailPanels}
               plugins={registry.providers}
@@ -638,7 +538,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             <CommodoreCreateModal />
             <CommodoreDeleteModal />
             <SettingsModalHost visible={desktopObjectiveRecordsVisible} mobile={mobileLayout} />
-            <TheaterInboxHost key={`inbox:${activeServerKey}`} />
+            <TheaterInboxHost />
             <WhatsNewModal state={state} />
             {!mobileLayout && (
               <>
@@ -649,7 +549,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             )}
             {stopOverlayOpen ? null : (
               <ToastHost>
-                <CommodoreDeletionHost key={`deletion:${activeServerKey}`} />
+                <CommodoreDeletionHost />
                 {mobileLayout ? deletionToast : null}
               </ToastHost>
             )}

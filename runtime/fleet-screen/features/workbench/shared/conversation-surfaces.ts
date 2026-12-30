@@ -1,3 +1,4 @@
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { MongleRole, MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { ConversationPillOwner } from "./conversation-pill.js";
 import type { ReactNode } from "react";
@@ -163,9 +164,9 @@ export interface ClientConversationCapability {
   /**
    * 가운데 칸에 대화를 세운다. 꺼져 있으면 아무 일도 하지 않고 false 를 돌려준다. 대화가 한 Theater 의 것이면 등록된 Theater id 를
    * `params.theaterId`(문자열)로 싣는다 — 호스트는 그 값을 가운데 대화의 Theater 로 읽어 머리 도구모음·오른쪽 패널을 그 Theater 로 연다.
-   * 없으면 Theater 도구는 비활성으로 선다.
+   * 없으면 Theater 도구는 비활성으로 선다. `server`는 그 대화가 사는 머신이고, 생략하면 지금 대화의 머신이다.
    */
-  open(surfaceId: string, params?: Readonly<Record<string, unknown>>): boolean;
+  open(surfaceId: string, params?: Readonly<Record<string, unknown>>, server?: ServerStore | null): boolean;
   /** 지금 선 대화를 걷는다. surfaceId 를 주면 그 대화일 때만 걷는다. */
   close(surfaceId?: string): void;
   /** 지금 가운데 칸에 선 플러그인 대화. 없으면 null — 같은 값이면 같은 참조를 돌려준다. */

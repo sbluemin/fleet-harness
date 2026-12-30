@@ -93,7 +93,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     const storeB = registry.get("srv-b")!;
     const storeC = registry.get("srv-c")!;
 
-    expect(registry.activeId.get()).toBe("srv-a");
+    expect(registry.leadId.get()).toBe("srv-a");
     expect(registry.requestGate.isFirstPaintActive()).toBe(true);
 
     // Active server starts first-paint requests; background servers queue GET/HEAD + events().
@@ -318,7 +318,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     expect(connC.openStreams.size).toBe(0);
 
     // Switch active server to B -> ALL of B's queued requests + deferred stream launch immediately in FIFO order!
-    registry.select("srv-b");
+    registry.openFleet("srv-b");
     expect(registry.requestGate.isFirstPaintActive()).toBe(true);
     expect(order).toEqual(["srv-a:/a1", "srv-b:/b1", "srv-b:/b2", "srv-b:/b3"]);
     expect(connB.openStreams.size).toBe(1);
@@ -502,7 +502,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
         ? createServerStoreRegistry({ connections: bundle.slots.connections, screenStorage: storage })
         : null;
       const store = gated
-        ? registry!.getActive()!
+        ? registry!.getLead()!
         : createServerStore({ connection: conn, screenStorage: storage });
 
       const startTime = Date.now();

@@ -46,9 +46,6 @@ describe("client store classification table", () => {
       if (entry.category === "per-server") {
         expect(typeof entry.retainKey === "string" && entry.retainKey.length > 0, `Missing retainKey for ${entry.path}`).toBe(true);
       }
-      if (entry.path.startsWith("core/client/src/")) {
-        expect(entry.category, `Core store must not stay reset-on-switch: ${entry.path}`).not.toBe("reset-on-switch");
-      }
     }
 
     for (const utilPath of Object.keys(NON_STORE_UTILITY_MODULES)) {

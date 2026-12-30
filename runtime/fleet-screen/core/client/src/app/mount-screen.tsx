@@ -72,7 +72,6 @@ import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { readTokenColorHex } from "../runtime/appearance-color.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
-import { markServerAttentionRead } from "../runtime/server-attention.js";
 import {
   closeAddServerModal,
   openAddServerModal,
@@ -901,7 +900,6 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
     const lead = serverRegistry.getLead();
     const machine = getConversationMachine();
     serverRegistry.requestGate.setFront(lead === null ? [] : machine === null || machine === lead ? [lead.id] : [lead.id, machine.id]);
-    if (machine) markServerAttentionRead(machine);
   };
   arrangeFront();
   cleanups.push(subscribeConversationMachine(arrangeFront));

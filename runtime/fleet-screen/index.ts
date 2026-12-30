@@ -60,9 +60,6 @@ export {
 
 export {
   ScreenRuntimeProvider,
-  useActiveConnection,
-  useActiveServerStore,
-  useOptionalActiveServerStore,
   useOptionalScreenSlots,
   useOptionalScreenStorage,
   useOptionalSlotValue,
@@ -88,15 +85,8 @@ export {
 
 export {
   createServerBucket,
-  getActiveServer,
-  requestServer,
-  subscribeActiveServer,
-  type ActiveServerAccess,
-  type ActiveServerChangeReason,
-  type ActiveServerListener,
   type CreateServerBucketOptions,
   type ServerBucketHandle,
-  type SubscribeActiveServerOptions,
 } from "./core/client/src/runtime/server-bucket.js";
 
 export {
@@ -134,7 +124,6 @@ export {
 export {
   SERVER_ATTENTION_RETAIN_KEY,
   getServerAttentionSnapshot,
-  markServerAttentionRead,
   startServerAttention,
   subscribeServerAttention,
   useServerAttention,
@@ -144,11 +133,7 @@ export {
 export {
   CLIENT_STORE_CLASSIFICATION,
   NON_STORE_UTILITY_MODULES,
-  listRegisteredConnectionSwitchResets,
-  registerConnectionSwitchReset,
-  resetUnmigratedStoresForConnectionSwitch,
   type ClientStoreCategory,
   type ClientStoreClassificationEntry,
   type ClientStoreOwner,
-  type ConnectionSwitchResetFn,
 } from "./core/client/src/runtime/store-classification.js";

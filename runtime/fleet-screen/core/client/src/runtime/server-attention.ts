@@ -8,7 +8,6 @@ import { drainResponse } from "../../../../connection/response-body.js";
 import { createListenerSet } from "../integration/listener-set.js";
 import { ensureServerSseConnected, subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "./server-boot.js";
-import { getActiveServer } from "./server-bucket.js";
 import { isConnectionStoppedError, type ServerStore } from "./server-store.js";
 
 /**
@@ -37,11 +36,9 @@ export interface ServerAttentionSnapshot {
   readonly awaitingInput: number;
   /** 그 서버의 제독이 사람의 답·승인을 기다린다. 보고 있지 않은 함대에서만 읽는다. */
   readonly admiralWaiting: boolean;
-  /** 비활성 동안 새로 도착해 아직 보지 않은 사령관 응답·목표 갱신 수 */
-  readonly unread: number;
   /** 현재 작업 중인 사령관·지휘관 수 (`run === "working"`) */
   readonly working: number;
-  /** 사이드바 비활성 섹션에 그대로 그릴 경량 명부 */
+  /** 이어지지 않은 머신의 사이드바 줄을 그릴 경량 명부 */
   readonly roster: ConsoleRosterSummary | null;
   readonly rosterStatus: "idle" | "ok" | "unsupported" | "unavailable";
   /** 세션이 지금 하는 일의 계열 — 명부를 읽은 뒤 도착한 사건이 명부의 `step` 보다 새 값이다. */
@@ -57,7 +54,6 @@ const IDLE_ATTENTION_SNAPSHOT: ServerAttentionSnapshot = {
   pendingUseRequests: 0,
   awaitingInput: 0,
   admiralWaiting: false,
-  unread: 0,
   working: 0,
   roster: null,
   rosterStatus: "idle",
@@ -69,7 +65,6 @@ interface ServerAttentionController {
   readonly store: ServerStore;
   snapshot: ServerAttentionSnapshot;
   readonly listeners: ReturnType<typeof createListenerSet>;
-  readonly unreadKeys: Set<string>;
   started: boolean;
   refCount: number;
   rosterInFlight: Promise<void> | null;
@@ -78,8 +73,7 @@ interface ServerAttentionController {
   lastRosterTriggerAt: number;
   deferredUntilVisible: boolean;
   cleanups: Array<() => void>;
-  start(isActive?: () => boolean): () => void;
-  markRead(key?: string): void;
+  start(): () => void;
   refreshRoster(): void;
   refreshAdmiral(): void;
   dispose(): void;
@@ -108,7 +102,6 @@ function snapshotsEqual(a: ServerAttentionSnapshot, b: ServerAttentionSnapshot):
     && a.pendingUseRequests === b.pendingUseRequests
     && a.awaitingInput === b.awaitingInput
     && a.admiralWaiting === b.admiralWaiting
-    && a.unread === b.unread
     && a.working === b.working
     && a.roster === b.roster
     && a.rosterStatus === b.rosterStatus
@@ -117,7 +110,6 @@ function snapshotsEqual(a: ServerAttentionSnapshot, b: ServerAttentionSnapshot):
 }
 
 function createServerAttentionController(store: ServerStore): ServerAttentionController {
-  let activeCheck: () => boolean = () => getActiveServer() === store;
   let lastAsking = "[]";
   /** 자세한 명부가 없는 옛 머신은 최소 명부만 읽는다. 다시 이어지면 새 버전일 수 있어 한 번 더 묻는다. */
   let minimizedOnly = false;
@@ -232,37 +224,11 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
       if (op === "state" || op === "run" || op === "removed" || (typeof op === "string" && op.startsWith("taskforce-"))) {
         scheduleRosterRefresh();
       }
-      if (op === "removed" && typeof payload.commodoreId === "string") {
-        if (controller.unreadKeys.delete(`commodore:${payload.commodoreId}`)) {
-          publish({ unread: controller.unreadKeys.size });
-        }
-        return;
-      }
-      if (op === "transcript" && !activeCheck()) {
-        const entry = isRecord(payload.entry) ? payload.entry : null;
-        if (entry?.from === "commodore" && typeof payload.commodoreId === "string") {
-          controller.unreadKeys.add(`commodore:${payload.commodoreId}`);
-          publish({ unread: controller.unreadKeys.size });
-        }
-      }
     });
 
-    const offObjectiveChanged = subscribeServerConsoleChannel(store, "objective:changed", (payload) => {
-      scheduleRosterRefresh();
-      if (!activeCheck() && isRecord(payload) && isRecord(payload.objectiveRecord) && typeof payload.objectiveRecord.id === "string") {
-        controller.unreadKeys.add(`objective:${payload.objectiveRecord.id}`);
-        publish({ unread: controller.unreadKeys.size });
-      }
-    });
+    const offObjectiveChanged = subscribeServerConsoleChannel(store, "objective:changed", scheduleRosterRefresh);
 
-    const offObjectiveRemoved = subscribeServerConsoleChannel(store, "objective:removed", (payload) => {
-      scheduleRosterRefresh();
-      if (isRecord(payload) && typeof payload.objectiveId === "string") {
-        if (controller.unreadKeys.delete(`objective:${payload.objectiveId}`)) {
-          publish({ unread: controller.unreadKeys.size });
-        }
-      }
-    });
+    const offObjectiveRemoved = subscribeServerConsoleChannel(store, "objective:removed", scheduleRosterRefresh);
 
     const offReconnect = subscribeServerConsoleReconnect(store, () => {
       minimizedOnly = false;
@@ -320,7 +286,6 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     store,
     snapshot: IDLE_ATTENTION_SNAPSHOT,
     listeners: createListenerSet(),
-    unreadKeys: new Set(),
     started: false,
     refCount: 0,
     rosterInFlight: null,
@@ -330,8 +295,7 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     deferredUntilVisible: false,
     cleanups: [offStatus],
 
-    start(isActive?: () => boolean): () => void {
-      if (isActive) activeCheck = isActive;
+    start(): () => void {
       controller.refCount += 1;
       attachLiveTransport();
       let released = false;
@@ -340,17 +304,6 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
         released = true;
         controller.refCount = Math.max(0, controller.refCount - 1);
       };
-    },
-
-    markRead(key?: string): void {
-      if (key === undefined) {
-        if (controller.unreadKeys.size === 0) return;
-        controller.unreadKeys.clear();
-        publish({ unread: 0 });
-        return;
-      }
-      if (!controller.unreadKeys.delete(key)) return;
-      publish({ unread: controller.unreadKeys.size });
     },
 
     refreshRoster(): void {
@@ -419,7 +372,6 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
       controller.cleanups = [];
       controller.started = false;
       controller.refCount = 0;
-      controller.unreadKeys.clear();
       controller.listeners.clear();
     },
   };
@@ -443,12 +395,8 @@ export function subscribeServerAttention(store: ServerStore, listener: () => voi
   return getOrCreateAttention(store).listeners.subscribe(listener);
 }
 
-export function startServerAttention(store: ServerStore, options?: { readonly isActive?: () => boolean }): () => void {
-  return getOrCreateAttention(store).start(options?.isActive);
-}
-
-export function markServerAttentionRead(store: ServerStore, key?: string): void {
-  getOrCreateAttention(store).markRead(key);
+export function startServerAttention(store: ServerStore): () => void {
+  return getOrCreateAttention(store).start();
 }
 
 export function refreshServerAttentionRoster(store: ServerStore): void {

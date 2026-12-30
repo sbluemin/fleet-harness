@@ -30,13 +30,12 @@ import type { ServerIdentityTone } from "./server-store.js";
 import { assertValidAppearanceColors } from "./appearance-color.js";
 import { bindScreenSlotsForTest, bindScreenStorageForTest } from "./screen-runtime.js";
 import { createScreenStorage, type ScreenStorage } from "./screen-storage.js";
-import { bindActiveServerForTest, notifyActiveServerSwitchForTest } from "./server-bucket.js";
+import { bindFleetForTest } from "./fleet.js";
 
 export {
-  bindActiveServerForTest,
+  bindFleetForTest,
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
-  notifyActiveServerSwitchForTest,
 };
 
 export interface FakeSlotValue<T> extends SlotValue<T> {
@@ -199,6 +198,8 @@ export interface FakeServerConnectionOptions {
   readonly id?: string;
   readonly machineId?: string;
   readonly accessPath?: ServerConnection["accessPath"];
+  /** 다른 함대를 거쳐 닿는 머신이면 그 함대 대표의 연결 id. */
+  readonly fleetId?: string;
   readonly kind?: "home" | "remote";
   readonly label?: string;
   readonly detail?: string | null;
@@ -283,6 +284,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
     ...(options.machineId !== undefined ? { machineId: options.machineId } : {}),
     kind,
     accessPath: options.accessPath,
+    ...(options.fleetId === undefined ? {} : { fleetId: options.fleetId }),
     label,
     detail,
     mark,
