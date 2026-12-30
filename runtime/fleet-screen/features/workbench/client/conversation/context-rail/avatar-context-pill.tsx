@@ -15,6 +15,7 @@ export function AvatarContextPill({
   section = null,
   titleTone = false,
   titleMark,
+  titleEnd,
   members,
   tone,
 }: {
@@ -28,6 +29,8 @@ export function AvatarContextPill({
   readonly titleTone?: boolean;
   /** 이름 앞의 표시. */
   readonly titleMark?: ReactNode;
+  /** 이름 뒤의 표시. */
+  readonly titleEnd?: ReactNode;
 }) {
   const avatarTone = useAvatarAccent(avatarKey);
   const accent = tone ?? avatarTone;
@@ -110,6 +113,7 @@ export function AvatarContextPill({
             </span>
           ) : null}
           <span className={`conversation-pill-title${titleTone ? " is-avatar-tone" : ""}`}>{titleMark}{session.name}</span>
+          {titleEnd}
           {members ? <span className="conversation-pill-sub avatar-context-count">· {t(members.length === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: members.length })}</span> : null}
           <span className="avatar-context-mode" aria-hidden="true">
             <span className="avatar-context-meter">

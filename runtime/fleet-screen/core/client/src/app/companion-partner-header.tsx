@@ -594,6 +594,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           avatarKey={partnerId === null || memberSessions ? null : commander ? objectiveRecordAvatarKey(commander.objectiveId) : commodoreAvatarKey(partnerId)}
           titleTone={partnerId !== null}
           titleMark={commander ? <SwarmGlyph mode={commander.mode} /> : null}
+          titleEnd={<MachineChip server={(commander ?? partner)?.server ?? null} />}
         />
         {caller ? (
           <div
