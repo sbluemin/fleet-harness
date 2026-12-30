@@ -50,19 +50,19 @@ describe("room members", () => {
     world.machines = [home];
     expect(readRoomCommodores()).toBe(world.lists.get(home));
   });
-  it("offers members on other machines after @ in a room, and leaves other composers on this Console", () => {
+  it("offers every member, on any machine, after @ in a room, and leaves other composers on this Console", () => {
     const row = (commodoreId: string, label: string) => ({ commodoreId, label, theaters: [], active: true, run: { phase: "idle" } });
-    world.lists.set(home, [row("a", "Gull"), row("t", "Tern")]);
+    world.lists.set(home, [row("a", "Gull"), row("t", "Tern"), row("p", "Petrel"), row("s", "Skua")]);
     world.lists.set(box, [row("b", "Osprey"), row("h", "Heron")]);
     const offered = (owner: string, inRoom: boolean) => {
       let labels: string[] = [];
-      const Probe = () => { labels = useReferenceGroups(owner, "Commodore", "", inRoom, inRoom ? ["a", "b"] : undefined).commodores.hits.map((hit) => hit.row.label); return null; };
+      const Probe = () => { labels = useReferenceGroups(owner, "Commodore", "", inRoom, inRoom ? ["a", "t", "p", "s", "b"] : undefined).commodores.hits.map((hit) => hit.row.label); return null; };
       const root = createRoot(document.createElement("div"));
       act(() => root.render(createElement(Probe)));
       act(() => root.unmount());
       return labels;
     };
-    expect([offered("a", false), world.followed]).toEqual([["Tern"], 0]);
-    expect(offered("room", true)).toEqual(["Gull", "Osprey"]);
+    expect([offered("a", false), world.followed]).toEqual([["Tern", "Petrel", "Skua"], 0]);
+    expect(offered("room", true)).toEqual(["Gull", "Tern", "Petrel", "Skua", "Osprey"]);
   });
 });
