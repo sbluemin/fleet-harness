@@ -2,10 +2,12 @@ import { createRequestSignal } from "./capture-request-signal.js";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ManagedComputerStreamTarget, ManagedConsoleControls } from "../../../slots/index.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
-import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
-import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getServerConsoleState, setObjectiveUseRequestIds, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { subscribeServerConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
+import { getFleetMachines, onEveryMachine, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenSlots, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
@@ -82,14 +84,9 @@ export async function requestManagedPermission(
 
 const EMPTY_MANAGED_TARGETS: readonly string[] = [];
 const NOOP_UNSUBSCRIBE = () => undefined;
-type PermissionKind = "screen-recording" | "accessibility";
-const PermissionRequesterContext = createContext<(kind: PermissionKind) => void>(() => undefined);
-/** 지금 이 창 캡처를 원격 기기가 받아 가는가(서버가 센 시청 세션 수). 호스트 카드의 공유 칩이 읽는다. */
-const RemoteViewersContext = createContext(0);
-
 const EMPTY_CAPTURES: readonly Capture[] = [];
-const CaptureContext = createContext<readonly Capture[]>(EMPTY_CAPTURES);
-const VisibleStillCardContext = createContext<(targetId: string, visible: boolean) => void>(() => undefined);
+/** 이 화면을 띄운 Desktop의 관리 자리(`slots.shell.managed`). */
+const ManagedControlsContext = createContext<ManagedConsoleControls | null>(null);
 
 function readCaptureTarget(raw: unknown): CaptureTarget | null {
   if (!raw || typeof raw !== "object") return null;
@@ -200,24 +197,79 @@ type ObjectiveUseActivity = {
   requests: ObjectiveUseRequest[];
 };
 const EMPTY_ACTIVITY: ObjectiveUseActivity = { computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], browserPreviews: [], requests: [] };
-const ObjectiveUseContext = createContext<ObjectiveUseActivity>(EMPTY_ACTIVITY);
-const ManagedDesktopContext = createContext(false);
-const StopComputerOperatorContext = createContext<(id: string) => Promise<void>>(async () => undefined);
-export function useStopComputerUseOperator(): (id: string) => Promise<void> {
-  return useContext(StopComputerOperatorContext);
+
+/** 머신마다 하나인 도구 사용과 창 공유. 사건이 온 머신의 것에만 쓴다. */
+interface ShareState {
+  readonly activity: ObjectiveUseActivity;
+  readonly captures: readonly Capture[];
+  /** 지금 이 머신의 창 캡처를 원격 기기가 받아 가는가(서버가 센 시청 세션 수). 호스트 카드의 공유 칩이 읽는다. */
+  readonly remoteViewers: number;
+  /** 이 머신의 창 카드 자리를 보고 있는 대화 수. 아무도 보지 않으면 원격 영상을 받지 않는다. */
+  readonly watchers: number;
+  /** 화면에 보이는 정지 화면 카드. */
+  readonly visibleStills: ReadonlyMap<string, number>;
 }
-/** 안쪽 줄이 화면의 서버 대신 `server` 의 도구 사용(`use` — 그 서버의 `objective-use:state` 원문)을 읽고, 중지도 그 서버로 보낸다. */
-export function ComputerUseServerScope({ server, use, children }: { readonly server: ServerStore | null; readonly use: unknown; readonly children: ReactNode }) {
-  const activity = useContext(ObjectiveUseContext);
-  const stop = useContext(StopComputerOperatorContext);
-  const scoped = useMemo(() => server ? readActivity(use) : null, [server, use]);
-  const stopThere = useCallback(async (id: string) => {
-    if (!id || !server) return;
+interface ShareBucket {
+  state: ShareState;
+  readonly listeners: Set<() => void>;
+}
+const buckets = createServerBucket<ShareBucket>({
+  key: "computer-use:share",
+  create: () => ({ state: { activity: EMPTY_ACTIVITY, captures: EMPTY_CAPTURES, remoteViewers: 0, watchers: 0, visibleStills: new Map() }, listeners: new Set() }),
+  dispose: (bucket) => bucket.listeners.clear(),
+});
+function patchShare(machine: ServerStore | null, next: Partial<ShareState>): void {
+  const bucket = buckets.of(machine);
+  bucket.state = { ...bucket.state, ...next };
+  for (const listener of [...bucket.listeners]) listener();
+}
+function subscribeShare(machine: ServerStore | null, listener: () => void): () => void {
+  const { listeners } = buckets.of(machine);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function useShare<K extends keyof ShareState>(machine: ServerStore | null, key: K): ShareState[K] {
+  const subscribe = useCallback((listener: () => void) => subscribeShare(machine, listener), [machine]);
+  const read = useCallback(() => buckets.of(machine).state[key], [machine, key]);
+  return useSyncExternalStore(subscribe, read, read);
+}
+const useActivity = (): ObjectiveUseActivity => useShare(useMachine(), "activity");
+
+async function refreshActivity(machine: ServerStore, signal?: AbortSignal): Promise<void> {
+  const before = buckets.of(machine).state.activity;
+  const request = createRequestSignal(3000, signal);
+  try {
+    const response = await machine.request("/api/v1/objective-use", { signal: request.signal });
+    if (!response.ok) return;
+    const body: unknown = await response.json();
+    // 그 사이 도착한 최신 SSE 상태를 덮지 않는다.
+    if (!signal?.aborted && buckets.of(machine).state.activity === before) publishActivity(machine, readActivity(body));
+  } catch { /* 재조회 실패는 다음 스트림 프레임에 맡긴다. */ }
+  finally { request.dispose(); }
+}
+function publishActivity(machine: ServerStore, activity: ObjectiveUseActivity): void {
+  patchShare(machine, { activity });
+  setObjectiveUseRequestIds(activity.requests.map((request) => request.objectiveId), machine);
+}
+
+export function useStopComputerUseOperator(): (id: string) => Promise<void> {
+  const machine = useMachine();
+  return useCallback(async (id: string) => {
+    if (!id || !machine) return;
+    const request = createRequestSignal(5000);
     try {
-      drainResponse(await server.request(COMPUTER_USE_STOP_OPERATOR_PATH, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }));
-    } catch { /* 다음 사용 상태 사건이 실제 결과를 말한다. */ }
-  }, [server]);
-  return <ObjectiveUseContext.Provider value={scoped ?? activity}><StopComputerOperatorContext.Provider value={server ? stopThere : stop}>{children}</StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
+      const response = await machine.request(COMPUTER_USE_STOP_OPERATOR_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+        signal: request.signal,
+      });
+      drainResponse(response);
+      // stale(404)이면 전체 중지로 폴백하지 않고 현재 점유 상태만 재조회한다.
+      if (response.status === 404) await refreshActivity(machine);
+    } catch { /* 네트워크 오류 시 화면을 깨지 않는다. */ }
+    finally { request.dispose(); }
+  }, [machine]);
 }
 /** 공용 개별 중지 인라인 버튼 — 기존 조작자 칩·행에만 얹어 쓴다. */
 export function ComputerUseStopButton({ operatorId, target, prefix, className }: {
@@ -269,15 +321,15 @@ function matchCommodoreOperators(operators: readonly ComputerUseOperator[], comm
   return operators.filter((operator) => operator.commodoreId === commodoreId);
 }
 export function useObjectiveComputerOperators(objectiveIds: readonly string[]): readonly ComputerUseOperator[] {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   return matchObjectiveOperators(activity.computerOperators, objectiveIds);
 }
 export function useCommodoreComputerOperators(commodoreId: string | null): readonly ComputerUseOperator[] {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   return matchCommodoreOperators(activity.computerOperators, commodoreId);
 }
 export function useObjectiveUse(objectiveId: string) {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   return {
     computer: activity.computer.includes(objectiveId) || activity.computerOperators.some((op) => op.objectiveId === objectiveId || op.actor === objectiveId),
     browser: activity.browser.includes(objectiveId),
@@ -285,26 +337,32 @@ export function useObjectiveUse(objectiveId: string) {
 }
 /** 그 사령관 자신의 세션이 지금 사람의 컴퓨터를 조작하는가 — 사이드바의 사령관 줄이 읽는다. */
 export function useCommodoreComputerUse(commodoreId: string | null): boolean {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   return commodoreId !== null && (activity.computerCommodores.includes(commodoreId) || activity.computerOperators.some((op) => op.commodoreId === commodoreId));
 }
 /** 그 사령관 자신의 세션이 지금 플릿 브라우저를 쓰는가 — 사이드바의 사령관 줄과 사령관 대화의 지구본이 읽는다. */
 export function useCommodoreBrowserUse(commodoreId: string | null): boolean {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   return commodoreId !== null && activity.browserCommodores.includes(commodoreId);
 }
 /** 이 사령관과 소속 목표의 세션들. 목표 채팅에는 프레임 구독을 만들지 않는다. */
 export function useCommodoreBrowserPreviews(commodoreId: string | null): readonly BrowserChatPreview[] {
-  const { browserPreviews } = useContext(ObjectiveUseContext);
+  const { browserPreviews } = useActivity();
   return useMemo(() => {
     if (!commodoreId) return [];
     const spaceId = commodoreBrowserSpaceId(commodoreId);
     return browserPreviews.filter((item) => item.spaceId === spaceId);
   }, [browserPreviews, commodoreId]);
 }
-/** 지금 활성 서버가 이 로컬 관리 Desktop 이 직접 관리하는 연결인가(웹·원격은 false). */
+/** 가장 가까운 `MachineScope`의 머신이 이 로컬 관리 Desktop 이 직접 관리하는 연결인가(웹·원격은 false). */
 export function useManagedDesktopConnection(): boolean {
-  return useContext(ManagedDesktopContext);
+  const machine = useMachine();
+  return useManagedTargets(useContext(ManagedControlsContext)).includes(machine?.id ?? "");
+}
+function useManagedTargets(managed: ManagedConsoleControls | null): readonly string[] {
+  const subscribe = useCallback((listener: () => void) => managed ? managed.targets.subscribe(listener) : NOOP_UNSUBSCRIBE, [managed]);
+  const read = useCallback(() => managed ? managed.targets.get() : EMPTY_MANAGED_TARGETS, [managed]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 export type ObjectiveUseTool = "computer" | "browser";
 /**
@@ -312,7 +370,7 @@ export type ObjectiveUseTool = "computer" | "browser";
  * `actor` 는 쓰는 참가자 — 컴퓨터는 조작자(공유 컨텍스트면 루트와 다르다), 나머지는 걸린 id 다.
  */
 export function useObjectivesToolUse(objectiveIds: readonly string[]): { readonly tool: ObjectiveUseTool; readonly actor: string | null; readonly operators?: readonly ComputerUseOperator[] } | null {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   const matchedOperators = matchObjectiveOperators(activity.computerOperators, objectiveIds);
   if (matchedOperators.length > 0) {
     return { tool: "computer", actor: matchedOperators[0]!.actor, operators: matchedOperators };
@@ -330,21 +388,22 @@ export function useObjectivesToolUse(objectiveIds: readonly string[]): { readonl
 }
 /** 이 Objective 이 답을 기다리는 허용 요청(도구군마다 하나). */
 export function useObjectiveUseRequests(objectiveId: string, childSessionIds: readonly string[] = []): readonly ObjectiveUseRequest[] {
-  const activity = useContext(ObjectiveUseContext);
+  const activity = useActivity();
   const represented = new Set([objectiveId, ...childSessionIds]);
   return activity.requests.filter((request) => represented.has(request.objectiveId));
 }
-/** 이 Objective(공유 컨텍스트면 루트)의 컴퓨터를 지금 조작하는 참가자. 쓰지 않으면 null. */
-export function useComputerActor(objectiveId: string): string | null {
-  const activity = useContext(ObjectiveUseContext);
-  const matched = activity.computerOperators.find((op) => op.objectiveId === objectiveId || op.actor === objectiveId);
-  if (matched) return matched.actor;
-  if (!activity.computer.includes(objectiveId)) return null;
-  return activity.computer.length === 1 ? activity.computerActor ?? objectiveId : objectiveId;
+const subscribeFleetShare = (listener: () => void): (() => void) => onEveryMachine((machine) => subscribeShare(machine, listener));
+let fleetRequests: { readonly parts: readonly (readonly ObjectiveUseRequest[])[]; readonly all: readonly ObjectiveUseRequest[] } = { parts: [], all: [] };
+function readFleetRequests(): readonly ObjectiveUseRequest[] {
+  const parts = getFleetMachines().map((machine) => buckets.of(machine).state.activity.requests);
+  if (parts.length !== fleetRequests.parts.length || parts.some((part, index) => part !== fleetRequests.parts[index])) {
+    fleetRequests = { parts, all: parts.flat() };
+  }
+  return fleetRequests.all;
 }
-/** 이 Console 이 답을 기다리는 허용 요청 전부 — Map 우하단 더미가 Objective 을 가리지 않고 모은다. */
+/** 함대의 모든 머신이 답을 기다리는 허용 요청 전부. 목표 id로 가려 쓴다. */
 export function useAllObjectiveUseRequests(): readonly ObjectiveUseRequest[] {
-  return useContext(ObjectiveUseContext).requests;
+  return useSyncExternalStore(subscribeFleetShare, readFleetRequests, readFleetRequests);
 }
 
 function readRequests(value: unknown): ObjectiveUseRequest[] {
@@ -447,120 +506,45 @@ function readActivity(value: unknown): ObjectiveUseActivity {
   return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), computerOperators, browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), browserPreviews, requests };
 }
 
-function subscribeActiveServerChanges(listener: () => void): () => void {
-  return subscribeActiveServer(() => {
-    listener();
-  }, { immediate: false });
-}
-
-/** Console이 영상 수명을 관리하고 채팅은 자기 소유의 창만 표시한다. */
+/** 함대의 머신마다 도구 사용과 창 공유를 받는다. 채팅은 자기 머신의 창만 표시한다. */
 export function ComputerScreenShareProvider({
   children,
   managed,
-  connectionId,
 }: {
   readonly children: ReactNode;
   /** `slots.shell.managed`. 생략 시 바인딩된 슬롯에서 읽는다. */
   readonly managed?: ManagedConsoleControls | null;
-  /** 지금 보이는 서버 연결 id(`ServerConnection.id`). 생략 시 바인딩된 활성 서버에서 읽는다. */
-  readonly connectionId?: string | null;
 }) {
-  const contextServer = useOptionalActiveServerStore();
-  const fallbackServer = useSyncExternalStore(subscribeActiveServerChanges, getActiveServer, getActiveServer);
-  const activeServer = contextServer ?? fallbackServer;
-  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
-  const serverCanFetch = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
+  const machines = useFleetMachines();
   const screenSlots = useOptionalScreenSlots();
-  const resolvedManaged = managed !== undefined ? managed : (screenSlots?.shell.managed ?? null);
-  const resolvedConnectionId = connectionId !== undefined ? connectionId : (activeServer?.id ?? null);
-  const managedTargets = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => (resolvedManaged ? resolvedManaged.targets.subscribe(listener) : NOOP_UNSUBSCRIBE),
-      [resolvedManaged],
-    ),
-    useCallback(() => (resolvedManaged ? resolvedManaged.targets.get() : EMPTY_MANAGED_TARGETS), [resolvedManaged]),
-    () => EMPTY_MANAGED_TARGETS,
-  );
-  const managedDesktopConnection = resolvedManaged !== null && resolvedConnectionId !== null && managedTargets.includes(resolvedConnectionId);
-  const localCaptureEnabled = canCaptureManagedTarget(resolvedManaged, resolvedConnectionId, managedTargets);
-  const requestPermission = useCallback((kind: PermissionKind) => {
-    void requestManagedPermission(resolvedManaged, resolvedConnectionId, kind).catch(() => undefined);
-  }, [resolvedManaged, resolvedConnectionId]);
+  const controls = managed !== undefined ? managed : (screenSlots?.shell.managed ?? null);
+  return <ManagedControlsContext.Provider value={controls}>
+    {machines.map((machine) => <MachineShare key={machine.id} machine={machine} managed={controls} />)}
+    {children}
+  </ManagedControlsContext.Provider>;
+}
+
+/** 머신 하나의 도구 사용과 영상 수명. 화면에는 아무것도 그리지 않는다. */
+function MachineShare({ machine, managed }: { readonly machine: ServerStore; readonly managed: ManagedConsoleControls | null }) {
+  const machineStatus = useSlotValue(machine.connection.status);
+  const serverCanFetch = machineStatus === "open" || machineStatus === "reconnecting";
+  const localCaptureEnabled = canCaptureManagedTarget(managed, machine.id, useManagedTargets(managed));
+  const watched = useShare(machine, "watchers") > 0;
+  const visibleStillCards = useShare(machine, "visibleStills");
   const [localCaptures, setLocalCaptures] = useState<readonly Capture[]>(EMPTY_CAPTURES);
-  const [visibleStillCards, setVisibleStillCards] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const reportStillCardVisibility = useCallback((id: string, visible: boolean) => {
-    setVisibleStillCards((previous) => {
-      const next = new Map(previous);
-      const count = (next.get(id) ?? 0) + (visible ? 1 : -1);
-      if (count > 0) next.set(id, count);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
   const [localStills, setLocalStills] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [remoteViewers, setRemoteViewers] = useState(0);
-  const remoteCaptures = useRemoteCaptures(activeServer, resolvedConnectionId, serverCanFetch);
-  const [activity, setActivity] = useState<ObjectiveUseActivity>(EMPTY_ACTIVITY);
-  const refreshActivityRef = useRef<() => Promise<void>>(async () => undefined);
+  const remoteCaptures = useRemoteCaptures(machine, serverCanFetch && watched);
   useEffect(() => {
-    setActivity(EMPTY_ACTIVITY);
-    setObjectiveUseRequestIds([]);
-    if (!serverCanFetch) {
-      refreshActivityRef.current = async () => undefined;
-      return undefined;
-    }
-    let disposed = false;
-    // SSE 프레임이 도착할 때마다 세대를 올린다. mount 1회 조회·404 재조회가 그 사이 도착한 최신 SSE 상태를 덮지 않게 한다.
-    let streamGeneration = 0;
-    const apply = (value: unknown) => {
-      if (disposed) return;
-      const next = readActivity(value);
-      setActivity(next);
-      setObjectiveUseRequestIds(next.requests.map((request) => request.objectiveId));
-    };
-    const unsubscribe = subscribeConsoleChannel("objective-use:state", (payload) => {
-      streamGeneration += 1;
-      apply(payload);
-    });
-    // 최초 mount·서버 전환 직후는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
+    if (!serverCanFetch) return undefined;
+    const unsubscribe = subscribeServerConsoleChannel(machine, "objective-use:state", (payload) => publishActivity(machine, readActivity(payload)));
+    // 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
-    const originServer = activeServer;
     const initial = new AbortController();
-    const fetchActivity = async () => {
-      const generationBefore = streamGeneration;
-      const req = createRequestSignal(3000, initial.signal);
-      try {
-        const response = await requestServer("/api/v1/objective-use", { signal: req.signal }, originServer);
-        if (!response.ok) throw new Error("objectiveRecord_use_unavailable");
-        const body = await response.json();
-        if (streamGeneration === generationBefore) apply(body);
-      } catch { /* 재조회 실패는 다음 스트림 프레임에 맡긴다. */ }
-      finally { req.dispose(); }
-    };
-    refreshActivityRef.current = fetchActivity;
-    void fetchActivity();
-    return () => { disposed = true; refreshActivityRef.current = async () => undefined; initial.abort(); unsubscribe(); setActivity(EMPTY_ACTIVITY); setObjectiveUseRequestIds([]); };
-  }, [activeServer, resolvedConnectionId, serverCanFetch]);
-  const stopComputerOperator = useCallback(async (id: string) => {
-    if (!id || !serverCanFetch) return;
-    const originServer = activeServer;
-    const req = createRequestSignal(5000);
-    try {
-      const response = await requestServer(COMPUTER_USE_STOP_OPERATOR_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
-        signal: req.signal,
-      }, originServer);
-      drainResponse(response);
-      // stale(404)이면 전체 중지로 폴백하지 않고 현재 점유 상태만 재조회한다.
-      if (response.status === 404) await refreshActivityRef.current();
-    } catch { /* 네트워크 오류 시 화면을 깨지 않는다. */ }
-    finally { req.dispose(); }
-  }, [activeServer, serverCanFetch]);
+    void refreshActivity(machine, initial.signal);
+    return () => { initial.abort(); unsubscribe(); publishActivity(machine, EMPTY_ACTIVITY); };
+  }, [machine, serverCanFetch]);
   useEffect(() => {
-    if (!serverCanFetch || !localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
-    const originServer = activeServer;
+    if (!serverCanFetch || !localCaptureEnabled || managed === null) return;
     let disposed = false;
     let acquiring = false;
     let streamed = false;
@@ -582,7 +566,7 @@ export function ComputerScreenShareProvider({
     };
     // 관리 Desktop 공용 송신 포트로 기존 승인된 라이브 MediaStream과 오프스크린 대상 목록만 동기화한다.
     const syncRemoteSender = () => {
-      const senderPort = resolvedManaged.remoteStreamSender;
+      const senderPort = managed.remoteStreamSender;
       if (!senderPort) return;
       const nextTargets: ManagedComputerStreamTarget[] = [];
       for (const slot of slots.values()) {
@@ -595,7 +579,7 @@ export function ComputerScreenShareProvider({
           });
         }
       }
-      senderPort.syncComputerTargets(resolvedConnectionId, nextTargets);
+      senderPort.syncComputerTargets(machine.id, nextTargets);
     };
     const publishLocalCaptures = () => {
       if (disposed) return;
@@ -636,7 +620,7 @@ export function ComputerScreenShareProvider({
       const generation = slot.generation;
       acquiring = true;
       try {
-        const acquired = await captureManagedWindow(resolvedManaged, resolvedConnectionId, targetId);
+        const acquired = await captureManagedWindow(managed, machine.id, targetId);
         const liveSlot = slots.get(targetId);
         if (disposed || liveSlot !== slot || slot.generation !== generation || slot.target.offscreen) {
           if (acquired.ok) acquired.stream.getTracks().forEach((track) => track.stop());
@@ -731,18 +715,18 @@ export function ComputerScreenShareProvider({
       // 같은 실패 대상은 자동으로 재시도하지 않는다. 새 대상이나 명시적 재시도만 획득을 재개한다.
       pumpAcquire();
     };
-    const unsubscribe = subscribeConsoleChannel("computer-capture:state", (payload) => {
+    const unsubscribe = subscribeServerConsoleChannel(machine, "computer-capture:state", (payload) => {
       streamed = true;
       apply(payload);
     });
     // 서버는 이 이벤트를 이 Console을 띄운 로컬 Desktop에만 보낸다(호스트 카드의 원격 공유 칩 표시 전용).
-    const unsubscribeViewers = subscribeConsoleChannel(REMOTE_PREVIEW_VIEWERS_EVENT, (payload) => {
+    const unsubscribeViewers = subscribeServerConsoleChannel(machine, REMOTE_PREVIEW_VIEWERS_EVENT, (payload) => {
       const count = payload && typeof payload === "object" ? (payload as { count?: unknown }).count : 0;
       const viewers = typeof count === "number" && Number.isFinite(count) && count > 0 ? count : 0;
-      setRemoteViewers(viewers);
+      patchShare(machine, { remoteViewers: viewers });
     });
     const releaseOfflineCapture = () => {
-      if (getState().connection !== "offline") return;
+      if (getServerConsoleState(machine).connection !== "offline") return;
       // 마지막 해제 프레임 없이 끊겨도 로컬 캡처는 멈춘다. 늦은 GET·획득 결과도 되살리지 못한다.
       streamed = true;
       for (const slot of slots.values()) {
@@ -754,11 +738,11 @@ export function ComputerScreenShareProvider({
       syncRemoteSender();
       setLocalCaptures(EMPTY_CAPTURES);
     };
-    const unsubscribeConnection = subscribeStore(releaseOfflineCapture);
+    const unsubscribeConnection = subscribeServerConsoleState(machine, releaseOfflineCapture);
     releaseOfflineCapture();
     // mount가 핸드셰이크보다 늦으면 한 번만 보정한다. 재연결과 이후 변화는 SSE가 맡는다.
     const initialCapture = createRequestSignal(3000, controller.signal);
-    void requestServer("/api/v1/desktop/computer-capture", { signal: initialCapture.signal }, originServer)
+    void machine.request("/api/v1/desktop/computer-capture", { signal: initialCapture.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("capture_target_unavailable");
         const body: unknown = await response.json();
@@ -778,11 +762,11 @@ export function ComputerScreenShareProvider({
       }
       slots.clear();
       unavailableCaptures = [];
-      resolvedManaged.remoteStreamSender?.syncComputerTargets(resolvedConnectionId, []);
+      managed.remoteStreamSender?.syncComputerTargets(machine.id, []);
       setLocalCaptures(EMPTY_CAPTURES);
-      setRemoteViewers(0);
+      patchShare(machine, { remoteViewers: 0 });
     };
-  }, [activeServer, serverCanFetch, localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
+  }, [machine, serverCanFetch, localCaptureEnabled, managed]);
   const wantedStillIds = localCaptures
     .filter((entry) => entry.target.offscreen === true && visibleStillCards.has(entry.target.id))
     .map((entry) => entry.target.id);
@@ -797,7 +781,7 @@ export function ComputerScreenShareProvider({
       pollers.clear();
       setLocalStills(new Map());
     };
-  }, [activeServer]);
+  }, [machine]);
   useEffect(() => {
     const pollers = stillPollersRef.current;
     const wantedIds = wantedStillKey ? wantedStillKey.split("\0") : [];
@@ -810,7 +794,6 @@ export function ComputerScreenShareProvider({
     }
     for (const id of wantedIds) {
       if (pollers.has(id)) continue;
-      const originServer = activeServer;
       const controller = new AbortController();
       let url: string | null = null;
       let fetching = false;
@@ -832,9 +815,9 @@ export function ComputerScreenShareProvider({
           let jpeg: Blob;
           const fetchRequest = createRequestSignal(5000, controller.signal);
           try {
-            const response = await requestServer(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, id), {
+            const response = await machine.request(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, id), {
               method: "POST", cache: "no-store", signal: fetchRequest.signal,
-            }, originServer);
+            });
             if (controller.signal.aborted) return;
             if (response.status !== 200) return;
             jpeg = await response.blob();
@@ -867,16 +850,23 @@ export function ComputerScreenShareProvider({
         },
       });
     }
-  }, [activeServer, wantedStillKey]);
-  const visibleLocalCaptures: readonly Capture[] = localCaptures.length > 0
-    ? localCaptures.map((entry) => (
-      entry.target.offscreen
-        ? { ...entry, localStillUrl: visibleStillCards.has(entry.target.id) ? (localStills.get(entry.target.id) ?? null) : null }
-        : entry
-    ))
-    : EMPTY_CAPTURES;
-  const visibleCaptures: readonly Capture[] = visibleLocalCaptures.length > 0 ? visibleLocalCaptures : remoteCaptures;
-  return <ObjectiveUseContext.Provider value={activity}><ManagedDesktopContext.Provider value={managedDesktopConnection}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCaptures}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ManagedDesktopContext.Provider></ObjectiveUseContext.Provider>;
+  }, [machine, wantedStillKey]);
+  const captures = useMemo<readonly Capture[]>(() => localCaptures.length === 0 ? remoteCaptures : localCaptures.map((entry) => (
+    entry.target.offscreen
+      ? { ...entry, localStillUrl: visibleStillCards.has(entry.target.id) ? (localStills.get(entry.target.id) ?? null) : null }
+      : entry
+  )), [localCaptures, localStills, remoteCaptures, visibleStillCards]);
+  useEffect(() => { patchShare(machine, { captures }); }, [captures, machine]);
+  useEffect(() => () => patchShare(machine, { captures: EMPTY_CAPTURES }), [machine]);
+  return null;
+}
+
+function reportStillCardVisibility(machine: ServerStore | null, id: string, visible: boolean): void {
+  const next = new Map(buckets.of(machine).state.visibleStills);
+  const count = (next.get(id) ?? 0) + (visible ? 1 : -1);
+  if (count > 0) next.set(id, count);
+  else next.delete(id);
+  patchShare(machine, { visibleStills: next });
 }
 
 /** `actor` 콜백이 사령관 자기 자신·지휘관·구성원을 구분할 때 읽는 창 식별자. */
@@ -905,11 +895,6 @@ function matchOperatorsForTarget(
   return byOwner.length === 1 ? byOwner : [];
 }
 
-/** 이 사령관의 컴퓨터 화면을 지금 공유하는 중인가. */
-export function useCommodoreComputerShareActive(commodoreId: string): boolean {
-  return useContext(CaptureContext).some(({ target }) => target.commodoreId === commodoreId);
-}
-
 function ComputerScreenShareCard({
   own,
   commodoreId,
@@ -926,10 +911,13 @@ function ComputerScreenShareCard({
   readonly language: ShareStackLanguage;
 }) {
   const t = useT();
-  const activity = useContext(ObjectiveUseContext);
-  const remoteViewers = useContext(RemoteViewersContext);
-  const requestPermission = useContext(PermissionRequesterContext);
-  const reportStillCardVisibility = useContext(VisibleStillCardContext);
+  const activity = useActivity();
+  const machine = useMachine();
+  const remoteViewers = useShare(machine, "remoteViewers");
+  const managed = useContext(ManagedControlsContext);
+  const requestPermission = (kind: "screen-recording" | "accessibility"): void => {
+    void requestManagedPermission(managed, machine?.id ?? null, kind).catch(() => undefined);
+  };
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   const [cardElement, setCardElement] = useState<HTMLElement | null>(null);
   const visibleOperators = matchOperatorsForTarget(activity.computerOperators, own.target);
@@ -949,7 +937,7 @@ function ComputerScreenShareCard({
     const update = () => {
       const next = intersects && document.visibilityState === "visible" &&
         (cardElement.checkVisibility?.({ visibilityProperty: true }) ?? true);
-      if (next !== visible) { visible = next; reportStillCardVisibility(stillId, visible); }
+      if (next !== visible) { visible = next; reportStillCardVisibility(machine, stillId, visible); }
     };
     const observer = new IntersectionObserver(([entry]) => { intersects = entry?.isIntersecting === true; update(); });
     observer.observe(cardElement);
@@ -957,9 +945,9 @@ function ComputerScreenShareCard({
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", update);
-      if (visible) reportStillCardVisibility(stillId, false);
+      if (visible) reportStillCardVisibility(machine, stillId, false);
     };
-  }, [stillId, cardElement, reportStillCardVisibility]);
+  }, [stillId, cardElement, machine]);
 
   const remote = own.remote;
   const remoteLive = remote !== undefined && !remote.off;
@@ -1176,7 +1164,12 @@ export function ComputerScreenShareCards({ captures, commodoreId, actor, classNa
 }
 
 export function ComputerScreenShare({ commodoreId, actor, className }: { commodoreId: string; actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode; className?: string }) {
-  const captures = useContext(CaptureContext);
+  const machine = useMachine();
+  const captures = useShare(machine, "captures");
+  useEffect(() => {
+    patchShare(machine, { watchers: buckets.of(machine).state.watchers + 1 });
+    return () => patchShare(machine, { watchers: buckets.of(machine).state.watchers - 1 });
+  }, [machine]);
   return (
     <ComputerScreenShareCards
       captures={captures}

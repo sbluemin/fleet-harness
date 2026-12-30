@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
+import { getFleetMachines } from "../../../core/client/src/runtime/fleet.js";
 import type { BrowserEngineState, BrowserSurfaceMode } from "./browser-engine.js";
 
 /** 서버당 기본 전역 브라우저 표면 id(계약 6.4: 표면은 스페이스가 아니라 서버의 브라우저 표면). */
@@ -85,40 +86,32 @@ export function screenshotSource(file: Blob | undefined): CapturedTab | undefine
 
 /**
  * 런타임 브라우저 크롬이 만든 스크린샷·주석 이미지를 `pages.onAttachment`로 받아 `File`로 넘긴다.
- * 이전 Objective SSE `browser:attach` 경로를 대체한다.
+ * 함대의 어느 머신 창에서 왔든 받고, 스크린샷에는 그 창의 연결을 출처로 남긴다.
  */
 export function usePageAttachmentReceiver(
   pages: PageSlot | null,
-  surface: PageSurface | null,
   onAttach: (file: File, kind: "screenshot" | "annotation") => boolean,
 ): void {
   const onAttachRef = useRef(onAttach);
   onAttachRef.current = onAttach;
-  const connectionId = surface?.connectionId ?? null;
-  const surfaceId = surface?.surfaceId ?? null;
 
   useEffect(() => {
     if (pages === null) return;
     return pages.onAttachment((attachment) => {
-      if (
-        connectionId !== null &&
-        surfaceId !== null &&
-        (attachment.surface.connectionId !== connectionId || attachment.surface.surfaceId !== surfaceId)
-      ) {
-        return false;
-      }
+      const { connectionId, surfaceId } = attachment.surface;
+      if (surfaceId !== BROWSER_DEFAULT_SURFACE_ID || !getFleetMachines().some((machine) => machine.id === connectionId)) return false;
       const type = attachment.image.type || "image/png";
       const file = new File(
         [attachment.image],
         `fleet-browser-${attachment.kind}-${Date.now()}.png`,
         { type },
       );
-      if (attachment.kind === "screenshot" && attachment.source && connectionId && surfaceId === BROWSER_DEFAULT_SURFACE_ID) {
+      if (attachment.kind === "screenshot" && attachment.source) {
         screenshotSources.set(file, { ...attachment.source, connectionId });
       }
       return onAttachRef.current(file, attachment.kind);
     });
-  }, [pages, connectionId, surfaceId]);
+  }, [pages]);
 }
 
 /** 사령관 전환 시 해당 서버 표면의 브라우저 스페이스를 고른다(닫혀 있거나 분리 창이어도 호출 가능). */

@@ -200,16 +200,16 @@ function syncFromSources(): void {
   setSnapshot(computeSnapshot());
 }
 
-/** `mountScreen`이 자리 묶음·활성 연결·저장소 창구를 연결한다. 반환값으로 구독을 정리한다. */
+/** `mountScreen`이 자리 묶음·대표의 연결·저장소 창구를 연결한다. 반환값으로 구독을 정리한다. */
 export function bindMobileAppearanceSlots(
   slots: ScreenSlots | null,
-  activeConnection: ServerConnection | null = null,
+  connection: ServerConnection | null = null,
   storage: ScreenStorage | null = null,
 ): () => void {
   for (const off of unsubSlotCleanups) off();
   unsubSlotCleanups = [];
   boundSlots = slots;
-  boundConnection = activeConnection;
+  boundConnection = connection;
   boundStorage = storage;
   lastChrome = "";
   lastEdge = "";
@@ -231,11 +231,11 @@ export function bindMobileAppearanceSlots(
       );
     }
   }
-  if (activeConnection) {
+  if (connection) {
     unsubSlotCleanups.push(
-      activeConnection.label.subscribe(syncFromSources),
-      activeConnection.detail.subscribe(syncFromSources),
-      activeConnection.mark.subscribe(syncFromSources),
+      connection.label.subscribe(syncFromSources),
+      connection.detail.subscribe(syncFromSources),
+      connection.mark.subscribe(syncFromSources),
     );
   }
 
@@ -244,7 +244,7 @@ export function bindMobileAppearanceSlots(
     for (const off of unsubSlotCleanups) off();
     unsubSlotCleanups = [];
     if (boundSlots === slots) boundSlots = null;
-    if (boundConnection === activeConnection) boundConnection = null;
+    if (boundConnection === connection) boundConnection = null;
     if (boundStorage === storage) boundStorage = null;
   };
 }

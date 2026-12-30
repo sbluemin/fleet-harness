@@ -1,29 +1,17 @@
-import { useCallback, useSyncExternalStore } from "react";
-
 import { ExperimentalBadge, SettingsToggle } from "./preferences-context.js";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
-import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe } from "./global-settings-store.js";
-import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { setGlobalSettingsField } from "./global-settings-store.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 
 export function ExperimentsSection({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
-  return <DesktopExperiments state={state} saving={saving} />;
-}
-
-function DesktopExperiments({ state, saving: savingHere }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
   const t = useT();
-  // 월드는 함대에 하나라, 다른 머신의 설정을 보고 있어도 대표의 것을 보이고 바꾼다.
-  const lead = useFleetLead();
-  const leadSettings = useSyncExternalStore(
-    useCallback((listener: () => void) => subscribe(listener, lead), [lead]),
-    () => getGlobalSettingsStoreState(lead ?? undefined),
-  );
-  const experiments = leadSettings.state?.experiments ?? state.experiments;
-  const saving = savingHere || leadSettings.savingFields.has("experiments");
-  const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next, lead ?? undefined);
+  const machine = useMachine();
+  const { experiments } = state;
+  const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next, machine);
 
   return (
     <section className="global-settings-card" data-saving={saving || undefined} aria-label={t("settings.experiments.aiCard")}>

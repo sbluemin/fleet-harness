@@ -1,11 +1,11 @@
-import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFleetChromeStatus, type FleetChromeStatus } from "@fleet-console/protocol/desktop/fleet-chrome";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { SettingsGroup, SettingsItem } from "../../settings/client/preferences-context.js";
 import { SettingsReturnToWork } from "../../settings/client/settings-door.js";
 import { getT as getBrowserT } from "./i18n.js";
@@ -47,34 +47,31 @@ const INITIAL_STATE: FleetChromeStoreState = {
   feedback: null,
 };
 
-const listeners = new Set<() => void>();
-let snapshot: FleetChromeStoreState = INITIAL_STATE;
-let snapshotServerId: string | null = null;
-let generation = 0;
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-};
-const getSnapshot = () => snapshot;
-function publish(next: FleetChromeStoreState) {
-  snapshot = next;
-  listeners.forEach((listener) => listener());
+interface FleetChromeBucket {
+  snapshot: FleetChromeStoreState;
+  generation: number;
+  readonly listeners: Set<() => void>;
 }
 
-function resetFleetChromeForSwitch(): void {
-  snapshotServerId = getActiveServer()?.id ?? null;
-  ++generation;
-  if (snapshot !== INITIAL_STATE) publish(INITIAL_STATE);
+const buckets = createServerBucket<FleetChromeBucket>({
+  key: "browser:fleet-chrome",
+  create: () => ({ snapshot: INITIAL_STATE, generation: 0, listeners: new Set() }),
+  dispose: (bucket) => bucket.listeners.clear(),
+});
+
+function publish(bucket: FleetChromeBucket, next: FleetChromeStoreState): void {
+  bucket.snapshot = next;
+  for (const listener of [...bucket.listeners]) listener();
 }
 
-registerConnectionSwitchReset("browser:fleet-chrome", resetFleetChromeForSwitch);
-
-function syncServerScope() {
-  const activeServer = getActiveServer();
-  const activeId = activeServer?.id ?? null;
-  if (activeId !== snapshotServerId) resetFleetChromeForSwitch();
-  return activeServer;
+function useFleetChromeState(server: ServerStore | null): FleetChromeStoreState {
+  const subscribe = useCallback((listener: () => void) => {
+    const { listeners } = buckets.of(server);
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, [server]);
+  const read = useCallback(() => buckets.of(server).snapshot, [server]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 async function readChromeStatus(response: Response): Promise<FleetChromeStatus> {
@@ -99,9 +96,9 @@ export function isFleetChromeUpdateAvailable(status: FleetChromeStatus): boolean
   return status.installed && status.version !== null && status.version !== status.availableVersion;
 }
 
-export function setFleetChromeGuideStep(step: FleetChromeGuideStep | null): void {
-  syncServerScope();
-  publish({ ...snapshot, guideStep: step, feedback: null });
+export function setFleetChromeGuideStep(server: ServerStore | null, step: FleetChromeGuideStep | null): void {
+  const bucket = buckets.of(server);
+  publish(bucket, { ...bucket.snapshot, guideStep: step, feedback: null });
 }
 
 function sameStatus(previous: FleetChromeStatus | null, next: FleetChromeStatus): boolean {
@@ -110,24 +107,23 @@ function sameStatus(previous: FleetChromeStatus | null, next: FleetChromeStatus)
     && previous.platform === next.platform && previous.activeGroup === next.activeGroup && previous.error === next.error;
 }
 
-export async function loadFleetChromeStatus(): Promise<void> {
-  const activeServer = syncServerScope();
-  if (activeServer === null || snapshot.busy || snapshot.copying) return;
-  const activeId = activeServer.id;
-  const current = ++generation;
-  const loading = snapshot.status === null;
-  if (loading !== snapshot.loading || snapshot.unavailable) {
-    publish({ ...snapshot, loading, unavailable: false });
+export async function loadFleetChromeStatus(server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
+  if (server === null || bucket.snapshot.busy || bucket.snapshot.copying) return;
+  const current = ++bucket.generation;
+  const loading = bucket.snapshot.status === null;
+  if (loading !== bucket.snapshot.loading || bucket.snapshot.unavailable) {
+    publish(bucket, { ...bucket.snapshot, loading, unavailable: false });
   }
   try {
-    const status = await readChromeStatus(await activeServer.request(STATUS_ENDPOINT, { cache: "no-store" }));
-    if (current === generation && getActiveServer()?.id === activeId) {
+    const status = await readChromeStatus(await server.request(STATUS_ENDPOINT, { cache: "no-store" }));
+    if (current === bucket.generation) {
       // Immediately complete and collapse the guide once connected at any step.
-      const nextStep = status.connected ? null : snapshot.guideStep;
-      const nextFeedback = status.connected ? null : snapshot.feedback;
-      if (nextStep === snapshot.guideStep && nextFeedback === snapshot.feedback && sameStatus(snapshot.status, status)) return;
-      publish({
-        ...snapshot,
+      const nextStep = status.connected ? null : bucket.snapshot.guideStep;
+      const nextFeedback = status.connected ? null : bucket.snapshot.feedback;
+      if (nextStep === bucket.snapshot.guideStep && nextFeedback === bucket.snapshot.feedback && sameStatus(bucket.snapshot.status, status)) return;
+      publish(bucket, {
+        ...bucket.snapshot,
         status,
         loading: false,
         busy: false,
@@ -137,32 +133,31 @@ export async function loadFleetChromeStatus(): Promise<void> {
       });
     }
   } catch {
-    if (current === generation && getActiveServer()?.id === activeId) {
-      publish({ ...snapshot, status: null, loading: false, busy: false, unavailable: true, feedback: null });
+    if (current === bucket.generation) {
+      publish(bucket, { ...bucket.snapshot, status: null, loading: false, busy: false, unavailable: true, feedback: null });
     }
   }
 }
 
-export async function runFleetChromeSetup(advanceGuide = false): Promise<void> {
-  const activeServer = syncServerScope();
-  if (activeServer === null || snapshot.busy || snapshot.copying) return;
-  const activeId = activeServer.id;
-  const current = ++generation;
-  publish({ ...snapshot, busy: true, feedback: null });
+export async function runFleetChromeSetup(server: ServerStore | null, advanceGuide = false): Promise<void> {
+  const bucket = buckets.of(server);
+  if (server === null || bucket.snapshot.busy || bucket.snapshot.copying) return;
+  const current = ++bucket.generation;
+  publish(bucket, { ...bucket.snapshot, busy: true, feedback: null });
   try {
-    const status = await readChromeStatus(await activeServer.request(SETUP_ENDPOINT, {
+    const status = await readChromeStatus(await server.request(SETUP_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     }));
-    if (current === generation && getActiveServer()?.id === activeId) {
+    if (current === bucket.generation) {
       const nextStep: FleetChromeGuideStep | null = status.connected
         ? null
         : advanceGuide
           ? 2
-          : snapshot.guideStep;
-      publish({
-        ...snapshot,
+          : bucket.snapshot.guideStep;
+      publish(bucket, {
+        ...bucket.snapshot,
         status,
         loading: false,
         busy: false,
@@ -172,28 +167,27 @@ export async function runFleetChromeSetup(advanceGuide = false): Promise<void> {
       });
     }
   } catch {
-    if (current === generation && getActiveServer()?.id === activeId) {
-      publish({ ...snapshot, loading: false, busy: false, feedback: { kind: "setup_failed" } });
+    if (current === bucket.generation) {
+      publish(bucket, { ...bucket.snapshot, loading: false, busy: false, feedback: { kind: "setup_failed" } });
     }
   }
 }
 
-export async function copyFleetChromeFolder(): Promise<void> {
-  const activeServer = syncServerScope();
-  if (activeServer === null || snapshot.copying || snapshot.busy) return;
-  const activeId = activeServer.id;
-  const current = ++generation;
-  publish({ ...snapshot, copying: true, feedback: null });
+export async function copyFleetChromeFolder(server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
+  if (server === null || bucket.snapshot.copying || bucket.snapshot.busy) return;
+  const current = ++bucket.generation;
+  publish(bucket, { ...bucket.snapshot, copying: true, feedback: null });
   try {
-    const status = await readChromeStatus(await activeServer.request(COPY_ENDPOINT, {
+    const status = await readChromeStatus(await server.request(COPY_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     }));
-    if (current === generation && getActiveServer()?.id === activeId) {
-      const nextStep = status.connected ? null : snapshot.guideStep;
-      publish({
-        ...snapshot,
+    if (current === bucket.generation) {
+      const nextStep = status.connected ? null : bucket.snapshot.guideStep;
+      publish(bucket, {
+        ...bucket.snapshot,
         status,
         copying: false,
         unavailable: false,
@@ -202,43 +196,42 @@ export async function copyFleetChromeFolder(): Promise<void> {
       });
     }
   } catch {
-    if (current === generation && getActiveServer()?.id === activeId) {
-      publish({ ...snapshot, copying: false, feedback: { kind: "copy_failed" } });
+    if (current === bucket.generation) {
+      publish(bucket, { ...bucket.snapshot, copying: false, feedback: { kind: "copy_failed" } });
     }
   }
 }
 
-export async function copyChromeExtensionsUrl(): Promise<void> {
-  syncServerScope();
+export async function copyChromeExtensionsUrl(server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
   const ok = await copyTextToClipboard(CHROME_EXTENSIONS_URL);
-  publish({ ...snapshot, feedback: { kind: ok ? "url_copied" : "url_copy_failed" } });
+  publish(bucket, { ...bucket.snapshot, feedback: { kind: ok ? "url_copied" : "url_copy_failed" } });
 }
 
 export function useFleetChromeStatus(): FleetChromeStoreState {
-  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const serverId = (useOptionalActiveServerStore() ?? getActiveServer())?.id ?? null;
+  const machine = useMachine();
+  const state = useFleetChromeState(machine);
 
   useEffect(() => {
-    if (serverId === null) return;
-    void loadFleetChromeStatus();
-    const refresh = () => { void loadFleetChromeStatus(); };
+    const refresh = () => { void loadFleetChromeStatus(machine); };
+    refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [serverId]);
+  }, [machine]);
 
   // Poll at 1s across ALL guide steps (1-4) so connecting at any step immediately completes the guide.
-  const guidePolling = serverId !== null && state.guideStep !== null && !state.status?.connected && !state.unavailable;
+  const guidePolling = state.guideStep !== null && !state.status?.connected && !state.unavailable;
   // Gently refresh while connected so activeGroup and disconnect state stay current without focus changes.
-  const connectedPolling = serverId !== null && (state.status?.installed === true || state.unavailable);
+  const connectedPolling = state.status?.installed === true || state.unavailable;
 
   useEffect(() => {
     if (!guidePolling && !connectedPolling) return;
     const interval = guidePolling ? POLL_INTERVAL_MS : CONNECTED_REFRESH_MS;
     const timer = window.setInterval(() => {
-      void loadFleetChromeStatus();
+      void loadFleetChromeStatus(machine);
     }, interval);
     return () => window.clearInterval(timer);
-  }, [guidePolling, connectedPolling, serverId]);
+  }, [guidePolling, connectedPolling, machine]);
 
   return state;
 }
@@ -256,7 +249,7 @@ export interface FleetChromeUpdateNotice {
  * 원격 접속에는 이 경로가 없으므로 읽지 않는다.
  */
 export function useFleetChromeUpdateNotice(store: ServerStore | null): FleetChromeUpdateNotice {
-  const { status } = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const { status } = useFleetChromeState(store);
   const open = useOptionalSlotValue(store?.connection.status ?? null, null) === "open";
   const local = store !== null && store.connection.accessPath !== "remote";
   const [progress, setProgress] = useState<{ readonly store: ServerStore; readonly stage: "updating" | "failed"; readonly from: string; readonly to: string } | null>(null);
@@ -268,7 +261,7 @@ export function useFleetChromeUpdateNotice(store: ServerStore | null): FleetChro
 
   useEffect(() => {
     if (!local || !open) return;
-    const refresh = () => { void loadFleetChromeStatus(); };
+    const refresh = () => { void loadFleetChromeStatus(store); };
     refresh();
     const timer = window.setInterval(refresh, NOTICE_REFRESH_MS);
     window.addEventListener("focus", refresh);
@@ -286,18 +279,18 @@ export function useFleetChromeUpdateNotice(store: ServerStore | null): FleetChro
   const apply = () => {
     if (store === null || status === null || updating) return;
     const attempt = { store, from: status.version ?? "", to: status.availableVersion };
-    const live = () => mounted.current && getActiveServer() === store;
+    const bucket = buckets.of(store);
     setProgress({ ...attempt, stage: "updating" });
     void (async () => {
-      await runFleetChromeSetup();
+      await runFleetChromeSetup(store);
       const deadline = Date.now() + UPDATE_WAIT_MS;
-      while (live() && snapshot.feedback?.kind !== "setup_failed") {
-        if (snapshot.status?.connected && !isFleetChromeUpdateAvailable(snapshot.status)) { setProgress(null); return; }
+      while (mounted.current && bucket.snapshot.feedback?.kind !== "setup_failed") {
+        if (bucket.snapshot.status?.connected && !isFleetChromeUpdateAvailable(bucket.snapshot.status)) { setProgress(null); return; }
         if (Date.now() >= deadline) break;
         await new Promise((resolve) => { window.setTimeout(resolve, POLL_INTERVAL_MS); });
-        if (live()) await loadFleetChromeStatus();
+        if (mounted.current) await loadFleetChromeStatus(store);
       }
-      if (mounted.current) setProgress(live() ? { ...attempt, stage: "failed" } : null);
+      if (mounted.current) setProgress({ ...attempt, stage: "failed" });
     })();
   };
 
@@ -323,6 +316,7 @@ function renderKeyHint(text: string, keys: string) {
 
 export function FleetChromeCard() {
   const t = getBrowserT(useConsoleLocale());
+  const machine = useMachine();
   const { status, loading, busy, copying, unavailable, guideStep, feedback } = useFleetChromeStatus();
   const returnToWork = useContext(SettingsReturnToWork);
   const returnRef = useRef<HTMLButtonElement | null>(null);
@@ -350,8 +344,8 @@ export function FleetChromeCard() {
   }, [activeStep]);
 
   function openFolderStep() {
-    setFleetChromeGuideStep(3);
-    void copyFleetChromeFolder();
+    setFleetChromeGuideStep(machine, 3);
+    void copyFleetChromeFolder(machine);
   }
 
   let statusText: string;
@@ -420,7 +414,7 @@ export function FleetChromeCard() {
           type="button"
           className="fc-chrome-link-btn"
           disabled={busy}
-          onClick={() => setFleetChromeGuideStep(null)}
+          onClick={() => setFleetChromeGuideStep(machine, null)}
         >
           {t("terminal.browser.chrome.action.cancel")}
         </button>
@@ -433,7 +427,7 @@ export function FleetChromeCard() {
             type="button"
             className="settings-device-fonts-button"
             disabled={copying || loading}
-            onClick={() => { void copyFleetChromeFolder(); }}
+            onClick={() => { void copyFleetChromeFolder(machine); }}
           >
             {t("terminal.browser.chrome.action.copyFolder")}
           </button>
@@ -449,7 +443,7 @@ export function FleetChromeCard() {
               type="button"
               className="fc-chrome-secondary-btn"
               disabled={copying || loading || busy}
-              onClick={() => { void copyFleetChromeFolder(); }}
+              onClick={() => { void copyFleetChromeFolder(machine); }}
             >
               {t("terminal.browser.chrome.action.copyFolder")}
             </button>
@@ -458,7 +452,7 @@ export function FleetChromeCard() {
             type="button"
             className="fc-chrome-primary-btn"
             disabled={busy || loading || unavailable}
-            onClick={() => { void runFleetChromeSetup(false); }}
+            onClick={() => { void runFleetChromeSetup(machine, false); }}
           >
             {t("terminal.browser.chrome.action.update")}
           </button>
@@ -473,7 +467,7 @@ export function FleetChromeCard() {
             type="button"
             className="fc-chrome-secondary-btn"
             disabled={busy || loading || unavailable}
-            onClick={() => setFleetChromeGuideStep(1)}
+            onClick={() => setFleetChromeGuideStep(machine, 1)}
           >
             {t("terminal.browser.chrome.action.startSetup")}
           </button>
@@ -482,8 +476,8 @@ export function FleetChromeCard() {
             className="fc-chrome-primary-btn"
             disabled={busy || loading || unavailable}
             onClick={() => {
-              setFleetChromeGuideStep(4);
-              void loadFleetChromeStatus();
+              setFleetChromeGuideStep(machine, 4);
+              void loadFleetChromeStatus(machine);
             }}
           >
             {t("terminal.browser.chrome.action.reconnect")}
@@ -496,7 +490,7 @@ export function FleetChromeCard() {
         type="button"
         className="fc-chrome-primary-btn"
         disabled={busy || loading || unavailable}
-        onClick={() => setFleetChromeGuideStep(1)}
+        onClick={() => setFleetChromeGuideStep(machine, 1)}
       >
         {t("terminal.browser.chrome.action.startSetup")}
       </button>
@@ -517,7 +511,7 @@ export function FleetChromeCard() {
                 type="button"
                 className="fc-chrome-link-btn"
                 disabled={busy}
-                onClick={() => setFleetChromeGuideStep((activeStep - 1) as FleetChromeGuideStep)}
+                onClick={() => setFleetChromeGuideStep(machine, (activeStep - 1) as FleetChromeGuideStep)}
               >
                 {t("terminal.browser.chrome.action.back")}
               </button>
@@ -534,7 +528,7 @@ export function FleetChromeCard() {
                     aria-label={t("terminal.browser.chrome.guide.stepCount", { current: step, total: GUIDE_STEPS.length })}
                     aria-current={isCurrent ? "step" : undefined}
                     disabled={!isDone}
-                    onClick={() => { if (isDone) setFleetChromeGuideStep(step); }}
+                    onClick={() => { if (isDone) setFleetChromeGuideStep(machine, step); }}
                   />
                 );
               })}
@@ -565,7 +559,7 @@ export function FleetChromeCard() {
                 <button
                   type="button"
                   className="fc-chrome-secondary-btn"
-                  onClick={() => { void copyChromeExtensionsUrl(); }}
+                  onClick={() => { void copyChromeExtensionsUrl(machine); }}
                 >
                   {t("terminal.browser.chrome.action.copyExtensionsUrl")}
                 </button>
@@ -600,7 +594,7 @@ export function FleetChromeCard() {
                   type="button"
                   className="fc-chrome-primary-btn"
                   disabled={busy || unavailable}
-                  onClick={() => { void runFleetChromeSetup(true); }}
+                  onClick={() => { void runFleetChromeSetup(machine, true); }}
                 >
                   {t(feedback?.kind === "setup_failed" ? "terminal.browser.chrome.action.retry" : "terminal.browser.chrome.action.prepare")}
                 </button>
@@ -611,7 +605,7 @@ export function FleetChromeCard() {
                   <button
                     type="button"
                     className="fc-chrome-secondary-btn"
-                    onClick={() => { void copyChromeExtensionsUrl(); }}
+                    onClick={() => { void copyChromeExtensionsUrl(machine); }}
                   >
                     {t("terminal.browser.chrome.action.copyExtensionsUrl")}
                   </button>
@@ -631,7 +625,7 @@ export function FleetChromeCard() {
                     type="button"
                     className="fc-chrome-secondary-btn"
                     disabled={copying || busy}
-                    onClick={() => { void copyFleetChromeFolder(); }}
+                    onClick={() => { void copyFleetChromeFolder(machine); }}
                   >
                     {t("terminal.browser.chrome.action.copyFolder")}
                   </button>
@@ -639,8 +633,8 @@ export function FleetChromeCard() {
                     type="button"
                     className="fc-chrome-primary-btn"
                     onClick={() => {
-                      setFleetChromeGuideStep(4);
-                      void loadFleetChromeStatus();
+                      setFleetChromeGuideStep(machine, 4);
+                      void loadFleetChromeStatus(machine);
                     }}
                   >
                     {t("terminal.browser.chrome.action.loadedDone")}
@@ -653,7 +647,7 @@ export function FleetChromeCard() {
                   type="button"
                   className="fc-chrome-secondary-btn"
                   disabled={busy || loading}
-                  onClick={() => { void loadFleetChromeStatus(); }}
+                  onClick={() => { void loadFleetChromeStatus(machine); }}
                 >
                   {t("terminal.browser.chrome.action.retry")}
                 </button>

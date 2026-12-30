@@ -2,10 +2,10 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { CodexAccountsDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { getT, QuotaMessageKey } from "./i18n/index.js";
 import { startLogin } from "./provider-login.js";
-import { getAntigravityRevision, publishQuotaSummary, quotaServerGeneration, reconcileSummaryWithAntigravity, refreshAccountSummary } from "./summary-store.js";
+import { getAntigravityRevision, publishQuotaSummary, reconcileSummaryWithAntigravity, refreshAccountSummary, requestQuota } from "./summary-store.js";
 import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity } from "./meter.js";
 import "./codex-accounts.css";
 
@@ -137,7 +137,6 @@ export function needsAccountLogin(provider: string, row: Row) {
 interface Props {
   readonly provider: AccountProvider;
   readonly accounts: CodexAccountsDto;
-  readonly api: ClientApiCapability;
   readonly t: T;
   readonly signingIn?: boolean;
   readonly spotlightAccount?: string | null;
@@ -146,7 +145,8 @@ interface Props {
   readonly meters?: (row: Row) => ReactNode;
 }
 
-export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters, spotlightAccount, onOpenProviderModels }: Props) {
+export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spotlightAccount, onOpenProviderModels }: Props) {
+  const machine = useMachine();
   const tipId = useId();
   const [tip, setTip] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,28 +155,25 @@ export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters
   const disabled = busy || signingIn;
   async function mutate(action: "select" | "logout", id: string) {
     if (disabled) return;
-    const server = quotaServerGeneration();
-    const revision = getAntigravityRevision();
+    const revision = getAntigravityRevision(machine);
     setBusy(true);
     setError(null);
     setConfirm(null);
     try {
-      const response = await api.fetch(`quota/${provider}/${action}`, {
+      const response = await requestQuota(machine, `${provider}/${action}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
       });
       if (!response.ok) throw { body: await response.json() };
       const data = await response.json() as QuotaSummaryDto & { readonly revalidating?: boolean };
-      if (server !== quotaServerGeneration()) return;
       if (!providerAccounts(data, provider) || !data.providers?.[provider]) throw new Error("invalid_summary");
-      publishQuotaSummary(reconcileSummaryWithAntigravity(data, revision), Date.now());
-      if (data.revalidating) void refreshAccountSummary(api, false);
+      publishQuotaSummary(machine, reconcileSummaryWithAntigravity(machine, data, revision), Date.now());
+      if (data.revalidating) void refreshAccountSummary(machine, false);
     } catch (failure) {
-      if (server !== quotaServerGeneration()) return;
       const code = (failure as { body?: { error?: string } } | null)?.body?.error;
       setError(code === "account_conflict" || code === "account_not_found" ? "quota.accounts.changed" : "quota.accounts.failed");
-      void refreshAccountSummary(api);
+      void refreshAccountSummary(machine);
     } finally {
-      if (server === quotaServerGeneration()) setBusy(false);
+      setBusy(false);
     }
   }
   return (
@@ -188,7 +185,7 @@ export function ProviderAccounts({ provider, accounts, api, t, signingIn, meters
         const signIn = needsAccountLogin(provider, row);
         const atLimit = row.quota.windows?.some((w) => !w.scope && (w.usedPercent ?? 0) >= 100);
         const reauth = signIn && <button type="button" className={meters ? "quota-account-choice" : "quota-account-link"}
-          disabled={disabled} onClick={onOpenProviderModels ?? (() => void startLogin(api, provider, { mode: "reauth", id: row.id }))}>
+          disabled={disabled} onClick={onOpenProviderModels ?? (() => void startLogin(machine, provider, { mode: "reauth", id: row.id }))}>
           {t("quota.login.action.again")}
         </button>;
         const status = row.refreshing ? t("quota.accounts.loading") : signIn ? null

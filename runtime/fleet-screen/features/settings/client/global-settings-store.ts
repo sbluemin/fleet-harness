@@ -1,27 +1,22 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 
 import { fetchGlobalSettingsState, readServerExperiments, updateGlobalSettings } from "./global-settings-api.js";
 import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client/src/integration/shortcut-bindings.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
-import { useOptionalActiveServerStore, useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
+import { findServer, getFleetLead, subscribeFleet } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getScreenSlots, subscribeScreenRuntimeHost } from "../../../core/client/src/runtime/screen-runtime.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
-import {
-  createServerBucket,
-  getActiveServer,
-  getBoundActiveServerAccess,
-  subscribeActiveServer,
-} from "../../../core/client/src/runtime/server-bucket.js";
-import { type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export const GLOBAL_SETTINGS_RETAIN_KEY = "settings:global";
 
 /**
- * 이 기기(로컬/홈) 단일 소유 표시 설정 필드 목록(계약 6.1·6.5).
- * `slots.connections.home !== null`인 호스트에서는 활성 서버가 원격/WSL로 바뀌어도
- * 이 필드들은 항상 홈 서버 버킷만 읽고 쓰며, 문서 스타일도 소유 서버 변화에만 반응한다.
+ * 표시 설정 필드 목록(계약 6.1·6.5). 주인은 이 기기의 홈 콘솔이고, 홈이 없으면(휴대폰) 함대의 대표다.
+ * 어느 머신의 대화를 열든 언제나 주인의 버킷만 읽고 쓴다.
  */
 export const DEVICE_DISPLAY_SETTINGS_FIELDS = [
   "theme",
@@ -50,7 +45,7 @@ export function isDeviceDisplaySettingsField(field: GlobalSettingsField): field 
   return DEVICE_DISPLAY_SETTINGS_FIELD_SET.has(field);
 }
 
-/** 저장된 글꼴 설정을 문서에 반영한다 — 표시 설정 소유 서버가 값을 확정·되돌릴 때마다 호출된다. */
+/** 저장된 글꼴 설정을 문서에 반영한다 — 표시 설정의 주인이 값을 확정·되돌릴 때마다 호출된다. */
 function applyFontSettingsToDocument(fonts: ConsoleFontSettings): void {
   if (typeof document === "undefined") return;
   const style = document.documentElement.style;
@@ -142,193 +137,73 @@ function disposeGlobalSettingsBucket(bucket: GlobalSettingsBucket): void {
   bucket.listeners.clear();
 }
 
-const activeListeners = new Set<Listener>();
+const allListeners = new Set<Listener>();
 const displayListeners = new Set<Listener>();
 const buckets = createServerBucket<GlobalSettingsBucket>({
   key: GLOBAL_SETTINGS_RETAIN_KEY,
   create: () => createGlobalSettingsBucket(),
   dispose: disposeGlobalSettingsBucket,
 });
-let lastSyncedServer: ServerStore | null | undefined = undefined;
-let lastSyncedDisplayOwner: ServerStore | null | undefined = undefined;
-let activeServerWatcherInstalled = false;
+let lastDisplayOwner: ServerStore | null | undefined = undefined;
 
-/**
- * 기기 표시 설정(`DEVICE_DISPLAY_SETTINGS_FIELDS`)의 단일 소유 서버를 반환한다(계약 6.1).
- * `slots.connections.home`이 있고 레지스트리에서 찾을 수 있으면 항상 그 `homeStore`를 반환하며,
- * `home === null`(Mobile 또는 home 슬롯 없는 단독 시험)일 때만 `getActiveServer()`로 폴백한다.
- */
+/** 표시 설정(`DEVICE_DISPLAY_SETTINGS_FIELDS`)의 주인. 이 기기의 홈 콘솔이고, 홈이 없으면 함대의 대표다. */
 export function getDisplaySettingsOwnerServer(): ServerStore | null {
   const homeId = getScreenSlots()?.connections.home?.id ?? null;
-  if (homeId !== null) {
-    const homeStore = getBoundActiveServerAccess().get(homeId);
-    if (homeStore !== null) return homeStore;
-  }
-  return getActiveServer();
+  return (homeId === null ? null : findServer(homeId)) ?? getFleetLead();
 }
 
-function resolveFieldTarget(
-  field: GlobalSettingsField,
-  targetServer?: ServerStore | null,
-): ServerStore | null | undefined {
-  if (targetServer !== undefined) return targetServer;
-  return isDeviceDisplaySettingsField(field) ? getDisplaySettingsOwnerServer() : undefined;
-}
-
-function syncDisplayOwnerIfChanged(): void {
-  const displayOwner = getDisplaySettingsOwnerServer();
-  if (displayOwner === lastSyncedDisplayOwner) return;
-  lastSyncedDisplayOwner = displayOwner;
-  const { bucket } = resolveBucket(displayOwner);
-  applyDocumentSettings(bucket.snapshot.state);
+/** 화면이 새로 서거나 휴대폰이 다른 함대로 갈 때만 주인이 바뀐다. */
+function syncDisplayOwner(): void {
+  const owner = getDisplaySettingsOwnerServer();
+  if (owner === lastDisplayOwner) return;
+  lastDisplayOwner = owner;
+  const { state } = buckets.of(owner).snapshot;
+  applyDocumentSettings(state);
   for (const listener of [...displayListeners]) listener();
-  applyDocumentThemeFallback(bucket.snapshot.state);
+  applyDocumentThemeFallback(state);
 }
 
-function ensureActiveServerWatcher(): void {
-  if (activeServerWatcherInstalled) return;
-  activeServerWatcherInstalled = true;
-  subscribeActiveServer(
-    (active) => {
-      if (active !== lastSyncedServer) {
-        notifyGlobalSettingsActiveServerChanged();
-      } else {
-        syncDisplayOwnerIfChanged();
-      }
-    },
-    { immediate: false },
-  );
-  subscribeScreenRuntimeHost(() => {
-    syncDisplayOwnerIfChanged();
-  });
-}
+subscribeFleet(syncDisplayOwner);
+subscribeScreenRuntimeHost(syncDisplayOwner);
 
-function resolveBucket(target?: ServerStore | null): { readonly bucket: GlobalSettingsBucket; readonly server: ServerStore | null } {
-  ensureActiveServerWatcher();
-  return buckets.resolve(target);
-}
-
-/**
- * 활성 서버 전환 시 서버 소유 설정 구독자(`activeListeners`)를 깨운다.
- * 기기 표시 설정 소유 서버(`displayOwner`)가 이전과 같으면(`home ↔ remote/WSL` 전환)
- * 문서 글꼴·단축키·테마를 절대 재적용하거나 초기화하지 않는다.
- */
-export function notifyGlobalSettingsActiveServerChanged(): void {
-  const active = getActiveServer();
-  lastSyncedServer = active;
-  const displayOwner = getDisplaySettingsOwnerServer();
-  const displayOwnerChanged = displayOwner !== lastSyncedDisplayOwner;
-  const displayBucket = displayOwnerChanged ? resolveBucket(displayOwner).bucket : null;
-  if (displayOwnerChanged) {
-    lastSyncedDisplayOwner = displayOwner;
-    applyDocumentSettings(displayBucket!.snapshot.state);
-  }
-  const notified = new Set<Listener>();
-  for (const listener of [...activeListeners]) {
-    notified.add(listener);
-    listener();
-  }
-  if (displayOwnerChanged) {
-    for (const listener of [...displayListeners]) {
-      if (!notified.has(listener)) {
-        notified.add(listener);
-        listener();
-      }
-    }
-    applyDocumentThemeFallback(displayBucket!.snapshot.state);
-  }
-}
-
+/** 가장 가까운 `MachineScope`의 설정. 감싼 것이 없는 설정 화면은 함대의 대표다. */
 export function useGlobalSettingsStore(): GlobalSettingsStoreState {
-  const contextServer = useOptionalActiveServerStore();
-  useEffect(() => {
-    const active = contextServer ?? getActiveServer();
-    if (active !== lastSyncedServer) {
-      notifyGlobalSettingsActiveServerChanged();
-    }
-  }, [contextServer]);
-  const subscribeActive = useCallback(
-    (listener: Listener) => {
-      ensureActiveServerWatcher();
-      activeListeners.add(listener);
-      const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
-      bucket?.listeners.add(listener);
-      return () => {
-        activeListeners.delete(listener);
-        bucket?.listeners.delete(listener);
-      };
-    },
-    [contextServer],
-  );
-  const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).bucket.snapshot,
-    [contextServer],
-  );
-  return useSyncExternalStore(subscribeActive, getSnapshot, getSnapshot);
+  const machine = useMachine();
+  const subscribeMachine = useCallback((listener: Listener) => subscribe(listener, machine), [machine]);
+  const getSnapshot = useCallback(() => buckets.of(machine).snapshot, [machine]);
+  return useSyncExternalStore(subscribeMachine, getSnapshot, getSnapshot);
 }
 
-export function getGlobalSettingsStoreState(server?: ServerStore | null): GlobalSettingsStoreState {
-  return resolveBucket(server).bucket.snapshot;
+export function getGlobalSettingsStoreState(server: ServerStore | null): GlobalSettingsStoreState {
+  return buckets.of(server).snapshot;
 }
 
 export function getDisplaySettingsStoreState(): GlobalSettingsStoreState {
-  return resolveBucket(getDisplaySettingsOwnerServer()).bucket.snapshot;
+  return buckets.of(getDisplaySettingsOwnerServer()).snapshot;
 }
 
 export function useDeviceDisplaySettingsStore(): GlobalSettingsStoreState {
-  const runtime = useOptionalScreenRuntime();
-  const contextServer = useOptionalActiveServerStore();
-  const homeId = runtime?.slots.connections.home?.id ?? null;
-  const contextOwner = runtime !== null
-    ? (homeId !== null ? runtime.servers.get(homeId) ?? contextServer : contextServer)
-    : undefined;
-
-  useEffect(() => {
-    syncDisplayOwnerIfChanged();
-  }, [contextOwner]);
-
-  const subscribeDisplay = useCallback(
-    (listener: Listener) => {
-      ensureActiveServerWatcher();
-      displayListeners.add(listener);
-      const bucket = contextOwner ? resolveBucket(contextOwner).bucket : null;
-      bucket?.listeners.add(listener);
-      return () => {
-        displayListeners.delete(listener);
-        bucket?.listeners.delete(listener);
-      };
-    },
-    [contextOwner],
-  );
-  const getSnapshot = useCallback(
-    () => resolveBucket(contextOwner !== undefined ? contextOwner : getDisplaySettingsOwnerServer()).bucket.snapshot,
-    [contextOwner],
-  );
-  return useSyncExternalStore(subscribeDisplay, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeDisplaySettings, getDisplaySettingsStoreState, getDisplaySettingsStoreState);
 }
 
 export function subscribeDisplaySettings(listener: Listener): () => void {
-  ensureActiveServerWatcher();
   displayListeners.add(listener);
   return () => {
     displayListeners.delete(listener);
   };
 }
 
-/**
- * 기기 표시 설정 소유 서버가 부팅 가능(`open`·`reconnecting`)하고 아직 로드되지 않았으면 1회 로드한다.
- * 비홈 원격 서버를 보는 중 설정 화면이 열려도 홈 표시 설정이 비지 않게 보장한다.
- */
+/** 표시 설정의 주인이 부팅 가능(`open`·`reconnecting`)하고 아직 로드되지 않았으면 1회 로드한다. */
 export async function ensureDisplaySettingsLoaded(signal?: AbortSignal): Promise<void> {
   const displayOwner = getDisplaySettingsOwnerServer();
   if (!displayOwner || !isServerBootAuthorized(displayOwner)) return;
-  const { bucket } = resolveBucket(displayOwner);
+  const bucket = buckets.of(displayOwner);
   if (bucket.disposed || bucket.snapshot.loadStatus === "ready" || bucket.snapshot.loading) return;
   await loadGlobalSettings(signal, displayOwner);
 }
 
-export function hydrateGlobalSettings(state: GlobalSettingsState, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function hydrateGlobalSettings(state: GlobalSettingsState, server: ServerStore | null): void {
+  const bucket = buckets.of(server);
   if (bucket.disposed) return;
   bucket.loadGeneration += 1;
   // 서버가 권위 있는 상태를 다시 준 순간, 그 전의 저장 실패는 더 이상 화면이 말할 사실이
@@ -337,40 +212,40 @@ export function hydrateGlobalSettings(state: GlobalSettingsState, targetServer?:
   setBucketSnapshot(bucket, server, { loadStatus: "ready", loading: false, state, error: null });
 }
 
-export function failGlobalSettingsLoad(error: unknown, targetServer?: ServerStore | null): void {
-  const { bucket, server } = resolveBucket(targetServer);
+export function failGlobalSettingsLoad(error: unknown, server: ServerStore | null): void {
+  const bucket = buckets.of(server);
   if (bucket.disposed) return;
   // 마지막으로 성공한 상태는 지우지 않는다. 일시적인 읽기 실패가 콘솔을 설정 없는 상태로
   // 떨어뜨리면 사용자에게 남는 선택지는 리로드뿐이다.
   setBucketSnapshot(bucket, server, { loadStatus: "failed", loading: false, error: toErrorMessage(error) });
 }
 
+/** 표시 설정은 언제나 주인의 것이다. 나머지는 부른 쪽이 댄 서버의 것이다. */
+const fieldOwner = (field: GlobalSettingsField, server: ServerStore | null): ServerStore | null =>
+  isDeviceDisplaySettingsField(field) ? getDisplaySettingsOwnerServer() : server;
+
 /** 이 필드가 지금 저장 중인지. 무관한 필드의 저장을 기다리지 않으려는 호출자를 위한 것이다. */
-export function isSavingGlobalSettingsField(field: GlobalSettingsField, targetServer?: ServerStore | null): boolean {
-  return resolveBucket(resolveFieldTarget(field, targetServer)).bucket.savingFields.has(field);
+export function isSavingGlobalSettingsField(field: DeviceDisplaySettingsField): boolean;
+export function isSavingGlobalSettingsField(field: GlobalSettingsField, server: ServerStore | null): boolean;
+export function isSavingGlobalSettingsField(field: GlobalSettingsField, server: ServerStore | null = null): boolean {
+  return buckets.of(fieldOwner(field, server)).savingFields.has(field);
 }
 
-export function subscribe(listener: Listener, targetServer?: ServerStore | null): () => void {
-  ensureActiveServerWatcher();
-  if (targetServer) {
-    const { bucket } = resolveBucket(targetServer);
-    bucket.listeners.add(listener);
-    return () => {
-      bucket.listeners.delete(listener);
-    };
-  }
-  activeListeners.add(listener);
+/** `server`의 설정이 바뀔 때 부른다. 생략하면 어느 서버의 설정이 바뀌어도 부른다. */
+export function subscribe(listener: Listener, server?: ServerStore | null): () => void {
+  const listeners = server === undefined ? allListeners : buckets.of(server).listeners;
+  listeners.add(listener);
   return () => {
-    activeListeners.delete(listener);
+    listeners.delete(listener);
   };
 }
 
 export function applyExternalExperiments(
   rawExperiments: unknown,
-  targetServer?: ServerStore | null,
+  server: ServerStore | null,
 ): ConsoleExperimentSettings {
   const experiments = readServerExperiments(rawExperiments);
-  const { bucket, server } = resolveBucket(targetServer);
+  const bucket = buckets.of(server);
   if (bucket.disposed || bucket.savingFields.has("experiments")) return experiments;
   if (bucket.snapshot.state) {
     setBucketSnapshot(bucket, server, {
@@ -382,7 +257,8 @@ export function applyExternalExperiments(
 
 /** 창에서 받은 테마는 기기 표시 설정에만 반영한다. 서버에 다시 저장하지 않는다. */
 export function applyExternalTheme(theme: GlobalSettingsState["theme"]): void {
-  const { bucket, server } = resolveBucket(getDisplaySettingsOwnerServer());
+  const server = getDisplaySettingsOwnerServer();
+  const bucket = buckets.of(server);
   const current = bucket.snapshot.state;
   if (bucket.disposed || !current || bucket.savingFields.has("theme") || current.theme === theme) return;
   bucket.loadGeneration += 1;
@@ -395,14 +271,14 @@ export function applyExternalTheme(theme: GlobalSettingsState["theme"]): void {
  */
 export function applyExternalMotion(
   rawMotion: unknown,
-  targetServer?: ServerStore | null,
+  server: ServerStore | null,
 ): void {
   if (!rawMotion || typeof rawMotion !== "object") return;
   const record = rawMotion as Record<string, unknown>;
   const hasLightMotion = typeof record.lightMotion === "boolean";
   const hasLowerUnfocused = typeof record.lowerUnfocusedFrameRate === "boolean";
   if (!hasLightMotion && !hasLowerUnfocused) return;
-  const { bucket, server } = resolveBucket(targetServer);
+  const bucket = buckets.of(server);
   if (bucket.disposed) return;
   bucket.loadGeneration += 1;
   const current = bucket.snapshot.state;
@@ -425,8 +301,8 @@ export function applyExternalMotion(
   });
 }
 
-export async function loadGlobalSettings(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  const { bucket, server } = resolveBucket(targetServer);
+export async function loadGlobalSettings(signal: AbortSignal | undefined, server: ServerStore | null): Promise<void> {
+  const bucket = buckets.of(server);
   // 저장 중인 값은 GET보다 최신이다. 저장 전 출발한 읽기도 세대로 걸러낸다.
   if (bucket.disposed || signal?.aborted || bucket.savingFields.size > 0) return;
   const generation = ++bucket.loadGeneration;
@@ -444,12 +320,22 @@ export async function loadGlobalSettings(signal?: AbortSignal, targetServer?: Se
   }
 }
 
+export function setGlobalSettingsField<Field extends DeviceDisplaySettingsField>(
+  field: Field,
+  value: GlobalSettingsState[Field],
+): Promise<boolean>;
+export function setGlobalSettingsField<Field extends GlobalSettingsField>(
+  field: Field,
+  value: GlobalSettingsState[Field],
+  server: ServerStore | null,
+): Promise<boolean>;
 export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
   field: Field,
   value: GlobalSettingsState[Field],
-  targetServer?: ServerStore | null,
+  targetServer: ServerStore | null = null,
 ): Promise<boolean> {
-  const { bucket, server } = resolveBucket(resolveFieldTarget(field, targetServer));
+  const server = fieldOwner(field, targetServer);
+  const bucket = buckets.of(server);
   // 같은 필드에 대한 겹친 저장만 막는다. 다른 필드는 서로를 기다릴 이유가 없고, 기다리게 하면
   // 그 사이 눌린 설정이 아무 말 없이 버려진다.
   if (bucket.disposed || bucket.savingFields.has(field)) return false;
@@ -479,9 +365,7 @@ export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
     const reverted = bucket.snapshot.state && previousValue !== undefined
       ? { ...bucket.snapshot.state, [field]: previousValue } as GlobalSettingsState
       : bucket.snapshot.state;
-    if (!isConnectionSwitchedError(error)) {
-      bucket.failedFields.set(field, toErrorMessage(error));
-    }
+    bucket.failedFields.set(field, toErrorMessage(error));
     setBucketSnapshot(bucket, server, { state: reverted, error: currentError(bucket) });
     return false;
   }
@@ -501,44 +385,14 @@ function setBucketSnapshot(
 ): void {
   if (bucket.disposed) return;
   bucket.snapshot = { ...bucket.snapshot, ...patch, savingFields: new Set(bucket.savingFields) };
-  const isActive = server === getActiveServer();
-  const displayOwner = getDisplaySettingsOwnerServer();
-  const isDisplayOwner = server === displayOwner;
-  if (isActive) {
-    lastSyncedServer = server;
-  }
+  const isDisplayOwner = server === getDisplaySettingsOwnerServer();
   if (isDisplayOwner) {
-    lastSyncedDisplayOwner = server;
-    // 단축키·글꼴·테마는 기기 표시 설정 소유 서버(홈, 또는 홈이 없을 때 활성 서버)일 때만
-    // 문서에 반영한다 — 원격/WSL 서버의 수화나 늦은 저장이 문서 모양과 단축키를 덮지 않게 막는다.
-    if (patch.state) {
-      applyDocumentSettings(patch.state);
-    }
+    lastDisplayOwner = server;
+    // 단축키·글꼴·테마는 주인의 값만 문서에 반영한다. 다른 머신의 수화나 늦은 저장이 이 기기의 모양을 덮지 않는다.
+    if (patch.state) applyDocumentSettings(patch.state);
   }
-  const notified = new Set<Listener>();
-  for (const listener of [...bucket.listeners]) {
-    notified.add(listener);
-    listener();
-  }
-  if (isActive) {
-    for (const listener of [...activeListeners]) {
-      if (!notified.has(listener)) {
-        notified.add(listener);
-        listener();
-      }
-    }
-  }
-  if (isDisplayOwner) {
-    for (const listener of [...displayListeners]) {
-      if (!notified.has(listener)) {
-        notified.add(listener);
-        listener();
-      }
-    }
-    if (patch.state) {
-      applyDocumentThemeFallback(patch.state);
-    }
-  }
+  for (const listener of new Set([...bucket.listeners, ...allListeners, ...(isDisplayOwner ? displayListeners : [])])) listener();
+  if (isDisplayOwner && patch.state) applyDocumentThemeFallback(patch.state);
 }
 
 function toErrorMessage(error: unknown): string {

@@ -6,7 +6,9 @@ import { ConfirmDialog } from "@fleet-console/ui/react";
 import { useConsoleActions } from "../../../core/client/src/runtime/console-profile.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalServerStores, useOptionalSlotValue, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { useFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenRuntime, useOptionalServerStores, useOptionalSlotValue, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { serverStatusMessageKey } from "../../../core/client/src/runtime/server-navigation.js";
 import { resolveServerMark, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ConnectionStatus } from "../../../slots/index.js";
@@ -55,20 +57,22 @@ export function RemoteAccessSection({ remote, saving }: { readonly remote: Remot
 
 /** 리스너 상태 — 저장된 설정이 바뀔 때와 `refresh` 때 다시 읽는다. 두 배치가 같은 읽기를 쓴다. */
 function useRemoteAccessStatus(remote: RemoteAccessState): { readonly status: RemoteAccessStatus | null; readonly refresh: () => void } {
+  const machine = useMachine();
   const [status, setStatus] = useState<RemoteAccessStatus | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void fetchRemoteAccessStatus(controller.signal)
+    void fetchRemoteAccessStatus(controller.signal, machine)
       .then(setStatus)
       .catch(() => { if (!controller.signal.aborted) setStatus(null); });
     return () => controller.abort();
-  }, [remote.enabled, remote.publicEndpointEnabled, remote.listenAddress, remote.listenPort.value, remote.advertisedHost, remote.advertisedPort.value, reloadToken]);
+  }, [remote.enabled, remote.publicEndpointEnabled, remote.listenAddress, remote.listenPort.value, remote.advertisedHost, remote.advertisedPort.value, machine, reloadToken]);
   return { status, refresh: () => setReloadToken((token) => token + 1) };
 }
 
 function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccessState; readonly saving: boolean }) {
   const t = useT();
+  const machine = useMachine();
   const runtime = useOptionalScreenRuntime();
   const serverStores = useOptionalServerStores();
   const remoteStores = useRemoteHostStores();
@@ -93,9 +97,9 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
   useEffect(() => {
     if (useSlotServers) return undefined;
     const controller = new AbortController();
-    void refreshRemoteHosts(controller.signal).catch(() => undefined);
+    void refreshRemoteHosts(controller.signal, machine).catch(() => undefined);
     return () => controller.abort();
-  }, [useSlotServers]);
+  }, [machine, useSlotServers]);
 
   useEffect(() => {
     if (!rotateArmed) return;
@@ -117,11 +121,11 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
       // 저장은 낙관적 상태를 먼저 쓴다. 그 값에 걸린 위 effect는 서버가 리스너를 다시 세우기 전에
       // 상태를 읽고, 뒤이어 도착하는 응답은 값이 같아 effect를 다시 깨우지 않는다 — 저장이 끝난 뒤
       // 한 번 더 읽지 않으면 신원과 링크는 새로 고침 전까지 예전 값에 머문다.
-      const ok = await setGlobalSettingsField("remoteAccess", next);
+      const ok = await setGlobalSettingsField("remoteAccess", next, machine);
       if (ok && options?.openQrAfter) {
-        const latest = await fetchRemoteAccessStatus().catch(() => null);
+        const latest = await fetchRemoteAccessStatus(undefined, machine).catch(() => null);
         if (latest?.listener.listening) {
-          const issued = await createRemoteAccessLink(monitoringOnly ? "monitoring" : "full");
+          const issued = await createRemoteAccessLink(monitoringOnly ? "monitoring" : "full", undefined, machine);
           setLink(issued);
           setPairing(issued);
           setCopied(false);
@@ -155,7 +159,7 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
     // 갱신은 발급된 링크를 전부 무효로 만든다. 열려 있던 QR을 남겨 두면 아무도 붙을 수
     // 없는 자격을 계속 비추는 창이 된다.
     setPairing(null);
-    run("rotate", rotateRemoteIdentity);
+    run("rotate", () => rotateRemoteIdentity(undefined, machine));
   };
 
   return (
@@ -207,15 +211,15 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
             showQrRef={showQrRef}
             onSave={save}
             onMonitoringOnly={setMonitoringOnly}
-            onCreate={() => run("create", () => createRemoteAccessLink(monitoringOnly ? "monitoring" : "full"))}
+            onCreate={() => run("create", () => createRemoteAccessLink(monitoringOnly ? "monitoring" : "full", undefined, machine))}
             onCopy={() => {
               if (!link) return;
               void navigator.clipboard.writeText(link.link).then(() => setCopied(true)).catch(() => setCopied(false));
             }}
             onShowQr={() => setPairing(link)}
-            onRevokeLink={(id) => run("revoke", () => revokeRemoteAccessLink(id))}
-            onRevokeSession={(handle) => run("revoke", () => revokeRemoteAccessSession(handle))}
-            onRevokeDevice={(id) => run("revoke", () => revokeRemoteAccessDevice(id))}
+            onRevokeLink={(id) => run("revoke", () => revokeRemoteAccessLink(id, undefined, machine))}
+            onRevokeSession={(handle) => run("revoke", () => revokeRemoteAccessSession(handle, undefined, machine))}
+            onRevokeDevice={(id) => run("revoke", () => revokeRemoteAccessDevice(id, undefined, machine))}
             onRotate={handleRotate}
           />
         )}
@@ -249,7 +253,9 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
   const runtime = useOptionalScreenRuntime();
   const serverStores = useOptionalServerStores();
   const remoteStores = useRemoteHostStores();
-  const activeStore = useOptionalActiveServerStore();
+  const machine = useMachine();
+  const lead = useFleetLead();
+  const machines = useFleetMachines();
   const manage = runtime?.slots.connections.manage ?? null;
   const useSlotServers = runtime !== null && (manage !== null || serverStores.length > 1);
   const [addModal, setAddModal] = useState(false);
@@ -260,7 +266,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
     if (useSlotServers) return undefined;
     const controller = new AbortController();
     for (const host of hosts) {
-      void probeRemoteHost(host.id, controller.signal)
+      void probeRemoteHost(host.id, controller.signal, machine)
         .then((result) => setReach((previous) => ({ ...previous, [host.id]: result })))
         // 프로브가 거부되면 이 호스트의 도달 여부는 확인되지 않은 것이다. 자리를 비워 두면
         // 아래 행이 그것을 "응답함"으로 읽어 열기 버튼을 열어 준다 — 닿지 않는 주소로 보내는 길이다.
@@ -270,7 +276,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
         });
     }
     return () => controller.abort();
-  }, [hosts, useSlotServers]);
+  }, [hosts, machine, useSlotServers]);
 
   const showAddButton = !useSlotServers || manage !== null;
 
@@ -297,7 +303,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
           ) : (
             <ul className="remote-hosts">
               {remoteStores.map((store) => (
-                <ManagedServerHostRow key={store.id} store={store} isActive={activeStore?.id === store.id} />
+                <ManagedServerHostRow key={store.id} store={store} inFleet={machines.includes(store)} isLead={store === lead} />
               ))}
             </ul>
           )
@@ -328,7 +334,12 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
  * `ServerStoreRegistry`와 `slots.connections.manage` 기반 정식 서버 관리 행(M2).
  * 계약 v0.11에 따라 호스트명·포트·origin·인증서 지문은 일절 노출하지 않는다.
  */
-function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore; readonly isActive: boolean }) {
+function ManagedServerHostRow({ store, inFleet, isLead }: {
+  readonly store: ServerStore;
+  /** 이미 보고 있는 함대의 머신이다. 옮겨 갈 곳이 없다. */
+  readonly inFleet: boolean;
+  readonly isLead: boolean;
+}) {
   const t = useT();
   const runtime = useOptionalScreenRuntime();
   const { saved: manage, forget } = useConsoleActions(store);
@@ -354,7 +365,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
     ...(access === "monitoring" ? [t("screen.servers.readOnly")] : []),
   ];
   const canRename = manage !== null;
-  const canForget = !!manage && !isActive;
+  const canForget = !!manage && !isLead;
   const needsReopen = status === "closed" || status === "incompatible";
   const openDisabled = busy || status === "reconnecting" || status === "connecting";
 
@@ -384,7 +395,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
         )}
         <small>{detailParts.join(" · ")}</small>
       </span>
-      {isActive ? (
+      {inFleet && !needsReopen ? (
         <span className="remote-host-current">{t("screen.servers.current")}</span>
       ) : (
         <button
@@ -393,7 +404,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
           disabled={openDisabled}
           onClick={() => {
             if (needsReopen) store.reopenByUser();
-            runtime?.servers.select(store.id);
+            runtime?.servers.openFleet(store.id);
           }}
         >
           {needsReopen ? t("screen.servers.reconnect") : t("settings.remote.hosts.open")}
@@ -423,6 +434,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
 
 function RemoteHostRow({ host, reach }: { readonly host: RemoteHost; readonly reach: RemoteHostReach | "checking" | undefined }) {
   const t = useT();
+  const machine = useMachine();
   const [label, setLabel] = useState(host.label);
   const [busy, setBusy] = useState(false);
   const live = reach !== undefined && reach !== "checking" && reach.trusted;
@@ -442,7 +454,7 @@ function RemoteHostRow({ host, reach }: { readonly host: RemoteHost; readonly re
             const next = label.trim();
             if (next === host.label || next.length === 0) { setLabel(host.label); return; }
             setBusy(true);
-            void renameRemoteHost(host.id, next).catch(() => setLabel(host.label)).finally(() => setBusy(false));
+            void renameRemoteHost(host.id, next, undefined, machine).catch(() => setLabel(host.label)).finally(() => setBusy(false));
           }}
         />
         <small>{`${host.hostname}:${host.port} · ${reachLabel(reach, t)} · ${t("settings.remote.hosts.desktopOnly")}`}</small>
@@ -451,7 +463,7 @@ function RemoteHostRow({ host, reach }: { readonly host: RemoteHost; readonly re
         type="button"
         className="remote-revoke"
         disabled={busy}
-        onClick={() => { setBusy(true); void forgetRemoteHost(host.id).finally(() => setBusy(false)); }}
+        onClick={() => { setBusy(true); void forgetRemoteHost(host.id, undefined, machine).finally(() => setBusy(false)); }}
       >
         {t("settings.remote.hosts.forget")}
       </button>

@@ -1,6 +1,8 @@
 import { isRosterFallbackGroup } from "@fleet-console/protocol/features/models/shared/models";
 
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getModelsT } from "./i18n.js";
 import { openModelsPage } from "./models-page-nav.js";
 
@@ -22,7 +24,9 @@ export function RosterFallbackNotice({ className, onOpened, onFollow }: {
 }) {
   const t = useT();
   const mt = getModelsT(useConsoleLocale());
-  const openProviders = () => openModelsPage("providers");
+  const machine = useMachine();
+  // 이 목록이 온 머신의 공급자 연결을 연다.
+  const openProviders = () => { chooseMachine(machine); openModelsPage("providers"); };
   return (
     <p className={["roster-fallback-note", className ?? ""].filter(Boolean).join(" ")} role="note">
       <span className="roster-fallback-badge">{t("settings.models.fallback")}</span>

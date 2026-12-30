@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop/browser-chrome";
 
 import { ChromePreviewCanvas } from "./chrome-preview-canvas.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
   createRemoteStreamClient,
   RemoteStreamCanvas,
@@ -39,12 +39,6 @@ import {
 } from "./browser-surface.js";
 import { getT as getBrowserT } from "./i18n.js";
 import "./browser-tab-preview.css";
-
-function subscribeActiveServerChanges(listener: () => void): () => void {
-  return subscribeActiveServer(() => {
-    listener();
-  }, { immediate: false });
-}
 
 /**
  * 인자 없는 브라우저 도구 이름을 현재 언어 라벨 한 줄로 옮긴다.
@@ -122,6 +116,7 @@ function formatDisplayUrl(rawUrl: string): string {
 
 function formatHandoffReturnAction(
   cue: BrowserHandoffReturnCue,
+  server: ServerStore | null,
   t: ReturnType<typeof getBrowserT>,
 ): BrowserHandoffReturnAction {
   if (cue.kind === "close") {
@@ -132,7 +127,7 @@ function formatHandoffReturnAction(
       ariaLabel: t("terminal.browser.preview.returnChatOnlyAria"),
       title: label,
       execute: () => {
-        void executeBrowserHandoffReturn();
+        void executeBrowserHandoffReturn(server);
       },
     };
   }
@@ -149,7 +144,7 @@ function formatHandoffReturnAction(
     title: label,
     tabId: cue.tabId,
     execute: () => {
-      void executeBrowserHandoffReturn();
+      void executeBrowserHandoffReturn(server);
     },
   };
 }
@@ -213,6 +208,7 @@ function BrowserTabPreviewItem({
   t,
   returnAction,
 }: BrowserTabPreviewItemProps) {
+  const machine = useMachine();
   const [cardElement, setCardElement] = useState<HTMLElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [streamSessionState, setStreamSessionState] = useState<{
@@ -339,7 +335,7 @@ function BrowserTabPreviewItem({
         className: `browser-tab-preview-status is-handoff${handoffExpired ? " is-expired" : ""}`,
         labelClassName: "browser-tab-preview-action",
         onClick: () => {
-          void openBrowserTab(previewSpaceId, previewTabId);
+          void openBrowserTab(previewSpaceId, previewTabId, machine);
         },
       };
     }
@@ -357,7 +353,7 @@ function BrowserTabPreviewItem({
       className: "browser-tab-preview-status",
       labelClassName: "browser-tab-preview-action",
     };
-  }, [actorLabel, chromePaused, handoffExpired, handoffReason, handoffRemainingSec, isChrome, isHandoff, preview.action, preview.chromeActivity, preview.chromeActivityLabel, previewSpaceId, previewTabId, t, titleText]);
+  }, [actorLabel, chromePaused, handoffExpired, handoffReason, handoffRemainingSec, isChrome, isHandoff, machine, preview.action, preview.chromeActivity, preview.chromeActivityLabel, previewSpaceId, previewTabId, t, titleText]);
 
   const actions = useMemo<readonly ShareCardAction[]>(() => {
     const openAction: ShareCardAction | null = returnAction !== null
@@ -393,11 +389,11 @@ function BrowserTabPreviewItem({
             </svg>
           ),
           onClick: () => {
-            void openBrowserTab(previewSpaceId, previewTabId);
+            void openBrowserTab(previewSpaceId, previewTabId, machine);
           },
         };
     return openAction ? [openAction] : [];
-  }, [actorLabel, isChrome, previewSpaceId, previewTabId, returnAction, t, titleText]);
+  }, [actorLabel, isChrome, machine, previewSpaceId, previewTabId, returnAction, t, titleText]);
 
   return (
     <FloatingShareCard
@@ -478,11 +474,9 @@ export function BrowserTabPreviewCard({
   const surfaceAllowed = engine === null || engine.surfaceMode === "native";
   const enabled = managedDesktop && hasNativePages && surfaceAllowed;
 
-  const contextServer = useOptionalActiveServerStore();
-  const fallbackServer = useSyncExternalStore(subscribeActiveServerChanges, getActiveServer, getActiveServer);
-  const activeServer = contextServer ?? fallbackServer;
-  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
-  const serverCanFetch = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
+  const machine = useMachine();
+  const machineStatus = useOptionalSlotValue(machine?.connection.status ?? null, null);
+  const serverCanFetch = machineStatus === "open" || machineStatus === "reconnecting";
 
   const rawPreviews = useCommodoreBrowserPreviews(enabled ? commodoreId : null);
   const [endedChrome, setEndedChrome] = useState<readonly string[]>([]);
@@ -497,7 +491,7 @@ export function BrowserTabPreviewCard({
     });
   }, [rawPreviews]);
   const visiblePreviews = useMemo(() => rawPreviews.filter((item) => item.source !== "chrome"
-    || (activeServerStatus === "open" && !endedChrome.includes(item.tabId))), [rawPreviews, activeServerStatus, endedChrome]);
+    || (machineStatus === "open" && !endedChrome.includes(item.tabId))), [rawPreviews, machineStatus, endedChrome]);
   const resolvedActors = useMemo(
     () => (visiblePreviews.length === 0 ? [] : resolveActors(visiblePreviews)),
     [resolveActors, visiblePreviews],
@@ -509,8 +503,8 @@ export function BrowserTabPreviewCard({
     ? rawReturnCue
     : null;
   const returnAction = useMemo(
-    () => (effectiveReturnCue ? formatHandoffReturnAction(effectiveReturnCue, t) : null),
-    [effectiveReturnCue, t],
+    () => (effectiveReturnCue ? formatHandoffReturnAction(effectiveReturnCue, machine, t) : null),
+    [effectiveReturnCue, machine, t],
   );
 
   // 대상 탭이 없으면 내장 카드만 있을 때에 한해 첫 카드로 대체한다.
@@ -536,11 +530,11 @@ export function BrowserTabPreviewCard({
   const [streamHost, setStreamHost] = useState<BrowserPreviewStreamHost | null>(null);
   const hasVisibleBuiltInPreviews = enabled && visiblePreviews.some((item) => item.source !== "chrome");
   useEffect(() => {
-    if (!hasVisibleBuiltInPreviews || !serverCanFetch || !activeServer) {
+    if (!hasVisibleBuiltInPreviews || !serverCanFetch || !machine) {
       setStreamHost(null);
       return undefined;
     }
-    const originServer = activeServer;
+    const originServer = machine;
     const openStreamClient = () => createRemoteStreamClient({
       defaultQuality: "high",
       openSocket: async () => {
@@ -601,7 +595,7 @@ export function BrowserTabPreviewCard({
       extraClients.clear();
       setStreamHost((current) => (current === host ? null : current));
     };
-  }, [hasVisibleBuiltInPreviews, serverCanFetch, activeServer]);
+  }, [hasVisibleBuiltInPreviews, serverCanFetch, machine]);
 
   if (!enabled || visiblePreviews.length === 0) return null;
 
@@ -613,7 +607,7 @@ export function BrowserTabPreviewCard({
         preview={preview}
         actorLabel={actor.label}
         actorChip={actor.chip}
-        chromeServer={preview.source === "chrome" ? activeServer : null}
+        chromeServer={preview.source === "chrome" ? machine : null}
         onChromeEnd={onChromeEnd}
         streamHost={preview.source === "chrome" ? null : streamHost}
         index={index}

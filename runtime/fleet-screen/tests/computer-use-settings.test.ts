@@ -3,11 +3,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../core/client/src/runtime/fleet.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { getT } from "../core/client/src/i18n/index.js";
 import { fetchGlobalSettingsState } from "../features/settings/client/global-settings-api.js";
@@ -37,14 +37,14 @@ async function mount(status: ComputerUseSettingsStatus | "remote", stored?: bool
   });
   const conn = createFakeServerConnection({ id: "srv-cu-settings", kind: "home", status: "open", onRequest: (path, init) => fetch(path, init) });
   const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-  const unbindServer = bindActiveServerForTest(server);
+  const unbindServer = bindFleetForTest(server);
   mounted.push(() => { unbindServer(); server.dispose(); });
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
   mounted.push(() => { act(() => root.unmount()); node.remove(); });
-  const state = await fetchGlobalSettingsState();
-  hydrateGlobalSettings(state);
+  const state = await fetchGlobalSettingsState(undefined, server);
+  hydrateGlobalSettings(state, server);
   await act(async () => { root.render(renderSettingsSection("computer-use", state, new Set(), [], getT("en"))); });
   return { node, fetch, state, toggle: node.querySelector<HTMLInputElement>('input[aria-label="Computer Use"]')!, remotePreviewToggle: node.querySelector<HTMLInputElement>('input[aria-label="Share window previews with remote devices"]') };
 }

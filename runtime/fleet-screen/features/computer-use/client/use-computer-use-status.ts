@@ -4,28 +4,28 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 
 export type ComputerUseReadStatus = ComputerUseSettingsStatus | "pending" | "remote" | "failed";
 
-export function useComputerUseStatus(activeServer: ServerStore | null, pollMs: number) {
+export function useComputerUseStatus(server: ServerStore | null, pollMs: number) {
   const [result, setResult] = useState<{ server: ServerStore; status: ComputerUseReadStatus } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => {
     setResult(null);
-    if (!activeServer) return;
+    if (!server) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const response = await activeServer.request("/api/v1/computer-use", { signal: controller.signal });
+        const response = await server.request("/api/v1/computer-use", { signal: controller.signal });
         const next: ComputerUseReadStatus = response.ok
           ? await response.json() as ComputerUseSettingsStatus
           : response.status === 404 ? "remote" : "failed";
-        if (!controller.signal.aborted) setResult({ server: activeServer, status: next ?? "failed" });
-      } catch { if (!controller.signal.aborted) setResult({ server: activeServer, status: "failed" }); }
+        if (!controller.signal.aborted) setResult({ server, status: next ?? "failed" });
+      } catch { if (!controller.signal.aborted) setResult({ server, status: "failed" }); }
       finally { if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), pollMs); }
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [activeServer, pollMs, refreshKey]);
-  const status: ComputerUseReadStatus = result?.server === activeServer ? result.status : "pending";
+  }, [server, pollMs, refreshKey]);
+  const status: ComputerUseReadStatus = result?.server === server ? result.status : "pending";
   return { status, retry: () => setRefreshKey((key) => key + 1) };
 }
 

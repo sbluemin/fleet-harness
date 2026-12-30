@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getT } from "./i18n.js";
 
 export function isChromeContention(code?: string): code is "tab_in_use" | "chrome_shared_in_use" {
@@ -14,7 +14,7 @@ export function ChromeContention({ language, code, scope, at }: {
   scope: string;
   at: number | null;
 }) {
-  const server = useOptionalActiveServerStore();
+  const server = useMachine();
   const shared = code === "chrome_shared_in_use";
   const [state, setState] = useState<State>("checking");
   const t = getT(language);

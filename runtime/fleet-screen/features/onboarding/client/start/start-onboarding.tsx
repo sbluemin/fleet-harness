@@ -10,7 +10,8 @@ import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.j
 import { describeTheaterRegistrationError } from "../../../../core/client/src/integration/failure-notices.js";
 import { closeOnboarding, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import type { ConsoleState } from "../../../../core/client/src/integration/types.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 import { waitAnimationFrames, waitPaintedThen } from "../../../admiral/client/admiral-avatar-paint.js";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
@@ -76,7 +77,7 @@ function openingProgress(): SceneProgress {
   if (!saved) return { ...EMPTY_START_PROGRESS, step: "greet" };
   const base = isMongleBaseId(saved.base) ? saved.base : 0;
   // 만들어 둔 사령관이 그사이 없어졌으면 다시 부른다.
-  if (saved.step === "ask" && !readCommodoreList().some((row) => row.commodoreId === saved.commodoreId)) {
+  if (saved.step === "ask" && !readCommodoreList(getFleetLead()).some((row) => row.commodoreId === saved.commodoreId)) {
     return { ...saved, base, step: "crew", commodoreId: null };
   }
   // 답장이 실패해 돌아왔다. AI만 다시 고른다.
@@ -117,7 +118,7 @@ function StartScene() {
   const language = locale === "ko" ? "ko" : "en";
   const copy = startCopy(language);
   const t = useT();
-  const server = useOptionalActiveServerStore();
+  const server = useMachine();
   const layerId = usePopupLayerId();
   const connection = useStartConnection();
 
@@ -423,7 +424,7 @@ function StartScene() {
     if (id === null) return;
     try {
       await assignStartProvider(next, id, server);
-      await resendStartRequest(id);
+      await resendStartRequest(id, server);
       saveStartProgress({ ...progress, step: "sent", provider: next });
       leaveTo(id, null);
     } catch {
@@ -672,17 +673,17 @@ function SignIn({ copy, language, connection, primary }: {
   readonly primary: ((node: HTMLElement | null) => void) | undefined;
 }) {
   const t = getQuotaT(language);
-  const { api, login, provider } = connection;
+  const { login, provider } = connection;
   if (connection.blocked) {
     return <>
       <p className="start-note" role="alert">{copy.unusableNote}</p>
       <button type="button" className="start-go" ref={primary} onClick={connection.recheck}>{copy.checkAgain}</button>
     </>;
   }
-  if (login.phase === "pending" && api && provider) {
+  if (login.phase === "pending" && provider) {
     return <>
       {acceptsPaste(provider, login)
-        ? <PasteCode copy={copy} language={language} api={api} provider={provider} primary={primary} />
+        ? <PasteCode copy={copy} language={language} provider={provider} primary={primary} />
         : <>
           <p className="start-note" role="status">{copy.waiting}</p>
           {login.userCode ? <strong className="start-code">{login.userCode}</strong> : null}
@@ -697,19 +698,18 @@ function SignIn({ copy, language, connection, primary }: {
     </>;
   }
   const busy = login.phase === "starting";
-  return <button type="button" className="start-go" ref={primary} disabled={!api || busy} aria-busy={busy} onClick={connection.signIn}>{busy ? t("quota.login.starting") : copy.signInAction}</button>;
+  return <button type="button" className="start-go" ref={primary} disabled={busy} aria-busy={busy} onClick={connection.signIn}>{busy ? t("quota.login.starting") : copy.signInAction}</button>;
 }
 
 /** 승인하면 브라우저가 코드를 보여 주는 로그인. 그 코드를 여기에 붙여 넣는다. */
-function PasteCode({ copy, language, api, provider, primary }: {
+function PasteCode({ copy, language, provider, primary }: {
   readonly copy: StartCopy;
   readonly language: "ko" | "en";
-  readonly api: NonNullable<StartConnection["api"]>;
   readonly provider: StartProvider;
   readonly primary: ((node: HTMLElement | null) => void) | undefined;
 }) {
   const t = getQuotaT(language);
-  const field = useLoginCodeField(api, provider);
+  const field = useLoginCodeField(provider);
   return (
     <form className="start-paste" onSubmit={field.submit}>
       <p className="start-note">{t("quota.login.paste.hint")}</p>

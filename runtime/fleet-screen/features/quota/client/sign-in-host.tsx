@@ -8,11 +8,10 @@ import {
   usePopupLayer,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
-import { useStoreSnapshot } from "@fleet-console/ui/store";
 
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getT } from "./i18n/index.js";
 import { QuotaPanel } from "./quota-panel.js";
-import { getQuotaApi, subscribeQuotaApi } from "./summary-store.js";
 import { QUOTA_PANEL_OPEN_EVENT } from "./toolbar-summary.js";
 
 /**
@@ -21,7 +20,7 @@ import { QUOTA_PANEL_OPEN_EVENT } from "./toolbar-summary.js";
  */
 export function QuotaSignInHost(): React.ReactElement | null {
   const [open, setOpen] = useState(false);
-  const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
+  const machine = useMachine();
   const popupLayer = usePopupLayer();
   const layerId = usePopupLayerId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -63,8 +62,8 @@ export function QuotaSignInHost(): React.ReactElement | null {
           <div className="quota-signin-bar">
             <button type="button" className="quota-signin-close" aria-label={t("quota.signin.close")} onClick={() => setOpen(false)}>✕</button>
           </div>
-          {api
-            ? <QuotaPanel api={api} locale={locale} labelId={labelId} />
+          {machine
+            ? <QuotaPanel locale={locale} labelId={labelId} />
             : <p className="quota-signin-note" id={labelId}>{t("quota.signin.unavailable")}</p>}
         </div>
       </div>

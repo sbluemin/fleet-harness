@@ -4,11 +4,12 @@ import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/features/models/shared/quota";
 import { PROVIDER_ORDER_DEFAULT, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
-import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
+import { bindTestStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,7 +27,7 @@ const {
   summaryLines,
   toolbarReadings,
 } = await import("./toolbar-summary.js");
-const { connectQuotaSummaryApi, publishQuotaSummary } = await import("./summary-store.js");
+const { publishQuotaSummary } = await import("./summary-store.js");
 const { connectQuotaToolbarSetting } = await import("./toolbar-setting.js");
 const { quotaClient } = await import("./index.js");
 
@@ -141,13 +142,11 @@ describe("composer quota summary", () => {
 
 describe("rail quota ring percent and reorder contracts", () => {
   let root: Root | null = null;
-  let disconnectSetting: (() => void) | null = null;
-  let disconnectApi: (() => void) | null = null;
+  const cleanups: Array<() => void> = [];
 
   beforeEach(() => {
     vi.useFakeTimers();
     delete document.documentElement.dataset.stateMotion;
-    resetUnmigratedStoresForConnectionSwitch();
   });
 
   afterEach(() => {
@@ -155,13 +154,9 @@ describe("rail quota ring percent and reorder contracts", () => {
       act(() => { root!.unmount(); });
       root = null;
     }
-    disconnectSetting?.();
-    disconnectSetting = null;
-    disconnectApi?.();
-    disconnectApi = null;
+    for (const cleanup of cleanups.splice(0).reverse()) cleanup();
     delete document.documentElement.dataset.stateMotion;
     document.body.replaceChildren();
-    resetUnmigratedStoresForConnectionSwitch();
     vi.useRealTimers();
   });
 
@@ -293,22 +288,17 @@ describe("rail quota ring percent and reorder contracts", () => {
         toolbarProviders: [...options.shown],
         providerOrder: [...options.providerOrder],
       })),
-      write: vi.fn(async (doc: Record<string, unknown>) => {
+      write: vi.fn(async (_server: ServerStore | null, doc: Record<string, unknown>) => {
         writes.push(doc);
       }),
     };
-    const api: ClientApiCapability = {
-      fetch: vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => makeQuotaData(),
-      }) as unknown as Response),
-      subscribe: vi.fn(() => () => {}),
-      resync: vi.fn(),
-    };
-    disconnectSetting = connectQuotaToolbarSetting(settings);
-    disconnectApi = connectQuotaSummaryApi(api);
-    publishQuotaSummary(makeQuotaData(), Date.now());
+    const storage = bindTestStorage();
+    const machine = createServerStore({
+      connection: createFakeServerConnection({ id: "lead", status: "open", onRequest: async () => Response.json(makeQuotaData()) }),
+      screenStorage: storage.storage,
+    });
+    cleanups.push(storage.unbind, () => machine.dispose(), bindFleetForTest(machine), connectQuotaToolbarSetting(settings));
+    publishQuotaSummary(machine, makeQuotaData(), Date.now());
     await flushMicrotasks();
 
     const host = document.createElement("div");
@@ -335,11 +325,11 @@ describe("rail quota ring percent and reorder contracts", () => {
       return buttons;
     };
 
-    return { host, writes, mockSlotRects };
+    return { host, machine, writes, mockSlotRects };
   }
 
   it("keeps each Codex account's own usage when the active account changes", async () => {
-    const { host } = await mountRail({ shown: ["codex"], providerOrder: PROVIDER_ORDER_DEFAULT });
+    const { host, machine } = await mountRail({ shown: ["codex"], providerOrder: PROVIDER_ORDER_DEFAULT });
     const { providers } = makeQuotaData();
     const rows = [
       { id: "primary", primary: true, shortTag: "AB23", email: "first@example.invalid", quota: providers.codex },
@@ -348,7 +338,7 @@ describe("rail quota ring percent and reorder contracts", () => {
       } },
     ] as const;
     for (const [index, selected] of rows.entries()) {
-      act(() => { publishQuotaSummary({
+      act(() => { publishQuotaSummary(machine, {
         providers: { ...providers, codex: selected.quota },
         codexAccounts: { revision: index + 1, selectedId: selected.id, rows },
       }, Date.now()); });

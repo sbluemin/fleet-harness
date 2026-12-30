@@ -1,6 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ReactNode } from "react";
-import { registerConnectionSwitchReset } from "../../runtime/store-classification.js";
 
 export type UnifiedViewerContext =
   | "chat-file"
@@ -185,5 +184,3 @@ export function resetUnifiedViewer(): void {
   state = null;
   emit();
 }
-
-registerConnectionSwitchReset("core:unified-media-viewer", resetUnifiedViewer);

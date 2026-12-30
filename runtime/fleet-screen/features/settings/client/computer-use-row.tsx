@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { COMPUTER_USE_PERMISSION_REQUEST_PATH } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { SettingsToggle } from "./preferences-context.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { requestTo } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { computerUseNotice, useComputerUseStatus } from "../../computer-use/client/use-computer-use-status.js";
 import { drainResponse } from "../../../connection/response-body.js";
 
@@ -17,19 +17,10 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   readonly onRemotePreviewChange: (enabled: boolean) => void;
 }) {
   const t = useT();
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
-  const { status, retry } = useComputerUseStatus(activeServer, enabled ? 1000 : 5000);
+  const machine = useMachine();
+  const { status, retry } = useComputerUseStatus(machine, enabled ? 1000 : 5000);
   const [requesting, setRequesting] = useState(false);
   const [requestFailed, setRequestFailed] = useState(false);
-  const serverEpochRef = useRef(0);
-  useEffect(() => {
-    serverEpochRef.current += 1;
-    setRequesting(false);
-    setRequestFailed(false);
-    return () => {
-      serverEpochRef.current += 1;
-    };
-  }, [activeServer]);
   const key = computerUseNotice(status);
   const windows = typeof status === "object" && status.os === "win32";
   const helpKey = windows ? "settings.computerUse.helpWindows" : "settings.computerUse.help";
@@ -38,16 +29,14 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   const permissionMissing = key === "permissionsBoth" || key === "permissionAccessibility" || key === "permissionScreenRecording";
   // 빠진 권한을 macOS 요청 창으로 묻는다. 최근에 이미 물었다면 서버가 대신 시스템 설정을 연다.
   const requestPermissions = async () => {
-    const originServer = activeServer;
-    const epoch = serverEpochRef.current;
     setRequesting(true);
     setRequestFailed(false);
     try {
-      const response = await requestServer(COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" }, originServer);
+      const response = await requestTo(machine, COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" });
       drainResponse(response);
-      if (serverEpochRef.current === epoch) setRequestFailed(!response.ok);
-    } catch { if (serverEpochRef.current === epoch) setRequestFailed(true); }
-    finally { if (serverEpochRef.current === epoch) setRequesting(false); }
+      setRequestFailed(!response.ok);
+    } catch { setRequestFailed(true); }
+    finally { setRequesting(false); }
   };
   const title = t("settings.computerUse.title");
   const checked = key !== "unsupported" && key !== "unmanaged" && enabled;

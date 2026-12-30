@@ -8,13 +8,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider, PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { PopupLayerSlot } from "../../../slots/index.js";
 import {
-  bindActiveServerForTest,
   bindScreenSlotsForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
   createFakeSlotValue,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { hydrateGlobalSettings } from "./global-settings-store.js";
 import { closeSettingsModal, openSettingsModal } from "./settings-door.js";
@@ -130,8 +130,6 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
         taskforceBubbleColor: false,
         uiFont: null,
       } as unknown as GlobalSettingsState;
-      hydrateGlobalSettings(baseSettings);
-
       const conn = createFakeServerConnection({
         id: "srv-p1",
         kind: "home",
@@ -144,7 +142,8 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
       });
       const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
       cleanups.push(() => server.dispose());
-      cleanups.push(bindActiveServerForTest(server));
+      cleanups.push(bindFleetForTest(server));
+      hydrateGlobalSettings(baseSettings, server);
 
       const fake = createFakeScreenSlots();
       cleanups.push(bindScreenSlotsForTest(fake.slots));
@@ -263,11 +262,11 @@ describe("settings modal Fleet Chrome reconnect returns to work", () => {
     });
     const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindActiveServerForTest(server));
-    hydrateGlobalSettings(settings);
+    cleanups.push(bindFleetForTest(server));
+    hydrateGlobalSettings(settings, server);
     const fake = createFakeScreenSlots({ connections: [conn], withPages: true, withManaged: true });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
-    cleanups.push(() => __resetConversationComposerFocusForTests(server));
+    cleanups.push(() => __resetConversationComposerFocusForTests());
     const writeText = vi.fn(async () => undefined);
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -323,7 +322,7 @@ describe("settings modal Fleet Chrome reconnect returns to work", () => {
 
     // 다시 연결되면 「작업으로 돌아가기」가 서고, 누르면 설정이 닫히며 연 대화의 입력창으로 포커스가 돌아온다.
     connected = true;
-    await act(async () => { await loadFleetChromeStatus(); });
+    await act(async () => { await loadFleetChromeStatus(server); });
     await flush();
     const back = [...modal.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Return to work")!;
     expect(back).toBeDefined();

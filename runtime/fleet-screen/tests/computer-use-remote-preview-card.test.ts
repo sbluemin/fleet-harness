@@ -3,12 +3,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  bindActiveServerForTest,
   bindTestStorage,
   createFakeManagedConsoleControls,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../core/client/src/runtime/fleet.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import type { ManagedConsoleControls } from "../slots/index.js";
 
@@ -18,13 +18,12 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", async (import
   const actual = await importOriginal<typeof import("../core/client/src/integration/objective-records-sse.js")>();
   return {
     ...actual,
-    subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
+    subscribeServerConsoleChannel: (_server: unknown, channel: string, listener: (payload: unknown) => void) => {
       const set = channels.get(channel) ?? new Set();
       set.add(listener);
       channels.set(channel, set);
       return () => { set.delete(listener); };
     },
-    subscribeConsoleReconnect: () => () => undefined,
   };
 });
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
@@ -135,7 +134,7 @@ beforeEach(() => {
     },
   });
   boundServer = createServerStore({ connection: conn, screenStorage: testStorage.storage });
-  unbindServer = bindActiveServerForTest(boundServer);
+  unbindServer = bindFleetForTest(boundServer);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 640, height: 360, close: vi.fn() })));
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
@@ -159,7 +158,7 @@ afterEach(() => {
 
 const jpegResponse = () => async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
 
-async function mount(options?: { readonly managed?: ManagedConsoleControls | null; readonly connectionId?: string | null }) {
+async function mount(options?: { readonly managed?: ManagedConsoleControls | null }) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -169,7 +168,6 @@ async function mount(options?: { readonly managed?: ManagedConsoleControls | nul
       ComputerScreenShareProvider,
       {
         ...(options?.managed !== undefined ? { managed: options.managed } : {}),
-        ...(options?.connectionId !== undefined ? { connectionId: options.connectionId } : {}),
         children: createElement(ComputerScreenShare, { commodoreId: "commodore-1" }),
       },
     ));
@@ -276,7 +274,7 @@ it("on the host Desktop, forwards the existing window track to remoteStreamSende
     remoteStreamSender: { syncComputerTargets },
   };
   HTMLMediaElement.prototype.play = () => Promise.resolve();
-  const node = await mount({ managed, connectionId: "srv-home" });
+  const node = await mount({ managed });
   await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture" } }); });
   await flush();
   expect(captureWindow).toHaveBeenCalledTimes(1);
@@ -329,7 +327,7 @@ it("uses a local offscreen still only while the host card is visible and delegat
   const requests = (prefix: string) => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(prefix));
   const stills = () => requests(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH);
   const uploads = () => requests(DESKTOP_REMOTE_PREVIEW_FRAME_PATH);
-  const node = await mount({ managed, connectionId: "srv-home" });
+  const node = await mount({ managed });
   Object.defineProperties(node, { clientWidth: { value: 1200 }, clientHeight: { value: 800 } });
   const setOffscreen = (offscreen: boolean) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", offscreen } }); });
   await setOffscreen(true);
@@ -412,7 +410,7 @@ it("says the window is minimized instead of leaving the offscreen card blank, on
   const original = fetchMock.getMockImplementation()!;
   // 최소화된 창은 정지 화면이 없다 — 서버는 204로 답한다.
   fetchMock.mockImplementation(async (path: string, init?: RequestInit) => path.startsWith(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) ? new Response(null, { status: 204 }) : original(path, init));
-  const node = await mount({ managed, connectionId: "srv-home" });
+  const node = await mount({ managed });
   const setState = (state: { offscreen: boolean; minimized?: boolean }) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", ...state } }); });
   const note = () => node.querySelector(".computer-screen-share-still.is-minimized");
 
@@ -489,7 +487,6 @@ it("keeps an active capture stream alive across provider re-renders on the Manag
   const renderSlot = (tick: number) => act(async () => {
     slotRoot.render(createElement(ComputerScreenShareProvider, {
       managed,
-      connectionId: "srv-home",
       children: createElement("div", { "data-tick": tick }, createElement(ComputerScreenShare, { commodoreId: "commodore-1" })),
     }));
   });
@@ -526,7 +523,6 @@ it("maps ManagedConsoleControls captureWindow permission failures and routes bot
   await act(async () => {
     root.render(createElement(ComputerScreenShareProvider, {
       managed,
-      connectionId: "srv-home",
       children: createElement(ComputerScreenShare, { commodoreId: "commodore-1" }),
     }));
   });
@@ -962,7 +958,6 @@ it("renders multiple distinct cards per commodore with safe per-card stop contro
   await act(async () => {
     desktopRoot.render(createElement(ComputerScreenShareProvider, {
       managed: { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow },
-      connectionId: "srv-home",
       children: createElement(ComputerScreenShare, { commodoreId: "comm-a", className: "is-commodore", actor: actorRenderer }),
     }));
   });
@@ -1109,7 +1104,7 @@ it("useRemoteCaptures isolates per-target WS sessions, minimized/revocation/end 
   let probeRenders = 0;
   function Probe({ canFetch = true }: { readonly canFetch?: boolean }) {
     probeRenders += 1;
-    latest = useRemoteCaptures(boundServer, "srv-home", canFetch);
+    latest = useRemoteCaptures(boundServer!, canFetch);
     return null;
   }
 

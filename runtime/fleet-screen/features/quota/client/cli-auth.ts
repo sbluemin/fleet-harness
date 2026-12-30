@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider, type CliAuthState } from "@fleet-console/protocol/features/models/shared/oauth";
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getLoginStates, resetLogin, subscribeLogins } from "./provider-login.js";
-import { refreshAfterCliChange } from "./summary-store.js";
+import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getLoginStates, resetLogin, useLoginStates } from "./provider-login.js";
+import { refreshAfterCliChange, requestQuota } from "./summary-store.js";
 
 interface Snapshot {
   readonly auth: CliAuthState | null;
@@ -42,11 +42,10 @@ function createSlot() {
   return slot;
 }
 
-const slots = { claude: createSlot(), antigravity: createSlot() };
-let serverGeneration = 0;
-registerConnectionSwitchReset("quota:cli-auth", () => {
-  serverGeneration++;
-  for (const slot of Object.values(slots)) slot.clear();
+const slots = createServerBucket({
+  key: "quota:cli-auth",
+  create: () => ({ claude: createSlot(), antigravity: createSlot() }),
+  dispose: (bucket) => { for (const slot of Object.values(bucket)) slot.clear(); },
 });
 
 function normalizeCliAuth(provider: CliAuthProvider, data: CliAuthState): CliAuthState {
@@ -55,16 +54,15 @@ function normalizeCliAuth(provider: CliAuthProvider, data: CliAuthState): CliAut
   return email ? { ...rest, provider, email } : { ...rest, provider };
 }
 
-async function readAuth(api: ClientApiCapability, provider: CliAuthProvider) {
-  const slot = slots[provider];
+async function readAuth(server: ServerStore, provider: CliAuthProvider) {
+  const slot = slots.of(server)[provider];
   if (slot.snapshot.working) return;
-  const generation = serverGeneration;
   const revision = ++slot.revision;
-  const login = getLoginStates()[provider];
+  const login = getLoginStates(server)[provider];
   let auth: CliAuthState = { provider, status: "unknown" };
   let restricted = false;
   try {
-    const response = await api.fetch(`quota/${provider}/auth`);
+    const response = await requestQuota(server, `${provider}/auth`);
     if (response.ok) {
       const data = await response.json() as CliAuthState;
       if (data?.provider === provider) auth = normalizeCliAuth(provider, data);
@@ -74,29 +72,28 @@ async function readAuth(api: ClientApiCapability, provider: CliAuthProvider) {
     const status = (error as { status?: unknown } | null)?.status;
     restricted = status === 403 || status === 404;
   }
-  if (generation !== serverGeneration || revision !== slot.revision || login !== getLoginStates()[provider]) return;
+  if (revision !== slot.revision || login !== getLoginStates(server)[provider]) return;
   slot.publish({ ...slot.snapshot, auth: restricted ? null : auth, restricted });
   // 한도를 읽지 못해도 로그인은 끝난 것이다. 요약을 기다리지 않고 진행 카드를 걷는다.
-  if (login.phase === "signed_in") resetLogin(provider);
+  if (login.phase === "signed_in") resetLogin(server, provider);
 }
 
-export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability | null) {
-  const activeServer = useOptionalActiveServerStore();
-  const generation = serverGeneration;
-  const slot = slots[provider];
+export function useCliAuth(provider: CliAuthProvider) {
+  const server = useMachine();
+  const slot = slots.of(server)[provider];
   const snapshot = useSyncExternalStore(slot.subscribe, slot.read, slot.read);
-  const phase = useSyncExternalStore(subscribeLogins, getLoginStates, getLoginStates)[provider].phase;
+  const { phase } = useLoginStates()[provider];
   const refresh = useCallback(() => {
-    if (api && generation === serverGeneration) void readAuth(api, provider);
-  }, [api, generation, provider]);
+    if (server) void readAuth(server, provider);
+  }, [server, provider]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!server) return;
     const whenVisible = () => { if (document.visibilityState === "visible") refresh(); };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", whenVisible);
-    const offChange = subscribeConsoleChannel(CLI_AUTH_CHANGED_CHANNEL, refresh);
-    const offReconnect = subscribeConsoleReconnect(refresh);
+    const offChange = subscribeServerConsoleChannel(server, CLI_AUTH_CHANGED_CHANNEL, refresh);
+    const offReconnect = subscribeServerConsoleReconnect(server, refresh);
     const timer = setInterval(whenVisible, 60_000);
     return () => {
       clearInterval(timer);
@@ -105,14 +102,14 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", whenVisible);
     };
-  }, [api, refresh]);
+  }, [server, refresh]);
   useEffect(() => {
     if (phase !== "starting" && phase !== "pending") refresh();
-  }, [activeServer, phase, refresh]);
+  }, [phase, refresh]);
 
   async function logout() {
-    if (!api || generation !== serverGeneration || slot.snapshot.working || slot.snapshot.auth?.busy) return;
-    const phase = getLoginStates()[provider].phase;
+    if (!server || slot.snapshot.working || slot.snapshot.auth?.busy) return;
+    const phase = getLoginStates(server)[provider].phase;
     if (phase === "starting" || phase === "pending") return;
     const authRevision = snapshot.auth?.authRevision;
     if (!authRevision || slot.snapshot.auth?.status !== "signed_in" || authRevision !== slot.snapshot.auth.authRevision) return;
@@ -121,7 +118,7 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
     let error: Snapshot["error"];
     const failureKind = (status: unknown, code: unknown) => status === 409 && code === "status_changed" ? "changed" : "logout";
     try {
-      const response = await api.fetch(`quota/${provider}/logout`, {
+      const response = await requestQuota(server, `${provider}/logout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmed: true, authRevision }),
@@ -133,11 +130,11 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
       const failure = cause as { status?: unknown; body?: { error?: unknown } } | null;
       error = failureKind(failure?.status, failure?.body?.error);
     }
-    if (generation !== serverGeneration || revision !== slot.revision) return;
+    if (revision !== slot.revision) return;
     slot.publish({ ...slot.snapshot, auth: null, working: false, error });
     // 명령의 결과가 불확실해도 CLI가 이미 바뀌었을 수 있다. 이전 계정의 조회는 받지 않는다.
-    refreshAfterCliChange(api, error ? undefined : provider);
-    await readAuth(api, provider);
+    refreshAfterCliChange(server, error ? undefined : provider);
+    await readAuth(server, provider);
   }
 
   return { ...snapshot, refresh, logout };

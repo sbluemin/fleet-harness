@@ -12,6 +12,7 @@ import {
   type BrowserHandoffItem,
 } from "./browser-surface.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 
@@ -32,6 +33,7 @@ function BrowserHandoffCard({
   readonly surfaceOpen: boolean;
   readonly t: ReturnType<typeof getBrowserT>;
 }) {
+  const machine = useMachine();
   const now = useHandoffClock(handoff.expiresAt);
   const [busy, setBusy] = useState(false);
   const hasTimer = handoff.expiresAt !== undefined;
@@ -80,7 +82,7 @@ function BrowserHandoffCard({
           <button
             type="button"
             className="agent-chat-browser-handoff-btn is-open"
-            onClick={() => { void openBrowserHandoffTab(handoff.spaceId, handoff.tabId); }}
+            onClick={() => { void openBrowserHandoffTab(handoff.spaceId, handoff.tabId, machine); }}
           >
             {t("terminal.browser.handoff.viewRequestedTab")}
           </button>
@@ -92,7 +94,7 @@ function BrowserHandoffCard({
             disabled={busy}
             onClick={() => {
               setBusy(true);
-              void extendBrowserHandoff(handoff.spaceId).finally(() => setBusy(false));
+              void extendBrowserHandoff(handoff.spaceId, undefined, machine).finally(() => setBusy(false));
             }}
           >
             {t("terminal.browser.handoff.extend")}
@@ -104,7 +106,7 @@ function BrowserHandoffCard({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void returnBrowserHandoff(handoff.spaceId, "completed").finally(() => setBusy(false));
+            void returnBrowserHandoff(handoff.spaceId, "completed", machine).finally(() => setBusy(false));
           }}
         >
           {t("terminal.browser.handoff.returnCompleted")}
@@ -115,7 +117,7 @@ function BrowserHandoffCard({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void returnBrowserHandoff(handoff.spaceId, "incomplete").finally(() => setBusy(false));
+            void returnBrowserHandoff(handoff.spaceId, "incomplete", machine).finally(() => setBusy(false));
           }}
         >
           {t("terminal.browser.handoff.returnIncomplete")}

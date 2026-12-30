@@ -6,7 +6,7 @@ import { SettingsSectionEscape } from "../../../../../features/settings/client/s
 import { loadApiCatalog, useApiCatalogStore } from "../../integration/backend-api-catalog.js";
 import { useT, type CoreMessageKey } from "../../i18n/index.js";
 import type { ApiCatalogEntry } from "../../integration/types.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { useMachine } from "../../runtime/machine-scope.js";
 
 import { SettingsHelp } from "./settings-help.js";
 
@@ -45,18 +45,12 @@ type FacetKey = `method:${string}` | `gate:${string}` | `transport:${string}`;
 
 export function BackendApiSection() {
   const t = useT();
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const machine = useMachine();
   const store = useApiCatalogStore();
-  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [query, setQuery] = useState("");
   const [facets, setFacets] = useState<ReadonlySet<FacetKey>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const sectionEscape = useContext(SettingsSectionEscape);
-  if (trackedKey !== activeServerKey) {
-    setTrackedKey(activeServerKey);
-    if (query !== "") setQuery("");
-    if (facets.size > 0) setFacets(new Set());
-  }
   useLayoutEffect(() => {
     if (!sectionEscape) return;
     sectionEscape.current = () => {
@@ -92,9 +86,9 @@ export function BackendApiSection() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadApiCatalog(controller.signal);
+    void loadApiCatalog(controller.signal, machine);
     return () => controller.abort();
-  }, [activeServerKey]);
+  }, [machine]);
 
   const toggleFacet = (facet: FacetKey) => {
     setFacets((current) => {
@@ -202,13 +196,7 @@ function routeSummaryKey(routeCount: number, groupCount: number): CoreMessageKey
  * DOM에도 없다. 카탈로그가 두 배가 되어도 첫 화면은 그룹 줄 수만큼만 길어진다.
  */
 export function ApiCatalogIndex({ heading, groups }: { readonly heading: string; readonly groups: readonly ApiCatalogGroup[] }) {
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  if (trackedKey !== activeServerKey) {
-    setTrackedKey(activeServerKey);
-    if (expanded.size > 0) setExpanded(new Set());
-  }
   const headingId = useId();
 
   const toggle = (label: string) => {

@@ -4,11 +4,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { PasswordManagerCard } from "./password-manager.js";
 
@@ -63,7 +63,7 @@ function mount(requestHandler: (path: string, init?: RequestInit) => Promise<Res
   });
   const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
   cleanups.push(() => server.dispose());
-  cleanups.push(bindActiveServerForTest(server));
+  cleanups.push(bindFleetForTest(server));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);

@@ -35,10 +35,11 @@ import {
   usePageVisible,
 } from "./device-fonts.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { ComputerUseRow } from "./computer-use-row.js";
 import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField, type GlobalSettingsStoreState } from "./global-settings-store.js";
@@ -174,12 +175,12 @@ export interface NativeBrowserSettingsCapability {
 const NOOP_UNSUBSCRIBE = () => undefined;
 const EMPTY_MANAGED_TARGETS: readonly string[] = [];
 
-/** 현재 슬롯(`pages`, `shell.managed`)과 활성 서버로부터 네이티브 브라우저 설정 노출 자격을 읽는다. */
+/** 현재 슬롯(`pages`, `shell.managed`)과 함대의 대표로부터 네이티브 브라우저 설정 노출 자격을 읽는다. */
 export function readNativeBrowserSettingsCapability(): NativeBrowserSettingsCapability {
   const slots = getScreenSlots();
   const hasNativePages = slots?.pages != null;
   const managed = slots?.shell.managed ?? null;
-  const serverId = getActiveServer()?.id ?? null;
+  const serverId = getFleetLead()?.id ?? null;
   const managedTarget = managed !== null && serverId !== null && managed.targets.get().includes(serverId);
   return { hasNativePages, managedTarget };
 }
@@ -187,7 +188,7 @@ export function readNativeBrowserSettingsCapability(): NativeBrowserSettingsCapa
 export function useNativeBrowserSettingsCapability(): NativeBrowserSettingsCapability {
   const slots = useOptionalScreenSlots();
   const managed = slots?.shell.managed ?? null;
-  const serverId = (useOptionalActiveServerStore() ?? getActiveServer())?.id ?? null;
+  const serverId = useMachine()?.id ?? null;
   const targets = useSyncExternalStore(
     useCallback(
       (listener: () => void) => (managed === null ? NOOP_UNSUBSCRIBE : managed.targets.subscribe(listener)),
@@ -306,11 +307,12 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
 
 function BrowserSuggestionsCard() {
   const t = getBrowserT(useConsoleLocale());
+  const machine = useMachine();
   const { settings, saving, failed } = useSuggestionSettings();
   return (
     <SettingsGroup title={t("terminal.browser.title")} ariaLabel={t("terminal.browser.title")}>
       <SettingsItem itemId="browser-suggestions" label={t("terminal.browser.suggestions.title")} hint={t("terminal.browser.suggestions.disclosure")}>
-        <SettingsToggle checked={settings?.enabled === true} disabled={settings === null} busy={saving} ariaLabel={t("terminal.browser.suggestions.title")} onChange={(enabled) => { void saveSuggestionSettings(enabled); }} />
+        <SettingsToggle checked={settings?.enabled === true} disabled={settings === null} busy={saving} ariaLabel={t("terminal.browser.suggestions.title")} onChange={(enabled) => { void saveSuggestionSettings(machine, enabled); }} />
       </SettingsItem>
       {failed ? <p role="alert">{t("terminal.browser.suggestions.settingsFailed")}</p> : null}
     </SettingsGroup>
@@ -377,21 +379,9 @@ export function renderSettingsSection(
       return <ShortcutsCard state={displayState} saving={displaySaving.has("shortcuts")} />;
     case "browser":
       return <><BrowserSuggestionsCard /><FleetChromeCard /><PasswordManagerCard /></>;
-    case "computer-use": {
+    case "computer-use":
       if (state === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
-      const { experiments } = state;
-      return (
-        <SettingsGroup ariaLabel={t("settings.computerUse.title")}>
-          <ComputerUseRow
-            enabled={experiments.computerUse}
-            saving={saving.has("experiments")}
-            onChange={(computerUse) => void setGlobalSettingsField("experiments", { ...experiments, computerUse })}
-            remotePreview={experiments.computerUseRemotePreview}
-            onRemotePreviewChange={(computerUseRemotePreview) => void setGlobalSettingsField("experiments", { ...experiments, computerUseRemotePreview })}
-          />
-        </SettingsGroup>
-      );
-    }
+      return <ComputerUseSection state={state} saving={saving.has("experiments")} />;
     case "advanced":
       return <BackendApiSection />;
     case "experiments":
@@ -403,6 +393,22 @@ export function renderSettingsSection(
         </>
       );
   }
+}
+
+function ComputerUseSection({ state: { experiments }, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
+  const t = useT();
+  const machine = useMachine();
+  return (
+    <SettingsGroup ariaLabel={t("settings.computerUse.title")}>
+      <ComputerUseRow
+        enabled={experiments.computerUse}
+        saving={saving}
+        onChange={(computerUse) => void setGlobalSettingsField("experiments", { ...experiments, computerUse }, machine)}
+        remotePreview={experiments.computerUseRemotePreview}
+        onRemotePreviewChange={(computerUseRemotePreview) => void setGlobalSettingsField("experiments", { ...experiments, computerUseRemotePreview }, machine)}
+      />
+    </SettingsGroup>
+  );
 }
 
 /**
@@ -909,6 +915,7 @@ function MobileConsolePort({ state, saving, consoleState }: {
   readonly consoleState: ReturnType<typeof useConsoleState>;
 }) {
   const t = useT();
+  const machine = useMachine();
   const effectivePort = consoleState.effectivePort;
   const fallbackActive = consoleState.portMode === "static" && !consoleState.portHonored;
   const host = `127.0.0.1:${effectivePort || "..."}`;
@@ -919,7 +926,7 @@ function MobileConsolePort({ state, saving, consoleState }: {
           value={state.consolePortMode}
           options={buildPortModes(t).map((mode) => ({ value: mode.id, label: mode.label }))}
           disabled={saving}
-          onChange={(next) => void setGlobalSettingsField("consolePortMode", next)}
+          onChange={(next) => void setGlobalSettingsField("consolePortMode", next, machine)}
         />
       </SettingsItem>
       {state.consolePortMode === "static" ? (
@@ -936,7 +943,7 @@ function MobileConsolePort({ state, saving, consoleState }: {
             onSave: async (raw) => {
               const port = Number(raw);
               if (!isValidConsoleStaticPort(port)) throw new Error(t("settings.port.hint"));
-              await setGlobalSettingsField("consoleStaticPort", port);
+              await setGlobalSettingsField("consoleStaticPort", port, machine);
             },
           }}
         />
@@ -968,6 +975,7 @@ function ConsolePortSettings({
   readonly consoleState: ReturnType<typeof useConsoleState>;
 }) {
   const t = useT();
+  const machine = useMachine();
   const portModes = buildPortModes(t);
   const [draftPort, setDraftPort] = useState(state.consoleStaticPort?.toString() ?? "");
   const effectivePort = consoleState.effectivePort;
@@ -1006,7 +1014,7 @@ function ConsolePortSettings({
                 aria-pressed={isActive}
                 className={`segmented-option ${isActive ? "is-active" : ""}`}
                 disabled={saving}
-                onClick={() => void setGlobalSettingsField("consolePortMode", mode.id)}
+                onClick={() => void setGlobalSettingsField("consolePortMode", mode.id, machine)}
               >
                 {mode.label}
               </button>
@@ -1030,7 +1038,7 @@ function ConsolePortSettings({
                 const next = event.target.value;
                 setDraftPort(next);
                 const nextPort = Number(next.trim());
-                if (isValidConsoleStaticPort(nextPort)) void setGlobalSettingsField("consoleStaticPort", nextPort);
+                if (isValidConsoleStaticPort(nextPort)) void setGlobalSettingsField("consoleStaticPort", nextPort, machine);
               }}
             />
             <span id="console-static-port-hint" className={`console-port-hint ${draftIsInvalid ? "is-invalid" : ""}`}>

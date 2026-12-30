@@ -21,7 +21,7 @@ const ROSTER_RETRY_MS = 1_000;
 export async function createStartCommodore(name: string, base: number, server: ServerStore | null): Promise<string> {
   const { commodoreId } = await createCommodore({ alias: name }, undefined, server);
   // 얼굴을 저장하지 못해도 사령관은 있다. 다시 만들지 않고 설정에서 바꿀 수 있게 둔다.
-  await setMongleLook(commodoreAvatarKey(commodoreId), base, null).catch(() => false);
+  await setMongleLook(commodoreAvatarKey(commodoreId), base, null, server).catch(() => false);
   await refreshCommodoreList(server).catch(() => undefined);
   return commodoreId;
 }
@@ -58,7 +58,7 @@ export async function addStartFolder(commodoreId: string, path: string, server: 
 }
 
 /** 실패한 첫 부탁을 새로 고른 AI로 다시 보낸다. 글은 대화에 남아 있는 그대로다. */
-export const resendStartRequest = (commodoreId: string) => retryCommodore(commodoreId);
+export const resendStartRequest = (commodoreId: string, server: ServerStore | null) => retryCommodore(commodoreId, server);
 
 export const sendStartRequest = (commodoreId: string, text: string, server: ServerStore | null) =>
   messageCommodore(commodoreId, text, undefined, undefined, { server });
