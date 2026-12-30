@@ -1599,7 +1599,8 @@ async function boot(): Promise<void> {
         },
         createDetachedWindow: ({ windowId, surface, onClosed, onResize, onZoomChanged }) => {
           const detachedShell = createSecureShellWindow(BaseWindow, WebContentsView, {
-            title: browserWindowTitle(ownScreenLang(), browserMachineName(surface.connectionId)),
+            // 다른 함대의 이름은 주소일 수 있어, 거른 이름이 첫 스냅샷에 실려 올 때까지 적지 않는다.
+            title: browserWindowTitle(ownScreenLang(), ownScreenRegistry.get(surface.connectionId)?.managedKey ? browserMachineName(surface.connectionId) : null),
             iconPath: desktopResources.iconPath,
             platform: process.platform,
             ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
