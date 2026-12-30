@@ -8,6 +8,7 @@ import { fetchObjectiveRecords } from "../integration/api.js";
 import { getConversationMachine } from "../runtime/conversation-machine.js";
 import { getFleetMachines } from "../runtime/fleet.js";
 import { useMachine } from "../runtime/machine-scope.js";
+import { useShownMachineLabel } from "../runtime/machine-label.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
 import { useStartOnboardingHost } from "../../../../features/onboarding/client/start/start-host.js";
 import { StartOnboarding } from "../../../../features/onboarding/client/start/start-onboarding.js";
@@ -216,6 +217,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   const mobileLayout = useViewMode().effective === "mobile";
   const desktopObjectiveRecordsVisible = !mobileLayout && objectiveRecordsViewVisible;
   const leadManaged = useManagedServer(lead);
+  const shownLeadLabel = useShownMachineLabel(lead);
   const leadLabel = useOptionalSlotValue(lead?.connection.label ?? null, null);
   // 띠는 대표의 연결만 말한다. 다른 머신이 끊기면 그 머신의 줄과 대화 칸이 말한다.
   const connectionDropped = state.connection !== "live" && state.connectionLostAt !== null && (!updateProgress.watching || updateProgress.minimized);
@@ -453,7 +455,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
         mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen || !lead ? null : <ReconnectButton server={lead} />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">
-          <span>{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
+          <span>{shownLeadLabel ? `${shownLeadLabel} · ` : ""}{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
           {stopOverlayOpen || !lead ? null : <ReconnectButton server={lead} />}
         </div>
       ) : null}
