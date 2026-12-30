@@ -52,6 +52,27 @@ interface RippleSlot {
 }
 
 const RIPPLE_POOL_SIZE = 18;
+
+/** 기존 고리의 바깥 반지름을 따라 얇은 마루를 남기고 양쪽으로 부드럽게 지운다. */
+function rippleMaterial(): MeshBasicMaterial {
+  const material = new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: DoubleSide });
+  material.customProgramCacheKey = () => "stone-skip-crest";
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = `varying vec2 vRipple;
+      ${shader.vertexShader}`.replace("#include <begin_vertex>", "#include <begin_vertex>\n vRipple = 2.0 * uv - 1.0;");
+    shader.fragmentShader = `varying vec2 vRipple;
+      ${shader.fragmentShader}`.replace("#include <color_fragment>", /* glsl */ `
+        #include <color_fragment>
+        float arc = sin(16.0 * vRipple.x + 2.0 * sin(vRipple.y * 7.0)) * cos(11.0 * vRipple.y);
+        float d = length(vRipple) - 0.90 + 0.018 * arc;
+        float crest = 1.0 - smoothstep(0.0, 0.068 + fwidth(d), abs(d));
+        float trail = 1.0 - smoothstep(0.0, 0.19, abs(d + 0.07));
+        diffuseColor.a *= (0.84 * crest + 0.16 * trail) * (0.86 + 0.14 * arc);
+      `);
+  };
+  return material;
+}
+
 const CAMERA_OVERRIDE_ID = "stone-skip-shore";
 // 던지는 선(v=-4.5) 바로 뒤에서 내려다봐 나무다리 난간과 등불이 착수 지점을 가리지 않게 한다.
 const FOCUS_CAM = local(64.5, -4.5);
@@ -112,32 +133,20 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
     showFlyingShape();
   });
 
-  // 3. 풀링 이중 수면 파문 링 18개 (진한 외곽 링 + 밝은 물거품 안쪽 링, 튕긴 자리마다 줄지어 남도록 2.6초 유지)
+  // 3. 착수점을 따라 퍼지는 두 겹의 물결.
   const outerRippleGeo = new RingGeometry(0.32, 0.58, 28);
   outerRippleGeo.rotateX(-Math.PI / 2);
   const innerRippleGeo = new RingGeometry(0.18, 0.34, 24);
   innerRippleGeo.rotateX(-Math.PI / 2);
   const ripples: RippleSlot[] = [];
   for (let i = 0; i < RIPPLE_POOL_SIZE; i += 1) {
-    const outerMat = new MeshBasicMaterial({
-      color: 0x0c4a6e,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: DoubleSide,
-    });
+    const outerMat = rippleMaterial();
     const outerMesh = new Mesh(outerRippleGeo, outerMat);
     outerMesh.renderOrder = 6;
     outerMesh.visible = false;
     root.add(outerMesh);
 
-    const innerMat = new MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: DoubleSide,
-    });
+    const innerMat = rippleMaterial();
     const innerMesh = new Mesh(innerRippleGeo, innerMat);
     innerMesh.renderOrder = 6;
     innerMesh.visible = false;
@@ -205,7 +214,7 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
     slot.maxScale = big ? 6.2 : 4.5;
     slot.outerMesh.position.set(x, waterY + 0.06, z);
     slot.outerMesh.scale.setScalar(1);
-    slot.outerMat.color.setHex(icy ? 0x155e75 : isNight ? 0x38bdf8 : 0x0c4a6e);
+    slot.outerMat.color.setHex(icy ? 0xa3e6fb : isNight ? 0x81cfe9 : 0xb7f3f5);
     slot.outerMat.opacity = big ? 0.88 : 0.82;
     slot.outerMesh.visible = true;
 
