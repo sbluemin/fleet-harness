@@ -88,8 +88,13 @@ export function subscribeRoomCommodores(listener: () => void): () => void {
     release = null;
   };
 }
-export function useRoomCommodores(): readonly RoomCommodore[] {
-  return useSyncExternalStore(subscribeRoomCommodores, readRoomCommodores, readRoomCommodores);
+const NO_ROWS: readonly RoomCommodore[] = [];
+const readNone = () => NO_ROWS;
+const subscribeNone = () => () => undefined;
+/** 방이 아닌 화면은 `inRoom`을 거짓으로 넘긴다. 그때는 비어 있고 다른 머신에 잇지 않는다. */
+export function useRoomCommodores(inRoom = true): readonly RoomCommodore[] {
+  const read = inRoom ? readRoomCommodores : readNone;
+  return useSyncExternalStore(inRoom ? subscribeRoomCommodores : subscribeNone, read, read);
 }
 
 /** 다른 머신에 사는 사령관의 얼굴을 받아 둔다. */
