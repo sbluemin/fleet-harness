@@ -2807,7 +2807,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         next.actorSize !== behaviorPreferences.actorSize
         || next.motionMode !== behaviorPreferences.motionMode
         || next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen
-        || next.stillOnBattery !== behaviorPreferences.stillOnBattery;
+        || next.stillOnBattery !== behaviorPreferences.stillOnBattery
+        || next.smoothMotion !== behaviorPreferences.smoothMotion;
 
       // P2: 배터리 절전 강제 중 사용자가 직접 차분하게/활발하게를 선택하면 일시 예외를 활성화하고,
       // 가만히를 직접 선택하거나 stillOnBattery 옵션을 변경하면 일시 예외를 해제한다.

@@ -379,8 +379,8 @@ const FLIGHT_STAND_LIMIT_MS = 300;
 /** 화면이 한 장 멈칫해도 궤적이 건너뛰지 않게 한다. 채팅을 여닫는 이동과 같다. */
 const FLIGHT_MAX_STEP_MS = 34;
 
-export type CompanionMenuToggle = "stillOnBattery" | "hideOnFullScreen";
-const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["stillOnBattery", "hideOnFullScreen"];
+export type CompanionMenuToggle = "smoothMotion" | "stillOnBattery" | "hideOnFullScreen";
+const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["smoothMotion", "stillOnBattery", "hideOnFullScreen"];
 
 export interface CompanionOverlayStageProps extends CompanionOverlayMountState, CompanionOverlayMountOptions {
   readonly onSourceReady?: ((source: CompanionAdmiralSource | null) => void) | undefined;
