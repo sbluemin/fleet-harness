@@ -250,7 +250,7 @@ export function createHostCapabilities(
     },
     consoleState: {
       getTheaters: () => readCommodoreList(target()).flatMap((owner) => owner.theaters.filter((theater) => theater.status === "available").map((theater) => ({ id: theater.theaterId, label: theater.label }))),
-      getObjectiveRecords: () => readObjectiveSummaries(target()),
+      getObjectiveRecords: () => readObjectiveSummaries(undefined, target()),
       getActiveTheaterId: getViewedTheaterId,
       getViewedTheaterId,
       getViewedCommodoreId,
@@ -338,7 +338,7 @@ export function createHostCapabilities(
         return () => { disposeLayout(); disposeSurface(); disposeSubject(); };
       },
       open: (surfaceId, params, server) => {
-        const opened = openConversationSurface(surfaceId, params, server ?? own);
+        const opened = openConversationSurface(surfaceId, params ?? {}, server ?? own ?? getConversationMachine());
         if (opened) navigateConsoleRoute("/objectives");
         return opened;
       },

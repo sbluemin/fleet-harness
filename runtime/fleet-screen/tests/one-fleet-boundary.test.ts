@@ -40,12 +40,15 @@ const FLEET_CHANGERS = new Set([
   "core/client/src/chrome/mobile/mobile-sheet-host.tsx",
   "features/remote-access/client/add-host-dialog.tsx",
   "features/remote-access/client/settings-section.tsx",
+  "features/workbench/client/sidebar/fleet-switcher.tsx",
 ]);
 
 /** 연 대화의 머신을 읽는 자리. */
 const CONVERSATION_READERS = new Set([
   "core/client/src/runtime/conversation-machine.tsx",
   "core/client/src/app/mount-screen.tsx",
+  // 오른쪽 패널을 여닫는 단축키.
+  "core/client/src/app/app.tsx",
   "core/client/src/integration/store.ts",
   "core/client/src/integration/viewed-theater.ts",
   "core/client/src/integration/feature-capabilities.ts",

@@ -16,8 +16,8 @@ export interface ClientStoreClassificationEntry {
   readonly path: string;
   readonly category: ClientStoreCategory;
   readonly owner: ClientStoreOwner;
-  /** `category === "per-server"`일 때 `ServerStore.retain(...)` 키. */
-  readonly retainKey?: string;
+  /** `category === "per-server"`일 때 `ServerStore.retain(...)` 키. 한 파일이 여럿을 두면 모두 적는다. */
+  readonly retainKey?: string | readonly string[];
   readonly note?: string;
 }
 
@@ -42,6 +42,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "features/the-world/client/village-aura-state.ts": "마을 작업 상태 오라 순수 팔레트·분류 유틸리티(모듈 가변 상태 없음)",
   "features/commodore/client/taskforce/room-members.ts": "머신마다의 목록을 읽어 방의 성원을 모으는 훅(값은 각 서버의 상점이 보유하고, 여기에는 구독자 집합만 있음)",
   "features/flow/client/command-board-fleet.ts": "머신마다의 상점을 읽어 모으는 훅(값은 각 서버의 상점이 보유하고, 여기에는 바뀌지 않은 결과의 재사용만 있음)",
+  "features/onboarding/client/seen-store.ts": "본 안내를 그 서버의 설정에 덧붙이는 함수(모듈 상태 없음)",
   "features/updates/client/release-state.ts": "릴리스 노트 키 순수 계산 함수(상태는 core:console-state 보유)",
 };
 
@@ -71,9 +72,13 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
   { path: "features/commodore/client/commodore-inbox-section.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:drafts" },
   { path: "features/workbench/client/sidebar/sidebar-state.ts", category: "per-server", owner: "feature-b", retainKey: "workbench:sidebar" },
-  { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
+  { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: ["commodore:list", "commodore:selection"] },
   { path: "features/commodore/client/commodore-person-inbox.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:decision-return" },
   { path: "features/commodore/client/commodore-plugins.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:plugins-catalog" },
+  { path: "features/commodore/client/plugin-auth.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:plugin-auth" },
+  { path: "features/commodore/client/plugin-update-notice.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:plugin-updates" },
+  { path: "features/computer-use/client/computer-screen-share.tsx", category: "per-server", owner: "feature-b", retainKey: "computer-use:share" },
+  { path: "features/objectives/client/clusters.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:clusters" },
   { path: "features/commodore/client/commodore-state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:state" },
   { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
   { path: "features/commodore/client/taskforce/taskforce.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforce-image-payloads" },
@@ -87,7 +92,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
-  { path: "features/execution/client/agent/index.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:launch-attachment-origins" },
   { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
   { path: "features/execution/client/approval/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:approvals" },
   { path: "features/execution/client/objective-marks.ts", category: "per-server", owner: "feature-a", retainKey: "execution:marks" },
@@ -123,7 +127,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/rail/objective-tabs.ts", category: "device", owner: "skeleton", note: "현재 마운트된 대화 화면의 레일 탭 등록부" },
   { path: "core/client/src/chrome/media-viewer/unified-media-viewer-store.ts", category: "device", owner: "skeleton", note: "일시적 공용 전체 확대 뷰어 상태(전환 시 닫음)" },
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
-  { path: "features/objectives/client/commodore-host.ts", category: "device", owner: "feature-a", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
+  { path: "features/objectives/client/commodore-host.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:commodore-revision", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
   { path: "features/objectives/client/local-date.ts", category: "device", owner: "feature-a", note: "기기 로컬 달력 날짜(YYYY-MM-DD) 자정·창 복귀 구독" },
   { path: "features/objectives/client/unified-detail-nav.ts", category: "device", owner: "feature-a", note: "사령관 공용 목표 상세 패널 열기 브리지 핸들러 등록" },
   { path: "features/settings/client/device-fonts.ts", category: "device", owner: "feature-b", note: "기기 설치 글꼴 캐시" },
@@ -152,13 +156,9 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/browser/client/browser-engine.ts", category: "per-server", owner: "feature-b", retainKey: "browser:engine" },
   { path: "features/browser/client/fleet-chrome-card.tsx", category: "per-server", owner: "feature-b", retainKey: "browser:fleet-chrome" },
   { path: "features/browser/client/suggestion-settings.ts", category: "per-server", owner: "feature-b", retainKey: "browser:suggestion-settings" },
-  { path: "features/commodore/client/commodore-conversation-nav.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:conversation-nav", note: "일시 턴 드러내기·설정 팝오버 요청" },
-  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:map-mode" },
-  { path: "features/commodore/client/commodore-objective-panel-store.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:objective-panel", note: "사령관 목표 패널 열림·펼침·읽음 상태" },
-  { path: "features/commodore/client/taskforce/taskforce-activity-panel-store.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforce-activity-panel", note: "태스크포스 활동 패널 열림·펼침·검색 상태" },
+  { path: "features/commodore/client/commodore-conversation-nav.ts", category: "device", owner: "feature-b", note: "일시 턴 드러내기·설정 팝오버·질문 초점 요청" },
+  { path: "features/commodore/client/commodore-map/map-mode.ts", category: "device", owner: "feature-b", note: "사령관 id별 지도·대화 보기" },
+  { path: "features/commodore/client/commodore-objective-panel-store.ts", category: "device", owner: "feature-b", note: "사령관 id별 목표 패널 열림·펼침·읽음" },
+  { path: "features/commodore/client/taskforce/taskforce-activity-panel-store.ts", category: "device", owner: "feature-b", note: "태스크포스 id별 활동 패널 열림·펼침·검색" },
   { path: "features/commodore/client/global-plugins.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:global-plugins" },
-  { path: "features/onboarding/client/seen-store.ts", category: "per-server", owner: "feature-b", retainKey: "onboarding:seen", note: "재시도 취소" },
 ];
-
-// MIGRATION: 부르는 곳이 모두 사라지면 지운다.
-export const registerConnectionSwitchReset = (_key: string, _reset: () => void): (() => void) => () => undefined;

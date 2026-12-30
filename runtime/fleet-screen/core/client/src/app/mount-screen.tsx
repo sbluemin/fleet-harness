@@ -931,12 +931,13 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
       } else if (payload.commodoreId) {
         syncSelectedCommodoreInConsole(payload.commodoreId);
       }
+      const server = getConversationMachine();
       const resolvedCommodoreId = payload.commodoreId
-        ?? (payload.objectiveId ? (findAnyObjective(payload.objectiveId)?.commodoreId ?? null) : null);
+        ?? (payload.objectiveId ? (findAnyObjective(payload.objectiveId, server)?.commodoreId ?? null) : null);
       if (resolvedCommodoreId) {
         selectBrowserSpaceForCommodore(resolvedCommodoreId);
       }
-      openBrowserWindow();
+      openBrowserWindow(server);
     }));
   }
 

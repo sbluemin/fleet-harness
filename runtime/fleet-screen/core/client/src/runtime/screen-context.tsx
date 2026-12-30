@@ -121,6 +121,3 @@ export function useOptionalServerStores(): readonly ServerStore[] {
   const runtime = useContext(ScreenRuntimeContext);
   return useOptionalSlotValue(runtime?.servers.all ?? null, EMPTY_SERVER_STORES);
 }
-
-// MIGRATION: `useMachine()`으로 바꾸고 아래를 지운다.
-export { useMachine as useActiveServerStore, useMachine as useOptionalActiveServerStore } from "./machine-scope.js";

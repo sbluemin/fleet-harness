@@ -511,13 +511,6 @@ export function refreshObserverStatus(store: ServerStore | null): void {
   if (store) getOrCreateController(store).refreshObserverStatus();
 }
 
-// ── MIGRATION: 묶음 이관이 끝나면 지운다. 새로 부르지 않는다. ──────────────────
-export const subscribeConsoleChannel = (channel: string, listener: ChannelListener): (() => void) =>
-  subscribeLiveConsoleChannel(channel, (payload, store) => { if (store === getFleetLead()) listener(payload); });
-export const subscribeConsoleReconnect = (listener: ReconnectListener): (() => void) =>
-  subscribeLiveConsoleReconnect((store) => { if (store === getFleetLead()) listener(); });
-export const watchServer = (_store: ServerStore): (() => void) => () => undefined;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

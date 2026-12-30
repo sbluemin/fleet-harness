@@ -1,4 +1,4 @@
-import { getState as getConsoleState } from "../../../core/client/src/integration/store.js";
+import { getChromeState } from "../../../core/client/src/integration/store.js";
 import { getT as getObjectiveT } from "../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
@@ -990,7 +990,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   useEffect(() => {
     if (!visible || !store.open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || getConsoleState().objectiveRecordSearchOpen) return;
+      if (event.defaultPrevented || getChromeState().objectiveRecordSearchOpen) return;
       if (event.key === "Escape") {
         if (quickAddOpen) {
           event.stopPropagation();

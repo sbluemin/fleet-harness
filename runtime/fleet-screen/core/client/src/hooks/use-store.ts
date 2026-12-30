@@ -13,8 +13,6 @@ export function useConsoleState(): ConsoleState {
   const read = useCallback(() => getServerConsoleState(machine), [machine]);
   return useSyncExternalStore(on, read, read);
 }
-/** MIGRATION: `useConsoleState`로 바꾸고 지운다. */
-export const useScopedConsoleState = useConsoleState;
 
 /** 테마와 열린 창처럼 어느 머신의 것도 아닌 상태. */
 export function useChromeState(): ChromeState {

@@ -313,11 +313,6 @@ export function closeChromeWindows(): void {
 // 열린 대화는 하나다. 대화가 다른 머신으로 옮겨 가면 앞 머신의 선택을 거둔다.
 onConversationMoved((_machine, previous) => clearObjectiveSelection(previous));
 
-// MIGRATION: 아래 셋은 묶음 이관이 끝나면 지운다. 새로 부르지 않는다.
-export const getState = (): ConsoleState => getServerConsoleState(getFleetLead());
-export const setState = (patch: Partial<ConsoleState>): void => setServerConsoleState(getFleetLead(), patch);
-export const subscribe = (listener: () => void): (() => void) => subscribeServerConsoleState(getFleetLead(), listener);
-
 /**
  * 선택은 살아 있는 Objective 을 가리킬 때만 남는다 — 제거·보관이 어느 경로로 오든 여기 한 곳에서 거둔다. 사라진
  * Objective 을 가리킨 채 남으면 목표가 없는 문맥을 따라간다. Theater 사이 이동은 선택의 수명과 무관하다.
@@ -680,9 +675,9 @@ export function setActiveObjective(
   applyPatchToBucket(bucket, { activeObjectiveId: objectiveId, activeObjectiveAcknowledged: acknowledged, ...body, ...selection });
 }
 
-/** 생략하면 지금 연 대화의 머신이다. */
-export function clearObjectiveSelection(server: ServerStore | null = getConversationMachine()): void {
-  const bucket = buckets.peek(server);
+/** 생략하면 지금 연 대화의 선택을 푼다. */
+export function clearObjectiveSelection(server?: ServerStore): void {
+  const bucket = buckets.peek(server ?? getConversationMachine());
   if (!bucket) return;
   const { activeObjectiveId, activeObjectiveAcknowledged, selectedObjectiveId } = bucket.serverState;
   if (activeObjectiveId === null && activeObjectiveAcknowledged && selectedObjectiveId === null) return;

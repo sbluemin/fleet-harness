@@ -9,7 +9,12 @@ import { resolveObjectiveActivity } from "../../../../features/execution/client/
 import { getDepartureIds, getIdleArrivalIds, subscribeDeparture, subscribeIdleArrival } from "../../../../features/execution/client/objective-marks.js";
 import { createHostCapabilities } from "./feature-capabilities.js";
 import { useFeatureRegistry } from "./feature-registry.js";
-import { focusObjective, getState, subscribe as subscribeStore } from "./store.js";
+import { getFleetLead, getFleetMachines, onEveryMachine } from "../runtime/fleet.js";
+import type { ServerStore } from "../runtime/server-store.js";
+import { focusObjective, getServerConsoleState, subscribeServerConsoleState } from "./store.js";
+
+/** 위젯은 함대 전체를 본다. */
+const subscribeStore = (listener: () => void): (() => void) => onEveryMachine((server) => subscribeServerConsoleState(server, listener));
 
 export function FloatingWidgetLayer() {
   const { floatingWidgets } = useFeatureRegistry();
@@ -127,13 +132,15 @@ function createObjectiveList(
   return { capability: { list, subscribe }, dispose };
 }
 
-function createMarkedObjectives(getIds: () => ReadonlySet<string>, subscribeMarks: SubscribeChange) {
+function createMarkedObjectives(getIds: (server: ServerStore) => ReadonlySet<string>, subscribeMarks: SubscribeChange) {
   const list = (): readonly WidgetObjective[] => {
-    const titlesById = new Map(getState().objectiveRecords.map((objectiveRecord) => [objectiveRecord.id, objectiveRecord.title]));
     const objectives: WidgetObjective[] = [];
-    for (const objectiveId of getIds()) {
-      const title = titlesById.get(objectiveId);
-      if (title !== undefined) objectives.push({ objectiveId, title });
+    for (const server of getFleetMachines()) {
+      const titlesById = new Map(getServerConsoleState(server).objectiveRecords.map((record) => [record.id, record.title]));
+      for (const objectiveId of getIds(server)) {
+        const title = titlesById.get(objectiveId);
+        if (title !== undefined) objectives.push({ objectiveId, title });
+      }
     }
     return objectives;
   };
@@ -147,11 +154,12 @@ function createMarkedObjectives(getIds: () => ReadonlySet<string>, subscribeMark
  */
 function createAwaitingObjectives() {
   const list = (): readonly FloatingWidgetAwaiting[] => {
-    const state = getState();
     const awaitings: FloatingWidgetAwaiting[] = [];
-    for (const objectiveRecord of state.objectiveRecords) {
-      if (resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime) !== "awaiting") continue;
-      awaitings.push({ objectiveId: objectiveRecord.id, title: objectiveRecord.title });
+    for (const state of getFleetMachines().map(getServerConsoleState)) {
+      for (const objectiveRecord of state.objectiveRecords) {
+        if (resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime) !== "awaiting") continue;
+        awaitings.push({ objectiveId: objectiveRecord.id, title: objectiveRecord.title });
+      }
     }
     return awaitings;
   };
@@ -268,20 +276,21 @@ function prefersReducedMotion(): boolean {
 }
 
 function readFleetSignals(): FloatingWidgetFleetSignals {
-  const state = getState();
   let running = 0;
   let awaiting = 0;
-  for (const objectiveRecord of state.objectiveRecords) {
-    const activity = resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime);
-    if (activity === "running") running += 1;
-    // 확인하지 않은 완료 도착은 arrivals 채널과 만세 연출이 맡는다.
-    // 사이드바 STATUS 축처럼 awaiting에 섞으면 보리가 경보 포즈에 남아 idle로 돌아가지 않는다.
-    else if (activity === "awaiting") awaiting += 1;
+  for (const state of getFleetMachines().map(getServerConsoleState)) {
+    for (const objectiveRecord of state.objectiveRecords) {
+      const activity = resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime);
+      if (activity === "running") running += 1;
+      // 확인하지 않은 완료 도착은 arrivals 채널과 만세 연출이 맡는다.
+      // 사이드바 STATUS 축처럼 awaiting에 섞으면 보리가 경보 포즈에 남아 idle로 돌아가지 않는다.
+      else if (activity === "awaiting") awaiting += 1;
+    }
   }
   return {
     running,
     awaiting,
-    disconnected: state.connection === "offline",
+    disconnected: getServerConsoleState(getFleetLead()).connection === "offline",
     reducedMotion: prefersReducedMotion(),
   };
 }
