@@ -87,12 +87,10 @@ import {
   subscribeServerConsoleChannel,
   subscribeServerConsoleReconnect,
 } from "../../../core/client/src/integration/objective-records-sse.js";
-import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
-import { fleetLeadOf, getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
-import { subscribeActiveServer, subscribeServers } from "../../../core/client/src/runtime/server-bucket.js";
+import { fleetLeadOf, getFleetLead, getFleetMachines, subscribeFleet, subscribeFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import {
@@ -104,9 +102,7 @@ import {
   commodoreListLoaded,
   readCommodoreList,
   serverOfCommodore,
-  useCommodoreGiftHat,
   subscribeCommodoreList,
-  useCommodoreList,
 } from "../../commodore/client/commodore-list.js";
 import {
   getGlobalSettingsStoreState,
@@ -667,7 +663,7 @@ function clearLegacyWeatherMode(): void {
 
 function isTheWorldExperimentEnabled(): boolean {
   try {
-    return getGlobalSettingsStoreState().state?.experiments.theWorld === true;
+    return getGlobalSettingsStoreState(getFleetLead()).state?.experiments.theWorld === true;
   } catch {
     return false;
   }
@@ -2505,8 +2501,8 @@ function followMachines(lead: ServerStore, bucket: WorldBucket): () => void {
     });
   };
   bind();
-  const offServers = subscribeServers(bind);
-  return () => { offServers(); for (const off of offs) off(); };
+  const offFleet = subscribeFleet(bind);
+  return () => { offFleet(); for (const off of offs) off(); };
 }
 
 function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
@@ -2557,7 +2553,7 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
         ) {
           void loadWorldServerState(server, bucket, { force: true });
         }
-      }),
+      }, server),
     );
   } catch {
     /* partial mock in isolated tests */
@@ -2685,36 +2681,20 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
 }
 
 type WorldForegroundExitListener = (server: ServerStore | null) => void;
-const activeListeners = new Set<() => void>();
+const leadListeners = new Set<() => void>();
 const foregroundExitListeners = new Set<WorldForegroundExitListener>();
 const retainedServerBuckets = new WeakMap<ServerStore, WorldBucket>();
 const liveWorldBuckets = new Map<WorldBucket, ServerStore | null>();
 let unboundBucket: WorldBucket | null = null;
-let lastNotifiedServer: ServerStore | null | undefined = undefined;
-let consoleWatcherInstalled = false;
+let fleetWatcherInstalled = false;
 
-function ensureConsoleSwitchWatcher(): void {
-  if (consoleWatcherInstalled) return;
-  consoleWatcherInstalled = true;
+function ensureFleetWatcher(): void {
+  if (fleetWatcherInstalled) return;
+  fleetWatcherInstalled = true;
   try {
-    subscribeConsoleStore(() => {
-      const lead = getFleetLead();
-      if (lead !== lastNotifiedServer) {
-        notifyWorldStoreActiveServerChanged();
-      }
-    });
+    subscribeFleetLead((_lead, previous) => { leaveFleetWorld(previous); });
   } catch {
-    /* partial mock of integration/store in isolated tests */
-  }
-  try {
-    subscribeActiveServer(() => {
-      const lead = getFleetLead();
-      if (lead !== lastNotifiedServer) {
-        notifyWorldStoreActiveServerChanged();
-      }
-    }, { immediate: false });
-  } catch {
-    /* partial mock of server-bucket in isolated tests */
+    /* partial mock of fleet in isolated tests */
   }
   try {
     subscribeAdmiral(() => {
@@ -2732,7 +2712,7 @@ function ensureConsoleSwitchWatcher(): void {
 }
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBucket; readonly server: ServerStore | null } {
-  ensureConsoleSwitchWatcher();
+  ensureFleetWatcher();
   const server = target === undefined ? getFleetLead() : target;
   if (!server) {
     if (!unboundBucket) unboundBucket = createWorldBucket(null);
@@ -2758,41 +2738,27 @@ function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBuc
 
 function emitBucket(bucket: WorldBucket, server: ServerStore | null): void {
   if (bucket.disposed) return;
-  const isActive = server === getFleetLead();
-  if (isActive) lastNotifiedServer = server;
-  const notified = new Set<() => void>();
-  for (const listener of [...bucket.listeners]) {
-    notified.add(listener);
-    listener();
-  }
-  if (isActive) {
-    for (const listener of [...activeListeners]) {
-      if (!notified.has(listener)) listener();
-    }
-  }
+  for (const listener of [...bucket.listeners]) listener();
+  if (server !== getFleetLead()) return;
+  for (const listener of [...leadListeners]) listener();
 }
 
-/** 활성 서버 전환 시 더 월드 구독자를 깨워 새 서버의 보존 상태와 현재 기기 선호를 즉시 읽게 한다. */
-export function notifyWorldStoreActiveServerChanged(): void {
-  const previousServer = lastNotifiedServer;
-  const nextServer = getFleetLead();
-  if (previousServer && previousServer !== nextServer) {
-    const prevBucket = retainedServerBuckets.get(previousServer);
-    if (prevBucket && !prevBucket.disposed && prevBucket.state.lifecycle === "suspended") {
-      clearBucketTransitionTimer(prevBucket);
-      resetColdBootTracking(prevBucket);
-      prevBucket.state = {
-        ...prevBucket.state,
-        ...CLOSED_HUD_POPOVERS,
-        ...ENTRY_RESET,
-        lifecycle: "closed",
-        resumeDive: false,
-      };
-    }
+/** 다른 함대로 가면 떠난 함대의 재워 둔 월드를 닫고, 구독자가 새 대표의 월드를 읽게 한다. */
+function leaveFleetWorld(previous: ServerStore | null): void {
+  const bucket = previous ? retainedServerBuckets.get(previous) : undefined;
+  if (bucket && !bucket.disposed && bucket.state.lifecycle === "suspended") {
+    clearBucketTransitionTimer(bucket);
+    resetColdBootTracking(bucket);
+    bucket.state = {
+      ...bucket.state,
+      ...CLOSED_HUD_POPOVERS,
+      ...ENTRY_RESET,
+      lifecycle: "closed",
+      resumeDive: false,
+    };
+    emitBucket(bucket, previous);
   }
-  lastNotifiedServer = nextServer;
-  resolveBucket();
-  for (const listener of [...activeListeners]) listener();
+  for (const listener of [...leadListeners]) listener();
 }
 
 const storeRef = {
@@ -2939,31 +2905,27 @@ export async function checkWorldProps(villages: readonly WorldVillageSpec[], x: 
 }
 
 export function subscribeWorldStore(listener: () => void): () => void {
-  ensureConsoleSwitchWatcher();
-  activeListeners.add(listener);
+  ensureFleetWatcher();
+  leadListeners.add(listener);
   return () => {
-    activeListeners.delete(listener);
+    leadListeners.delete(listener);
   };
 }
 
-function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
-  ensureConsoleSwitchWatcher();
-  activeListeners.add(listener);
-  const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
-  bucket?.listeners.add(listener);
-  return () => {
-    activeListeners.delete(listener);
-    bucket?.listeners.delete(listener);
-  };
+function subscribeServerBucket(server: ServerStore | null, listener: () => void): () => void {
+  if (!server) return subscribeWorldStore(listener);
+  const { listeners } = resolveBucket(server).bucket;
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 function useWorldSelector<T>(select: (snap: WorldStoreSnapshot) => T): T {
   return useServerWorldSelector(useFleetLead(), select);
 }
 
-function useServerWorldSelector<T>(contextServer: ServerStore | null, select: (snap: WorldStoreSnapshot) => T): T {
-  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
-  const getSnapshot = useCallback(() => select(resolveBucket(contextServer ?? undefined).bucket.state), [contextServer, select]);
+function useServerWorldSelector<T>(server: ServerStore | null, select: (snap: WorldStoreSnapshot) => T): T {
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(server, listener), [server]);
+  const getSnapshot = useCallback(() => select(resolveBucket(server ?? undefined).bucket.state), [server, select]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
@@ -2991,7 +2953,7 @@ export function useAdmiralOutfit() {
   return useServerWorldSelector(useFleetLead(), selectAdmiralOutfit);
 }
 
-/** 지금 보고 있지 않은 서버의 제독 차림. 아직 읽지 않은 서버면 기본 차림이다. */
+/** 그 서버의 제독 차림. 아직 읽지 않은 서버면 기본 차림이다. */
 export function useServerAdmiralOutfit(server: ServerStore) {
   const subscribe = useCallback((listener: () => void) => subscribeServerBucket(server, listener), [server]);
   const read = useCallback(() => resolveBucket(server).bucket.state, [server]);
@@ -3020,7 +2982,7 @@ export function useWorldWeatherMode(): WorldWeatherMode {
  */
 export function connectWorldStoreEvents(
   events: ClientConsoleEventsCapability,
-  explicitServer?: ServerStore | null,
+  explicitServer: ServerStore,
 ): () => void {
   const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload) => {
     const { bucket, server } = resolveBucket(explicitServer);
@@ -3045,6 +3007,16 @@ export function connectWorldStoreEvents(
   };
 }
 
+/** 그 머신의 사령관 목록. 생략하면 가장 가까운 `MachineScope`의 머신이다. */
+function useListedOn(targetServer: ServerStore | null | undefined) {
+  const machine = useMachine();
+  const server = targetServer === undefined ? machine : targetServer;
+  return useMemo(() => ({
+    subscribe: (listener: () => void) => (server ? subscribeCommodoreList(listener, server) : () => undefined),
+    get: () => readCommodoreList(server),
+  }), [server]);
+}
+
 /**
  * 여러 사령관의 방향 1 실효 모자(`선물 모자 > 눈 날씨 산타 > 기본 외형`)를 한 번에 구독한다.
  * 목록의 `commodore.world?.giftHat`을 먼저 보고, 없으면 더 월드 선물 맵(`commodoreGifts`)으로 폴백한다.
@@ -3053,13 +3025,10 @@ export function useCommodoreEffectiveHats(
   commodoreIds: readonly string[],
   targetServer?: ServerStore | null,
 ): Readonly<Record<string, EffectiveCommodoreHat>> {
-  const contextServer = useOptionalActiveServerStore();
-  const resolved = targetServer === undefined ? contextServer : targetServer;
   const weatherMode = useWorldWeatherMode();
   const gifts = useCommodoreGifts();
-  const commodores = useCommodoreList();
-  const isActiveTarget = targetServer === undefined || targetServer === contextServer;
-  const rows = isActiveTarget ? commodores : readCommodoreList(resolved);
+  const readRows = useListedOn(targetServer);
+  const rows = useSyncExternalStore(readRows.subscribe, readRows.get, readRows.get);
   const prevRef = useRef<Readonly<Record<string, EffectiveCommodoreHat>>>({});
 
   const giftById = new Map<string, WorldAdmiralHat | null>();
@@ -3092,23 +3061,19 @@ export function useCommodoreEffectiveHats(
 
 /**
  * 콘솔 사령관 아바타용 방향 1 실효 모자(`선물 모자 > 날씨 산타 > 기본 외형`) 구독 훅.
- * 활성(또는 지정) 서버의 `commodore.world?.giftHat` + 공유 `weatherMode`를 읽어 실시간 반영한다.
+ * 그 머신의 `commodore.world?.giftHat` + 공유 `weatherMode`를 읽어 실시간 반영한다.
  */
 export function useCommodoreEffectiveHat(
   commodoreId: string | null | undefined,
   targetServer?: ServerStore | null,
 ): EffectiveCommodoreHat {
-  const contextServer = useOptionalActiveServerStore();
-  const resolved = targetServer === undefined ? contextServer : targetServer;
   const weatherMode = useWorldWeatherMode();
   const selectGift = useCallback((snap: WorldStoreSnapshot) => (commodoreId ? selectCommodoreGifts(snap)[commodoreId] ?? null : null), [commodoreId]);
   const storedHat = useWorldSelector(selectGift);
-  const activeHat = useCommodoreGiftHat(commodoreId);
+  const rows = useListedOn(targetServer);
+  const readHat = () => rows.get().find((row) => row.commodoreId === commodoreId)?.world?.giftHat;
+  const listedHat = useSyncExternalStore(rows.subscribe, readHat, readHat);
   if (!commodoreId) return null;
-  const isActiveTarget = targetServer === undefined || targetServer === contextServer;
-  const listedHat = isActiveTarget
-    ? activeHat
-    : readCommodoreList(resolved).find((row) => row.commodoreId === commodoreId)?.world?.giftHat;
   const giftHat = listedHat !== undefined ? listedHat : storedHat;
   return resolveEffectiveCommodoreHat(giftHat, weatherMode);
 }
@@ -3156,10 +3121,7 @@ export function useWorldActive(): boolean {
 }
 
 export function useWorldServerKey(): string {
-  const lead = useFleetLead();
-  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(lead, listener), [lead]);
-  const getSnapshot = useCallback(() => (lead ?? getFleetLead())?.id ?? "", [lead]);
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useFleetLead()?.id ?? "";
 }
 
 export function useVillageBiomes(): Readonly<Record<string, WorldVillageBiome>> {
@@ -4379,7 +4341,7 @@ export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
   if (areAdmiralStylesEqual(current, nextStyle) && areAdmiralStylesEqual(storeRef.state.admiralStyle, nextStyle)) {
     return;
   }
-  ensureConsoleSwitchWatcher();
+  ensureFleetWatcher();
   void updateAdmiralStyle(patch);
   if (!areAdmiralStylesEqual(storeRef.state.admiralStyle, nextStyle)) {
     storeRef.state = { ...storeRef.state, admiralStyle: nextStyle };

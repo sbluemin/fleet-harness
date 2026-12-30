@@ -383,7 +383,7 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
     } as never);
     cleanups.push(disposeObjectives);
 
-    applyObjectiveResponse(makeObjectiveWithBatches());
+    applyObjectiveResponse(makeObjectiveWithBatches(), null);
 
     const { render, mountNode: container } = setupMount();
     const retryObjectiveFollowup = vi.fn().mockResolvedValue({ ok: true });
@@ -472,7 +472,7 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
     cleanups.push(disposeObjectives);
 
     const base = makeObjectiveWithBatches();
-    applyObjectiveResponse(base);
+    applyObjectiveResponse(base, null);
 
     // 1. Adopt race (same millisecond): SSE settles creating(attempts=0) -> created(attempts=1) before HTTP response applies.
     const sameMs = 2_000_000;
@@ -521,9 +521,9 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
         objective: sseSettledAdopt,
       });
     });
-    applyObjectiveResponse(staleHttpAdopt);
+    applyObjectiveResponse(staleHttpAdopt, null);
 
-    const afterAdopt = findAnyObjective(base.id);
+    const afterAdopt = findAnyObjective(base.id, null);
     const adoptItem = afterAdopt?.followupBatches.find((b) => b.id === "batch-adopt-race")?.items[0];
     expect(adoptItem?.state).toBe("created");
     expect(adoptItem?.objectiveId).toBe("obj-adopt-child");
@@ -546,9 +546,9 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
             },
       ),
     };
-    applyObjectiveResponse(retryInFlight);
+    applyObjectiveResponse(retryInFlight, null);
     expect(
-      findAnyObjective(base.id)?.followupBatches.find((b) => b.id === "batch-1")?.items.find((i) => i.candidateId === "cand-failed")?.state,
+      findAnyObjective(base.id, null)?.followupBatches.find((b) => b.id === "batch-1")?.items.find((i) => i.candidateId === "cand-failed")?.state,
     ).toBe("creating");
 
     // 3. Retry race: SSE settles to created(attempts=2) before stale HTTP retry response(creating, attempts=1) applies.
@@ -576,9 +576,9 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
         objective: sseSettledRetry,
       });
     });
-    applyObjectiveResponse(retryInFlight);
+    applyObjectiveResponse(retryInFlight, null);
 
-    const retriedItem = findAnyObjective(base.id)
+    const retriedItem = findAnyObjective(base.id, null)
       ?.followupBatches.find((b) => b.id === "batch-1")
       ?.items.find((i) => i.candidateId === "cand-failed");
     expect(retriedItem?.state).toBe("created");

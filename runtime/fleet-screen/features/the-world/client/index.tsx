@@ -696,8 +696,6 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     return deps.isEnabled() && !snap.entryCanceling && isWorldForegroundLifecycle(snap.lifecycle);
   }
 
-  const openFleetWorld = (): boolean => isActive() || deps.fleet?.open() !== false;
-
   function getContext(): WorldForegroundContext {
     if (!deps.isEnabled()) return "console";
     const snap = getWorldStoreSnapshot();
@@ -736,7 +734,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterCommodoreVillage(commodoreId: string): void {
-    if (!deps.isEnabled() || !commodoreId || !openFleetWorld()) return;
+    if (!deps.isEnabled() || !commodoreId) return;
     closeStandup();
     const lifecycle = getWorldStoreSnapshot().lifecycle;
     if (lifecycle !== "open" && lifecycle !== "diving") {
@@ -753,7 +751,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterObjectiveQuest(commodoreId: string, objectiveId: string): void {
-    if (!deps.isEnabled() || !objectiveId || !openFleetWorld()) return;
+    if (!deps.isEnabled() || !objectiveId) return;
     const resolvedCommodoreId =
       commodoreId
       || deps.clusters.get().find((cluster) => cluster.root === objectiveId || cluster.id === objectiveId)?.commodoreId
@@ -773,7 +771,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterTaskforceRoundtable(taskforceId: string): void {
-    if (!deps.isEnabled() || !taskforceId || !openFleetWorld()) return;
+    if (!deps.isEnabled() || !taskforceId) return;
     if (!isActive()) {
       deps.closeCommandBoard?.();
       closeActorInteraction();
@@ -783,7 +781,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function toggleShortcut(): boolean {
-    if (!deps.isEnabled() || !openFleetWorld()) return false;
+    if (!deps.isEnabled()) return false;
     const snap = getWorldStoreSnapshot();
     const current = snap.lifecycle;
     if (current === "closed" || current === "suspended" || (current === "diving" && snap.entryCanceling)) {

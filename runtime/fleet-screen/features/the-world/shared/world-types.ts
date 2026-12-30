@@ -190,19 +190,6 @@ export interface WorldChatFeedEntry {
   readonly askId?: string | undefined;
 }
 
-export interface WorldActorConversationState {
-  readonly entries: readonly WorldChatFeedEntry[];
-  readonly loading: boolean;
-  readonly working: boolean;
-  readonly stepLabel: string | null;
-  readonly hasOlder: boolean;
-  readonly loadOlder: () => void;
-  readonly stopTurn?: (() => Promise<void>) | undefined;
-  readonly retryTurn?: (() => Promise<void>) | undefined;
-  readonly skipFailed?: (() => Promise<void>) | undefined;
-  readonly openAsksCount: number;
-}
-
 export type WorldActorEmote = "greet" | "cheer" | "highfive";
 
 export type WorldChoreographyKind = "delegate" | "report" | "handoff" | "celebrate";

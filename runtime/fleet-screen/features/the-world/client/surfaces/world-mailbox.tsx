@@ -3,7 +3,7 @@ import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type {
@@ -286,7 +286,7 @@ export const WorldMailbox = memo(function WorldMailbox({
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
-  const serverStore = useOptionalActiveServerStore();
+  const serverStore = useFleetLead();
 
   useEffect(() => {
     if (!open || !serverStore) return;

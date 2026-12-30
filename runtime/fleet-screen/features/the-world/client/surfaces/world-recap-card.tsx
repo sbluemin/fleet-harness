@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo } from "react";
 
-import { getFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
+import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
 import { WorldIcon } from "./world-icons.js";

@@ -176,7 +176,6 @@ import {
 } from "../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../features/the-world/client/index.js";
 import type { TheWorldBootstrapDeps } from "../features/the-world/client/deps.js";
-import type { WorldActorConversationState } from "../features/the-world/shared/world-types.js";
 import {
   enterTheWorld,
   exitTheWorld,
@@ -1716,13 +1715,6 @@ describe("feature-b (다) store multi-server isolation", () => {
       completedMissions: [],
       totalUrgentCount: 0,
     };
-    const emptyConversation = {
-      status: "idle" as const,
-      entries: [],
-      live: [],
-      sending: false,
-      error: null,
-    } as unknown as WorldActorConversationState;
 
     const deps: TheWorldBootstrapDeps = {
       isEnabled: () => true,
@@ -1760,7 +1752,6 @@ describe("feature-b (다) store multi-server isolation", () => {
         renderChatMarkdown: () => null,
         useWorldChatFeed: () => emptyChatFeed,
         useWorldQuestBoard: () => emptyQuestBoard,
-        useActorConversation: () => emptyConversation,
         openCreateCommodore: () => undefined,
         openApprovals: () => undefined,
         renderActorConversation: () => null,

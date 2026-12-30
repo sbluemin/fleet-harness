@@ -6,7 +6,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import "../the-world.css";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { hasActivityCitadelAchievement } from "../../shared/world-activity-rank.js";
@@ -762,7 +762,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const rootRef = useRef<HTMLDivElement | null>(null);
   const worldPresenceRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const serverStore = useOptionalActiveServerStore();
+  const serverStore = useFleetLead();
   const [worldPresencePanel, setWorldPresencePanel] = useState<WorldPresencePanel | null>(null);
   const isWorldOpen = store.lifecycle === "open";
 
@@ -886,7 +886,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [bootCompiling, setBootCompiling] = useState(false);
-  const stageServer = useOptionalActiveServerStore();
+  const stageServer = useFleetLead();
   const [lastFrame, setLastFrame] = useState(() => stageServer ? lastFrames.get(stageServer) ?? null : null);
   const [runtimeRetryNonce, setRuntimeRetryNonce] = useState(0);
   const companionShellRef = useRef<HTMLDivElement | null>(null);

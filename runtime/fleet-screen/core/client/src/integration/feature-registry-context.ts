@@ -97,17 +97,17 @@ export function combineClusterSources(
   // 서버마다 따로 기억한다. 더 월드가 여러 머신의 묶음을 번갈아 읽어도 서로의 결과를 밀어내지 않는다.
   type Memo = { seen: readonly (readonly ObjectiveCluster[])[]; combined: readonly ObjectiveCluster[] };
   const createMemo = (): Memo => ({ seen: [], combined: NO_CLUSTERS });
-  const active = createMemo();
+  const unbound = createMemo();
   const byServer = new WeakMap<ServerStore, Memo>();
   return {
-    subscribe: (listener, server) => {
+    subscribe: (listener) => {
       const offs = sources.map(({ source }) => {
-        try { return source.subscribe(listener, server); } catch { return () => undefined; }
+        try { return source.subscribe(listener); } catch { return () => undefined; }
       });
       return () => { for (const off of offs) off(); };
     },
     get: (server) => {
-      let memo = server ? byServer.get(server) : active;
+      let memo = server ? byServer.get(server) : unbound;
       if (!memo) byServer.set(server!, memo = createMemo());
       const { seen } = memo;
       const current = sources.map(({ source }) => {
