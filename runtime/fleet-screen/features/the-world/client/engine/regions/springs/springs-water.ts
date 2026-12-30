@@ -1,21 +1,9 @@
 import {
   CircleGeometry, Color, CylinderGeometry, InstancedMesh, LatheGeometry, Object3D, PlaneGeometry, ShaderMaterial, Vector2, Vector3,
 } from "three";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../water-shaders.js";
 import type { RegionStageContext } from "../region-contract.js";
-import { DECK, LAMPS, POOLS, POSTS, SPOUT_REACH, random } from "./springs-layout.js";
-
-const NOISE = /* glsl */ `
-  float hash(vec2 p) {
-    vec3 q = fract(vec3(p.xyx) * .1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-  }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3. - 2. * f);
-    return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
-  }
-`;
+import { DECK, LAMPS, PAIL_WATER, POOLS, POSTS, SPOUT_REACH, random } from "./springs-layout.js";
 
 // 밤에 물 위로 비치는 등불. 정자 기둥의 초롱과 탕마다 가까운 석등 둘을 쓴다.
 const REFLECTED_LAMPS = [
@@ -30,7 +18,7 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
   const material = new ShaderMaterial({
     uniforms: {
       uClock: clock, uNight: ctx.uniforms.uNight, uSunset: ctx.uniforms.uSunset, uAtmo: ctx.uniforms.uAtmoColor,
-      uSun: { value: sun }, uLamps: { value: REFLECTED_LAMPS },
+      uSun: { value: sun }, uBed: { value: ctx.gravelTile }, uLamps: { value: REFLECTED_LAMPS },
     },
     vertexShader: /* glsl */ `
       varying vec2 vOffset;
@@ -60,78 +48,45 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
       uniform vec3 uAtmo;
       uniform vec3 uSun;
       uniform vec3 uLamps[${REFLECTED_LAMPS.length}];
-      ${NOISE}
-      // Slope of a few crossing swells, plus rings spreading from the falling water.
-      vec2 slope(vec2 p, float t, float fall) {
-        vec2 s = vec2(0.);
-        s += vec2(.82, .57) * cos(dot(p, vec2(.82, .57)) * 1.7 + t * 1.1) * .040;
-        s += vec2(-.45, .89) * cos(dot(p, vec2(-.45, .89)) * 2.9 - t * 1.5) * .036;
-        s += vec2(.98, -.2) * cos(dot(p, vec2(.98, -.2)) * 5.3 + t * 2.1 + sin(p.y * 1.3)) * .026;
-        vec2 q = p * 2.2 + vec2(t * .35, -t * .28);
-        float n = noise(q);
-        s += (vec2(noise(q + vec2(.12, 0.)), noise(q + vec2(0., .12))) - n) * .42;
-        vec2 away = p - vec2(vRadius - ${SPOUT_REACH.toFixed(2)}, 0.);
-        s += normalize(away + 1e-4) * cos(fall * 8.5 - t * 6.) * .24 * exp(-fall * .62) * smoothstep(.12, .5, fall);
-        return s;
-      }
-      float basin(vec2 p) {
-        return .14 + 1.75 * smoothstep(0., -3.4, length(p) - vRadius);
-      }
-      // Rounded river stones. Returns tone in x and the distance to the joint in y.
-      vec2 pebbles(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
-        float best = 8., next = 8., tone = 0.;
-        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-          vec2 g = vec2(x, y);
-          float h = hash(i + g);
-          float d = length(g + .5 + .36 * vec2(cos(h * 40.), sin(h * 57.)) - f);
-          if (d < best) { next = best; best = d; tone = h; } else next = min(next, d);
-        }
-        return vec2(tone, next - best);
-      }
-      float caustics(vec2 p, float t) {
-        vec2 q = p + .5 * vec2(sin(p.y * 1.1 + t), cos(p.x * 1.2 - t * .8));
-        float a = abs(sin(q.x * 1.7 + 1.3 * sin(q.y * 1.4 + t * .7)));
-        float b = abs(sin(q.y * 1.9 + 1.3 * sin(q.x * 1.3 - t * .6)));
-        return pow(max(0., 1. - min(a, b)), 7.);
-      }
+      ${WATER_NOISE_GLSL}
+      ${WATER_SURFACE_GLSL}
       void main() {
         vec2 p = vOffset;
         float t = uClock;
-        float edge = length(p) - vRadius;
-        float fall = distance(p, vec2(vRadius - ${SPOUT_REACH.toFixed(2)}, 0.));
         vec3 away = cameraPosition - vWorld;
         float reach = length(away);
         vec3 eye = away / reach;
-        // Fine waves settle with distance, so far pools do not shimmer.
-        vec2 tilt = slope(p, t, fall) * (1. - .72 * smoothstep(14., 70., reach));
-        vec3 n = normalize(vec3(-tilt.x, 1., -tilt.y));
-
-        // Bend the sight line and follow it to the stones on the floor.
-        vec3 down = refract(-eye, n, .75);
-        vec2 run = down.xz / max(.35, -down.y);
-        vec2 bedAt = p + run * basin(p);
-        float deep = basin(bedAt);
-        bedAt = p + run * deep;
-        vec2 cell = bedAt * 2.1 + .55 * vec2(noise(bedAt * 1.7), noise(bedAt * 1.7 + 9.));
-        vec2 stone = pebbles(cell);
-        float fine = 1. - smoothstep(.12, .55, length(fwidth(cell)));
-        vec3 bed = mix(vec3(.30, .33, .29), vec3(.70, .63, .50), stone.x);
-        bed = mix(bed, vec3(.36, .52, .44), step(.72, fract(stone.x * 7.)));
-        bed *= mix(.92, mix(.56, 1.06, smoothstep(0., .34, stone.y)), fine);
         float day = 1. - uNight;
-        float web = caustics(bedAt, t * .9) * (1. - smoothstep(24., 60., reach));
-        bed *= .86 + web * (1.5 * day + .25) * (1. - .32 * deep / 1.9);
 
-        // Each terrace keeps its own mineral hue.
+        // 대나무가 있는 동쪽에서 안쪽으로 흐른다. 낙수 파문은 잔결과 같은 법선으로 바닥과 반사를 흔든다.
+        vec2 impact = p - vec2(vRadius - ${SPOUT_REACH.toFixed(2)}, 0.);
+        bool pail = vRadius < 1.;
+        float fall = pail ? 20. : length(impact);
+        float detail = 1. - smoothstep(14., 65., reach);
+        WaterRipples waves = waterRipples(vec2(-p.x, p.y), t * .58, reach);
+        float rings = cos(fall * 8.5 - t * 6. + .48 * waves.swell) * exp(-fall * .62);
+        waves.tilt *= vec2(-.62, .62);
+        waves.tilt += impact / max(fall, .001) * rings * .24 * smoothstep(.12, .5, fall);
+        waves.tilt *= .28 + .72 * detail;
+        vec3 n = normalize(vec3(-waves.tilt.x, 1., -waves.tilt.y));
+
+        // 탕마다 다른 광물빛이 남는다. 얕은 돌턱은 따뜻하게, 깊은 곳은 작은 자갈이 흐려지게 한다.
+        float bank = vRadius - length(p);
+        float deep = smoothstep(.0, 3.4, bank + waves.swell * .12);
         float terrace = clamp((vLevel - 2.) / 6., 0., 1.);
         vec3 body = mix(vec3(.004, .33, .42), vec3(.010, .40, .22), terrace);
         vec3 lit = mix(vec3(.05, .66, .64), vec3(.12, .68, .36), terrace);
-        float path = deep * (1. + .55 * length(run));
-        vec3 clear = exp(-path * mix(vec3(1.45, .42, .40), vec3(1.25, .36, .70), terrace));
-        float cloud = noise(p * .32 + vec2(t * .05, -t * .04)) * .6 + noise(p * .9 - t * .06) * .4;
-        vec3 mineral = mix(body, lit, .06 + .26 * cloud + .30 * (1. - deep / 1.9));
-        vec3 col = bed * clear + mineral * (1. - clear);
+        float cloud = vnoise(p * .32 + vec2(t * .05, -t * .04)) * .6 + vnoise(p * .9 - t * .06) * .4;
+        vec3 mineral = mix(body, lit, .06 + .26 * cloud + .30 * (1. - deep));
+        float glimmer = smoothstep(.16, .86, waves.swell + .26 * waves.fleck) * detail;
+        vec3 light = mix(vec3(1.08, 1.13, 1.20), vec3(.98, 1.22, .91), terrace);
+        light *= .93 + .26 * glimmer + .14 * rings;
+        vec3 col = waterBed(vLocal.xz, waves, .95 - deep * .54, mineral, light);
+
+        // 물통 아래로는 나무 바닥이 비치고 가장자리를 따라 그늘이 진다.
+        if (pail) {
+          col = mix(vec3(.24, .18, .09), mineral, .68) * (.83 + .2 * smoothstep(0., .1, bank) + .16 * glimmer);
+        }
 
         // The bath house shades the corner under its eaves.
         float eaves = smoothstep(2.8, 3.8, p.y) * (1. - smoothstep(4.2, 5.8, abs(p.x))) * (1. - step(3., vLevel));
@@ -139,13 +94,13 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
         col = mix(col, col * vec3(1.25, .74, .55) + vec3(.05, .012, 0.), uSunset * .55);
         col *= mix(vec3(1.), vec3(.13, .30, .46), uNight);
         // 빛나는 버섯 사이에서 물도 옅게 빛을 머금는다.
-        col += uNight * mix(vec3(.004, .085, .125), vec3(.006, .095, .075), terrace) * (.55 + .7 * cloud + .5 * web);
+        col += uNight * mix(vec3(.004, .085, .125), vec3(.006, .095, .075), terrace) * (.55 + .7 * cloud + .5 * glimmer);
 
         float fresnel = .02 + .62 * pow(clamp(1. - dot(n, eye), 0., 1.), 4.6);
         vec3 bounce = reflect(-eye, normalize(n * vec3(1.6, 1., 1.6)));
         vec3 sky = mix(uAtmo, mix(vec3(.17, .43, .82), vec3(.012, .022, .06), uNight), smoothstep(.08, .75, bounce.y));
-        vec3 woods = mix(vec3(.10, .20, .075), vec3(.008, .020, .022), uNight) * (.75 + .5 * noise(vec2(atan(bounce.z, bounce.x) * 7., bounce.y * 5.)));
-        vec3 mirror = mix(woods, sky, smoothstep(.10, .34, bounce.y + .07 * noise(vec2(atan(bounce.z, bounce.x) * 11., 2.))));
+        vec3 woods = mix(vec3(.10, .20, .075), vec3(.008, .020, .022), uNight) * (.75 + .5 * vnoise(vec2(atan(bounce.z, bounce.x) * 7., bounce.y * 5.)));
+        vec3 mirror = mix(woods, sky, smoothstep(.10, .34, bounce.y + .07 * vnoise(vec2(atan(bounce.z, bounce.x) * 11., 2.))));
         col = mix(col, mirror, fresnel * (1. - .35 * eaves));
 
         float glint = pow(max(0., dot(bounce, normalize(uSun))), 260.) * 2.6 + pow(max(0., dot(bounce, normalize(uSun))), 40.) * .10;
@@ -161,10 +116,12 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
         }
 
         // Lapping line, bubbles under the spout and a drifting film of mist.
-        float lap = smoothstep(-.30, -.04, edge + .13 * noise(p * 2.6 + t * .35) - .05 * sin(t * 1.1 + p.x));
-        float froth = (1. - smoothstep(.10, .62, fall + .28 * noise(p * 7. + vec2(t * 1.7, -t)))) * (.6 + .4 * noise(p * 16. - t * 2.));
-        float white = max(lap * .55, froth * .92);
-        float mist = smoothstep(.42, .86, noise(p * .42 + vec2(t * .13, t * .05)) * .65 + noise(p * 1.1 - vec2(t * .09, t * .12)) * .35);
+        float lap = pail ? .2 * (1. - smoothstep(.0, .018, bank)) : waterWash(1. - bank * .31, waves);
+        float froth = 1. - smoothstep(.08, .54, fall + .14 * waves.fleck);
+        float bubbles = vnoise(impact * 18. - vec2(t * 2., t * 1.4));
+        float white = max(lap * .78, froth * (.28 + .62 * bubbles));
+        white += .20 * smoothstep(.37, .82, rings) * smoothstep(.15, .36, fall) * bubbles;
+        float mist = smoothstep(.42, .86, vnoise(p * .42 + vec2(t * .13, t * .05)) * .65 + vnoise(p * 1.1 - vec2(t * .09, t * .12)) * .35);
         white = max(white, mist * (.05 + .13 * pow(clamp(1. - eye.y, 0., 1.), 2.)));
         vec3 foam = mix(mix(vec3(.93, 1., .97), vec3(1., .80, .62), uSunset * .6), vec3(.20, .30, .42), uNight);
         col = mix(col, foam, white);
@@ -174,10 +131,11 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
       }
     `,
   });
-  const mesh = new InstancedMesh(new CircleGeometry(1, 64), material, POOLS.length);
+  const surfaces = [...POOLS, PAIL_WATER];
+  const mesh = new InstancedMesh(new CircleGeometry(1, 64), material, surfaces.length);
   const pose = new Object3D();
   pose.rotation.x = -Math.PI / 2;
-  POOLS.forEach(({ x, z, level, r }, i) => {
+  surfaces.forEach(({ x, z, level, r }, i) => {
     pose.position.set(x, level, z);
     pose.scale.setScalar(r);
     pose.updateMatrix();
@@ -188,14 +146,17 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
 
 /** 대나무 끝에서 탕으로 떨어지는 물줄기. */
 export function spoutFalls(ctx: RegionStageContext, clock: { value: number }): InstancedMesh {
-  const height = 1.62;
-  const geometry = new CylinderGeometry(1, 1, 1, 10, 10, true);
+  // 블렌더 단면. 같은 시간 간격으로 나눈 고리들이 중력에 따라 벌어진다.
+  const flight = 0.20;
+  const geometry = new CylinderGeometry(1, 1, 1, 12, 12, true);
   const pos = geometry.getAttribute("position");
+  const uv = geometry.getAttribute("uv");
   for (let i = 0; i < pos.count; i++) {
-    const drop = 0.5 - pos.getY(i);
-    // 흐름은 앞으로 밀려 나오다 가늘어지고, 수면 가까이에서 다시 퍼진다.
-    const r = 0.115 - 0.045 * Math.sin(Math.PI * Math.min(1, drop * 1.35)) + 0.05 * drop ** 5;
-    pos.setXYZ(i, -0.20 * Math.sqrt(drop) + pos.getX(i) * r, height * (1 - drop), pos.getZ(i) * r * 1.15);
+    const t = 0.5 - pos.getY(i);
+    const a = uv.getX(i) * Math.PI * 2;
+    const radius = (0.065 + 0.05 * (1 - t) ** 3 + 0.048 * t ** 12)
+      * (1 + 0.09 * Math.cos(a * 3 + t * 3) + 0.06 * Math.cos(a * 2 - t));
+    pos.setXYZ(i, -flight * t + pos.getX(i) * radius, 1.62 * (1 - 0.1 * t - 0.9 * t * t), pos.getZ(i) * radius * 1.15);
   }
   geometry.computeVertexNormals();
   const material = new ShaderMaterial({
@@ -203,30 +164,38 @@ export function spoutFalls(ctx: RegionStageContext, clock: { value: number }): I
     depthWrite: false,
     uniforms: { uClock: clock, uNight: ctx.uniforms.uNight, uSunset: ctx.uniforms.uSunset },
     vertexShader: /* glsl */ `
-      varying vec2 vFlow;
+      varying vec3 vFlow;
       varying float vFacing;
+      uniform float uClock;
       void main() {
-        vFlow = uv;
-        vec4 view = modelViewMatrix * instanceMatrix * vec4(position, 1.);
+        float angle = 6.283185 * uv.x;
+        vFlow = vec3(sin(angle), cos(angle), 1. - uv.y);
+        vec3 jet = position;
+        float drift = sin(vFlow.z * 14. - uClock * 8.);
+        jet.xz += vFlow.xy * (drift * .006 * sin(3.14159 * vFlow.z));
+        vec4 view = modelViewMatrix * instanceMatrix * vec4(jet, 1.);
         vFacing = abs(dot(normalize(normalMatrix * normal), normalize(view.xyz)));
         gl_Position = projectionMatrix * view;
       }
     `,
     fragmentShader: /* glsl */ `
-      varying vec2 vFlow;
+      varying vec3 vFlow;
       varying float vFacing;
       uniform float uClock;
       uniform float uNight;
       uniform float uSunset;
-      ${NOISE}
+      ${WATER_NOISE_GLSL}
       void main() {
-        float drop = clamp(1. - vFlow.y, 0., 1.);
-        float strand = noise(vec2(vFlow.x * 14., sqrt(drop) * 9. - uClock * 6.5)) * .6
-          + noise(vec2(vFlow.x * 31., sqrt(drop) * 20. - uClock * 11.)) * .4;
-        float white = smoothstep(.42, .78, strand + drop * .20) * .8 + (1. - vFacing) * .35;
-        vec3 col = mix(vec3(.30, .78, .80), vec3(.95, 1., 1.), clamp(white, 0., 1.));
+        // 가느다란 물줄기 안쪽은 맑고 외곽과 떨어지는 물방울만 햇빛을 받는다.
+        float drop = vFlow.z;
+        float travel = drop * 9. - uClock * 5.6;
+        vec3 strand = waveNoise(vec2(vFlow.x * 2.6 + vFlow.y, travel));
+        float beads = vnoise(vec2(vFlow.y * 4.8 - vFlow.x, travel * 2.3) + strand.x * .32);
+        float rim = 1. - smoothstep(.04, .83, vFacing);
+        float white = clamp(.12 + rim * .55 + .14 * strand.x + .36 * smoothstep(.56, .92, beads) + .28 * pow(drop, 8.), 0., 1.);
+        vec3 col = mix(vec3(.18, .68, .68), vec3(.95, 1., 1.), white);
         col = mix(col, vec3(1., .72, .48), uSunset * .3) * mix(vec3(1.), vec3(.22, .32, .46), uNight);
-        gl_FragColor = vec4(col, .46 + .46 * clamp(white, 0., 1.));
+        gl_FragColor = vec4(col, .39 + .52 * white);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -235,7 +204,7 @@ export function spoutFalls(ctx: RegionStageContext, clock: { value: number }): I
   const mesh = new InstancedMesh(geometry, material, POOLS.length);
   const pose = new Object3D();
   POOLS.forEach(({ x, z, level, r }, i) => {
-    pose.position.set(x + r - 2.32, level - 0.04, z);
+    pose.position.set(x + r - SPOUT_REACH + flight, level - 0.04, z);
     pose.updateMatrix();
     mesh.setMatrixAt(i, pose.matrix);
   });
@@ -276,15 +245,15 @@ export function steam(ctx: RegionStageContext, clock: { value: number }): Instan
       uniform float uSnow;
       uniform float uNight;
       uniform float uSunset;
-      ${NOISE}
+      ${WATER_NOISE_GLSL}
       void main() {
         float y = clamp(vPoint.y, 0., 1.);
         float x = vPoint.x - .5;
         // Two rolling layers fold the plume into soft billows instead of a ribbon.
         vec2 q = vec2(x * 3.2 + vSeed, y * 3.4 - vTime * 1.9);
-        float roll = noise(q);
+        float roll = vnoise(q);
         x += (roll - .5) * (.16 + .34 * y);
-        float puff = noise(vec2(x * 5.5 - vSeed, y * 5.2 - vTime * 2.6) + roll * 1.3);
+        float puff = vnoise(vec2(x * 5.5 - vSeed, y * 5.2 - vTime * 2.6) + roll * 1.3);
         float width = .13 + .27 * y;
         float body = 1. - smoothstep(width * .15, width, abs(x));
         float density = body * smoothstep(0., .10, y) * pow(1. - y, 1.25) * smoothstep(.16, .82, puff * .75 + body * .35);
