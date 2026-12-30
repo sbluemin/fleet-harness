@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { bindFleet, bindFleetForTest, getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,11 +14,11 @@ import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-
 import { useConsoleState } from "../core/client/src/hooks/use-store.js";
 import { getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "../core/client/src/chrome/rail/rail-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry, type FeatureRegistry } from "../core/client/src/integration/feature-registry.js";
-import { closeObjectiveSearch, getState, openObjectiveSearch, setState } from "../core/client/src/integration/store.js";
+import { closeObjectiveSearch, openObjectiveSearch, getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
 import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { bindScreenSlotsForTest } from "../core/client/src/runtime/screen-runtime.js";
-import { bindActiveServerController, bindActiveServerForTest, createActiveServerController } from "../core/client/src/runtime/server-bucket.js";
+
 import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { GlobalPluginsEntry } from "../features/commodore/client/commodore-plugins.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
@@ -198,7 +199,7 @@ function setupShellHarness() {
 
   const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
   cleanups.push(() => store.dispose());
-  cleanups.push(bindActiveServerForTest(store));
+  cleanups.push(bindFleetForTest(store));
 
   const consoleEvents = { subscribe: () => () => {}, onReconnect: () => () => {} };
   cleanups.push(installCommodoreState({
@@ -263,7 +264,7 @@ function setupShellHarness() {
             <GlobalPluginsEntry />
           </div>
           <ConversationStage
-            state={getState()}
+            state={getServerConsoleState(getFleetLead())}
             insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
             language="en"
             objectiveRecordKinds={[]}
@@ -489,11 +490,9 @@ describe("plugin stage shell integration", () => {
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const controller = createActiveServerController(serverRegistry);
-    const unbindController = bindActiveServerController(controller);
+    const unbindController = bindFleet(serverRegistry);
     cleanups.push(() => {
       unbindController();
-      controller.dispose();
       serverRegistry.disposeAll();
     });
 
@@ -611,7 +610,7 @@ describe("plugin stage shell integration", () => {
 
     const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => store.dispose());
-    cleanups.push(bindActiveServerForTest(store));
+    cleanups.push(bindFleetForTest(store));
 
     hydrateGlobalSettings({
       experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
@@ -639,7 +638,7 @@ describe("plugin stage shell integration", () => {
       } as never,
     ]);
     setZoneCommodore(cmdAlpha);
-    setState({
+    setServerConsoleState(getFleetLead(), {
       objectiveRecords: [
         {
           id: "obj-beta",
@@ -717,22 +716,22 @@ describe("plugin stage shell integration", () => {
     clickOption("Beta Camp");
     expect(focusObjective).toHaveBeenCalledTimes(1);
     expect(focusObjective).toHaveBeenCalledWith(cmdBeta, "obj-beta");
-    expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch("mem-beta"); });
     clickOption("mem-beta");
     expect(focusObjective).toHaveBeenCalledTimes(2);
     expect(focusObjective).toHaveBeenLastCalledWith(cmdBeta, "obj-beta");
-    expect(getState().activeObjectiveId).toBe("obj-beta");
-    expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).nestedBodySelection["obj-beta"]).toBe("mem-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     // 2. Console context: world focus ports must not fire while console selection and browser space sync still work.
     worldActiveRef.current = false;
     focusCommodore.mockClear();
     focusObjective.mockClear();
-    act(() => { setState({ activeObjectiveId: null, nestedBodySelection: {} }); });
+    act(() => { setServerConsoleState(getFleetLead(), { activeObjectiveId: null, nestedBodySelection: {} }); });
 
     act(() => { openObjectiveSearch(); });
     clickOption("Alpha Commodore");
@@ -742,14 +741,14 @@ describe("plugin stage shell integration", () => {
     act(() => { openObjectiveSearch(); });
     clickOption("Beta Camp");
     expect(focusObjective).not.toHaveBeenCalled();
-    expect(getState().activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     act(() => { openObjectiveSearch("mem-beta"); });
     clickOption("mem-beta");
     expect(focusObjective).not.toHaveBeenCalled();
-    expect(getState().activeObjectiveId).toBe("obj-beta");
-    expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
+    expect(getServerConsoleState(getFleetLead()).nestedBodySelection["obj-beta"]).toBe("mem-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     // Admiral is always listed and searchable in both languages.
@@ -816,11 +815,9 @@ describe("plugin stage shell integration", () => {
     cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const controller = createActiveServerController(serverRegistry);
-    const unbindController = bindActiveServerController(controller);
+    const unbindController = bindFleet(serverRegistry);
     cleanups.push(() => {
       unbindController();
-      controller.dispose();
       serverRegistry.disposeAll();
     });
 
@@ -891,7 +888,7 @@ describe("plugin stage shell integration", () => {
 
     const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => store.dispose());
-    cleanups.push(bindActiveServerForTest(store));
+    cleanups.push(bindFleetForTest(store));
 
     hydrateGlobalSettings({
       experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
@@ -976,7 +973,7 @@ describe("plugin stage shell integration", () => {
           <FeatureRegistryProvider value={registry}>
             <ConversationShellHost />
             <ConversationStage
-              state={getState()}
+              state={getServerConsoleState(getFleetLead())}
               insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
               language="en"
               objectiveRecordKinds={[]}
@@ -1084,11 +1081,9 @@ describe("plugin stage shell integration", () => {
     const fake = createFakeScreenSlots({ connections: [conn], withPages: false });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
     const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const controller = createActiveServerController(serverRegistry);
-    const unbindController = bindActiveServerController(controller);
+    const unbindController = bindFleet(serverRegistry);
     cleanups.push(() => {
       unbindController();
-      controller.dispose();
       serverRegistry.disposeAll();
     });
 

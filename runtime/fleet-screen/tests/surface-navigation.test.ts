@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openChatFile } from "../core/client/src/integration/chat-file.js";
 import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
@@ -8,7 +9,7 @@ import { createHostCapabilities, createHostPaneTargetPorts } from "../core/clien
 import { landPaneTarget, type PaneTargetBinding } from "../core/client/src/chrome/pane/pane-target.js";
 import { getPaneStoreSnapshot, __resetPaneStoreForTests } from "../core/client/src/chrome/pane/pane-store.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
-import { getState, setState, setActiveObjective, applyObjectiveRemoved } from "../core/client/src/integration/store.js";
+import { setActiveObjective, applyObjectiveRemoved, getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 import { prepareCommodoreRemovalStage } from "../core/client/src/integration/commodore-deletion.js";
 import { bindConsoleNavigate } from "../core/client/src/integration/console-location.js";
 import { searchRailPanels } from "../core/client/src/integration/objective-search.js";
@@ -84,7 +85,7 @@ it("reads an unregistered objective theater as the owning commodore's registered
   const commodore = (commodoreId: string, theaterIds: readonly string[]) => ({
     commodoreId, label: commodoreId, theaters: theaterIds.map((theaterId) => ({ theaterId, label: theaterId, status: "available" as const })), active: false, run: { phase: "off" as const, totals: EMPTY_RUN_TOTALS },
   });
-  setState({ activeObjectiveId: null, objectiveRecords: [] });
+  setServerConsoleState(getFleetLead(), { activeObjectiveId: null, objectiveRecords: [] });
   replaceCommodoreList([
     commodore("owner-a", ["shared"]),
     commodore("owner-b", ["shared"]),
@@ -108,26 +109,26 @@ it("reads an unregistered objective theater as the owning commodore's registered
   expect(getViewedTheaterId()).toBe("shared");
   closeConversationSurface();
   const stored = { id: "stored-record", commodoreId: "owner-a", theaterId: "9c56bd5e5148", title: "Stored", ts: { createdAt: 1, updatedAt: 1 } };
-  setState({ objectiveRecords: [stored], activeObjectiveId: stored.id });
+  setServerConsoleState(getFleetLead(), { objectiveRecords: [stored], activeObjectiveId: stored.id });
   expect(getViewedTheaterId()).toBe("shared");
   expect(isCommodoreConversationSelected("owner-a")).toBe(true);
 });
 
 // 기존 이동 검사는 삭제 뒤 늦게 실행되는 기본 선택이 다른 수신자를 활성화하는 경계를 지나지 않는다.
 it("keeps a deleted conversation's stage empty until an explicit conversation is opened", () => {
-  const before = getState();
+  const before = getServerConsoleState(getFleetLead());
   try {
-    setState({});
+    setServerConsoleState(getFleetLead(), {});
     openConversationSurface("commodore", { commodoreId: "deleted-owner" });
     prepareCommodoreRemovalStage("deleted-owner");
     expect(getConversationSurface()).toBeNull();
     expect(isConversationStageEmpty()).toBe(true);
     // 이전 render의 effect나 기본 선택은 명시적으로 비운 무대를 다시 채우지 못한다.
     setActiveObjective("other-owner-objective", { fromStage: true });
-    expect(getState().activeObjectiveId).toBeNull();
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBeNull();
     setActiveObjective("chosen-objective");
     expect(isConversationStageEmpty()).toBe(false);
-    expect(getState().activeObjectiveId).toBe("chosen-objective");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("chosen-objective");
 
     clearConversationStage();
     openConversationSurface("commodore", { commodoreId: "chosen-owner" });
@@ -136,30 +137,30 @@ it("keeps a deleted conversation's stage empty until an explicit conversation is
     closeConversationSurface();
     setActiveObjective(null);
     setActiveObjective("remaining-objective", { fromStage: true });
-    expect(getState().activeObjectiveId).toBe("remaining-objective");
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("remaining-objective");
 
     const target = { id: "target-objective", commodoreId: "deleted-owner", theaterId: "a", title: "Target", ts: { createdAt: 1, updatedAt: 1 } };
     const other = { ...target, id: "other-objective", commodoreId: "other-owner", title: "Other" };
-    setState({ objectiveRecords: [target, other] });
+    setServerConsoleState(getFleetLead(), { objectiveRecords: [target, other] });
     setActiveObjective(target.id);
     prepareCommodoreRemovalStage(other.commodoreId);
-    expect(getState().activeObjectiveId).toBe(target.id);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(target.id);
     expect(isConversationStageEmpty()).toBe(false);
     // removing는 목표 제거 전 들어온다. 삭제 버튼을 누른 창이 아니어도 소유자를 잃기 전에 비운다.
     prepareCommodoreRemovalStage(target.commodoreId);
     applyObjectiveRemoved(target.id);
     setActiveObjective(other.id, { fromStage: true });
-    expect(getState().objectiveRecords).toEqual([other]);
-    expect(getState().activeObjectiveId).toBeNull();
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([other]);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBeNull();
     expect(isConversationStageEmpty()).toBe(true);
     // 사령관 삭제 신호 없는 보통 목표 제거는 기존 기본 선택을 그대로 허용한다.
-    setState({ objectiveRecords: [target, other] });
+    setServerConsoleState(getFleetLead(), { objectiveRecords: [target, other] });
     setActiveObjective(target.id);
     applyObjectiveRemoved(target.id);
     setActiveObjective(other.id, { fromStage: true });
-    expect(getState().activeObjectiveId).toBe(other.id);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(other.id);
     expect(isConversationStageEmpty()).toBe(false);
-  } finally { resumeConversationStage(); setState(before); }
+  } finally { resumeConversationStage(); setServerConsoleState(getFleetLead(), before); }
 });
 
 it("keeps file coordinates separate from schemes and absolute-path classification", () => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { act } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,22 +113,19 @@ import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-st
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
-import {
-  createFakeScreenSlots,
-  createFakeServerConnection,
-} from "../core/client/src/runtime/fake-slots.js";
+import { createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import {
   getScreenStorage,
   isScreenStorageNotBoundError,
 } from "../core/client/src/runtime/screen-runtime.js";
-import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
+
 import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workbench/client/conversation/stage-view-store.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
 import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/flow/client/command-board-store.js";
 import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
 import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 import { connectTaskforceConversation } from "../features/commodore/client/taskforce/nav.js";
-import { getState, setState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -180,7 +178,7 @@ describe("mountScreen thin vertical slice", () => {
     document.documentElement.removeAttribute("style");
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    setState({
+    setServerConsoleState(getFleetLead(), {
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
@@ -292,7 +290,7 @@ describe("mountScreen thin vertical slice", () => {
     const targetCommodoreId = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b";
     const targetObjectiveId = "obj-target-1";
     act(() => {
-      setState({
+      setServerConsoleState(getFleetLead(), {
         objectiveRecords: [{
           id: targetObjectiveId,
           commodoreId: targetCommodoreId,
@@ -311,14 +309,14 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
     expect(getActiveStageViewId()).toBeNull();
     expect(getConversationSurface()).toBeNull();
-    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(targetObjectiveId);
 
     act(() => { openCommandBoard(); });
     expect(isCommandBoardOpen()).toBe(true);
     act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
     // Flow is the chat window's page, so the center can move without closing it.
     expect(isCommandBoardOpen()).toBe(true);
-    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(targetObjectiveId);
 
     unmountActive();
     closeCommandBoard();
@@ -348,7 +346,7 @@ describe("mountScreen thin vertical slice", () => {
     const browserSurface = { connectionId: homeConnectionId, surfaceId: "global" };
 
     act(() => {
-      setState({
+      setServerConsoleState(getFleetLead(), {
         objectiveRecords: [{
           id: targetObjectiveId,
           commodoreId: targetCommodoreId,
@@ -375,7 +373,7 @@ describe("mountScreen thin vertical slice", () => {
     });
 
     expect(isCommandBoardOpen()).toBe(true);
-    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe(targetObjectiveId);
     expect(bundle.pages!.selectedSpaces.at(-1)).toEqual({
       surface: browserSurface,
       spaceId: `commodore:${targetCommodoreId}`,
@@ -504,7 +502,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(readStoredOuterWidth(null)).toBe(412);
     expect(getStoredPaneWidth("files")).toBe(360);
     expect(getRailStoreSnapshot().activePanelId).toBe("git");
-    expect(getState().notificationPreferences.globalMute).toBe(true);
+    expect(getServerConsoleState(getFleetLead()).notificationPreferences.globalMute).toBe(true);
     expect(localGetSpy).not.toHaveBeenCalled();
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(bundle.storage.reads.length).toBeGreaterThan(0);
@@ -763,7 +761,7 @@ describe("mountScreen thin vertical slice", () => {
     // Mount-local monitoring_read_only notice (no window CustomEvent needed)
     const dispatchSpy = vi.spyOn(window, "dispatchEvent");
     await act(async () => {
-      await getActiveServer()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
+      await getFleetLead()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
     });
     expect(root.querySelector(".screen-readonly-notice")?.textContent).toContain("read-only (monitoring)");
     expect(dispatchSpy.mock.calls.some(([ev]) => ev.type === "fleet-screen:monitoring-readonly")).toBe(false);
@@ -814,7 +812,7 @@ describe("mountScreen thin vertical slice", () => {
 
     expect(root.querySelector(".screen-server-bar")).toBeNull();
     expect(appMock.registry).not.toBeNull();
-    act(() => { appMock.registry!.select("srv-b"); });
+    act(() => { appMock.registry!.openFleet("srv-b"); });
     await flushUi();
 
     // M1-나: Alpha의 core:sse 스트림은 전환 시 닫히지 않고 백그라운드 유지, Beta는 자기 1스트림을 연다.
@@ -835,14 +833,14 @@ describe("mountScreen thin vertical slice", () => {
       }));
     });
     await flushUi();
-    expect(getState().objectiveRecords).toEqual([]);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).not.toContain("Background Alpha Task");
 
     // Alpha로 되돌아가면 중복 SSE 열기 없이 백그라운드 갱신이 즉시 보인다.
-    act(() => { appMock.registry!.select("srv-a"); });
+    act(() => { appMock.registry!.openFleet("srv-a"); });
     await flushUi();
     expect(connA.openStreams.size).toBe(1);
-    expect(getState().objectiveRecords.map((rec) => rec.title)).toContain("Background Alpha Task");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((rec) => rec.title)).toContain("Background Alpha Task");
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Background Alpha Task");
 
     unmountActive();
@@ -907,7 +905,7 @@ describe("mountScreen thin vertical slice", () => {
       }));
     });
     await flushUi();
-    expect(getState().objectiveRecords.map((r) => r.title)).toContain("Recovered after reopen");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((r) => r.title)).toContain("Recovered after reopen");
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Recovered after reopen");
 
     // 2) open -> unauthorized -> paired() -> open => new objective:changed frame appears in screen state & DOM
@@ -929,7 +927,7 @@ describe("mountScreen thin vertical slice", () => {
       }));
     });
     await flushUi();
-    expect(getState().objectiveRecords.map((r) => r.title)).toContain("Recovered after re-pair");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords.map((r) => r.title)).toContain("Recovered after re-pair");
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Recovered after re-pair");
 
     unmountActive();
@@ -958,7 +956,7 @@ describe("mountScreen thin vertical slice", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const stream = [...conn.openStreams][0];
     expect(stream).not.toBeUndefined();
-    expect(getState().connection).toBe("live");
+    expect(getServerConsoleState(getFleetLead()).connection).toBe("live");
 
     const flickers: string[] = [];
     const observer = new MutationObserver(() => {
@@ -973,19 +971,19 @@ describe("mountScreen thin vertical slice", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 
     expect(flickers, "200ms wake must not flicker").toEqual([]);
-    expect(getState().connection).toBe("live");
-    expect(getState().connectionLostAt).toBeNull();
+    expect(getServerConsoleState(getFleetLead()).connection).toBe("live");
+    expect(getServerConsoleState(getFleetLead()).connectionLostAt).toBeNull();
     observer.disconnect();
 
     // Prolonged drop (> 2s) DOES surface banner + connectionLostAt
     act(() => { stream!.state.set("connecting"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
-    expect(getState().connection).toBe("connecting");
-    expect(getState().connectionLostAt).not.toBeNull();
+    expect(getServerConsoleState(getFleetLead()).connection).toBe("connecting");
+    expect(getServerConsoleState(getFleetLead()).connectionLostAt).not.toBeNull();
     expect(root.querySelector(".console-link-banner")).not.toBeNull();
 
     unmountActive();
-    setState({ connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
+    setServerConsoleState(getFleetLead(), { connection: "connecting", connectionLostAt: null, objectiveRecords: [] });
   });
 
   it("boots real App through mountScreen, resolves bootstrapped after delayed global settings, fetches release notes once, and opens What's New from Help menu", async () => {
@@ -1110,10 +1108,10 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
 
     // Every boot-time serverRequest fired and state.bootstrapped is true
-    expect(getState().bootstrapped).toBe(true);
-    expect(getState().objectiveRecordsHydrated).toBe(true);
-    expect(getState().releaseNotesLoading).toBe(false);
-    expect(getState().releaseNotes).toHaveLength(1);
+    expect(getServerConsoleState(getFleetLead()).bootstrapped).toBe(true);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecordsHydrated).toBe(true);
+    expect(getServerConsoleState(getFleetLead()).releaseNotesLoading).toBe(false);
+    expect(getServerConsoleState(getFleetLead()).releaseNotes).toHaveLength(1);
     expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
 
     const releaseNotesCalls = requestedPaths.filter((p) => p.startsWith("/api/v1/updates/release-notes"));
@@ -1229,7 +1227,7 @@ describe("mountScreen thin vertical slice", () => {
     const baselineMounts = appMock.mounts;
     const baselineUnmounts = appMock.unmounts;
     expect(baselineMounts - baselineUnmounts).toBe(1);
-    const storeA = getActiveServer()!;
+    const storeA = getFleetLead()!;
     expect(storeA.id).toBe("srv-m1c-a");
 
     // Retain a human-authored draft on Server A (text + attachments + quotes)
@@ -1240,13 +1238,13 @@ describe("mountScreen thin vertical slice", () => {
     }));
 
     // 1) Seamless A -> B -> A switch: ZERO additional App mounts or unmounts!
-    act(() => { appMock.registry!.select("srv-m1c-b"); });
+    act(() => { appMock.registry!.openFleet("srv-m1c-b"); });
     await flushUi();
     expect(appMock.mounts).toBe(baselineMounts);
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-m1c-b");
 
-    act(() => { appMock.registry!.select("srv-m1c-a"); });
+    act(() => { appMock.registry!.openFleet("srv-m1c-a"); });
     await flushUi();
     expect(appMock.mounts).toBe(baselineMounts);
     expect(appMock.unmounts).toBe(baselineUnmounts);
@@ -1285,7 +1283,7 @@ describe("mountScreen thin vertical slice", () => {
 
     // 4) open -> incompatible: UNMOUNTS App and resets server DTO cache, while PRESERVING retained human drafts!
     act(() => {
-      setState({
+      setServerConsoleState(getFleetLead(), {
         objectiveRecords: [{
           id: "dto-v1",
           commodoreId: "c1",
@@ -1296,7 +1294,7 @@ describe("mountScreen thin vertical slice", () => {
         bootstrapped: true,
       });
     });
-    expect(getState().objectiveRecords).toHaveLength(1);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toHaveLength(1);
 
     act(() => { connA.status.set("incompatible"); });
     await flushUi();
@@ -1304,8 +1302,8 @@ describe("mountScreen thin vertical slice", () => {
     expect(root.querySelector('[data-testid="real-app-mount"]')).toBeNull();
     expect(root.querySelector('.screen-status-shell[data-screen-state="incompatible"]')).not.toBeNull();
     // Server DTO cache cleared, human draft slot preserved untouched
-    expect(getState().objectiveRecords).toEqual([]);
-    expect(getState().bootstrapped).toBe(false);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
+    expect(getServerConsoleState(getFleetLead()).bootstrapped).toBe(false);
     expect(storeA.getRetained("test:human-draft")).toBe(draftSlot);
 
     // 5) incompatible -> reopenByUser() -> open: mounts fresh App while human draft is STILL intact!

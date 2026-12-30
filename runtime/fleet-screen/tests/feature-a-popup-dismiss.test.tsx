@@ -12,14 +12,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import { createComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
-import {
-  bindActiveServerForTest,
-  bindScreenSlotsForTest,
-  bindTestStorage,
-  createFakePageSlot,
-  createFakeScreenSlots,
-  createFakeServerConnection,
-} from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindScreenSlotsForTest, bindTestStorage, createFakePageSlot, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { getServerStorePresence } from "../core/client/src/runtime/server-presence.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
@@ -147,7 +140,7 @@ function setupHost() {
   const fakeConn = createFakeServerConnection({ id: "s1" });
   const store = createServerStore({ connection: fakeConn, screenStorage: testStorage.storage });
   cleanups.push(() => store.dispose());
-  cleanups.push(bindActiveServerForTest(store));
+  cleanups.push(bindFleetForTest(store));
 
   areaNode = document.createElement("div");
   areaNode.className = "console-area";

@@ -4,12 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  bindActiveServerForTest,
-  bindTestStorage,
-  createFakeServerConnection,
-  type BoundTestStorage,
-} from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { commodoreConversationEntries } from "../features/commodore/client/commodore-chat.js";
 import { ChatDispatchAttachments } from "../features/execution/client/agent/chat/chat-dispatch-attachments.js";
@@ -66,7 +61,7 @@ function bindPrefixedServer(options: {
   });
   const prefixedConn = { ...conn, mediaUrl: options.mediaUrl };
   const server = createServerStore({ connection: prefixedConn, screenStorage: testStorage!.storage });
-  const unbind = bindActiveServerForTest(server);
+  const unbind = bindFleetForTest(server);
   cleanups.push(() => { unbind(); server.dispose(); });
   return { conn, server };
 }

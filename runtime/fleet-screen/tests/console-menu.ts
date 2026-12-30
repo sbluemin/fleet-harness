@@ -19,12 +19,8 @@ export function consoleId(mount: ScreenTestMount | null, target: { id: string } 
   return store.id;
 }
 
-/**
- * Switch-contract fixtures select the active console through the mount's own server registry, the runtime call
- * every product switch path ends in. Tests of the switching UI itself click the real control (a commodore row or
- * the stopped-screen switcher) instead.
- */
-export function selectConsole(mount: ScreenTestMount | null, target: { id: string } | { label: string }): void {
+/** Opens another fleet through the mount's own registry, the call every access-link path ends in. */
+export function openFleet(mount: ScreenTestMount | null, target: { id: string } | { label: string }): void {
   const id = consoleId(mount, target);
-  act(() => mount!.servers.select(id));
+  act(() => mount!.servers.openFleet(id));
 }

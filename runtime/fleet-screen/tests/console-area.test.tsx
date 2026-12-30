@@ -42,21 +42,11 @@ import { ToolbarTipLayer } from "../core/client/src/chrome/toolbar/toolbar-tip.j
 import { useConsoleState } from "../core/client/src/hooks/use-store.js";
 import { dismissPopupsForStopOverlay } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
-import {
-  closeObjectiveSearch,
-  closeOnboarding,
-  openObjectiveSearch,
-  openOnboarding,
-} from "../core/client/src/integration/store.js";
-import {
-  bindScreenSlotsForTest,
-  bindScreenStorageForTest,
-  createFakeScreenSlots,
-  createFakeServerConnection,
-} from "../core/client/src/runtime/fake-slots.js";
+import { closeObjectiveSearch, closeOnboarding, openObjectiveSearch, openOnboarding } from "../core/client/src/integration/store.js";
+import { bindScreenSlotsForTest, bindScreenStorageForTest, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
-import { bindActiveServerController, createActiveServerController } from "../core/client/src/runtime/server-bucket.js";
+
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { AddHostDialog } from "../features/remote-access/client/add-host-dialog.js";
 import { PairDeviceDialog } from "../features/remote-access/client/pair-device-dialog.js";
@@ -399,7 +389,6 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       unbindActiveServer();
       unbindStorage();
       unbindSlots();
-      activeServerController.dispose();
       servers.disposeAll();
       storage.dispose();
       unbindPopupRoot();

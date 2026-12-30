@@ -5,15 +5,7 @@ import {
   isLegacyServerStorageKey,
   migrateLegacyServerStorage,
 } from "@fleet-console/screen/storage";
-import {
-  bindActiveServerForTest,
-  bindTestStorage,
-  createFakeDeviceStorage,
-  createFakeScreenSlots,
-  createFakeServerConnection,
-  createFakeSocket,
-  createSocketOpenError,
-} from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindTestStorage, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection, createFakeSocket, createSocketOpenError } from "../core/client/src/runtime/fake-slots.js";
 import { requestServer } from "../core/client/src/runtime/server-bucket.js";
 import { NoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
 import {
@@ -38,7 +30,7 @@ import {
 describe("fleet-screen Commit 1 runtime contracts", () => {
   afterEach(() => {
     vi.useRealTimers();
-    bindActiveServerForTest(null);
+    bindFleetForTest(null);
   });
 
   it("halts closed connections silently without contacting the server and recovers only on user reopen()", async () => {
@@ -239,13 +231,13 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
 
     await expect(requestServer("/api/v1/status")).rejects.toBeInstanceOf(NoActiveConnectionError);
 
-    bindActiveServerForTest(storeA);
+    bindFleetForTest(storeA);
     const inFlight = requestServer("/api/v1/objectives/records");
     const streamA = storeA.events();
     expect(streamA.state.get()).toBe("open");
 
     // Switch active server before Server A responds: A's stream stays owned by A, B receives only B's requests
-    bindActiveServerForTest(storeB);
+    bindFleetForTest(storeB);
     expect(streamA.state.get()).toBe("open");
     streamA.close();
     expect(streamA.state.get()).toBe("closed");
