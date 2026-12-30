@@ -2982,21 +2982,21 @@ export function useWorldWeatherMode(): WorldWeatherMode {
  */
 export function connectWorldStoreEvents(
   events: ClientConsoleEventsCapability,
-  explicitServer: ServerStore,
+  server: ServerStore,
 ): () => void {
-  const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket(explicitServer);
-    if (!server || bucket.disposed) return;
+  const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload, origin) => {
+    const { bucket } = resolveBucket(server);
+    if (origin !== server || bucket.disposed) return;
     handleTheWorldSseEvent(server, bucket, payload);
   });
-  const offCommodore = events.subscribe(COMMODORE_EVENT_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket(explicitServer);
-    if (!server || bucket.disposed) return;
+  const offCommodore = events.subscribe(COMMODORE_EVENT_CHANNEL, (payload, origin) => {
+    const { bucket } = resolveBucket(server);
+    if (origin !== server || bucket.disposed) return;
     handleCommodoreSseEvent(server, bucket, payload);
   });
-  const offReconnect = events.onReconnect?.(() => {
-    const { bucket, server } = resolveBucket(explicitServer);
-    if (server && !bucket.disposed && server.isOpen()) {
+  const offReconnect = events.onReconnect?.((origin) => {
+    const { bucket } = resolveBucket(server);
+    if (origin === server && !bucket.disposed && server.isOpen()) {
       void loadWorldServerState(server, bucket, { force: true });
     }
   });

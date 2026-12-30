@@ -39,7 +39,6 @@ import { closeStageView } from "../../../../features/workbench/client/conversati
 import { getConversationMachine } from "../runtime/conversation-machine.js";
 import { findServer, followFleetLead, getFleetLead } from "../runtime/fleet.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
-import { fleetLeadApi, fleetLeadEvents } from "./fleet-lead-capabilities.js";
 import { keepFleetRosters } from "./fleet-machines.js";
 import { createFleetClusters, createFleetCommodoreHost, createWorldFleetPort, homeOfObjective, installWorldFleet, readFleetCommodores, readFleetObjectiveRecords, readFleetObjectiveRuntime, sendToWorldCommodore, sendToWorldObjective, subscribeFleetCommodores, subscribeFleetObjectiveRecords } from "./world-fleet.js";
 import { getServerConsoleState } from "./store.js";
@@ -275,7 +274,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         keepFleetRosters(),
         installWorldFleet(async (server) => (await import("./world-bridge.js")).ensureMachineMetrics(server)),
         installConsoleExecution(deps),
-        admiral.install({ api: fleetLeadApi, consoleEvents: fleetLeadEvents, models: deps.models }),
+        admiral.install({ models: deps.models }),
         commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }),
         objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }),
         installQuotaClient({ settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
