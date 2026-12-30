@@ -211,7 +211,10 @@ class ZoomController {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || this.pointers.size === 2) return;
+    if (event.button !== 0) return;
+    // 칸 밖에서 떼어 pointerup 을 못 받은 지난 손짓은 새로 누를 때 버린다.
+    if (event.isPrimary) this.pointers.clear();
+    if (this.pointers.size === 2) return;
     if (!this.pointers.size) this.dragged = false;
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     this.begin();
@@ -220,6 +223,7 @@ class ZoomController {
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (!this.gesture || !this.pointers.has(event.pointerId)) return;
+    if (!event.buttons) { this.onPointerEnd(event); return; }
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const [a, b] = [...this.pointers.values()] as [Point, Point?];
     const { view, at, distance } = this.gesture;
