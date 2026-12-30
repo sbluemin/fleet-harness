@@ -92,6 +92,7 @@ export class StartStage {
   private speechX = 0;
   private speechY = 0;
   private speechFresh = true;
+  private silent = true;
   private hurryUntil = 0;
   private frame = 0;
   private last = 0;
@@ -160,9 +161,15 @@ export class StartStage {
     this.follow();
   }
 
-  speak(who: "admiral" | "commodore", visible: boolean): void {
+  /** 말하는 쪽을 정한다. `null`이면 말을 마친 것이고, 말풍선은 하던 쪽에서 흐려진다. */
+  speak(who: "admiral" | "commodore" | null): void {
+    if (who === null) {
+      this.silent = true;
+      return;
+    }
     this.speaker = who === "admiral" ? this.admiral : this.commodore;
-    if (!visible) this.speechFresh = true;
+    if (this.silent) this.speechFresh = true;
+    this.silent = false;
   }
 
   /** 얼굴이 바뀔 때 한 번 폴짝 뛴다. */

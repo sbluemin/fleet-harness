@@ -209,7 +209,7 @@ function StartScene() {
       stage.enter(step, crew, panelRef.current);
     }
   }, [crew, leaving, lifted, step]);
-  useLayoutEffect(() => { stageRef.current?.speak(line?.who ?? "admiral", line !== null); }, [line]);
+  useLayoutEffect(() => { stageRef.current?.speak(line?.who ?? null); }, [line]);
 
   // ── 장면마다의 첫마디 ──
   const helloLine = copy.hello(alias.length > 24 ? `${[...alias].slice(0, 23).join("")}…` : alias);
