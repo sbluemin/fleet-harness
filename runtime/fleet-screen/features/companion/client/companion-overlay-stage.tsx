@@ -1591,6 +1591,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             anchor={scaled(anchor, toCss)}
             workArea={scaled(bubbleArea, toCss)}
             t={t}
+            locale={resolveCompanionLocale(locale)}
+            onOpenLink={callbacks?.onOpenLink}
             onPress={(type) => { runtimeRef.current?.setBadgeHovering(false); tell({ type }); }}
             onSeen={wordsSeen}
             onPassed={wordsPassed}

@@ -14,11 +14,13 @@ import type {
   CompanionOverlayBridgeApi,
   CompanionPointerChangedPayload,
 } from "../companion-overlay";
-import { HARNESS_HOME_CONNECTION_ID } from "./transport";
+import { HARNESS_COMMODORE, HARNESS_HOME_CONNECTION_ID } from "./transport";
 
 export interface HarnessBridgeSnapshot {
   readonly talks: readonly Parameters<CompanionOverlayBridgeApi["companion"]["talk"]>[0][];
   readonly talk: AdmiralTalk;
+  /** 말풍선에서 누른 웹 링크. */
+  readonly links: readonly string[];
   readonly pointerPassthrough: boolean;
   readonly position: CompanionSavedPosition | null;
   readonly preferences: CompanionBehaviorPreferences;
@@ -59,6 +61,8 @@ export function createHarnessBridge(options: {
   readonly locale: string;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
   readonly position?: CompanionSavedPosition | undefined;
+  /** 사령관 하나를 꺼내 둔다. */
+  readonly commodoreOut?: boolean | undefined;
 }): HarnessBridgeController {
   const displayChanged = createTopic<CompanionDisplayChangedPayload>();
   const chatTargetChanged = createTopic<CompanionChatTargetChangedPayload>();
@@ -79,6 +83,7 @@ export function createHarnessBridge(options: {
   let snapshot: HarnessBridgeSnapshot = {
     talks: [],
     talk: ADMIRAL_TALK_AWAY,
+    links: [],
     pointerPassthrough: true,
     position: null,
     preferences: DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
@@ -89,6 +94,12 @@ export function createHarnessBridge(options: {
     snapshot = { ...snapshot, ...patch };
     snapshotChanged.emit(snapshot);
   };
+  const commodore = { connectionId: HARNESS_HOME_CONNECTION_ID, commodoreId: HARNESS_COMMODORE.id };
+  let commodoreTalk = ADMIRAL_TALK_AWAY;
+  const emitTalk = (): void => chatTargetChanged.emit({
+    talk: snapshot.talk,
+    ...(commodoreTalk.words ? { commodoreWords: [{ ...commodore, words: commodoreTalk.words }] } : {}),
+  });
   const resetPosition = (): void => {
     update({ position: null });
     positionReset.emit();
@@ -111,14 +122,23 @@ export function createHarnessBridge(options: {
         overlayVisible: true,
         ...(options.position ? { position: options.position } : {}),
         preferences: snapshot.preferences,
+        ...(options.commodoreOut ? { commodores: [{ ...commodore, position: { xRatio: 0.08, yRatio: 0.88 } }] } : {}),
       },
       companion: {
         async setPointerPassthrough({ passthrough }) {
           if (snapshot.pointerPassthrough !== passthrough) update({ pointerPassthrough: passthrough });
         },
         async talk(input) {
-          update({ talks: [...snapshot.talks, input], talk: stepAdmiralTalk(snapshot.talk, input.event) });
-          chatTargetChanged.emit({ talk: snapshot.talk });
+          if (input.commodoreId) {
+            const next = stepAdmiralTalk(commodoreTalk, input.event);
+            // 사령관의 퀵 입력은 여기에 없다. 누르면 말만 거둔다.
+            commodoreTalk = next.form === "away" ? next : ADMIRAL_TALK_AWAY;
+            update({ talks: [...snapshot.talks, input] });
+          } else update({ talks: [...snapshot.talks, input], talk: stepAdmiralTalk(snapshot.talk, input.event) });
+          emitTalk();
+        },
+        async openLink({ url }) {
+          update({ links: [...snapshot.links, url] });
         },
         async savePosition(position) {
           update({ position });
@@ -155,7 +175,7 @@ export function createHarnessBridge(options: {
     resetPosition,
     closeChat() {
       update({ talk: stepAdmiralTalk(snapshot.talk, { type: "close" }) });
-      chatTargetChanged.emit({ talk: snapshot.talk });
+      emitTalk();
     },
     emitDisplayChanged(next) {
       workArea = next;

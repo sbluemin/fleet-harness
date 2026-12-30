@@ -231,6 +231,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.pickImages": () => ({ files: [] }),
     "companion.pointerPressed": () => ({ pressed: false }),
     "companion.wordsShown": () => ({ ok: true }),
+    "companion.openLink": () => ({ ok: true }),
     "companion.chatReady": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
     "companion.savePosition": () => ({ ok: true }),

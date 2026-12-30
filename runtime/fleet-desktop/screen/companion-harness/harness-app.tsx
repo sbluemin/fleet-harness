@@ -16,7 +16,7 @@ import { createHarnessBridge, type HarnessBridgeController, type HarnessBridgeSn
 import "./companion-harness.css";
 import { QUICK_BUBBLE_PRESETS, QuickBubblesPreview, type QuickBubblePreset } from "./quick-bubbles-preview";
 import { replayExternalPointerExit, replayPointerExit, type ReplayEventStep } from "./replay";
-import { createHarnessTransport, HARNESS_HOME_CONNECTION_ID, type HarnessNotices, type HarnessTransportController } from "./transport";
+import { createHarnessTransport, HARNESS_COMMODORE, HARNESS_HOME_CONNECTION_ID, HARNESS_REPLIES, type HarnessNotices, type HarnessReply, type HarnessTransportController } from "./transport";
 
 type BackgroundPreset = "dark-desktop" | "light-desktop" | "wallpaper-grid" | "high-contrast";
 
@@ -118,6 +118,9 @@ export function HarnessApp() {
   const [quickReducedMotion, setQuickReducedMotion] = useState(false);
   const [quickSpotRatio, setQuickSpotRatio] = useState<{ readonly id: string; readonly xRatio: number; readonly yRatio: number } | null>(null);
   const [bgClickCount, setBgClickCount] = useState(0);
+  const [commodoreOut, setCommodoreOut] = useState(false);
+  const [replyPreset, setReplyPreset] = useState<HarnessReply>("long");
+  const [replyFixed, setReplyFixed] = useState(false);
   const quickOpenRef = useRef(false);
   quickOpenRef.current = quickOpen;
   const streamTimerRef = useRef<number | null>(null);
@@ -232,6 +235,7 @@ export function HarnessApp() {
       theme: initial.theme,
       locale: initial.locale,
       ...(quickSpotRatio ? { position: { xRatio: quickSpotRatio.xRatio, yRatio: quickSpotRatio.yRatio } } : {}),
+      commodoreOut,
       connections: multiConnectionEnabled
         ? [
             { id: HARNESS_HOME_CONNECTION_ID, kind: "home", label: "Home" },
@@ -343,7 +347,7 @@ export function HarnessApp() {
         docHandle.dispose();
       });
     };
-  }, [mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, quickSpotRatio, executePointerExitReplay]);
+  }, [mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, quickSpotRatio, commodoreOut, executePointerExitReplay]);
 
   // Propagate display, theme, and locale updates via real bridge events without remounting.
   useEffect(() => {
@@ -554,6 +558,7 @@ export function HarnessApp() {
               reducedMotion={quickReducedMotion}
               messages={quickMessages}
               withNoticeStrip={quickWithNotice}
+              speaker={commodoreOut ? HARNESS_COMMODORE.name : undefined}
             />
             {bridgeSnapshot && bridgeSnapshot.talk.form !== "away" && lastRequest?.anchor && (
               <div
@@ -701,6 +706,7 @@ export function HarnessApp() {
             </div>
           </div>
           <ul className="companion-harness-log" data-testid="harness-selection-log">
+            {bridgeSnapshot?.links.map((url, index) => <li key={`link-${index}`} data-testid="harness-opened-link">↗ {url}</li>)}
             {bridgeSnapshot?.talks.map((request, index) => (
               <li key={index}>
                 #{index + 1} {request.event.type} · {request.connectionId}{request.event.type === "pick" ? `/${request.event.notice.kind}/${request.event.notice.id}` : ""}{request.anchor ? ` @ ${request.anchor.x},${request.anchor.y}` : ""}
@@ -753,6 +759,34 @@ export function HarnessApp() {
               ))}
             </select>
           </label>
+        </section>
+
+        <section className="companion-harness-section">
+          <h2 className="companion-harness-section-title">{isKo ? "끝난 답" : "Finished Replies"}</h2>
+          <label className="companion-harness-field">
+            <span>{isKo ? "답" : "Reply"}</span>
+            <select data-testid="harness-reply-preset" value={replyPreset} onChange={(event) => setReplyPreset(event.target.value as HarnessReply)}>
+              <option value="long">{isKo ? "꾸밈이 섞인 긴 답" : "Long, mixed markdown"}</option>
+              <option value="short">{isKo ? "한 줄 답" : "One line"}</option>
+              <option value="list">{isKo ? "띄어 쓴 목록" : "Loose list"}</option>
+              <option value="table">{isKo ? "열이 많은 표" : "Wide tables"}</option>
+              <option value="fence">{isKo ? "빈 줄이 든 코드" : "Code with a blank line"}</option>
+            </select>
+          </label>
+          <div className="companion-harness-btn-row">
+            <button type="button" className="companion-harness-btn" data-testid="harness-commodore-out" data-active={commodoreOut ? "true" : "false"} onClick={() => setCommodoreOut((value) => !value)}>
+              {isKo ? "사령관 꺼내기" : "Commodore Out"}
+            </button>
+            <button type="button" className="companion-harness-btn" data-testid="harness-reply-fixed" data-active={replyFixed ? "true" : "false"} onClick={() => setReplyFixed((value) => !value)}>
+              {isKo ? "바로잡은 말" : "With Fix"}
+            </button>
+            <button type="button" className="companion-harness-btn" data-testid="harness-reply-admiral" onClick={() => transportRef.current?.reply("admiral", HARNESS_REPLIES[replyPreset], replyFixed ? 1 : 0)}>
+              {isKo ? "제독의 답" : "Admiral Reply"}
+            </button>
+            <button type="button" className="companion-harness-btn" data-testid="harness-reply-commodore" disabled={!commodoreOut} onClick={() => transportRef.current?.reply("commodore", HARNESS_REPLIES[replyPreset])}>
+              {isKo ? "사령관의 답" : "Commodore Reply"}
+            </button>
+          </div>
         </section>
 
         <section className="companion-harness-section">
@@ -1007,6 +1041,7 @@ export function HarnessApp() {
               value={quickPreset}
               onChange={(event) => applyQuickPreset(event.target.value as QuickBubblePreset)}
             >
+              <option value="markdown">{isKo ? "꾸밈이 섞인 답" : "Markdown replies"}</option>
               <option value="default3">{isKo ? "최근 3개 (기본)" : "3 messages (default)"}</option>
               <option value="long5">{isKo ? "긴 대화 5개 (3개 표시)" : "5 messages (shows 3)"}</option>
               <option value="longText">{isKo ? "긴 말 + OpenUI 카드" : "Long text + OpenUI"}</option>

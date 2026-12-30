@@ -796,6 +796,13 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.wordsShown": () => deps.companion?.wordsShown() ?? { ok: true as const },
 
+    "companion.openLink": async ({ url }) => {
+      await deps.openExternal(url).catch((error: unknown) => {
+        deps.log?.(`companion openLink failed: ${error instanceof Error ? error.message : "open_external_failed"}`);
+      });
+      return { ok: true as const };
+    },
+
     "companion.pointerPressed": () => deps.companion?.pointerPressed() ?? { pressed: false },
 
     "companion.pickImages": () => deps.companion?.pickImages() ?? { files: [] },
