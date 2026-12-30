@@ -7,12 +7,13 @@ import {
   type BridgeWindowState,
   type DesktopBridgeClient,
 } from "../bridge-client.js";
-import type { CompanionStateSnapshot } from "../../bridge/companion.js";
+import { MAX_OUT_COMMODORES, type CompanionStateSnapshot } from "../../bridge/companion.js";
 import { createDesktopStreamSender } from "../stream-sender/index.js";
 import type {
   DesktopCompanionBehavior,
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
+  DesktopOutCommodore,
   DeviceStorage,
   ManagedConsoleControls,
   ManagedRemoteStreamSender,
@@ -315,10 +316,18 @@ export function createShellSlot(
     bootstrap.companion?.flowOpen === true ? (bootstrap.companion.flowConnectionId ?? null) : null,
   );
   const companionBehavior = createSlotValue<DesktopCompanionBehavior | null>(null);
+  const outCommodores = createSlotValue<readonly DesktopOutCommodore[]>([]);
+  const applyOutCommodores = ({ commodores = [] }: CompanionStateSnapshot): void => {
+    const next = commodores.map(({ connectionId, commodoreId, away }) => ({ connectionId, commodoreId, away: away === true }));
+    if (JSON.stringify(next) !== JSON.stringify(outCommodores.get())) outCommodores.set(next);
+  };
   const applyCompanionBehavior = ({ preferences, batteryStillActive }: CompanionStateSnapshot): void => {
     if (preferences) companionBehavior.set({ preferences, batteryStillActive: batteryStillActive === true });
   };
-  void bridge.companion.getState().then(applyCompanionBehavior, () => undefined);
+  void bridge.companion.getState().then((state) => {
+    applyCompanionBehavior(state);
+    applyOutCommodores(state);
+  }, () => undefined);
   const companionEnterListeners = new Set<() => void>();
   let lastCompanionActive = false;
   const unsubCompanionState = bridge.on.companionStateChanged((next) => {
@@ -328,6 +337,7 @@ export function createShellSlot(
     companionFlowOpen.set(next.flowOpen === true);
     companionFlowConnectionId.set(next.flowOpen === true ? (next.chatConnectionId ?? null) : null);
     applyCompanionBehavior(next);
+    applyOutCommodores(next);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
     }
@@ -389,6 +399,22 @@ export function createShellSlot(
     },
     setWorldVisible(visible, active) {
       void bridge.companion.setWorldVisible(active === undefined ? { visible } : { visible, active }).catch(() => undefined);
+    },
+    outCommodores,
+    outCommodoreLimit: MAX_OUT_COMMODORES,
+    setCommodoreOut({ seat, ...input }) {
+      // 화면은 CSS px로 재고, 창은 DIP로 잰다.
+      const zoom = bridge.getZoomFactor?.() ?? 1;
+      void bridge.companion.setCommodoreOut({
+        ...input,
+        ...(seat ? { seat: { x: seat.x * zoom, y: seat.y * zoom, size: seat.size * zoom } } : {}),
+      }).catch(() => undefined);
+    },
+    onCommodoreRecalled(listener) {
+      return bridge.on.companionCommodoreRecalled(({ connectionId, commodoreId }) => listener(connectionId, commodoreId));
+    },
+    reportViewedCommodore(commodore) {
+      void bridge.companion.reportViewedCommodore({ commodore }).catch(() => undefined);
     },
     onFlowClosed(listener) {
       return bridge.on.companionFlowClosed((payload) => listener(payload?.connectionId ?? null));

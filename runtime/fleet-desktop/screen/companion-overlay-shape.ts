@@ -18,7 +18,8 @@ export function watchOverlayShape(
   area: () => CompanionWorkArea,
   send: (shape: CompanionBounds[] | "drag") => Promise<unknown>,
 ) {
-  let actor: ActorHit | null = null;
+  /** 제독과 꺼낸 사령관마다 지금 재생한 프레임의 투영. */
+  const actors = new Map<string, ActorHit>();
   let last = "";
   let frame = 0;
   let disposed = false;
@@ -41,13 +42,14 @@ export function watchOverlayShape(
       if (w > 0 && h > 0) shape.push({ x, y, width: w, height: h });
     };
     const targets = new Set<Element>();
-    const dragging = actor !== null && root.querySelector('[data-companion-dragging="true"]') !== null;
-    if (actor && !dragging) {
-      const { hitX: x, hitY: y, hitRadius: r, topY } = actor;
-      // 터치 원 너머로 모자와 구슬, 발밑 그림자가 보인다.
-      const edge = r * 1.3;
-      add(x - edge, Math.min(y - edge, topY ?? y), x + edge, y + edge);
-      for (const rect of actor.propRects ?? []) add(rect.left, rect.top, rect.right, rect.bottom);
+    const dragging = actors.size > 0 && root.querySelector('[data-companion-dragging="true"]') !== null;
+    if (actors.size > 0 && !dragging) {
+      for (const { hitX: x, hitY: y, hitRadius: r, topY, propRects } of actors.values()) {
+        // 터치 원 너머로 모자와 구슬, 발밑 그림자가 보인다.
+        const edge = r * 1.3;
+        add(x - edge, Math.min(y - edge, topY ?? y), x + edge, y + edge);
+        for (const rect of propRects ?? []) add(rect.left, rect.top, rect.right, rect.bottom);
+      }
       const sx = width / window.innerWidth;
       const sy = height / window.innerHeight;
       for (const el of root.querySelectorAll(
@@ -78,8 +80,9 @@ export function watchOverlayShape(
   observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "data-open", "data-companion-hit", "data-companion-dragging"] });
   window.addEventListener("resize", schedule);
   return {
-    onActorHitChange(hit: ActorHit | null) {
-      actor = hit;
+    onActorHitChange(hit: ActorHit | null, who = "admiral") {
+      if (hit) actors.set(who, hit);
+      else actors.delete(who);
       schedule();
     },
     dispose() {

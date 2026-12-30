@@ -17,3 +17,15 @@ body,
   overflow: hidden;
   background: transparent;
 }
+
+/* 꺼낸 사령관은 제독의 층 위에 하나씩 선다. 커서는 무대 안에서 몸과 말, 메뉴만 받는다. */
+.companion-overlay-commodore {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 메뉴와 말, 펴진 팝오버는 옆에 선 다른 몽글에 가리지 않는다. */
+.companion-overlay-commodore:has(.companion-admiral-words, .companion-admiral-ways[data-open]) { z-index: 2; }
+:is(#app, .companion-overlay-commodore):has([role="menu"]) { z-index: 3; }

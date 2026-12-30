@@ -21,7 +21,7 @@ import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type CompanionActorSize,
   type CompanionActorPoseState,
-  type CompanionAdmiralSpec,
+  type CompanionActorSpec,
   type CompanionBehaviorKind,
   type CompanionBehaviorPreferences,
   type CompanionSavedPosition,
@@ -53,6 +53,8 @@ export interface CompanionRoamConfig {
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   /** 지금 가리면 안 되는 자리(작업 영역 좌표). 스스로는 그 위에 서거나 지나지 않는다. 사람이 놓은 자리는 따른다. */
   readonly keepOut?: (() => readonly CompanionKeepOutRect[]) | undefined;
+  /** `keepOut`은 걸어갈 곳을 고를 때만 피한다. 옆에 선 몽글이 다가왔다고 자리를 옮기지는 않는다. */
+  readonly keepOutWalksOnly?: boolean | undefined;
   /** 끄는 동안 넘어갈 수 있는 변. 없으면 끌어도 작업 영역 안에 머문다. 놓으면 언제나 안으로 들어온다. */
   readonly openEdges?: (() => CompanionOpenEdges) | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
@@ -88,7 +90,7 @@ interface Point {
 }
 
 interface AdmiralState {
-  spec: CompanionAdmiralSpec;
+  spec: CompanionActorSpec;
   x: number;
   y: number;
   targetX: number;
@@ -216,7 +218,7 @@ export function computeSafeRoamBounds(
   width: number,
   height: number,
   size: CompanionActorSize = "auto",
-  outfit?: CompanionAdmiralSpec["outfit"],
+  outfit?: CompanionActorSpec["outfit"],
 ): SafeRoamBounds {
   const w = Math.max(120, Math.round(width));
   const h = Math.max(120, Math.round(height));
@@ -391,7 +393,7 @@ export interface CompanionRoamSimulation {
   /** `dragTo`는 끄는 중에 다른 모니터로 넘어갔을 때 새 작업 영역에서의 자리다. */
   setWorkArea(area: CompanionWorkArea, dragTo?: { readonly x: number; readonly y: number }): boolean;
   /** 제독의 최신 모습·상태를 반영한다. null이면 바탕화면에서 내린다. */
-  syncAdmiral(spec: CompanionAdmiralSpec | null): boolean;
+  syncAdmiral(spec: CompanionActorSpec | null): boolean;
   /** `leaving`이면 인사하지 않고, 하던 몸짓을 이어서 접어 선 자세로 돌아온다. */
   setSelected(selected: boolean, leaving?: boolean): boolean;
   /** 떠나려는 제독이 선 자세로 돌아왔는지. */
@@ -479,9 +481,9 @@ export function createCompanionRoamSimulation(
   const sampleWalkSpeed = (): number =>
     explicitWalkSpeed ?? between(preferences.motionMode === "lively" ? LIVELY_WALK_SPEED : CALM_WALK_SPEED);
 
-  /** 별 상태가 평소가 아니거나 가만히 있어야 하면 자리에 선다. */
+  /** 일하거나 답을 기다리는 등 평소가 아니거나 가만히 있어야 하면 자리에 선다. */
   const mustStand = (a: AdmiralState): boolean =>
-    reducedMotion || preferences.motionMode === "still" || a.spec.admiralStarState !== "idle";
+    reducedMotion || preferences.motionMode === "still" || a.spec.state !== "idle";
 
   const inBounds = (x: number, y: number): { readonly x: number; readonly y: number } => ({
     x: clamp(x, bounds.minX, bounds.maxX),
@@ -817,13 +819,19 @@ export function createCompanionRoamSimulation(
       if (
         prev.name === spec.name
         && prev.admiralStarState === spec.admiralStarState
+        && prev.state === spec.state
+        && prev.workStep === spec.workStep
+        && prev.needsAttention === spec.needsAttention
+        && prev.baseId === spec.baseId
+        && prev.tone === spec.tone
+        && prev.hat === spec.hat
         && prev.activity === spec.activity
         && prev.askCount === spec.askCount
         && prev.outfit === spec.outfit
-        && prev.admiralStyle.tone === spec.admiralStyle.tone
-        && prev.admiralStyle.hat === spec.admiralStyle.hat
-        && prev.admiralStyle.cape === spec.admiralStyle.cape
-        && prev.admiralStyle.trail === spec.admiralStyle.trail
+        && prev.admiralStyle?.tone === spec.admiralStyle?.tone
+        && prev.admiralStyle?.hat === spec.admiralStyle?.hat
+        && prev.admiralStyle?.cape === spec.admiralStyle?.cape
+        && prev.admiralStyle?.trail === spec.admiralStyle?.trail
       ) {
         return false;
       }

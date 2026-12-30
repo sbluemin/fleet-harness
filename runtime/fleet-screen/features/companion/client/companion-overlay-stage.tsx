@@ -41,6 +41,8 @@ import {
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
+import { createCompanionCommodoreSource, type CommodoreFeeds } from "./companion-commodore-source.js";
+import type { AdmiralSpeech } from "./admiral-speech.js";
 import { formatAdmiralFixNote } from "../../admiral/client/i18n.js";
 import { admiralReplyText, admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
@@ -52,7 +54,7 @@ import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-c
 import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
 import { WorldIcon } from "../../the-world/client/surfaces/world-icons.js";
 import { CompanionFinishedMark, CompanionFinishedText, CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
-import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
+import { getCompanionCommodoreT, getCompanionT, resolveCompanionLocale } from "./i18n.js";
 import { useFinishedWork } from "./use-finished-work.js";
 
 const OVERLAY_MARKER_EDGE_MARGIN_PX = 8;
@@ -350,6 +352,19 @@ export interface CompanionOverlayMountState {
   readonly reducedMotion?: boolean | undefined;
   /** 솜결을 호스트가 정할 때만 준다. 없으면 집 서버의 설정을 읽는다. */
   readonly avatarFuzz?: number | undefined;
+  /** 꺼낸 사령관의 서버가 끊겼다. 이름표에 적는다. */
+  readonly offline?: boolean | undefined;
+}
+
+/** 이 무대에 제독 대신 서는 사령관. 처음 띄울 때 정하고 바꾸지 않는다. */
+export interface CompanionStageCommodore {
+  readonly connectionId: string;
+  readonly commodoreId: string;
+  readonly feeds: CommodoreFeeds;
+  /** 메뉴에서 사이드바로 돌려보낸다. */
+  readonly onReturn: () => void;
+  /** 서버에 이 사령관이 더는 없다. */
+  readonly onGone: () => void;
 }
 
 export interface CompanionSeatFlight {
@@ -398,7 +413,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const visible = props.visible && !props.onDeck;
   const flight = props.flight ?? null;
   const flying = flight !== null;
-  const t = getCompanionT(locale);
+  const { commodore } = props;
+  const [commodoreName, setCommodoreName] = useState("");
+  const t = useMemo(() => commodore ? getCompanionCommodoreT(locale, commodoreName) : getCompanionT(locale), [commodore, commodoreName, locale]);
   const still = useReducedMotion(reducedMotion);
   const chatOpen = talk.form !== "away";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -770,6 +787,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
+      // 측정용 창구는 하나다. 제독의 것을 덮지 않는다.
+      exposeWindowPerf: !initial.commodore,
       onStood: () => {
         flightStood.current?.();
       },
@@ -833,7 +852,46 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     });
     waysRef.current = ways;
 
-    const source = createCompanionAdmiralSource({
+    const hearSpeech = (next: AdmiralSpeech): void => {
+      const language = resolveCompanionLocale(latestPropsRef.current.locale);
+      if (next.kind === "silent") {
+        tellRef.current({ type: "silent" });
+        return;
+      }
+      // 갑판이 걷히면 이 말이 제독 곁에 선다. 언제 걷히는지는 갑판이 알린다.
+      if (next.kind === "launched") {
+        setSpeech({ said: "", reply: next.text });
+        return;
+      }
+      if (next.kind === "relayed") {
+        // 새로 보낸 말의 답을 기다리는 동안에는 그 말을 밀어내지 않는다. 합친 답은 채팅에 있다.
+        if (latestPropsRef.current.talk.words?.phase === "sent") return;
+        setSpeech({ said: "", reply: next.text, note: formatAdmiralFixNote(next.fixes, language) });
+        tellRef.current({ type: "relayed" });
+        return;
+      }
+      const text = next.kind === "said" ? admiralSummaryLines(next.text, language).join(" ") : next.text;
+      setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { said: current.said, reply: text });
+      if (next.kind === "replied") tellRef.current({ type: "replied" });
+      // 사령관은 콘솔에서 보낸 말의 답도 곁에 띄운다. 퀵 입력에서 보낸 말은 입력창이 접으며 알린다.
+      else if (initial.commodore && latestPropsRef.current.talk.form !== "quick") tellRef.current({ type: "sent" });
+    };
+    const source = initial.commodore ? createCompanionCommodoreSource({
+      feeds: initial.commodore.feeds,
+      connectionId: initial.commodore.connectionId,
+      commodoreId: initial.commodore.commodoreId,
+      locale: initial.locale,
+      onAdmiralChanged: (actor) => {
+        runtime.syncAdmiral(actor);
+        if (actor) setCommodoreName(actor.name);
+      },
+      onNoticesChanged: (next) => {
+        runtime.setNotices(next);
+        setNotices(next);
+      },
+      onSpeech: hearSpeech,
+      onGone: () => latestPropsRef.current.commodore?.onGone(),
+    }) : createCompanionAdmiralSource({
       homeConnectionId: initial.homeConnectionId,
       serverConnectionId: initial.serverConnectionId,
       connections: initial.connections,
@@ -851,28 +909,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       onTaskCompleted: (work) => {
         if (latestPropsRef.current.talk.form === "chat") finishedRef.current.add(work, true);
       },
-      onSpeech: (next) => {
-        const language = resolveCompanionLocale(latestPropsRef.current.locale);
-        if (next.kind === "silent") {
-          tellRef.current({ type: "silent" });
-          return;
-        }
-        // 갑판이 걷히면 이 말이 제독 곁에 선다. 언제 걷히는지는 갑판이 알린다.
-        if (next.kind === "launched") {
-          setSpeech({ said: "", reply: next.text });
-          return;
-        }
-        if (next.kind === "relayed") {
-          // 새로 보낸 말의 답을 기다리는 동안에는 그 말을 밀어내지 않는다. 합친 답은 채팅에 있다.
-          if (latestPropsRef.current.talk.words?.phase === "sent") return;
-          setSpeech({ said: "", reply: next.text, note: formatAdmiralFixNote(next.fixes, language) });
-          tellRef.current({ type: "relayed" });
-          return;
-        }
-        const text = next.kind === "said" ? admiralSummaryLines(next.text, language).join(" ") : next.text;
-        setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { said: current.said, reply: text });
-        if (next.kind === "replied") tellRef.current({ type: "replied" });
-      },
+      onSpeech: hearSpeech,
       onPlanChanged: (plan, working, failed) => setBerth(readAdmiralBerth(plan, working, failed)),
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
@@ -1174,7 +1211,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     window.addEventListener("pointerdown", onWindowPointerDown, { capture: true });
     surface.addEventListener("mousedown", keepFocus);
 
-    const keepOutTimer = initial.roamConfig?.keepOut ? window.setInterval(() => runtime.leaveKeepOut(), KEEP_OUT_CHECK_MS) : undefined;
+    const keepOutTimer = initial.roamConfig?.keepOut && !initial.roamConfig.keepOutWalksOnly ? window.setInterval(() => runtime.leaveKeepOut(), KEEP_OUT_CHECK_MS) : undefined;
 
     window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
     window.addEventListener("pointerup", onWindowPointerUp);
@@ -1516,7 +1553,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
               </span>
             ) : marker.isHovered && notices.length === 0 && (
               <span className="companion-overlay-nametag" data-companion-nametag="" aria-hidden="true">
-                <span className="companion-overlay-nametag-text">{marker.name}</span>
+                <span className="companion-overlay-nametag-text">{props.offline ? t("companion.commodore.offline") : marker.name}</span>
               </span>
             )}
             {(showsMark || notices.length > 0) && (
@@ -1609,7 +1646,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             <div className="companion-overlay-menu-header">{t("companion.admiral")}</div>
             {menuItem("open-chat", t("companion.menu.openChat"), () => runtimeRef.current?.openChat("chat"),
               chatShortcut ? formatCompanionShortcutLabel(chatShortcut, usesAppleCommandKey()) : undefined)}
-            {menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
+            {!commodore && menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
             <div className="companion-overlay-menu-sep" role="separator" />
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">
@@ -1692,10 +1729,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                 <span className="companion-overlay-menu-chevron" aria-hidden="true">{opensLeft ? "◂" : "▸"}</span>
               </button>
             )}
-            {menuItem("reset-position", t("companion.menu.resetPosition"), () => {
+            {!commodore && menuItem("reset-position", t("companion.menu.resetPosition"), () => {
               if (callbacks?.onResetPosition) callbacks.onResetPosition();
               else runtimeRef.current?.resetPosition();
             })}
+            {commodore && (
+              <>
+                <div className="companion-overlay-menu-sep" role="separator" />
+                {menuItem("return", t("companion.commodore.return"), commodore.onReturn)}
+              </>
+            )}
             {callbacks?.onSnooze && (
               <>
                 <div className="companion-overlay-menu-sep" role="separator" />
@@ -1738,6 +1781,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
 
 export interface CompanionOverlayMountOptions {
   readonly transport: CompanionHostTransport;
+  /** 주면 제독이 아니라 이 사령관이 선다. */
+  readonly commodore?: CompanionStageCommodore | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;

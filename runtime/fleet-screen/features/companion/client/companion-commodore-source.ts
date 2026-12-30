@@ -1,0 +1,383 @@
+import {
+  COMMODORE_ROUTES,
+  type CommodoreListResponse,
+  type ConsoleCommodoreSummary,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import {
+  COMMODORE_CHANNEL,
+  isAdmiralDelegationEntry,
+  type CommodoreAsk,
+  type CommodoreEvent,
+  type CommodoreStateView,
+  type CommodoreTranscriptEntry,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
+import { AVATARS_API_PATH, isWorldAdmiralHat, sanitizeAvatarBook, type AvatarBook } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import {
+  THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type TheWorldPersistedState, type WorldOutfit,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+
+import type { SocketLike } from "../../../slots/index.js";
+import { renderOutfits } from "../../character/props/prop-outfit.js";
+import { projectWorldCommodoreActor } from "../../the-world/shared/world-actor-identity.js";
+import type { AdmiralSpeech } from "./admiral-speech.js";
+import type { CompanionAdmiralSource } from "./companion-admiral-source.js";
+import type { CompanionActorSpec, CompanionHostTransport, CompanionNotice } from "../shared/companion-types.js";
+
+/**
+ * 바탕화면에 꺼낸 사령관의 상태와 말. 제독의 소스와 같은 모양으로 답해 같은 무대가 그린다.
+ * 한 서버의 사령관을 여럿 꺼내도 소켓과 조회는 하나를 나눠 쓴다.
+ */
+
+const COMMODORE_STATE_PATH = "/api/v1/commodore/state";
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 15_000;
+const EMPTY_LIST_READS = 5;
+const EMPTY_LIST_RETRY_MS = 2_000;
+const RELAY_ERROR_HEADER = "x-fleet-relay-error";
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 사람의 말과 그 답을 짝짓는다. 제독이 맡긴 일, 단체방, 목표에 딸린 말은 저마다 보이는 곳이 있다. */
+export function createCommodoreSpeechReader(): (entry: CommodoreTranscriptEntry) => AdmiralSpeech | null {
+  let turn: string | null = null;
+  /** 이 말보다 먼저 돌던 턴. 그 턴의 말은 이 말의 답이 아니다. */
+  let before: string | null = null;
+  let asked: number | null = null;
+  let waiting = false;
+  let text = "";
+  return (entry) => {
+    if (isAdmiralDelegationEntry(entry) || ("taskforceId" in entry && entry.taskforceId) || ("threadObjectiveId" in entry && entry.threadObjectiveId)) return null;
+    const turnId = "turnId" in entry ? entry.turnId ?? null : null;
+    switch (entry.kind) {
+      case "message":
+        waiting = true;
+        before = turn;
+        asked = entry.seq;
+        text = "";
+        return { kind: "said", text: referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))) };
+      case "wake":
+        turn = turnId;
+        text = "";
+        return null;
+      case "delivered":
+        // 돌던 턴이 이 말을 받았다. 이제부터는 그 턴의 말이 답이다.
+        if (asked !== null && entry.seqs.includes(asked)) { before = null; text = ""; }
+        return null;
+      case "text":
+        turn = turnId ?? turn;
+        text = stripCommodoreReportMarkers(entry.text).trim() || text;
+        return null;
+      case "undelivered":
+      case "skipped":
+        if (!waiting || asked === null || !entry.seqs.includes(asked)) return null;
+        waiting = false;
+        return { kind: "silent" };
+      case "result": {
+        const reply = text;
+        const answers = waiting && (turnId === null || turnId !== before);
+        turn = null;
+        before = null;
+        text = "";
+        if (answers) {
+          waiting = false;
+          return reply ? { kind: "replied", text: reply } : { kind: "silent" };
+        }
+        return reply && entry.outcome === "ok" ? { kind: "relayed", text: reply, fixes: 0 } : null;
+      }
+      default:
+        return null;
+    }
+  };
+}
+
+interface FeedListener {
+  readonly commodoreId: string;
+  readonly changed: () => void;
+  readonly spoke: (entry: CommodoreTranscriptEntry) => void;
+  /** 서버가 이 사령관은 없다고 했다. */
+  readonly gone: () => void;
+}
+
+export interface CommodoreFeed {
+  row(commodoreId: string): ConsoleCommodoreSummary | null;
+  asks(commodoreId: string): readonly CommodoreAsk[];
+  book(): AvatarBook | null;
+  outfit(commodoreId: string): WorldOutfit | undefined;
+  refreshAvatars(): void;
+  refresh(): Promise<void>;
+  /** 마지막 구독이 떠나면 소켓을 닫는다. */
+  subscribe(listener: FeedListener): () => void;
+}
+
+function createCommodoreFeed(connectionId: string, transport: CompanionHostTransport, onIdle: () => void): CommodoreFeed {
+  const rows = new Map<string, ConsoleCommodoreSummary>();
+  const asks = new Map<string, readonly CommodoreAsk[]>();
+  const listeners = new Set<FeedListener>();
+  let avatarBook: AvatarBook | null = null;
+  let outfits: Readonly<Record<string, WorldOutfit>> = {};
+  let socket: SocketLike | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let attempt = 0;
+  let emptyReads = 0;
+  let rereadTimer: ReturnType<typeof setTimeout> | null = null;
+  let closed = false;
+  /** 조회하는 동안 도착한 소식이 더 새것이다. */
+  let version = 0;
+  const touched = new Map<string, number>();
+
+  const request = async (path: string, body?: unknown): Promise<unknown> => {
+    try {
+      const response = await transport.request(connectionId, path, body === undefined
+        ? { method: "GET", headers: { Accept: "application/json" } }
+        : { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+      return response.ok && !response.headers.get(RELAY_ERROR_HEADER) ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  const notify = (commodoreId?: string): void => {
+    for (const listener of [...listeners]) if (commodoreId === undefined || listener.commodoreId === commodoreId) listener.changed();
+  };
+  const drop = (commodoreId: string): void => {
+    rows.delete(commodoreId);
+    asks.delete(commodoreId);
+    for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.gone();
+  };
+  const setAsks = (commodoreId: string, all: readonly CommodoreAsk[] | undefined): void => {
+    asks.set(commodoreId, (all ?? []).filter((ask) => !ask.settled && ask.admiralDelegationId === undefined && ask.taskforceId === undefined));
+  };
+  const readWorld = (state: unknown): void => {
+    if (!isRecord(state) || !("wardrobe" in state)) return;
+    outfits = renderOutfits(sanitizeWorldWardrobe(state.wardrobe), (state as Partial<TheWorldPersistedState>).collection);
+  };
+
+  const readState = async (commodoreId: string): Promise<void> => {
+    const at = version;
+    const view = await request(COMMODORE_STATE_PATH, { commodoreId }) as CommodoreStateView | null;
+    if (closed || !isRecord(view?.state) || (touched.get(commodoreId) ?? 0) > at) return;
+    setAsks(commodoreId, view.state.asks);
+    notify(commodoreId);
+  };
+  const refreshAvatars = async (): Promise<void> => {
+    const payload = await request(AVATARS_API_PATH);
+    if (closed || !isRecord(payload)) return;
+    avatarBook = sanitizeAvatarBook(payload.avatars);
+    notify();
+  };
+  const refresh = async (): Promise<void> => {
+    const at = version;
+    const [list, world] = await Promise.all([
+      request(COMMODORE_ROUTES.list, {}) as Promise<CommodoreListResponse | null>,
+      request(THE_WORLD_STATE_PATH),
+      avatarBook ? null : refreshAvatars(),
+    ]);
+    if (closed) return;
+    if (isRecord(world)) readWorld(world.state);
+    if (Array.isArray(list?.commodores)) {
+      for (const row of list.commodores) if ((touched.get(row.commodoreId) ?? 0) <= at) rows.set(row.commodoreId, row);
+      // 막 켜진 서버는 아직 읽지 못한 목록을 빈 채로 준다. 몇 번 더 물어본 뒤에야 지운 것으로 본다.
+      if (list.commodores.length === 0 && emptyReads < EMPTY_LIST_READS) {
+        emptyReads += 1;
+        rereadTimer ??= setTimeout(() => {
+          rereadTimer = null;
+          if (!closed) void refresh();
+        }, EMPTY_LIST_RETRY_MS);
+        return;
+      }
+      emptyReads = 0;
+      const known = new Set(list.commodores.map(({ commodoreId }) => commodoreId));
+      for (const id of new Set([...listeners].map(({ commodoreId }) => commodoreId))) {
+        if (!known.has(id) && (touched.get(id) ?? 0) <= at) drop(id);
+      }
+    }
+    notify();
+    await Promise.all([...new Set([...listeners].map(({ commodoreId }) => commodoreId))].map(readState));
+  };
+
+  const readEvent = (event: CommodoreEvent): void => {
+    const { commodoreId } = event;
+    if (event.op === "removing" || event.op === "removed") {
+      drop(commodoreId);
+      return;
+    }
+    if (event.op === "transcript") {
+      for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.spoke(event.entry);
+      return;
+    }
+    const row = rows.get(commodoreId);
+    if (event.op === "run" && row) rows.set(commodoreId, { ...row, run: event.run });
+    else if (event.op === "state") {
+      const { alias, world } = event.state;
+      if (row) rows.set(commodoreId, { ...row, ...(alias ? { alias } : {}), ...(world ? { world } : {}) });
+      setAsks(commodoreId, event.state.asks);
+    } else return;
+    version += 1;
+    touched.set(commodoreId, version);
+    notify(commodoreId);
+  };
+
+  const connect = (): void => {
+    if (closed) return;
+    transport.openEventsSocket(connectionId).then((opened) => {
+      if (closed) {
+        try { opened.close(1000, "companion_stopped"); } catch { /* ignore */ }
+        return;
+      }
+      socket = opened;
+      attempt = 0;
+      // 끊긴 사이에 지나간 소식은 다시 읽는다.
+      void refresh();
+      opened.onmessage = ({ data }) => {
+        const frame = typeof data === "string" ? parseConsoleEventFrame(data) : null;
+        if (!frame || (frame.event !== COMMODORE_CHANNEL && frame.event !== THE_WORLD_CHANNEL)) return;
+        let payload: unknown;
+        try { payload = JSON.parse(frame.data); } catch { return; }
+        if (!isRecord(payload)) return;
+        if (frame.event === THE_WORLD_CHANNEL) {
+          readWorld(payload.state);
+          notify();
+        } else if (typeof payload.commodoreId === "string") readEvent(payload as unknown as CommodoreEvent);
+      };
+      const lost = (): void => {
+        if (socket !== opened) return;
+        socket = null;
+        opened.onmessage = opened.onclose = opened.onerror = null;
+        retry();
+      };
+      opened.onclose = lost;
+      opened.onerror = () => { if (opened.readyState >= 2) lost(); };
+    }, retry);
+  };
+  const retry = (): void => {
+    if (closed || timer !== null) return;
+    timer = setTimeout(() => {
+      timer = null;
+      connect();
+    }, Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt));
+    attempt = Math.min(attempt + 1, 6);
+  };
+
+  return {
+    row: (id) => rows.get(id) ?? null,
+    asks: (id) => asks.get(id) ?? [],
+    book: () => avatarBook,
+    outfit: (id) => outfits[`commodore:${id}`],
+    refreshAvatars: () => { void refreshAvatars(); },
+    refresh,
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) connect();
+      else if (rows.has(listener.commodoreId)) void readState(listener.commodoreId);
+      else if (socket) void refresh();
+      return () => {
+        if (!listeners.delete(listener) || listeners.size > 0) return;
+        closed = true;
+        if (timer !== null) clearTimeout(timer);
+        if (rereadTimer !== null) clearTimeout(rereadTimer);
+        const active = socket;
+        socket = null;
+        if (active) {
+          active.onmessage = active.onclose = active.onerror = null;
+          try { active.close(1000, "companion_stopped"); } catch { /* ignore */ }
+        }
+        onIdle();
+      };
+    },
+  };
+}
+
+export type CommodoreFeeds = (connectionId: string) => CommodoreFeed;
+
+export function createCommodoreFeeds(transport: CompanionHostTransport): CommodoreFeeds {
+  const feeds = new Map<string, CommodoreFeed>();
+  return (connectionId) => {
+    let feed = feeds.get(connectionId);
+    if (!feed) {
+      const created = createCommodoreFeed(connectionId, transport, () => { if (feeds.get(connectionId) === created) feeds.delete(connectionId); });
+      feeds.set(connectionId, feed = created);
+    }
+    return feed;
+  };
+}
+
+export function createCompanionCommodoreSource({ feeds, connectionId, commodoreId, locale: initialLocale, onAdmiralChanged, onNoticesChanged, onSpeech, onGone }: {
+  readonly feeds: CommodoreFeeds;
+  readonly connectionId: string;
+  readonly commodoreId: string;
+  readonly locale: string;
+  readonly onAdmiralChanged: (actor: CompanionActorSpec | null) => void;
+  readonly onNoticesChanged: (notices: readonly CompanionNotice[]) => void;
+  readonly onSpeech: (speech: AdmiralSpeech) => void;
+  readonly onGone?: (() => void) | undefined;
+}): CompanionAdmiralSource {
+  const feed = feeds(connectionId);
+  const readSpeech = createCommodoreSpeechReader();
+  let locale = initialLocale;
+  let actor: CompanionActorSpec | null = null;
+  let notices: readonly CompanionNotice[] = [];
+  let noticesKey = "[]";
+
+  const emit = (): void => {
+    const row = feed.row(commodoreId);
+    // 모습을 모르는 채 그리면 다른 몽글이 잠깐 섰다가 바뀐다.
+    if (!row || !feed.book()) return;
+    const asks = feed.asks(commodoreId);
+    const outfit = feed.outfit(commodoreId);
+    const hat = row.world?.giftHat;
+    actor = {
+      ...projectWorldCommodoreActor({
+        commodore: row,
+        avatarBook: feed.book(),
+        openAsksCount: asks.length,
+        locale,
+        commodoreGifts: isWorldAdmiralHat(hat) ? { [commodoreId]: hat } : null,
+      }),
+      actorKind: "commodore",
+      connectionId,
+      ...(outfit ? { outfit } : {}),
+    };
+    onAdmiralChanged(actor);
+    const next = asks.map((ask): CompanionNotice => ({
+      kind: "ask", id: `${commodoreId}:${ask.id}`, connectionId, server: null, at: ask.at,
+      title: (ask.questions[0]?.text ?? ask.reason).replace(/\s+/gu, " ").trim(),
+    }));
+    const key = JSON.stringify(next);
+    if (key === noticesKey) return;
+    noticesKey = key;
+    notices = next;
+    onNoticesChanged(next);
+  };
+
+  const unsubscribe = feed.subscribe({
+    commodoreId,
+    changed: emit,
+    spoke: (entry) => {
+      const speech = readSpeech(entry);
+      if (speech) onSpeech(speech);
+    },
+    gone: () => onGone?.(),
+  });
+  emit();
+
+  return {
+    getAdmiral: () => actor,
+    isSettled: () => actor !== null,
+    getNotices: () => notices,
+    getAvatarFuzz: () => 0,
+    setHomeConnectionId: () => undefined,
+    setServerConnectionId: () => undefined,
+    setConnections: () => undefined,
+    setLocale(next) {
+      if (next === locale) return;
+      locale = next;
+      emit();
+    },
+    setVisible: () => undefined,
+    invalidateAppearance(kind) { if (kind === "avatars") feed.refreshAvatars(); },
+    refreshNow: () => feed.refresh(),
+    dispose: unsubscribe,
+  };
+}

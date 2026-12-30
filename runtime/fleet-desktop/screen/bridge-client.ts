@@ -65,6 +65,7 @@ import {
   type BridgeManagedServerListResult,
   type BridgeServerSetupJob,
   type BridgeServerSetupPlace,
+  type CompanionCommodoreRef,
   type CompanionFocusTarget,
   type CompanionOpenChatInput,
   type CompanionOpenFlowInput,
@@ -253,6 +254,8 @@ export interface DesktopBridgeClient {
     | "pickImages"
     | "chatReady"
     | "reportFlowOpen"
+    | "setCommodoreOut"
+    | "reportViewedCommodore"
   > & {
     getState(): Promise<CompanionStateSnapshot>;
     enter(): Promise<{ readonly ok: true }>;
@@ -298,6 +301,7 @@ export interface DesktopBridgeClient {
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
     companionFocusCommodore(listener: (payload: CompanionFocusTarget) => void): BridgeUnsubscribe;
+    companionCommodoreRecalled(listener: (payload: CompanionCommodoreRef) => void): BridgeUnsubscribe;
     companionFlowClosed(listener: (payload: { readonly connectionId?: string | null }) => void): BridgeUnsubscribe;
     streamSenderCommand(listener: (payload: BridgeStreamSenderCommand) => void): BridgeUnsubscribe;
     streamSenderFrame(listener: (payload: BridgeStreamSenderRawFrame) => void): BridgeUnsubscribe;
@@ -496,6 +500,8 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "pickImages",
     "chatReady",
     "reportFlowOpen",
+    "setCommodoreOut",
+    "reportViewedCommodore",
     "getState",
     "setEnabled",
     "setShortcut",
@@ -550,6 +556,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "companionLocaleChanged", preloadMethod: "companionLocaleChanged" },
   { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
   { clientMethod: "companionFocusCommodore", preloadMethod: "companionFocusCommodore" },
+  { clientMethod: "companionCommodoreRecalled", preloadMethod: "companionCommodoreRecalled" },
   { clientMethod: "companionFlowClosed", preloadMethod: "companionFlowClosed" },
   { clientMethod: "streamSenderCommand", preloadMethod: "streamSenderCommand" },
   { clientMethod: "streamSenderFrame", preloadMethod: "streamSenderFrame" },
@@ -1653,6 +1660,14 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         record("companion.chatReady", input ?? {});
         return { ok: true as const };
       },
+      async setCommodoreOut(input) {
+        record("companion.setCommodoreOut", input);
+        return { ok: true as const };
+      },
+      async reportViewedCommodore(input) {
+        record("companion.reportViewedCommodore", input);
+        return { ok: true as const };
+      },
       async reportFlowOpen(input) {
         record("companion.reportFlowOpen", input ?? {});
         return { ok: true as const };
@@ -1807,6 +1822,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       companionLocaleChanged: () => () => undefined,
       companionStateChanged: companionStateChanged.subscribe,
       companionFocusCommodore: companionFocusCommodore.subscribe,
+      companionCommodoreRecalled: () => () => undefined,
       companionFlowClosed: companionFlowClosed.subscribe,
       streamSenderCommand: streamSenderCommand.subscribe,
       streamSenderFrame: streamSenderFrame.subscribe,

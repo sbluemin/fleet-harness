@@ -27,7 +27,7 @@ import {
 import type {
   CompanionActorPerfEntry,
   CompanionActorPoseState,
-  CompanionAdmiralSpec,
+  CompanionActorSpec,
   CompanionAnchorPoint,
   CompanionBehaviorPreferences,
   CompanionChatOpenMode,
@@ -41,6 +41,7 @@ import type {
   CompanionRenderState,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
+import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
 import {
   createCompanionRoamSimulation,
   type CompanionAutonomousAction,
@@ -212,7 +213,7 @@ export interface Companion3dRuntimeOptions {
 export type CompanionChatSubject = CompanionNoticeTarget & { readonly connectionId: string };
 
 export interface Companion3dRuntimeHandle {
-  syncAdmiral(spec: CompanionAdmiralSpec | null): void;
+  syncAdmiral(spec: CompanionActorSpec | null): void;
   /** 끄는 중에 모니터를 넘었으면 새 작업 영역에서의 커서를 함께 준다. */
   setWorkArea(area: CompanionWorkArea, dragPointer?: { readonly x: number; readonly y: number } | null): void;
   setTheme(theme: "dark" | "light"): void;
@@ -268,9 +269,12 @@ declare global {
 
 interface RigEntry {
   readonly scaleKey: number;
+  /** 사령관의 생김새. 제독은 스타일만 갈아입으므로 비운다. */
+  readonly look: string;
   readonly rig: MongleActorRig;
-  style: CompanionAdmiralSpec["admiralStyle"];
-  outfit?: CompanionAdmiralSpec["outfit"];
+  style: CompanionActorSpec["admiralStyle"];
+  hat: CompanionActorSpec["hat"];
+  outfit?: CompanionActorSpec["outfit"];
 }
 
 interface TapeFrame {
@@ -389,7 +393,8 @@ function createThreeCompanionRendererAdapter(
 
   const syncRig = ({ spec }: CompanionActorPoseState, actorScale: number): MongleActorRig => {
     const scaleKey = Math.round(actorScale * 1000);
-    if (current && current.scaleKey !== scaleKey) {
+    const look = spec.actorKind === "commodore" ? buildWorldActorRigSignature(spec) : "";
+    if (current && (current.scaleKey !== scaleKey || current.look !== look)) {
       scene.remove(current.rig.group);
       outgoing.push(current.rig);
       current = null;
@@ -400,16 +405,19 @@ function createThreeCompanionRendererAdapter(
         shape: spec.shape,
         tone: spec.tone,
         quaker: spec.quaker,
-        starlight: true,
-        consoleAura: true,
+        ...(spec.actorKind === "admiral" ? { starlight: true, consoleAura: true } : {}),
         onPropsReady,
         role: "commodore",
         scale: actorScale,
       });
-      rig.setAdmiralStyle(spec.admiralStyle.tone, spec.admiralStyle.hat, spec.admiralStyle.cape);
+      if (spec.admiralStyle) rig.setAdmiralStyle(spec.admiralStyle.tone, spec.admiralStyle.hat, spec.admiralStyle.cape);
+      else rig.setHat(spec.hat);
       scene.add(rig.group);
-      current = { scaleKey, rig, style: spec.admiralStyle };
-    } else if (!areAdmiralStylesEqual(current.style, spec.admiralStyle)) {
+      current = { scaleKey, look, rig, style: spec.admiralStyle, hat: spec.hat };
+    } else if (!spec.admiralStyle) {
+      if (current.hat !== spec.hat) current.rig.setHat(spec.hat);
+      current.hat = spec.hat;
+    } else if (!current.style || !areAdmiralStylesEqual(current.style, spec.admiralStyle)) {
       current.rig.setAdmiralStyle(spec.admiralStyle.tone, spec.admiralStyle.hat, spec.admiralStyle.cape);
       current.style = spec.admiralStyle;
     }
@@ -614,7 +622,7 @@ function createThreeCompanionRendererAdapter(
           worldTint,
           viewProj,
           admiralStarState: pose.spec.admiralStarState,
-          admiralTrail: pose.spec.admiralStyle.trail,
+          admiralTrail: pose.spec.admiralStyle?.trail,
           admiralWorkHeld: pose.workHeld,
           admiralWorkTimeSec: context.workTimeSec,
           stand: pose.stand,
@@ -630,7 +638,7 @@ function createThreeCompanionRendererAdapter(
         hasWorkMotion = rig.isWorkMotionActive();
 
         // 주의를 끄는 동안에는 머리 위에 빛나는 구슬이 뜬다. 배지가 구슬을 가리지 않는 높이다.
-        const topHeightFactor = pose.spec.admiralStarState === "attention" ? 1.94 : pose.spec.hat === "none" ? 1.38 : 1.62;
+        const topHeightFactor = pose.spec.needsAttention ? 1.94 : pose.spec.hat === "none" || pose.spec.hat === null ? 1.38 : 1.62;
         centerScratch.set(0, scaledLiftY + 0.62 * actorScale, 0).project(camera);
         topScratch.set(0, scaledLiftY + Math.max(topHeightFactor, rig.propLabelHeight) * actorScale, 0).project(camera);
         const hitX = pose.x;
@@ -1917,7 +1925,7 @@ export function createCompanion3dRuntime(
     },
 
     leaveKeepOut() {
-      if (disposed || activeGesture !== null || interactionLocked || held || !isEffectivelyVisible()) return;
+      if (disposed || options.roamConfig?.keepOutWalksOnly || activeGesture !== null || interactionLocked || held || !isEffectivelyVisible()) return;
       if (!simulation.leaveKeepOut()) return;
       clearRoamTimer();
       dirty = true;

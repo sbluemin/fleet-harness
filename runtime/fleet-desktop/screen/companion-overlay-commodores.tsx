@@ -1,0 +1,250 @@
+import { ADMIRAL_TALK_AWAY, readAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { sanitizeAvatarFuzz, type CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
+import {
+  createCommodoreFeeds,
+  mountCompanionOverlay,
+  type CompanionAnchorPoint,
+  type CompanionBehaviorPreferences,
+  type CompanionConnectionDescriptor,
+  type CompanionDisplayDescriptor,
+  type CompanionHostTransport,
+  type CompanionOverlayMountHandle,
+  type CompanionWorkArea,
+} from "@fleet-console/screen/companion";
+
+import type { CompanionCommodoreRef, CompanionOutCommodore } from "../bridge/companion.js";
+import type { CompanionChatTargetChangedPayload, CompanionOverlayBootstrapData, CompanionOverlayBridgeApi, CompanionStateChangedPayload } from "./companion-overlay.js";
+
+/** 사령관마다 다르지 않은 무대의 상태. */
+interface CrewState {
+  readonly workArea: CompanionWorkArea;
+  readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
+  readonly paused: boolean;
+  readonly theme: "dark" | "light";
+  readonly locale: string;
+  readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly batteryStillActive: boolean;
+}
+
+interface ActorHit {
+  readonly hitX: number;
+  readonly hitY: number;
+  readonly hitRadius: number;
+}
+
+interface Member {
+  readonly ref: CompanionCommodoreRef;
+  readonly host: HTMLElement;
+  readonly mount: CompanionOverlayMountHandle;
+  out: CompanionOutCommodore;
+  hit: ActorHit | null;
+}
+
+const keyOf = ({ connectionId, commodoreId }: CompanionCommodoreRef): string => `${connectionId}/${commodoreId}`;
+const SETTINGS_PATH = "/api/v1/settings/global";
+
+/**
+ * 바탕화면에 꺼낸 사령관들. 제독과 같은 무대를 하나씩 세우고, 빈자리의 클릭은 받지 않는다.
+ * 언제 나오고 들어가는지, 퀵 입력이 누구의 것인지는 메인 프로세스가 정한다.
+ */
+export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme, locale, setPassthrough, onActorHitChange, admiralSpot }: {
+  readonly host: HTMLElement;
+  readonly bridge: CompanionOverlayBridgeApi["companion"];
+  readonly transport: CompanionHostTransport;
+  readonly bootstrap: CompanionOverlayBootstrapData;
+  readonly theme: "dark" | "light";
+  readonly locale: string;
+  readonly setPassthrough: (who: string, passthrough: boolean) => void;
+  readonly onActorHitChange: (who: string, hit: ActorHit | null) => void;
+  readonly admiralSpot: () => CompanionAnchorPoint | null;
+}) {
+  const feeds = createCommodoreFeeds(transport);
+  const members = new Map<string, Member>();
+  let shared: CrewState = {
+    workArea: bootstrap.workArea,
+    displays: bootstrap.displays,
+    paused: bootstrap.paused === true,
+    theme,
+    locale,
+    behaviorPreferences: bootstrap.preferences,
+    batteryStillActive: bootstrap.batteryStillActive === true,
+  };
+  let connections: readonly CompanionConnectionDescriptor[] = bootstrap.connections ?? [];
+  let homeConnectionId = bootstrap.homeConnectionId;
+  let chatBehind = false;
+  let target: CompanionChatTargetChangedPayload | null = null;
+  let avatarFuzz: number | undefined;
+  let disposed = false;
+
+  /** 솜결은 이 기기의 표시 설정이라 제독처럼 늘 집 서버에서 읽는다. */
+  const readFuzz = async (): Promise<void> => {
+    if (homeConnectionId === null || members.size === 0) return;
+    try {
+      const response = await transport.request(homeConnectionId, SETTINGS_PATH, { method: "GET", headers: { Accept: "application/json" } });
+      if (!response.ok) return;
+      const next = sanitizeAvatarFuzz((await response.json() as { readonly avatarFuzz?: unknown } | null)?.avatarFuzz);
+      if (disposed || next === null || next === undefined) return;
+      avatarFuzz = next;
+      for (const { mount } of members.values()) mount.update({ avatarFuzz });
+    } catch {
+      // 읽지 못하면 기본 솜결로 그린다.
+    }
+  };
+
+  const talkOf = (key: string): {
+    readonly talk: AdmiralTalk;
+    readonly destination: AdmiralTalk["form"];
+    readonly quickBounds: CompanionBounds | null;
+    readonly quickOccupied: CompanionBounds | null;
+    readonly folding: boolean;
+  } => {
+    if (target?.commodore && keyOf(target.commodore) === key) {
+      const talk = readAdmiralTalk(target.talk);
+      return {
+        // 아직 그려지지 않은 퀵 입력은 접힌 것과 같다.
+        talk: chatBehind ? { ...talk, form: "away" } : talk,
+        destination: talk.form,
+        quickBounds: target.quickBounds ?? null,
+        quickOccupied: target.quickOccupied ?? null,
+        folding: target.folding === true,
+      };
+    }
+    const words = target?.commodoreWords?.find((item) => keyOf(item) === key)?.words ?? null;
+    return { talk: { ...ADMIRAL_TALK_AWAY, words }, destination: "away", quickBounds: null, quickOccupied: null, folding: false };
+  };
+
+  const isOffline = ({ connectionId }: CompanionCommodoreRef): boolean =>
+    connections.length > 0 && !connections.some(({ id }) => connectionId === id || isMachineConnectionOf(connectionId, id));
+
+  const present = (member: Member): void => {
+    const { talk, destination, ...quick } = talkOf(keyOf(member.ref));
+    // 몸이 그려진 뒤에야 사이드바의 자리에 세울 수 있다. 그전에는 바탕화면의 자리가 비치지 않게 숨긴다.
+    const flight = member.hit ? member.out.flight ?? null : null;
+    member.mount.update({ talk, destination: flight ? "chat" : destination, ...quick, flight, offline: isOffline(member.ref) });
+    const hides = member.out.flight?.way === "out" && !member.hit;
+    if (hides) member.host.style.opacity = "0";
+    else if (member.host.style.opacity !== "") {
+      // 무대가 첫 자리를 감춘 그림을 올린 뒤에 드러낸다.
+      requestAnimationFrame(() => requestAnimationFrame(() => { member.host.style.opacity = ""; }));
+    }
+  };
+
+  /** 저를 뺀 제독과 사령관이 선 자리. 산책할 때 겹치지 않는다. 제독이 물으면 `null`이다. */
+  const othersOf = (key: string | null) => {
+    const admiral = key === null ? null : admiralSpot();
+    const box = (x: number, y: number, r: number) => ({ left: x - r, right: x + r, top: y - r, bottom: y + r });
+    return [
+      ...(admiral ? [box(admiral.x, admiral.y, (admiral.actorSize ?? 45) / 2)] : []),
+      ...[...members].flatMap(([id, { hit }]) => id !== key && hit ? [box(hit.hitX, hit.hitY, hit.hitRadius)] : []),
+    ];
+  };
+
+  const add = (out: CompanionOutCommodore): void => {
+    const ref: CompanionCommodoreRef = { connectionId: out.connectionId, commodoreId: out.commodoreId };
+    const key = keyOf(ref);
+    const element = document.createElement("div");
+    element.className = "companion-overlay-commodore";
+    element.dataset.commodoreId = ref.commodoreId;
+    if (out.flight?.way === "out") element.style.opacity = "0";
+    host.append(element);
+    const { talk, destination } = talkOf(key);
+    const mount = mountCompanionOverlay(element, {
+      homeConnectionId,
+      connections,
+      ...shared,
+      visible: true,
+      talk,
+      destination,
+      initialPosition: out.position,
+      pointerTarget: "actor",
+      offline: isOffline(ref),
+      ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
+    }, {
+      transport,
+      commodore: {
+        ...ref,
+        feeds,
+        onReturn: () => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); },
+        onGone: () => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); },
+      },
+      roamConfig: { keepOut: () => othersOf(key), keepOutWalksOnly: true },
+      onActorHitChange: (hit) => {
+        const member = members.get(key);
+        if (!member) return;
+        const first = member.hit === null && hit !== null;
+        member.hit = hit;
+        onActorHitChange(key, hit);
+        if (first && member.out.flight) present(member);
+      },
+      callbacks: {
+        onPointerPassthroughChange: (passthrough) => setPassthrough(key, passthrough),
+        onTalk: (event, { anchor }) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); },
+        onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
+        isPointerPressed: bridge.pointerPressed && (async () => (await bridge.pointerPressed!()).pressed),
+        onPositionChange: (position) => { void bridge.savePosition?.({ ...position, commodore: ref }).catch(() => {}); },
+        onSeatFlight: (step) => { void bridge.avatarFlight?.({ ...step, commodore: ref }).catch(() => {}); },
+        onPreferencesChange: bridge.setPreferences && ((patch) => { void bridge.setPreferences!(patch).catch(() => {}); }),
+        onSelectDisplay: bridge.selectDisplay && ((displayId) => { void bridge.selectDisplay!({ displayId }).catch(() => {}); }),
+      },
+    });
+    members.set(key, { ref, host: element, mount, out, hit: null });
+  };
+
+  const remove = (key: string, { host: element, mount }: Member): void => {
+    members.delete(key);
+    setPassthrough(key, true);
+    onActorHitChange(key, null);
+    mount.unmount();
+    element.remove();
+  };
+
+  const follow = (next: readonly CompanionOutCommodore[]): void => {
+    const wanted = new Map(next.map((out) => [keyOf(out), out]));
+    for (const [key, member] of [...members]) if (!wanted.has(key)) remove(key, member);
+    const had = members.size;
+    for (const [key, out] of wanted) {
+      const member = members.get(key);
+      if (!member) add(out);
+      else {
+        member.out = out;
+        present(member);
+      }
+    }
+    if (had === 0 && members.size > 0 && avatarFuzz === undefined) void readFuzz();
+  };
+  follow(bootstrap.commodores ?? []);
+
+  return {
+    /** 제독이 산책하며 비켜 갈 자리. */
+    spots: () => othersOf(null),
+    followState(payload: CompanionStateChangedPayload, behind: boolean): void {
+      chatBehind = behind;
+      homeConnectionId = payload.homeConnectionId;
+      if (payload.connections) connections = payload.connections;
+      if (typeof payload.paused === "boolean" && payload.paused !== shared.paused) this.update({ paused: payload.paused });
+      if (payload.preferences) this.update({ behaviorPreferences: payload.preferences, batteryStillActive: payload.batteryStillActive === true });
+      follow(payload.commodores ?? []);
+    },
+    followTalk(payload: CompanionChatTargetChangedPayload): void {
+      target = payload;
+      for (const member of members.values()) present(member);
+    },
+    update(patch: Partial<CrewState>): void {
+      shared = { ...shared, ...patch };
+      for (const { mount } of members.values()) mount.update(patch);
+    },
+    invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void {
+      if (kind === "avatarFuzz") void readFuzz();
+      else for (const { mount } of members.values()) mount.invalidateAppearance(kind);
+    },
+    syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void {
+      for (const { mount } of members.values()) mount.syncExternalPointer(pointer);
+    },
+    dispose(): void {
+      disposed = true;
+      for (const [key, member] of [...members]) remove(key, member);
+    },
+  };
+}

@@ -30,7 +30,10 @@ export {
   mountCompanionOverlay,
   type CompanionOverlayMountHandle,
   type CompanionSeatFlight,
+  type CompanionStageCommodore,
 } from "./companion-overlay-stage.js";
+
+export { createCommodoreFeeds, type CommodoreFeeds } from "./companion-commodore-source.js";
 
 export {
   QuickAdmiralBubbleStack,

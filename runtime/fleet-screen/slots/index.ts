@@ -307,6 +307,14 @@ export interface DesktopCompanionOpenFlowInput {
   readonly direct?: boolean;
 }
 
+/** 데스크톱 바탕화면에 꺼내 둔 사령관. */
+export interface DesktopOutCommodore {
+  readonly connectionId: string;
+  readonly commodoreId: string;
+  /** 사이드바의 자리를 비웠다. */
+  readonly away: boolean;
+}
+
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (always true on always-on Desktop shells). */
   readonly enabled: SlotValue<boolean>;
@@ -334,6 +342,16 @@ export interface DesktopCompanionControls {
   readonly flowOpen?: SlotValue<boolean> | null;
   /** The connection whose Flow is currently open inside the companion chat window, or null when Flow is closed. */
   readonly flowConnectionId?: SlotValue<string | null> | null;
+  /** Commodores standing on the desktop. Absent on Desktop shells that cannot take them out. */
+  readonly outCommodores?: SlotValue<readonly DesktopOutCommodore[]> | null;
+  /** How many Commodores can stand on the desktop at once. */
+  readonly outCommodoreLimit?: number;
+  /** `seat` is the sidebar avatar in CSS px of this document (foot center and size); without it the Commodore appears or leaves in place. */
+  setCommodoreOut?(input: { readonly connectionId: string; readonly commodoreId: string; readonly out: boolean; readonly seat?: { readonly x: number; readonly y: number; readonly size: number } }): void;
+  /** Subscribe to Commodores sent back from the desktop. The screen answers with `setCommodoreOut` and the sidebar seat. */
+  readonly onCommodoreRecalled?: ((listener: (connectionId: string, commodoreId: string) => void) => () => void) | null;
+  /** Tell the Desktop shell which Commodore conversation the Console window shows, so its replies are not repeated on the desktop. */
+  reportViewedCommodore?(commodore: { readonly connectionId: string; readonly commodoreId: string } | null): void;
   /** Tell the Desktop shell whether The World (and its 3D Admiral) is visible on screen in the main window. */
   setWorldVisible?(visible: boolean, active?: boolean): void;
   /** Subscribe to companion chat/Flow closure notifications so the main window can restore The World when Flow was opened from it. */

@@ -54,6 +54,12 @@ export const companionEn = {
   "companion.words.replyAria": "Admiral replied: {text}. Continue from here",
   "companion.words.passedAria": "Show the reply you missed",
   "companion.words.more": "Show all",
+  "companion.commodore.name": "{name}",
+  "companion.commodore.offline": "{name} · Disconnected",
+  "companion.commodore.waysAria": "Open from {name}",
+  "companion.commodore.replyAria": "{name} replied: {text}. Continue from here",
+  "companion.commodore.heading": "{name} · {count} waiting",
+  "companion.commodore.return": "Return to sidebar",
   "companion.menu.snooze": "Hide for now",
   "companion.menu.hide": "Hide Admiral",
   "companion.menu.resetPosition": "Reset position",
@@ -114,6 +120,12 @@ export const companionKo: Record<CompanionMessageKey, string> = {
   "companion.words.replyAria": "제독의 답: {text}. 이어서 말하기",
   "companion.words.passedAria": "지나간 답 다시 보기",
   "companion.words.more": "모두 보기",
+  "companion.commodore.name": "{name}",
+  "companion.commodore.offline": "{name} · 연결 끊김",
+  "companion.commodore.waysAria": "{name}에서 열기",
+  "companion.commodore.replyAria": "{name}의 답: {text}. 이어서 말하기",
+  "companion.commodore.heading": "{name} · 확인 필요 {count}건",
+  "companion.commodore.return": "사이드바로 돌려보내기",
   "companion.menu.snooze": "잠시 숨기기",
   "companion.menu.hide": "제독 숨기기",
   "companion.menu.resetPosition": "위치 초기화",
@@ -135,4 +147,17 @@ export function resolveCompanionLocale(locale: string | null | undefined): Conso
 
 export function getCompanionT(locale: string | null | undefined): Translate<CompanionMessageKey> {
   return translators[resolveCompanionLocale(locale)];
+}
+
+/** 제독을 부르는 말만 사령관의 이름으로 바꿔 읽는다. */
+const COMMODORE_KEYS: Partial<Record<CompanionMessageKey, CompanionMessageKey>> = {
+  "companion.admiral": "companion.commodore.name",
+  "companion.ways.aria": "companion.commodore.waysAria",
+  "companion.words.replyAria": "companion.commodore.replyAria",
+  "companion.notice.heading": "companion.commodore.heading",
+};
+
+export function getCompanionCommodoreT(locale: string | null | undefined, name: string): Translate<CompanionMessageKey> {
+  const t = getCompanionT(locale);
+  return (key, vars) => t(COMMODORE_KEYS[key] ?? key, { ...vars, name });
 }

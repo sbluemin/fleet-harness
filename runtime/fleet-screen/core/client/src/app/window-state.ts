@@ -4,6 +4,7 @@ import { createAdmiralTalkStore } from "./companion-chat-target.js";
 function placement(target: CompanionChatTarget) {
   return {
     card: target.card,
+    commodoreId: target.commodoreId ?? null,
     quickSide: target.quickSide ?? "left",
     quickClosing: target.quickClosing === true,
     folding: target.folding === true,

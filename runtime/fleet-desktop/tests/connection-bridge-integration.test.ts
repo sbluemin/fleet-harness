@@ -662,6 +662,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.snapshot",
       "companion.appearanceInvalidated",
       "companion.chatTargetChanged",
+      "companion.commodoreRecalled",
       "companion.displayChanged",
       "companion.flowClosed",
       "companion.focusCommodore",
@@ -747,9 +748,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.pointerPressed",
       "companion.reportAnchor",
       "companion.reportFlowOpen",
+      "companion.reportViewedCommodore",
       "companion.resetPosition",
       "companion.savePosition",
       "companion.selectDisplay",
+      "companion.setCommodoreOut",
       "companion.setDeck",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
@@ -1476,6 +1479,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("companion.openFlow", {});
     await callAction("companion.closeFlow", {});
     await callAction("companion.setWorldVisible", { visible: false });
+    await callAction("companion.setCommodoreOut", { connectionId: "home", commodoreId: "seed-commodore", out: false });
+    await callAction("companion.reportViewedCommodore", { commodore: null });
+    bridge.emit("companion.commodoreRecalled", { connectionId: "home", commodoreId: "seed-commodore" });
     bridge.emit("companion.flowClosed", { connectionId: null });
     clockMs += 5_000;
     exercisedActions.add("companion.setPointerPassthrough");

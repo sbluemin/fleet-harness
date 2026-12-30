@@ -1,7 +1,9 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { projectWorldAdmiralActor } from "../../admiral/shared/admiral-actor.js";
 
+import type { WorldCommodoreActorSpec } from "../../the-world/shared/world-actor-identity.js";
 import type { SocketLike } from "../../../slots/index.js";
 
 import type { ActorPresentation } from "../../character/motion/actor-presentation-policy.js";
@@ -10,7 +12,7 @@ import type { WorldAnimMode, WorldExpression } from "../../character/motion/acto
 /**
  * 데스크톱 컴패니언 3D 오버레이 공용 계약.
  *
- * - 바탕화면에는 홈 서버의 제독 하나만 둔다. 몸·표정·동작은 더 월드의 3D 몽글 리그를 그대로 쓴다.
+ * - 바탕화면에는 홈 서버의 제독 하나와, 사람이 꺼낸 사령관들이 선다. 몸·표정·동작은 더 월드의 3D 몽글 리그를 그대로 쓴다.
  * - 좌표는 오버레이 뷰포트(작업 영역) 기준 로컬 DIP(CSS) 픽셀을 사용한다.
  */
 
@@ -121,6 +123,17 @@ export type CompanionAdmiralSpec = ReturnType<typeof projectWorldAdmiralActor> &
   readonly connectionId: string;
 };
 
+/** 바탕화면에 꺼낸 사령관. */
+export type CompanionCommodoreSpec = WorldCommodoreActorSpec & {
+  readonly actorKind: "commodore";
+  readonly connectionId: string;
+  readonly outfit?: WorldOutfit;
+  readonly admiralStarState?: undefined;
+  readonly admiralStyle?: undefined;
+};
+
+export type CompanionActorSpec = CompanionAdmiralSpec | CompanionCommodoreSpec;
+
 export type CompanionRenderState =
   | "moving"
   | "calm-motion"
@@ -177,11 +190,11 @@ export interface CompanionActorPerfEntry {
   readonly restY: number;
   readonly hitRadius: number;
   readonly moving: boolean;
-  readonly starState: CompanionAdmiralSpec["admiralStarState"];
+  readonly starState: CompanionActorSpec["admiralStarState"];
   readonly worldAnim: WorldAnimMode;
   readonly expression: WorldExpression;
   readonly askCount: number;
-  readonly hat: CompanionAdmiralSpec["hat"];
+  readonly hat: CompanionActorSpec["hat"];
   readonly dragging: boolean;
   readonly hovered: boolean;
   readonly selected: boolean;
@@ -226,7 +239,7 @@ export interface CompanionRenderPerfStats {
 }
 
 export interface CompanionActorPoseState extends ActorPresentation {
-  readonly spec: CompanionAdmiralSpec;
+  readonly spec: CompanionActorSpec;
   readonly x: number;
   readonly y: number;
   readonly hitX: number;
