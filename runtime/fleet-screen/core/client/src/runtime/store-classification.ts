@@ -59,7 +59,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/pane/pane-store.ts", category: "per-server", owner: "skeleton", retainKey: "core:pane" },
   { path: "core/client/src/chrome/expanded-surface/store.ts", category: "per-server", owner: "skeleton", retainKey: "core:expanded-surface" },
   { path: "core/client/src/app/flow-world-return.ts", category: "per-server", owner: "skeleton", retainKey: "flow:world-return", note: "플로우를 닫으면 돌아갈 월드" },
-  { path: "core/client/src/integration/palette-recent.ts", category: "per-server", owner: "skeleton", retainKey: "core:palette-recent" },
   { path: "core/client/src/runtime/scroll-memory.ts", category: "per-server", owner: "skeleton", retainKey: "core:scroll-memory" },
   { path: "core/client/src/runtime/server-attention.ts", category: "per-server", owner: "skeleton", retainKey: "core:attention" },
   { path: "core/client/src/runtime/conversation-machine.tsx", category: "per-server", owner: "skeleton", retainKey: "workbench:conversation-machine", note: "연 대화의 머신. 대표에 하나" },

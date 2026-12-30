@@ -954,13 +954,6 @@ describe("Console core design contract", () => {
     expect([row, components].join("\n")).not.toMatch(/--op-accent|--chip-accent/);
   });
 
-  it("keeps no Objective caption owned by a surface that is no longer an Objective", () => {
-    // Shell은 Objective 캡션을 갖지 않는다. 이름 마크가 Shell 전용 표식을 되살리면
-    // 목록이 다시 종류를 활동 칸에 그린다.
-    const nameMark = source("../../../features/execution/client/components/objective-name-mark.tsx");
-    expect(nameMark).not.toContain("ShellKindMark");
-  });
-
   it("pins the Model catalog capability-class grammar — a word in the row's meta line, never a badge or a signal colour", () => {
     // 등급은 Objective 상태가 아니라 프로바이더가 자기 라인업에 대해 주장하는 속성이다.
     // 대문자 테두리 배지로 세우면 이름보다 먼저 읽히고, 신호색을 빌리면 같은 행에서 등급이 상태처럼 읽힌다 —
@@ -979,7 +972,7 @@ describe("Console core design contract", () => {
 
   it("pins the Objective list-surface mark grammar — activity owns the name-left slot, provider stays off list surfaces", () => {
     // 공급자 마크는 새 Objective의 실행 좌표를 고르는 표면에만 남는다 — 이미 존재하는 Objective을
-    // 고르는 목록(사이드바 칩·커맨드 밴드·검색 팔레트·새 세션 '@' 멘션)의 이름 왼쪽 슬롯은
+    // 고르는 목록(사이드바 칩·커맨드 밴드·새 세션 '@' 멘션)의 이름 왼쪽 슬롯은
     // 활동 상태가 소유한다. 목록에서 먼저 읽혀야 하는 것은 무엇으로 띄웠는지가 아니라 지금 무엇을
     // 하고 있는지다. 마지막 공용 소비자였던 팔레트가 떠나면서 .objective-provider-mark 대조표는
     // 퇴역했다 — 실행 좌표의 톤은 --launch-provider-tone 축이 맡는다(아래 테스트가 그 축을 고정한다).
@@ -989,10 +982,6 @@ describe("Console core design contract", () => {
     // 목록 표면은 공급자를 세지 않는다 — 그 자리는 활동 상태가 소유한다.
     expect(source("../../../features/workbench/client/sidebar/side-bar-cluster-row.tsx")).not.toContain("objective-provider-mark");
     expect(source("chrome/components/objective-search.tsx")).not.toContain("objective-provider-mark");
-    // 팔레트 행은 사이드바 칩과 같은 마크 하나로 상태를 말한다 — 별도 활동
-    // 뱃지를 되살리면 같은 사실이 한 행에서 두 번 발화된다.
-    expect(source("chrome/components/objective-search.tsx")).toContain("<ObjectiveNameMark");
-    expect(source("chrome/components/objective-search.tsx")).toContain("resolveObjectiveMarkVisual");
     expect(source("chrome/components/objective-search.tsx")).not.toContain("objective-search-status--");
   });
 
@@ -2052,7 +2041,6 @@ describe("Console core design contract", () => {
     const systemCluster = source("chrome/components/command-band-system-cluster.tsx");
     const row = source("../../../features/workbench/client/sidebar/side-bar-cluster-row.tsx");
     const statusIcon = source("../../../features/execution/client/components/objective-status-icon.tsx");
-    const nameMark = source("../../../features/execution/client/components/objective-name-mark.tsx");
     const components = source("styles/components.css");
     const rail = source("styles/rail.css");
 
@@ -2066,10 +2054,9 @@ describe("Console core design contract", () => {
     expect(components).not.toContain(".side-bar-brand-foot");
 
     // 이름 왼쪽 칸의 조형 선택은 한 모듈이 소유한다 — 표면마다 분기를 다시 적으면 같은 사실이 표면 수만큼의
-    // 조형으로 갈라진다. 지휘관 줄과 목록 래퍼는 같은 몽글 아바타 모듈(역할·배정·상태 해석)을 지난다.
+    // 조형으로 갈라진다. 지휘관 줄과 상태 아이콘은 같은 몽글 아바타 모듈(역할·배정·상태 해석)을 지난다.
     expect(row).toContain('import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js"');
-    expect(nameMark).toContain('return <ObjectiveStatusIcon objectiveRecord={objectiveRecord} status={status}');
-    // 목록 래퍼의 얼굴은 지휘관 줄과 같은 경로(표식 → 묶음 사실)로 고른다 — 종류 분기는 그 위층의 다른 질문이다.
+    // 상태 아이콘의 얼굴은 지휘관 줄과 같은 경로(표식 → 묶음 사실)로 고른다 — 종류 분기는 그 위층의 다른 질문이다.
     expect(statusIcon).toContain('import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js";');
     expect(statusIcon).toContain("mongleStateOfMark(status, clusterFaceFacts(clusters, objectiveRecord.id))");
     // Shell이 Objective을 떠난 뒤로 이 칸에는 활동 비콘만 선다 — 종류 분기가 사라졌다.

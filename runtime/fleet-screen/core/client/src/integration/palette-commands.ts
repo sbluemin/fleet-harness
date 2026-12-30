@@ -52,7 +52,7 @@ export const PALETTE_COMMAND_GROUPS: readonly PaletteCommandGroup[] = ["current-
  */
 export type PaletteGlyphId =
   | "theater" | "theater-add" | "taskforce-new"
-  | "objective-open" | "objective-resume" | "objective-archive" | "objective-rename"
+  | "objective-archive" | "objective-rename"
   | "console-flow"
   | "view-status-axis"
   | "rail-entry" | "console-rail" | "console-band" | "console-theme" | "console-settings" | "console-shortcuts" | "console-whats-new" | "console-commissioning" | "console-undo" | "console-the-world";

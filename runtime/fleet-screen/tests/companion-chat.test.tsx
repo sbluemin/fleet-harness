@@ -1650,16 +1650,21 @@ describe("mountScreen in a floating window", () => {
     act(() => { root.querySelector(`[data-command-board-sheet="${goalId}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     await until(() => expect(row()?.closest("[inert]")).toBeNull());
 
-    act(() => { openObjectiveSearch("goal"); });
-    await until(() => expect(document.querySelector("#objective-search-input")).toBeTruthy());
-    const search = document.querySelector("#objective-search-input")!;
-    act(() => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
-    await until(() => expect(document.querySelector(".objective-search-actions")).toBeTruthy());
-    click([...document.querySelectorAll(".objective-search-action")].at(-1));
+    // Archiving goes through the command for the open conversation.
+    click(row()!.querySelector("button"));
+    await until(() => expect(sheet()?.querySelector(".command-board-sheet-open-link")).toBeTruthy());
+    click(sheet()!.querySelector(".command-board-sheet-open-link"));
+    await until(() => expect(root.querySelector(".companion-commander-layer")).toBeTruthy());
+    act(() => { openObjectiveSearch("archive"); });
+    const archiveCommand = () => document.querySelector('[id^="objective-search-option-command-archive-objectiveRecord-"]');
+    await until(() => expect(archiveCommand()).toBeTruthy());
+    click(archiveCommand());
     await until(() => expect(root.querySelector(".app-toast--undo")).toBeTruthy());
     expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
+    // In a text field the shortcut undoes typing instead.
+    act(() => { (document.activeElement as HTMLElement).blur(); });
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, metaKey: false, bubbles: true, cancelable: true })); });
-    await until(() => expect(posted.at(-1)).toEqual(["/api/v1/objectives/records/archive/undo", { targetId: goalId, archiveId: "archive-1" }]));
+    await until(() => expect(posted).toContainEqual(["/api/v1/objectives/records/archive/undo", { targetId: goalId, archiveId: "archive-1" }]));
     await until(() => expect(getServerConsoleState(getFleetLead()).objectiveRecords.map(({ id }) => id)).toEqual([goalId]));
     expect(root.querySelector(".app-toast--undo")).toBeNull();
   });
