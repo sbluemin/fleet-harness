@@ -365,6 +365,21 @@ describe("one fleet over several machines (real App)", () => {
     expectNoCrossing(home, box);
   });
 
+  it("offers to reconnect the main machine inside its own conversation while the other machine keeps working", async () => {
+    const [home, box] = await open(HOME, BOX) as [Machine, Machine];
+    const recovery = () => root.querySelector(".conversation-stage-connection-state");
+    await openCommodore(HOME);
+    act(() => { home.connection.status.set("closed"); });
+    await flush();
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+    expect(recovery()).not.toBeNull();
+    expect(talk()).toBeNull();
+    await openCommodore(BOX);
+    expect(recovery()).toBeNull();
+    await say(BOX, "box goes on");
+    expect(bodies(box, "/api/v1/commodore/message")).toMatchObject([{ text: "box goes on" }]);
+  });
+
   it("keeps each machine's words and images while the person moves between conversations, and finishes an upload where it began", async () => {
     const [home, box] = await open(HOME, BOX) as [Machine, Machine];
     const boxServer = () => serverOfCommodore(commodoreOf(BOX));

@@ -34,6 +34,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
 import { useServerBootState } from "../../../../core/client/src/runtime/server-boot.js";
 import { useFleetLead } from "../../../../core/client/src/runtime/fleet.js";
+import { useLeadCoversScreen } from "../../../../core/client/src/integration/lead-cover.js";
 import { StoppedConnectionCard } from "../../../../core/client/src/app/connection-status-card.js";
 import { mountConversationObjectiveTabsHost, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
@@ -164,18 +165,16 @@ export function ConversationSideBarActions() {
 }
 
 /**
- * 대화의 머신이 끊겨 대화 칸에만 복구 카드를 세울 때다. 대표가 끊겨 화면 전체가 덮이는 동안에는 겹쳐 세우지 않는다(`FleetAppHost`).
+ * 대화의 머신이 끊겨 대화 칸에만 복구 카드를 세울 때다. 대표가 끊겨 화면 전체가 덮이는 동안에는 겹쳐 세우지 않는다(`useLeadCoversScreen`).
  */
 function useStageConnectionStopped(machine: ServerStore | null): boolean {
-  const home = useOptionalScreenSlots()?.connections.home ?? null;
   const lead = useFleetLead();
+  const leadCoversScreen = useLeadCoversScreen(lead);
   const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, "open");
   const status = useOptionalSlotValue(machine?.connection.status ?? null, "open");
   const boot = useServerBootState(machine);
   const { lifecycle } = useManagedServer(machine);
   if (machine === null || lead === null) return false;
-  // 이 기기의 함대가 아니면 대표가 끊겨도 화면을 덮지 않는다. 그 카드도 대화 칸이 맡는다.
-  const leadCoversScreen = home === null || lead.id === home.id;
   if (leadCoversScreen && (machine === lead || leadStatus !== "open" && leadStatus !== "reconnecting")) return false;
   return isServerConnectionStoppedForStage(status, boot, lifecycle);
 }

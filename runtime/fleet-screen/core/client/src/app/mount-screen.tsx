@@ -19,6 +19,7 @@ import { installModelRosterSync } from "../../../../features/models/client/model
 import { openModelsPage } from "../../../../features/models/client/models-page-nav.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
+import { useLeadCoversScreen } from "../integration/lead-cover.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
 import { AddHostDialog, ServerSetupNotice } from "../../../../features/remote-access/client/add-host-dialog.js";
 import { getServerUpdateStore } from "../../../../features/updates/client/update-progress-store.js";
@@ -78,7 +79,7 @@ import {
   useAddServerModalState,
 } from "../runtime/server-navigation.js";
 import { getConversationMachine, subscribeConversationMachine } from "../runtime/conversation-machine.js";
-import { bindFleet, getFleetLead, getFleetMachines, onEveryMachine, subscribeFleet, subscribeFleetLead, useFleetLead } from "../runtime/fleet.js";
+import { bindFleet, getFleetLead, subscribeFleetLead, useFleetLead } from "../runtime/fleet.js";
 import {
   registerServerBootHook,
   useServerBootState,
@@ -412,16 +413,6 @@ function dismissAllForStopOverlay(): void {
   dismissPopupsForStopOverlay();
 }
 
-/** 대표 말고도 지금 쓸 수 있는 머신이 있는가. */
-function useOtherMachineOpen(lead: ServerStore): boolean {
-  const subscribe = useCallback((listener: () => void) => {
-    const offs = [subscribeFleet(listener), onEveryMachine((server) => server.connection.status.subscribe(listener))];
-    return () => { for (const off of offs) off(); };
-  }, []);
-  const read = useCallback(() => getFleetMachines(lead).some((server) => server !== lead && server.connection.status.get() === "open"), [lead]);
-  return useSyncExternalStore(subscribe, read, read);
-}
-
 /**
  * 함대 하나의 화면. 대표가 끊기고 쓸 수 있는 머신도 없을 때만 화면을 덮는다. 다른 머신이 끊기면 그 머신의 대화 칸에만 알린다.
  * 다른 함대로 가면 통째로 새로 선다(`key`).
@@ -436,15 +427,11 @@ function FleetAppHost({
   readonly onAddNotice: (result: ServerAddFailure) => void;
 }) {
   const slots = useScreenSlots();
-  const viewMode = useScreenViewMode();
   const t = useT();
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
   const bootState = useServerBootState(store);
-  // 이 기기의 함대로 돌아갈 길이 있거나 함대의 다른 머신이 살아 있으면, 화면을 덮지 않고 대화 칸에서만 연결을 되살린다.
-  const otherMachineOpen = useOtherMachineOpen(store);
-  const keepsShell = otherMachineOpen
-    || slots.connections.home !== null && store.connection !== slots.connections.home && viewMode.effective !== "mobile";
+  const keepsShell = !useLeadCoversScreen(store);
   const isIncompatible = status === "incompatible";
   // 재연결 중에는 저장된 테마와 언어로 화면을 바로 그린다. 열린 서버만 첫 설정을 기다린다.
   const bootingSettings = status === "open" && !bootState.settingsBooted;
