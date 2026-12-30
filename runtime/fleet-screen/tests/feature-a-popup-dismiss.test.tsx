@@ -239,7 +239,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     opener.focus();
     host.render(<Harness preview />);
     const viewer = host.popupHost.querySelector<HTMLElement>(".media-viewer")!;
-    expect(document.activeElement).toBe(viewer);
+    expect(document.activeElement).toBe(viewer.querySelector(".media-viewer-text"));
     expect(viewer.querySelector("pre mark")?.textContent).toBe("<script>");
     expect(viewer.querySelector("script, nav")).toBeNull();
     pressEscape(viewer);

@@ -599,8 +599,7 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 .objectives-result-resize:is(.is-ne, .is-sw) { cursor: nesw-resize; }
 .objectives-result-resize:is(.is-nw, .is-se) { cursor: nwse-resize; }
 /* markdown-body 의 가운데 정렬(margin auto)은 그리드 칸에서 늘어나지 못하게 한다 — 보기 틀 폭을 그대로 쓴다. */
-.objectives-result-markdown.markdown-body { box-sizing: border-box; width: 100%; max-inline-size: none; margin-inline: 0; max-height: calc(100dvh - 140px); overflow: auto; padding: 12px 16px; border-radius: var(--radius-xs); background: var(--surface-panel); color: var(--text-primary); font-size: var(--t-sm); outline: none; }
-.objectives-result-markdown:focus-visible { box-shadow: var(--focus-face); }
+.objectives-result-markdown.markdown-body { box-sizing: border-box; width: 100%; max-inline-size: none; margin-inline: 0; padding: 12px 16px; border-radius: var(--radius-xs); background: var(--surface-panel); color: var(--text-primary); font-size: var(--t-sm); }
 .objectives-result-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-code); font-size: var(--font-code-size); line-height: 1.6; color: var(--text-primary); }
 /* 글자 그대로 보기는 한 덩어리 글이다 — Markdown 인라인 코드 칩(배경·테두리·강조색)이 줄마다 씌워지지 않게 한다. */
 .objectives-result-markdown .objectives-result-plain code { background: none; border: 0; border-radius: 0; padding: 0; color: inherit; font: inherit; }
@@ -1131,27 +1130,11 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   overflow-wrap: anywhere;
 }
 
-.objectives-packet-submission,
 .objectives-packet-subblock .objectives-packet-evidence-btn {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.objectives-packet-submission img {
-  display: block;
-  max-width: 100%;
-  max-height: 50dvh;
-  margin: var(--space-2) auto;
-}
-
-.objectives-packet-submission .objectives-shared-text-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-block: var(--space-2);
-}
-
-.objectives-packet-submission .objectives-result-markdown { max-height: 45dvh; }
 .objectives-packet-followup summary { cursor: pointer; width: fit-content; }
 .objectives-packet-followup p { white-space: pre-wrap; margin-block: var(--space-1); }
 
