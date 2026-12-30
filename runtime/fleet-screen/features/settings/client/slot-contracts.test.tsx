@@ -123,7 +123,7 @@ describe("settings slot contracts (B2)", () => {
     expect(backend.map.get(LOCALE_STORAGE_KEY)).toBe("ko");
     expect(savedOnServer).toEqual(["ko"]);
 
-    // LanguageCard defaults to the bound ScreenStorage.device while routing PUT /api/v1/settings/global through active ServerStore.
+    // LanguageCard defaults to the bound ScreenStorage.device while routing PUT /api/v1/settings/global through the display settings owner.
     const requests: Array<{ readonly path: string; readonly method: string; readonly body: string }> = [];
     const conn = createFakeServerConnection({
       id: "srv-lang",
@@ -601,7 +601,7 @@ describe("settings slot contracts (B2)", () => {
     for (const [key, value] of deviceBackend.map.entries()) assertNoProbeIn(`${key}=${value}`, PROBES);
     for (const [key, value] of sessionBackend.map.entries()) assertNoProbeIn(`${key}=${value}`, PROBES);
 
-    // 3. Switching active server to Server B and re-assembling screen with the same persisted storage
+    // 3. Re-assembling the screen on Server B with the same persisted storage
     // does NOT revive the device font list from storage (must be requested again).
     unbindA();
     cleanups.push(bindFleetForTest(serverB.server));
