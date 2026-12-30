@@ -23,7 +23,10 @@
 여러 프로젝트에서 코딩 에이전트를 쓰면서 세션을 하나하나 지켜보고 싶지 않은 사람에게 맞습니다. 내가 답할 질문과 확인할 결과는 **내 차례** 한곳에 모입니다.
 
 <p align="center">
-  <img src="docs/assets/hero-ko.webp" alt="플릿에서 검토를 기다리는 목표. 두 달성 기준에 모두 증거가 있고 완료 단추가 보인다." width="100%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/hero-ko-phone.webp">
+    <img src="docs/assets/hero-ko.webp" alt="플릿에서 검토를 기다리는 목표. 두 달성 기준에 모두 증거가 있고 완료 단추가 보인다." width="100%" />
+  </picture>
 </p>
 
 ## 일이 흘러가는 모습
@@ -33,28 +36,35 @@
 **1. 제독에게 부탁합니다.** 원하는 결과와, 끝났다고 하기 전에 보고 싶은 것을 말하세요. 제독이 내 사령관 가운데 맡길 상대를 제안하고 승인을 기다립니다.
 
 <p align="center">
-  <img src="docs/assets/ask-ko.webp" alt="제독이 CSV 내려받기를 아틀라스에게 맡기자고 제안하고 승인하고 보내기 단추를 보여 준다" width="85%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/ask-ko-phone.webp">
+    <img src="docs/assets/ask-ko.webp" alt="제독이 CSV 내려받기를 아틀라스에게 맡기자고 제안하고 승인하고 보내기 단추를 보여 준다" width="85%" />
+  </picture>
 </p>
 
 **2. 지휘관이 일합니다.** 프로젝트를 맡은 사령관이 달성 기준을 정하고 지휘관에게 일을 시작시킵니다. 지휘관은 기준마다 증거를 붙입니다.
 
 <p align="center">
-  <img src="docs/assets/work-ko.webp" alt="지휘관이 화면에 버튼을 넣었다고 보고한다. 달성 기준 두 개 중 하나에 증거가 있다." width="85%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/work-ko-phone.webp">
+    <img src="docs/assets/work-ko.webp" alt="지휘관이 화면에 버튼을 넣었다고 보고한다. 달성 기준 두 개 중 하나에 증거가 있다." width="85%" />
+  </picture>
 </p>
 
 **3. 결과를 확인합니다.** 사령관이 먼저 증거를 검토하고, 직접 목표를 완료할 수도 있습니다. 마지막 결정을 내가 하고 싶다면 부탁할 때 말하세요. 그러면 결과가 내 차례에서 기다리고, 내가 완료하거나 돌려보냅니다.
 
 <p align="center">
-  <img src="docs/assets/review-ko.webp" alt="CSV로 내려받기 버튼이 들어간 주문 화면을 증거 보기에서 연 모습" width="85%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/review-ko-phone.webp">
+    <img src="docs/assets/review-ko.webp" alt="CSV로 내려받기 버튼이 들어간 주문 화면을 증거 보기에서 연 모습" width="85%" />
+  </picture>
 </p>
 
 ### 누가 무엇을 하나
 
-| | |
-|---|---|
-| **제독** | 어떤 부탁이든 받아 맡길 상대를 제안하고 결과를 알려 줍니다. |
-| **사령관** | 프로젝트 같은 분야 하나를 계속 맡습니다. 폴더와 기억이 사령관마다 따로 있습니다. 사령관에게 바로 말해도 됩니다. |
-| **지휘관** | 사령관 아래에서 목표 하나를 맡아 일합니다. 다른 에이전트가 구성원으로 들어와 일을 나눌 수도 있습니다. |
+- **제독**: 어떤 부탁이든 받아 맡길 상대를 제안하고 결과를 알려 줍니다.
+- **사령관**: 프로젝트 같은 분야 하나를 계속 맡습니다. 폴더와 기억이 사령관마다 따로 있습니다. 사령관에게 바로 말해도 됩니다.
+- **지휘관**: 사령관 아래에서 목표 하나를 맡아 일합니다. 다른 에이전트가 구성원으로 들어와 일을 나눌 수도 있습니다.
 
 ## 시작하기
 

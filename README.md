@@ -23,7 +23,10 @@ Fleet is an app for running Claude Code, Codex and Antigravity agents on your co
 It’s for people who use coding agents on more than one project and don’t want to watch every session. Questions and finished work that need you wait in one list, **My turn**.
 
 <p align="center">
-  <img src="docs/assets/hero-en.webp" alt="A finished objective in Fleet. Both success criteria have evidence, and the Complete button is waiting for the person." width="100%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/hero-en-phone.webp">
+    <img src="docs/assets/hero-en.webp" alt="A finished objective in Fleet. Both success criteria have evidence, and the Complete button is waiting for the person." width="100%" />
+  </picture>
 </p>
 
 ## How work moves
@@ -33,28 +36,35 @@ It’s for people who use coding agents on more than one project and don’t wan
 **1. You ask Admiral.** Say what you want and what you need to see before you sign off. Admiral suggests one of your Commodores and waits for your approval.
 
 <p align="center">
-  <img src="docs/assets/ask-en.webp" alt="Admiral suggests giving the CSV download request to Atlas and shows an Approve and send button" width="85%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/ask-en-phone.webp">
+    <img src="docs/assets/ask-en.webp" alt="Admiral suggests giving the CSV download request to Atlas and shows an Approve and send button" width="85%" />
+  </picture>
 </p>
 
 **2. A Commander does the work.** The Commodore in charge of the project sets the success criteria and starts a Commander. The Commander attaches evidence to each criterion.
 
 <p align="center">
-  <img src="docs/assets/work-en.webp" alt="The Commander reports that the button is on the page. One of two success criteria has evidence." width="85%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/work-en-phone.webp">
+    <img src="docs/assets/work-en.webp" alt="The Commander reports that the button is on the page. One of two success criteria has evidence." width="85%" />
+  </picture>
 </p>
 
 **3. You check the result.** The Commodore reviews the evidence first and can close the objective itself. If you want the final say, ask for it in your request. The result then waits in My turn, where you complete it or return it.
 
 <p align="center">
-  <img src="docs/assets/review-en.webp" alt="The evidence viewer showing the orders page with its new Download CSV button" width="85%" />
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/assets/review-en-phone.webp">
+    <img src="docs/assets/review-en.webp" alt="The evidence viewer showing the orders page with its new Download CSV button" width="85%" />
+  </picture>
 </p>
 
 ### Who does what
 
-| | |
-|---|---|
-| **Admiral** | Takes any request, suggests who should handle it and reports back. |
-| **Commodore** | Stays in charge of a project or another area of your work. Each one has its own folders and memory. You can message a Commodore directly. |
-| **Commander** | Reports to a Commodore and works on one objective at a time. Other agents can join as members to share the work. |
+- **Admiral**: Takes any request, suggests who should handle it and reports back.
+- **Commodore**: Stays in charge of a project or another area of your work. Each one has its own folders and memory. You can message a Commodore directly.
+- **Commander**: Reports to a Commodore and works on one objective at a time. Other agents can join as members to share the work.
 
 ## Get started
 
