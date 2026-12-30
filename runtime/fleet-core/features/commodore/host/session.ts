@@ -19,7 +19,7 @@ import { COMMODORES_TOOL_NAMES, ERRAND_TOOL, FLEET_COMMODORE_TOOL_GROUP } from "
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
 import type { TaskforceRefRegistry } from "./taskforce-refs.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
-import { MAX_EARLIER_REPORTS, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreDelegationReport, type CommodoreEarlierReport, type CommodoreErrand, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreDelegationReport, type CommodoreErrand, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createReportMarkerParser, type ReportMarkerEvent, type ReportMarkerParser } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import { mergeReportObjectiveState, removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 
@@ -179,6 +179,8 @@ export interface CommodoreSession {
 }
 
 const MAX_SUMMARY = 200;
+/** 한 턴에 남기는 보고 수. 넘으면 앞의 것부터 버린다. */
+const MAX_TURN_REPORTS = 20;
 const MAX_BOARD_REMARK_SUMMARY = 600;
 /** errors.jsonl 한 항목의 상한 — 원인 원문은 남기되 무한히 크지 않게 자른다. */
 const MAX_FAILURE_LOG = 8_000;
@@ -221,7 +223,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     readonly observedBoardResults: ObservedBoardResult[];
     readonly createdCommodores: { readonly callId?: string; readonly commodoreId: string; readonly alias: string }[];
     readonly steeredMeta: Map<string, { readonly threadObjectiveId?: string }>;
-    readonly delegationReports: readonly CommodoreEarlierReport[];
+    readonly delegationReports: readonly CommodoreDelegationReport[];
     readonly delegationReportTarget: string | undefined;
     readonly reportFilter: ReportLine | undefined;
     readonly currentTurnMeta: CommodoreTranscriptTurnMeta;
@@ -265,7 +267,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let turnResult: CommodoreTurnOutcome | null = null;
   let compactionFailed = false;
   /** 이 턴이 제독에게 한 보고. 제독은 마지막 것을 읽고 나머지는 기록에만 남는다. */
-  let delegationReports: readonly CommodoreEarlierReport[] = [];
+  let delegationReports: readonly CommodoreDelegationReport[] = [];
   let delegationReportTarget: string | undefined;
   let currentTurnMeta: CommodoreTranscriptTurnMeta = {};
   const steeredMeta = new Map<string, { readonly threadObjectiveId?: string }>();
@@ -595,9 +597,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         runtimeTurnOutcome = result;
       }
       const reports = !event.isError && delegationReportTarget === currentTurnMeta.admiralDelegationId ? delegationReports : [];
-      const earlier = reports.slice(0, -1).slice(-MAX_EARLIER_REPORTS);
-      const { at: _at, ...report } = reports.at(-1) ?? { at: 0 };
-      record({ kind: "result", ...turnMeta(), outcome, ...(reports.length ? { delegationReport: report as CommodoreDelegationReport } : {}), ...(earlier.length ? { earlierReports: earlier } : {}), ...totals, ...error });
+      for (const { summary } of reports.slice(0, -1)) record({ kind: "delegation-progress", admiralDelegationId: currentTurnMeta.admiralDelegationId!, summary });
+      const report = reports.at(-1);
+      record({ kind: "result", ...turnMeta(), outcome, ...(report ? { delegationReport: report } : {}), ...totals, ...error });
     },
     onCancelled() {
       if (!turnResult) {
@@ -925,7 +927,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!activeDelegation) return;
       // 같은 보고를 되풀이하면 마지막 하나만 둔다.
       const earlier = delegationReportTarget === activeDelegation ? delegationReports : [];
-      delegationReports = [...(earlier.at(-1)?.summary === report.summary ? earlier.slice(0, -1) : earlier), { ...report, at: now() }];
+      delegationReports = [...(earlier.at(-1)?.summary === report.summary ? earlier.slice(0, -1) : earlier), report].slice(-MAX_TURN_REPORTS);
       delegationReportTarget = activeDelegation;
     }, turnMeta: () => {
       if (!turnActive || runtimeTurnBlocked || turnResult) return undefined;

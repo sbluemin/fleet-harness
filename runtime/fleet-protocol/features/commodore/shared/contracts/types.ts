@@ -239,9 +239,6 @@ export interface CommodoreDelegationReport {
   readonly objectiveIds?: readonly string[];
 }
 
-/** 같은 턴에서 마지막 보고(`delegationReport`)보다 앞서 한 보고. 제독은 마지막만 읽고, 대화에는 모두 남는다. */
-export interface CommodoreEarlierReport extends CommodoreDelegationReport { readonly at: number }
-export const MAX_EARLIER_REPORTS = 20;
 /** 질문 하나를 푸는 동안 남기는 도구 이름 수. */
 export const MAX_ADMIRAL_QUERY_TRAIL = 40;
 
@@ -368,7 +365,7 @@ export type CommodoreTranscriptEntry =
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "read-media"; readonly id: string; readonly recording?: true }
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly archived?: readonly { readonly id: string; readonly title: string }[]; readonly restored?: readonly { readonly id: string; readonly title: string }[]; readonly deletedCount?: number; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
   /** `error`는 정규화된 실패 코드이고, `detail`은 원문을 가려 한 줄로 접은 요약이다. 옛 기록에는 `detail`이 없다. */
-  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "result"; readonly delegationReport?: CommodoreDelegationReport; readonly earlierReports?: readonly CommodoreEarlierReport[]; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "result"; readonly delegationReport?: CommodoreDelegationReport; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
   /** `resumed`는 이전 버전 기록 읽기 호환용이다. 새 세션은 이 사건을 기록하지 않는다. */
   /** 열린 세션(`stopped` 가 아닌 줄)에는 그 세션이 실제로 도는 모델·강도가 실린다 — 설정값이 아니라 로스터 폴백까지 푼 좌표다. */
   | CommodoreTranscriptBase & { readonly kind: "session"; readonly event: "opened" | "resumed" | "replaced" | "restarted" | "stopped"; readonly reason?: string; readonly model?: string; readonly effort?: string }
@@ -383,9 +380,14 @@ export type CommodoreTranscriptEntry =
    * 다시 보내도 성공할 수 없거나 새 세션에서도 같은 배치가 실패한 사람의 메시지를 큐에서 격리했다 — 그 `message` 줄 seq와 사유.
    * 사람 말풍선은 지우지 않고 화면이 「전달되지 않음 · 처리 불가」를 단다. 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
    */
-  | CommodoreTranscriptBase & { readonly kind: "skipped"; readonly admiralDelegationId?: string; readonly seqs: readonly number[]; readonly code: string; readonly detail?: string }
+  | CommodoreTranscriptBase & { readonly kind: "skipped"; readonly seqs: readonly number[]; readonly code: string; readonly detail?: string }
   /** 하던 일을 끝내 그 일을 맡긴 위임이 끝났다. 어느 턴에서든 적히므로 턴의 결말(`result`)과 섞지 않는다. */
   | CommodoreTranscriptBase & { readonly kind: "delegation-report"; readonly admiralDelegationId: string; readonly delegationReport: CommodoreDelegationReport }
+  /**
+   * 한 턴에서 마지막 보고(`result.delegationReport`)보다 앞서 한 보고. 제독은 마지막만 읽고 대화에는 모두 남는다.
+   * 결말 줄에 새 칸을 더하면 이전 판이 결말째 건너뛰어 끝난 위임을 잃으므로 따로 적는다.
+   */
+  | CommodoreTranscriptBase & { readonly kind: "delegation-progress"; readonly admiralDelegationId: string; readonly summary: string }
   /** 제독이 읽기만으로 답하라고 물었다. 1:1 대화의 말이 아니라서 `message`로 적지 않는다. 작전 입안 중의 말은 남기지 않는다. */
   | CommodoreTranscriptBase & { readonly kind: "admiral-question"; readonly queryId: string; readonly text: string }
   /** 그 질문의 결말. 답했으면 `text`, 답하지 못했으면 `error`다. */
@@ -480,7 +482,8 @@ export type CommodoreEvent =
   | { readonly op: "removed"; readonly commodoreId: string; readonly theaterIds: readonly string[] }
   | { readonly op: "live"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly live: CommodoreLiveEvent }
   | { readonly op: "state"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly state: CommodoreState; readonly change: CommodoreStateChange }
-  | { readonly op: "transcript"; readonly clientSendId?: string; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly entry: CommodoreTranscriptEntry }
+  /** `droppedDelegationId`는 `skipped` 줄이 가리킨 말이 제독의 위임일 때 그 id다. 기록에는 적지 않는다. */
+  | { readonly op: "transcript"; readonly droppedDelegationId?: string; readonly clientSendId?: string; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly entry: CommodoreTranscriptEntry }
   /** 제독과 주고받은 줄 — 화면에만 간다. 사람의 기록 사건(`transcript`)과 섞지 않는다. */
   | { readonly op: "admiral"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly line: CommodoreAdmiralLine }
   | { readonly op: "run"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly run: CommodoreRunStatus }

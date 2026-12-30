@@ -1,4 +1,4 @@
-import { addAdmiralCounts, type CommodoreAdmiralCounts, type CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
+import { addAdmiralCounts, type CommodoreAdmiralCounts, type CommodoreAdmiralLine, type CommodoreAdmiralReport } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 
@@ -46,6 +46,7 @@ export function admiralExchanges(lines: readonly CommodoreAdmiralLine[], entries
     let turnSeq = -1;
     let turnAt = 0;
     let reportedAt = -1;
+    const interim: CommodoreAdmiralReport[] = [];
     const open = (line: CommodoreAdmiralLine, continued: boolean): Draft => {
       const draft: Draft = { key: `admiral:${id}:${placed.length}`, seq: line.seq, at: line.at, ...(request ? { request } : {}), continued, counts: carried, said: [], state: null, last: line.seq, started: false, asking: false };
       carried = {};
@@ -76,8 +77,9 @@ export function admiralExchanges(lines: readonly CommodoreAdmiralLine[], entries
       const draft = running ?? place(line);
       draft.last = line.kind === "steps" ? line.through : line.seq;
       switch (line.kind) {
+        case "progress": interim.push({ at: line.at, text: line.text }); break;
         case "reported": reportedAt = draft.said.length; break;
-        case "turn": reportedAt = -1; turnSeq = line.seq; turnAt = line.at; draft.started = true; draft.asking = false; settle(draft, "running"); break;
+        case "turn": reportedAt = -1; interim.length = 0; turnSeq = line.seq; turnAt = line.at; draft.started = true; draft.asking = false; settle(draft, "running"); break;
         case "steps": draft.counts = addAdmiralCounts(draft.counts, line.counts); break;
         case "said": draft.said = [...draft.said, { kind: "text", at: line.at, text: line.text }]; break;
         case "ask": draft.asking = true; if (!running) settle(draft, "asked"); break;
@@ -86,16 +88,17 @@ export function admiralExchanges(lines: readonly CommodoreAdmiralLine[], entries
         case "end": {
           draft.started = true;
           turnSeq = -1;
+          const reports = [...interim.splice(0), ...line.reports];
           // 보고 도구를 쓰지 않은 턴은 마지막 글이 제독에게 간 답이다. 보고와 똑같은 글은 한 번만 보인다.
           if (line.kind === "end") {
-            const words = new Set(line.reports.map((report) => report.text.trim()));
+            const words = new Set(reports.map((report) => report.text.trim()));
             // 보고한 뒤에 덧붙인 글은 제독에게 간 말이 아니다.
             if (words.size && reportedAt >= 0) draft.said = draft.said.slice(0, reportedAt);
             draft.said = draft.said.filter((item) => item.kind === "report" || !words.has(item.text.trim()));
-            const answer = line.outcome === "ok" && !line.reports.length && !draft.asking ? draft.said.findLastIndex((item) => item.kind === "text" && item.at >= turnAt) : -1;
+            const answer = line.outcome === "ok" && !reports.length && !draft.asking ? draft.said.findLastIndex((item) => item.kind === "text" && item.at >= turnAt) : -1;
             if (answer >= 0) draft.said = draft.said.map((item, index) => index === answer ? { ...item, kind: "report" as const } : item);
           }
-          draft.said = [...draft.said, ...line.reports.map((report) => ({ kind: "report" as const, ...report }))];
+          draft.said = [...draft.said, ...reports.map((report) => ({ kind: "report" as const, ...report }))];
           if (line.kind === "report") { settle(draft, null); break; }
           draft.counts = addAdmiralCounts(draft.counts, line.counts);
           const reported = draft.said.some((item) => item.kind === "report");

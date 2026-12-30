@@ -1194,6 +1194,7 @@ describe("Admiral exchanges in the Commodore conversation", () => {
     expect(admiralExchanges([...start, line(3, { kind: "said", text: "글로 한 답" }), end({})], [])[0]!.said).toMatchObject([{ kind: "report", text: "글로 한 답" }]);
     expect(state(line(3, { kind: "said", text: "같은 글" }), end({ reports: [{ at: 4, text: "같은 글" }] }))).toMatchObject({ state: null, said: ["같은 글"] });
     expect(state(line(3, { kind: "said", text: "중간 글" }), line(4, { kind: "reported" }), line(5, { kind: "said", text: "보고했어요." }), reports(6, "결론"))).toMatchObject({ said: ["중간 글", "결론"] });
+    expect(state(line(3, { kind: "progress", text: "세는 중" }), reports(4, "다 셌어요"))).toMatchObject({ state: null, said: ["세는 중", "다 셌어요"] });
     // 질문은 답이 와야 끝난다. 기한이 지나도록 답이 없으면 답하지 못한 것이다.
     const question = [line(1, { kind: "request", text: "얼마?", question: true }, "q1")];
     expect(view(question, [wake(2)], at(2))).toMatchObject([{ state: "running" }]);

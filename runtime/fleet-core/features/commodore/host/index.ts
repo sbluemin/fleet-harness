@@ -116,8 +116,8 @@ export interface CommodoreFeatureDeps {
 export function commodoreScreenEvent(payload: unknown): unknown | null {
   const event = payload as CommodoreEvent | null;
   if (event?.op === "state") return { ...event, state: commodoreChatState(event.state) };
-  if (event?.op === "transcript" && isAdmiralExchangeEntry(event.entry)) {
-    const line = admiralLine(event.entry);
+  if (event?.op === "transcript" && (event.droppedDelegationId || isAdmiralExchangeEntry(event.entry))) {
+    const line = admiralLine(event.entry, event.droppedDelegationId);
     return line ? { op: "admiral", commodoreId: event.commodoreId, theaterIds: event.theaterIds, line } satisfies CommodoreEvent : null;
   }
   if (event?.op === "live" && isAdmiralDelegationEntry(event.live)) return null;

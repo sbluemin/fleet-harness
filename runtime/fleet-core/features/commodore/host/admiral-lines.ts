@@ -24,10 +24,15 @@ export function isAdmiralExchangeEntry(entry: CommodoreTranscriptEntry): boolean
   return entry.kind === "admiral-question" || entry.kind === "admiral-answer" || isAdmiralDelegationEntry(entry);
 }
 
-/** 기록 한 줄을 화면용으로 접는다. 도구 인자와 생각은 싣지 않는다. 세울 것이 없으면 null이다. */
-export function admiralLine(entry: CommodoreTranscriptEntry): CommodoreAdmiralLine | null {
-  if (!isAdmiralExchangeEntry(entry)) return null;
+/**
+ * 기록 한 줄을 화면용으로 접는다. 도구 인자와 생각은 싣지 않는다. 세울 것이 없으면 null이다.
+ * `skipped` 줄에는 위임 id가 없다. 새 칸을 더하면 이전 판이 그 줄을 건너뛰어 거둔 위임을 다시 실행하므로, 부르는 쪽이 가리킨 말에서 찾아 준다.
+ */
+export function admiralLine(entry: CommodoreTranscriptEntry, droppedDelegationId?: string): CommodoreAdmiralLine | null {
   const { seq, at } = entry;
+  if (entry.kind === "skipped") return droppedDelegationId
+    ? { seq, at, id: droppedDelegationId, kind: "dropped", recalled: entry.code === "delegation_recalled", error: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) } : null;
+  if (!isAdmiralExchangeEntry(entry)) return null;
   if (entry.kind === "admiral-question") return { seq, at, id: entry.queryId, kind: "request", text: entry.text, question: true };
   if (entry.kind === "admiral-answer") {
     const counts: Partial<Record<CommodoreAdmiralStep, number>> = {};
@@ -50,13 +55,12 @@ export function admiralLine(entry: CommodoreTranscriptEntry): CommodoreAdmiralLi
       return { seq, at, id, kind: "steps", counts: { [stepOf(entry.name, entry.objectiveId !== undefined)]: 1 }, through: seq };
     case "text": return entry.text.trim() ? { seq, at, id, kind: "said", text: entry.text } : null;
     case "result": {
-      const reports: CommodoreAdmiralReport[] = (entry.earlierReports ?? []).map((report) => ({ at: report.at, text: report.summary }));
-      if (entry.delegationReport) reports.push({ at, text: entry.delegationReport.summary });
+      const reports: CommodoreAdmiralReport[] = entry.delegationReport ? [{ at, text: entry.delegationReport.summary }] : [];
       return { seq, at, id, kind: "end", outcome: entry.outcome, reports, ...(entry.error ? { error: entry.error } : {}), ...(entry.detail ? { detail: entry.detail } : {}) };
     }
+    case "delegation-progress": return { seq, at, id, kind: "progress", text: entry.summary };
     case "delegation-report": return { seq, at, id, kind: "report", reports: [{ at, text: entry.delegationReport.summary }] };
     case "error": return { seq, at, id, kind: "failed", error: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) };
-    case "skipped": return { seq, at, id, kind: "dropped", recalled: entry.code === "delegation_recalled", error: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) };
     case "ask": return { seq, at, id, kind: "ask" };
     case "ask-answered": return { seq, at, id, kind: "answered" };
     default: return null;
@@ -64,8 +68,5 @@ export function admiralLine(entry: CommodoreTranscriptEntry): CommodoreAdmiralLi
 }
 
 /** 한 쪽의 줄을 접는다. 도구 줄은 하나로 모으므로 긴 위임도 몇 줄로 끝난다. */
-export function admiralLines(entries: readonly CommodoreTranscriptEntry[]): readonly CommodoreAdmiralLine[] {
-  let lines: readonly CommodoreAdmiralLine[] = [];
-  for (const entry of entries) { const line = admiralLine(entry); if (line) lines = appendAdmiralLine(lines, line); }
-  return lines;
-}
+export const foldAdmiralLines = (lines: readonly CommodoreAdmiralLine[]): readonly CommodoreAdmiralLine[] =>
+  lines.reduce<readonly CommodoreAdmiralLine[]>(appendAdmiralLine, []);

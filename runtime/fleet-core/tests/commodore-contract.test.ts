@@ -3015,8 +3015,8 @@ describe("commodore session", () => {
     // 사람의 1:1 기록·라이브·미리보기에는 위임 턴이 없고, 제독과 주고받은 줄로만 따로 간다. 생각은 어느 쪽에도 싣지 않는다.
     const page = (await h.route("commodore/transcript", { commodoreId: "t1" })).value as unknown as { entries: CommodoreTranscriptEntry[]; admiral: CommodoreAdmiralLine[] };
     expect(page.entries.map((entry) => entry.kind)).toEqual(["message", "wake", "text", "thinking", "result"]);
-    expect(page.admiral.map(({ id, kind }) => `${id}:${kind}`)).toEqual(["d1:request", "d1:turn", "d1:said", "d1:reported", "d1:end", "d2:request", "d2:turn", "d2:said", "d2:end"]);
-    expect(page.admiral[4]).toMatchObject({ outcome: "ok", reports: [{ text: "Checking the deploy." }, { text: "Deploy is green." }] });
+    expect(page.admiral.map(({ id, kind }) => `${id}:${kind}`)).toEqual(["d1:request", "d1:turn", "d1:said", "d1:reported", "d1:progress", "d1:end", "d2:request", "d2:turn", "d2:said", "d2:end"]);
+    expect(page.admiral.slice(4, 6)).toMatchObject([{ text: "Checking the deploy." }, { outcome: "ok", reports: [{ text: "Deploy is green." }] }]);
     expect(JSON.stringify(page.admiral)).not.toContain("Weighing");
     expect(JSON.stringify(page.entries)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
     const screen = [...h.events, ...live.map((event) => ({ op: "live", commodoreId: "t1", theaterIds: [], live: event }) as const)]
@@ -3872,6 +3872,10 @@ describe("commodore supervisor", () => {
       supervisor.recallDelegation(id, "d1", seq);
       const page = store.transcriptRead(id, { person: true });
       expect(page.entries.filter(({ kind }) => kind === "error" || kind === "skipped")).toEqual(before);
+      // 거둔 말과 턴의 결말은 이전 판도 읽어야 다시 실행하지 않는다. 이미 있던 줄에는 새 칸을 더하지 않는다.
+      const skipped = store.transcriptRead(id).entries.at(-1)!;
+      expect(Object.keys(skipped).sort()).toEqual(["at", "code", "kind", "seq", "seqs"]);
+      expect(store.unfinishedDelegation(id, "d1")).toBeNull();
       expect(page.admiral).toMatchObject([{ kind: "request", text: "제독의 일" }, { kind: "failed", error: "agent_signed_out" }, { kind: "dropped", recalled: true }]);
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });

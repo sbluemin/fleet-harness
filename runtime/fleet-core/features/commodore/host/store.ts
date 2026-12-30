@@ -27,7 +27,7 @@ export { writeFileAtomic } from "./memory.js";
 
 import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
-import { admiralLine, admiralLines, isAdmiralExchangeEntry } from "./admiral-lines.js";
+import { admiralLine, foldAdmiralLines, isAdmiralExchangeEntry } from "./admiral-lines.js";
 import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
 import type { CommodoreLastMessage, CommodoreReplySummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -390,7 +390,8 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       summarize(commodoreId, kept);
       pruneImages(commodoreId, new Set(kept.flatMap((entry) => imageOwner(entry) ?? [])));
     }
-    broadcast({ op: "transcript", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
+    const dropped = parsed.data.kind === "skipped" ? delegationAt(readContainedFile(path.dirname(file), file, "transcript") ?? "", parsed.data.seqs) : undefined;
+    broadcast({ op: "transcript", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), entry: parsed.data, ...(dropped ? { droppedDelegationId: dropped } : {}), ...(clientSendId ? { clientSendId } : {}) });
     return parsed.data;
   };
 
@@ -765,12 +766,19 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const cached = recovery?.file === file && recovery.raw === raw ? recovery.entries : undefined;
       const before = pageOptions?.before;
       const entries: CommodoreTranscriptEntry[] = [];
-      const exchanged: CommodoreTranscriptEntry[] = [];
+      const exchanged: CommodoreAdmiralLine[] = [];
       let keep = limit;
       let seekWake = false;
       for (const entry of transcriptFromEnd(raw, cached)) {
         if (entry.seq <= clearedThrough || (before !== undefined && entry.seq >= before)) continue;
-        if (pageOptions?.person && isAdmiralExchangeEntry(entry)) { exchanged.push(entry); continue; }
+        if (pageOptions?.person) {
+          const dropped = entry.kind === "skipped" ? delegationAt(raw, entry.seqs) : undefined;
+          if (dropped || isAdmiralExchangeEntry(entry)) {
+            const line = admiralLine(entry, dropped);
+            if (line) exchanged.push(line);
+            continue;
+          }
+        }
         entries.push(entry);
         if (entries.length < limit) continue;
         if (entries.length === limit) {
@@ -1133,9 +1141,17 @@ function* transcriptFromEnd(raw: string, cached?: readonly CommodoreTranscriptEn
   }
 }
 
+/** 이 말들이 제독의 위임인가. 위임은 한 건씩 돌므로 첫 말만 본다. 줄은 늘 `seq`로 시작한다. */
+function delegationAt(raw: string, seqs: readonly number[]): string | undefined {
+  const found = raw.lastIndexOf(`{"seq":${seqs[0]},`);
+  const end = raw.indexOf("\n", found);
+  const entry = found < 0 ? undefined : parseTranscriptLine(raw.slice(found, end < 0 ? undefined : end));
+  return entry?.kind === "message" ? entry.admiralDelegationId : undefined;
+}
+
 /** 쪽의 구간에 든 주고받음. 앞 쪽에서 맡은 일이 이 구간에서 이어지면 그 요청의 글도 함께 준다. */
-function admiralPage(raw: string, exchanged: readonly CommodoreTranscriptEntry[], from: number, clearedThrough: number): readonly CommodoreAdmiralLine[] {
-  const lines = admiralLines(exchanged.filter((entry) => entry.seq >= from));
+function admiralPage(raw: string, exchanged: readonly CommodoreAdmiralLine[], from: number, clearedThrough: number): readonly CommodoreAdmiralLine[] {
+  const lines = foldAdmiralLines(exchanged.filter((line) => line.seq >= from));
   const asked = new Set(lines.flatMap((line) => line.kind === "request" ? [line.id] : []));
   const earlier: CommodoreAdmiralLine[] = [];
   for (const id of new Set(lines.map((line) => line.id))) {

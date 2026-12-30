@@ -23,6 +23,8 @@ export type CommodoreAdmiralLine = { readonly seq: number; readonly at: number; 
   | { readonly kind: "said"; readonly text: string }
   /** 보고 도구를 불렀다. 글은 턴이 끝날 때(`end`) 온다. 이 뒤에 덧붙인 인사는 보이지 않는다. */
   | { readonly kind: "reported" }
+  /** 한 턴의 마지막이 아닌 보고. 곧이어 `end`가 온다. */
+  | { readonly kind: "progress"; readonly text: string }
   | { readonly kind: "end"; readonly outcome: "ok" | "error" | "cancelled"; readonly reports: readonly CommodoreAdmiralReport[]; readonly counts?: CommodoreAdmiralCounts; readonly error?: string; readonly detail?: string }
   /** 턴 밖에서 닫힌 일의 보고. */
   | { readonly kind: "report"; readonly reports: readonly CommodoreAdmiralReport[] }
