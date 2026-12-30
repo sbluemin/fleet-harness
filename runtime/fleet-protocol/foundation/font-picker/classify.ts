@@ -1,8 +1,7 @@
 import type { SystemFontRecord } from "./system-fonts.js";
 
 /**
- * 분류에 필요한 face 한 벌. 출처마다 모양이 다르다 — 호스트는 font-list나 fc-list로, 렌더러는
- * Local Font Access API로 face를 얻는다. 같은 휴리스틱을 거쳐야 두 목록의 축 필터가 같은 뜻이 된다.
+ * 분류에 필요한 face 한 벌. 화면이 Local Font Access API로 얻은 face를 여기 모양으로 옮긴다.
  */
 export interface SystemFontFace {
   readonly familyName: string;

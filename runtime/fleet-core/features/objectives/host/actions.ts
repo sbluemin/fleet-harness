@@ -8,11 +8,10 @@ import { livePersonHold } from "@fleet-console/protocol/features/objectives/shar
 import type { BriefAttachmentInput } from "./attachments.js";
 import type { LaunchOptions, LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import type { MemberLaunch, MemberPatchInput, MissionAddInput, MissionPatchInput, VoyageCriteriaChange, VoyageCriterionInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { MemberLaunch, MemberPatchInput, VoyageCriteriaChange, VoyageCriterionInput, Objective, ObjectiveEditKind, ObjectivePersonHold, ObjectiveReviewer, PatchObjectiveInput, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type Ref = { readonly objectiveId: string; readonly language?: "en" | "ko" };
 type ContextRef = Ref & Pick<LaunchOptions, "context" | "commander" | "signal">;
-type MissionRef = Ref & { readonly missionId: string };
 export interface CompleteAction extends Ref {
   readonly undone?: boolean;
   readonly batchId?: string;
@@ -48,10 +47,6 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     return objective(kinds.length && !isDeepStrictEqual(before, boardContent(next)) ? store.setEdited(next.id, kinds, actor) : next);
   };
   const markEdited = (id: string, kinds: readonly ObjectiveEditKind[]) => store.setEdited(id, kinds, actor);
-  const notStarted = (objectiveId: string, missionId: string) => {
-    const mission = store.find(objectiveId)?.missions.find((entry) => entry.id === missionId);
-    return !!mission && !mission.done;
-  };
   const only = (patch: object, keys: readonly string[]) => Object.keys(patch).every((key) => keys.includes(key));
   const commodore = typeof actor === "object" && actor.kind === "commodore";
   const liveHolds = (objectiveId: string, targets: readonly PersonHoldTarget[]): ObjectivePersonHold[] => {
@@ -81,11 +76,6 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     const result = await run(body);
     return repeated ? { ...result, repeated: true } : result;
   };
-  const missionKinds = (patch: MissionPatchInput): ObjectiveEditKind[] => [
-    ...(patch.text !== undefined || patch.title !== undefined || patch.done !== undefined ? ["missions" as const] : []),
-    ...(patch.prerequisites !== undefined || patch.why !== undefined ? ["lineup" as const] : []),
-    ...(patch.member !== undefined ? ["member" as const] : []),
-  ];
   return {
     // 첨부 등 바이트를 받는 경계도 같은 실행 중 편집 규칙과 귀속을 쓴다.
     unlessBusy, steerable, edited, markEdited,
@@ -169,13 +159,6 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     memberRemove: steerable(() => true, async ({ objectiveId, memberId }: Ref & { memberId: string }) => {
       const result = await launch.memberRemoved(objectiveId, memberId);
       return objective(markEdited(objectiveId, ["members", ...(result.missionIds.length ? ["member" as const] : [])]));
-    }),
-    missionAdd: steerable(() => true, ({ objectiveId, mission }: Ref & { mission: MissionAddInput }) => edited(objectiveId, ["missions", ...(mission.member !== undefined ? ["member" as const] : [])], () => store.missionAdd(objectiveId, mission, { unplaced: mission.prerequisites === undefined, by: actor }))),
-    missionPatch: steerable(({ objectiveId, missionId, patch }: MissionRef & { patch: MissionPatchInput }) => only(patch, ["text", "title", "member"]) && notStarted(objectiveId, missionId), ({ objectiveId, missionId, patch }) => edited(objectiveId, missionKinds(patch), () => store.missionPatch(objectiveId, missionId, patch, { by: actor }))),
-    missionRemove: steerable(({ objectiveId, missionId }: MissionRef) => notStarted(objectiveId, missionId), ({ objectiveId, missionId }) => edited(objectiveId, ["missions"], () => store.missionRemove(objectiveId, missionId))),
-    edge: steerable(({ objectiveId, to }: Ref & { from: string; to: string; linked?: boolean }) => notStarted(objectiveId, to), ({ objectiveId, from, to, linked }) => {
-      const result = store.edgeToggle(objectiveId, from, to, undefined, linked);
-      return { objective: result.changed ? markEdited(objectiveId, ["lineup"]) : result.objective, linked: result.linked };
     }),
     criterionAdd: steerable(() => true, ({ objectiveId, criterion }: Ref & { criterion: { text: string } }) => edited(objectiveId, ["criteria"], () => store.criterionAdd(objectiveId, criterion.text, actor))),
     criterionPatch: steerable(() => true, ({ objectiveId, criterionId, patch }: Ref & { criterionId: string; patch: { text: string } }) => edited(objectiveId, ["criteria"], () => store.criterionPatch(objectiveId, criterionId, patch.text))),

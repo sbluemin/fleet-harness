@@ -50,9 +50,6 @@ importers:
       fflate:
         specifier: 0.8.2
         version: 0.8.2
-      font-list:
-        specifier: ^2.1.0
-        version: 2.1.0
       koffi:
         specifier: 3.3.2
         version: 3.3.2
@@ -111,9 +108,6 @@ importers:
       fflate:
         specifier: 0.8.2
         version: 0.8.2
-      font-list:
-        specifier: ^2.1.0
-        version: 2.1.0
       koffi:
         specifier: 3.3.2
         version: 3.3.2
@@ -3768,9 +3762,6 @@ packages:
 
   flow-enums-runtime@0.0.6:
     resolution: {integrity: sha512-3PYnM29RFXwvAN6Pc/scUfkI7RwhQ/xqyLUyPNlXUp9S40zI8nup9tUSrTLSVnWGBN38FNiGWbwZOB6uR4OGdw==}
-
-  font-list@2.1.0:
-    resolution: {integrity: sha512-GMDcD8Wymmhz7pxOzu+Gm/bbVzxvUHJJSiLPCF/rt02g2W7P08Nhz6XiaYjXo8xklXWhLoCiyi1cBPwwASC2fQ==}
 
   fontfaceobserver@2.3.0:
     resolution: {integrity: sha512-6FPvD/IVyT4ZlNe7Wcn5Fb/4ChigpucKYSvD6a+0iMoLn2inpo711eyIcKjmDtE5XNcgAkSH9uN/nfAeZzHEfg==}
@@ -9540,8 +9531,6 @@ snapshots:
   flatted@3.4.4: {}
 
   flow-enums-runtime@0.0.6: {}
-
-  font-list@2.1.0: {}
 
   fontfaceobserver@2.3.0: {}
 

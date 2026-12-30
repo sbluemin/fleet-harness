@@ -11,7 +11,7 @@
  * {homePort,remotes:[{port,listenerOrigin,register}],evidence}.
  * One --remote also keeps remotePort, listenerOrigin, and register.
  * evidence "remote-host-register" is each add-remote-host helper result, not an
- * on-screen host, a certificate result, or /api/v1/local-consoles discovery.
+ * on-screen host or a certificate result.
  * Never prints link.txt or a lock token.
  *
  * Each pair lives in fresh directories; stop targets the pair from the named checkout.

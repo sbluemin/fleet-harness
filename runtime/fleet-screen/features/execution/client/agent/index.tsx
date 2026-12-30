@@ -27,7 +27,7 @@ import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveRevea
 import { getT } from "./i18n/index.js";
 
 
-import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
+import { discardLaunchAttachment, messageAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
 import { disposeGroupComposerDraft } from "./chat/group/group-composer.js";
@@ -67,20 +67,6 @@ export const agentExecution: ClientFeatureDescriptor = {
   id: null,
   objectiveRecordKinds: [agentObjectiveKind],
   notificationKinds: [agentAttentionNotification, agentEndedNotification],
-  closeObjective: async (objectiveId) => {
-    const originatingStore = getActiveServer();
-    try {
-      await terminateAgentSession(objectiveId, undefined, originatingStore);
-    } finally {
-      disposeObjectiveViewState(objectiveId, originatingStore);
-      disposeGroupComposerDraft(objectiveId, originatingStore);
-      clearComposerInbox(objectiveId, originatingStore);
-      clearObjectiveReveal(objectiveId);
-      clearObjectiveMarks(objectiveId, originatingStore);
-      clearSessionActivity(objectiveId, originatingStore);
-      removeSession(objectiveId, originatingStore);
-    }
-  },
   // 새 세션 멘션 전달. 실패 표현은 컴포저가 거절 코드로 소유하므로 여기서는 알림을 내지 않는다.
   messageableObjectiveTypes: ["agent"],
   messageObjective: async (objectiveId, text, attachmentIds) => {

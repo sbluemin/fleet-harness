@@ -9,7 +9,7 @@ const names = (text) => collectExternalPackages(text).map((entry) => entry.name)
 test('collects every specifier form a bundle can ask the runtime to resolve', () => {
   const bundle = [
     `import selfsigned from 'selfsigned';`,
-    `import fontList from "font-list";`,
+    `import koffi from "koffi";`,
     `import 'side-effect-only';`,
     `export { thing } from 'reexported-pkg';`,
     `const mod = await import('esbuild');`,
@@ -19,7 +19,7 @@ test('collects every specifier form a bundle can ask the runtime to resolve', ()
 
   assert.deepEqual(names(bundle).sort(), [
     'esbuild',
-    'font-list',
+    'koffi',
     'native-pkg',
     'reexported-pkg',
     'selfsigned',
@@ -78,7 +78,6 @@ test('keeps every external the published console install must resolve', () => {
     private: true,
     dependencies: {
       ws: '^8.18.0',
-      'font-list': '^2.1.0',
       'koffi': '3.3.2',
       '@anthropic-ai/claude-agent-sdk': '^0.3.212',
       '@vscode/ripgrep': '1.18.0',
@@ -94,7 +93,6 @@ test('keeps every external the published console install must resolve', () => {
 
   assert.deepEqual(manifest.dependencies, {
     ws: '^8.18.0',
-    'font-list': '^2.1.0',
     'koffi': '3.3.2',
     '@anthropic-ai/claude-agent-sdk': '^0.3.212',
     '@vscode/ripgrep': '1.18.0',

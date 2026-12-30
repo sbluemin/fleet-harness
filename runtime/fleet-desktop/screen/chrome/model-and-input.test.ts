@@ -206,7 +206,7 @@ describe("chrome pure view-model projections", () => {
     expect(isSafeFaviconSrc("javascript:alert(1)")).toBe(false);
     expect(isSafeFrameSrc("data:image/jpeg;base64,/9j/4AAQ")).toBe(true);
     expect(isSafeFrameSrc("blob:fleet-desktop://app/uuid")).toBe(true);
-    expect(isSafeFrameSrc("/s/conn-1/api/v1/browser/viewer/frame?tabId=1")).toBe(true);
+    expect(isSafeFrameSrc("/s/conn-1/api/v1/browser/objectives/global/favicon?tabId=1")).toBe(true);
     expect(isSafeFrameSrc("https://remote.example/frame.jpg")).toBe(false);
     expect(isSafeFrameSrc("data:text/html;base64,PHNjcmlwdD4=")).toBe(false);
   });

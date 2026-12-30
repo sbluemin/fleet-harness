@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
  */
 
 export type UseCapability = "computer";
-export type UseAnswer = "deny" | "always";
 /**
  * 붙잡은 호출의 결말. `authorized` 는 사람이 답하기 전에 다른 길(메뉴 스위치 등)로 허용이 선 경우고,
  * `withdrawn` 은 사람의 답으로 허용할 수 없게 된 경우(예: 실험 스위치를 끔)다.
@@ -44,7 +43,6 @@ export interface UseHoldInput {
 
 export interface UseRequestBroker {
   hold(input: UseHoldInput): Promise<UseHoldOutcome>;
-  answer(objectiveId: string, requestId: string, answer: UseAnswer): { readonly ok: true; readonly capability: UseCapability } | { readonly ok: false; readonly error: "request_not_found" };
   /** 턴이 끝났다 — 그 Objective 의 붙잡힌 요청은 `stopped`. */
   settle(objectiveId: string): void;
   /**
@@ -63,7 +61,6 @@ export interface UseRequestBroker {
  */
 export interface ComputerUseLedger {
   upsert(input: { readonly objectiveId: string; readonly participantId?: string; readonly tool: string }): { readonly id: string; readonly expiresAt: number };
-  answer(objectiveId: string, requestId: string, decision: "deny" | "always"): { readonly ok: true; readonly capability: "computer" } | { readonly ok: false; readonly error: "request_not_found" };
   release(requestId: string): void;
   list(): readonly UseRequestView[];
   subscribe(listener: (requestId: string, outcome: UseHoldOutcome) => void): () => void;
@@ -220,16 +217,6 @@ export function createUseRequestBroker(options: UseRequestBrokerOptions = {}): U
         input.signal?.addEventListener("abort", onAbort, { once: true });
         syncRecheck();
       });
-    },
-    answer(objectiveId, requestId, answer) {
-      const book = ledger();
-      if (book?.list().some((request) => request.id === requestId && request.objectiveId === objectiveId)) return book.answer(objectiveId, requestId, answer);
-      const request = [...pending.values()].find((candidate) => candidate.id === requestId && candidate.objectiveId === objectiveId);
-      if (!request) return { ok: false, error: "request_not_found" };
-      // 순찰 사이에 거두어졌으면 허용 답은 받지 않고 요청을 거둔다 — 붙잡힌 호출은 `withdrawn` 으로 끝난다.
-      if (answer !== "deny" && withdrawnOf(request)) { finish(request, "withdrawn"); return { ok: false, error: "request_not_found" }; }
-      finish(request, answer === "deny" ? "declined" : "always");
-      return { ok: true, capability: request.capability };
     },
     settle(objectiveId) {
       const book = ledger();

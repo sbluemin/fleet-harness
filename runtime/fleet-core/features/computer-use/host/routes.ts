@@ -39,11 +39,6 @@ export function createComputerUseRouter(deps: ComputerUseRouteDeps): RouteHandle
       if (!await computerUse.stopOperator(body.id)) { writeJson(res, 404, { error: "operator_not_found" }); return true; }
       writeJson(res, 200, { ok: true }); return true;
     }
-    if (req.method === "POST" && pathname === "/api/v1/computer-use/stop") {
-      await computerUse.stop();
-      writeJson(res, 200, await computerUse.readStatus());
-      return true;
-    }
     writeJson(res, 404, { error: "not_found" });
     return true;
   };

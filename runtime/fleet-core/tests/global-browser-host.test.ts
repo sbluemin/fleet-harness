@@ -43,7 +43,7 @@ describe("session browser host contract", () => {
         write: (settings) => { stored = sanitizeConsoleSettingsData({ ...stored, browser: { ...stored.browser, suggestionsEnabled: settings.enabled, suggestionsPrompted: settings.prompted } }); },
       },
       logSuggestion: (event) => logs.push(event),
-      desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+      surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
       isWriteAdmitted: () => true, isExactConsoleOrigin: () => exactOrigin,
       readJsonBody: async <T>() => body as T,
       writeJson: (_res, code, data) => { status = code; result = data; },
@@ -139,7 +139,7 @@ describe("session browser host contract", () => {
       browserMcp: { isSessionOwner: (id) => id === "commodore:c" || id === "plugin-browser:s" },
       objectiveRecords: { get: (id: string) => objectiveRecords.get(id) ?? null },
       browserOwnerOf: (id) => id === "child" ? "root" : id,
-      desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+      surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
       isWriteAdmitted: () => writeAdmitted,
       isExactConsoleOrigin: () => exactOrigin,
       writeJson: (res: ServerResponse, status: number, body: unknown) => {
@@ -731,7 +731,7 @@ describe("session browser host contract", () => {
 
       const router = createBrowserRouter({
         browserService: service, browserMcp: browser, objectiveRecords: { get: () => null },
-        desktopEngine: engine, surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
+        surfaceMode: () => "native", isNativeBrowserWrite: () => true, isManagingDesktopProcess: () => false, viewerFrameRead: () => "ok", isLoopbackListener: () => true, isSameOriginConsoleRead: () => true,
         isWriteAdmitted: () => true, isExactConsoleOrigin: () => true,
         writeJson: (res, status, body) => { Object.assign(res, { status, body }); },
         readJsonBody: async <T>() => ({} as T),
@@ -769,7 +769,6 @@ describe("session browser host contract", () => {
         read: () => ({ enabled: stored.browser?.suggestionsEnabled === true, prompted: stored.browser?.suggestionsPrompted === true }),
         write: (settings) => { stored = sanitizeConsoleSettingsData({ ...stored, browser: { ...stored.browser, suggestionsEnabled: settings.enabled, suggestionsPrompted: settings.prompted } }); },
       },
-      desktopEngine: engine,
       surfaceMode: () => "native",
       isNativeBrowserWrite: () => gate.native,
       isManagingDesktopProcess: () => gate.managing,
@@ -856,7 +855,6 @@ describe("session browser host contract", () => {
       browserService: service,
       browserMcp: { },
       objectiveRecords: { get: () => null },
-      desktopEngine: engine,
       surfaceMode: () => gate.native ? "native" : "viewer",
       isNativeBrowserWrite: () => gate.native,
       isManagingDesktopProcess: () => gate.managing,
@@ -944,7 +942,6 @@ describe("session browser host contract", () => {
       browserService: service,
       browserMcp: { },
       objectiveRecords: { get: () => null },
-      desktopEngine: engine,
       surfaceMode: () => "native",
       isNativeBrowserWrite: () => true,
       isManagingDesktopProcess: () => false,
@@ -1002,10 +999,6 @@ describe("session browser host contract", () => {
     expect(body).toEqual({ deleted: true });
     quiet();
 
-    await request("GET", "/api/v1/browser/passwords/settings");
-    expect(status).toBe(200);
-    expect(body).toEqual({ available: true, reason: null, offerToSave: true, osAuthSupported: true });
-    quiet();
     payload = { enabled: false };
     await request("POST", "/api/v1/browser/passwords/settings");
     expect(status).toBe(200);
@@ -1013,15 +1006,9 @@ describe("session browser host contract", () => {
     expect(commands.at(-1)?.params).toEqual({ action: "set-offer-to-save", enabled: false });
     quiet();
 
-    await request("GET", "/api/v1/browser/passwords/never-save");
-    expect(body).toEqual({ neverSaveOrigins: ["https://never.example"] });
-    quiet();
     payload = { origin: "https://never.example/path" };
-    await request("POST", "/api/v1/browser/passwords/never-save");
-    expect(status).toBe(200);
-    expect(commands.at(-1)?.params).toEqual({ action: "add-never-save", origin: "https://never.example" });
-    quiet();
     await request("DELETE", "/api/v1/browser/passwords/never-save");
+    expect(status).toBe(200);
     expect(commands.at(-1)?.params).toEqual({ action: "remove-never-save", origin: "https://never.example" });
     quiet();
 
@@ -1057,7 +1044,6 @@ describe("session browser host contract", () => {
       browserService: offlineService,
       browserMcp: { },
       objectiveRecords: { get: () => null },
-      desktopEngine: offline,
       surfaceMode: () => "native",
       isNativeBrowserWrite: () => true,
       isManagingDesktopProcess: () => true,
@@ -1091,7 +1077,6 @@ describe("session browser host contract", () => {
         browserService: service,
         browserMcp: { },
         objectiveRecords: { get: () => null },
-        desktopEngine: engine,
         surfaceMode: () => "native",
         isNativeBrowserWrite: () => true,
         isManagingDesktopProcess: () => false,

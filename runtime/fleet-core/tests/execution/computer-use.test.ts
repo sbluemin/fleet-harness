@@ -836,7 +836,7 @@ describe("Fleet Computer Use", () => {
     } finally { await host.dispose(); }
   });
 
-  it("ends one computer-use request whether the panel or the approval route answers first", async () => {
+  it("ends one computer-use request on its first answer and refuses a late one", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fleet-computer-approval-"));
     const approvals = createApprovalCore({ filePath: () => path.join(dir, "approvals.json") });
     const objectives: { id: string; computerUse?: { enabled: boolean; language: "en" | "ko" } }[] = [{ id: "op-a" }];
@@ -865,7 +865,9 @@ describe("Fleet Computer Use", () => {
       expect(view?.tools).toEqual(["computer_session"]);
       expect(approvals.snapshot().requests.map((request) => request.id)).toEqual([view!.id]);
       expect(approvals.snapshot().requests.some((request) => request.type !== "computer.use")).toBe(false);
-      expect(requests.answer("op-a", view!.id, "always")).toEqual({ ok: true, capability: "computer" });
+      body = { id: view!.id, decision: "always" };
+      await router({ req: { method: "POST" } as never, res: {} as never, pathname: APPROVAL_ANSWER_PATH });
+      expect(replied.status).toBe(200);
       expect(await held).toBe("always");
       expect(objectives[0]?.computerUse).toEqual({ enabled: true, language: "en" });
       expect(approvals.snapshot().requests).toEqual([]);
@@ -882,7 +884,9 @@ describe("Fleet Computer Use", () => {
       expect(replied).toEqual({ status: 409, value: { error: "experiment_disabled" } });
       expect(approvals.snapshot().requests.map((request) => request.id)).toEqual([offView!.id]);
       expect(objectives[0]?.computerUse).toBeUndefined();
-      expect(requests.answer("op-a", offView!.id, "deny")).toEqual({ ok: true, capability: "computer" });
+      body = { id: offView!.id, decision: "declined" };
+      await router({ req: { method: "POST" } as never, res: {} as never, pathname: APPROVAL_ANSWER_PATH });
+      expect(replied.status).toBe(200);
       expect(await heldOff).toBe("declined");
     } finally {
       requests.dispose();

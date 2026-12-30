@@ -37,11 +37,6 @@ export interface DeferredDeletionReceipt {
   readonly archivedObjectiveCount?: number;
 }
 
-export interface DeferredDeletionResponse {
-  readonly ok: true;
-  readonly deletion: DeferredDeletionReceipt | null;
-}
-
 export interface DeferredRestoreResponse {
   readonly ok: true;
   readonly kind: "objectiveRecord" | "theater";
@@ -127,12 +122,6 @@ export async function issueTheaterFolderGrant(path: string, signal?: AbortSignal
   const payload = (await response.json()) as { folderGrantId?: unknown };
   if (typeof payload.folderGrantId !== "string") throw new ApiError(response.status, "Invalid folder grant response");
   return payload.folderGrantId;
-}
-
-export async function deleteObjective(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<DeferredDeletionResponse> {
-  const response = await requestServer(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE", signal }, targetStore);
-  await assertOk(response);
-  return assertDeferredDeletionResponse(await response.json(), response.status);
 }
 
 export async function restoreDeletion(deletionId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<DeferredRestoreResponse> {
@@ -374,36 +363,6 @@ function hasForbiddenBrowserPayloadKey(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const payload = value as Record<string, unknown>;
   return FORBIDDEN_BROWSER_PAYLOAD_KEYS.some((key) => key in payload);
-}
-
-function assertDeferredDeletionResponse(value: unknown, status: number): DeferredDeletionResponse {
-  const payload = value as { readonly ok?: unknown; readonly deletion?: unknown };
-  if (!payload || payload.ok !== true || hasForbiddenBrowserPayloadKey(payload)) {
-    throw new ApiError(status, "Invalid deferred deletion response");
-  }
-  if (payload.deletion === null) return { ok: true, deletion: null };
-  const deletion = payload.deletion as Partial<DeferredDeletionReceipt>;
-  if (!deletion
-    || typeof deletion.deletionId !== "string"
-    || (deletion.kind !== "objectiveRecord" && deletion.kind !== "theater")
-    || typeof deletion.targetId !== "string"
-    || typeof deletion.expiresAt !== "number"
-    || !Number.isFinite(deletion.expiresAt)
-    || hasForbiddenBrowserPayloadKey(deletion)) {
-    throw new ApiError(status, "Invalid deferred deletion receipt");
-  }
-  return {
-    ok: true,
-    deletion: {
-      deletionId: deletion.deletionId,
-      kind: deletion.kind,
-      targetId: deletion.targetId,
-      expiresAt: deletion.expiresAt,
-      ...(typeof deletion.archivedObjectiveCount === "number" && Number.isFinite(deletion.archivedObjectiveCount) && deletion.archivedObjectiveCount > 0
-        ? { archivedObjectiveCount: Math.floor(deletion.archivedObjectiveCount) }
-        : {}),
-    },
-  };
 }
 
 async function assertOk(response: Response): Promise<void> {

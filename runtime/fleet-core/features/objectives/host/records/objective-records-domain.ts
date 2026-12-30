@@ -305,8 +305,6 @@ import type http from "node:http";
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
-import type { DeferredDeletionReceipt } from "./deferred-deletion.js";
-
 
 export interface ObjectiveRecordsRouterDeps {
   readonly store: ObjectiveRecordsStore;
@@ -314,7 +312,6 @@ export interface ObjectiveRecordsRouterDeps {
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly writeJson: (res: http.ServerResponse, status: number, payload: unknown) => void;
   readonly persist: () => void;
-  readonly deleteObjective: (id: string) => DeferredDeletionReceipt | null;
   readonly isPendingDeletion?: (id: string) => boolean;
   readonly publishRenameEvent?: (event: ObjectiveRenameEvent) => void;
   readonly broadcastObjectiveChanged?: (node: ObjectiveRecord) => void;
@@ -345,9 +342,7 @@ type PatchObjectiveBody = {
 export const OBJECTIVE_RECORDS_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/objectives/records", summary: "List Objectives.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records", summary: "Create an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
-  { method: "GET", path: "/api/v1/objectives/records/:objectiveId", summary: "Get an Objective.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "PATCH", path: "/api/v1/objectives/records/:objectiveId", summary: "Update an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
-  { method: "DELETE", path: "/api/v1/objectives/records/:objectiveId", summary: "Delete an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/records/catalog", summary: "List available Objective launch kinds.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/events", summary: "Stream Objective changes.", category: "Objectives", gate: "loopback", transport: "sse" },
 ];
@@ -430,26 +425,12 @@ async function handleCollection(req: http.IncomingMessage, res: http.ServerRespo
 }
 
 async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, id: string, deps: ObjectiveRecordsRouterDeps): Promise<void> {
-  if (req.method === "GET") {
-    const node = deps.store.get(id);
-    deps.writeJson(res, node ? 200 : 404, node ? { objectiveRecord: sanitizeObjectiveRecord(node, deps) } : { error: "objectiveRecord_not_found" });
-    return;
-  }
-  if (req.method !== "PATCH" && req.method !== "DELETE") {
+  if (req.method !== "PATCH") {
     deps.writeJson(res, 405, { error: "Method not allowed" });
     return;
   }
   if (!deps.isAuthorized(req)) {
     deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
-  }
-  if (req.method === "DELETE") {
-    if (deps.store.getChild(id)) {
-      deps.writeJson(res, 403, { error: "child_delete_requires_plugin" });
-      return;
-    }
-    const deletion = deps.deleteObjective(id);
-    deps.writeJson(res, 200, { ok: true, deletion });
     return;
   }
   const body = await deps.readJsonBody<PatchObjectiveBody>(req);

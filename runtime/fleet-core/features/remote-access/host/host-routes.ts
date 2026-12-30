@@ -8,7 +8,6 @@ const REMOTE_HOSTS_PATH = "/api/v1/remote-hosts";
 interface RemoteHostsRouteDeps {
   readonly remoteHostStore: ReturnType<typeof createRemoteHostStore>;
   readonly readListeners: () => readonly ListenerIdentity[];
-  readonly listLocalConsoles: () => Promise<readonly unknown[]>;
   readonly isLoopbackListener: (req: http.IncomingMessage) => boolean;
   readonly isRemoteHostWriteAuthorized: (req: http.IncomingMessage) => boolean;
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
@@ -16,7 +15,7 @@ interface RemoteHostsRouteDeps {
   readonly writeNoContent: (res: http.ServerResponse) => void;
 }
 export function createRemoteHostsRoutes(deps: RemoteHostsRouteDeps) {
-  const { remoteHostStore, readListeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent } = deps;
+  const { remoteHostStore, readListeners, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent } = deps;
   async function handleRemoteHosts(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<boolean> {
     const rest = pathname.slice(REMOTE_HOSTS_PATH.length).replace(/^\//u, "");
     if (rest.length === 0) {
@@ -78,23 +77,6 @@ export function createRemoteHostsRoutes(deps: RemoteHostsRouteDeps) {
     return true;
   }
 
-  /**
-   * 링크 없이 갈 수 있는 지름길. 여기 적힌 루프백 주소는 "이 요청이 도착한 리스너와 같은 기계"를
-   * 뜻하므로, 원격 리스너에는 절대 내주지 않는다 — 원격에서 받은 127.0.0.1은 다른 기계다.
-   */
-  async function handleLocalConsoles(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
-    if (req.method !== "GET") {
-      writeJson(res, 405, { error: "Method not allowed" });
-      return true;
-    }
-    if (!isLoopbackListener(req)) {
-      writeJson(res, 401, { error: "unauthorized" });
-      return true;
-    }
-    writeJson(res, 200, { consoles: await listLocalConsoles() });
-    return true;
-  }
-
   async function addRemoteHost(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const body = await readJsonBody<{ readonly link?: unknown }>(req);
     if (!isPlainObject(body) || typeof body.link !== "string") {
@@ -135,5 +117,5 @@ export function createRemoteHostsRoutes(deps: RemoteHostsRouteDeps) {
     return { reachable: probe.state !== "unreachable", trusted: probe.state === "match" };
   }
 
-  return { handleRemoteHosts, handleLocalConsoles };
+  return { handleRemoteHosts };
 }

@@ -161,10 +161,6 @@ export function createClientCapabilities(
         const payload = await response.json() as { readonly objectiveRecord?: unknown };
         return assertObjectiveRecord(payload.objectiveRecord);
       },
-      remove: async (objectiveId) => {
-        const response = await requestOnActive(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE" });
-        if (!response.ok) throw new ApiError(response.status, `Objective remove failed: ${response.status}`);
-      },
       focus: () => undefined,
     },
     preferences: {

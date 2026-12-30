@@ -109,7 +109,7 @@ Clarifications:
 
 - The server advertises its wire contract as `major.minor` at the stable discovery URL `/api/v1/contract`. Version **2.0** requires the chat-only `/api/v1/agent/ws`; version **2.1** adds the unified ticketed realtime events WebSocket (`POST /api/v1/events/ticket` → `GET /api/v1/events/ws?ticket=<value>`), while keeping `/api/v1/objectives/events` and `/api/v1/agent/events` as read-only SSE compatibility adapters for already-installed 2.0 shells and Mobile apps. Version 1 peers used a different socket and must update rather than fall back. The existing HTTP namespace stays `/api/v1`.
 - Version **2.2** adds `console-update-v1`; the screen and Desktop home still require only minor **1**. Select the update protocol by capability on a valid compatible response, never by minor number, a failed probe, or a missing field in a subsequent reply.
-- Within a major the contract only grows. Removing a path or field, or changing its meaning, raises the major.
+- Within a major the contract only grows. Removing a path or field, or changing its meaning, raises the major. The one exception retires a path nobody calls: every shipped Desktop, Console and mobile release in a stated range was searched version by version and none calls it, and the revision history records that range, the date and the retired paths. A path any release in the range calls, or one kept for older apps, stays.
 - `GET /api/v1/contract` answers:
 
   ```ts
@@ -564,7 +564,7 @@ export interface FontSlot {
 
 `deviceFonts` keeps today's behaviour: canary loads the list by itself when it is already allowed and draws no button in a browser without the API, and neither can be decided by calling `listDeviceFonts()` first. Web reads the Permissions API; Desktop answers per window.
 
-The screen never asks a server for the fonts of the device it is drawn on. A server's own font list stays an API of that server for settings that concern the server.
+The screen never asks a server for fonts. It lists the fonts of the device it is drawn on; a server has no font list API.
 
 ### 6.6 Updates
 
@@ -760,8 +760,8 @@ Legacy shell-document compatibility (`fleet-web/src/compat/desktop-legacy/`, `fl
 What remains in force for current shells and always-latest Console installs:
 
 - **Published dist shell protocol and Node floor:** `@dotobokuri/fleet-console` keeps its published `./desktop-protocol`, `./access-protocol`, and `./cli` entry points. `verify-desktop-protocol-compatibility.mjs` checks the exact runtime and declaration exports of `./desktop-protocol`; `pnpm check:old-shell-node-floor` keeps the Console runnable on Node 22.23.1.
-- **Current Desktop shell, lifecycle, Fleet Browser, and Computer Use channels:** `console.lock`, `GET /api/v1/health`, `GET /api/v1/status`, `POST /api/v1/lifecycle/stop`, `POST /api/v1/updates/apply`, `/api/v1/desktop/{shell,theme,update,shell-update,browser,unified-sidebar}`, `/api/v1/browser/*` current chrome/viewer routes, and `/api/v1/computer-use/*` stay supported for the current Desktop shell.
-- **Current remote pairing and roster:** `POST /api/v1/join`, `/api/v1/contract`, `/api/v1/remote-hosts`, `/api/v1/local-consoles`, `/api/v1/console-roster`, `/api/v1/access-links`, and paired-device management stay supported under the current session and pairing model ([section 7.1](#71-remote-attach-credentials-flow-and-signals)).
+- **Current Desktop shell, lifecycle, Fleet Browser, and Computer Use channels:** `console.lock`, `GET /api/v1/health`, `GET /api/v1/status`, `POST /api/v1/lifecycle/stop`, `POST /api/v1/updates/apply`, `PUT /api/v1/desktop/shell`, `PUT /api/v1/desktop/screen-permission`, `/api/v1/desktop/update/events`, `/api/v1/desktop/{update-manager,browser,unified-sidebar}`, `/api/v1/browser/*` current chrome/viewer routes, and `/api/v1/computer-use/*` stay supported for the current Desktop shell.
+- **Current remote pairing and roster:** `POST /api/v1/join`, `/api/v1/contract`, `/api/v1/remote-hosts`, `/api/v1/console-roster`, `/api/v1/access-links`, and paired-device management stay supported under the current session and pairing model ([section 7.1](#71-remote-attach-credentials-flow-and-signals)).
 
 A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
 
@@ -910,3 +910,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.65 | 2026-12-29 | Section 7.3: the fleet's Admiral reaches the Commodores of its machines through the same tunnel. Capability `fleet-link-v1`, `/api/v1/desktop/fleet` on a machine. The device wire is unchanged. |
 | v0.66 | 2026-12-29 | Section 9: a Console a packaged Desktop runs answers `/console/` with a notice to open the Desktop app, whichever package it runs from. Consoles started by `fleet` are unchanged. |
 | v0.67 | 2026-12-29 | Section 7.3: a fleet's TaskForces are on the home Console and their members on any machine. Capability `taskforce-fleet-v1`, `rooms` frames on the Admiral's link, and moving the rooms of a machine that joined the fleet. |
+| v0.68 | 2026-12-30 | Section 5 allows one exception to "a major only grows": a path no shipped release calls may retire. Sections 6.5 and 9 follow. Searched on 2026-12-30: every Console and Desktop release from `v1.349.0` and `desktop` releases of 2026-12-14 to `v1.390.0` and `desktop-v0.112.0`, the mobile builds from 0.52.0 to 0.52.8 (74), and the last native mobile app. None calls the retired paths, and the major stays 2. Retired under `/api/v1`: `desktop/{theme,theme/events,theme/overlay}`, `desktop/shell-update` and its `command` and `command/events`, `desktop/window/command` and its `events`, `desktop/browser/frame`, `desktop/computer-preview/frame`, `GET desktop/{shell,screen-permission,update}`, `browser/viewer/{frame,unwatch,stream}`, `browser/objectives/:id/place`, `GET browser/passwords/{settings,never-save}`, `POST browser/passwords/never-save`, `computer-use/stop`, `local-consoles`, `settings/fonts/system`, `models/candidates`, `experiments/sessions/:id/use-requests/:requestId`, `DELETE agent/sessions/:id`, `GET` and `DELETE objectives/records/:id`, `objectives/records/:id/restore`, `objectives/mission/{add,patch,remove,seen}`, `objectives/edge/toggle`. |

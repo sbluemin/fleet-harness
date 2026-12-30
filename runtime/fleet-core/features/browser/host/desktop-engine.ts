@@ -14,12 +14,9 @@ import { CdpError, type CdpClient, type CdpEvent, type CdpListener } from "./cdp
  * 바꾸지 않으며, 이미 정해진 호스트를 다른 이름으로 갈아 끼우면 뷰를 닫지 않고 거절한다. 호스트가 아닌 셸의 relay 는
  * 무시된다.
  *
- * 호스트의 구독이 끊기면(창 종료·재시작) 유예 뒤 `closed` 가 풀리고 서비스는 탭을 정리한다. 그 사이 보기 전용 뷰어가
- * 보고 있는 뷰만 최신 JPEG 한 장을 보관한다.
+ * 호스트의 구독이 끊기면(창 종료·재시작) 유예 뒤 `closed` 가 풀리고 서비스는 탭을 정리한다.
  */
 
-/** 뷰어 long-poll 이 끝난 뒤 다음 폴링이 이어질 때까지 캡처를 유지하는 시간. */
-export const VIEWER_WATCH_LEASE_MS = 2_500;
 /** 셸이 페이지 팝업을 새 뷰로 열었다 — opener 세션으로 오고, params 는 `{ targetId, url }` 이다. */
 export const DESKTOP_BROWSER_POPUP_EVENT = "Fleet.popupOpened";
 
@@ -32,7 +29,7 @@ export const DESKTOP_COMMAND_TIMEOUT_MESSAGE =
   `desktop_command_timeout (${COMMAND_TIMEOUT_SECONDS}s limit). Split long waits or scripts into shorter steps under ${COMMAND_TIMEOUT_SECONDS}s.`;
 
 interface Pending { readonly command: DesktopBrowserCommand; readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout> }
-interface ViewRecord { id: string; objectiveId: string; partition: string; profile: string | null; url: string; attached: boolean; active: boolean; agent: boolean; size: { width: number; height: number; scale: number } | null; frameSeq: number; dialog?: BrowserPageDialog | null; answering?: string | null }
+interface ViewRecord { id: string; objectiveId: string; partition: string; profile: string | null; url: string; attached: boolean; active: boolean; agent: boolean; size: { width: number; height: number; scale: number } | null; dialog?: BrowserPageDialog | null; answering?: string | null }
 export type BrowserSurfaceState = DesktopBrowserSurface;
 /** 페이지가 띄운 alert·confirm. 답할 때까지 렌더러가 멈춰 있다. */
 export type BrowserPageDialog = DesktopBrowserPageDialog;
@@ -46,32 +43,6 @@ export class PageDialogOpenError extends CdpError {
   constructor(method: string, readonly dialog: BrowserPageDialog) { super(method, -32000, "page_dialog_open"); this.name = "PageDialogOpenError"; }
 }
 
-/** 보기 전용 뷰어가 받는 최신 JPEG 한 장. 이전 바이트는 슬롯을 덮을 때 버린다. */
-export interface BrowserViewerFrame {
-  readonly seq: number;
-  readonly bytes: Buffer;
-  readonly width: number;
-  readonly height: number;
-  /** CSS px 크기 — 원격 스트림·입력 좌표가 공유한다. 없으면 픽셀 크기와 같다. */
-  readonly cssWidth: number;
-  readonly cssHeight: number;
-  readonly at: number;
-}
-
-export class ViewerFrameClosedError extends Error {
-  readonly code = "tab_not_found";
-  constructor() { super("tab_not_found"); this.name = "ViewerFrameClosedError"; }
-}
-export class ViewerFrameDisconnectedError extends Error {
-  readonly code = "browser_unavailable";
-  constructor() { super("browser_unavailable"); this.name = "ViewerFrameDisconnectedError"; }
-}
-export class ViewerFrameTimeoutError extends Error {
-  readonly code = "frame_timeout";
-  constructor() { super("frame_timeout"); this.name = "ViewerFrameTimeoutError"; }
-}
-
-interface FrameWaiter { readonly afterSeq: number; readonly resolve: (frame: BrowserViewerFrame) => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout>; readonly detachAbort?: () => void }
 interface WatchTicket { live: boolean; readonly remote: boolean }
 
 /** 답이 가리킨 대화상자가 지금 열린 것이 아니거나 이미 답이 가는 중이다 — 다음 대화상자에 잘못 적용하지 않고 아무것도 보내지 않는다. */
@@ -102,11 +73,8 @@ export class DesktopEngine implements CdpClient {
   private readonly recordSubscribers = new Map<string, number>();
   private hostRecordCapDuringGrace = false;
   private readonly identities = new Map<string, DesktopBrowserHello>();
-  private readonly frames = new Map<string, BrowserViewerFrame>();
-  private readonly frameWaiters = new Map<string, Set<FrameWaiter>>();
-  private readonly streamListeners = new Map<string, Set<{ readonly onFrame: (frame: BrowserViewerFrame) => void; readonly onClosed?: () => void }>>();
+  private readonly viewClosedListeners = new Map<string, Set<() => void>>();
   private readonly watchTickets = new Map<string, Set<WatchTicket>>();
-  private readonly watchLeases = new Map<string, { readonly timer: ReturnType<typeof setTimeout>; readonly remote: boolean }>();
   private readonly watched = new Set<string>();
   private readonly remoteWatched = new Set<string>();
   /** 시청자가 고른 스트리밍 화질 — 시청 프레임 캡처에만 쓰인다(로컬 표시·에이전트 스크린샷과 무관). */
@@ -309,7 +277,7 @@ export class DesktopEngine implements CdpClient {
       const opener = this.views.get(popup.openerViewId);
       if (!opener || this.views.has(popup.viewId)) continue;
       viewsChanged = true;
-      this.views.set(popup.viewId, { id: popup.viewId, objectiveId: opener.objectiveId, partition: opener.partition, profile: opener.profile, url: "about:blank", attached: true, active: false, agent: opener.agent, size: null, frameSeq: 0 });
+      this.views.set(popup.viewId, { id: popup.viewId, objectiveId: opener.objectiveId, partition: opener.partition, profile: opener.profile, url: "about:blank", attached: true, active: false, agent: opener.agent, size: null });
       this.emit({ method: DESKTOP_BROWSER_POPUP_EVENT, params: { targetId: popup.viewId, url: popup.url, ...(popup.background ? { background: true } : {}), ...(popup.loaded ? { loaded: true } : {}), ...(popup.windowPopup ? { windowPopup: true } : {}) }, sessionId: opener.id });
     }
     for (const id of body.attached ?? []) {
@@ -457,9 +425,7 @@ export class DesktopEngine implements CdpClient {
     if (this.surface) this.closeSurface(this.surface.id);
     if (this.graceTimer) { clearTimeout(this.graceTimer); this.graceTimer = null; }
     this.hostRecordCapDuringGrace = false;
-    for (const viewId of [...this.frameWaiters.keys()]) this.failFrameWaiters(viewId, new ViewerFrameDisconnectedError());
-    for (const viewId of [...this.streamListeners.keys()]) this.closeStream(viewId);
-    this.frames.clear();
+    for (const viewId of [...this.viewClosedListeners.keys()]) this.notifyViewClosed(viewId);
     for (const viewId of [...this.watchTickets.keys()]) this.clearWatch(viewId);
     for (const view of [...this.views.keys()]) this.dropView(view);
     this.contextProfiles.clear();
@@ -473,17 +439,16 @@ export class DesktopEngine implements CdpClient {
     resolve?.();
   }
 
-  // ---------- 보기 전용 프레임 ----------
+  // ---------- 원격 시청 ----------
 
   /** 이 뷰를 보는 시청 티켓 하나. 돌려준 함수는 그 시청이 끝날 때 한 번 부른다. */
-  acquireWatch(viewId: string, options: { readonly quality?: ViewerCaptureQuality | null; readonly remote?: boolean } = {}): (lease: boolean) => void {
+  acquireWatch(viewId: string, options: { readonly quality?: ViewerCaptureQuality | null; readonly remote?: boolean } = {}): () => void {
     const ticket: WatchTicket = { live: true, remote: options.remote !== false };
     let tickets = this.watchTickets.get(viewId);
     if (!tickets) { tickets = new Set(); this.watchTickets.set(viewId, tickets); }
     tickets.add(ticket);
-    this.cancelLease(viewId);
     this.syncWatched(viewId, options.quality);
-    return (lease) => {
+    return () => {
       if (!ticket.live) return;
       ticket.live = false;
       tickets!.delete(ticket);
@@ -491,118 +456,36 @@ export class DesktopEngine implements CdpClient {
         this.syncWatched(viewId);
         return;
       }
-      if (lease) this.startLease(viewId, ticket.remote);
-      else this.clearWatch(viewId);
+      this.clearWatch(viewId);
     };
   }
 
-  /** 그 뷰의 시청을 모두 즉시 끊고 쌓인 프레임을 비운다(뷰·엔진 종료 및 마지막 티켓 중단용). */
+  /** 그 뷰의 시청을 모두 즉시 끊는다(뷰·엔진 종료 및 마지막 티켓 중단용). */
   clearWatch(viewId: string): void {
     const tickets = this.watchTickets.get(viewId);
     if (tickets) for (const ticket of tickets) ticket.live = false;
     this.watchTickets.delete(viewId);
-    this.cancelLease(viewId);
-    this.frames.delete(viewId);
     this.syncWatched(viewId);
   }
 
-  /** 떠나는 뷰어가 남긴 유예 리스만 거둔다. 다른 뷰어의 열린 long-poll 티켓은 건드리지 않는다. */
-  releaseWatchLease(viewId: string): void {
-    this.cancelLease(viewId);
-    if ((this.watchTickets.get(viewId)?.size ?? 0) === 0) {
-      this.watchTickets.delete(viewId);
-      this.frames.delete(viewId);
-    }
-    this.syncWatched(viewId);
-  }
-
-  /** 최신 한 장으로 덮고, 더 새 장을 기다리던 폴링·스트림 구독자를 깨운다. 없는 뷰면 null. */
-  ingestFrame(viewId: string, bytes: Buffer, width: number, height: number, cssWidth?: number, cssHeight?: number): BrowserViewerFrame | null {
-    const view = this.views.get(viewId);
-    if (!view) return null;
-    const safeInt = (value: number | undefined, fallback: number): number => {
-      if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-      const rounded = Math.round(value);
-      return rounded >= 1 && rounded <= 10000 ? rounded : fallback;
-    };
-    const frame: BrowserViewerFrame = {
-      seq: ++view.frameSeq,
-      bytes,
-      width,
-      height,
-      cssWidth: safeInt(cssWidth, width),
-      cssHeight: safeInt(cssHeight, height),
-      at: Date.now(),
-    };
-    this.frames.set(viewId, frame);
-    const waiters = this.frameWaiters.get(viewId);
-    if (waiters) {
-      for (const waiter of [...waiters]) {
-        if (frame.seq <= waiter.afterSeq) continue;
-        waiters.delete(waiter);
-        clearTimeout(waiter.timer);
-        waiter.detachAbort?.();
-        waiter.resolve(frame);
-      }
-      if (waiters.size === 0) this.frameWaiters.delete(viewId);
-    }
-    const streams = this.streamListeners.get(viewId);
-    if (streams) {
-      for (const entry of [...streams]) {
-        try { entry.onFrame(frame); } catch { /* 구독자 오류는 엔진에 번지지 않는다 */ }
-      }
-    }
-    return frame;
-  }
-
-  frameIfNewer(viewId: string, afterSeq: number): BrowserViewerFrame | null {
-    const frame = this.frames.get(viewId);
-    return frame && frame.seq > afterSeq ? frame : null;
-  }
-
-  waitForFrame(viewId: string, afterSeq: number, waitMs: number, signal?: AbortSignal): Promise<BrowserViewerFrame> {
-    if (!this.connected) return Promise.reject(new ViewerFrameDisconnectedError());
-    if (!this.views.has(viewId)) return Promise.reject(new ViewerFrameClosedError());
-    const ready = this.frameIfNewer(viewId, afterSeq);
-    if (ready) return Promise.resolve(ready);
-    if (signal?.aborted) return Promise.reject(new ViewerFrameTimeoutError());
-    return new Promise((resolve, reject) => {
-      let waiter: FrameWaiter;
-      const onAbort = () => { this.forgetWaiter(viewId, waiter); reject(new ViewerFrameTimeoutError()); };
-      const detachAbort = signal ? () => signal.removeEventListener("abort", onAbort) : undefined;
-      waiter = { afterSeq, resolve, reject, timer: setTimeout(() => {
-        this.forgetWaiter(viewId, waiter);
-        reject(new ViewerFrameTimeoutError());
-      }, Math.max(0, waitMs)), detachAbort };
-      let waiters = this.frameWaiters.get(viewId);
-      if (!waiters) { waiters = new Set(); this.frameWaiters.set(viewId, waiters); }
-      waiters.add(waiter);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
-  }
-
-  /**
-   * 저지연 바이너리 스트림 구독 — 새 프레임마다 `onFrame` 을 끊김 없이 부른다.
-   * watch ticket 유지는 호출자가 `acquireWatch` 로 맡는다. 뷰가 닫히면 `onClosed` 를 한 번 부른다.
-   */
-  subscribeStream(viewId: string, onFrame: (frame: BrowserViewerFrame) => void, onClosed?: () => void): () => void {
-    let set = this.streamListeners.get(viewId);
-    if (!set) { set = new Set(); this.streamListeners.set(viewId, set); }
-    const entry = { onFrame, onClosed };
-    set.add(entry);
+  /** 뷰가 닫히거나 엔진이 내려갈 때 한 번 부른다. 시청 유지는 호출자가 `acquireWatch` 로 맡는다. */
+  onViewClosed(viewId: string, listener: () => void): () => void {
+    let set = this.viewClosedListeners.get(viewId);
+    if (!set) { set = new Set(); this.viewClosedListeners.set(viewId, set); }
+    set.add(listener);
     return () => {
-      const current = this.streamListeners.get(viewId);
-      current?.delete(entry);
-      if (current && current.size === 0) this.streamListeners.delete(viewId);
+      const current = this.viewClosedListeners.get(viewId);
+      current?.delete(listener);
+      if (current && current.size === 0) this.viewClosedListeners.delete(viewId);
     };
   }
 
-  private closeStream(viewId: string): void {
-    const set = this.streamListeners.get(viewId);
+  private notifyViewClosed(viewId: string): void {
+    const set = this.viewClosedListeners.get(viewId);
     if (!set) return;
-    this.streamListeners.delete(viewId);
-    for (const entry of set) {
-      try { entry.onClosed?.(); } catch { /* 구독자 오류는 엔진에 번지지 않는다 */ }
+    this.viewClosedListeners.delete(viewId);
+    for (const listener of set) {
+      try { listener(); } catch { /* 구독자 오류는 엔진에 번지지 않는다 */ }
     }
   }
 
@@ -613,59 +496,20 @@ export class DesktopEngine implements CdpClient {
     const qualityChanged = quality != null && quality !== this.viewerCapture;
     if (qualityChanged) this.viewerCapture = quality;
     const tickets = this.watchTickets.get(viewId);
-    const lease = this.watchLeases.get(viewId);
-    const active = (tickets?.size ?? 0) > 0 || lease !== undefined;
-    const remoteActive = (tickets ? [...tickets].some((entry) => entry.live && entry.remote) : false) || lease?.remote === true;
+    const active = (tickets?.size ?? 0) > 0;
+    const remoteActive = tickets ? [...tickets].some((entry) => entry.live && entry.remote) : false;
     const had = this.watched.has(viewId);
     const hadRemote = this.remoteWatched.has(viewId);
     if (active) this.watched.add(viewId);
-    else {
-      this.watched.delete(viewId);
-      if (!tickets?.size) this.frames.delete(viewId);
-    }
+    else this.watched.delete(viewId);
     if (remoteActive) this.remoteWatched.add(viewId);
     else this.remoteWatched.delete(viewId);
     if (qualityChanged || active !== had || remoteActive !== hadRemote) this.publish();
   }
 
-  private startLease(viewId: string, remote: boolean): void {
-    this.cancelLease(viewId);
-    const timer = setTimeout(() => {
-      this.watchLeases.delete(viewId);
-      if ((this.watchTickets.get(viewId)?.size ?? 0) === 0) {
-        this.watchTickets.delete(viewId);
-        this.syncWatched(viewId);
-      }
-    }, VIEWER_WATCH_LEASE_MS);
-    this.watchLeases.set(viewId, { timer, remote });
-    this.syncWatched(viewId);
-  }
-
-  private cancelLease(viewId: string): void {
-    const lease = this.watchLeases.get(viewId);
-    if (!lease) return;
-    clearTimeout(lease.timer);
-    this.watchLeases.delete(viewId);
-  }
-
-  private forgetWaiter(viewId: string, waiter: FrameWaiter): void {
-    clearTimeout(waiter.timer);
-    waiter.detachAbort?.();
-    const waiters = this.frameWaiters.get(viewId);
-    waiters?.delete(waiter);
-    if (waiters?.size === 0) this.frameWaiters.delete(viewId);
-  }
-
-  private failFrameWaiters(viewId: string, error: Error): void {
-    const waiters = this.frameWaiters.get(viewId);
-    if (!waiters) return;
-    this.frameWaiters.delete(viewId);
-    for (const waiter of waiters) { clearTimeout(waiter.timer); waiter.detachAbort?.(); waiter.reject(error); }
-  }
-
   private async createView(partition: string, url: string): Promise<string> {
     const id = `view-${crypto.randomUUID().slice(0, 8)}`;
-    this.views.set(id, { id, objectiveId: "", partition, profile: this.contextProfiles.get(partition) ?? null, url, attached: false, active: false, agent: false, size: null, frameSeq: 0 });
+    this.views.set(id, { id, objectiveId: "", partition, profile: this.contextProfiles.get(partition) ?? null, url, attached: false, active: false, agent: false, size: null });
     // 서비스가 전역 브라우저 id 를 bindView 로 붙인다. 모든 스페이스는 같은 컨텍스트를 쓴다.
     const attached = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { this.attachWaiters.delete(id); reject(new CdpError("Target.createTarget", -32000, "desktop_view_attach_timeout")); this.dropView(id); this.publish(); }, ATTACH_TIMEOUT_MS);
@@ -687,9 +531,7 @@ export class DesktopEngine implements CdpClient {
 
   private dropView(id: string): void {
     if (!this.views.delete(id)) return;
-    this.failFrameWaiters(id, new ViewerFrameClosedError());
-    this.closeStream(id);
-    this.frames.delete(id);
+    this.notifyViewClosed(id);
     this.clearWatch(id);
     // 부착을 기다리던 탭 생성도 여기서 끝난다 — 답 없이 남겨 두면 그 HTTP 요청이 영영 매달린다.
     const waiter = this.attachWaiters.get(id);

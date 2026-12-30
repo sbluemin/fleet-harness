@@ -115,7 +115,6 @@ export async function registerAgentRoutes(
     { method: "GET", path: "/cli-status", summary: "Read whether Agent chat can answer: the target session’s CLI is missing, signed out, or ready. Read-only.", category: "Console Execution", gate: "loopback", transport: "http" },
     { method: "GET", path: "/events", summary: "Stream Agent session events.", category: "Console Execution", gate: "loopback", transport: "sse" },
     { method: "GET", path: "/sessions", summary: "List Agent sessions.", category: "Console Execution", gate: "origin-write", transport: "http" },
-    { method: "DELETE", path: "/sessions/:sessionId", summary: "Delete an Agent session.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/sessions/:sessionId/message", summary: "Deliver a prompt to an Agent session.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/sessions/:sessionId/chat-answer", summary: "Answer a pending Agent chat question.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/sessions/:sessionId/chat-stop", summary: "Stop the in-flight Agent chat turn.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -834,15 +833,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     if (action === "chat-job") return handleChatJob(req, res, sessionId);
     if (action === "chat-catalog") return handleChatCatalog(req, res, sessionId);
     if (action === "chat-job-stop") return handleChatJobStop(req, res, sessionId);
-    if (!ctx.host.security.isTerminalAuthorized(req)) {
-      ctx.host.http.writeJson(res, 401, { error: "unauthorized" });
-      return true;
-    }
-    if (req.method === "DELETE") {
-      removeSession(sessionId);
-      ctx.host.http.writeJson(res, 200, { ok: true });
-      return true;
-    }
     // 알 수 없는 세션 동작은 404 — 알려진 동작의 메서드 오류(각 핸들러의 405)와 구분한다.
     ctx.host.http.writeJson(res, 404, { error: "not_found" });
     return true;

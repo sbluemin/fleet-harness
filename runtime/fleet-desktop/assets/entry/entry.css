@@ -1,7 +1,7 @@
 /* Passive entry surface — self-contained by contract (no Console CSS import; the only url()s are the
    bundled font files next to this sheet, allowed by CSP font-src 'self'). The mini palette mirrors
-   the current dark theme charter in theme.css and is the default surface until the Console's theme
-   snapshot supplies the user's palette (desktop-contract.ts); when the charter moves, re-sync values here by hand.
+   the current dark theme charter in theme.css and is the default surface until a remembered theme
+   snapshot supplies the user's palette (theme-memory.ts); when the charter moves, re-sync values here by hand.
    Channel rules apply as in the Console: signal tokens carry semantic state only (positive=done,
    coral=warning/failed), progress stays on neutral ink, and burnished brass lives solely on the
    Commodore Pennant F command blade. */

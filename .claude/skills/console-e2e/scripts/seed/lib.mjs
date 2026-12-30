@@ -30,7 +30,7 @@ export function openConsole(dir) {
   return { origin, api };
 }
 
-/** Ownership assembly in one place: commodore -> theaters -> objectives -> missions. Each returns the created ids. */
+/** Ownership assembly in one place: commodore -> theaters -> objectives. Each returns the created ids. */
 export function assemble(api) {
   return {
     async commodore(alias) {
@@ -41,15 +41,6 @@ export function assemble(api) {
       const grant = await api("POST", "/api/v1/theaters/folder-grants", { path: folder });
       const { theaterId } = await api("POST", "/api/v1/commodore/theaters/add", { commodoreId, folderGrantId: grant.folderGrantId });
       return theaterId;
-    },
-    async mission(objectiveId, mission) {
-      return await api("POST", "/api/v1/objectives/mission/add", { objectiveId, mission });
-    },
-    /** The first model the Console offers; the objective tool and members must name a catalog model. */
-    async model() {
-      const { candidates } = await api("GET", "/api/v1/models/candidates");
-      if (!candidates?.length) throw new Error("the Console offers no model candidates");
-      return candidates[0].model;
     },
     async objectives(commodoreId) {
       return (await api("POST", "/api/v1/objectives/state", { commodoreId, language: "en" })).objectives ?? [];

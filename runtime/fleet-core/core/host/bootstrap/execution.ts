@@ -9,7 +9,6 @@ import type { ConsoleRuntimeContext } from "../../../features/execution/host/con
 import { registerWsHandler } from "../../../features/execution/host/context.js";
 
 import { createModelRosterHost, registerModelRosterRoutes } from "../../../features/models/host/model-roster.js";
-import { registerExperimentRoutes } from "../../../features/execution/host/agent/experiments-routes.js";
 import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
@@ -112,7 +111,6 @@ export async function startConsoleExecution(
     ctx.host.useRequests?.settle(payload.objectiveId);
   });
   ctx.host.lifecycle.registerCleanup(unsubscribeDelete);
-  registerExperimentRoutes(ctx);
   const agent = await registerAgentRoutes(ctx, chatTransport, {
     organize,
     agentOptionsService: ctx.agentOptions,
