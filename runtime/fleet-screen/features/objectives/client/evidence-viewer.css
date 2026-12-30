@@ -4,6 +4,12 @@
 .objectives-viewer-artifact a { justify-self: start; color: var(--text-primary); text-underline-offset: 3px; }
 .objectives-result-row:where(.media-viewer-external > *) { flex-wrap: wrap; gap: 10px; }
 .objectives-result-body:where(.media-viewer-external *) { min-width: 120px; }
-.objectives-result-markdown.markdown-body:where(.media-viewer-text *) { flex: 1; min-height: 0; overscroll-behavior: contain; }
-.objectives-shared-text-viewer:where(.media-viewer-text > *) { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.objectives-shared-text-viewer:where(.media-viewer-text > *) .objectives-shared-text-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 14px; }
+/* 오버레이의 글 — 배경은 뷰어의 읽는 면 하나이고, 글줄 길이만 안쪽 여백으로 잡는다. */
+.objectives-viewer-text > .objectives-result-markdown.markdown-body { padding: 32px max(32px, calc((100% - 820px) / 2)) 48px; border-radius: 0; background: none; font-size: var(--font-content-size); }
+.objectives-viewer-text > .objectives-result-markdown.markdown-body.is-source { padding: 24px 28px 40px; }
+.objectives-viewer-text > .objectives-result-more { display: block; margin: 0 auto 32px; }
+.objectives-viewer-text > .objectives-result-markdown .frontmatter { padding: 0 0 20px; border: 0; border-bottom: 1px solid var(--hairline); border-radius: 0; background: none; }
+/* 글 전체의 「복사」는 머리에 있다. 코드 한 토막의 「복사」는 그 토막을 가리킬 때만 나온다. */
+@media (hover: hover) {
+  .objectives-viewer-text > .objectives-result-markdown .code-block:not(:hover, :focus-within) .copy-code { opacity: 0; }
+}
