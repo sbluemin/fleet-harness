@@ -53,7 +53,7 @@ const ALLOWED = `
   commodore/retry commodore/retry-new-session commodore/theaters/add commodore/theaters/remove
   taskforce/create taskforce/list taskforce/members/add taskforce/members/remove taskforce/read taskforce/update
   computer-use/stop-operator
-  remote-hosts/*/probes remote-stream/ticket
+  remote-hosts/*/probes remote-stream/ticket fleet-sidebar desktop/unified-sidebar
   models/cli-runtimes/action models/oauth/*/cancel models/oauth/*/select models/routing-assign models/routing-session/dispose
   objectives/attachment/add objectives/attachment/remove objectives/commander/compact objectives/commander/next-cancel objectives/commander/stop
   objectives/finished objectives/objective/archive objectives/objective/get objectives/palette-search
