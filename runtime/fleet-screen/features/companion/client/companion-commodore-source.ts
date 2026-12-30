@@ -127,6 +127,8 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
   /** 조회하는 동안 도착한 소식이 더 새것이다. */
   let version = 0;
   const touched = new Map<string, number>();
+  /** 목록보다 먼저 온 소식. 목록이 준 줄 위에 얹는다. */
+  const early = new Map<string, Partial<ConsoleCommodoreSummary>>();
 
   const request = async (path: string, body?: unknown): Promise<unknown> => {
     try {
@@ -177,7 +179,12 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     if (closed) return;
     if (isRecord(world)) readWorld(world.state);
     if (Array.isArray(list?.commodores)) {
-      for (const row of list.commodores) if ((touched.get(row.commodoreId) ?? 0) <= at) rows.set(row.commodoreId, row);
+      for (const row of list.commodores) {
+        const { commodoreId } = row;
+        if ((touched.get(commodoreId) ?? 0) <= at) rows.set(commodoreId, row);
+        else if (!rows.has(commodoreId)) rows.set(commodoreId, { ...row, ...early.get(commodoreId) });
+        early.delete(commodoreId);
+      }
       // 막 켜진 서버는 아직 읽지 못한 목록을 빈 채로 준다. 몇 번 더 물어본 뒤에야 지운 것으로 본다.
       if (list.commodores.length === 0 && emptyReads < EMPTY_LIST_READS) {
         emptyReads += 1;
@@ -208,12 +215,15 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       return;
     }
     const row = rows.get(commodoreId);
-    if (event.op === "run" && row) rows.set(commodoreId, { ...row, run: event.run });
+    let change: Partial<ConsoleCommodoreSummary>;
+    if (event.op === "run") change = { run: event.run };
     else if (event.op === "state") {
       const { alias, world } = event.state;
-      if (row) rows.set(commodoreId, { ...row, ...(alias ? { alias } : {}), ...(world ? { world } : {}) });
+      change = { ...(alias ? { alias } : {}), ...(world ? { world } : {}) };
       setAsks(commodoreId, event.state.asks);
     } else return;
+    if (row) rows.set(commodoreId, { ...row, ...change });
+    else early.set(commodoreId, { ...early.get(commodoreId), ...change });
     version += 1;
     touched.set(commodoreId, version);
     notify(commodoreId);
