@@ -425,6 +425,7 @@ function normalizeCompanionConnections(
         id: entry.id,
         kind,
         label: sanitizeCompanionConnectionLabel(entry.label, kind === "home" ? "Home" : entry.id),
+        ...(isValidConnectionId(entry.fleetId) ? { fleetId: entry.fleetId } : {}),
       });
     }
   }
@@ -441,7 +442,7 @@ function sameCompanionConnections(
 ): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i]!.id !== b[i]!.id || a[i]!.kind !== b[i]!.kind || a[i]!.label !== b[i]!.label) return false;
+    if (a[i]!.id !== b[i]!.id || a[i]!.kind !== b[i]!.kind || a[i]!.label !== b[i]!.label || a[i]!.fleetId !== b[i]!.fleetId) return false;
   }
   return true;
 }

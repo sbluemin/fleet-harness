@@ -55,10 +55,11 @@ export function toCompanionConnections(
     if (!reg || !reg.approved || reg.origin === null) continue;
     const details = cachedDetails?.(entry.id);
     if (details?.lifecycle === "stopped") continue;
+    const ssh = details?.path === "ssh" || entry.accessPath === "ssh";
     const kind =
       entry.kind === "home"
         ? "home"
-        : details?.path === "ssh" || entry.accessPath === "ssh"
+        : ssh
           ? "remote"
         : (details?.path === "wsl" || (reg.managedKey !== null && reg.managedKey !== HOME_CONNECTION_ID))
           ? "wsl"
@@ -67,6 +68,7 @@ export function toCompanionConnections(
       id: entry.id,
       kind,
       label: sanitizeCompanionConnectionLabel(entry.label, kind === "home" ? "Home" : entry.id),
+      ...(kind === "wsl" || (kind === "remote" && ssh) ? { fleetId: HOME_CONNECTION_ID } : {}),
     });
   }
   return result;

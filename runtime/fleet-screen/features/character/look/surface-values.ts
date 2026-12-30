@@ -25,3 +25,9 @@ export const QUAKER_BLUSH_SIZE = { portrait: "vec2(0.095, 0.058)", actor: "vec2(
 
 /** 탐험가 모자의 챙. 작은 제독 아바타는 걸어 다니는 몸과 같은 모자를 쓴다. */
 export const EXPLORER_BRIM = { portrait: "vec3(0.66, 0.055, 0.62)", actor: "vec3(0.68, 0.055, 0.64)" } as const;
+
+/** 소품을 걸친 작은 아바타는 이만큼 물러나 넓게 그리고, 그림을 `1 / PROP_ZOOM`배로 키워 얼굴 크기를 지킨다. */
+export const PROP_ZOOM = "0.625";
+export const PROP_EXTENT = 1 / Number(PROP_ZOOM);
+/** 사령관의 카메라는 제독보다 낮다. 높은 후광이 잘리지 않게 그림 틀을 얼굴 반 칸의 이만큼 위로 옮긴다. */
+export const MONGLE_PROP_LIFT = "0.3";

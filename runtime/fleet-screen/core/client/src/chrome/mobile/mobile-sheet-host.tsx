@@ -18,6 +18,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/commodore/sh
 import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { setMongleLook, useMongleLook } from "../../../../../features/commodore/client/avatars/avatar-events.js";
 import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../../features/commodore/client/avatars/mongle-avatar-picker.js";
+import { useCommodoreOutfit } from "../../../../../features/the-world/client/world-store.js";
 import { MongleAvatar } from "../../../../../features/character/portrait/mongle-avatar.js";
 import { useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
@@ -302,6 +303,7 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
   const t = useT();
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
   const look = useMongleLook(commodoreAvatarKey(commodoreId));
+  const outfit = useCommodoreOutfit(commodoreId);
   const [value, setValue] = useState(alias);
   const [base, setBase] = useState(look.base);
   const [tone, setTone] = useState<IdentityTone | null>(look.tone);
@@ -331,7 +333,7 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
   return (
     <MobileSheet title={t("sidebar.commodore.appearance")} onClose={onClose}>
       {/* 고르는 모양·색·상태 미리보기를 연기하는 큰 얼굴 — 편집기 격자는 늘 대기 중 얼굴이다. */}
-      <div className="mobile-avatar-hero"><MongleAvatar base={base} tone={tone} role="commodore" state={preview} size={88} label={label} decorative /></div>
+      <div className="mobile-avatar-hero"><MongleAvatar base={base} tone={tone} role="commodore" state={preview} outfit={outfit} size={88} label={label} decorative /></div>
       <input
         className="mobile-field"
         value={value}

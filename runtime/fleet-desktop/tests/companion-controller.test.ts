@@ -2586,17 +2586,17 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(controller.getState().connections).toEqual([
       { id: "home", kind: "home", label: "이 컴퓨터" },
       { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
-      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04" },
+      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04", fleetId: "home" },
     ]);
     expect(controller.getOverlayBootstrapData().connections).toEqual([
       { id: "home", kind: "home", label: "이 컴퓨터" },
       { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
-      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04" },
+      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04", fleetId: "home" },
     ]);
     expect(toCompanionConnections(registry)).toEqual([
       { id: "home", kind: "home", label: "이 컴퓨터" },
       { id: remoteEntry.id, kind: "remote", label: "Mac Mini" },
-      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04" },
+      { id: wslId!, kind: "wsl", label: "Ubuntu-26.04", fleetId: "home" },
     ]);
 
     // 3. running -> stopped transition: WSL connection is removed from companion connections.

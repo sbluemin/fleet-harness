@@ -60,7 +60,8 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   readonly onActorHitChange: (who: string, hit: ActorHit | null) => void;
   readonly admiralSpot: () => CompanionAnchorPoint | null;
 }) {
-  const feeds = createCommodoreFeeds(transport);
+  const feeds = createCommodoreFeeds(transport, (id) => connections.find((connection) => connection.id === id)?.fleetId
+    ?? connections.find((connection) => isMachineConnectionOf(id, connection.id))?.id ?? id);
   const members = new Map<string, Member>();
   let shared: CrewState = {
     workArea: bootstrap.workArea,

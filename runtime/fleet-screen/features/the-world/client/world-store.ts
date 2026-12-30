@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
   ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
@@ -79,6 +79,8 @@ import {
   type WorldVillageLandmark,
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { portraitOutfit, type PortraitOutfit } from "../../character/portrait/portrait-outfit.js";
+import { renderOutfit, type RenderOutfit } from "../../character/props/prop-outfit.js";
 import type { PropSlot, PropTarget, WorldCollection, WorldCollectionAction, WorldWardrobe } from "./props/contract.js";
 import { type IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import {
@@ -89,7 +91,7 @@ import { subscribe as subscribeConsoleStore } from "../../../core/client/src/int
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
-import { getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { fleetLeadOf, getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { subscribeActiveServer, subscribeServers } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
@@ -3109,6 +3111,20 @@ export function useCommodoreEffectiveHat(
     : readCommodoreList(resolved).find((row) => row.commodoreId === commodoreId)?.world?.giftHat;
   const giftHat = listedHat !== undefined ? listedHat : storedHat;
   return resolveEffectiveCommodoreHat(giftHat, weatherMode);
+}
+
+/**
+ * 사령관이 월드에서 입은 옷. 제독처럼 함대의 대표에서 읽어, 어느 머신의 사령관이든 월드에서 바뀌는 즉시 따라간다.
+ * 이 사령관의 차림이 바뀔 때만 다시 그린다.
+ */
+export function useCommodoreOutfit(commodoreId: string | null | undefined, targetServer?: ServerStore | null): PortraitOutfit | undefined {
+  const viewed = useFleetLead();
+  const select = useCallback((snap: WorldStoreSnapshot): string => {
+    const worn = commodoreId ? snap.wardrobe.outfits[`commodore:${commodoreId}`] : undefined;
+    return worn ? JSON.stringify(renderOutfit(worn, snap.collection)) : "";
+  }, [commodoreId]);
+  const key = useServerWorldSelector(targetServer ? fleetLeadOf(targetServer) : viewed, select);
+  return useMemo(() => (key ? portraitOutfit(JSON.parse(key) as RenderOutfit) : undefined), [key]);
 }
 
 /**

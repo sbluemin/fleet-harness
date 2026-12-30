@@ -14,7 +14,7 @@ import {
 import { ADMIRAL_HATS_SDF_GLSL } from "./hat-glsl.js";
 import { MONGLE_SDF_MATH_GLSL } from "./mongle-glsl.js";
 import { PLUSH_VIVID_TONES, type MongleRgb } from "./mongle-palette.js";
-import { ADMIRAL_CAPE_VALUES, ADMIRAL_FACE_VALUES } from "./surface-values.js";
+import { ADMIRAL_CAPE_VALUES, ADMIRAL_FACE_VALUES, PROP_ZOOM } from "./surface-values.js";
 
 const CAPE = ADMIRAL_CAPE_VALUES.portrait;
 const FACE = ADMIRAL_FACE_VALUES.portrait;
@@ -195,7 +195,7 @@ ${ADMIRAL_STATE_AURA_GLSL}
 void main() {
   vec2 uv = (vUv - 0.5) * 2.0;
 #ifdef ADMIRAL_PROP_DEPTH
-  uv /= .625;
+  uv /= ${PROP_ZOOM};
 #endif
 
   float camDist = 3.38;

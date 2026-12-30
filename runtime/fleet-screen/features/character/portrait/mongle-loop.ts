@@ -54,11 +54,9 @@ export function withLoopedRhythm(source: string): string {
     .replace(/sin\(t \* (2\.4)\) \* 0\.016;/, "swayBoth(t, $1) * 0.016;")
     .replace(/sin\(t \* (2\.5)\) \* 0\.026;/, "swayBoth(t, $1) * 0.026;")
     .replace(/\b(sin|cos)\(t \* (\d+\.\d+)\)/g, "$1(t * lw($2))")
-    .replace("sin(t * wSpd)", "sin(t * lw(wSpd))")
     .replace(/fract\(t \/ (\d+\.\d+)\)/g, "fract(t * lw(6.28318531 / $1) / 6.28318531)")
     .replace(/fract\(t \* (\d+\.\d+)\)/g, "fract(t * lw(6.28318531 * $1) / 6.28318531)")
     .replace(/: t \* (\d+\.\d+)\)/g, ": t * lw($1))")
-    // 바뀌는 동안 이전 상태의 자세와 소품은 이전 바퀴로 그린다.
-    .replace("MongleAnimRig prev = computeAnimRigFor(", "gLoop = uPrevLoop;\n  MongleAnimRig prev = computeAnimRigFor(")
+    // 바뀌는 동안 이전 상태의 소품은 이전 바퀴로 그린다.
     .replace(/res = (mapActivityProps|mapStateBadge)\((res, [^;]*, sc)\);/g, "gLoop = (k == 0) ? uLoop : uPrevLoop;\n      res = $1($2);\n      gLoop = uLoop;");
 }

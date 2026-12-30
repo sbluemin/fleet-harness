@@ -23,7 +23,7 @@ import { resolveObjectiveActivity, type ObjectiveMarkVisual } from "../../../exe
 import { useObjectiveMongleActivity } from "../../../execution/client/avatar-activity.js";
 import { readCommodoreList, useCommodoreList, useCommodoreListLoaded } from "../commodore-list.js";
 import { useCommodoreMongleActivity } from "../commodore-avatar.js";
-import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.js";
+import { useCommodoreEffectiveHat, useCommodoreOutfit } from "../../../the-world/client/world-store.js";
 
 /**
  * 몽글 아바타의 Console 쪽 — 누구에게 어떤 역할이 붙는지, 처음 배정을 누가 맡는지, 대화 중심 화면의 편집기.
@@ -195,7 +195,8 @@ export function KeyedAvatar({ avatarKey, role, state, activityObjectiveId, size,
   const commodoreId = role === "commodore" ? commodoreIdOfAvatarKey(avatarKey) : null;
   const commodoreActivity = useCommodoreMongleActivity(state === "running" ? commodoreId : null);
   const hat = useCommodoreEffectiveHat(commodoreId);
-  return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} activity={objectiveActivity ?? commodoreActivity} hat={hat} size={size} label={label} decorative={decorative} className={className} figure={figure} placement={placement} shadow={shadow} />;
+  const outfit = useCommodoreOutfit(commodoreId);
+  return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} activity={objectiveActivity ?? commodoreActivity} hat={hat} outfit={outfit} size={size} label={label} decorative={decorative} className={className} figure={figure} placement={placement} shadow={shadow} />;
 }
 
 function usePickerLabels(): MongleAvatarPickerLabels {
@@ -464,6 +465,7 @@ export function AvatarEditor({ avatarKey, role, state, activityObjectiveId, size
   const commodoreId = role === "commodore" ? commodoreIdOfAvatarKey(avatarKey) : null;
   const commodoreActivity = useCommodoreMongleActivity(state === "running" && draft === null ? commodoreId : null);
   const hat = useCommodoreEffectiveHat(commodoreId);
+  const outfit = useCommodoreOutfit(commodoreId);
   const activity = objectiveActivity ?? commodoreActivity;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const open = draft !== null;
@@ -483,7 +485,7 @@ export function AvatarEditor({ avatarKey, role, state, activityObjectiveId, size
         onClick={() => { if (open) session.discard(); else session.begin(); }}
       >
         {/* 대상이 바뀌면 새 얼굴로 다시 선다 — 이전 대상의 활동 교체 시계(최소 머무름·경계 대기)를 이어받지 않는다. */}
-        <MongleAvatar key={avatarKey} base={shown.base} tone={shown.tone} role={role} state={draft ? draft.previewState : state} activity={activity} hat={hat} size={size} label={label} decorative figure={figure} />
+        <MongleAvatar key={avatarKey} base={shown.base} tone={shown.tone} role={role} state={draft ? draft.previewState : state} activity={activity} hat={hat} outfit={outfit} size={size} label={label} decorative figure={figure} />
         <span className="avatar-editor-pen" aria-hidden="true">
           <svg viewBox="0 0 16 16"><path d="M3 13l.7-2.8L10.6 3.3l2.1 2.1-6.9 6.9z" fill="currentColor" /></svg>
         </span>
@@ -521,10 +523,12 @@ export function AnchoredAvatarEditor({ avatarKey, role, state, size, figure, onR
   }, [draft, undo]);
   useAnchoredPlacement(undoRef, anchorRef, undo !== null && draft === null, "inline");
   const shown = draft ?? { base: look.base, tone: look.tone };
-  const hat = useCommodoreEffectiveHat(role === "commodore" ? commodoreIdOfAvatarKey(avatarKey) : null);
+  const commodoreId = role === "commodore" ? commodoreIdOfAvatarKey(avatarKey) : null;
+  const hat = useCommodoreEffectiveHat(commodoreId);
+  const outfit = useCommodoreOutfit(commodoreId);
   return (
     <span ref={anchorRef} className="avatar-editor-anchor">
-      <MongleAvatar key={avatarKey} base={shown.base} tone={shown.tone} role={role} state={draft ? draft.previewState : state} hat={hat} size={size} label="" decorative figure={figure} />
+      <MongleAvatar key={avatarKey} base={shown.base} tone={shown.tone} role={role} state={draft ? draft.previewState : state} hat={hat} outfit={outfit} size={size} label="" decorative figure={figure} />
       <AvatarEditorPopover session={session} anchorRef={anchorRef} layout="inline" portal autoFocus onClose={onReturnFocus} />
       <PopupPortal open={Boolean(undo && !draft)} mode="passive" interactive>
         <div ref={undoRef} className="avatar-editor-undo-float"><AvatarEditorUndo session={session} /></div>

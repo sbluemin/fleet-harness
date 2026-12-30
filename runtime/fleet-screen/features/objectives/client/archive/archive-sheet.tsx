@@ -19,9 +19,7 @@ import { getState, hydrateObjectiveRecords } from "../../../../core/client/src/i
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { useArchiveSections } from "./archive-entry.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { useMongleLook } from "../../../commodore/client/avatars/avatar-events.js";
-import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
+import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 
 const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
 const RETENTION_HOUR_MS = 60 * 60 * 1000;
@@ -365,8 +363,7 @@ export interface ArchiveContentDeps {
 }
 
 function ArchiveCommodoreAvatar({ id, label }: { readonly id: string; readonly label: string }) {
-  const look = useMongleLook(commodoreAvatarKey(id));
-  return <MongleAvatar base={look.base} tone={look.tone} role="commodore" state="idle" size={18} label={label} decorative />;
+  return <CommodoreAvatar commodoreId={id} state="idle" size={18} label={label} decorative />;
 }
 
 const LOCALE_TAG: Readonly<Record<ConsoleLocale, string>> = { en: "en-US", ko: "ko-KR" };

@@ -120,7 +120,7 @@ export function RosterScope({ store, use, roster, children }: {
 type HeaderFrame = Pick<ComponentProps<typeof TheaterSectionHeader>, "accessory" | "active" | "dragging" | "dropTarget" | "dragOffsetY" | "menuTarget" | "onContextMenu" | "onPointerDragStart" | "unavailable">;
 
 /** 명부로 그리는 머리. 이름 변경은 그 머신을 고른 뒤에 한다. */
-export function rosterHeader({ commodoreId, name, preview, look, board, run, taskforce, hat, language, frame, onOpen }: {
+export function rosterHeader({ commodoreId, name, preview, look, board, run, taskforce, hat, outfit, language, frame, onOpen }: {
   readonly commodoreId: string;
   readonly name: string;
   readonly preview: string | undefined;
@@ -129,6 +129,7 @@ export function rosterHeader({ commodoreId, name, preview, look, board, run, tas
   readonly run: "working" | "waiting" | "quiet" | undefined;
   readonly taskforce: ConsoleRosterTaskforce | null;
   readonly hat: ComponentProps<typeof MongleAvatar>["hat"];
+  readonly outfit: ComponentProps<typeof MongleAvatar>["outfit"];
   readonly language: "en" | "ko";
   readonly frame: HeaderFrame;
   readonly onOpen: () => void;
@@ -152,7 +153,7 @@ export function rosterHeader({ commodoreId, name, preview, look, board, run, tas
   const mark = <CommodoreMark total={decisions} warn={state === "error"} onOpen={onOpen}
     label={[open, waiting].filter(Boolean).join(", ")} title={[name, waiting, open].filter(Boolean).join("\n")}
     glyph={<MongleAvatar base={baseOf(look, commodoreAvatarKey(commodoreId))} tone={toneOf(look)} role="commodore" state={state}
-      activity={state === "running" ? board?.step ?? null : null} hat={hat} size={18} label={name} decorative className="objectives-commodore-mark-glyph" figure />} />;
+      activity={state === "running" ? board?.step ?? null : null} hat={hat} outfit={outfit} size={18} label={name} decorative className="objectives-commodore-mark-glyph" figure />} />;
   return <TheaterSectionHeader {...shared} theater={{ ...head, id: commodoreId, commodore: { id: commodoreId } }} lastResponse={preview}
     showStatusLiveTick={board?.rows.some((row) => row.activity === "awaiting") ?? false}
     presentation={{ live: board ? board.face === "running" : run === "working", mark, needsRetry: board?.needsRetry === true, handoff: board?.handoff ? { reason: board.handoff, onOpen } : null }} />;

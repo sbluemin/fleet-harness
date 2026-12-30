@@ -1,4 +1,4 @@
-import { propFit } from "../props/prop-outfit.js";
+import { propCrown, propFit } from "../props/prop-outfit.js";
 import { worldBasicProp, WORLD_PROP_SLOTS, type WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { PropAttachments } from "../props/attachments.js";
 import type { AdmiralStarState, WorldAdmiralCape, WorldAdmiralHat, WorldAdmiralTrail } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -491,12 +491,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         props = undefined;
         return;
       }
-      // 떡의 넓은 윗면은 둥근 챙이 묻히지 않도록 중앙 높이(.64) 위에 둔다.
-      const crown = isStarlight || isQuaker ? .49 : params.shape === "tteok" ? .68
-        : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
       void import("../props/attachments.js").then(async ({ PropAttachments }) => {
         if (version !== outfitVersion) return;
-        props ??= new PropAttachments(group, params.scale, crown, body);
+        props ??= new PropAttachments(group, params.scale, propCrown(body), body);
         await props.set(outfit);
         if (version === outfitVersion) params.onPropsReady?.();
       }).catch(() => { /* 소품을 읽지 못해도 기본 외형은 남긴다. */ });
