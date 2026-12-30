@@ -791,7 +791,8 @@ function glide(element: HTMLElement, from: DOMRect, goal: () => DOMRect | null, 
     // 도착한 뒤에도 넘겨줄 때까지 자리에 붙어 있는다.
     frame = requestAnimationFrame(step);
   };
-  frame = requestAnimationFrame(step);
+  // 다음 프레임을 기다리면 그사이 왼쪽 위 구석에 한 번 그려진다. 출발 자리는 지금 정한다.
+  step(began);
   return () => cancelAnimationFrame(frame);
 }
 
@@ -833,10 +834,10 @@ function flyRequest(ghost: HTMLElement | null, from: DOMRect | null): () => void
     if (!ghost || !from) return;
     html.dataset.startRequest = "flying";
     ghost.textContent = bubble.textContent;
-    ghost.style.visibility = "visible";
     ghost.animate([{ backgroundColor: "transparent" }, {}], { duration: 420, easing: "ease" });
     const start = new DOMRect(from.x, from.y + from.height / 2 - goal.height / 2, goal.width, goal.height);
     stop = glide(ghost, start, () => sent()?.getBoundingClientRect() ?? null, 900, land);
+    ghost.style.visibility = "visible";
   };
   frame = requestAnimationFrame(look);
   return () => {
