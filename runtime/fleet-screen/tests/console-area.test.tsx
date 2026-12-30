@@ -44,6 +44,7 @@ import { dismissPopupsForStopOverlay } from "../core/client/src/integration/moda
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
 import { closeObjectiveSearch, closeOnboarding, openObjectiveSearch, openOnboarding } from "../core/client/src/integration/store.js";
 import { bindScreenSlotsForTest, bindScreenStorageForTest, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleet } from "../core/client/src/runtime/fleet.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 
@@ -375,10 +376,9 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     const fake = createFakeScreenSlots({ connections: [conn], home: conn, popupRoot: document.body });
     const storage = createScreenStorage({ backend: fake.storage, coalesceMs: 0 });
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
-    const activeServerController = createActiveServerController(servers);
     const unbindSlots = bindScreenSlotsForTest(fake.slots);
     const unbindStorage = bindScreenStorageForTest(storage);
-    const unbindActiveServer = bindActiveServerController(activeServerController);
+    const unbindFleet = bindFleet(servers);
 
     const reactRoot: Root = createRoot(shell);
     let disposed = false;
@@ -386,7 +386,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       if (disposed) return;
       disposed = true;
       act(() => { reactRoot.unmount(); });
-      unbindActiveServer();
+      unbindFleet();
       unbindStorage();
       unbindSlots();
       servers.disposeAll();
@@ -407,7 +407,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       );
     });
 
-    return { area, shell, popupRoot, fake, dispose };
+    return { area, shell, popupRoot, fake, lead: servers.getLead(), dispose };
   };
 
   it("renders KeyboardShortcutsDialog, DirectoryBrowserModal, AddHostDialog, and PairDeviceDialog inside console-area-popup-root with LIFO Escape, scrim dismiss, focus trap, and dismissAllLayers", async () => {
@@ -768,7 +768,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       );
     }
     const commHost = mountConsoleAreaHost(() => <CommissioningHarness />);
-    act(() => { failGlobalSettingsLoad(new Error("offline")); });
+    act(() => { failGlobalSettingsLoad(new Error("offline"), commHost.lead); });
     const commOpener = commHost.shell.querySelector<HTMLButtonElement>('[data-testid="comm-opener"]')!;
     act(() => {
       commOpener.focus();

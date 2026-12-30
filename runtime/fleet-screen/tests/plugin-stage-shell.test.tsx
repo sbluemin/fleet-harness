@@ -30,6 +30,7 @@ import {
   __resetCommandBoardStoreForTests,
   clearCommandBoardWorldReturn,
   closeCommandBoard,
+  leaveCommandBoard,
   getCommandBoardState,
   isCommandBoardOpen,
   openCommandBoard,
@@ -319,14 +320,21 @@ describe("plugin stage shell integration", () => {
     expect(isStageViewOpen("global-plugins")).toBe(true);
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
 
-    // Flow opens in the chat window, so the Plugins stage stays put and neither closes the other.
+    // Flow takes the stage's place, and leaving it returns to Plugins.
     act(() => { expect(openCommandBoard(undefined, store)).toBe(true); });
     expect(isCommandBoardOpen(store)).toBe(true);
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).toBeNull();
+    act(() => { leaveCommandBoard(); });
+    expect(isCommandBoardOpen(store)).toBe(false);
     expect(isStageViewOpen("global-plugins")).toBe(true);
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+
+    // Opening Plugins from Flow leaves Flow.
+    act(() => { openCommandBoard(undefined, store); });
     act(() => { navBtn.click(); });
-    expect(isCommandBoardOpen(store)).toBe(true);
-    act(() => { closeCommandBoard(store); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    expect(isCommandBoardOpen(store)).toBe(false);
 
     // Opening Plugins while The World is active closes The World.
     worldActiveRef.current = true;
@@ -358,7 +366,7 @@ describe("plugin stage shell integration", () => {
       openConversationSurface(SURFACE_WITH_RAIL_ID, { header: true }, store);
     });
     act(() => {
-      openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} }, {}, store);
+      openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} });
     });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
@@ -382,7 +390,7 @@ describe("plugin stage shell integration", () => {
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).toBeNull();
-    expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
+    expect(getRailStoreSnapshot().railOccupiedPx).toBe(0);
     expect(getContextRailState(store).flyout).toBeNull();
 
     // Return to conversation -> ContextRail (open) and ConversationWorkbench (open) restore.
@@ -458,77 +466,16 @@ describe("plugin stage shell integration", () => {
     // 3) Non-surface RightRail panel hides visually/width-wise during Plugins without losing activePanelId, and restores on return.
     act(() => { openRailPanel("test-extra-rail"); });
     expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+    expect(getRailStoreSnapshot().activePanelId).toBe("test-extra-rail");
 
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
-    expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+    expect(getRailStoreSnapshot().railOccupiedPx).toBe(0);
+    expect(getRailStoreSnapshot().activePanelId).toBe("test-extra-rail");
 
     act(() => { openConversationSurface(SURFACE_PLAIN_ID, {}, store); });
     expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
-  });
-
-  it("closes Plugins stage on server switch", () => {
-    const testStorage = bindTestStorage();
-    cleanups.push(() => testStorage.unbind());
-
-    const connA = createFakeServerConnection({
-      id: "srv-a",
-      kind: "home",
-      status: "open",
-      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
-    });
-    const connB = createFakeServerConnection({
-      id: "srv-b",
-      kind: "remote",
-      status: "open",
-      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
-    });
-    const fake = createFakeScreenSlots({ connections: [connA, connB] });
-    cleanups.push(bindScreenSlotsForTest(fake.slots));
-
-    const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
-    const unbindController = bindFleet(serverRegistry);
-    cleanups.push(() => {
-      unbindController();
-      serverRegistry.disposeAll();
-    });
-
-    const consoleEvents = { subscribe: () => () => {}, onReconnect: () => () => {} };
-    cleanups.push(installCommodoreState({
-      api: { fetch: (path: string, init?: RequestInit) => (controller.active()?.request(path, init) ?? connA.request(path, init)), url: (path: string) => path },
-      consoleEvents,
-      consoleState: { subscribe: () => () => {}, getConnection: () => "live" },
-      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }), subscribe: () => () => {} },
-    } as unknown as CommodoreClientDeps));
-    cleanups.push(installGlobalPlugins(consoleEvents));
-
-    popupHost = document.createElement("div");
-    document.body.append(popupHost);
-    fake.popups.root.set(popupHost);
-    mountNode = document.createElement("div");
-    document.body.append(mountNode);
-    root = createRoot(mountNode);
-
-    act(() => {
-      root!.render(
-        <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
-          <GlobalPluginsEntry />
-        </PopupLayerProvider>,
-      );
-    });
-
-    // Server switch A -> B closes the Plugins stage cleanly.
-    act(() => { expect(openStageView("global-plugins")).toBe(true); });
-    expect(isStageViewOpen("global-plugins")).toBe(true);
-
-    act(() => {
-      const storeB = serverRegistry.get("srv-b");
-      controller.commitSwitch(storeB);
-    });
-    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(getRailStoreSnapshot().activePanelId).toBe("test-extra-rail");
   });
 
   it("dispatches sidebar commodore/objective/taskforce actions strictly by foreground context across world -> suspend -> console -> world re-entry", () => {
@@ -636,7 +583,7 @@ describe("plugin stage shell integration", () => {
         run: { phase: "idle" },
         theaters: [],
       } as never,
-    ]);
+    ], store);
     setZoneCommodore(cmdAlpha);
     setServerConsoleState(getFleetLead(), {
       objectiveRecords: [
@@ -805,7 +752,7 @@ describe("plugin stage shell integration", () => {
     expect(isDesktopPaletteRailBinding(makeBinding({ id: "desktop-panel", hasPane: true }))).toBe(true);
   });
 
-  it("restores Flow and its open objective detail when exiting The World, unless an explicit Console navigation cleared return, isolated per server", () => {
+  it("restores Flow and its open objective detail when exiting The World, unless an explicit Console navigation cleared return, isolated per fleet", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -854,17 +801,17 @@ describe("plugin stage shell integration", () => {
     expect(isCommandBoardOpen(storeA)).toBe(false);
     unloadTheWorld();
 
-    // 4. Multi-server isolation: switching A -> B while A's World is foreground neither restores A prematurely nor leaks into B.
+    // 4. Fleet isolation: going from fleet A to fleet B while A's World is foreground neither restores A prematurely nor leaks into B.
     openCommandBoard(undefined, storeA);
     setCommandBoardSelectedCardId("obj-detail-a", storeA);
     expect(suspendCommandBoardForWorld(storeA)).toBe(true);
     enterTheWorld({ reducedMotion: true });
 
-    controller.commitSwitch(storeB);
+    act(() => { serverRegistry.openFleet("srv-flow-b"); });
     expect(isCommandBoardOpen(storeA)).toBe(false);
     expect(isCommandBoardOpen(storeB)).toBe(false);
 
-    controller.commitSwitch(storeA);
+    act(() => { serverRegistry.openFleet("srv-flow-a"); });
     expect(isCommandBoardOpen(storeA)).toBe(false);
     suspendTheWorld();
     expect(isCommandBoardOpen(storeA)).toBe(true);
@@ -873,7 +820,7 @@ describe("plugin stage shell integration", () => {
     unloadTheWorld();
   });
 
-  it("restores composer focus and caret after returning from Flow, The World, or Web Browser guide Esc only when engaged on the same conversation", () => {
+  it("restores composer focus and caret after returning from a stage view, The World, or Web Browser guide Esc only when engaged on the same conversation", () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -997,7 +944,7 @@ describe("plugin stage shell integration", () => {
 
     const getComposer = (id: string) => mountNode!.querySelector<HTMLTextAreaElement>(`[data-testid="composer-${id}"]`)!;
 
-    // 1. Flow round-trip restores composer focus & mid-draft caret offset.
+    // 1. Stage view round-trip restores composer focus & mid-draft caret offset.
     act(() => {
       const c1 = getComposer("c1");
       c1.focus();
@@ -1005,9 +952,9 @@ describe("plugin stage shell integration", () => {
       drafts.get("c1")!.caret = 2;
     });
     expect(document.activeElement).toBe(getComposer("c1"));
-    act(() => { openCommandBoard(undefined, store); });
-    expect(isCommandBoardOpen(store)).toBe(true);
-    act(() => { closeCommandBoard(store); });
+    act(() => { openStageView("global-plugins"); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    act(() => { closeStageView("global-plugins"); });
     expect(document.activeElement).toBe(getComposer("c1"));
     expect(getComposer("c1").selectionStart).toBe(2);
 
@@ -1038,8 +985,8 @@ describe("plugin stage shell integration", () => {
     // 4. Leaving without composer focus does not steal focus on return.
     act(() => { getComposer("c1").blur(); });
     expect(document.activeElement).not.toBe(getComposer("c1"));
-    act(() => { openCommandBoard(undefined, store); });
-    act(() => { closeCommandBoard(store); });
+    act(() => { openStageView("global-plugins"); });
+    act(() => { closeStageView("global-plugins"); });
     expect(document.activeElement).not.toBe(getComposer("c1"));
 
     // 5. Returning to a different conversation does not hijack the new conversation's focus.

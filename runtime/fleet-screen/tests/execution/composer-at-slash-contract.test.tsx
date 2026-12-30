@@ -491,7 +491,7 @@ describe("unified @ and / composer contracts", () => {
     });
     const store = createServerStore({ connection, screenStorage: storage });
     const unbindServer = bindFleetForTest(store);
-    publishBrowserEngine(readBrowserEngineBody(browserState)!, store);
+    publishBrowserEngine(readBrowserEngineBody(browserState, store)!, store);
     cleanups.push(() => {
       unbindServer();
       store.dispose();

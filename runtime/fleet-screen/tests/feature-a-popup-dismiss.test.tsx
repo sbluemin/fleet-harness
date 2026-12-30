@@ -242,7 +242,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     host.render(<Harness preview={false} />);
     pressEscape();
     expect(host.popupHost.querySelector("[data-test-ext-modal]")).toBeNull();
-    act(() => { openResultViewer("obj-1", "res-1"); });
+    act(() => { openResultViewer("obj-1", "res-1", null, { server: host.store }); });
     expect(host.popupHost.querySelector(".media-viewer")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
@@ -523,8 +523,8 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
     const send = vi.fn(async () => undefined);
     function Draft() {
-      usePageAttachmentReceiver(pages, surface, (file) => {
-        attachToCommodoreComposer("alpha", [file]);
+      usePageAttachmentReceiver(pages, (file) => {
+        attachToCommodoreComposer("alpha", [file], host.store);
         return true;
       });
       return <CommodoreComposer theaterId="alpha" active t={getCommodoreT("en")}
@@ -640,7 +640,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.mountNode.querySelector(".group-composer-pop.is-stop")).toBeNull();
   });
 
-  it("resolves peer activity only from the device list's server when the previous console has the same conversation ID", () => {
+  it("resolves peer activity only from the device list's server when another machine in the fleet has the same conversation ID", () => {
     const host = setupHost();
     const remote = createFakeServerConnection({ id: "remote", kind: "remote", status: "open" });
     const { slots } = createFakeScreenSlots({ connections: [remote] });
@@ -651,8 +651,8 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
       commodoreId: "shared", label: "", theaters: [], active: true,
       run: { phase: "idle" as const, totals: { session: 0, costUsd: 0, actions: 0 } },
     };
-    // The global active store still points to the previous console during a switch.
-    replaceCommodoreList([{ ...peer, alias: "Previous private alias" }], host.store);
+    cleanups.push(bindFleetForTest([store, host.store]));
+    replaceCommodoreList([{ ...peer, alias: "Other machine alias" }], host.store);
     replaceCommodoreList([{ ...peer, alias: "Remote alias" }], store);
     getServerStorePresence(store).attach(remote.events());
     remote.emitEvent("presence:devices", JSON.stringify({
@@ -673,7 +673,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     act(() => host.mountNode.querySelector<HTMLButtonElement>(".sidebar-presence-avatars button")!.click());
     const row = document.querySelector('.sidebar-emblem-presence-row[data-presence-kind="browser"]')!;
     expect(row.textContent).toContain("Remote alias");
-    expect(row.textContent).not.toContain("Previous private alias");
+    expect(row.textContent).not.toContain("Other machine alias");
     act(() => activity("conv:commander:unknown-id", 2));
     expect(row.textContent).not.toContain("Remote alias");
     expect(row.textContent).not.toContain("unknown-id");

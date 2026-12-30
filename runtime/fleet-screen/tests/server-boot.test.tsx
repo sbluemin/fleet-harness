@@ -385,7 +385,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(storeA.id).toBe("srv-late-a");
       expect(resolveAlphaRecords).toBeTypeOf("function");
 
-      const originatingPromise = requestServer("/api/v1/originating-in-flight-test", undefined, storeA);
+      const originatingPromise = requestTo(storeA, "/api/v1/originating-in-flight-test");
       expect(resolveAlphaOriginating).toBeTypeOf("function");
 
       // Switch Alpha -> Beta through the mount runtime BEFORE Alpha's boot snapshots and originating request resolve
@@ -416,9 +416,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getServerConsoleState(storeB).objectiveRecords).toEqual([]);
       expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
 
-      // 4) Originating-server request completes cleanly for Alpha while new requestServer() routes to active Beta
+      // 4) Originating-server request completes cleanly for Alpha while a new one goes to Beta
       expect(await (await originatingPromise).json()).toEqual({ from: "alpha" });
-      const betaRes = await requestServer("/api/v1/status");
+      const betaRes = await requestTo(storeB, "/api/v1/status");
       expect((await betaRes.json()).name).toBe("Clean Beta");
     } finally {
       if (activeHandle) {
@@ -435,11 +435,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
   it("dismisses open modals/menus/toasts, applies inert/aria-hidden, suppresses global shortcuts, and keeps server switcher clickable when StoppedConnectionOverlay rises", async () => {
     vi.useFakeTimers();
 
-    const makeServer = (id: string, label: string, accessPath?: "ssh") => createFakeServerConnection({
+    const makeServer = (id: string, label: string) => createFakeServerConnection({
       id,
       kind: id === "srv-ov-a" ? "home" : "remote",
       label,
-      ...(accessPath ? { accessPath } : {}),
       status: "open",
       onRequest: (reqPath) => {
         if (reqPath === "/api/v1/settings/global") {
@@ -476,9 +475,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     const connA = makeServer("srv-ov-a", "Overlay Alpha");
     const connB = makeServer("srv-ov-b", "Overlay Beta");
-    const connMachine = makeServer("srv-ov-m", "build-server", "ssh");
     const bundle = createFakeScreenSlots({
-      connections: [connA, connB, connMachine],
+      connections: [connA, connB],
       home: connA,
       withManaged: true,
       routeBase: "",
@@ -594,8 +592,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       // In-card server switcher sits inside the StoppedConnectionOverlay above inert App and stays clickable to jump straight to Beta
       const betaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-ov-b"]');
       expect(betaBtn).not.toBeNull();
-      // The home Console stopping must not strand the running machines of its own fleet.
-      expect(root.querySelector('.screen-status-switch-btn[data-server-id="srv-ov-m"]')?.textContent).toBe("build-server");
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();

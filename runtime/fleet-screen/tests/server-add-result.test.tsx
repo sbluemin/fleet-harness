@@ -25,10 +25,11 @@ let stubAppExtra: (() => ReactNode) | null = null;
 
 vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
+  const { useFleetLead } = await import("../core/client/src/runtime/fleet.js");
   return {
     ...actual,
-    App: ({ connectionId }: { readonly connectionId?: string | null }) => (
-      <div data-testid="stub-app" data-connection-id={connectionId ?? ""}>
+    App: () => (
+      <div data-testid="stub-app" data-fleet-lead={useFleetLead()?.id ?? ""}>
         {stubAppExtra ? stubAppExtra() : null}
       </div>
     ),
@@ -141,7 +142,7 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
     if (unknownEn.kind === "error") expect(unknownEn.message).not.toContain(unknownCode);
   });
 
-  it("delivers only the latest pre-listener external add result upon attach, selects added server, handles self/cancel, and reports duplicate failures twice", async () => {
+  it("delivers only the latest pre-listener external add result upon attach, opens the added fleet, handles self/cancel, and reports duplicate failures twice", async () => {
     const bootOk = (path: string) => {
       if (path.startsWith("/api/v1/objectives/records")) {
         return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200, headers: { "content-type": "application/json" } });
@@ -167,8 +168,8 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi();
 
-    // Pre-listener buffered success selected srv-remote immediately (and did NOT show earlier unreachable error).
-    expect(root.querySelector('[data-testid="stub-app"]')?.getAttribute("data-connection-id")).toBe("srv-remote");
+    // Pre-listener buffered success opened the srv-remote fleet immediately (and did NOT show earlier unreachable error).
+    expect(root.querySelector('[data-testid="stub-app"]')?.getAttribute("data-fleet-lead")).toBe("srv-remote");
     expect(root.querySelector(".screen-add-notice")).toBeNull();
 
     // 2) Same failure delivered twice -> reported twice (nonce increments 1 -> 2), with retryAfterMs sentence!
@@ -207,10 +208,10 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
     expect(unknownNotice?.textContent).toContain(screenKo["screen.addError.generic"]);
     expect(unknownNotice?.textContent).not.toContain("opaque_server_code_42");
 
-    // 5) remote_host_is_self -> selects home server AND shows already-connected sentence
+    // 5) remote_host_is_self -> returns to the home fleet AND shows already-connected sentence
     act(() => { manage.emitExternalAdd({ ok: false, reason: "remote_host_is_self" }); });
     await flushUi();
-    expect(root.querySelector('[data-testid="stub-app"]')?.getAttribute("data-connection-id")).toBe("srv-home");
+    expect(root.querySelector('[data-testid="stub-app"]')?.getAttribute("data-fleet-lead")).toBe("srv-home");
     expect(root.querySelector(".screen-add-notice")?.textContent).toContain(screenKo["screen.addError.remoteHostIsSelf"]);
   });
 

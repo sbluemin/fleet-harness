@@ -794,26 +794,26 @@ describe("openui hydrator containment", () => {
     const { useCommodoreOpenUIPort } = await import("../features/commodore/client/openui-ports.js");
     const { readCommodoreList, replaceCommodoreList } = await import("../features/commodore/client/commodore-list.js");
     const { objectiveOpenUIPort } = await import("../features/objectives/client/openui-ports.js");
-    const before = readCommodoreList();
+    const before = readCommodoreList(null);
     const target = { kind: "commodore" as const, id: "01234567-89ab-cdef-0123-456789abcdef" };
     const navigate = vi.fn();
     let navigation: OpenUIOpenPort | undefined;
     function Probe() { navigation = useCommodoreOpenUIPort("source", undefined, navigate); return null; }
     try {
-      replaceCommodoreList([{ commodoreId: target.id } as never]);
+      replaceCommodoreList([{ commodoreId: target.id } as never], null);
       renderToStaticMarkup(createElement(Probe));
       expect(navigation!.accepts(target)).toBe(true);
       navigation!.open(target, { x: 0, y: 0 });
       expect(navigate).toHaveBeenCalledExactlyOnceWith(target.id);
-      replaceCommodoreList([]);
+      replaceCommodoreList([], null);
       expect(navigation!.accepts(target)).toBe(false);
       navigation!.open(target, { x: 0, y: 0 });
       expect(navigate).toHaveBeenCalledTimes(1);
       const onlyCommodore = ['```openui-lang', `root = Card("x", [Button("열기", @OpenUrl("commodore:${target.id}"))])`, '```'].join("\n");
       const [unknown] = await hydrated(onlyCommodore, { open: navigation });
       expect(unknown!.querySelector("[data-openui-owned] button")).toBeNull();
-      replaceCommodoreList([{ commodoreId: target.id } as never]);
-      const [outside] = await hydrated(onlyCommodore, { open: objectiveOpenUIPort("source") });
+      replaceCommodoreList([{ commodoreId: target.id } as never], null);
+      const [outside] = await hydrated(onlyCommodore, { open: objectiveOpenUIPort("source", null) });
       expect(outside!.querySelector("[data-openui-owned] button")).toBeNull();
 
       // 제독 OpenUI 포트도 실존 사령관·목표만 수락하고 라이브 이름·아바타 톤을 해석하며 mission:N 및 미존재 UUID는 거절한다.
@@ -834,7 +834,7 @@ describe("openui hydrator containment", () => {
         label: "보리",
         theaters: [{ theaterId: "t1", label: "fleet-harness" }],
         run: { phase: "idle" },
-      } as never]);
+      } as never], null);
       renderToStaticMarkup(createElement(AdmiralProbe));
       expect(admiralNav!.accepts(target)).toBe(true);
       expect(admiralNav!.accepts({ kind: "commodore", id: "ffffffff-ffff-ffff-ffff-ffffffffffff" })).toBe(false);
@@ -852,14 +852,14 @@ describe("openui hydrator containment", () => {
         label: "보리",
         theaters: [{ theaterId: "t1", label: "fleet-harness" }],
         run: { phase: "turn" },
-      } as never]);
+      } as never], null);
       expect(admiralNav!.resolve?.(target)?.avatarState).toBe("running");
       expect(navigation!.resolve?.(target)?.avatarState).toBe("running");
       admiralNav!.open(target, { x: 0, y: 0 });
       expect(openAdmiralCommodore).toHaveBeenCalledExactlyOnceWith(target.id);
-      replaceCommodoreList([]);
+      replaceCommodoreList([], null);
       expect(admiralNav!.accepts(target)).toBe(false);
-    } finally { replaceCommodoreList(before); }
+    } finally { replaceCommodoreList(before, null); }
   });
 
   it("composes form messages as one-pass plain text without implicit or synthetic submission", async () => {
