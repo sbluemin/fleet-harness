@@ -59,8 +59,17 @@ function surfaceMaterial(u: WaterUniforms): MeshStandardMaterial {
       `)
       .replace("#include <emissivemap_fragment>", /* glsl */ `
         #include <emissivemap_fragment>
-        float lit = 0.55 + 0.5 * smoothstep(-0.4, 0.8, wave) + 0.6 * exp(-pow(poolR - 3.1, 2.0) * 5.0);
-        totalEmissiveRadiance += (vec3(0.05, 0.42, 0.52) * lit + vec3(0.42, 0.52, 0.5) * foam) * uNight * (1.0 - 0.6 * uSnow);
+        if (uNight > 0.0) {
+          // 여덟 노즐을 같은 팔분면으로 접어 가장 가까운 조명까지의 거리를 잰다.
+          vec2 q = abs(vPool.xy);
+          vec2 jet = vec2(max(q.x, q.y), min(q.x, q.y)) - vec2(2.864, 1.186);
+          float nozzle = bowl ? 0.0 : exp(-dot(jet, jet) * 8.0);
+          float center = 1.0 - smoothstep(0.30, 0.85, rim);
+          float lit = 0.055 + 0.52 * center + 0.42 * nozzle + 0.28 * bell;
+          lit *= 1.0 + wave * 0.22;
+          totalEmissiveRadiance += (vec3(0.045, 0.39, 0.5) + vec3(0.28, 0.38, 0.43) * foam)
+            * lit * uNight * (1.0 - 0.6 * uSnow);
+        }
       `);
   };
   return mat;

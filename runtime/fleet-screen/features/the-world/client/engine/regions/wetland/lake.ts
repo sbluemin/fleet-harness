@@ -4,6 +4,7 @@ import {
 } from "three";
 import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { WATER_SURFACE_GLSL } from "../../water-shaders.js";
+import { LAKE_ICE_GLSL } from "../lake-ice.js";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import { createLakeMirror } from "./lake-mirror.js";
 import { HALL, PIER, WATER, lamps, shoreRadius, waterWillows } from "./marsh-layout.js";
@@ -80,6 +81,7 @@ uniform sampler2D uMirror;
 uniform float uMirrorAmount;
 out vec4 fragColor;
 ${BROOK_SHARED_GLSL}
+${LAKE_ICE_GLSL}
 ${WATER_SURFACE_GLSL}
 
 vec4 glowPoint() {
@@ -107,7 +109,6 @@ vec2 ring(vec2 p, float rate, float density) {
 vec4 water() {
   vec2 p = vWorld.xz;
   vec3 V = normalize(cameraPosition - vWorld);
-  vec3 up = vec3(0., 1., 0.);
   float shore = vShore * vShore;
   float ice = smoothstep(0.05, 0.9, uSnow);
   float away = distance(cameraPosition, vWorld);
@@ -195,8 +196,7 @@ vec4 water() {
     }
   }
   if (ice > 0.) {
-    BrookIce sheet = brookIce(p, shore, brookIceMacro(p), brookIceFine(p), 0., up, V);
-    col = mix(col, sheet.color, ice);
+    col = mix(col, lakeIce(p, shore, V, 1.), ice);
   }
   // Shallow contact shadows around the pavilion and pier.
   vec2 hall = vLocal - vec2(${HALL.u}, ${HALL.v});
