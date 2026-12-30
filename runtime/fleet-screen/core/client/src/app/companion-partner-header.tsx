@@ -210,21 +210,16 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
   }, [avatarRef, rowRef]);
 }
 
-/** 목록과 전환이 지휘관을 가리키는 값. 사령관이나 단체방의 id와 겹치지 않는다. */
-const COMMANDER_PREFIX = "objective:";
-export const commanderKey = (objectiveId: string): string => `${COMMANDER_PREFIX}${objectiveId}`;
-export const commanderIdOf = (key: string | null): string | null => key?.startsWith(COMMANDER_PREFIX) ? key.slice(COMMANDER_PREFIX.length) : null;
-
-const NO_COMMANDERS: readonly CompanionCommander[] = [];
+/** 지휘관과 말하는 중임을 나타내는 값. 사령관이나 단체방의 id와 겹치지 않는다. */
+export const commanderKey = (objectiveId: string): string => `objective:${objectiveId}`;
 
 const askText = ({ members, name }: CompanionPartner, text: Text): string => members ? text.asksRoom(name) : text.asks(name);
 
-/** 아바타에서 자라나는 목록. 열 때의 순서를 지켜, 고르는 사이 자리가 바뀌어 잘못 누르지 않게 한다. */
-function PartnerList({ open, onGone, partners, commanders, partnerId, admiralName, admiralFace, text, seedRef, onPick, onClose }: {
+/** 아바타에서 자라나는 목록. 제독, 사령관, 단체방만 두고 지휘관은 두지 않는다. 열 때의 순서를 지켜, 고르는 사이 자리가 바뀌어 잘못 누르지 않게 한다. */
+function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFace, text, seedRef, onPick, onClose }: {
   readonly open: boolean;
   readonly onGone: () => void;
   readonly partners: readonly CompanionPartner[];
-  readonly commanders: readonly CompanionCommander[];
   /** 지휘관과 말하는 중이면 `commanderKey`다. */
   readonly partnerId: string | null;
   readonly admiralName: string;
@@ -244,7 +239,6 @@ function PartnerList({ open, onGone, partners, commanders, partnerId, admiralNam
   const [ahead, setAhead] = useState<{ readonly id: string; readonly up: boolean } | null>(null);
 
   const byId = useMemo(() => new Map(partners.map((partner) => [partner.id, partner])), [partners]);
-  const commanderOf = useMemo(() => new Map(commanders.map((commander) => [commanderKey(commander.objectiveId), commander])), [commanders]);
   const ids = useMemo(() => {
     const known = new Set(order);
     const all = [...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
@@ -256,13 +250,8 @@ function PartnerList({ open, onGone, partners, commanders, partnerId, admiralNam
       if (matchesPartnerText(partner.name, query)) names.push(id);
       else if (matchesPartnerText(partner.last, query)) messages.push(id);
     }
-    // 지휘관은 자기 사령관 바로 아래에 선다. 찾는 중에 사령관이 걸러졌으면 이름이 맞은 것끼리 앞에 둔다.
-    const wanted = [...commanderOf].filter(([, { title }]) => matchesPartnerText(title, query));
-    const under = (owner: string | null): string[] => wanted.filter(([, { commodoreId }]) => commodoreId === owner).map(([key]) => key);
-    const shown = [...names, ...messages];
-    const loose = wanted.filter(([, { commodoreId }]) => commodoreId === null || !shown.includes(commodoreId)).map(([key]) => key);
-    return [...names, ...loose, ...messages].flatMap((id) => id === null || commanderOf.has(id) ? [id] : [id, ...under(id)]);
-  }, [admiralName, byId, commanderOf, order, partners, query]);
+    return [...names, ...messages];
+  }, [admiralName, byId, order, partners, query]);
   // 검색 중에는 지금 상대라도 첫 결과를 고른다. 이름 대신 다른 상대의 마지막 말로 넘어가지 않게 한다.
   const preferred = query.trim() ? ids[0] : ids.find((id) => id !== partnerId) ?? ids[0];
   const chosen = active !== undefined && ids.includes(active) ? active : preferred;
@@ -398,17 +387,16 @@ function PartnerList({ open, onGone, partners, commanders, partnerId, admiralNam
         </label>
         <div ref={listRef} id="companion-partner-options" className="companion-partner-options" role="listbox" aria-label={text.list} onScroll={lookAhead}>
           {ids.map((id, index) => {
-            const commander = id === null ? undefined : commanderOf.get(id);
             const partner = id === null ? null : byId.get(id) ?? null;
             const state = id === partnerId ? null : partner?.state ?? null;
-            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : commander?.draft || id !== null && drafts.has(id) ? text.draft : "";
+            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : id !== null && drafts.has(id) ? text.draft : "";
             return (
               <div
                 key={id ?? "admiral"}
                 id={domId(id)}
                 role="option"
                 aria-selected={id === partnerId}
-                className={`companion-partner-row${id === chosen ? " is-active" : ""}${id === null ? " is-admiral" : ""}${commander ? " is-commander" : ""}`}
+                className={`companion-partner-row${id === chosen ? " is-active" : ""}${id === null ? " is-admiral" : ""}`}
                 data-testid="companion-partner-option"
                 data-partner-id={id ?? "admiral"}
                 data-partner-ask={state === "ask" ? id ?? undefined : undefined}
@@ -417,9 +405,9 @@ function PartnerList({ open, onGone, partners, commanders, partnerId, admiralNam
                 onClick={() => pick(id, false)}
               >
                 <span className="companion-partner-row-face">
-                  {commander ? <CommanderFace commander={commander} size={26} /> : partner ? <PartnerFace partner={partner} size={32} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
+                  {partner ? <PartnerFace partner={partner} size={32} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
                 </span>
-                <b>{commander ? <><SwarmGlyph mode={commander.mode} />{commander.title}</> : partner?.name ?? admiralName}</b>
+                <b>{partner?.name ?? admiralName}</b>
                 {partner?.members ? <span className="companion-partner-row-count">{text.people(partner.members.length)}</span> : null}
                 <span className="companion-partner-row-last">{partner?.last}</span>
                 <span key={note} className={`companion-partner-row-note${state ? ` is-${state}` : ""}`}>{note}</span>
@@ -442,13 +430,12 @@ function PartnerList({ open, onGone, partners, commanders, partnerId, admiralNam
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, commander, commanders, backToFlow, flightRef, session, memberSessions, admiralFace, admiralWaiting, ways, onPick, onBack }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, flightRef, session, memberSessions, admiralFace, admiralWaiting, ways, onPick, onBack }: {
   readonly language: AdmiralLanguage;
   /** 지금 상대. 제독이면 `null`이고, 지휘관이면 `commanderKey`다. */
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
   readonly commander: CompanionCommander | null;
-  readonly commanders: readonly CompanionCommander[];
   readonly backToFlow: boolean;
   /** 이 머리 밖에서 상대를 바꾸기 직전에 부른다. 지금의 얼굴이 돌아가는 자리로 물러난다. */
   readonly flightRef: RefObject<((source: Element | null) => void) | null>;
@@ -470,12 +457,6 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const backRef = useRef<HTMLButtonElement | null>(null);
   /** `closing`은 줄어드는 동안만 남는다. */
   const [list, setList] = useState<"open" | "closing" | null>(null);
-  /** 제독과 말하다 편 목록에는 지휘관을 두지 않는다. 고른 뒤 접히는 동안에도 편 때의 줄을 지킨다. */
-  const [fromAdmiral, setFromAdmiral] = useState(false);
-  const openList = (): void => {
-    setFromAdmiral(partnerId === null);
-    setList("open");
-  };
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
   const avatarWays = useChatWays(avatarRef, partnerId === null ? ways : null, language);
   const backWays = useChatWays(backRef, partnerId === null || backToFlow ? null : ways, language);
@@ -563,11 +544,11 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           aria-label={changeLabel}
           title={changeLabel}
           data-testid="companion-partner-avatar"
-          onClick={() => { if (list === "open") close(true); else openList(); }}
+          onClick={() => { if (list === "open") close(true); else setList("open"); }}
           onKeyDown={(event) => {
             if (event.key !== "ArrowDown" || list === "open") return;
             event.preventDefault();
-            openList();
+            setList("open");
           }}
           {...avatarWays.seatProps}
         >
@@ -606,7 +587,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
               <i className={`companion-partner-mark is-${caller.state}`} aria-hidden="true">{caller.state === "ask" ? "?" : null}</i>
             </button>
             {callers.length > 1 ? (
-              <button type="button" className="companion-partner-more" aria-label={text.more(callers.length - 1)} title={text.more(callers.length - 1)} onClick={openList}>+{callers.length - 1}</button>
+              <button type="button" className="companion-partner-more" aria-label={text.more(callers.length - 1)} title={text.more(callers.length - 1)} onClick={() => setList("open")}>+{callers.length - 1}</button>
             ) : null}
           </div>
         ) : null}
@@ -616,7 +597,6 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           open={list === "open"}
           onGone={() => setList((current) => current === "closing" ? null : current)}
           partners={partners}
-          commanders={fromAdmiral ? NO_COMMANDERS : commanders}
           partnerId={partnerId}
           admiralName={admiralName}
           admiralFace={admiralFace}

@@ -4,11 +4,10 @@ import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/proto
 
 import { StandInComposer } from "../../../../features/execution/client/agent/chat/group/index.js";
 import { measureOf } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
-import { hasGroupComposerDraft } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { useGroupClusters, useParticipantContexts } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { commanderLive, FreshObjectiveBody } from "../../../../features/objectives/client/fresh-conversation.js";
 import { getT } from "../../../../features/objectives/client/i18n/index.js";
-import { findAnyObjective, subscribeObjectiveOrFinished, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
+import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../../features/objectives/client/objectives-state.js";
 import { KeyedAvatar, objectiveRecordMongleState } from "../../../../features/commodore/client/avatars/avatars.js";
 import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -19,46 +18,29 @@ export interface CompanionCommander {
   readonly commodoreId: string | null;
   readonly title: string;
   readonly mode: ExecutionMode | undefined;
-  readonly draft?: boolean;
   readonly state: MongleState;
 }
 
-const NO_COMMANDERS: readonly CompanionCommander[] = [];
-
-/** 지금 상대와 다른 지휘관들. 목록에는 자기 사령관 아래에 선다. */
-export function useCompanionCommanders(currentId: string | null, language: "en" | "ko"): readonly CompanionCommander[] {
-  const objectives = useAllObjectives();
+/** 지금 말하는 지휘관. */
+export function useCompanionCommander(objectiveId: string | null, language: "en" | "ko"): CompanionCommander | null {
   const state = useConsoleState();
   const clusters = useGroupClusters();
   const current = useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => currentId ? findAnyObjective(currentId) : null,
+    () => objectiveId ? findAnyObjective(objectiveId) : null,
     () => null,
   );
   return useMemo(() => {
-    const others = objectives.filter(({ id }) => id !== currentId);
-    if (!currentId && others.length === 0) return NO_COMMANDERS;
-    const faceOf = (id: string, done: boolean, started: boolean): MongleState =>
-      started ? objectiveRecordMongleState(id, state, clusters) : done ? "done" : "fresh";
-    const record = currentId ? state.objectiveRecords.find(({ id }) => id === currentId) : undefined;
-    return [
-      ...(currentId ? [{
-        objectiveId: currentId,
-        commodoreId: current?.commodoreId ?? record?.commodoreId ?? null,
-        title: current?.title || record?.title || getT(language)("objectives.commander.title"),
-        mode: current?.executionMode ?? record?.executionMode,
-        state: faceOf(currentId, Boolean(current?.done), commanderLive(currentId)),
-      }] : []),
-      ...others.map((objective) => ({
-        objectiveId: objective.id,
-        draft: hasGroupComposerDraft(objective.id),
-        commodoreId: objective.commodoreId,
-        title: objective.title,
-        mode: objective.executionMode,
-        state: faceOf(objective.id, Boolean(objective.done), commanderLive(objective.id)),
-      })),
-    ];
-  }, [clusters, current, currentId, language, objectives, state]);
+    if (!objectiveId) return null;
+    const record = state.objectiveRecords.find(({ id }) => id === objectiveId);
+    return {
+      objectiveId,
+      commodoreId: current?.commodoreId ?? record?.commodoreId ?? null,
+      title: current?.title || record?.title || getT(language)("objectives.commander.title"),
+      mode: current?.executionMode ?? record?.executionMode,
+      state: commanderLive(objectiveId) ? objectiveRecordMongleState(objectiveId, state, clusters) : current?.done ? "done" : "fresh",
+    };
+  }, [clusters, current, language, objectiveId, state]);
 }
 
 export function CommanderFace({ commander, size }: { readonly commander: CompanionCommander; readonly size: number }) {
