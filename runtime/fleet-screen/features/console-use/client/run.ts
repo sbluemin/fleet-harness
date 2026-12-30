@@ -35,6 +35,12 @@ export interface RunDeps {
 export function createRunner(deps: RunDeps) {
   const reader = createReader();
   const read = (): Reading => reader.read(scopeOf(deps.screen, deps.popups()));
+  /** Where a key press goes: the focused control in view, which on Desktop can be in the popup document. */
+  const focus = () => {
+    const docs = scopeOf(deps.screen, deps.popups()).roots.map((root) => root.ownerDocument);
+    const doc = docs.find((row) => row.activeElement && row.activeElement !== row.body) ?? docs[0]!;
+    return { doc, element: doc.activeElement === doc.body ? null : doc.activeElement };
+  };
   const documents = () => [...new Set([deps.screen, deps.popups()?.ownerDocument ?? deps.screen])];
 
   /** True when everything came to rest, false when a request is still going. */
@@ -146,8 +152,8 @@ export function createRunner(deps: RunDeps) {
   async function type(text: string, into: string | undefined, action: Action, signal: AbortSignal): Promise<void> {
     const reading = read();
     const takesText = (element: Element) => isEditable(element) || element.tagName === "SELECT" || element.matches("[role=combobox],[aria-haspopup=listbox]");
-    const focused = documents().map((doc) => doc.activeElement).findLast((element) => element && takesText(element));
-    const element = into === undefined ? focused : findControl(into, reading, takesText);
+    const { element: focused } = focus();
+    const element = into === undefined ? focused && takesText(focused) ? focused : null : findControl(into, reading, takesText);
     if (!element) throw new StepError("notFound");
     if (element.tagName === "SELECT") {
       const field = element as HTMLSelectElement;
@@ -189,8 +195,7 @@ export function createRunner(deps: RunDeps) {
   const CODES: Record<ConsoleUseKey, number> = { Enter: 13, Escape: 27, Tab: 9, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 };
   async function key(name: ConsoleUseKey, action: Action, signal: AbortSignal): Promise<void> {
     const scope = scopeOf(deps.screen, deps.popups());
-    const doc = scope.roots.at(-1)!.ownerDocument;
-    const focused = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null;
+    const { doc, element: focused } = focus();
     const target = focused ?? doc.body;
     if (focused) {
       if (isPersonOnly(focused)) throw new StepError(isSecret(focused) ? "secret" : "humanOnly");
