@@ -72,14 +72,14 @@ export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): stri
 export function useConsoleUpdateAction(store: ServerStore) {
   const t = useT();
   const profile = useConsoleProfile(store);
-  const { contract, targetVersion, update, block, policy, active, ready, access } = profile;
+  const { contract, targetVersion, update, block, policy, ready, access } = profile;
   const updates = getServerUpdateStore(store);
   const [challenge, setChallenge] = useState<UpdateChallenge | null>(null);
   const sequence = useRef(0);
   useEffect(() => {
     setChallenge(null);
     return () => { sequence.current++; };
-  }, [store, active, ready, access, contract, policy?.offerId, targetVersion, block, update.outcome]);
+  }, [store, ready, access, contract, policy?.offerId, targetVersion, block, update.outcome]);
   const armed = challenge !== null && challenge.contract === contract && challenge.offerId === (policy?.offerId ?? null)
     && challenge.targetVersion === targetVersion && !block && !update.watching && !update.error;
   const busy = update.preparing || update.checking || (update.watching && update.outcome !== "unconfirmed");
@@ -101,5 +101,5 @@ export function useConsoleUpdateAction(store: ServerStore) {
     if (current === sequence.current) setChallenge(next);
   };
   const versions = [profile.version, targetVersion !== profile.version && targetVersion].filter(Boolean).map((v) => `v${v}`).join(" → ");
-  return { profile, versions, armed, label, detail, disabled, busy, apply, cancel: () => setChallenge(null) };
+  return { profile, versions, offer: canApply ? targetVersion : null, armed, label, detail, disabled, busy, apply, cancel: () => setChallenge(null) };
 }

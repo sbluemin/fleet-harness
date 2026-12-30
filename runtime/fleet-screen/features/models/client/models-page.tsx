@@ -2,7 +2,11 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, 
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS, type ModelGuideRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 
-import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
+import { useFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { useChosenMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import { useShownMachineLabel } from "../../../core/client/src/runtime/machine-label.js";
+import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type ModelCatalogModel, type ModelCatalogProvider, type ModelProviderId } from "../../settings/client/execution-settings.js";
 import { Select } from "../../settings/client/select.js";
@@ -21,9 +25,10 @@ import {
   type RoutingPoolData,
 } from "../../commodore/client/commodore-routing-pool.js";
 import { launchProviderCaption, launchProviderFromModelId } from "./components/launch-provider-glyphs.js";
+import { MachineBody, MachineHeading, MachineList, MachineNeeds, MachineStage, useMachineNeedsLogin } from "./components/machine-list.js";
 import { CliRuntimesPanel, CliRuntimesRecheck, useCliRuntimesTabSummary } from "./cli-runtimes-tab.js";
 import { ModelProviderList } from "./models-card.js";
-import { getModelsT, type ModelsMessageKey } from "./i18n.js";
+import { getModelsT, readableError, type ModelsMessageKey } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID, openModelsPage, subscribeModelsSection, type ModelsPageSection } from "./models-page-nav.js";
 import { useModelsPoolDrag } from "./models-pool-drag.js";
@@ -50,12 +55,13 @@ function useModelsTab(): readonly [ModelsPageSection, (next: ModelsPageSection) 
 
 /** 풀에 담긴 모델 수 — 사이드바 진입과 폰 행의 숫자. 설정 상태를 처음 붙을 때 한 번 읽는다. */
 function usePoolCount(): number | null {
+  const machine = useMachine();
   const settings = useSystemPromptSettingsStore();
   useEffect(() => {
     const controller = new AbortController();
-    void loadSystemPromptSettings(controller.signal);
+    void loadSystemPromptSettings(controller.signal, machine);
     return () => controller.abort();
-  }, []);
+  }, [machine]);
   const state = settings.state;
   if (state === null) return null;
   const catalogIds = new Set(state.modelCatalog.providers.flatMap((provider) => provider.models.map((model) => model.id)));
@@ -64,16 +70,23 @@ function usePoolCount(): number | null {
 
 /* ── 사이드바 진입 ─────────────────────────────────────────────────────── */
 
-/** 사이드바 「플러그인」 바로 위의 「모델」 진입. 같은 문법(글리프·이름, 접힌 사이드바의 툴팁)이되 오른쪽 개수는 두지 않는다. */
+/**
+ * 사이드바 「플러그인」 바로 위의 「모델」 진입. 같은 문법(글리프·이름, 접힌 사이드바의 툴팁)이되 오른쪽 개수는 두지 않는다.
+ * 머신이 여럿이면 로그인이 필요한 머신이 있다는 점만 둔다.
+ */
 export function ModelsSidebarEntry() {
   const t = getModelsT(useConsoleLocale());
+  const ct = useT();
   const count = usePoolCount() ?? 0;
+  const many = useFleetMachines().length > 1;
+  const [need, setNeed] = useState(false);
   const open = useStageViewOpen(MODELS_STAGE_ID);
   const trigger = useRef<HTMLButtonElement>(null);
   const [tip, setTip] = useState<DOMRect | null>(null);
-  const label = t("models.entryAria", { n: count });
+  const label = many ? [t("models.title"), need && ct("chrome.machines.loginDot")].filter(Boolean).join(" · ") : t("models.entryAria", { n: count });
   const showTip = () => setTip(trigger.current?.closest(".is-compact") ? trigger.current.getBoundingClientRect() : null);
   return <>
+    {many ? <MachineNeeds useNeed={useMachineNeedsLogin} onChange={setNeed} /> : null}
     <button
       ref={trigger}
       type="button"
@@ -88,6 +101,7 @@ export function ModelsSidebarEntry() {
     >
       <ModelsGlyph className="models-nav-glyph" />
       <span className="models-nav-label">{t("models.title")}</span>
+      {many && need ? <span className="machine-need-dot" aria-hidden="true" /> : null}
     </button>
     <PopupPortal open={Boolean(tip)} mode="passive">
       {tip ? <span className="models-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
@@ -97,7 +111,7 @@ export function ModelsSidebarEntry() {
 
 /* ── 탭 머리 ───────────────────────────────────────────────────────────── */
 
-function ModelsTabs({ t, tab, onTab, idBase, counts }: { readonly t: MT; readonly tab: ModelsPageSection; readonly onTab: (next: ModelsPageSection) => void; readonly idBase: string; readonly counts?: Record<ModelsPageSection, string> }) {
+function ModelsTabs({ t, tab, onTab, idBase, counts, needsLogin = false }: { readonly needsLogin?: boolean; readonly t: MT; readonly tab: ModelsPageSection; readonly onTab: (next: ModelsPageSection) => void; readonly idBase: string; readonly counts?: Record<ModelsPageSection, string> }) {
   const tabs: readonly { readonly id: ModelsPageSection; readonly label: string }[] = [
     { id: "pool", label: t("models.tab.pool") },
     { id: "providers", label: t("models.tab.providers") },
@@ -127,6 +141,7 @@ function ModelsTabs({ t, tab, onTab, idBase, counts }: { readonly t: MT; readonl
           }}
         >
           {item.label}{counts && <span className="models-count">{counts[item.id]}</span>}
+          {item.id === "providers" && needsLogin ? <span className="machine-need-dot" aria-hidden="true" /> : null}
         </button>
       ))}
     </div>
@@ -143,15 +158,28 @@ function matchesModel(query: string, provider: ModelProviderId, name: string, id
   return query.trim().toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
-/** 대화 스테이지 전체를 차지하는 모델 화면 — 사이드바 「모델」이 연다. */
+/** 대화 스테이지 전체를 차지하는 모델 화면 — 사이드바 「모델」이 연다. 머신을 바꿔도 보던 탭은 그대로다. */
 export function ModelsStage(): ReactNode {
+  const t = getModelsT(useConsoleLocale());
+  const [tab, setTab] = useModelsTab();
+  return <MachineStage stage="models" title={t("models.title")}><MachineModels tab={tab} setTab={setTab} /></MachineStage>;
+}
+
+/** 추천을 보일 역할. 제독은 함대의 대표에만 있다. */
+function useVisibleRoles(thresholds: ModelPoolRoleThresholds | null): readonly ModelGuideRole[] {
+  const lead = useFleetLead() === useMachine();
+  return lead && typeof thresholds?.admiral === "number" ? ADMIRAL_ROLES : DEFAULT_ROLES;
+}
+
+/** 고른 머신 하나의 라우팅 풀, 공급자 연결, CLI 런타임. */
+function MachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; readonly setTab: (next: ModelsPageSection) => void }): ReactNode {
   const locale = useConsoleLocale();
   const t = getModelsT(locale);
   const ct = getCommodoreT(locale);
-  const [tab, setTab] = useModelsTab();
+  const machine = useShownMachineLabel(useMachine());
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
-  const connected = pool.providers.filter((provider) => pool.providerVisible(provider.id)).length;
+  const connected = connectedCount(pool, launchRoster !== null);
   const [poolQuery, setPoolQuery] = useState("");
   const [providerQuery, setProviderQuery] = useState("");
   const [runtimeQuery, setRuntimeQuery] = useState("");
@@ -167,10 +195,7 @@ export function ModelsStage(): ReactNode {
     all: t("models.filterAll"), ok: t("models.usable"), rest: ct("commodore.pool.stateResting"), wait: ct("commodore.pool.stateWaiting"),
   };
   const thresholds = pool.thresholds;
-  const visibleRoles: readonly ModelGuideRole[] =
-    typeof thresholds?.admiral === "number"
-      ? ADMIRAL_ROLES
-      : DEFAULT_ROLES;
+  const visibleRoles = useVisibleRoles(thresholds);
   const activeRoleFilter = roleFilter && visibleRoles.includes(roleFilter) ? roleFilter : null;
   useEffect(() => {
     if (roleFilter !== null && !visibleRoles.includes(roleFilter)) {
@@ -194,74 +219,74 @@ export function ModelsStage(): ReactNode {
   const idBase = useId();
   const headingId = `${idBase}-title`;
   return (
-    <section className="models-stage" aria-labelledby={headingId}>
-      <div className="models-stage-scroll">
-        <div className="models-stage-inner">
-          <header className="models-stage-head">
-            <div className="models-stage-head-main">
-              <h1 id={headingId} className="models-stage-title">{t("models.title")}</h1>
-              <p className="models-stage-lede">{t("models.lede")}</p>
-            </div>
-            <div className="models-tools">
-              <label className="models-search">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-                <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
-                  onChange={(event) => setQuery(event.currentTarget.value)} />
-              </label>
-              <StagePopup triggerKey="routing" label={t("models.helpOpen")} icon="?" surfaceClass="models-help">
-                {(close) => <>
-                  <button type="button" onClick={close}>{ct("commodore.pool.helpBack")}</button>
-                  <div className="commodore-pool-view"><RoutingPoolExplainer t={ct} entries={pool.entries} /></div>
-                  {pool.intelligenceIndex && <p className="commodore-pool-ex-source">{ct("commodore.intel.source", { name: pool.intelligenceIndex.name, date: pool.intelligenceIndex.observedAt })}</p>}
-                </>}
-              </StagePopup>
-            </div>
-          </header>
-          <div className="models-toolbar">
-            <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} counts={{ pool: String(pool.entries.length), providers: `${connected}/${pool.providers.length}`, runtimes: runtimes.count }} />
-            <div className="models-tools">
-              {tab === "runtimes" ? <>
-                {runtimes.summary && <span className="models-count">{runtimes.summary}</span>}
-                <CliRuntimesRecheck t={t} />
-              </> : <span className="models-count">{t("models.summary", { pool: pool.entries.length, usable: pool.usableCount, connected })}</span>}
-              {tab === "pool" && <>
-                {summary && <button type="button" className="commodore-stage-summary" aria-label={`${t("models.reset")}: ${summary}`} onClick={reset}><span>{summary}</span> ×</button>}
-                <StagePopup triggerKey="filter" label={t("models.filterAria")} icon={
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
-                }>
-                  {(close) => <>
-                    <strong>{t("models.provider")}</strong>
-                    <button type="button" aria-pressed={provider === "all"} onClick={() => setProvider("all")}>{t("models.filterAll")}</button>
-                    {pool.providers.filter((group) => pool.providerVisible(group.id) || pool.entries.some((item) => item.provider === group.id)).map(({ id }) => (
-                      <button key={id} type="button" aria-pressed={provider === id} onClick={() => setProvider(id)}>{launchProviderCaption(id)}</button>
-                    ))}
-                    <strong>{t("models.status")}</strong>
-                    {(Object.keys(statuses) as PoolStatus[]).map((kind) => (
-                      <button key={kind} type="button" aria-pressed={status === kind} onClick={() => setStatus(kind)}>{statuses[kind]}</button>
-                    ))}
-                    {thresholds && visibleRoles.map((role) => (
-                      <button key={role} type="button" aria-pressed={activeRoleFilter === role} onClick={() => setRoleFilter(activeRoleFilter === role ? null : role)}>
-                        {roleLabel(t, role, thresholds)}
-                      </button>
-                    ))}
-                    <button type="button" onClick={() => { reset(); close(); }}>{t("models.reset")}</button>
-                  </>}
-                </StagePopup>
-              </>}
-            </div>
-          </div>
-          <div key={tab} role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`} className="models-panel">
-            {tab === "pool"
-              ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={visible} query={poolQuery} provider={provider} roles={visibleRoles} />
-              : tab === "providers"
-                ? <ModelProviderList stageSearch={providerQuery} title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
-                : <CliRuntimesPanel query={runtimeQuery} />}
-          </div>
+    <section className="models-stage-inner" aria-labelledby={headingId}>
+      <header className="models-stage-head">
+        <div className="models-stage-head-main">
+          <MachineHeading id={headingId} title={t("models.title")} />
+          <p className="models-stage-lede">{machine === null ? t("models.lede") : t("models.ledeOn", { machine })}</p>
         </div>
+        <div className="models-tools">
+          <label className="models-search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)} />
+          </label>
+          <StagePopup triggerKey="routing" label={t("models.helpOpen")} icon="?" surfaceClass="models-help">
+            {(close) => <>
+              <button type="button" onClick={close}>{ct("commodore.pool.helpBack")}</button>
+              <div className="commodore-pool-view"><RoutingPoolExplainer t={ct} entries={pool.entries} /></div>
+              {pool.intelligenceIndex && <p className="commodore-pool-ex-source">{ct("commodore.intel.source", { name: pool.intelligenceIndex.name, date: pool.intelligenceIndex.observedAt })}</p>}
+            </>}
+          </StagePopup>
+        </div>
+      </header>
+      <div className="models-toolbar">
+        <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} needsLogin={machine !== null && launchRoster?.length === 0} counts={{ pool: String(pool.entries.length), providers: `${connected}/${pool.providers.length}`, runtimes: runtimes.count }} />
+        <div className="models-tools">
+          {tab === "runtimes" ? <>
+            {runtimes.summary && <span className="models-count">{runtimes.summary}</span>}
+            <CliRuntimesRecheck t={t} />
+          </> : <span className="models-count">{t("models.summary", { pool: pool.entries.length, usable: pool.usableCount, connected })}</span>}
+          {tab === "pool" && <>
+            {summary && <button type="button" className="commodore-stage-summary" aria-label={`${t("models.reset")}: ${summary}`} onClick={reset}><span>{summary}</span> ×</button>}
+            <StagePopup triggerKey="filter" label={t("models.filterAria")} icon={
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+            }>
+              {(close) => <>
+                <strong>{t("models.provider")}</strong>
+                <button type="button" aria-pressed={provider === "all"} onClick={() => setProvider("all")}>{t("models.filterAll")}</button>
+                {pool.providers.filter((group) => pool.providerVisible(group.id) || pool.entries.some((item) => item.provider === group.id)).map(({ id }) => (
+                  <button key={id} type="button" aria-pressed={provider === id} onClick={() => setProvider(id)}>{launchProviderCaption(id)}</button>
+                ))}
+                <strong>{t("models.status")}</strong>
+                {(Object.keys(statuses) as PoolStatus[]).map((kind) => (
+                  <button key={kind} type="button" aria-pressed={status === kind} onClick={() => setStatus(kind)}>{statuses[kind]}</button>
+                ))}
+                {thresholds && visibleRoles.map((role) => (
+                  <button key={role} type="button" aria-pressed={activeRoleFilter === role} onClick={() => setRoleFilter(activeRoleFilter === role ? null : role)}>
+                    {roleLabel(t, role, thresholds)}
+                  </button>
+                ))}
+                <button type="button" onClick={() => { reset(); close(); }}>{t("models.reset")}</button>
+              </>}
+            </StagePopup>
+          </>}
+        </div>
+      </div>
+      <div key={tab} role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`} className="models-panel">
+        {tab === "pool"
+          ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={visible} query={poolQuery} provider={provider} roles={visibleRoles} />
+          : tab === "providers"
+            ? <ModelProviderList stageSearch={providerQuery} title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
+            : <CliRuntimesPanel query={runtimeQuery} />}
       </div>
     </section>
   );
 }
+
+/** 로스터를 아직 읽지 못했으면 연결 수를 지어내지 않는다. */
+const connectedCount = (pool: RoutingPoolData, known: boolean): string =>
+  known ? String(pool.providers.filter((provider) => pool.providerVisible(provider.id)).length) : "–";
 
 const DEFAULT_ROLES = ["overseer", "lead"] as const satisfies readonly ModelGuideRole[];
 const ADMIRAL_ROLES = ["admiral", "overseer", "lead"] as const satisfies readonly ModelGuideRole[];
@@ -345,7 +370,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles }: {
 
   return (
     <div className={`models-pool${drag ? " is-dragging" : ""}`}>
-      {pool.error ? <p className="global-settings-error" role="alert">{pool.error}</p> : null}
+      {pool.error ? <p className="global-settings-error" role="alert">{readableError(t, pool.error)}</p> : null}
       {waiting.length > 0 && <div className="models-wait">
         <span>{t("models.waiting", { n: waiting.length, providers: [...new Set(waiting.map((item) => launchProviderCaption(item.provider)))].join(", ") })}</span>
         <button type="button" className="commodore-pool-link-btn" onClick={() => openModelsPage("providers")}>{ct("commodore.pool.detailWaitAction")}</button>
@@ -737,26 +762,38 @@ function AddGroup({ ct, pool, group, rows, enabled, onRemove, draggingModelId, o
 
 /* ── 폰 모델 화면(더보기 › 모델) ─────────────────────────────────────────── */
 
-/** 폰의 모델 화면 — 라우팅 풀 · 공급자 연결 · CLI 런타임을 탭으로 둔다. */
+/** 폰의 모델 화면 — 라우팅 풀 · 공급자 연결 · CLI 런타임을 탭으로 둔다. 머신이 여럿이면 위에서 머신을 고른다. */
 export function MobileModelsScreen() {
+  const machine = useChosenMachine();
+  const many = useFleetMachines().length > 1;
+  const [tab, setTab] = useModelsTab();
+  return (
+    <div className="models-mobile" data-host-surface="mobile-screen">
+      {many ? <div className="machine-list-mobile"><MachineList /></div> : null}
+      <MachineScope key={machine?.id ?? ""} machine={machine}><MachineBody><MobileMachineModels tab={tab} setTab={setTab} /></MachineBody></MachineScope>
+    </div>
+  );
+}
+
+function MobileMachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; readonly setTab: (next: ModelsPageSection) => void }) {
   const locale = useConsoleLocale();
   const t = getModelsT(locale);
   const ct = getCommodoreT(locale);
-  const [tab, setTab] = useModelsTab();
+  const machine = useShownMachineLabel(useMachine());
+  const scope = machine === null ? t("models.scope") : t("models.scopeOn", { machine });
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
-  const connected = pool.providers.filter((provider) => pool.providerVisible(provider.id)).length;
-  const visibleRoles: readonly ModelGuideRole[] =
-    typeof pool.thresholds?.admiral === "number" ? ADMIRAL_ROLES : DEFAULT_ROLES;
+  const connected = connectedCount(pool, launchRoster !== null);
+  const visibleRoles = useVisibleRoles(pool.thresholds);
   const idBase = useId();
   return (
-    <div className="models-mobile" data-host-surface="mobile-screen">
-      <dl className="models-mobile-stats" aria-label={t("models.scope")}>
+    <>
+      <dl className="models-mobile-stats" aria-label={scope}>
         <div><dt>{t("models.stat.pool")}</dt><dd>{pool.entries.length}</dd></div>
         <div><dt>{t("models.stat.usable")}</dt><dd>{pool.usableCount}</dd></div>
         <div><dt>{t("models.stat.providers")}</dt><dd>{connected}</dd></div>
       </dl>
-      <p className="models-mobile-scope">{t("models.scope")}</p>
+      <p className="models-mobile-scope">{scope}</p>
       <div className="models-mobile-bar">
         <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} />
       </div>
@@ -767,7 +804,7 @@ export function MobileModelsScreen() {
             ? <ModelProviderList title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
             : <CliRuntimesPanel query="" />}
       </div>
-    </div>
+    </>
   );
 }
 

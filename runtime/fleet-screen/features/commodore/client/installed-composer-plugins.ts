@@ -6,7 +6,7 @@ import {
   splitPluginId,
   type PluginCatalogEntry,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { pluginRefTone } from "../../execution/client/composer-primitives/inline-ref-icons.js";
 import type { ComposerRefTone } from "../../execution/client/composer-primitives/rich-editor-model.js";
 import { useGlobalPlugins } from "./global-plugins.js";
@@ -35,7 +35,7 @@ export function useInstalledComposerPlugins(
 ): readonly InstalledComposerPlugin[] {
   const global = useGlobalPlugins();
   const catalog = usePluginCatalog();
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
 
   const installedIds = useMemo((): readonly string[] => {
     const view = global.view;
@@ -77,7 +77,7 @@ export function useInstalledComposerPlugins(
 /** 말풍선·정적 토큰 렌더링에서 플러그인 id 의 아이콘 URL 을 조회한다(카탈로그가 로드된 경우). */
 export function useComposerPluginIconUrl(pluginId: string | null): string | undefined {
   const catalog = usePluginCatalog();
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   return useMemo(() => {
     if (!pluginId) return undefined;
     const entry = catalog.view?.plugins.find((candidate) => candidate.id === pluginId);

@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ServerAdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 import { ConsoleManagementSurface } from "../../../../core/client/src/chrome/components/console-management-surface.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { selectFleet, useFleetName, useFleets, useOtherFleetsWaiting, type Fleet } from "../../../../core/client/src/runtime/fleets.js";
+import { useFleetName, useFleets, useOtherFleetsWaiting, type Fleet } from "../../../../core/client/src/runtime/fleets.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import { useOptionalScreenRuntime, useSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { SectionMenu } from "./commodore-sidebar-sections.js";
 import { LinkIcon, MachineIcon } from "./sidebar-menu-icons.js";
-import { ConsoleManagementPopover } from "./unified-sidebar-sections.js";
+import { ConsoleManagementPopover } from "./console-management-popover.js";
 import { FleetAttention, FleetWaitingDot, useFleetRow } from "./fleet-row.js";
 
 const Caret = () => <svg className="fleet-name-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.8 6 8 10.2 12.2 6" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -42,7 +43,7 @@ export function FleetSwitcher({ compact }: { readonly compact: boolean }) {
     </button>
     {menu ? <SectionMenu anchor={menu.anchor} opener={trigger.current} label={t("fleet.menu")} focusFirst={menu.focusFirst} onClose={close}>
       {fleets.map((fleet) => <FleetMenuRow key={fleet.id} fleet={fleet} fleets={fleets} current={fleet === current}
-        onSelect={() => { close(); selectFleet(runtime.servers, runtime.slots, fleet); }}
+        onSelect={() => { close(); runtime.servers.openFleet(fleet.id); }}
         onManage={() => { setMenu(null); setManaging({ store: fleet.lead, anchor: anchor() }); }} />)}
       {runtime.slots.connections.manage ? <>
         <div className="theater-menu-divider" role="separator" />
@@ -87,7 +88,7 @@ export function FleetMachinesPopover({ anchor, opener, onClose }: { readonly anc
   if (!current) return null;
   const store = chosen ?? (current.machines.length === 1 && !(isHome && servers) ? current.lead : null);
   return <SectionMenu key={store?.id ?? "list"} anchor={anchor} opener={opener} label={t("fleet.machines")} focusFirst={false} onClose={onClose} dialog>
-    {store ? <ConsoleManagementSurface store={store} onClose={onClose} /> : <>
+    {store ? <ConsoleManagementSurface store={store} onClose={onClose} {...(chosen ? { onBack: () => setChosen(null) } : {})} /> : <>
       {current.machines.map((machine) => <MachineRow key={machine.id} store={machine} lead={machine === current.lead} onOpen={() => setChosen(machine)} />)}
       {isHome && servers ? <>
         <div className="theater-menu-divider" role="separator" />
@@ -104,7 +105,12 @@ function MachineRow({ store, lead, onOpen }: { readonly store: ServerStore; read
   const label = useSlotValue(store.connection.label);
   const managed = useManagedServer(store);
   const status = useSlotValue(store.connection.status);
-  const state = managed.displayState === "stopped" ? t("fleet.machineOff") : managed.label || status !== "open" ? t(managed.statusLabel) : lead ? t("fleet.leadMachine") : null;
+  const updateAvailable = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeServerConsoleState(store, listener), [store]),
+    () => getServerConsoleState(store).updateAvailable,
+  );
+  const state = managed.displayState === "stopped" ? t("fleet.machineOff") : managed.label || status !== "open" ? t(managed.statusLabel)
+    : updateAvailable ? t("chrome.machines.updateAvailable") : lead ? t("fleet.leadMachine") : null;
   return <button type="button" className="theater-menu-item fleet-machine-row" data-server-id={store.id} onClick={onOpen}>
     <span className="theater-menu-check" aria-hidden="true"><MachineIcon /></span>
     <span className="theater-menu-label">{label}</span>

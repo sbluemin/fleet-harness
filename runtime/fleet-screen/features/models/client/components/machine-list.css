@@ -1,0 +1,64 @@
+/* 모델과 플러그인 화면의 틀과 왼쪽 머신 목록. 굴리는 자리는 하나이고, 자리가 좁으면 목록이 내용 위로 올라간다.
+   고름은 사이드바의 고른 줄과 같은 면으로, 상태는 글자색으로만 말한다. */
+.machine-stage { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas-abyss); color: var(--text-primary); font-family: var(--font-ui); word-break: keep-all; overflow-wrap: anywhere; container: machine-stage / inline-size; }
+.machine-stage-scroll { --machine-stage-top: calc(var(--conversation-top-row, 52px) + var(--space-3)); flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--machine-stage-top) 0 max(var(--space-10), env(safe-area-inset-bottom)); }
+.machine-stage-main { min-width: 0; container-type: inline-size; }
+.models-stage .machine-stage-main { container-name: models; }
+:is(.models-stage-inner, .commodore-plugins-stage-inner, .machine-stage-away) { box-sizing: border-box; width: 100%; max-width: calc(1040px + var(--space-5) * 2); margin: 0 auto; padding-inline: max(var(--space-5), env(safe-area-inset-left)) max(var(--space-5), env(safe-area-inset-right)); }
+.machine-stage-title { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; line-height: 1.25; }
+.machine-stage-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.machine-stage-scroll.has-machines { display: flex; align-items: flex-start; justify-content: center; }
+.has-machines > .machine-stage-main { flex: 0 1 calc(1040px + var(--space-5) * 2); }
+.machine-stage-side { position: sticky; top: var(--machine-stage-top); box-sizing: border-box; flex: none; width: 216px; padding: 0 8px 0 max(14px, env(safe-area-inset-left)); }
+.machine-stage-side > .machine-stage-title { padding: 0 6px 14px; }
+
+.machine-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.machine-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.machine-row:hover, .machine-row[aria-expanded="true"] { background: var(--wash-hover); }
+.machine-row[aria-current="true"] { background: var(--surface-row-selected); }
+.machine-row:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.machine-row > svg { flex: none; width: 16px; height: 16px; margin-top: 10px; color: var(--text-secondary); }
+.machine-row-copy { flex: 1; min-width: 0; }
+.machine-row-name, .machine-row-status { display: block; overflow: hidden; text-overflow: ellipsis; }
+.machine-row-name { font-size: var(--t-base); font-weight: var(--weight-medium); line-height: 20px; white-space: nowrap; }
+.machine-row-status { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 15px; }
+.machine-row-status [data-tone] { white-space: nowrap; }
+.machine-row-status [data-tone="warn"] { color: var(--warn-ink); }
+.machine-row-status [data-tone="coral"] { color: var(--coral-ink); }
+.machine-row-status [data-tone="strong"] { color: var(--text-primary); }
+.machine-row.is-manage { align-items: center; margin-top: 6px; color: var(--text-secondary); font-size: var(--t-md); }
+.machine-row.is-manage > svg { margin: 0; }
+
+.machine-away { max-width: 520px; padding: 18px 0; }
+.machine-away h3 { margin: 0; font-size: var(--t-base); font-weight: var(--weight-bold); }
+.machine-away p { margin: 4px 0 14px; color: var(--text-secondary); font-size: var(--t-md); line-height: 1.5; }
+.machine-away p[role="alert"] { color: var(--coral-ink); }
+
+/* 다른 머신에 할 일이 있다는 점. 사이드바의 「모델」「플러그인」이 함께 쓴다. */
+.machine-need-dot { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--warn); }
+.side-bar-nav-wrap.is-compact :is(.models-nav, .commodore-plugins-nav):has(.machine-need-dot) { position: relative; }
+.side-bar-nav-wrap.is-compact .machine-need-dot { position: absolute; top: 4px; right: 4px; }
+
+@container machine-stage (max-width: 720px) {
+  .machine-stage-scroll.has-machines { display: block; }
+  .machine-stage-side { position: static; width: auto; padding-inline: 14px; }
+  .machine-stage-side > .machine-stage-title { padding-bottom: 8px; }
+  .machine-list { gap: 0; max-height: 182px; overflow-y: auto; }
+  .machine-row { align-items: center; padding-block: 7px; }
+  .machine-row > svg { margin: 0; }
+  .machine-row-copy { display: flex; align-items: baseline; gap: 10px; }
+  .machine-row-name { flex: 0 1 auto; max-width: 60%; }
+  .machine-row-status { flex: 1; min-width: 0; text-align: right; }
+  .machine-row.is-manage { margin: 0; }
+  .has-machines > .machine-stage-main { margin-top: var(--space-4); }
+  .machine-stage-name { display: none; }
+}
+@media (hover: none) {
+  .machine-row { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .machine-row:focus-visible { outline: 2px solid Highlight; }
+  .machine-row[aria-current="true"] { outline: 1px solid Highlight; }
+  .machine-need-dot { background: Highlight; }
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { StagePopup } from "./stage-popup.js";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
@@ -6,20 +6,25 @@ import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
-import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
+import { useFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import { useShownMachineLabel } from "../../../core/client/src/runtime/machine-label.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { openStageView, useStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
+import { MachineHeading, MachineNeeds, MachineStage } from "../../models/client/components/machine-list.js";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import { CUSTOM_MCP_MARKETPLACE, isCustomMcp, marketplaceIconPath, pluginIconPath, splitPluginId, type CustomMcpCheck, type CustomMcpInput, type CustomMcpSaved, type CommodorePluginAuthView, type GlobalPluginReach, type GlobalPluginsView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { COMMODORE_CHANNEL, postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
+import { loadPluginAuth, serverNeedsAttention, trackPluginAuth, usePluginAuthNeeded, usePluginAuthState } from "./plugin-auth.js";
 import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlugins } from "./global-plugins.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { CustomMcpConnection, CustomMcpForm, customMcpTarget, type CustomMcpCheckState } from "./custom-mcp.js";
@@ -45,7 +50,7 @@ const MAX_RESULTS = 120;
 const SYNC_POLL_MS = 2_000;
 const CUSTOM_REFRESH_MS = 150;
 
-/* ── 카탈로그 상태 (서버별 버킷, 재연결·전환 단일 경로로 무효화) ─────────── */
+/* ── 카탈로그 상태 (머신마다 하나) ─────────────────────────────────────── */
 
 interface CatalogState {
   readonly view: PluginCatalogView | null;
@@ -59,248 +64,173 @@ const EMPTY_CATALOG: CatalogState = { view: null, loading: false, error: null };
 interface PluginsCatalogBucket {
   catalog: CatalogState;
   inflight: Promise<void> | null;
-  inflightSwitchEpoch: number;
-  completedSwitchEpoch: number;
-  reconnectedSwitchEpoch: number;
   generation: number;
+  /** 이 머신의 카탈로그를 보여 주는 화면 수. 바뀌었을 때 바로 다시 읽을지 가른다. */
+  demand: number;
+  refreshTimer: number | undefined;
   readonly detailCache: Map<string, PluginDetail>;
   readonly detailInflight: Map<string, { readonly generation: number; readonly promise: Promise<PluginDetail> }>;
   detailGeneration: number;
   readonly marketplaceRefreshCounts: Map<string, number>;
   marketplaceRefreshing: readonly string[];
   disposed: boolean;
-  readonly catalogListeners: Set<() => void>;
-  readonly detailListeners: Set<() => void>;
-  readonly refreshListeners: Set<() => void>;
+  readonly listeners: Set<() => void>;
 }
 
 function createPluginsCatalogBucket(): PluginsCatalogBucket {
   return {
     catalog: EMPTY_CATALOG,
     inflight: null,
-    inflightSwitchEpoch: -1,
-    completedSwitchEpoch: -1,
-    reconnectedSwitchEpoch: -1,
     generation: 0,
+    demand: 0,
+    refreshTimer: undefined,
     detailCache: new Map(),
     detailInflight: new Map(),
     detailGeneration: 0,
     marketplaceRefreshCounts: new Map(),
     marketplaceRefreshing: [],
     disposed: false,
-    catalogListeners: new Set(),
-    detailListeners: new Set(),
-    refreshListeners: new Set(),
+    listeners: new Set(),
   };
-}
-
-function disposePluginsCatalogBucket(bucket: PluginsCatalogBucket): void {
-  bucket.disposed = true;
-  bucket.generation += 1;
-  bucket.inflight = null;
-  bucket.inflightSwitchEpoch = -1;
-  bucket.completedSwitchEpoch = -1;
-  bucket.reconnectedSwitchEpoch = -1;
-  bucket.catalog = EMPTY_CATALOG;
-  bucket.detailGeneration += 1;
-  bucket.detailCache.clear();
-  bucket.detailInflight.clear();
-  bucket.marketplaceRefreshCounts.clear();
-  bucket.marketplaceRefreshing = [];
-  bucket.catalogListeners.clear();
-  bucket.detailListeners.clear();
-  bucket.refreshListeners.clear();
 }
 
 const catalogBuckets = createServerBucket<PluginsCatalogBucket>({
   key: COMMODORE_PLUGINS_RETAIN_KEY,
   create: createPluginsCatalogBucket,
-  dispose: disposePluginsCatalogBucket,
+  dispose: (bucket) => {
+    bucket.disposed = true;
+    window.clearTimeout(bucket.refreshTimer);
+    bucket.listeners.clear();
+  },
 });
 
-const catalogChannels = {
-  catalog: { active: new Set<() => void>(), listeners: "catalogListeners" },
-  detailGeneration: { active: new Set<() => void>(), listeners: "detailListeners" },
-  marketplaceRefreshing: { active: new Set<() => void>(), listeners: "refreshListeners" },
-} as const;
-type CatalogChannel = keyof typeof catalogChannels;
-/** 현재 마운트된 카탈로그 수요 수 — 전환·재연결 무효화 뒤 즉시 다시 읽을지 가른다. */
-let liveCatalogDemand = 0;
-/** 활성 서버 전환 세대 — 같은 전환 안에서 이미 시작·완료된 카탈로그 비행을 재연결 알림이 중복 발사하지 않게 가른다. */
-let catalogSwitchEpoch = 0;
-
-function resolveCatalogBucket(target?: ServerStore | null): { readonly bucket: PluginsCatalogBucket; readonly server: ServerStore | null } {
-  return catalogBuckets.resolve(target);
-}
-
-function emitKind(bucket: PluginsCatalogBucket, server: ServerStore | null, kind: CatalogChannel): void {
+function emit(bucket: PluginsCatalogBucket): void {
   if (bucket.disposed) return;
-  const { active, listeners } = catalogChannels[kind];
-  const notified = new Set<() => void>();
-  for (const listener of [...bucket[listeners]]) {
-    notified.add(listener);
-    listener();
-  }
-  if (server === getActiveServer()) {
-    for (const listener of [...active]) {
-      if (!notified.has(listener)) listener();
-    }
-  }
+  for (const listener of [...bucket.listeners]) listener();
 }
 
-function setCatalogInBucket(bucket: PluginsCatalogBucket, server: ServerStore | null, next: Partial<CatalogState>): void {
+function setCatalogInBucket(bucket: PluginsCatalogBucket, next: Partial<CatalogState>): void {
   if (bucket.disposed) return;
   bucket.catalog = { ...bucket.catalog, ...next };
-  emitKind(bucket, server, "catalog");
+  emit(bucket);
 }
 
-function useCatalogChannel<K extends CatalogChannel>(kind: K): PluginsCatalogBucket[K] {
-  const contextServer = useOptionalActiveServerStore();
-  const { active, listeners } = catalogChannels[kind];
-  const subscribe = useCallback((listener: () => void) => {
-    active.add(listener);
-    const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
-    bucket?.[listeners].add(listener);
-    return () => {
-      active.delete(listener);
-      bucket?.[listeners].delete(listener);
-    };
-  }, [active, contextServer, listeners]);
-  const getSnapshot = useCallback(
-    () => resolveCatalogBucket(contextServer ?? undefined).bucket[kind],
-    [contextServer, kind],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+function useCatalogField<K extends "catalog" | "detailGeneration" | "marketplaceRefreshing">(field: K): PluginsCatalogBucket[K] {
+  const machine = useMachine();
+  const bucket = catalogBuckets.of(machine);
+  const subscribe = useCallback((listener: () => void) => subscribePluginCatalog(machine, listener), [machine]);
+  const read = useCallback(() => bucket[field], [bucket, field]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function usePluginCatalog(): CatalogState {
-  return useCatalogChannel("catalog");
+  return useCatalogField("catalog");
+}
+export const readPluginCatalog = (server: ServerStore | null): PluginCatalogView | null => catalogBuckets.of(server).catalog.view;
+export function subscribePluginCatalog(server: ServerStore | null, listener: () => void): () => void {
+  const { listeners } = catalogBuckets.of(server);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 const codeOf = (error: unknown): string => (error instanceof Error && /^[a-z_]{1,64}$/.test(error.message) ? error.message : "failed");
 
-export function loadPluginCatalog(force = false, targetServer?: ServerStore | null): Promise<void> {
-  const { bucket, server } = resolveCatalogBucket(targetServer);
+export function loadPluginCatalog(force: boolean, server: ServerStore | null): Promise<void> {
+  const bucket = catalogBuckets.of(server);
   if (bucket.disposed) return Promise.resolve();
   if (bucket.inflight && !force) return bucket.inflight;
   if (bucket.catalog.view && !force) return Promise.resolve();
   const generation = ++bucket.generation;
-  const startedSwitchEpoch = catalogSwitchEpoch;
-  let resolvePending!: () => void;
-  const pending = new Promise<void>((resolve) => { resolvePending = resolve; });
-  bucket.inflight = pending;
-  bucket.inflightSwitchEpoch = startedSwitchEpoch;
-  setCatalogInBucket(bucket, server, { loading: true });
-  void postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {}, server)
+  setCatalogInBucket(bucket, { loading: true });
+  const pending: Promise<void> = postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {}, server)
     .then(
-      (view) => {
-        if (bucket.disposed || generation !== bucket.generation) return;
-        bucket.completedSwitchEpoch = startedSwitchEpoch;
-        setCatalogInBucket(bucket, server, { view, loading: false, error: null });
-      },
-      (error) => {
-        if (bucket.disposed || generation !== bucket.generation) return;
-        setCatalogInBucket(bucket, server, { loading: false, error: codeOf(error) });
-      },
+      (view) => { if (generation === bucket.generation) setCatalogInBucket(bucket, { view, loading: false, error: null }); },
+      (error) => { if (generation === bucket.generation) setCatalogInBucket(bucket, { loading: false, error: codeOf(error) }); },
     )
-    .finally(() => {
-      if (bucket.inflight === pending) {
-        bucket.inflight = null;
-        bucket.inflightSwitchEpoch = -1;
-      }
-      resolvePending();
-    });
+    .finally(() => { if (bucket.inflight === pending) bucket.inflight = null; });
+  bucket.inflight = pending;
   return pending;
 }
-async function applyCatalog(path: string, body: Record<string, unknown>): Promise<void> {
-  const { bucket, server } = resolveCatalogBucket();
-  const view = await postCommodorePlugins<PluginCatalogView>(path, body);
-  if (bucket.disposed) return;
-  invalidatePluginDetailsInBucket(bucket, server);
-  setCatalogInBucket(bucket, server, { view, error: null });
+async function applyCatalog(path: string, body: Record<string, unknown>, server: ServerStore | null): Promise<void> {
+  const bucket = catalogBuckets.of(server);
+  const view = await postCommodorePlugins<PluginCatalogView>(path, body, server);
+  invalidatePluginDetails(bucket);
+  setCatalogInBucket(bucket, { view, error: null });
 }
 /** 사용자 지정 MCP 서버를 추가하거나 고치고 그 id 를 돌려준다. 새 서버는 전역 목록에도 들어가므로 함께 다시 읽는다. */
-async function saveCustomMcp(server: CustomMcpInput, trusted: boolean, pluginId?: string): Promise<string> {
-  const { bucket, server: origin } = resolveCatalogBucket();
-  const saved = await postCommodorePlugins<CustomMcpSaved>("/commodore/plugins/custom/save", { server, ...(trusted ? { trusted } : {}), ...(pluginId ? { pluginId } : {}) });
-  if (!bucket.disposed) {
-    invalidatePluginDetailsInBucket(bucket, origin);
-    setCatalogInBucket(bucket, origin, { view: saved.view, error: null });
-  }
-  await loadGlobalPlugins();
+async function saveCustomMcp(input: CustomMcpInput, trusted: boolean, pluginId: string | undefined, server: ServerStore | null): Promise<string> {
+  const bucket = catalogBuckets.of(server);
+  const saved = await postCommodorePlugins<CustomMcpSaved>("/commodore/plugins/custom/save", { server: input, ...(trusted ? { trusted } : {}), ...(pluginId ? { pluginId } : {}) }, server);
+  invalidatePluginDetails(bucket);
+  setCatalogInBucket(bucket, { view: saved.view, error: null });
+  await loadGlobalPlugins(server);
   return saved.pluginId;
 }
-async function enableCustomMcp(pluginId: string, enabled: boolean): Promise<void> {
-  await applyCatalog("/commodore/plugins/custom/enable", { pluginId, enabled });
-  await loadGlobalPlugins();
+async function enableCustomMcp(pluginId: string, enabled: boolean, server: ServerStore | null): Promise<void> {
+  await applyCatalog("/commodore/plugins/custom/enable", { pluginId, enabled }, server);
+  await loadGlobalPlugins(server);
 }
 /**
  * 마켓플레이스 갱신 진행 — 이름이 없으면 전부. 서버는 CLI 가 끝난 뒤에야 최종 등록부를 돌려줘서 요청이 도는
  * 동안에는 등록부 상태가 바뀌지 않으므로, 비행 중 표시는 이 상태로 쥐고 응답·실패 뒤에 놓는다. 같은 자리에서
  * 거듭 누르면 요청이 겹치므로 비행 수를 세어 마지막 응답 뒤에야 놓는다.
  */
-function publishMarketplaceRefresh(bucket: PluginsCatalogBucket, server: ServerStore | null): void {
-  if (bucket.disposed) return;
+function publishMarketplaceRefresh(bucket: PluginsCatalogBucket): void {
   bucket.marketplaceRefreshing = [...bucket.marketplaceRefreshCounts.keys()];
-  emitKind(bucket, server, "marketplaceRefreshing");
-}
-function useMarketplaceRefreshing(): readonly string[] {
-  return useCatalogChannel("marketplaceRefreshing");
+  emit(bucket);
 }
 /** 마켓플레이스를 다시 받고 그 설치본을 올린다(이름이 없으면 전부). 플러그인 화면과 업데이트 알림이 함께 쓴다. */
-export async function refreshPluginMarketplace(name?: string): Promise<void> {
-  const { bucket, server } = resolveCatalogBucket();
+export async function refreshPluginMarketplace(name: string | undefined, server: ServerStore | null): Promise<void> {
+  const bucket = catalogBuckets.of(server);
   const names = name ? [name] : (bucket.catalog.view?.marketplaces.map((marketplace) => marketplace.name) ?? []);
   for (const item of names) bucket.marketplaceRefreshCounts.set(item, (bucket.marketplaceRefreshCounts.get(item) ?? 0) + 1);
-  publishMarketplaceRefresh(bucket, server);
+  publishMarketplaceRefresh(bucket);
   try {
-    await applyCatalog("/commodore/marketplaces/update", name ? { name } : {});
+    await applyCatalog("/commodore/marketplaces/update", name ? { name } : {}, server);
   } finally {
     for (const item of names) {
       const left = (bucket.marketplaceRefreshCounts.get(item) ?? 1) - 1;
       if (left <= 0) bucket.marketplaceRefreshCounts.delete(item);
       else bucket.marketplaceRefreshCounts.set(item, left);
     }
-    publishMarketplaceRefresh(bucket, server);
+    publishMarketplaceRefresh(bucket);
   }
 }
 function useMarketplaceRefresh() {
-  return { refreshing: useMarketplaceRefreshing(), refresh: refreshPluginMarketplace };
+  const machine = useMachine();
+  return {
+    refreshing: useCatalogField("marketplaceRefreshing"),
+    refresh: useCallback((name?: string) => refreshPluginMarketplace(name, machine), [machine]),
+  };
 }
-async function inspectPlugin(pluginId: string): Promise<PluginCatalogEntry> {
-  const { bucket, server } = resolveCatalogBucket();
-  const { plugin } = await postCommodorePlugins<{ readonly plugin: PluginCatalogEntry }>("/commodore/plugins/inspect", { pluginId });
+async function inspectPlugin(pluginId: string, server: ServerStore | null): Promise<PluginCatalogEntry> {
+  const bucket = catalogBuckets.of(server);
+  const { plugin } = await postCommodorePlugins<{ readonly plugin: PluginCatalogEntry }>("/commodore/plugins/inspect", { pluginId }, server);
   const view = bucket.catalog.view;
-  if (!bucket.disposed && view) {
-    setCatalogInBucket(bucket, server, { view: { ...view, plugins: view.plugins.map((entry) => (entry.id === plugin.id ? { ...entry, ...plugin } : entry)) } });
-  }
+  if (view) setCatalogInBucket(bucket, { view: { ...view, plugins: view.plugins.map((entry) => (entry.id === plugin.id ? { ...entry, ...plugin } : entry)) } });
   return plugin;
 }
 
 /**
  * 상세 응답 캐시 — 같은 카드를 다시 열면 구성·README 를 다시 받지 않는다. 목록 항목 자체는 바꾸지 않는다.
- * 마켓을 갱신·추가·제거·켜고 끄거나 재연결·전환 신호가 오면 세대를 올려 비운다.
+ * 마켓을 갱신·추가·제거·켜고 끄거나 다시 연결되면 세대를 올려 비운다.
  */
-function invalidatePluginDetailsInBucket(bucket: PluginsCatalogBucket, server: ServerStore | null): void {
-  if (bucket.disposed) return;
+function invalidatePluginDetails(bucket: PluginsCatalogBucket): void {
   bucket.detailGeneration += 1;
   bucket.detailCache.clear();
   bucket.detailInflight.clear();
-  emitKind(bucket, server, "detailGeneration");
+  emit(bucket);
 }
-function readCachedPluginDetail(pluginId: string): PluginDetail | undefined {
-  return resolveCatalogBucket().bucket.detailCache.get(pluginId);
+function readCachedPluginDetail(pluginId: string, server: ServerStore | null): PluginDetail | undefined {
+  return catalogBuckets.of(server).detailCache.get(pluginId);
 }
-function useDetailGeneration(): number {
-  return useCatalogChannel("detailGeneration");
-}
-function loadPluginDetail(pluginId: string): Promise<PluginDetail> {
-  const { bucket } = resolveCatalogBucket();
+function loadPluginDetail(pluginId: string, server: ServerStore | null): Promise<PluginDetail> {
+  const bucket = catalogBuckets.of(server);
   const generation = bucket.detailGeneration;
   const cached = bucket.detailCache.get(pluginId);
   if (cached) return Promise.resolve(cached);
   const pending = bucket.detailInflight.get(pluginId);
   if (pending?.generation === generation) return pending.promise;
-  const promise = postCommodorePlugins<{ readonly plugin: PluginDetail }>("/commodore/plugins/detail", { pluginId }).then(({ plugin }) => {
+  const promise = postCommodorePlugins<{ readonly plugin: PluginDetail }>("/commodore/plugins/detail", { pluginId }, server).then(({ plugin }) => {
     if (!bucket.disposed && generation === bucket.detailGeneration) bucket.detailCache.set(pluginId, plugin);
     return plugin;
   }).finally(() => { if (bucket.detailInflight.get(pluginId)?.promise === promise) bucket.detailInflight.delete(pluginId); });
@@ -308,79 +238,56 @@ function loadPluginDetail(pluginId: string): Promise<PluginDetail> {
   return promise;
 }
 
-/** 재연결·활성 서버 전환의 단일 신호로 카탈로그·상세 캐시를 무효화하고, 열린 수요가 있으면 다시 읽는다. */
+/** 보는 화면이 없으면 비워 두고, 있으면 다시 읽는다. */
+function renewCatalog(bucket: PluginsCatalogBucket, server: ServerStore): Promise<void> {
+  if (bucket.demand > 0 && server.isOpen()) return loadPluginCatalog(true, server);
+  bucket.generation += 1;
+  bucket.inflight = null;
+  setCatalogInBucket(bucket, EMPTY_CATALOG);
+  return Promise.resolve();
+}
+
+/** 머신이 다시 연결되거나 그 머신의 설정이 바뀌면 그 머신의 카탈로그·상세 캐시만 새로 읽는다. */
 export function installCommodorePluginCatalog(events: ClientConsoleEventsCapability): () => void {
-  const offSwitch = subscribeActiveServer((_store, reason) => {
-    if (reason === "switch") catalogSwitchEpoch += 1;
-  }, { immediate: false });
-  const offReconnect = events.onReconnect?.(() => {
-    const { bucket, server } = resolveCatalogBucket();
-    if (bucket.disposed) return;
-    invalidatePluginDetailsInBucket(bucket, server);
-    // 같은 전환 안에서 마운트된 소비자가 이미 이 서버의 새 비행을 시작·완료했다면 재연결 신호는 합류만 한다.
-    // 진짜 재연결(같은 세대의 두 번째 재연결 또는 전환 없는 재연결)에서는 항상 무효화하고 다시 읽는다.
-    const alreadyFreshInThisSwitch = catalogSwitchEpoch > 0
-      && bucket.reconnectedSwitchEpoch !== catalogSwitchEpoch
-      && (
-        (bucket.inflight !== null && bucket.inflightSwitchEpoch === catalogSwitchEpoch)
-        || bucket.completedSwitchEpoch === catalogSwitchEpoch
-      );
-    bucket.reconnectedSwitchEpoch = catalogSwitchEpoch;
-    if (alreadyFreshInThisSwitch) return;
-    bucket.generation += 1;
-    bucket.inflight = null;
-    bucket.inflightSwitchEpoch = -1;
-    if (liveCatalogDemand > 0 && (server === null || server.connection.status.get() === "open")) {
-      emitKind(bucket, server, "catalog");
-      void loadPluginCatalog(true, server);
-      return;
-    }
-    bucket.catalog = EMPTY_CATALOG;
-    emitKind(bucket, server, "catalog");
+  const offReconnect = events.onReconnect?.((server) => {
+    const bucket = catalogBuckets.of(server);
+    invalidatePluginDetails(bucket);
+    void renewCatalog(bucket, server);
   });
   // 다른 화면이 사용자 지정 MCP 서버를 바꾸면 이 화면의 항목도 옛 설정이 된다 — 그대로 두면 편집 폼이 옛 값으로 덮어쓴다. 편집은
   // 목록이 그대로라 사건만으로는 무엇이 바뀌었는지 모르고, 사건은 사령관 수만큼 오므로 모아서 한 번 다시 읽는다.
-  let timer: number | undefined;
-  const offGlobal = events.subscribe(COMMODORE_CHANNEL, (payload) => {
+  const offGlobal = events.subscribe(COMMODORE_CHANNEL, (payload, server) => {
     const event = payload as CommodoreEvent | null;
     if (event?.op !== "global-plugins") return;
-    if (!event.plugins.some(isCustomMcp) && !resolveCatalogBucket().bucket.catalog.view?.plugins.some((entry) => entry.custom)) return;
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      const { bucket, server } = resolveCatalogBucket();
-      if (bucket.disposed) return;
-      if (liveCatalogDemand === 0) {
-        bucket.generation += 1;
-        bucket.inflight = null;
-        bucket.inflightSwitchEpoch = -1;
-        bucket.catalog = EMPTY_CATALOG;
-        invalidatePluginDetailsInBucket(bucket, server);
-        emitKind(bucket, server, "catalog");
-        return;
-      }
+    const bucket = catalogBuckets.of(server);
+    if (!event.plugins.some(isCustomMcp) && !bucket.catalog.view?.plugins.some((entry) => entry.custom)) return;
+    window.clearTimeout(bucket.refreshTimer);
+    bucket.refreshTimer = window.setTimeout(() => {
       const customs = () => JSON.stringify(bucket.catalog.view?.plugins.filter((entry) => entry.custom));
       const before = customs();
-      void loadPluginCatalog(true, server).then(() => { if (customs() !== before) invalidatePluginDetailsInBucket(bucket, server); });
+      void renewCatalog(bucket, server).then(() => { if (customs() !== before) invalidatePluginDetails(bucket); });
     }, CUSTOM_REFRESH_MS);
   });
-  return () => { offSwitch(); offReconnect?.(); offGlobal(); window.clearTimeout(timer); };
+  return () => { offReconnect?.(); offGlobal(); };
 }
 
 /** 등록부를 읽고, 받는 중인 마켓플레이스가 있는 동안에는 몇 초마다 다시 읽는다(카탈로그에는 사건 채널이 없다). */
 function useLiveCatalog(active: boolean): CatalogState {
+  const machine = useMachine();
   const state = usePluginCatalog();
   const syncing = state.view?.marketplaces.some((marketplace) => marketplace.status === "syncing") ?? false;
   useEffect(() => {
     if (!active) return;
-    liveCatalogDemand += 1;
-    void loadPluginCatalog();
-    return () => { liveCatalogDemand = Math.max(0, liveCatalogDemand - 1); };
-  }, [active]);
+    const bucket = catalogBuckets.of(machine);
+    bucket.demand += 1;
+    void loadPluginCatalog(false, machine);
+    return () => { bucket.demand -= 1; };
+  }, [active, machine]);
   useEffect(() => {
     if (!active || !syncing) return;
-    const timer = window.setTimeout(() => { void loadPluginCatalog(true); }, SYNC_POLL_MS);
+    const timer = window.setTimeout(() => { void loadPluginCatalog(true, machine); }, SYNC_POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [active, syncing, state.view]);
+  }, [active, machine, syncing, state.view]);
   return state;
 }
 
@@ -423,7 +330,7 @@ function initialsOf(name: string): string {
   return (words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words[1]!)).toUpperCase();
 }
 
-export function resolvePluginMediaUrl(path: string, server: ServerStore | null = getActiveServer()): string {
+export function resolvePluginMediaUrl(path: string, server: ServerStore | null): string {
   return server ? server.mediaUrl(path) : path;
 }
 
@@ -492,11 +399,12 @@ function openExternalAuthUrl(safe: SafeAuthUrl): boolean {
  * 그림이다. 그림을 읽지 못하면 이니셜로 돌아간다. 이름은 옆 글자가 말하므로 타일은 장식이다.
  */
 function PluginTile({ name, iconId, size }: { readonly name: string; readonly iconId?: string | undefined; readonly size: "row" | "card" | "market" | "detail" }) {
+  const machine = useMachine();
   const [broken, setBroken] = useState<string | null>(null);
   if (iconId && broken !== iconId) {
     return (
       <span className={`commodore-tile is-${size} has-icon`} aria-hidden="true">
-        <img src={resolvePluginMediaUrl(pluginIconPath(iconId))} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(iconId)} />
+        <img src={resolvePluginMediaUrl(pluginIconPath(iconId), machine)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(iconId)} />
       </span>
     );
   }
@@ -531,18 +439,25 @@ export const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
 
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
+  const ct = useT();
   const global = useGlobalPlugins();
   const open = useStageViewOpen(GLOBAL_PLUGINS_STAGE_ID);
+  // 머신이 여럿이면 개수가 머신마다 달라 적지 않고, 손볼 머신이 있다는 점만 둔다.
+  const many = useFleetMachines().length > 1;
+  const [need, setNeed] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [tip, setTip] = useState<DOMRect | null>(null);
   const plugins = global.view?.plugins ?? [];
-  const label = t("commodore.plugins.global.countAria", { n: plugins.length });
+  const label = !many ? t("commodore.plugins.global.countAria", { n: plugins.length })
+    : [t("commodore.plugins.global.title"), need && ct("chrome.machines.pluginAuthDot")].filter(Boolean).join(" · ");
   const showTip = () => setTip(trigger.current?.closest(".is-compact") ? trigger.current.getBoundingClientRect() : null);
   return <>
+    {many ? <MachineNeeds useNeed={usePluginAuthNeeded} onChange={setNeed} /> : null}
     <button ref={trigger} type="button" className={`commodore-plugins-nav${open ? " is-active" : ""}`} aria-label={label} aria-current={open ? "page" : undefined} onClick={() => { setTip(null); openStageView(GLOBAL_PLUGINS_STAGE_ID); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
       <svg className="commodore-plugins-nav-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       <span className="commodore-plugins-nav-label">{t("commodore.plugins.global.title")}</span>
-      <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>
+      {many ? (need ? <span className="machine-need-dot" aria-hidden="true" /> : null)
+        : <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>}
     </button>
     <PopupPortal open={Boolean(tip)} mode="passive">
       {tip ? <span className="commodore-plugins-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
@@ -552,12 +467,13 @@ export function GlobalPluginsEntry() {
 
 /** 마켓플레이스 시각 타일 — 켜기/끄기는 카드 우측의 SettingsToggle 이 맡고 타일은 순수 식별 표식이다. */
 function MarketplaceTile({ marketplace, size }: { readonly marketplace: MarketplaceView; readonly size: "market" }) {
+  const machine = useMachine();
   const [broken, setBroken] = useState<string | null>(null);
   const showIcon = Boolean(marketplace.icon) && broken !== marketplace.name;
   return (
     <span className={`commodore-tile is-${size} commodore-market-tile${showIcon ? " has-icon" : ""}${marketplace.enabled ? "" : " is-off"}`} aria-hidden="true">
       {showIcon
-        ? <img src={resolvePluginMediaUrl(marketplaceIconPath(marketplace.name))} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(marketplace.name)} />
+        ? <img src={resolvePluginMediaUrl(marketplaceIconPath(marketplace.name), machine)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(marketplace.name)} />
         : initialsOf(marketplace.name)}
     </span>
   );
@@ -634,6 +550,7 @@ function SyncingMark({ t }: { readonly t: T }) {
 }
 
 function useMarketplaceControls(t: T, marketplace: MarketplaceView, act: Act, refreshing: readonly string[], onRefresh: (name?: string) => Promise<void>, onBrowse?: (name: string) => void) {
+  const machine = useMachine();
   const [confirming, setConfirming] = useState(false);
   const syncing = marketplace.status === "syncing" || refreshing.includes(marketplace.name);
   const failed = marketplace.status === "failed";
@@ -649,7 +566,7 @@ function useMarketplaceControls(t: T, marketplace: MarketplaceView, act: Act, re
     <span className="commodore-marketplaces-confirm" role="alert">
       <span>{t("commodore.marketplaces.removeConfirm", { name: marketplace.name })}</span>
       <button type="button" className="commodore-plugins-text" onClick={() => setConfirming(false)}>{t("commodore.marketplaces.removeCancel")}</button>
-      <button type="button" className="commodore-plugins-text is-danger" onClick={() => { setConfirming(false); act(() => applyCatalog("/commodore/marketplaces/remove", { name: marketplace.name })); }}>{t("commodore.marketplaces.remove")}</button>
+      <button type="button" className="commodore-plugins-text is-danger" onClick={() => { setConfirming(false); act(() => applyCatalog("/commodore/marketplaces/remove", { name: marketplace.name }, machine)); }}>{t("commodore.marketplaces.remove")}</button>
     </span>
   ) : null;
   const actions = (
@@ -664,6 +581,7 @@ function useMarketplaceControls(t: T, marketplace: MarketplaceView, act: Act, re
 }
 
 function MarketplaceRow({ t, marketplace, act, refreshing, onRefresh, onBrowse }: { readonly t: T; readonly marketplace: MarketplaceView; readonly act: Act; readonly refreshing: readonly string[]; readonly onRefresh: (name?: string) => Promise<void>; readonly onBrowse?: (name: string) => void }) {
+  const machine = useMachine();
   const { summary, failure, confirm, actions, locator } = useMarketplaceControls(t, marketplace, act, refreshing, onRefresh, onBrowse);
   return (
     <article className={`commodore-market-row${marketplace.enabled ? "" : " is-off"}`} aria-label={marketplace.name}>
@@ -678,13 +596,11 @@ function MarketplaceRow({ t, marketplace, act, refreshing, onRefresh, onBrowse }
       </div>
       <div className="commodore-stage-row-actions">
         {actions}
-        <SettingsToggle checked={marketplace.enabled} ariaLabel={t("commodore.marketplaces.enableAria", { name: marketplace.name })} onChange={enableMarketplace(marketplace, act)} />
+        <SettingsToggle checked={marketplace.enabled} ariaLabel={t("commodore.marketplaces.enableAria", { name: marketplace.name })} onChange={(enabled) => act(() => applyCatalog("/commodore/marketplaces/enable", { name: marketplace.name, enabled }, machine))} />
       </div>
     </article>
   );
 }
-
-const enableMarketplace = (marketplace: MarketplaceView, act: Act) => (next: boolean) => act(() => applyCatalog("/commodore/marketplaces/enable", { name: marketplace.name, enabled: next }));
 
 /** 출처 표기를 알아본다 — 안내 한 줄용이다. 받을 수 있는지는 서버가 정한다(`invalid_source`). */
 function sourceKind(value: string): { readonly key: CommodoreMessageKey; readonly ref: boolean } | "bad" | null {
@@ -698,6 +614,7 @@ function sourceKind(value: string): { readonly key: CommodoreMessageKey; readonl
 }
 
 function MarketplaceAdd({ t, onCancel }: { readonly t: T; readonly onCancel?: () => void }) {
+  const machine = useMachine();
   const [source, setSource] = useState("");
   const [ref, setRef] = useState("");
   const [state, setState] = useState<{ readonly kind: "idle" } | { readonly kind: "adding" } | { readonly kind: "failed"; readonly code: string } | { readonly kind: "done"; readonly name: string }>({ kind: "idle" });
@@ -710,12 +627,11 @@ function MarketplaceAdd({ t, onCancel }: { readonly t: T; readonly onCancel?: ()
     if (adding || kind === null || kind === "bad") return;
     setState({ kind: "adding" });
     const body = { source: source.trim(), ...(takesRef && ref.trim() ? { ref: ref.trim() } : {}) };
-    const { bucket, server } = resolveCatalogBucket();
-    void postCommodorePlugins<{ readonly marketplace: MarketplaceView }>("/commodore/marketplaces/add", body).then(({ marketplace }) => {
+    void postCommodorePlugins<{ readonly marketplace: MarketplaceView }>("/commodore/marketplaces/add", body, machine).then(({ marketplace }) => {
       setSource(""); setRef("");
       setState({ kind: "done", name: marketplace.name });
-      invalidatePluginDetailsInBucket(bucket, server);
-      void loadPluginCatalog(true, server);
+      invalidatePluginDetails(catalogBuckets.of(machine));
+      void loadPluginCatalog(true, machine);
     }, (error) => setState({ kind: "failed", code: codeOf(error) }));
   };
   const line = adding ? <span className="commodore-plugins-state is-syncing" role="status">{t("commodore.marketplaces.add.adding")}</span>
@@ -768,43 +684,18 @@ type AuthInlineForm =
   | { readonly pluginId: string; readonly kind: "key"; readonly names: readonly string[] }
   | { readonly pluginId: string; readonly kind: "callback"; readonly server: string };
 
-/**
- * 전역 설치 플러그인의 MCP 인증·키 상태.
- * 브라우저에서 진행 중인 서버가 있는 동안 몇 초마다 다시 읽고, 늦게 도착한 옛 응답은 순서 번호로 버린다.
- */
-function usePluginAuth(installedKey: string) {
-  const [view, setView] = useState<CommodorePluginAuthView | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [round, setRound] = useState(0);
-  const manualRefresh = useRef(false);
-  const sent = useRef(0);
-  const applied = useRef(0);
-  const track = () => {
-    const seq = ++sent.current;
-    return (next: CommodorePluginAuthView) => { if (seq < applied.current) return; applied.current = seq; setUnavailable(false); setView(next); };
-  };
-  useEffect(() => {
-    if (!installedKey) { setView(null); setUnavailable(false); return; }
-    let live = true;
-    const apply = track();
-    const seq = sent.current;
-    const refresh = manualRefresh.current;
-    manualRefresh.current = false;
-    void postCommodorePlugins<CommodorePluginAuthView>("/commodore/plugins/auth/status", refresh ? { refresh } : {})
-      .then((next) => { if (live) apply(next); }, () => { if (live && seq === sent.current) setUnavailable(true); });
-    return () => { live = false; };
-  }, [installedKey, round]);
+/** 플러그인 화면이 열려 있는 동안의 인증 상태. 브라우저에서 진행 중인 서버가 있으면 몇 초마다 다시 읽는다. */
+function usePluginAuth(installedKey: string | null, epoch: number) {
+  const machine = useMachine();
+  const { view, unavailable } = usePluginAuthState();
+  useEffect(() => { if (installedKey !== null) void loadPluginAuth(installedKey, false, machine); }, [installedKey, epoch, machine]);
   const pending = view?.plugins.some((plugin) => plugin.servers.some((server) => server.state === "pending")) ?? false;
   useEffect(() => {
-    if (!pending) return;
-    const timer = window.setTimeout(() => setRound((n) => n + 1), AUTH_POLL_MS);
+    if (!pending || installedKey === null) return;
+    const timer = window.setTimeout(() => { void loadPluginAuth(installedKey, false, machine); }, AUTH_POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [pending, view]);
-  return { view, track, unavailable, refresh: () => { manualRefresh.current = true; setRound((n) => n + 1); } };
-}
-
-function serverNeedsAttention(server: ServerAuth): boolean {
-  return server.state === "needs-auth" || server.state === "key-needed" || server.state === "failed";
+  }, [pending, view, installedKey, machine]);
+  return { view, unavailable, track: () => trackPluginAuth(machine), refresh: () => { if (installedKey !== null) void loadPluginAuth(installedKey, true, machine); } };
 }
 
 /**
@@ -827,8 +718,7 @@ function prepareExternalWindow(): (url: SafeAuthUrl | null) => boolean {
 }
 
 /** Console 을 이 컴퓨터의 loopback(또는 네이티브 앱의 home 서버)으로 열었는가 — 아니면 인증 콜백이 브라우저 쪽 기기로 돌아오지 못한다. */
-const onConsoleComputer = (): boolean => {
-  const server = getActiveServer();
+const onConsoleComputer = (server: ServerStore | null): boolean => {
   if (server?.kind === "remote") return false;
   const slots = getScreenSlots();
   if (slots?.shell.appVersion !== null && slots !== null && server?.kind === "home") return true;
@@ -836,8 +726,9 @@ const onConsoleComputer = (): boolean => {
 };
 
 /** 전역 목록·상세가 함께 쓰는 인라인 MCP OAuth·API 키 제어기. */
-function usePluginAuthController(t: T, installedKey: string) {
-  const auth = usePluginAuth(installedKey);
+function usePluginAuthController(t: T, installedKey: string | null, epoch: number) {
+  const machine = useMachine();
+  const auth = usePluginAuth(installedKey, epoch);
   const [busyPlugin, setBusyPlugin] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [form, setForm] = useState<AuthInlineForm | null>(null);
@@ -865,7 +756,7 @@ function usePluginAuthController(t: T, installedKey: string) {
       : prepareExternalWindow();
     setBusyPlugin(pluginId); setFailure(null);
     const apply = auth.track();
-    void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action: "start", ...(client && { client }) } satisfies PluginAuthAction)
+    void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action: "start", ...(client && { client }) } satisfies PluginAuthAction, machine)
       .then(({ authUrl, view: next }) => {
         apply(next);
         if (authUrl === undefined) {
@@ -885,20 +776,20 @@ function usePluginAuthController(t: T, installedKey: string) {
   };
   const authAction = (pluginId: string, server: string, action: "cancel" | "clear") => run(pluginId, async () => {
     const apply = auth.track();
-    const { view: next } = await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action } satisfies PluginAuthAction);
+    const { view: next } = await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { pluginId, server, action } satisfies PluginAuthAction, machine);
     setForm(null);
     apply(next);
   });
   const setKeys = (pluginId: string, values: readonly (readonly [string, string | null])[]) => run(pluginId, async () => {
     for (const [name, value] of values) {
       const apply = auth.track();
-      apply((await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/key", { pluginId, name, value })).view);
+      apply((await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/key", { pluginId, name, value }, machine)).view);
     }
     setForm(null);
   });
   const submitCallback = (pluginId: string, server: string, callbackUrl: string) => run(pluginId, async () => {
     const apply = auth.track();
-    const { view: next } = await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/callback", { pluginId, server, callbackUrl });
+    const { view: next } = await postCommodorePlugins<{ readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/callback", { pluginId, server, callbackUrl }, machine);
     apply(next);
     setForm(null);
   });
@@ -934,7 +825,7 @@ function usePluginAuthController(t: T, installedKey: string) {
                 ) : server.authUrl && failure === null ? (
                   <span className="commodore-plugins-state is-failed" role="alert">{t("commodore.plugins.auth.invalidUrl")}</span>
                 ) : null}
-                {server.local && !onConsoleComputer() ? (
+                {server.local && !onConsoleComputer(machine) ? (
                   <button type="button" className="commodore-plugins-text" onClick={() => setForm({ pluginId, kind: "callback", server: server.server })}>{t("commodore.plugins.auth.paste")}</button>
                 ) : null}
                 <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={() => authAction(pluginId, server.server, "cancel")}>{t("commodore.plugins.auth.cancel")}</button>
@@ -1014,6 +905,7 @@ function updateTrustOf(error: unknown, pluginId: string): UpdateTrust | null {
 }
 /** 목록과 전역 팔레트가 같은 업데이트·신뢰 절차를 쓴다. 설치 범위의 선택 목록은 바꾸지 않는다. */
 function usePluginUpdates() {
+  const machine = useMachine();
   const [updates, setUpdates] = useState<Readonly<Record<string, PluginUpdateState>>>({});
   const [trust, setTrust] = useState<UpdateTrust | null>(null);
   const pending = useRef(false);
@@ -1023,12 +915,10 @@ function usePluginUpdates() {
     setTrust(null);
     setUpdates((current) => ({ ...current, [pluginId]: { kind: "updating" } }));
     try {
-      const { bucket, server } = resolveCatalogBucket();
-      const { view } = await postCommodorePlugins<{ readonly view: PluginCatalogView }>("/commodore/plugins/update", { pluginId, ...(reviewed ? { trusted: true, version: reviewed.version, runs: reviewed.runs } : {}) });
-      if (!bucket.disposed) {
-        invalidatePluginDetailsInBucket(bucket, server);
-        setCatalogInBucket(bucket, server, { view, error: null });
-      }
+      const bucket = catalogBuckets.of(machine);
+      const { view } = await postCommodorePlugins<{ readonly view: PluginCatalogView }>("/commodore/plugins/update", { pluginId, ...(reviewed ? { trusted: true, version: reviewed.version, runs: reviewed.runs } : {}) }, machine);
+      invalidatePluginDetails(bucket);
+      setCatalogInBucket(bucket, { view, error: null });
       setUpdates((current) => ({ ...current, [pluginId]: { kind: "done" } }));
       return "done";
     } catch (error) {
@@ -1106,8 +996,10 @@ const REACH: Readonly<Record<ReachAudience, {
 
 /** 제독, 지휘관·구성원 순서의 글리프 단추. 사령관은 언제나 켜져 있어 단추가 없다. 설명은 무대에 한 장 있는 말풍선이 말한다. */
 function ReachButtons({ t, plugin, pluginId, view, locked, onToggle }: { readonly t: T; readonly plugin: string; readonly pluginId: string; readonly view: GlobalPluginsView | null; readonly locked: boolean; readonly onToggle: (reach: GlobalPluginReach) => void }) {
+  // 제독은 함대의 대표에만 있다.
+  const lead = useFleetLead() === useMachine();
   return <span className="commodore-plugin-reach-group">
-    {(["admiral", "crew"] as const).map((audience) => {
+    {(lead ? ["admiral", "crew"] as const : ["crew"] as const).map((audience) => {
       const { label, on: onKey, off: offKey, excluded, change, glyph } = REACH[audience];
       const on = pluginReachOn(excluded(view), pluginId);
       return <button key={audience} type="button" className="commodore-plugin-reach" data-audience={audience}
@@ -1262,11 +1154,13 @@ function TrustPanel({ t, entry, onTrust, onCancel, trustRef }: {
   readonly onCancel: () => void;
   readonly trustRef?: Ref<HTMLButtonElement>;
 }) {
+  const ct = useT();
+  const machine = useShownMachineLabel(useMachine());
   if (!entry.runs?.length) return null;
   const homepage = entry.homepage ? httpUrl(entry.homepage) : null;
   return (
     <div className="commodore-palette-trust" role="group" aria-label={t("commodore.plugins.trust.title")}>
-      <p><strong>{t("commodore.plugins.trust.title")}</strong> {t("commodore.plugins.trust.body")}</p>
+      <p><strong>{t("commodore.plugins.trust.title")}</strong> {machine === null ? t("commodore.plugins.trust.body") : ct("chrome.machines.pluginTrustBody", { machine })}</p>
       <ul>{entry.runs.map((run, index) => <li key={index}><span>{t(run.kind === "hook" ? "commodore.plugins.trust.hook" : "commodore.plugins.trust.mcp", { label: run.label })}</span><code>{run.command}</code></li>)}</ul>
       <p className="commodore-palette-trust-source">
         <span>{t("commodore.plugins.trust.source", { marketplace: entry.marketplace })}</span>
@@ -1364,15 +1258,12 @@ const NO_PLUGINS: readonly string[] = [];
 type StageComponentFilter = "all" | "mcp" | "skills" | "hooks";
 
 /** 알림에서 들어올 때 처음 보일 자리 — 무대가 서는 순간 한 번 쓰고 비운다. */
-let stageArrival: { readonly pluginId: string | null } | null = null;
-/** 설치한 플러그인 전체 목록을 연다. `pluginId` 를 주면 그 플러그인의 상세를, 확인할 명령이 있으면 명령까지 펼친다. */
-export function openInstalledPlugins(pluginId: string | null): void {
-  stageArrival = { pluginId };
+let stageArrival: { readonly pluginId: string | null; readonly server: ServerStore | null } | null = null;
+/** 그 머신에 설치한 플러그인 목록을 연다. `pluginId` 를 주면 그 플러그인의 상세를, 확인할 명령이 있으면 명령까지 펼친다. */
+export function openInstalledPlugins(pluginId: string | null, server: ServerStore | null): void {
+  stageArrival = { pluginId, server };
+  chooseMachine(server);
   openStageView(GLOBAL_PLUGINS_STAGE_ID);
-}
-
-interface StageRowState extends RowState {
-  readonly server: ServerStore | null;
 }
 
 const BackArrowGlyph = () => (
@@ -1412,7 +1303,7 @@ function StageCatalogCard({
   readonly entry: PluginCatalogEntry;
   readonly actions: ReactNode;
   readonly disabled: boolean;
-  readonly row: StageRowState | null;
+  readonly row: RowState | null;
   readonly showTrust: boolean;
   readonly onOpen: (triggerKey: string) => void;
   readonly onInstall: () => void;
@@ -1499,7 +1390,7 @@ function StageDetailView({
   /** 누구에게 켤지 고르는 단추. */
   readonly reach: ReactNode;
   readonly disabled: boolean;
-  readonly row: StageRowState | null;
+  readonly row: RowState | null;
   readonly updateAction?: ReactNode;
   readonly update?: ReactNode;
   readonly authServers?: readonly ServerAuth[] | undefined;
@@ -1518,6 +1409,8 @@ function StageDetailView({
   readonly onTrust: (fresh: PluginCatalogEntry) => void;
   readonly onCancelTrust: () => void;
 }) {
+  const ct = useT();
+  const machine = useShownMachineLabel(useMachine());
   const backRef = useRef<HTMLButtonElement | null>(null);
   const trustRef = useRef<HTMLButtonElement | null>(null);
   const cancelRemoveRef = useRef<HTMLButtonElement | null>(null);
@@ -1578,7 +1471,7 @@ function StageDetailView({
             <h2 id={titleId} className="commodore-stage-detail-name">{title}</h2>
             <p className="commodore-stage-detail-meta">
               {custom ? [t("commodore.plugins.custom.source"), custom.enabled ? null : t("commodore.plugins.custom.off")].filter(Boolean).join(" · ")
-                : installed ? `${shown.marketplace} · ${t("commodore.plugins.palette.installed")}` : shown.marketplace}
+                : [shown.marketplace, machine !== null ? ct(installed ? "chrome.machines.pluginInstalled" : "chrome.machines.pluginAbsent", { machine }) : installed ? t("commodore.plugins.palette.installed") : null].filter(Boolean).join(" · ")}
             </p>
           </div>
         </div>
@@ -1658,7 +1551,7 @@ function StageDetailView({
         <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-auth`}>
           <h3 id={`${titleId}-auth`} className="commodore-plugin-detail-head">{t("commodore.plugins.auth.section")}</h3>
           <div className="commodore-plugin-detail-auth">
-            {authServers?.some((server) => server.provider !== "claude") && <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.sharedHint")}</p>}
+            {authServers?.some((server) => server.provider !== "claude") && <p className="commodore-plugin-detail-auth-hint">{machine === null ? t("commodore.plugins.auth.sharedHint") : ct("chrome.machines.pluginKeyHint", { machine })}</p>}
             {connection}
             <div className="commodore-plugin-detail-auth-controls">{authControls}</div>
             {authFailure ? <p className="commodore-plugin-detail-status is-failed" role="alert">{authFailure}</p> : null}
@@ -1704,10 +1597,29 @@ function StageDetailView({
  */
 export function GlobalPluginsStage(): ReactNode {
   const t = getT(useConsoleLocale());
-  const activeServerId = useOptionalActiveServerStore()?.id ?? null;
+  const ct = useT();
+  const [tab, setTab] = useState<PluginsTopTab>("plugins");
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  return (
+    <MachineStage stage="commodore-plugins" title={t("commodore.plugins.title")} useNeed={usePluginAuthNeeded} needLabel={ct("chrome.machines.pluginAuthNeeded")} scrollRef={scrollRef}>
+      <MachinePlugins tab={tab} setTab={setTab} scrollRef={scrollRef} />
+    </MachineStage>
+  );
+}
+
+/** 고른 머신 하나의 플러그인. 머신을 바꾸면 새로 서고, 보던 탭만 이어진다. */
+function MachinePlugins({ tab, setTab, scrollRef }: {
+  readonly tab: PluginsTopTab;
+  readonly setTab: (next: PluginsTopTab) => void;
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+}): ReactNode {
+  const t = getT(useConsoleLocale());
+  const ct = useT();
+  const machine = useMachine();
+  const isLead = useFleetLead() === machine;
+  const machineLabel = useShownMachineLabel(machine);
   const { view, error } = useLiveCatalog(true);
   const global = useGlobalPlugins();
-  const [tab, setTab] = useState<PluginsTopTab>("plugins");
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -1720,7 +1632,7 @@ export function GlobalPluginsStage(): ReactNode {
   const [checks, setChecks] = useState<Readonly<Record<string, CustomMcpCheckState>>>({});
   const { refreshing, refresh } = useMarketplaceRefresh();
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [row, setRow] = useState<StageRowState | null>(null);
+  const [row, setRow] = useState<RowState | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailRetry, setDetailRetry] = useState(0);
@@ -1730,51 +1642,17 @@ export function GlobalPluginsStage(): ReactNode {
   const invalidateStageOps = useCallback(() => {
     opGenRef.current += 1;
   }, []);
-  const isCurrentOp = useCallback((opGen: number, originServer: ServerStore | null): boolean => (
-    mountedRef.current
-    && opGenRef.current === opGen
-    && getActiveServer() === originServer
-  ), []);
-
-  const resetForServerSwitch = useCallback(() => {
-    invalidateStageOps();
-    setTab("plugins");
-    setOpenedId(null);
-    setSearchDraft("");
-    setQuery("");
-    setTypeFilter("all");
-    setMarketFilter(null);
-    setExpandedCounts({});
-    setAdding(false);
-    setMcpForm(null);
-    setChecks({});
-    setRefreshError(null);
-    setRow(null);
-    setDetailError(null);
-    void loadPluginCatalog();
-  }, [invalidateStageOps]);
+  const isCurrentOp = useCallback((opGen: number): boolean => mountedRef.current && opGenRef.current === opGen, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    const offSwitch = subscribeActiveServer((_store, reason) => {
-      if (reason === "switch") resetForServerSwitch();
-    }, { immediate: false });
     return () => {
       mountedRef.current = false;
       opGenRef.current += 1;
-      offSwitch();
     };
-  }, [resetForServerSwitch]);
-
-  const prevServerIdRef = useRef<string | null>(activeServerId);
-  useEffect(() => {
-    if (prevServerIdRef.current === activeServerId) return;
-    prevServerIdRef.current = activeServerId;
-    resetForServerSwitch();
-  }, [activeServerId, resetForServerSwitch]);
+  }, []);
 
   const isComposingRef = useRef(false);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const savedDetailScrollRef = useRef(0);
   const returnTriggerKeyRef = useRef<string | null>(null);
@@ -1789,24 +1667,23 @@ export function GlobalPluginsStage(): ReactNode {
   const installed = global.view?.plugins ?? NO_PLUGINS;
 
   const pluginUpdates = usePluginUpdates();
-  const detailEpoch = useDetailGeneration();
-  const authKey = installed.length ? `${activeServerId ?? ""}\n${installed.join("\n")}\n${detailEpoch}` : "";
-  const auth = usePluginAuthController(t, authKey);
+  const detailEpoch = useCatalogField("detailGeneration");
+  const auth = usePluginAuthController(t, global.view ? installed.join("\n") : null, detailEpoch);
   const busy = pluginUpdates.busy || auth.busy || row?.phase === "checking" || row?.phase === "saving";
 
   useEffect(() => {
     if (!openedId) return;
     const id = openedId;
-    if (readCachedPluginDetail(id) !== undefined) { setDetailLoading(false); setDetailError(null); return; }
+    if (readCachedPluginDetail(id, machine) !== undefined) { setDetailLoading(false); setDetailError(null); return; }
     let cancelled = false;
     setDetailLoading(true);
     setDetailError(null);
-    void loadPluginDetail(id).then(
+    void loadPluginDetail(id, machine).then(
       () => { if (!cancelled) setDetailLoading(false); },
       (reason) => { if (!cancelled) { setDetailLoading(false); setDetailError(codeOf(reason)); } },
     );
     return () => { cancelled = true; };
-  }, [openedId, detailEpoch, detailRetry]);
+  }, [openedId, detailEpoch, detailRetry, machine]);
 
   // 상세 → 목록 복귀 시 스크롤 위치와 실제 눌렀던 버튼 초점을 복원한다.
   useEffect(() => {
@@ -1869,7 +1746,7 @@ export function GlobalPluginsStage(): ReactNode {
     returnTriggerKeyRef.current = triggerKey;
     returnPluginIdRef.current = id;
     setDetailError(null);
-    setDetailLoading(readCachedPluginDetail(id) === undefined);
+    setDetailLoading(readCachedPluginDetail(id, machine) === undefined);
     setOpenedId(id);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   };
@@ -1925,93 +1802,83 @@ export function GlobalPluginsStage(): ReactNode {
     pluginId: string,
     trusted: boolean,
     entry?: PluginCatalogEntry,
-    continuation?: { readonly opGen: number; readonly originServer: ServerStore | null },
+    continuation?: number,
   ) => {
-    const originServer = continuation ? continuation.originServer : getActiveServer();
-    const opGen = continuation ? continuation.opGen : ++opGenRef.current;
-    if (continuation && !isCurrentOp(opGen, originServer)) return;
-    if (!continuation && row?.phase === "trust" && row.server !== originServer) {
-      cancelPendingRow();
-      return;
-    }
-    setRow({ pluginId, server: originServer, phase: "saving", ...(entry ? { entry } : {}) });
-    void setGlobalPlugin(pluginId, true, trusted).then(
+    const opGen = continuation ?? ++opGenRef.current;
+    setRow({ pluginId, phase: "saving", ...(entry ? { entry } : {}) });
+    void setGlobalPlugin(pluginId, true, trusted, machine).then(
       () => {
-        if (!isCurrentOp(opGen, originServer)) return;
+        if (!isCurrentOp(opGen)) return;
         setRow(null);
       },
       (reason) => {
-        if (!isCurrentOp(opGen, originServer)) return;
+        if (!isCurrentOp(opGen)) return;
         const code = codeOf(reason);
         if (code === "trust_required") {
-          void inspectPlugin(pluginId).then(
+          void inspectPlugin(pluginId, machine).then(
             (fresh) => {
-              if (!isCurrentOp(opGen, originServer)) return;
-              setRow({ pluginId, server: originServer, phase: "trust", entry: fresh });
+              if (!isCurrentOp(opGen)) return;
+              setRow({ pluginId, phase: "trust", entry: fresh });
             },
             (again) => {
-              if (!isCurrentOp(opGen, originServer)) return;
-              setRow({ pluginId, server: originServer, phase: "failed", code: codeOf(again) });
+              if (!isCurrentOp(opGen)) return;
+              setRow({ pluginId, phase: "failed", code: codeOf(again) });
             },
           );
           return;
         }
-        setRow({ pluginId, server: originServer, phase: "failed", code, ...(entry ? { entry } : {}) });
+        setRow({ pluginId, phase: "failed", code, ...(entry ? { entry } : {}) });
       },
     );
   };
 
   const installPlugin = (entry: PluginCatalogEntry) => {
     if (!global.view || busy) return;
-    const originServer = getActiveServer();
     const opGen = ++opGenRef.current;
-    setRow({ pluginId: entry.id, server: originServer, phase: "checking" });
-    void inspectPlugin(entry.id).then(
+    setRow({ pluginId: entry.id, phase: "checking" });
+    void inspectPlugin(entry.id, machine).then(
       (fresh) => {
-        if (!isCurrentOp(opGen, originServer)) return;
-        if (fresh.runs?.length) setRow({ pluginId: entry.id, server: originServer, phase: "trust", entry: fresh });
-        else savePlugin(entry.id, false, fresh, { opGen, originServer });
+        if (!isCurrentOp(opGen)) return;
+        if (fresh.runs?.length) setRow({ pluginId: entry.id, phase: "trust", entry: fresh });
+        else savePlugin(entry.id, false, fresh, opGen);
       },
       (reason) => {
-        if (!isCurrentOp(opGen, originServer)) return;
-        setRow({ pluginId: entry.id, server: originServer, phase: "failed", code: codeOf(reason) });
+        if (!isCurrentOp(opGen)) return;
+        setRow({ pluginId: entry.id, phase: "failed", code: codeOf(reason) });
       },
     );
   };
 
   const removePlugin = (pluginId: string) => {
     if (busy) return;
-    const originServer = getActiveServer();
     const opGen = ++opGenRef.current;
     pluginUpdates.setTrust(null);
-    setRow({ pluginId, server: originServer, phase: "saving" });
+    setRow({ pluginId, phase: "saving" });
     // 직접 추가한 서버는 제거하면 카탈로그에서도 사라진다.
-    void setGlobalPlugin(pluginId, false).then(() => entriesById.get(pluginId)?.custom ? loadPluginCatalog(true) : undefined).then(
+    void setGlobalPlugin(pluginId, false, false, machine).then(() => entriesById.get(pluginId)?.custom ? loadPluginCatalog(true, machine) : undefined).then(
       () => {
-        if (!isCurrentOp(opGen, originServer)) return;
+        if (!isCurrentOp(opGen)) return;
         setRow(null);
         if (entriesById.get(pluginId)?.custom) setOpenedId(null);
       },
       (reason) => {
-        if (!isCurrentOp(opGen, originServer)) return;
-        setRow({ pluginId, server: originServer, phase: "failed", code: codeOf(reason) });
+        if (!isCurrentOp(opGen)) return;
+        setRow({ pluginId, phase: "failed", code: codeOf(reason) });
       },
     );
   };
 
   /** 세션과 같은 길로 한 번 붙어 본다. 저장한 직후와 「연결 확인」이 부른다. */
   const checkMcp = (pluginId: string) => {
-    const originServer = getActiveServer();
-    const settle = (next: CustomMcpCheckState) => { if (mountedRef.current && getActiveServer() === originServer) setChecks((current) => ({ ...current, [pluginId]: next })); };
+    const settle = (next: CustomMcpCheckState) => { if (mountedRef.current) setChecks((current) => ({ ...current, [pluginId]: next })); };
     settle({ state: "checking" });
-    void postCommodorePlugins<CustomMcpCheck>("/commodore/plugins/custom/check", { pluginId }).then(settle, (reason) => settle({ state: "error", code: codeOf(reason) }));
+    void postCommodorePlugins<CustomMcpCheck>("/commodore/plugins/custom/check", { pluginId }, machine).then(settle, (reason) => settle({ state: "error", code: codeOf(reason) }));
   };
   const saveMcp = async (server: CustomMcpInput, trusted: boolean): Promise<void> => {
     const editing = mcpForm?.id;
     const opGen = ++opGenRef.current;
-    const originServer = getActiveServer();
-    const pluginId = await saveCustomMcp(server, trusted, editing);
-    if (!isCurrentOp(opGen, originServer)) return;
+    const pluginId = await saveCustomMcp(server, trusted, editing, machine);
+    if (!isCurrentOp(opGen)) return;
     setMcpForm(null);
     if (!editing) { selectTab("installed"); openDetail(pluginId, "add"); }
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -2019,22 +1886,20 @@ export function GlobalPluginsStage(): ReactNode {
   };
   const enableMcp = (pluginId: string, enabled: boolean) => {
     if (busy) return;
-    const originServer = getActiveServer();
     const opGen = ++opGenRef.current;
-    setRow({ pluginId, server: originServer, phase: "saving" });
-    void enableCustomMcp(pluginId, enabled).then(
-      () => { if (isCurrentOp(opGen, originServer)) setRow(null); },
-      (reason) => { if (isCurrentOp(opGen, originServer)) setRow({ pluginId, server: originServer, phase: "failed", code: codeOf(reason) }); },
+    setRow({ pluginId, phase: "saving" });
+    void enableCustomMcp(pluginId, enabled, machine).then(
+      () => { if (isCurrentOp(opGen)) setRow(null); },
+      (reason) => { if (isCurrentOp(opGen)) setRow({ pluginId, phase: "failed", code: codeOf(reason) }); },
     );
   };
 
   const toggleReach = (pluginId: string, reach: GlobalPluginReach) => {
-    const originServer = getActiveServer();
     const opGen = opGenRef.current;
     setRow((current) => current?.phase === "failed" ? null : current);
-    void setGlobalPluginReach(pluginId, reach).catch((reason) => {
-      if (!isCurrentOp(opGen, originServer)) return;
-      setRow({ pluginId, server: originServer, phase: "failed", code: codeOf(reason) });
+    void setGlobalPluginReach(pluginId, reach, machine).catch((reason) => {
+      if (!isCurrentOp(opGen)) return;
+      setRow({ pluginId, phase: "failed", code: codeOf(reason) });
     });
   };
 
@@ -2067,8 +1932,8 @@ export function GlobalPluginsStage(): ReactNode {
   const reviewOnOpenRef = useRef<string | null>(null);
   useEffect(() => {
     const arrival = stageArrival;
+    if (!arrival || arrival.server !== machine) return;
     stageArrival = null;
-    if (!arrival) return;
     setTab("installed");
     if (arrival.pluginId === null) return;
     reviewOnOpenRef.current = arrival.pluginId;
@@ -2108,7 +1973,9 @@ export function GlobalPluginsStage(): ReactNode {
     }
   };
 
-  const lede = t(marketTab ? "commodore.marketplaces.lede" : installedTab ? "commodore.plugins.stage.installedLede" : "commodore.plugins.global.lede");
+  const lede = machineLabel === null
+    ? t(marketTab ? "commodore.marketplaces.lede" : installedTab ? "commodore.plugins.stage.installedLede" : "commodore.plugins.global.lede")
+    : ct(marketTab ? "chrome.machines.marketplacesLede" : !installedTab ? "chrome.machines.catalogLede" : isLead ? "chrome.machines.installedLede" : "chrome.machines.installedLedeNoAdmiral", { machine: machineLabel });
   const marketCount = view?.marketplaces.length ?? 0;
 
   const entryOf = (pluginId: string): PluginCatalogEntry => {
@@ -2260,7 +2127,7 @@ export function GlobalPluginsStage(): ReactNode {
             </button>
           ) : null}
         </div>
-        <button type="button" className="commodore-stage-icon" aria-label={t("commodore.plugins.stage.reload")} title={t("commodore.plugins.stage.reload")} onClick={() => { void loadPluginCatalog(true); void loadGlobalPlugins(); }}>
+        <button type="button" className="commodore-stage-icon" aria-label={t("commodore.plugins.stage.reload")} title={t("commodore.plugins.stage.reload")} onClick={() => { void loadPluginCatalog(true, machine); void loadGlobalPlugins(machine); }}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 0 4M13 2v4H9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         </button>
         {marketTab ? (
@@ -2282,7 +2149,7 @@ export function GlobalPluginsStage(): ReactNode {
   const globalError = global.error ? (
     <p className="commodore-plugins-empty" role="alert">
       {errorWord(t, global.error)}{" "}
-      <button type="button" className="commodore-plugins-text" onClick={() => { void loadGlobalPlugins(); }}>{t("commodore.plugins.detail.retry")}</button>
+      <button type="button" className="commodore-plugins-text" onClick={() => { void loadGlobalPlugins(machine); }}>{t("commodore.plugins.detail.retry")}</button>
     </p>
   ) : null;
 
@@ -2318,181 +2185,178 @@ export function GlobalPluginsStage(): ReactNode {
     : null;
   const openedUpdate = opened && installedSet.has(opened.id) ? pluginUpdates.updates[opened.id] : undefined;
   const updateTrust = pluginUpdates.trust?.pluginId === openedId ? pluginUpdates.trust : null;
-  const openedDetail = openedId ? readCachedPluginDetail(openedId) : undefined;
+  const openedDetail = openedId ? readCachedPluginDetail(openedId, machine) : undefined;
   const formEntry = mcpForm?.id ? entriesById.get(mcpForm.id) : undefined;
   const formOpen = mcpForm !== null && (!mcpForm.id || formEntry !== undefined);
 
   return (
-    <section className="commodore-plugins-stage" aria-labelledby={opened && !formOpen ? detailTitleId : headingId}>
-      <div ref={scrollRef} className="commodore-plugins-stage-scroll">
-        <div key={activeServerId} className="commodore-plugins-stage-inner">
-          {formOpen ? (
-            <CustomMcpForm key={mcpForm?.id ?? "new"} t={t} titleId={headingId} entry={formEntry} errorWord={(code) => errorWord(t, code)} onCancel={() => setMcpForm(null)} onSave={saveMcp} />
-          ) : opened ? (
-            <StageDetailView
-              t={t}
-              titleId={detailTitleId}
-              backLabel={t(installedTab ? "commodore.plugins.stage.installed" : "commodore.plugins.stage.backToPlugins")}
-              entry={opened}
-              detail={openedDetail}
-              loading={detailLoading && !openedDetail}
-              error={detailError}
-              installed={installedSet.has(opened.id)}
-              reach={<ReachButtons t={t} plugin={titleOf(opened, opened.name)} pluginId={opened.id} view={global.view} locked={!global.view || busy} onToggle={(reach) => toggleReach(opened.id, reach)} />}
-              disabled={!global.view || busy}
-              row={row?.pluginId === opened.id ? row : null}
-              updateAction={!updateTrust && (opened.latestVersion || openedUpdate?.kind === "failed") ? (
-                <button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => requestUpdate(opened)}>
-                  {t(openedUpdate?.kind === "failed" ? "commodore.plugins.update.retry" : "commodore.plugins.update.action")}
-                </button>
-              ) : null}
-              update={installedSet.has(opened.id) ? <>
-                <PluginUpdateMark t={t} entry={opened} state={openedUpdate} />
-                {updateTrust ? <PluginUpdateTrust t={t} trust={updateTrust} busy={busy}
-                  onCancel={() => pluginUpdates.setTrust(null)}
-                  onUpdate={() => { if (!busy) void pluginUpdates.update(opened.id, updateTrust); }} /> : null}
-              </> : null}
-              authServers={auth.authOf.get(opened.id)}
-              // 직접 추가한 서버의 값은 「편집」에서 바꾼다. 로그인하거나 아직 없는 키를 넣을 때만 이 단추들이 필요하다.
-              authControls={auth.statusError || (opened.custom && auth.authOf.get(opened.id)?.every((server) => server.state === "key-set") ? null : auth.renderControls(opened.id))}
-              authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name))}
-              authFailure={auth.failure}
-              connection={opened.custom?.enabled ? (
-                <CustomMcpConnection t={t} check={checks[opened.id]} errorWord={(code) => errorWord(t, code)} disabled={busy} onCheck={() => checkMcp(opened.id)} />
-              ) : null}
-              dismissConfirm={dismissConfirm}
-              onBack={backToList}
-              {...(opened.custom ? { onEdit: () => setMcpForm({ id: opened.id }), onEnable: (next: boolean) => enableMcp(opened.id, next) } : {})}
-              onInstall={() => installPlugin(opened)}
-              onRemove={() => removePlugin(opened.id)}
-              onRetry={() => setDetailRetry((n) => n + 1)}
-              onTrust={(fresh) => savePlugin(opened.id, true, fresh)}
-              onCancelTrust={cancelPendingRow}
-            />
-          ) : (
-            <>
-              <header className="commodore-stage-head">
-                <div className="commodore-stage-head-main">
-                  <h1 id={headingId} className="commodore-stage-title">{t("commodore.plugins.title")}</h1>
-                  <p className="commodore-stage-lede">{lede}</p>
-                </div>
-                {toolbar}
-              </header>
-              <div className="commodore-stage-nav">
-                {tabsBar}
-                {marketTab ? <button type="button" className="fc-btn fc-btn--secondary"
-                  disabled={!view || view.marketplaces.some((m) => m.status === "syncing" || refreshing.includes(m.name))}
-                  onClick={() => {
-                    const generation = opGenRef.current;
-                    const server = getActiveServer();
-                    setRefreshError(null);
-                    void refresh().catch((reason) => { if (isCurrentOp(generation, server)) setRefreshError(codeOf(reason)); });
-                  }}>{t("commodore.marketplaces.updateAll")}</button> : filters}
+    <>
+      <section className="commodore-plugins-stage-inner" aria-labelledby={opened && !formOpen ? detailTitleId : headingId}>
+        {formOpen ? (
+          <CustomMcpForm key={mcpForm?.id ?? "new"} t={t} titleId={headingId} entry={formEntry} errorWord={(code) => errorWord(t, code)} onCancel={() => setMcpForm(null)} onSave={saveMcp} />
+        ) : opened ? (
+          <StageDetailView
+            t={t}
+            titleId={detailTitleId}
+            backLabel={t(installedTab ? "commodore.plugins.stage.installed" : "commodore.plugins.stage.backToPlugins")}
+            entry={opened}
+            detail={openedDetail}
+            loading={detailLoading && !openedDetail}
+            error={detailError}
+            installed={installedSet.has(opened.id)}
+            reach={<ReachButtons t={t} plugin={titleOf(opened, opened.name)} pluginId={opened.id} view={global.view} locked={!global.view || busy} onToggle={(reach) => toggleReach(opened.id, reach)} />}
+            disabled={!global.view || busy}
+            row={row?.pluginId === opened.id ? row : null}
+            updateAction={!updateTrust && (opened.latestVersion || openedUpdate?.kind === "failed") ? (
+              <button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => requestUpdate(opened)}>
+                {t(openedUpdate?.kind === "failed" ? "commodore.plugins.update.retry" : "commodore.plugins.update.action")}
+              </button>
+            ) : null}
+            update={installedSet.has(opened.id) ? <>
+              <PluginUpdateMark t={t} entry={opened} state={openedUpdate} />
+              {updateTrust ? <PluginUpdateTrust t={t} trust={updateTrust} busy={busy}
+                onCancel={() => pluginUpdates.setTrust(null)}
+                onUpdate={() => { if (!busy) void pluginUpdates.update(opened.id, updateTrust); }} /> : null}
+            </> : null}
+            authServers={auth.authOf.get(opened.id)}
+            // 직접 추가한 서버의 값은 「편집」에서 바꾼다. 로그인하거나 아직 없는 키를 넣을 때만 이 단추들이 필요하다.
+            authControls={auth.statusError || (opened.custom && auth.authOf.get(opened.id)?.every((server) => server.state === "key-set") ? null : auth.renderControls(opened.id))}
+            authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name))}
+            authFailure={auth.failure}
+            connection={opened.custom?.enabled ? (
+              <CustomMcpConnection t={t} check={checks[opened.id]} errorWord={(code) => errorWord(t, code)} disabled={busy} onCheck={() => checkMcp(opened.id)} />
+            ) : null}
+            dismissConfirm={dismissConfirm}
+            onBack={backToList}
+            {...(opened.custom ? { onEdit: () => setMcpForm({ id: opened.id }), onEnable: (next: boolean) => enableMcp(opened.id, next) } : {})}
+            onInstall={() => installPlugin(opened)}
+            onRemove={() => removePlugin(opened.id)}
+            onRetry={() => setDetailRetry((n) => n + 1)}
+            onTrust={(fresh) => savePlugin(opened.id, true, fresh)}
+            onCancelTrust={cancelPendingRow}
+          />
+        ) : (
+          <>
+            <header className="commodore-stage-head">
+              <div className="commodore-stage-head-main">
+                <MachineHeading id={headingId} title={t("commodore.plugins.title")} />
+                <p className="commodore-stage-lede">{lede}</p>
               </div>
-              <div
-                role="tabpanel"
-                id={`${idBase}-panel-${tab}`}
-                aria-labelledby={`${idBase}-tab-${tab}`}
-                className="commodore-plugins-panel"
-              >
-                {marketTab ? (
-                  <>
-                    {refreshError ? <p role="alert" className="global-settings-error">{errorWord(t, refreshError)}</p> : null}
-                    <MarketplaceSettings stage={{ query, adding, onCancel: () => setAdding(false) }} onBrowseMarketplace={browseFromMarketplace} />
-                  </>
-                ) : installedTab ? (
-                  <>
-                    {auth.statusError || banner}
-                    {globalError}
-                    {auth.failure ? <p className="global-settings-error" role="alert">{auth.failure}</p> : null}
-                    {!global.view ? (
-                      global.error ? null : <p className="commodore-plugins-empty" role="status">{t("commodore.plugins.loading")}</p>
-                    ) : myPluginIds.length > 0 ? (
-                      <div className="commodore-stage-my-list">{myPluginIds.map(renderMyRow)}</div>
-                    ) : (
+              {toolbar}
+            </header>
+            <div className="commodore-stage-nav">
+              {tabsBar}
+              {marketTab ? <button type="button" className="fc-btn fc-btn--secondary"
+                disabled={!view || view.marketplaces.some((m) => m.status === "syncing" || refreshing.includes(m.name))}
+                onClick={() => {
+                  const generation = opGenRef.current;
+                  setRefreshError(null);
+                  void refresh().catch((reason) => { if (isCurrentOp(generation)) setRefreshError(codeOf(reason)); });
+                }}>{t("commodore.marketplaces.updateAll")}</button> : filters}
+            </div>
+            <div
+              role="tabpanel"
+              id={`${idBase}-panel-${tab}`}
+              aria-labelledby={`${idBase}-tab-${tab}`}
+              className="commodore-plugins-panel"
+            >
+              {marketTab ? (
+                <>
+                  {refreshError ? <p role="alert" className="global-settings-error">{errorWord(t, refreshError)}</p> : null}
+                  <MarketplaceSettings stage={{ query, adding, onCancel: () => setAdding(false) }} onBrowseMarketplace={browseFromMarketplace} />
+                </>
+              ) : installedTab ? (
+                <>
+                  {auth.statusError || banner}
+                  {globalError}
+                  {auth.failure ? <p className="global-settings-error" role="alert">{auth.failure}</p> : null}
+                  {!global.view ? (
+                    global.error ? null : <p className="commodore-plugins-empty" role="status">{t("commodore.plugins.loading")}</p>
+                  ) : myPluginIds.length > 0 ? (
+                    <div className="commodore-stage-my-list">{myPluginIds.map(renderMyRow)}</div>
+                  ) : (
+                    <div className="commodore-stage-empty-card">
+                      <p>{t(mine.length > 0 ? "commodore.plugins.stage.installedEmptyFilter" : "commodore.plugins.empty")}</p>
+                      <button type="button" className="fc-btn fc-btn--secondary" onClick={mine.length > 0 ? resetFilters : () => selectTab("plugins")}>
+                        {t(mine.length > 0 ? "commodore.plugins.palette.resetFilters" : "commodore.plugins.stage.browse")}
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {globalError}
+                  <section className="commodore-stage-section" aria-label={t(filtering ? "commodore.plugins.stage.searchResults" : "commodore.plugins.stage.catalog")}>
+                    <div className="commodore-stage-section-head">
+                      <h2 className="commodore-stage-section-title">
+                        <span>{t(filtering ? "commodore.plugins.stage.searchResults" : "commodore.plugins.stage.catalog")}</span>
+                        <span className="commodore-stage-section-count">{filtering ? pool.length : total}</span>
+                      </h2>
+                    </div>
+                    {!view ? (
+                      <p className="commodore-plugins-empty" role={error ? "alert" : "status"}>
+                        {error ? errorWord(t, error) : t("commodore.plugins.loading")}
+                      </p>
+                    ) : enabled.length === 0 ? (
                       <div className="commodore-stage-empty-card">
-                        <p>{t(mine.length > 0 ? "commodore.plugins.stage.installedEmptyFilter" : "commodore.plugins.empty")}</p>
-                        <button type="button" className="fc-btn fc-btn--secondary" onClick={mine.length > 0 ? resetFilters : () => selectTab("plugins")}>
-                          {t(mine.length > 0 ? "commodore.plugins.palette.resetFilters" : "commodore.plugins.stage.browse")}
-                        </button>
+                        <p>{t("commodore.plugins.palette.none")}</p>
                       </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {globalError}
-                    <section className="commodore-stage-section" aria-label={t(filtering ? "commodore.plugins.stage.searchResults" : "commodore.plugins.stage.catalog")}>
-                      <div className="commodore-stage-section-head">
-                        <h2 className="commodore-stage-section-title">
-                          <span>{t(filtering ? "commodore.plugins.stage.searchResults" : "commodore.plugins.stage.catalog")}</span>
-                          <span className="commodore-stage-section-count">{filtering ? pool.length : total}</span>
-                        </h2>
+                    ) : groups.length === 0 ? (
+                      <div className="commodore-stage-empty-card">
+                        <p>{needle ? t("commodore.plugins.palette.empty", { query: query.trim() }) : t("commodore.plugins.stage.filterEmpty")}</p>
+                        {filtering ? (
+                          <button type="button" className="fc-btn fc-btn--secondary" onClick={resetFilters}>
+                            {t("commodore.plugins.palette.resetFilters")}
+                          </button>
+                        ) : null}
                       </div>
-                      {!view ? (
-                        <p className="commodore-plugins-empty" role={error ? "alert" : "status"}>
-                          {error ? errorWord(t, error) : t("commodore.plugins.loading")}
-                        </p>
-                      ) : enabled.length === 0 ? (
-                        <div className="commodore-stage-empty-card">
-                          <p>{t("commodore.plugins.palette.none")}</p>
-                        </div>
-                      ) : groups.length === 0 ? (
-                        <div className="commodore-stage-empty-card">
-                          <p>{needle ? t("commodore.plugins.palette.empty", { query: query.trim() }) : t("commodore.plugins.stage.filterEmpty")}</p>
-                          {filtering ? (
-                            <button type="button" className="fc-btn fc-btn--secondary" onClick={resetFilters}>
-                              {t("commodore.plugins.palette.resetFilters")}
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : groups.map(({ marketplace, items, totalMatched, remaining }) => (
-                        <div key={marketplace.name} className="commodore-stage-market-group">
-                          <div className="commodore-stage-section-head">
-                            <h3 className="commodore-stage-section-title">
-                              <span>{marketplace.name}</span>
-                              <span className="commodore-stage-section-count">
-                                {filtering ? t("commodore.plugins.palette.found", { n: totalMatched }) : t("commodore.marketplaces.count", { n: marketplace.pluginCount })}
-                              </span>
-                            </h3>
-                            {remaining > 0 ? (
-                              <button type="button" className="commodore-plugins-text" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
-                                {t("commodore.plugins.palette.showAll", { n: totalMatched })}
-                              </button>
-                            ) : null}
-                          </div>
-                          <div className="commodore-stage-grid">
-                            {items.map((entry) => (
-                              <StageCatalogCard
-                                key={entry.id}
-                                t={t}
-                                entry={entry}
-                                actions={installedSet.has(entry.id) ? pluginActions(entry, `card-actions:${entry.id}`) : null}
-                                disabled={!global.view || busy}
-                                row={row?.pluginId === entry.id ? row : null}
-                                showTrust={openedId === null}
-                                onOpen={(triggerKey) => openDetail(entry.id, triggerKey)}
-                                onInstall={() => installPlugin(entry)}
-                                onTrust={(fresh) => savePlugin(entry.id, true, fresh)}
-                                onCancel={cancelPendingRow}
-                              />
-                            ))}
-                          </div>
+                    ) : groups.map(({ marketplace, items, totalMatched, remaining }) => (
+                      <div key={marketplace.name} className="commodore-stage-market-group">
+                        <div className="commodore-stage-section-head">
+                          <h3 className="commodore-stage-section-title">
+                            <span>{marketplace.name}</span>
+                            <span className="commodore-stage-section-count">
+                              {filtering ? t("commodore.plugins.palette.found", { n: totalMatched }) : t("commodore.marketplaces.count", { n: marketplace.pluginCount })}
+                            </span>
+                          </h3>
                           {remaining > 0 ? (
-                            <button type="button" className="commodore-palette-more" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
-                              {t("commodore.plugins.palette.showMore", { marketplace: marketplace.name, n: remaining })}
+                            <button type="button" className="commodore-plugins-text" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
+                              {t("commodore.plugins.palette.showAll", { n: totalMatched })}
                             </button>
                           ) : null}
                         </div>
-                      ))}
-                    </section>
-                  </>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+                        <div className="commodore-stage-grid">
+                          {items.map((entry) => (
+                            <StageCatalogCard
+                              key={entry.id}
+                              t={t}
+                              entry={entry}
+                              actions={installedSet.has(entry.id) ? pluginActions(entry, `card-actions:${entry.id}`) : null}
+                              disabled={!global.view || busy}
+                              row={row?.pluginId === entry.id ? row : null}
+                              showTrust={openedId === null}
+                              onOpen={(triggerKey) => openDetail(entry.id, triggerKey)}
+                              onInstall={() => installPlugin(entry)}
+                              onTrust={(fresh) => savePlugin(entry.id, true, fresh)}
+                              onCancel={cancelPendingRow}
+                            />
+                          ))}
+                        </div>
+                        {remaining > 0 ? (
+                          <button type="button" className="commodore-palette-more" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
+                            {t("commodore.plugins.palette.showMore", { marketplace: marketplace.name, n: remaining })}
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </section>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </section>
       <ToolbarTipLayer rootRef={scrollRef} />
-    </section>
+    </>
   );
 }

@@ -1,4 +1,6 @@
 import { closeMobileSheets } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
 import { closeSettingsModal, openSettingsSurface } from "../../settings/client/settings-door.js";
@@ -15,7 +17,7 @@ export const MODELS_SECTION_ID = "models";
 export const MODELS_SETTINGS_SECTION_ID = pluginSettingsSectionId(MODELS_PLUGIN_ID, MODELS_SECTION_ID);
 
 /**
- * 다른 브랜치·기능이 이 모듈을 가져오지 않고 모델 페이지를 여는 창 이벤트(`detail.section`).
+ * 다른 브랜치·기능이 이 모듈을 가져오지 않고 모델 페이지를 여는 창 이벤트(`detail.section`, `detail.server`).
  * 모델 기능 install이 받아 `openModelsPage`로 넘긴다.
  */
 export const OPEN_MODELS_PAGE_EVENT = "fleet:open-models-page";
@@ -41,9 +43,10 @@ function request(section: ModelsPageSection): void {
 
 /**
  * 모델 페이지를 연다. 설정 모달이 열려 있으면 닫고 대화 스테이지에 모델 화면을 세운다.
- * `section`을 주면 그 탭에서 시작한다.
+ * `section`을 주면 그 탭에서, `server`를 주면 그 머신을 고른 채로 시작한다. 주지 않으면 고르던 머신 그대로다.
  */
-export function openModelsPage(section?: ModelsPageSection): void {
+export function openModelsPage(section?: ModelsPageSection, server?: ServerStore | null): void {
+  if (server) chooseMachine(server);
   request(section ?? "pool");
   if (getViewModeSnapshot().effective === "mobile") {
     // 시트(설정 시트·사령관 시트 등) 위에서 불러도 모델 화면이 맨 위에 서도록 떠 있는 시트를 걷고 옮긴다.
@@ -62,8 +65,8 @@ function isSection(value: unknown): value is ModelsPageSection {
 /** `fleet:open-models-page` 이벤트를 모델 페이지 열기로 잇는다. 해제 함수를 돌려준다. */
 export function installModelsPageNav(target: Window = window): () => void {
   const onOpen = (event: Event) => {
-    const detail = (event as CustomEvent<{ readonly section?: unknown } | null | undefined>).detail;
-    openModelsPage(isSection(detail?.section) ? detail.section : undefined);
+    const detail = (event as CustomEvent<{ readonly section?: unknown; readonly server?: ServerStore | null } | null | undefined>).detail;
+    openModelsPage(isSection(detail?.section) ? detail.section : undefined, detail?.server);
   };
   target.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpen);
   return () => target.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpen);

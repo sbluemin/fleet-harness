@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { applyServerObserverStatus, getServerConsoleState } from "../../../core/client/src/integration/store.js";
 import { getServerUpdateStore } from "../client/update-progress-store.js";
@@ -31,7 +31,7 @@ function attach(source: "served" | "bundled", onRequest: (path: string, init?: R
   const connection = createFakeServerConnection({ contract, onRequest, accessPath: "loopback" });
   const fake = createFakeScreenSlots({ connections: [connection], home: connection, screenSource: source });
   const server = createServerStore({ connection, screenStorage: storage.storage });
-  cleanup.push(storage.unbind, () => server.dispose(), bindScreenSlotsForTest(fake.slots), bindActiveServerForTest(server));
+  cleanup.push(storage.unbind, () => server.dispose(), bindScreenSlotsForTest(fake.slots), bindFleetForTest(server));
   applyServerObserverStatus(server, status);
   return { connection, server, updates: getServerUpdateStore(server), reload };
 }

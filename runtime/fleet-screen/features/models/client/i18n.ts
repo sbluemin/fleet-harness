@@ -6,7 +6,10 @@ const MODELS_EN = {
   "models.title": "Models",
   "models.entryAria": "Models · {n} in the routing pool",
   "models.lede": "The routing pool commanders delegate from. Shared by every Commodore.",
+  "models.ledeOn": "The routing pool commanders delegate from. Shared by the Commodores on {machine}.",
   "models.scope": "Shared by every Commodore",
+  "models.scopeOn": "Shared by the Commodores on {machine}",
+  "models.requestFailed": "The request didn't go through. Try again in a moment.",
   "models.tabsAria": "Model sections",
   "models.tab.pool": "Routing pool",
   "models.tab.providers": "Provider connections",
@@ -118,7 +121,10 @@ const MODELS_KO: Record<ModelsMessageKey, string> = {
   "models.title": "모델",
   "models.entryAria": "모델 · 라우팅 풀 {n}개",
   "models.lede": "지휘관이 위임에 쓰는 라우팅 풀이에요. 모든 사령관이 함께 써요.",
+  "models.ledeOn": "지휘관이 위임에 쓰는 라우팅 풀이에요. {machine}의 사령관이 함께 써요.",
   "models.scope": "모든 사령관 공통",
+  "models.scopeOn": "{machine}의 사령관 공통",
+  "models.requestFailed": "요청을 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요.",
   "models.tabsAria": "모델 구역",
   "models.tab.pool": "라우팅 풀",
   "models.tab.providers": "공급자 연결",
@@ -232,3 +238,7 @@ const translators: Record<ConsoleLocale, Translate<ModelsMessageKey>> = {
 export function getModelsT(locale: ConsoleLocale | undefined): Translate<ModelsMessageKey> {
   return translators[locale ?? "en"];
 }
+
+/** 서버가 준 오류 코드(`upstream_unreachable` 같은 낱말)는 사람에게 그대로 보이지 않는다. 문장은 그대로 둔다. */
+export const readableError = (t: Translate<ModelsMessageKey>, error: string): string =>
+  /^[a-z][a-z0-9_]*$/u.test(error) ? t("models.requestFailed") : error;

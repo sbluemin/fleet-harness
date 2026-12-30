@@ -9,6 +9,7 @@ import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/sc
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { effortWord, qualifying, RowIntelligence, rowLadder, rowScores, ScoreReadout, type RoleGuide } from "../../../commodore/client/commodore-intelligence.js";
 import { resolveRowEffort } from "../../../execution/client/composer-primitives/effort-track.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore } from "../../../settings/client/execution-settings.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { resolveConsoleLanguage } from "../../../updates/client/whatsnew-i18n.js";
@@ -191,14 +192,15 @@ export function useCoordinateLocale(): ConsoleLocale {
 
 /** 모델 카탈로그의 역할 지능 기준값을 읽는다. 아직 읽지 않았고 `load`가 참이면 한 번 불러온다. */
 export function useRoleThresholds(load = true): ModelPoolRoleThresholds | null {
+  const machine = useMachine();
   const settings = useSystemPromptSettingsStore();
   const hasState = settings.state !== null;
   useEffect(() => {
     if (!load || hasState || getOptionalScreenStorage() === null) return;
     const controller = new AbortController();
-    void loadSystemPromptSettings(controller.signal).catch(() => {});
+    void loadSystemPromptSettings(controller.signal, machine).catch(() => {});
     return () => controller.abort();
-  }, [load, hasState]);
+  }, [load, hasState, machine]);
   return settings.state?.modelCatalog.roleThresholds ?? null;
 }
 

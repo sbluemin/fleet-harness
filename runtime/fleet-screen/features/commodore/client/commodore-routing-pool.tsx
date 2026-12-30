@@ -6,16 +6,16 @@ import { isQuotaWindowExhausted, type ProviderDto, type QuotaWindow } from "@fle
 import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS as OPT_IN, modelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { prefersReducedMotion } from "./motion.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../models/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../models/client/model-provider-order.js";
 import { prettyModelId } from "../../models/client/components/model-coordinate-picker.js";
 import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import { formatResetInstant, isMeasuredWindow, meterSeverity } from "../../quota/client/quota-panel.js";
-import { getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
+import { holdQuotaSummary, useQuotaSummary } from "../../quota/client/summary-store.js";
 import {
   getSystemPromptSettingsStoreState,
   loadSystemPromptSettings,
@@ -203,16 +203,17 @@ export interface RoutingPoolData {
 
 export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): RoutingPoolData {
   const locale = useConsoleLocale();
+  const machine = useMachine();
   const settings = useSystemPromptSettingsStore();
-  const quotaSnapshot = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
+  const quotaSnapshot = useQuotaSummary();
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadSystemPromptSettings(controller.signal);
+    void loadSystemPromptSettings(controller.signal, machine);
     return () => controller.abort();
-  }, []);
+  }, [machine]);
 
-  useEffect(() => holdQuotaSummary(), []);
+  useEffect(() => holdQuotaSummary(machine), [machine]);
 
   const state = settings.state;
   const selection = state?.modelPool ?? {};
@@ -306,11 +307,11 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   );
 
   const saveModels = useCallback((models: readonly ModelPoolModelSelection[], providerPriority?: readonly string[]) => {
-    void setSystemPromptSettingsField("modelPool", providerPriority !== undefined ? { models, providerPriority } : { models });
-  }, []);
+    void setSystemPromptSettingsField("modelPool", providerPriority !== undefined ? { models, providerPriority } : { models }, machine);
+  }, [machine]);
 
   const addModel = useCallback((provider: ModelCatalogProvider, model: ModelCatalogModel, insertIndex?: number) => {
-    const latest = getSystemPromptSettingsStoreState().state?.modelPool?.models ?? enabled;
+    const latest = getSystemPromptSettingsStoreState(machine).state?.modelPool?.models ?? enabled;
     if (latest.some((item) => item.id === model.id)) return;
     const efforts = defaultEffortSelection(model.effort?.levels ?? []);
     const entry: ModelPoolModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
@@ -321,10 +322,10 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     const at = anchor === undefined ? -1 : next.findIndex((item) => item.id === anchor);
     next.splice(at < 0 ? next.length : at + (drop?.after ? 1 : 0), 0, entry);
     saveModels(next);
-  }, [enabled, entries, saveModels]);
+  }, [enabled, entries, machine, saveModels]);
 
   const removeModel = useCallback((modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, translate?: T) => {
-    const latestState = getSystemPromptSettingsStoreState().state;
+    const latestState = getSystemPromptSettingsStoreState(machine).state;
     const latestSelection = latestState?.modelPool ?? {};
     const currentModels = latestSelection.models ?? enabled;
     const removedIndex = currentModels.findIndex((item) => item.id === modelId);
@@ -354,7 +355,7 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       onUndo({
         text: translate("commodore.pool.removedToast", { name }),
         restore: () => {
-          const latest = getSystemPromptSettingsStoreState().state?.modelPool;
+          const latest = getSystemPromptSettingsStoreState(machine).state?.modelPool;
           const nextModels = [...(latest?.models ?? [])].filter((item) => modelFamilyKey(item.id) !== familyKey);
           nextModels.splice(Math.max(0, Math.min(removedIndex, nextModels.length)), 0, removedEntry);
           let nextOrder: readonly string[] | undefined;
@@ -369,10 +370,10 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
         },
       });
     }
-  }, [enabled, catalogByModelId, launchRoster, saveModels]);
+  }, [enabled, catalogByModelId, launchRoster, machine, saveModels]);
 
   const toggleEffort = useCallback((view: PoolEntryView, level: string) => {
-    const latestModels = getSystemPromptSettingsStoreState().state?.modelPool?.models ?? enabled;
+    const latestModels = getSystemPromptSettingsStoreState(machine).state?.modelPool?.models ?? enabled;
     const current = latestModels.find((item) => item.id === view.entry.id);
     if (!current || view.ladder.length === 0) return;
     const exposed = current.efforts ?? view.ladder;
@@ -389,11 +390,11 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
           : item,
       ),
     );
-  }, [enabled, saveModels]);
+  }, [enabled, machine, saveModels]);
 
   /** 한 항목의 속도 하나를 고른다 — 일반·Fast·Ultrafast 중 하나만 남고, 켜진 등급을 다시 누르면 일반으로 돌아간다. */
   const toggleSpeed = useCallback((view: PoolEntryView, speed: "standard" | "fast" | "ultrafast") => {
-    const latestModels = getSystemPromptSettingsStoreState().state?.modelPool?.models ?? enabled;
+    const latestModels = getSystemPromptSettingsStoreState(machine).state?.modelPool?.models ?? enabled;
     saveModels(
       latestModels.map((item) => {
         if (item.id !== view.entry.id) return item;
@@ -406,17 +407,17 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
         };
       }),
     );
-  }, [enabled, saveModels]);
+  }, [enabled, machine, saveModels]);
 
   const togglePriority = useCallback((providerId: ModelProviderId) => {
-    const latest = getSystemPromptSettingsStoreState().state?.modelPool;
+    const latest = getSystemPromptSettingsStoreState(machine).state?.modelPool;
     const latestModels = latest?.models ?? enabled;
     const currentPriority = latest?.providerPriority ?? [];
     const nextPriority = currentPriority.includes(providerId)
       ? currentPriority.filter((id) => id !== providerId)
       : [...currentPriority, providerId];
     saveModels(latestModels, nextPriority);
-  }, [enabled, saveModels]);
+  }, [enabled, machine, saveModels]);
 
   const signature = useMemo(() => {
     const provSig = poolProviders.map((item) => `${item.id}:${item.waiting ? 1 : 0}`).join(",");

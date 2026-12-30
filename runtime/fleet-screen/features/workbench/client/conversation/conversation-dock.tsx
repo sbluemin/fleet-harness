@@ -8,7 +8,7 @@ import {
   type PresenceActivityMode,
   type PresenceSurface,
 } from "@fleet-console/protocol/foundation/presence/contract";
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useChromeState, useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
 import { findObjective, getServerConsoleState, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import type { ConsoleState } from "../../../../core/client/src/integration/types.js";
@@ -16,13 +16,9 @@ import { ConsoleHelpMenu, useSideSubmenuGroup } from "../../../../core/client/sr
 import { ConsoleUpdateNotice } from "../../../../core/client/src/chrome/components/update-notice-bubble.js";
 import { SettingsButton } from "../../../../core/client/src/chrome/toolbar/settings-button.js";
 import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
-import {
-  useOptionalActiveServerStore,
-  useOptionalScreenSlots,
-  useOptionalServerRegistry,
-  useOptionalServerStores,
-  useOptionalSlotValue,
-} from "../../../../core/client/src/runtime/screen-context.js";
+import { useFleetLead } from "../../../../core/client/src/runtime/fleet.js";
+import { MachineScope } from "../../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
 import { presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { PresenceActivityView } from "../../../../connection/index.js";
@@ -36,13 +32,11 @@ import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCo
 import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/taskforce/state.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
-import { ConsoleManagementPopover } from "../sidebar/unified-sidebar-sections.js";
+import { ConsoleManagementPopover } from "../sidebar/console-management-popover.js";
 import { PresenceDeviceGlyph, SidebarPresenceAvatars, useSidebarPresence, type SidebarPresenceRow } from "../sidebar/sidebar-presence-avatars.js";
 import "./conversation-dock.css";
 
 type ConsoleKind = "local" | "wsl" | "ssh" | "remote";
-
-const SWITCH_PULSE_MS = 720;
 
 function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
   if (kind === "wsl") {
@@ -215,27 +209,18 @@ function dotConnectionFor(
   return "live";
 }
 
-/** 지금 활성 콘솔 — 앰블럼(상태 점·메뉴 머리 줄)과 목록 실패 머신 바가 함께 읽는다. */
-function useActiveConsole() {
+/** 함대의 대표 — 앰블럼의 상태 점과 목록 실패 머신 바가 함께 읽는다. */
+function useLeadConsole() {
   const t = useT();
   const state = useConsoleState();
-  const slots = useOptionalScreenSlots();
-  const store = useOptionalActiveServerStore();
+  const store = useFleetLead();
   const label = useOptionalSlotValue(store?.connection.label ?? null, null);
   const connStatus = useOptionalSlotValue(store?.connection.status ?? null, null);
   const managed = useManagedServer(store);
-  const homeStoreId = slots?.connections.home?.id ?? null;
-  const isHome = store === null
-    ? true
-    : (homeStoreId !== null ? store.id === homeStoreId : store.kind === "home");
   const kind: ConsoleKind = store?.connection.accessPath === "loopback" ? "local" : store?.connection.accessPath === "wsl" ? "wsl" : store?.connection.accessPath === "ssh" ? "ssh" : "remote";
   return {
     store,
-    id: store?.id ?? null,
-    isHome,
     kind,
-    managed,
-    searchOpen: state.objectiveRecordSearchOpen,
     name: label?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer"),
     dotConnection: dotConnectionFor(state.connection, connStatus, managed.lifecycle),
   };
@@ -243,41 +228,26 @@ function useActiveConsole() {
 
 /**
  * 사이드바 맨 위 줄 검색 왼쪽의 둥근 플릿 앰블럼 — 누르면 아래로 콘솔·도움말·설정 메뉴가 펼쳐진다.
- * 옛 하단 앱 메뉴 카드의 일(연결 상태 점, 새 버전 말풍선의 닻, Desktop 진입 전환 착지점, 콘솔 전환 펄스)을 넘겨받는다.
+ * 연결 상태 점, 새 버전 말풍선의 닻, Desktop 진입 전환 착지점을 겸한다. 어느 대화를 열었든 함대의 대표를 말한다.
  * 접속 중인 기기는 왼쪽의 기기 아이콘이 보여 주므로 메뉴에서 되풀이하지 않고, 끊김은 앰블럼의 점으로 알린다.
  * 메뉴는 `.conversation-side-actions` 기준으로 선다.
  */
 export function SidebarEmblemMenu() {
   const t = useT();
-  const active = useActiveConsole();
+  const lead = useLeadConsole();
+  const { objectiveRecordSearchOpen: searchOpen } = useChromeState();
   const slots = useOptionalScreenSlots();
-  const serverRegistry = useOptionalServerRegistry();
-  const serverStores = useOptionalServerStores();
-  const [profile, setProfile] = useState<{ id: string; anchor: DOMRect; opener: HTMLElement } | null>(null);
+  const [managing, setManaging] = useState<{ anchor: DOMRect; opener: HTMLElement } | null>(null);
   const [menu, setMenu] = useState<"emblem" | "devices" | null>(null);
   const open = menu === "emblem";
-  const rows = useSidebarPresence(active.store);
-  const devices = active.store && rows.length > 0
-    ? <SidebarEmblemPresenceSection store={active.store} rows={rows} />
+  const rows = useSidebarPresence(lead.store);
+  const devices = lead.store && rows.length > 0
+    ? <SidebarEmblemPresenceSection store={lead.store} rows={rows} />
     : null;
-  const [pulsing, setPulsing] = useState(false);
   const hostRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const prevActiveIdRef = useRef<string | null>(active.id);
   useViewportFit(menuRef, open);
-
-  // 활성 콘솔이 바뀌면(사령관 심리스 클릭 등) 메뉴를 닫고 앰블럼에 짧은 중립 펄스를 준다.
-  useEffect(() => {
-    const prev = prevActiveIdRef.current;
-    prevActiveIdRef.current = active.id;
-    setProfile(null);
-    if (prev !== active.id) setMenu(null);
-    if (prev === null || active.id === null || prev === active.id) return;
-    setPulsing(true);
-    const timer = window.setTimeout(() => setPulsing(false), SWITCH_PULSE_MS);
-    return () => window.clearTimeout(timer);
-  }, [active.id]);
 
   useEffect(() => {
     if (menu === "devices" && rows.length === 0) setMenu(null);
@@ -285,11 +255,10 @@ export function SidebarEmblemMenu() {
 
   // 단축키로 검색을 열면 바깥 누름이 없으므로 부모 메뉴도 명시적으로 닫는다.
   useEffect(() => {
-    if (active.searchOpen) setMenu(null);
-  }, [active.searchOpen]);
+    if (searchOpen) setMenu(null);
+  }, [searchOpen]);
 
   const menuLabel = t("chrome.system.menu");
-  const triggerLabel = t("chrome.system.menuCurrent", { name: active.name });
   const anchorRefs = useMemo(() => [hostRef] as const, []);
   usePopupDismiss({
     open,
@@ -341,30 +310,19 @@ export function SidebarEmblemMenu() {
     };
   }, [open]);
 
-  // 정상이면 앰블럼에 아무것도 두지 않는다. 지금 함대는 이름줄이 말하고, 끊김·재연결·중지만 점으로 알린다.
-  const showStatus = active.dotConnection !== "live";
-  const { fleets, isHome: homeFleet } = useFleets();
+  // 정상이면 앰블럼에 아무것도 두지 않는다. 끊김·재연결·중지만 점으로 알린다.
+  const showStatus = lead.dotConnection !== "live";
+  const { fleets } = useFleets();
   const sideSubmenus = useSideSubmenuGroup();
 
-  const homeStoreId = slots?.connections.home?.id ?? null;
-  const homeStore = homeStoreId !== null
-    ? (serverStores.find((entry) => entry.id === homeStoreId) ?? serverRegistry?.get(homeStoreId) ?? null)
-    : null;
-  const canReturnHome = homeFleet && !active.isHome && homeStore !== null && serverRegistry !== null;
   // 함대가 둘 이상이면 함대를 고르는 이름줄의 메뉴에 있다.
   const canConnectFleet = slots !== null && slots.connections.manage !== null && fleets.length < 2;
 
-  const handleManageThis = () => {
+  const handleManage = () => {
     const opener = triggerRef.current;
-    if (!active.store || !opener) return;
+    if (!opener) return;
     setMenu(null);
-    setProfile({ id: active.store.id, anchor: opener.getBoundingClientRect(), opener });
-  };
-
-  const handleReturnHome = () => {
-    if (!homeStore || !serverRegistry) return;
-    setMenu(null);
-    serverRegistry.select(homeStore.id);
+    setManaging({ anchor: opener.getBoundingClientRect(), opener });
   };
 
   const handleConnectFleet = () => {
@@ -390,11 +348,9 @@ export function SidebarEmblemMenu() {
         <button
           ref={triggerRef}
           type="button"
-          className={`conversation-round sidebar-emblem${pulsing ? " is-pulsing" : ""}`}
-          aria-label={triggerLabel}
-          title={triggerLabel}
-          data-console-kind={active.kind}
-          data-active-server-id={active.id ?? undefined}
+          className="conversation-round sidebar-emblem"
+          aria-label={menuLabel}
+          title={menuLabel}
           {...{ [DESKTOP_BRAND_MARK_ATTRIBUTE]: "" }}
           aria-haspopup="menu"
           aria-expanded={open}
@@ -405,16 +361,16 @@ export function SidebarEmblemMenu() {
           {showStatus ? (
             <span
               className={`sidebar-emblem-status`}
-              data-connection={active.dotConnection}
+              data-connection={lead.dotConnection}
               aria-hidden="true"
             />
           ) : null}
         </button>
         {/* 새 버전 말풍선은 메뉴 밖에서 앰블럼을 가리킨다. 메뉴가 열리면 물러선다. */}
-        <ConsoleUpdateNotice suppressed={menu !== null || !!profile} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
+        <ConsoleUpdateNotice suppressed={menu !== null || managing !== null} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
       </span>
 
-      {profile && active.store && active.id === profile.id ? <FleetMachinesPopover anchor={profile.anchor} opener={profile.opener} onClose={() => setProfile(null)} /> : null}
+      {managing ? <FleetMachinesPopover anchor={managing.anchor} opener={managing.opener} onClose={() => setManaging(null)} /> : null}
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
           다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
       <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
@@ -430,28 +386,16 @@ export function SidebarEmblemMenu() {
             <span className="conversation-dock-label">{t("fleet.connectMenu")}</span>
           </button>
         ) : null}
-        {active.store ? (
+        {lead.store ? (
           <button
             type="button"
             role="menuitem"
             className="sidebar-emblem-menu-item"
             data-action="manage-console"
-            onClick={handleManageThis}
+            onClick={handleManage}
           >
             <ConsoleManageIcon />
             <span className="conversation-dock-label">{t("fleet.machines")}</span>
-          </button>
-        ) : null}
-        {canReturnHome ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="sidebar-emblem-menu-item"
-            data-action="return-home"
-            onClick={handleReturnHome}
-          >
-            <ConsoleKindGlyph kind="local" />
-            <span className="conversation-dock-label">{t("chrome.consoles.home")}</span>
           </button>
         ) : null}
         <div className="sidebar-emblem-menu-sep" role="separator" />
@@ -463,13 +407,17 @@ export function SidebarEmblemMenu() {
 }
 
 /**
- * 사령관 목록을 읽지 못했을 때만 「플러그인」 행과 사령관 목록 사이에 서는 한 줄 머신 바.
- * WSL·원격은 › 로 행 칩과 같은 머신 관리를 열고, 집 콘솔은 이름 없이 상태 문구만 알린다. 목록이 다시 읽히면 사라진다.
+ * 대표의 사령관 목록을 읽지 못했을 때만 「플러그인」 행과 사령관 목록 사이에 서는 한 줄 머신 바. 다른 머신은 목록 끝의 알림 줄이 말한다.
+ * 링크로 연결한 함대는 › 로 머신 관리를 열고, 이 컴퓨터는 이름 없이 상태 문구만 알린다. 목록이 다시 읽히면 사라진다.
  */
 export function SideBarRosterFailureBar() {
+  return <MachineScope machine={useFleetLead()}><LeadRosterFailureBar /></MachineScope>;
+}
+
+function LeadRosterFailureBar() {
   const t = useT();
   const failed = useCommodoreListFailed();
-  const active = useActiveConsole();
+  const lead = useLeadConsole();
 
   const [machineCard, setMachineCard] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
 
@@ -477,14 +425,10 @@ export function SideBarRosterFailureBar() {
   useEffect(() => {
     if (!failed) setMachineCard(null);
   }, [failed]);
-  // 활성 콘솔이 바뀌면(사령관 심리스 클릭 등) 이 바에서 연 카드도 닫는다.
-  useEffect(() => {
-    setMachineCard(null);
-  }, [active.id]);
 
   // 꺼졌거나 끊긴 머신은 흐린 행과 가운데 카드가 이미 말한다.
-  if (!failed || !active.store || (active.kind !== "local" && active.dotConnection === "offline")) return null;
-  const store = active.store;
+  if (!failed || !lead.store || (lead.kind !== "local" && lead.dotConnection === "offline")) return null;
+  const store = lead.store;
 
   const openProfile = (opener: HTMLButtonElement) => {
     setMachineCard({ id: store.id, anchor: opener.getBoundingClientRect(), opener });
@@ -493,22 +437,22 @@ export function SideBarRosterFailureBar() {
   const info = (
     <>
       <span className="sidebar-roster-failure-icon" aria-hidden="true">
-        <ConsoleKindGlyph kind={active.kind} />
+        <ConsoleKindGlyph kind={lead.kind} />
         <span className="sidebar-roster-failure-dot" />
       </span>
       <span className="sidebar-roster-failure-text">
-        {active.kind !== "local" ? <span className="sidebar-roster-failure-name">{active.name}</span> : null}
+        {lead.kind !== "local" ? <span className="sidebar-roster-failure-name">{lead.name}</span> : null}
         <span className="sidebar-roster-failure-sub">{t("chrome.consoles.rosterFailedShort")}</span>
       </span>
     </>
   );
-  const label = t("chrome.consoles.rosterFailedBarAria", { machine: active.name });
+  const label = t("chrome.consoles.rosterFailedBarAria", { machine: lead.name });
   return (
     <div className="sidebar-roster-failure">
-      {active.kind === "local" ? (
-        <div className="sidebar-roster-failure-bar" data-console-kind={active.kind} title={t("chrome.consoles.rosterFailedHome")}>{info}</div>
+      {lead.kind === "local" ? (
+        <div className="sidebar-roster-failure-bar" data-console-kind={lead.kind} title={t("chrome.consoles.rosterFailedHome")}>{info}</div>
       ) : (
-        <button type="button" className="sidebar-roster-failure-bar" data-console-kind={active.kind}
+        <button type="button" className="sidebar-roster-failure-bar" data-console-kind={lead.kind}
           aria-label={label} title={label} aria-haspopup="dialog" onClick={(event) => openProfile(event.currentTarget)}>
           {info}
           <ChevronGlyph direction="right" className="sidebar-roster-failure-next" />

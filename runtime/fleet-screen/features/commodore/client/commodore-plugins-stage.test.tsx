@@ -7,8 +7,11 @@ import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import type { GlobalPluginsView, PluginCatalogView, PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { bindScreenSlotsForTest } from "../../../core/client/src/runtime/screen-runtime.js";
-import { bindActiveServerController, createActiveServerController } from "../../../core/client/src/runtime/server-bucket.js";
+import { bindFleet } from "../../../core/client/src/runtime/fleet.js";
+import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { GlobalPluginsStage } from "./commodore-plugins.js";
 import { installCommodoreState } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";
@@ -180,13 +183,8 @@ function mountStage(inspectGate?: Promise<void>) {
     connections: fake.slots.connections,
     screenStorage: testStorage.storage,
   });
-  const controller = createActiveServerController(registry);
-  const unbindController = bindActiveServerController(controller);
-  cleanups.push(() => {
-    unbindController();
-    controller.dispose();
-    registry.disposeAll();
-  });
+  cleanups.push(() => registry.disposeAll(), bindFleet(registry));
+  hydrateGlobalSettings({ experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }, shortcuts: {} } as unknown as Parameters<typeof hydrateGlobalSettings>[0], registry.getLead());
 
   const consoleEvents = {
     subscribe: () => () => {},
@@ -201,10 +199,6 @@ function mountStage(inspectGate?: Promise<void>) {
     consoleState: {
       subscribe: () => () => {},
       getConnection: () => "live",
-    },
-    experiments: {
-      read: () => ({ commodore: true }),
-      subscribe: () => () => {},
     },
   } as unknown as CommodoreClientDeps));
   cleanups.push(installGlobalPlugins(consoleEvents));
@@ -380,7 +374,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(saves.slice(-3).map((body) => body.installed)).toEqual([true, true, false]);
   });
 
-  it("blocks late inspect and trust_required follow-ups across server switch and unmount", async () => {
+  it("drops late inspect and trust_required follow-ups when another machine is chosen or the screen closes", async () => {
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -436,6 +430,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     const connB = createFakeServerConnection({
       id: "srv-stage-b",
       kind: "remote",
+      accessPath: "ssh",
       status: "open",
       onRequest: (path, init) => {
         const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
@@ -457,16 +452,8 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       connections: fake.slots.connections,
       screenStorage: testStorage.storage,
     });
-    const controller = createActiveServerController(registry);
-    const unbindController = bindActiveServerController(controller);
-    cleanups.push(() => {
-      unbindController();
-      controller.dispose();
-      registry.disposeAll();
-    });
-    const switchTo = (serverId: string) => {
-      controller.commitSwitch(controller.get(serverId));
-    };
+    cleanups.push(() => registry.disposeAll(), bindFleet(registry));
+    const choose = (serverId: string) => chooseMachine(registry.get(serverId));
 
     const consoleEvents = {
       subscribe: () => () => {},
@@ -474,17 +461,13 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     };
     cleanups.push(installCommodoreState({
       api: {
-        fetch: (path: string, init?: RequestInit) => (controller.active()?.id === "srv-stage-b" ? connB : connA).request(path, init),
+        fetch: (path: string, init?: RequestInit) => connA.request(path, init),
         url: (path: string) => path,
       },
       consoleEvents,
       consoleState: {
         subscribe: () => () => {},
         getConnection: () => "live",
-      },
-      experiments: {
-        read: () => ({ commodore: true }),
-        subscribe: () => () => {},
       },
     } as unknown as CommodoreClientDeps));
     cleanups.push(installGlobalPlugins(consoleEvents));
@@ -502,14 +485,14 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     });
     await flush();
 
-    // 1) Start install on Server A; switch to Server B while inspect is in-flight; resolve stale inspect.
+    // 1) Start install on Server A; choose Server B while inspect is in-flight; resolve stale inspect.
     const safeCard = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Safe Skill"))!;
     const safeInstallBtn = [...safeCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.getAttribute("aria-label")?.startsWith("Install "))!;
     act(() => { safeInstallBtn.click(); });
     expect(resolveInspectA).not.toBeNull();
 
     await act(async () => {
-      switchTo("srv-stage-b");
+      choose("srv-stage-b");
       await Promise.resolve();
     });
     await act(async () => {
@@ -519,12 +502,14 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     });
 
     // Stale inspect must NEVER post /global/set to Server B or render a stale TrustPanel.
+    expect(mountNode!.textContent).toContain("ServerB Safe Skill");
     expect(serverBMutations).toEqual([]);
+    expect(serverAMutations).toEqual([]);
     expect(mountNode!.querySelector(".commodore-palette-trust")).toBeNull();
 
-    // 2) Switch back to Server A, trigger trust_required -> deferred follow-up inspect, then switch to Server B before it resolves.
+    // 2) Choose Server A again, trigger trust_required -> deferred follow-up inspect, then choose Server B before it resolves.
     await act(async () => {
-      switchTo("srv-stage-a");
+      choose("srv-stage-a");
       await Promise.resolve();
     });
     await flush();
@@ -540,7 +525,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(resolveTrustFollowupA).not.toBeNull();
 
     await act(async () => {
-      switchTo("srv-stage-b");
+      choose("srv-stage-b");
       await Promise.resolve();
     });
     await act(async () => {
@@ -561,7 +546,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
 
     // 3) Unmount while inspect is in-flight -> late resolve must not trigger /global/set.
     await act(async () => {
-      switchTo("srv-stage-a");
+      choose("srv-stage-a");
       await Promise.resolve();
     });
     await flush();

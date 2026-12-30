@@ -1,3 +1,5 @@
+.command-band-update-bubble-also { display: block; margin-top: var(--space-1); }
+
 .wsl-update-warning {
   display: block;
   margin-top: var(--space-1);
@@ -35,14 +37,6 @@
 .wsl-update-actions button.is-primary:hover:not(:disabled) { background: var(--control-rest-hover); color: var(--brass-ink); }
 .wsl-update-actions button:focus-visible { box-shadow: var(--focus-face); }
 .wsl-update-actions button:disabled { color: var(--text-tertiary); cursor: progress; }
-
-.wsl-update-failure .update-curtain-plate {
-  width: min(360px, 100%);
-  max-height: 100%;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.wsl-update-failure [role="alert"] { margin: 0; color: var(--coral-ink); font-size: var(--t-sm); }
 
 @media (pointer: coarse) {
   .wsl-update-actions button { min-height: 44px; }

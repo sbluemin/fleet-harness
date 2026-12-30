@@ -7,7 +7,7 @@ import { describeServerAddResult } from "../../../core/client/src/runtime/server
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { useFleets } from "../../../core/client/src/runtime/fleets.js";
 import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
-import { resolveStoreMachineId } from "../../workbench/client/sidebar/unified-sidebar.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { addRemoteHost } from "./remote-hosts.js";
 import { awaitsDataChoice, SetupDataActions, SetupDataChoice, SetupMoveProgress, useOpenForDataChoice } from "./setup-data-choice.js";
 import "./add-host-dialog.css";
@@ -213,7 +213,7 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
     setBusy(true);
     setError(null);
     if (manage === null) {
-      void addRemoteHost(value, abortRef.current?.signal)
+      void addRemoteHost(value, abortRef.current?.signal, getFleetLead())
         .then(() => {
           if (!aliveRef.current) return;
           draft = "";
@@ -230,7 +230,7 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
         const outcome = describeServerAddResult(result, t);
         if (outcome.kind === "added") {
           draft = "";
-          runtime?.servers.select(outcome.id);
+          runtime?.servers.openFleet(outcome.id);
           onClose();
           return;
         }
@@ -238,7 +238,7 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
           setBusy(false);
           return;
         }
-        if (outcome.kind === "self" && runtime?.slots.connections.home) runtime.servers.select(runtime.slots.connections.home.id);
+        if (outcome.kind === "self" && runtime?.slots.connections.home) runtime.servers.openFleet(runtime.slots.connections.home.id);
         fail(result.ok ? { kind: "slotGeneric" } : { kind: "slot", result, submitted: value });
       })
       .catch(() => { if (aliveRef.current) fail({ kind: "slotGeneric" }); });
@@ -405,8 +405,8 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
                   const machine = job?.result?.ok ? runtime?.servers.get(job.result.target) ?? null : null;
                   close();
                   // 설치하는 동안 다른 함대로 옮겼으면, 머신이 붙은 함대로 돌아가서 만든다.
-                  if (!isHome && home) runtime?.servers.select(home.id);
-                  requestCommodoreCreate(machine && home ? resolveStoreMachineId(machine, home.id) : undefined);
+                  if (!isHome && home) runtime?.servers.openFleet(home.id);
+                  requestCommodoreCreate(machine);
                 }}>{t("sidebar.commodore.createTitle")}</button>
               </>
             ) : (
