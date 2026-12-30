@@ -217,7 +217,7 @@
 .group-chat-bubble-body {
   min-width: 0;
 }
-.group-chat-bubble .markdown-body table:not(.openui-table) {
+:is(.group-chat-bubble, .group-chat-bubble-body) .markdown-body table:not(.openui-table) {
   width: 100%;
   max-width: 100%;
 }
@@ -228,12 +228,12 @@
 .group-chat-bubble.is-agent :is(.openui-block, .openui) {
   --openui-surface: var(--group-chat-bubble-face);
 }
-.group-chat-bubble .openui {
+:is(.group-chat-bubble, .group-chat-bubble-body) .openui {
   inline-size: 100%;
   max-inline-size: 100%;
   min-width: 0;
 }
-.group-chat-bubble :is(.openui-frame, .openui-table-frame, .openui-compare) {
+:is(.group-chat-bubble, .group-chat-bubble-body) :is(.openui-frame, .openui-table-frame, .openui-compare) {
   max-inline-size: 100%;
   overflow-x: auto;
   overflow-y: clip;

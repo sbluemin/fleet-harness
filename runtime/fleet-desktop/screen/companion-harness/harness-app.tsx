@@ -14,7 +14,7 @@ import {
 } from "../companion-overlay";
 import { createHarnessBridge, type HarnessBridgeController, type HarnessBridgeSnapshot } from "./bridge";
 import "./companion-harness.css";
-import { QUICK_BUBBLE_PRESETS, QuickBubblesPreview, type QuickBubblePreset } from "./quick-bubbles-preview";
+import { QUICK_BUBBLE_PRESETS, QuickBubblesPreview, quickMessage, type QuickBubblePreset } from "./quick-bubbles-preview";
 import { replayExternalPointerExit, replayPointerExit, type ReplayEventStep } from "./replay";
 import { createHarnessTransport, HARNESS_COMMODORE, HARNESS_HOME_CONNECTION_ID, HARNESS_REPLIES, type HarnessNotices, type HarnessReply, type HarnessTransportController } from "./transport";
 
@@ -427,12 +427,12 @@ export function HarnessApp() {
     ];
     const full = samples[(seq - 1) % samples.length]!;
     let cursor = 6;
-    setQuickMessages((prev) => [...prev, { id, text: full.slice(0, cursor), hasCard: false, streaming: true }]);
+    setQuickMessages((prev) => [...prev, quickMessage(id, full.slice(0, cursor), true)]);
     streamTimerRef.current = window.setInterval(() => {
       cursor += 8;
       const done = cursor >= full.length;
       setQuickMessages((prev) =>
-        prev.map((item) => item.id === id ? { ...item, text: full.slice(0, cursor), streaming: !done } : item),
+        prev.map((item) => item.id === id ? quickMessage(id, full.slice(0, cursor), !done) : item),
       );
       if (done && streamTimerRef.current !== null) {
         window.clearInterval(streamTimerRef.current);
