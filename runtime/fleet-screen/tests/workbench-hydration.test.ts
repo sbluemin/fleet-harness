@@ -47,6 +47,7 @@ function server() {
     store.dispose();
   };
   return {
+    store,
     writes,
     async hydrate(ok = true) {
       read(new Response(JSON.stringify({ layouts: { [key]: { layout: saved, updatedAt: 1 } } }), { status: ok ? 200 : 503 }));
@@ -70,14 +71,14 @@ afterEach(() => {
 it("applies startup edits to the saved workbench before persisting, including a reused tool on reload", async () => {
   vi.useFakeTimers();
   const api = server();
-  workbench.setWorkbenchConversation(key);
+  workbench.setWorkbenchConversation(key, api.store);
   workbench.loadWorkbenchLayouts();
   workbench.openWorkbenchEntry("commodore");
   workbench.setWorkbenchSplitRatio(0.7);
   workbench.openWorkbenchEntry("wiki");
   workbench.openWorkbenchEntry("quota");
   workbench.closeWorkbenchEntry("quota");
-  workbench.setWorkbenchConversation("another-owner");
+  workbench.setWorkbenchConversation("another-owner", api.store);
   workbench.openWorkbenchEntry("wiki");
   await vi.advanceTimersByTimeAsync(1_000);
   workbench.flushWorkbenchSaves();
@@ -86,7 +87,7 @@ it("applies startup edits to the saved workbench before persisting, including a 
   await api.hydrate();
   expect(workbench.getWorkbenchKey()).toBe("another-owner");
   expect(workbenchTiles(workbench.getWorkbenchLayout())).toMatchObject([{ kind: "entry", entryId: "wiki" }]);
-  workbench.setWorkbenchConversation(key);
+  workbench.setWorkbenchConversation(key, api.store);
   const layout = workbench.getWorkbenchLayout();
   expect(workbenchTiles(layout)).toEqual([
     stored.columns[0]!.tiles[0],
@@ -99,7 +100,7 @@ it("applies startup edits to the saved workbench before persisting, including a 
   expect(api.writes.find((write) => write.key === key)?.layout).toEqual(layout);
 
   workbench.resetWorkbenchForTest();
-  workbench.setWorkbenchConversation(key);
+  workbench.setWorkbenchConversation(key, api.store);
   workbench.loadWorkbenchLayouts();
   workbench.openWorkbenchEntry("commodore");
   await api.hydrate();
@@ -110,7 +111,7 @@ it("applies startup edits to the saved workbench before persisting, including a 
 it("does not overwrite an unread layout after a failed load and retries the pending edits", async () => {
   vi.useFakeTimers();
   const api = server();
-  workbench.setWorkbenchConversation(key);
+  workbench.setWorkbenchConversation(key, api.store);
   workbench.loadWorkbenchLayouts();
   workbench.openWorkbenchEntry("commodore");
   await api.hydrate(false);
@@ -161,14 +162,14 @@ it("drops retired entry and surface tiles from saved layouts", () => {
 });
 
 it("scopes parked rail panes to ServerStore and evicts forgotten or empty conversations", () => {
-  server();
+  const { store } = server();
   workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-a", params: { tab: "1" } }]);
   expect(workbench.getWorkbenchParkedPanes(key)).toEqual([{ paneId: "pane-a", params: { tab: "1" } }]);
   workbench.setWorkbenchParkedPanes(key, []);
   expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
 
   workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-a", params: {} }]);
-  workbench.forgetWorkbenchConversation(key);
+  workbench.forgetWorkbenchConversation(key, store);
   expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();
   workbench.setWorkbenchParkedPanes(key, [{ paneId: "pane-b", params: {} }]);
   expect(workbench.getWorkbenchParkedPanes(key)).toBeUndefined();

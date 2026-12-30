@@ -1,7 +1,7 @@
 import type { ExecutionClientDeps } from "../../deps.js";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
-import { type ConversationParticipant, type ConversationPreview, type ConversationSpeaker, type GroupTimelineEntry, type GroupTimelineSnapshot, type ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
+import { type ConversationParticipant, type ConversationSpeaker, type GroupTimelineEntry, type GroupTimelineSnapshot, type ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
 import { isObjectiveBoardSettled, subscribeObjective } from "../../../../objectives/client/objectives-state.js";
 import type { ObjectiveRecord } from "../../../../../core/client/src/integration/types.js";

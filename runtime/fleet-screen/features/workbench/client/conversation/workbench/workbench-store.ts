@@ -638,13 +638,13 @@ export function useWorkbenchPendingClose(): { readonly tileId: string; readonly 
   return useSyncExternalStore(subscribeWorkbench, () => shown().bucket.pendingClose, () => null);
 }
 
-function askBeforeClose(bucket: WorkbenchBucket, server: ServerStore | null, tileId: string, message: string): void {
+function askBeforeClose(bucket: WorkbenchBucket, tileId: string, message: string): void {
   bucket.pendingClose = { tileId, message };
   notifyBucket(bucket);
 }
 
 export function cancelWorkbenchClose(): void {
-  const { bucket, server } = shown();
+  const { bucket } = shown();
   if (bucket.pendingClose === null) return;
   bucket.pendingClose = null;
   notifyBucket(bucket);
@@ -667,12 +667,12 @@ function closeWorkbenchTileInBucket(
       void answer.catch(() => null).then((message) => {
         if (bucket.disposed || bucket.currentKey !== key || findWorkbenchTile(bucket, getBucketLayout(bucket), tileId) === null) return;
         if (message === null) closeWorkbenchTileInBucket(bucket, server, tileId, { confirmed: true });
-        else askBeforeClose(bucket, server, tileId, message);
+        else askBeforeClose(bucket, tileId, message);
       });
       return;
     }
     if (answer !== null) {
-      askBeforeClose(bucket, server, tileId, answer);
+      askBeforeClose(bucket, tileId, answer);
       return;
     }
   }
