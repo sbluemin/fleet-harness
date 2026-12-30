@@ -62,7 +62,7 @@ import type { FlowNavigation } from "../../../../features/flow/client/flow-navig
 import { useStartResume } from "../../../../features/onboarding/client/start/start-onboarding.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { FreshCommanderBody, useCommanderSession, useCompanionCommanders } from "./companion-commander.js";
+import { FreshCommanderBody, useCommanderSession, useCompanionCommander } from "./companion-commander.js";
 import { TaskforceSurfaceBody } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import {
   CompanionNoticeCards,
@@ -75,7 +75,7 @@ import {
 import { WelcomeWaysSeat, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { useReviewFold } from "./companion-review-fold.js";
-import { commanderIdOf, commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
+import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
@@ -524,9 +524,7 @@ function CompanionAdmiralStageContent({
     heldEnter.current = byKey;
     afterComposition(() => {
       apply();
-      const objectiveId = commanderIdOf(id);
-      if (objectiveId) openCommander(objectiveId);
-      else turnTo(id, fromQuestion);
+      turnTo(id, fromQuestion);
     });
   };
   const goBack = (byKey: boolean, apply: () => void): void => {
@@ -546,8 +544,7 @@ function CompanionAdmiralStageContent({
     : commodoreId === null
       ? { id: UNIFIED_CONTEXT_KEY, name: partner?.name ?? "", role: "commodore", measure: peakSessionOf(memberSessions).measure, focus: false }
       : commodoreContextSession(commodoreId, partnerName, partnerView?.run?.context, ct);
-  const commanders = useCompanionCommanders(commanderId, language === "ko" ? "ko" : "en");
-  const speaking = commander ? commanders.find(({ objectiveId }) => objectiveId === commanderId) ?? null : null;
+  const speaking = useCompanionCommander(commanderId, language === "ko" ? "ko" : "en");
   const commanderSession = useCommanderSession(speaking);
   const star = snap.state?.star;
   const admiralFace = readAdmiralFace(snap);
@@ -622,7 +619,6 @@ function CompanionAdmiralStageContent({
                 partnerId={commanderId !== null ? commanderKey(commanderId) : partnerId}
                 partners={partners}
                 commander={speaking}
-                commanders={commanders}
                 backToFlow={flowReturn !== null}
                 flightRef={flightRef}
                 session={commanderSession ?? session}

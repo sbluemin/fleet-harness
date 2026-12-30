@@ -4,9 +4,11 @@ import { delegationHeadline } from "@fleet-console/protocol/features/admiral/sha
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AdmiralTalkWords } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 
-import { useAdmiralLines } from "../../../../features/admiral/client/admiral-lines.js";
+import { readAnswerFlow } from "../../../../features/admiral/client/admiral-answers.js";
+import { useAdmiralLines, useOpenOperation } from "../../../../features/admiral/client/admiral-lines.js";
+import { useAdmiralMessageContent } from "../../../../features/admiral/client/admiral-message-content.js";
 import { useAdmiralNavigation } from "../../../../features/admiral/client/admiral-nav-context.js";
-import { fillAdmiralComposerDraft, sendAdmiralMessage, useAdmiralSettled, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { fillAdmiralComposerDraft, focusAdmiralReport, openAdmiralConversation, sendAdmiralMessage, useAdmiralSettled, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { admiralReplyBody, admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "../../../../features/admiral/client/openui-ports.js";
@@ -27,6 +29,11 @@ function QuickCards({ language, children }: { readonly language: AdmiralLanguage
       <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>{children}</OpenUIEntityAvatarContext.Provider>
     </OpenUINavigationContext.Provider>
   );
+}
+
+/** 말풍선에서 앞선 말로 간다. 퀵 입력에는 최근 말만 있어 채팅을 펼쳐 그 자리를 보인다. */
+function goToMessage(seq: number): void {
+  if (openAdmiralConversation({ openMode: "chat" })) focusAdmiralReport(seq);
 }
 
 /** 카드의 답 단추. 입력창에서 보낸 것과 같이 이어진다. */
@@ -58,6 +65,12 @@ export function CompanionQuickBubbles({
   const reply = useQuickReply(language, onSent);
   const { state, transcript, live } = useAdmiralSnapshot();
   const lines = useAdmiralLines(state);
+  const flow = useMemo(() => readAnswerFlow(transcript), [transcript]);
+  const showOperation = useOpenOperation();
+  const openOperation = useCallback((taskId: string) => {
+    if (openAdmiralConversation({ openMode: "chat" })) showOperation(taskId);
+  }, [showOperation]);
+  const messageContent = useAdmiralMessageContent({ transcript, live, state, lines, flow, goTo: goToMessage, openOperation, language });
   const consoleTheme = useChromeState().activeTheme;
   const tone: "dark" | "light" = (theme ?? consoleTheme) === "light" ? "light" : "dark";
   const selectMessages = useMemo(
@@ -65,9 +78,8 @@ export function CompanionQuickBubbles({
       maxCount: QUICK_ADMIRAL_BUBBLE_MAX,
       excludeReportId: reportId,
       keepId: expandedId,
-      lines,
     }),
-    [expandedId, lines, reportId, transcript],
+    [expandedId, reportId, transcript],
   );
   const selection = useMemo(() => selectMessages(live), [live, selectMessages]);
   if (selection.items.length === 0) return null;
@@ -75,6 +87,7 @@ export function CompanionQuickBubbles({
     <QuickCards language={language}>
       <QuickAdmiralBubbleStack
         messages={selection.items}
+        messageContent={messageContent}
         language={language}
         tone={tone}
         side={side}

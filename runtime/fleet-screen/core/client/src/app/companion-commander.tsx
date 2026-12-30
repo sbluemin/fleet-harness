@@ -4,7 +4,6 @@ import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commo
 
 import { StandInComposer } from "../../../../features/execution/client/agent/chat/group/index.js";
 import { measureOf } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
-import { hasGroupComposerDraft } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { useGroupClusters, useParticipantContexts } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { commanderLive, FreshObjectiveBody } from "../../../../features/objectives/client/fresh-conversation.js";
 import { getT } from "../../../../features/objectives/client/i18n/index.js";
@@ -12,7 +11,7 @@ import { subscribeObjectiveOrFinished } from "../../../../features/objectives/cl
 import { KeyedAvatar, objectiveRecordMongleState } from "../../../../features/commodore/client/avatars/avatars.js";
 import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
 import { useConsoleState } from "../hooks/use-store.js";
-import { findFleetObjective, fleetObjectives, fleetRecords } from "../integration/fleet-read.js";
+import { findFleetObjective, fleetRecords } from "../integration/fleet-read.js";
 import { MachineScope } from "../runtime/machine-scope.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
@@ -24,39 +23,31 @@ export interface CompanionCommander {
   readonly commodoreId: string | null;
   readonly title: string;
   readonly mode: ExecutionMode | undefined;
-  readonly draft?: boolean;
   readonly done: boolean;
 }
 
-/** 지금 상대와 함대의 다른 지휘관들. 목록에는 자기 사령관 아래에 선다. */
-export function useCompanionCommanders(currentId: string | null, language: "en" | "ko"): readonly CompanionCommander[] {
-  const objectives = fleetObjectives.use();
+/** 지금 말하는 지휘관. 함대의 어느 머신에 있든 찾는다. */
+export function useCompanionCommander(objectiveId: string | null, language: "en" | "ko"): CompanionCommander | null {
   const records = fleetRecords.use();
-  const readCurrent = () => currentId ? findFleetObjective(currentId)?.item ?? null : null;
-  const current = useSyncExternalStore(subscribeObjectiveOrFinished, readCurrent, () => null);
+  const current = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => objectiveId ? findFleetObjective(objectiveId)?.item ?? null : null,
+    () => null,
+  );
   return useMemo(() => {
-    const record = currentId ? records.find(({ item }) => item.id === currentId) : undefined;
-    const server = currentId ? findFleetObjective(currentId)?.server ?? record?.server ?? null : null;
-    return [
-      ...(currentId && server ? [{
-        objectiveId: currentId,
-        server,
-        commodoreId: current?.commodoreId ?? record?.item.commodoreId ?? null,
-        title: current?.title || record?.item.title || getT(language)("objectives.commander.title"),
-        mode: current?.executionMode ?? record?.item.executionMode,
-        done: Boolean(current?.done),
-      }] : []),
-      ...objectives.filter(({ item }) => item.id !== currentId).map(({ server, item: objective }) => ({
-        objectiveId: objective.id,
-        server,
-        draft: hasGroupComposerDraft(objective.id, server),
-        commodoreId: objective.commodoreId,
-        title: objective.title,
-        mode: objective.executionMode,
-        done: Boolean(objective.done),
-      })),
-    ];
-  }, [current, currentId, language, objectives, records]);
+    if (!objectiveId) return null;
+    const record = records.find(({ item }) => item.id === objectiveId);
+    const server = findFleetObjective(objectiveId)?.server ?? record?.server;
+    if (!server) return null;
+    return {
+      objectiveId,
+      server,
+      commodoreId: current?.commodoreId ?? record?.item.commodoreId ?? null,
+      title: current?.title || record?.item.title || getT(language)("objectives.commander.title"),
+      mode: current?.executionMode ?? record?.item.executionMode,
+      done: Boolean(current?.done),
+    };
+  }, [current, language, objectiveId, records]);
 }
 
 export function CommanderFace(props: { readonly commander: CompanionCommander; readonly size: number }) {

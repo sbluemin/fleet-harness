@@ -1,10 +1,9 @@
-import type { AdmiralAnswerFix, AdmiralLineState, AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 import { staleAnswerSeqs } from "../../admiral/client/admiral-answers.js";
-import { byUrgency, pastLineState, type AdmiralLineLookup } from "../../admiral/client/admiral-lines.js";
-import type { ConversationReportObjectiveState } from "../../execution/shared/conversation/types.js";
+import { admiralMessage, admiralSpeakerOf, liveAdmiralMessage } from "../../admiral/client/admiral-message-content.js";
 import type { AdmiralLiveStream } from "../../admiral/client/admiral-state.js";
-import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
+import type { ConversationMessage } from "../../execution/client/agent/chat/group/message-content.js";
 
 /** 퀵 입력 위에 기본으로 보여 줄 제독의 최근 말 개수. */
 export const QUICK_ADMIRAL_BUBBLE_MAX = 3;
@@ -16,9 +15,6 @@ const QUICK_BUBBLE_EDGE_MARGIN_PX = 14;
 const QUICK_BUBBLE_GAP_PX = 6;
 /** 마지막 말풍선과 카드 사이 시각 간격(꼬리 7px 포함). */
 const QUICK_BUBBLE_CARD_GAP_PX = 12;
-
-/** 접힌 말풍선에 보일 목표·작전 줄의 수. 나머지는 펼치면 보인다. */
-export const QUICK_BUBBLE_LINES = 2;
 
 /** 말풍선의 기본 폭. */
 export const QUICK_BUBBLE_WIDTH_PX = 332;
@@ -33,28 +29,11 @@ const QUICK_BUBBLE_CRAMPED_PX = 160;
 /** 이보다 긴 말은 말풍선 안에서 스크롤한다. */
 const QUICK_BUBBLE_TALLEST_PX = 560;
 
-/** 보고나 개시 알림에서 글 위에 서는 한 줄. 작전이면 `emoji`가, 목표면 `objectiveId`가 있다. */
-export interface QuickAdmiralLine {
-  readonly id: string;
-  readonly title: string;
-  readonly objectiveId?: string;
-  readonly emoji?: string;
-  readonly state?: AdmiralLineState | undefined;
-  readonly past?: AdmiralLineState | undefined;
-  /** 사령관이 그 턴에 목표에 한 일. 사령관 채팅의 목표 줄과 같은 낱말로 보인다. */
-  readonly goalState?: ConversationReportObjectiveState | undefined;
-}
-
 export interface QuickAdmiralBubbleMessage {
+  /** 흘러나오던 말이 확정돼도 이어지는 말풍선의 이름. `entry.id`는 그때 바뀐다. */
   readonly id: string;
-  readonly text: string;
-  readonly hasCard: boolean;
-  readonly streaming?: boolean;
-  /** 꾸밈과 카드가 남은 원문. 펼친 말풍선이 채팅과 같은 부품으로 그린다. */
-  readonly source?: string;
-  readonly lines?: readonly QuickAdmiralLine[];
-  /** 합친 답이 첫 답에서 바로잡은 말. */
-  readonly fixes?: readonly AdmiralAnswerFix[];
+  /** 콘솔 대화가 그리는 것과 같은 말. */
+  readonly entry: ConversationMessage;
 }
 
 export interface QuickAdmiralBubbleSelection {
@@ -81,27 +60,11 @@ export interface QuickBubbleLayout {
   readonly compact: boolean;
 }
 
-/** 서버가 대신 적은 보고와 개시 알림은 채팅처럼 줄과 본문으로 가른다. 급한 줄부터 보인다. */
-function readLines(entry: Extract<AdmiralTranscriptEntry, { readonly kind: "text" }>, lookup: AdmiralLineLookup | undefined): { readonly text: string; readonly lines: readonly QuickAdmiralLine[] } {
-  if (entry.launch) {
-    const { taskId, title, emoji, text } = entry.launch;
-    return { text, lines: [{ id: taskId, title, emoji, state: lookup?.operation(taskId) }] };
-  }
-  if (!entry.report?.plain) return { text: entry.text, lines: [] };
-  const lines = entry.report.rows.flatMap((row): (QuickAdmiralLine & { readonly state: AdmiralLineState })[] => {
-    const line = (id: string, title: string, then: AdmiralLineState, state: AdmiralLineState) => ({ id, title, state, past: pastLineState(then, state) });
-    return row.objectives.length
-      ? row.objectives.map((goal) => ({ ...line(goal.objectiveId, goal.title, goal.state, lookup?.objective(goal.objectiveId) ?? goal.state), objectiveId: goal.objectiveId }))
-      : [line(row.delegationId, row.alias, row.state, lookup?.delegation(row.delegationId) ?? row.state)];
-  });
-  return { text: entry.report.rows.flatMap((row) => row.body ?? []).join("\n\n"), lines: lines.sort((a, b) => byUrgency(a.state, b.state)) };
-}
-
 interface QuickAdmiralMessageOptions {
   readonly maxCount?: number;
   readonly excludeReportId?: string | null;
   readonly keepId?: string | null;
-  readonly lines?: AdmiralLineLookup;
+  readonly speaker?: string;
 }
 
 /**
@@ -127,30 +90,20 @@ export function prepareQuickAdmiralMessages(
 ): (live: AdmiralLiveStream) => QuickAdmiralBubbleSelection {
   const maxCount = Math.max(1, options.maxCount ?? QUICK_ADMIRAL_BUBBLE_MAX);
   const excludeReportId = options.excludeReportId ?? null;
+  const speaker = admiralSpeakerOf(options.speaker ?? "Admiral");
   const stale = staleAnswerSeqs(transcript);
   const turnCounts = new Map<string, number>();
-  const reportTurns = new Set<string>();
   const all: QuickAdmiralBubbleMessage[] = [];
 
   for (const entry of transcript) {
     if (entry.kind !== "text") continue;
-    if (entry.turnId && entry.reportDelegationIds?.length) reportTurns.add(entry.turnId);
     if (entry.planId) continue;
     const turnCount = entry.turnId ? (turnCounts.get(entry.turnId) ?? 0) : 0;
     if (entry.turnId) turnCounts.set(entry.turnId, turnCount + 1);
     if (stale.has(entry.seq)) continue;
     if (excludeReportId && entry.reportDelegationIds?.includes(excludeReportId)) continue;
-    const { text, lines } = readLines(entry, options.lines);
-    const parsed = admiralReplyText(text);
-    if (!parsed.text.trim() && !parsed.hasCard && !lines.length) continue;
-    all.push({
-      id: entry.turnId ? `turn:${entry.turnId}:${turnCount}` : `seq:${entry.seq}`,
-      text: parsed.text,
-      hasCard: parsed.hasCard,
-      source: text,
-      ...(lines.length ? { lines } : {}),
-      ...(entry.answer?.fixes?.length ? { fixes: entry.answer.fixes } : {}),
-    });
+    if (!entry.text.trim()) continue;
+    all.push({ id: entry.turnId ? `turn:${entry.turnId}:${turnCount}` : `seq:${entry.seq}`, entry: admiralMessage(entry, speaker) });
   }
 
   const keepId = options.keepId;
@@ -164,18 +117,9 @@ export function prepareQuickAdmiralMessages(
 
   const history = recent(all);
   return (live) => {
-    if (!live.text || live.planId) return history;
-    if (live.reportDelegationIds?.length && live.turnId && reportTurns.has(live.turnId)) return history;
-    if (excludeReportId && live.reportDelegationIds?.includes(excludeReportId)) return history;
-    const parsed = admiralReplyText(live.text);
-    if (!parsed.text.trim() && !parsed.hasCard) return history;
-    return recent([...history.items, {
-      id: live.turnId ? `turn:${live.turnId}:${turnCounts.get(live.turnId) ?? 0}` : "admiral:live",
-      text: parsed.text,
-      hasCard: parsed.hasCard,
-      source: live.text,
-      streaming: true,
-    }]);
+    const entry = liveAdmiralMessage(transcript, live, speaker);
+    if (!entry?.text.trim() || excludeReportId && live.reportDelegationIds?.includes(excludeReportId)) return history;
+    return recent([...history.items, { id: live.turnId ? `turn:${live.turnId}:${turnCounts.get(live.turnId) ?? 0}` : "admiral:live", entry }]);
   };
 }
 

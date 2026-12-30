@@ -1,7 +1,7 @@
 import { DoubleSide, GLSL3, MeshStandardMaterial, RepeatWrapping, ShaderMaterial, TextureLoader, UniformsLib, UniformsUtils, Vector3 } from "three";
-import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
+import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { applyPainterlyClothShader } from "../../world-prop-geometry.js";
-import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../water-shaders.js";
+import { WATER_SURFACE_GLSL } from "../../water-shaders.js";
 import type { RegionSharedUniforms, RegionStageContext } from "../region-contract.js";
 import { worldAsset } from "../../../world-assets.js";
 
@@ -139,7 +139,8 @@ export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageC
       uniform float uSnow;
       uniform float uSunset;
       uniform vec3 uSunDir;
-      ${WATER_NOISE_GLSL}
+      uniform float uRain;
+      ${BROOK_SHARED_GLSL}
       ${WATER_SURFACE_GLSL}
 
       void main() {
@@ -209,12 +210,11 @@ export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageC
             alpha *= 1.0 - smoothstep(-247.0, -241.0, vWorld.x);
           }
           if (ice > 0.0) {
-            // 눈이 내리면 흐름과 물보라가 멎고 푸른 얼음 위를 서리와 흰 금이 덮는다.
-            float vein = 1.0 - smoothstep(0.0, 0.055, abs(vnoise(p * 0.55) - 0.5));
-            float powder = smoothstep(0.45, 0.75, vnoise(p * 0.23 + 4.0));
-            float frost = powder * 0.61 + vein * 0.58 + shelf * 0.27 + fresnel * 0.19 + min(1.0, vFlow.z) * (0.5 + w.swell * 0.5) * 0.55;
-            vec3 frozen = mix(vec3(0.12, 0.53, 0.83), vec3(0.85, 0.97, 1.0), min(1.0, frost));
-            col = mix(col, frozen * mix(vec3(1.0), vec3(0.20, 0.31, 0.50), night), ice);
+            // 계류와 못은 시냇물의 얼음 결을 잇고, 얼어붙은 폭포는 낙차를 따라 금이 간다.
+            vec2 crystal = cascade ? vec2(vFlow.y * 2.4, vWorld.y) : p;
+            BrookIce sheet = brookIce(crystal, shore, brookIceMacro(crystal), brookIceFine(crystal), 0.0, vec3(0.0, 1.0, 0.0), V);
+            float frost = min(1.0, vFlow.z) * (0.5 + w.swell * 0.5) * 0.55;
+            col = mix(col, mix(sheet.color, foam, frost), ice);
             alpha = mix(alpha, min(0.96, alpha * 1.22), ice);
           }
         }

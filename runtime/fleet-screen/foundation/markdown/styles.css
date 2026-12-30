@@ -1555,7 +1555,7 @@ code.hljs {
 .markdown-body .openui table.openui-table { display: table; width: 100%; max-width: none; margin: 0; border-radius: 0; background: none; }
 .markdown-body .openui .openui-table th { background: none; }
 /* 채팅의 일반 표는 세로 줄·폰 바탕 면을 쓴다. OpenUI에서는 헤더 아래 1px 헤어라인과 데이터 행 가로 구분선만 남긴다. */
-:is(.agent-chat, .group-chat) .markdown-body .openui table.openui-table,
+:is(.agent-chat, .group-chat, .group-chat-bubble-body) .markdown-body .openui table.openui-table,
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body .openui table.openui-table,
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body .openui table.openui-table { border: 0; background: none; }
 .markdown-body .openui .openui-table :is(th, td), .markdown-body .openui .openui-table :is(th, td) + :is(th, td) { border-left: 0; border-bottom: 0; }

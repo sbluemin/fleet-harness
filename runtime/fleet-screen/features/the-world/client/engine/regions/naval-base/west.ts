@@ -50,6 +50,30 @@ function finish(name: string, materials: NavalMaterials, night: { value: number 
   return mat;
 }
 
+/** west.glb의 Well_paint는 두레박 끈과 수면을 한 메시로 묶었다. 돌 테두리 아래쪽만 분리한다. */
+function splitWellWater(paint: BufferGeometry, material: Material): Mesh | null {
+  const index = paint.index;
+  if (!index) return null;
+  const position = paint.getAttribute("position");
+  const rope: number[] = [];
+  const water: number[] = [];
+  const rim = 0.98;
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+    const below = Math.max(position.getY(a), position.getY(b), position.getY(c)) < rim;
+    (below ? water : rope).push(a, b, c);
+  }
+  if (!water.length) return null;
+  paint.setIndex(rope);
+  // 공용 우물 재질은 테두리 아래에서 반지름 1을 물가로 본다. 원본 수위와 외곽선은 그대로 둔다.
+  const radius = 0.74;
+  const disk = paint.clone().setIndex(water).translate(0, -rim, 0).scale(1 / radius, 1, 1 / radius);
+  const mesh = new Mesh(disk, material);
+  mesh.position.y = rim;
+  mesh.scale.set(radius, 1, radius);
+  return mesh;
+}
+
 function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials) {
   const parts = new Map<string, Mesh<BufferGeometry, MeshStandardMaterial>[]>();
   const palette = new Map<string, Material>();
@@ -89,7 +113,15 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials) {
       for (const part of parts.get(id) ?? []) {
         const name: string = part.material.name;
         const group = groups.get(name) ?? [];
-        group.push(part.geometry.clone().applyMatrix4(matrix));
+        const geometry = part.geometry.clone();
+        if (id === "Well" && name === "paint") {
+          const water = splitWellWater(geometry, ctx.materials.matWaterTile);
+          if (water) {
+            water.applyMatrix4(matrix);
+            parent.add(water);
+          }
+        }
+        group.push(geometry.applyMatrix4(matrix));
         groups.set(name, group);
       }
     }

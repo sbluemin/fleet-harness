@@ -7,6 +7,7 @@ import {
   RingGeometry,
 } from "three";
 
+import { local } from "../../engine/regions/wetland/marsh-layout.js";
 import { onWorldExitToConsole } from "../../world-store.js";
 import type {
   WorldActivityEngineContext,
@@ -52,11 +53,9 @@ interface RippleSlot {
 
 const RIPPLE_POOL_SIZE = 18;
 const CAMERA_OVERRIDE_ID = "stone-skip-shore";
-/** 열린 수면을 대각선 위에서 내려다보는 고정 카메라 오프셋 (지역 x/z: u=64.5, v=+2.2 → u=37.0, v=-1.8). */
-const FOCUS_CAM_LOCAL_X = 47.16;
-const FOCUS_CAM_LOCAL_Z = -44.05;
-const FOCUS_LOOK_LOCAL_X = 24.89;
-const FOCUS_LOOK_LOCAL_Z = -27.44;
+// 던지는 선(v=-4.5) 바로 뒤에서 내려다봐 나무다리 난간과 등불이 착수 지점을 가리지 않게 한다.
+const FOCUS_CAM = local(64.5, -4.5);
+const FOCUS_LOOK = local(46, -1.8);
 
 export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage {
   const placement = ctx.getRegionPlacement(STONE_SKIP_REGION_ID);
@@ -224,17 +223,14 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
       return;
     }
     const baseY = ctx.getGroundHeight(spotX, spotZ);
-    // 나무다리 입구 위쪽(u=64.5, v=+2.2)에서 열린 수면을 대각선으로 내려다보는 구도:
-    // 부들·버드나무 가림 없이 모든 튕김과 줄지어 남는 파문이 화면 중앙 위쪽에 펼쳐지고,
-    // 제독은 하단 창 오른쪽 바깥에 가리지 않고 선다.
     ctx.setCameraOverride({
       id: CAMERA_OVERRIDE_ID,
-      posX: placement.x + FOCUS_CAM_LOCAL_X,
-      posY: baseY + 5.8,
-      posZ: placement.z + FOCUS_CAM_LOCAL_Z,
-      lookAtX: placement.x + FOCUS_LOOK_LOCAL_X,
+      posX: placement.x + FOCUS_CAM.x,
+      posY: baseY + 8,
+      posZ: placement.z + FOCUS_CAM.z,
+      lookAtX: placement.x + FOCUS_LOOK.x,
       lookAtY: STONE_SKIP_DEFAULT_WATER_Y - 0.8,
-      lookAtZ: placement.z + FOCUS_LOOK_LOCAL_Z,
+      lookAtZ: placement.z + FOCUS_LOOK.z,
       fov: 48,
     });
   }

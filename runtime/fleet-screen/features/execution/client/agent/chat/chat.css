@@ -1255,7 +1255,7 @@
 /* 공유 .markdown-body 를 챗 밀도로 오버라이드한다 —
    그룹 대화 말풍선(.group-chat)도 같은 규칙을 쓴다. 제목 비율·코드·표 장식은 공유 시트가 진다.
    measure는 자체 상한 대신 턴 컬럼 전폭을 따른다. */
-:is(.agent-chat, .group-chat) .markdown-body {
+:is(.agent-chat, .group-chat, .group-chat-bubble-body) .markdown-body {
   /* 산문은 공유 마크다운과 같은 콘텐츠 축을 따른다. 작성자·시간·도구 행은 UI 축에 남는다. */
   font-family: var(--font-content);
   max-inline-size: 100%;
@@ -1266,7 +1266,7 @@
   overflow-wrap: anywhere;
 }
 
-:is(.agent-chat, .group-chat) .markdown-body > * + * {
+:is(.agent-chat, .group-chat, .group-chat-bubble-body) .markdown-body > * + * {
   margin-top: var(--space-3);
 }
 
@@ -1274,14 +1274,14 @@
    한글 UI 라벨(좌표·이전 대화 띠)은 본문 서체로 바꿨다(아래 history-band·coord 규칙).
    합자 해제는 필수다 — Cascadia Code 같은 코딩 서체는 합자로 표의 `|---|`를 선 모양으로
    바꾼다. 공용 마크다운 렌더러는 건드리지 않고 .agent-chat 범위로 덮어쓴다. */
-:is(.agent-chat, .group-chat) .markdown-body code,
+:is(.agent-chat, .group-chat, .group-chat-bubble-body) .markdown-body code,
 :is(.agent-chat, .group-chat) .code-block code {
   font-family: var(--agent-chat-font);
   font-variant-ligatures: none;
 }
 
 /* 말풍선 안의 표는 내용 폭까지만. 글자 비율·줄은 공유 시트가 진다. OpenUI 표는 자체 틀이 폭과 스크롤을 맡는다. */
-:is(.agent-chat, .group-chat) .markdown-body table:not(.openui-table) {
+:is(.agent-chat, .group-chat, .group-chat-bubble-body) .markdown-body table:not(.openui-table) {
   width: fit-content;
   max-width: 100%;
 }
@@ -1300,7 +1300,7 @@
 @media (forced-colors: active) {
   .agent-chat-dispatch-bubble,
   :is(.agent-chat, .group-chat) .code-block,
-  :is(.agent-chat, .group-chat) .markdown-body :not(pre) > code,
+  :is(.agent-chat, .group-chat, .group-chat-bubble-body) .markdown-body :not(pre) > code,
   .agent-chat-step-out { border-color: ButtonBorder; }
 }
 

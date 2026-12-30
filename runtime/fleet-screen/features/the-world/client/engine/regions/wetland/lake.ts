@@ -134,8 +134,10 @@ vec4 water() {
     // Let small ripples refract the shallows more than they bend the pavilion.
     slope += waves.tilt * (0.10 + 0.24 * breeze) * mix(0.35, 1., near);
     // Midges and fish break the still water now and then. Rain covers it.
-    slope += ring(p * 0.34, 0.5, 0.12) * 0.14 * near;
-    if (uRain > 0.01) slope += (ring(p * 1.3, 2.6, 0.9) + ring(p * 1.9 + 5.3, 3.1, 0.9)) * 0.22 * uRain * near;
+    if (near > 0.) {
+      slope += ring(p * 0.34, 0.5, 0.12) * 0.14 * near;
+      if (uRain > 0.01) slope += (ring(p * 1.3, 2.6, 0.9) + ring(p * 1.9 + 5.3, 3.1, 0.9)) * 0.22 * uRain * near;
+    }
     vec3 N = normalize(vec3(-slope.x, 1., -slope.y));
     ripple = clamp(0.35 + waves.fleck * 0.58, 0., 1.);
 
@@ -146,7 +148,7 @@ vec4 water() {
     vec3 body = mix(vec3(0.032, 0.295, 0.26), vec3(0.012, 0.082, 0.105), deep);
     vec3 light = mix(vec3(1.12, 1.08, 0.95), vec3(0.64, 0.94, 0.81), smoothstep(0., 0.6, depth));
     light *= 1. + near * (0.18 * waves.swell + 0.10 * waves.fleck);
-    vec3 bed = waterBed(p, waves, bank, body, light);
+    vec3 bed = waterBed(p, waves, bank, body, light, deep < 1.);
     col = mix(bed, body, deep);
     col *= mix(mix(vec3(1.), vec3(0.95, 0.62, 0.50), dusk * 0.8), vec3(0.07, 0.13, 0.24), night);
 

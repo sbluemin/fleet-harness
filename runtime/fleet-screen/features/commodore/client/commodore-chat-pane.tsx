@@ -36,7 +36,7 @@ import { subscribeCommodoreSettingsOutcome } from "./commodore-settings-outcome.
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import {
   commodoreConversationRenderer,
-  commodoreFileTarget,
+  commodoreMessageContent,
   loadCommodore,
   loadTranscript,
   messageCommodore,
@@ -275,11 +275,7 @@ export function CommodoreChatPane({
     [reveal, target, onConsumeReveal],
   );
 
-  const messageContent = useCallback<NonNullable<AgentConversationProps["messageContent"]>>(
-    (entry) => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
-      ? { fileTarget: commodoreFileTarget(commodoreId, server) } : undefined,
-    [commodoreId, readOnly, server],
-  );
+  const messageContent = useMemo(() => readOnly ? undefined : commodoreMessageContent(commodoreId, server), [commodoreId, readOnly, server]);
   const sendOpenUI = useCallback((text: string) => {
     void messageCommodore(commodoreId, text, undefined, undefined, { server }).catch(() => undefined);
   }, [commodoreId, server]);
