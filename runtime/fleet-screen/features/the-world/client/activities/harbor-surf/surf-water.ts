@@ -2,6 +2,7 @@ import {
   BackSide, BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, GLSL3, Group,
   LineSegments, Mesh, type Object3D, Points, ShaderMaterial, SphereGeometry, Vector2, Vector3, Vector4,
 } from "three";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../engine/water-shaders.js";
 import { deriveSeaMaterial } from "../../engine/regions/harbor/harbor-sea.js";
 import { WORLD_WATER_Y } from "../../engine/regions/region-layout.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../engine/meadow-shaders.js";
@@ -9,16 +10,6 @@ import { LANE_Z, SURF_WAVE_GLSL, smooth, surfHeight, tunnelZ } from "./surf-cour
 import type { SurfState } from "./surf-ride.js";
 
 /** 놀이할 때만 켜는 바다: 너울, 물보라, 파도 터널, 폭풍. 평소 바다는 그대로 둔다. */
-
-const NOISE = /* glsl */ `
-float sHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float sNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(sHash(i), sHash(i + vec2(1.0, 0.0)), f.x), mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-`;
 
 function axis(start: number, bands: readonly (readonly [end: number, step: number])[]): number[] {
   const out = [start];
@@ -56,7 +47,7 @@ const SEA_VERTEX = /* glsl */ `
 uniform float uTime;
 uniform vec2 uRim;
 out vec3 vWorld;
-out vec3 vSea;
+out vec4 vSea;
 out vec3 vWave;
 out float vRim;
 ${SURF_WAVE_GLSL}
@@ -72,40 +63,23 @@ void main() {
   vec2 far = abs(wp.xz - vec2(uReach.x, ${LANE_Z.toFixed(1)})) / uRim;
   vRim = (1.0 - smoothstep(0.82, 1.0, max(far.x, far.y))) * smoothstep(0.0, 0.25, uReach.y);
   vWorld = wp.xyz;
-  vSea = vec3(60.0, 0.0, 1.0);
+  vSea = vec4(60.0, 0.0, 1.0, 0.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 
-/** 앞바다 셰이더에 파도의 기울기, 비치는 물마루, 흘러내리는 포말을 더한다. */
-function waveFragment(source: string): string {
-  const swap = (text: string, from: string, to: string): string => {
-    // 바다 셰이더가 바뀌어도 놀이는 시작되게 하고, 빠진 표현만 알린다.
-    if (!text.includes(from)) console.warn(`[the-world] Surf wave shader: missing "${from}"`);
-    return text.replace(from, to);
-  };
-  let out = swap(source, "in vec3 vSea;", "in vec3 vSea;\nin vec3 vWave;\nin float vRim;");
-  out = swap(out, "vec3 N = normalize(vec3(-chop * 0.16, 1.0, (n2 - n1) * 0.24));",
-    "vec3 N = normalize(vec3(-chop * 0.16 + vWave.x, 1.0, (n2 - n1) * 0.24 + vWave.z));");
-  out = swap(out, "  vec3 foamCol = mix(mix(vec3(0.95, 0.99, 0.98)", `
+/** 바다와 같은 물결을 쓰고, 높이 솟은 파도 마루에서만 거품이 흐트러진다. */
+const CREST_SHADER = /* glsl */ `
   float lift = clamp(vWave.y, 0.0, 1.2);
-  // 해안 쪽 앞면은 어둡게 파이고 마루 밑은 햇빛이 비쳐 옥빛이 된다.
   float face = clamp(-vWave.x * 2.4, 0.0, 1.0);
   vec3 glass = mix(vec3(0.05, 0.66, 0.66), vec3(0.03, 0.20, 0.34), night);
-  col = mix(col, col * 0.62, face * (1.0 - lift) * 0.7);
+  col *= 1.0 - face * (1.0 - lift) * 0.26;
   col = mix(col, glass, smoothstep(0.22, 0.85, lift) * (0.62 + 0.26 * face));
-  float lacework = vnoise(vec2(p.x * 0.9 + lift * 3.0, p.y * 0.55)) * 0.6 + n3 * 0.4;
-  float cap = smoothstep(0.80, 0.93, lift + (lacework - 0.5) * 0.34);
-  float streaks = smoothstep(0.55, 0.78, vnoise(vec2(p.y * 1.3, p.x * 0.16 + uTime * 0.5))) * smoothstep(0.5, 0.85, lift) * 0.34;
-  float bubbles = mix(1.0, smoothstep(0.20, 0.62, vnoise(p * 1.7 + n1 * 2.0) * 0.6 + n3 * 0.4), 0.72 * fine);
-  foam = max(foam, max(cap * bubbles * mix(1.0, 0.8, night), streaks * mid));
-  vec3 foamCol = mix(mix(vec3(0.95, 0.99, 0.98)`);
-  // 가까이서 보는 폭풍의 빗방울은 크기와 짙기를 섞어 같은 무늬가 깔린 것처럼 보이지 않게 한다.
-  out = swap(out, "vec2 rp = p * 1.5;", "vec2 rp = p * 2.1 + vec2(n1, n2) * 1.6;");
-  out = swap(out, "- ph * 0.42)) * (1.0 - ph)", "- ph * (0.07 + 0.36 * rnd.y * rnd.y))) * (1.0 - ph)");
-  out = swap(out, "ring * uRain * fine * 0.5);", "ring * uRain * fine * 0.34 * smoothstep(0.35, 1.0, rnd.x));");
-  return swap(out, "fragColor = vec4(col, alpha * horizon);", "fragColor = vec4(col, max(alpha, 0.99) * horizon * vRim);");
-}
+  float cap = smoothstep(0.76, 0.96, lift + 0.14 * w.swell + 0.07 * w.fleck);
+  float spray = smoothstep(-0.42, 0.67, w.fleck + 0.35 * swell.x);
+  float streaks = smoothstep(0.33, 0.78, w.swell + 0.24 * w.fleck) * smoothstep(0.44, 0.88, lift);
+  foam = max(foam, min(1.0, cap * mix(0.28, 0.92, spray) + streaks * 0.22));
+`;
 
 const TUNNEL_VERTEX = /* glsl */ `
 in vec2 aShell; // 길이 방향 0~1, 단면 0~2
@@ -165,16 +139,18 @@ out vec4 fragColor;
 uniform vec4 uTunnel;
 uniform float uDark;
 uniform float uFlash;
-${NOISE}
+${WATER_NOISE_GLSL}
+${WATER_SURFACE_GLSL}
 void main() {
   float inner = 1.0 - step(1.0, vShell.y);
   // 물은 벽을 타고 올라 지붕을 넘어 떨어진다.
   float flow = vShell.y * 11.0 - uTunnel.w * 5.2;
-  float strand = sNoise(vec2(vPos.x * 1.5 + flow * 0.12, flow * 0.55));
-  float fine = sNoise(vec2(vPos.x * 5.0, flow * 1.3));
+  WaterRipples w = waterRipples(vec2(flow * 0.54, vPos.x * 0.48), uTunnel.w, distance(cameraPosition, vPos));
+  float strand = 0.5 + 0.5 * w.swell;
+  float fine = clamp(0.5 + 0.45 * w.fleck, 0.0, 1.0);
   vec3 V = normalize(cameraPosition - vPos);
-  vec3 N = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
-  float rim = pow(1.0 - abs(dot(N, V)), 2.2);
+  vec3 N = normalize(vN + vec3(-w.tilt.y, vN.z * w.tilt.x, -vN.y * w.tilt.x)) * (gl_FrontFacing ? 1.0 : -1.0);
+  float rim = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.2);
   float roof = smoothstep(0.2, 1.9, vTheta) * inner;
   vec3 deep = mix(vec3(0.015, 0.21, 0.34), vec3(0.010, 0.075, 0.15), uDark);
   vec3 lit = mix(vec3(0.13, 0.78, 0.74), vec3(0.05, 0.44, 0.52), uDark);
@@ -182,13 +158,13 @@ void main() {
   col += mix(vec3(0.35, 0.75, 0.70), vec3(0.10, 0.42, 0.50), uDark) * pow(strand, 5.0) * 0.9;
   col = mix(col, vec3(0.62, 0.92, 0.95) * mix(1.0, 0.5, uDark), rim * 0.35);
   float lip = smoothstep(0.80, 1.0, vShell.y) * (1.0 - smoothstep(1.0, 1.35, vShell.y));
-  float foam = smoothstep(0.46, 0.74, fine * 0.5 + strand * 0.35 + lip * 0.42);
+  float foam = smoothstep(0.47, 0.86, fine * 0.52 + strand * 0.31 + lip * 0.34);
   foam = max(foam * smoothstep(0.05, 0.5, lip + 0.12), vFall * smoothstep(0.16, 0.55, fine + vFall * 0.35));
   foam = max(foam, smoothstep(0.62, 0.86, fine * 0.6 + strand * 0.4) * 0.42);
   foam = max(foam, (1.0 - smoothstep(0.0, 0.10, vShell.y)) * smoothstep(0.35, 0.7, fine) * 0.8);
   col = mix(col, mix(vec3(0.93, 0.99, 0.99), vec3(0.46, 0.68, 0.78), uDark), clamp(foam, 0.0, 1.0));
   col += vec3(0.55, 0.65, 0.85) * uFlash * (0.25 + foam * 0.5);
-  float alpha = mix(1.0, 0.90 - roof * 0.12, inner) + foam;
+  float alpha = mix(mix(1.0, 0.87 - roof * 0.14, inner), 1.0, foam);
   alpha *= smoothstep(0.0, 0.03, vShell.x) * (1.0 - smoothstep(0.97, 1.0, vShell.x)) * (1.0 - smoothstep(1.86, 2.0, vShell.y));
   if (alpha < 0.02) discard;
   fragColor = vec4(col, min(1.0, alpha));
@@ -202,11 +178,11 @@ out vec4 fragColor;
 uniform float uPower;
 uniform float uClock;
 uniform float uFlash;
-${NOISE}
+${WATER_NOISE_GLSL}
 void main() {
   vec3 d = normalize(vDir);
   vec2 q = d.xz / (0.22 + abs(d.y)) * 1.1;
-  float cloud = sNoise(q + vec2(uClock * 0.10, uClock * 0.03)) * 0.6 + sNoise(q * 2.3 - uClock * 0.07) * 0.4;
+  float cloud = vnoise(q + vec2(uClock * 0.10, uClock * 0.03)) * 0.6 + vnoise(q * 2.3 - uClock * 0.07) * 0.4;
   vec3 col = mix(vec3(0.045, 0.075, 0.125), vec3(0.012, 0.022, 0.052), smoothstep(0.0, 0.5, d.y));
   col += vec3(0.040, 0.060, 0.085) * cloud * smoothstep(-0.02, 0.35, d.y);
   col += vec3(0.42, 0.50, 0.70) * uFlash * (0.25 + cloud * cloud);
@@ -338,11 +314,14 @@ export function createSurfWater(): SurfWater {
     vertexShader: "in vec3 aWake; out vec3 vW; out vec2 vP; void main() { vW = aWake; vP = position.xz; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
       in vec3 vW; in vec2 vP; out vec4 fragColor; uniform float uDark;
-      ${NOISE}
+      ${WATER_NOISE_GLSL}
       void main() {
-        float n = sNoise(vP * 2.6) * 0.6 + sNoise(vP * 6.1) * 0.4;
+        float age = vW.y;
+        float churn = vnoise(vP * 2.6 - vec2(age * 1.6, 0.0));
+        float bubbles = vnoise(vP * 7.4 + vec2(churn, age * 1.2));
         float edge = 1.0 - abs(vW.x * 2.0 - 1.0);
-        float a = smoothstep(0.30, 0.68, n * 0.7 + edge * 0.55 - vW.y * 0.5) * (1.0 - vW.y) * vW.z;
+        float froth = smoothstep(0.40, 0.88, churn * 0.42 + bubbles * 0.58 + edge * 0.44 - age * 0.32);
+        float a = froth * smoothstep(0.0, 0.38, edge) * (1.0 - age) * vW.z;
         if (a < 0.02) discard;
         fragColor = vec4(mix(vec3(0.95, 0.99, 1.0), vec3(0.42, 0.62, 0.74), uDark), a * 0.92);
       ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -374,9 +353,13 @@ export function createSurfWater(): SurfWater {
     fragmentShader: `
       in float vLife; out vec4 fragColor; uniform float uDark;
       void main() {
-        float d = length(gl_PointCoord - 0.5) * 2.0;
+        vec2 q = (gl_PointCoord - 0.5) * vec2(2.28, 2.0);
+        float d = dot(q, q);
         if (d > 1.0 || vLife <= 0.0) discard;
-        fragColor = vec4(mix(vec3(0.93, 0.99, 1.0), vec3(0.50, 0.70, 0.82), uDark), (1.0 - d * d) * min(1.0, vLife * 1.6) * 0.72);
+        float sheen = 1.0 - smoothstep(0.0, 0.22, length(q + vec2(0.23, 0.34)));
+        vec3 tint = mix(vec3(0.73, 0.96, 0.97), vec3(0.25, 0.52, 0.69), uDark);
+        float opacity = (0.49 + 0.32 * sheen) * (1.0 - smoothstep(0.22, 1.0, d));
+        fragColor = vec4(mix(tint, vec3(1.0), sheen), opacity * min(1.0, vLife * 1.6));
       ${GLSL3_TONEMAP_AND_COLORSPACE}
       }`,
   });
@@ -434,7 +417,7 @@ export function createSurfWater(): SurfWater {
     get storm() { return storm; },
     get flash() { return flash; },
     begin(state, scene) {
-      const derived = deriveSeaMaterial(scene, { vertexShader: SEA_VERTEX, fragment: waveFragment, uniforms: seaUniforms });
+      const derived = deriveSeaMaterial(scene, { vertexShader: SEA_VERTEX, crestShader: CREST_SHADER, uniforms: seaUniforms });
       if (sea) {
         root.remove(sea);
         sea.material.dispose();

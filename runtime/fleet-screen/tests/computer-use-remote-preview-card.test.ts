@@ -38,7 +38,7 @@ const {
 const { resolveCommodoreShareSpeaker } = await import("../features/commodore/client/commodore-conversation.js");
 const { useRemoteCaptures } = await import("../features/computer-use/client/use-remote-captures.js");
 const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
-const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
+const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 const { encodeRemoteStreamPacket, decodeRemoteStreamPacket } = await import("@fleet-console/protocol/foundation/remote-stream/wire");
 const { createRemoteStreamTargetSession } = await import("../foundation/remote-stream/index.js");
 
@@ -192,7 +192,6 @@ it("shows the remote stream canvas in the host card's place with a fixed name an
   // 정상일 때는 갱신 시각·상태 문구를 띄우지 않는다.
   expect(card.querySelector(".computer-screen-share-stale")).toBeNull();
   expect(card.querySelector('[role="status"]')?.textContent).toBe("");
-  expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH))).toBe(false);
   expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith(REMOTE_PREVIEW_FRAME_PATH))).toBe(false);
 });
 
@@ -289,14 +288,11 @@ it("on the host Desktop, forwards the existing window track to remoteStreamSende
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
   await flush(2100);
   expect(node.querySelector(".computer-screen-share-remote")?.textContent).toContain("Sharing with a remote device");
-  const uploads = () => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH));
-  expect(uploads()).toHaveLength(0);
   // 새 캡처를 열지 않는다 — 이미 받은 창 트랙만 송신 포트로 전달한다.
   expect(captureWindow).toHaveBeenCalledTimes(1);
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
   await flush(1000);
-  expect(uploads()).toHaveLength(0);
   expect(node.querySelector(".computer-screen-share-remote")).toBeNull();
 });
 
@@ -342,7 +338,6 @@ it("uses a local offscreen still only while the host card is visible and delegat
   await flush();
   expect(node.querySelector(".computer-screen-share img")?.getAttribute("src")).toBe("blob:frame-1");
   expect(stills()[0]).toEqual([`${DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH}?target=target-1`, expect.objectContaining({ method: "POST" })]);
-  expect(uploads()).toHaveLength(0);
   expect(captureWindow).not.toHaveBeenCalled();
 
   frameAvailable = false;
@@ -361,7 +356,6 @@ it("uses a local offscreen still only while the host card is visible and delegat
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
   await flush(1000);
   expect(stills()).toHaveLength(stopped);
-  expect(uploads()).toHaveLength(0);
   expect(captureWindow).not.toHaveBeenCalled();
 
   await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
@@ -534,7 +528,7 @@ it("maps ManagedConsoleControls captureWindow permission failures and routes bot
   expect(screenPermButton).not.toBeNull();
   await act(async () => { screenPermButton!.click(); });
   expect(baseManaged.permissionCalls).toEqual([{ target: "srv-home", kind: "screen-recording" }]);
-  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command") || String(path).includes("/api/v1/desktop/screen-permission"))).toBe(false);
+  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/screen-permission"))).toBe(false);
 
   // 2. Accessibility permission unavailability -> button invokes managed.requestPermission("srv-home", "accessibility").
   await act(async () => {
@@ -552,7 +546,6 @@ it("maps ManagedConsoleControls captureWindow permission failures and routes bot
     { target: "srv-home", kind: "screen-recording" },
     { target: "srv-home", kind: "accessibility" },
   ]);
-  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command"))).toBe(false);
 });
 
 it("mounts and aborts initial remote preview state on timeout or unmount when AbortSignal.any and AbortSignal.timeout are unavailable", async () => {
@@ -756,14 +749,12 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: "op-1" }),
   });
-  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/stop")).toBe(false);
   expect(objectiveUseFetches).toBe(beforeFetches);
 
-  // 2. Stale 404 only re-fetches /api/v1/objective-use and never falls back to global /stop.
+  // 2. Stale 404 only re-fetches /api/v1/objective-use.
   stopResponseStatus = 404;
   await act(async () => { await stopOp!("op-stale"); });
   expect(objectiveUseFetches).toBe(beforeFetches + 1);
-  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/stop")).toBe(false);
   expect(row1Use).toBeNull();
   expect(row2Use).toEqual({
     tool: "computer",

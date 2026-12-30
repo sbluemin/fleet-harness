@@ -121,6 +121,25 @@ function trodden(v: WorldVillageSpec, x: number, z: number): number {
   return 1 - smoothstep(-0.35, 0.75, edge + wobble);
 }
 
+/** 위 그릇 턱을 타고 넘은 뒤 아래 수반에 닿을 때까지 가늘어지는 여섯 줄기. */
+function fountainSpill(ctx: SceneContext, b: InstancedBucketBuilder, x: number, z: number, small: boolean): void {
+  const profile = small
+    ? [[0.14, 0.85], [0.21, 0.87], [0.26, 0.82], [0.32, 0.65], [0.37, 0.32]] as const
+    : [[0.36, 1.27], [0.47, 1.35], [0.56, 1.34], [0.62, 1.23], [0.69, 0.93], [0.74, 0.32]] as const;
+  for (let i = 0; i < 6; i++) {
+    b.withFrame(x, 0, z, i * Math.PI / 3, 1, () => {
+      for (let j = 1; j < profile.length; j++) {
+        const [r, y] = profile[j - 1]!;
+        const [nextR, nextY] = profile[j]!;
+        const width = (small ? 0.031 : 0.055) * (1 - j * 0.062);
+        const length = Math.hypot(nextR - r, y - nextY);
+        b.addCylinder(ctx.materials.matFountainSpill, [(r + nextR) / 2, (y + nextY) / 2, 0],
+          [width, length + width * 0.32, width], [0, 0, Math.atan2(nextR - r, y - nextY)]);
+      }
+    });
+  }
+}
+
 function buildDistrict(
   ctx: SceneContext,
   b: InstancedBucketBuilder,
@@ -417,6 +436,7 @@ function buildDistrict(
       b.addCylinder(matWaterTile, [-0.15, 0.28, 1.26], [0.98, 0.08, 0.98]);
       b.addCylinder(matMarble, [-0.15, 0.52, 1.26], [0.22, 0.52, 0.22], undefined, { tapered: true });
       b.addCylinder(matWaterTile, [-0.15, 0.82, 1.26], [0.34, 0.08, 0.34]);
+      fountainSpill(ctx, b, -0.15, 1.26, true);
 
       // 좌우 미니 가로수 (마을 실효 테마 색조 통일 — autumn 단풍 · snow 설원 · citadel 침엽 · sakura 벚꽃 · meadow 초원)
       const miniTreePair: readonly [number, number, number][] =
@@ -979,6 +999,7 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         b.withFrame(lmx, lmy, lmz, gateFaceYaw, 1.0, () => {
           b.addCylinder(matWaterTile, [0, 0.28, 0], [1.72, 0.10, 1.72]);
           b.addCylinder(matWaterTile, [0, 1.25, 0], [0.84, 0.05, 0.84]);
+          fountainSpill(ctx, b, 0, 0, false);
           b.addCylinder(matBrass, [0, 1.30, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
           b.addCylinder(matBrass, [0, 1.54, 0], [0.16, 0.42, 0.16], undefined, { tapered: true });
           b.addOctahedron(matAccentBase, [0, 1.82, 0], [0.25, 0.283, 0.25], undefined, { color: toneHex });

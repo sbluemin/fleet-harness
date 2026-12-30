@@ -2,12 +2,7 @@ import type * as http from "node:http";
 import type { ComputerUseWindowIdentity } from "../runtime/platform.js";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
-  DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
-  REMOTE_PREVIEW_AFTER_PARAM,
-  REMOTE_PREVIEW_AGE_HEADER,
   REMOTE_PREVIEW_FRAME_PATH,
-  REMOTE_PREVIEW_MAX_BYTES,
-  REMOTE_PREVIEW_SEQ_HEADER,
   REMOTE_PREVIEW_STATE_PATH,
   REMOTE_PREVIEW_TARGET_PARAM,
   type RemotePreviewState,
@@ -15,12 +10,11 @@ import {
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 /**
- * 원격 미리보기의 호스트 쪽 — 대상(조작 세션+창)별 최신 정지 화면 1장과 그것을 기다리는 원격 full 세션들.
+ * 원격 미리보기의 호스트 쪽 — 대상(조작 세션+창) 목록과 그것을 보는 원격 full 세션들. 화면 자체는 공용 원격 스트림이 나른다.
  *
- * 노출 범위를 이 객체가 지킨다(결정 8cd1a62d):
- * - 장은 메모리에만 있고 대상별 최신 1장뿐이다. 디스크에 쓰지 않는다.
- * - 대상이 사라지거나 호스트가 보내기를 끄면 해당 대상의 장만 즉시 버리고 기다리던 요청을 끝낸다.
- * - 받아 가는 세션이 없는 대상은 장을 받지도 들고 있지도 않는다. 호스트는 시청자 수(0/1+)를 보고 뽑기를 멈춘다.
+ * `computer-preview/frame` 은 예전 휴대폰 앱이 정지 화면을 기다리던 경로다. 정지 화면을 올리는 화면은 없어서
+ * 새 장 없이 끝난다. 시청 수에는 계속 들어간다.
+ * - 대상이 사라지거나 호스트가 보내기를 끄면 기다리던 요청을 끝낸다.
  * - 한 세션은 대상마다 기다리는 요청 하나만 가진다(같은 대상의 새 요청이 앞 요청을 밀어낸다). 서로 다른 세션은 상한까지만.
  */
 
@@ -31,33 +25,20 @@ export const REMOTE_PREVIEW_WATCH_GRACE_MS = 3000;
 /** 새 장이 없을 때 한 요청이 기다리는 최대 시간. */
 export const REMOTE_PREVIEW_WAIT_MS = 10_000;
 
-export interface RemotePreviewFrame {
-  readonly targetId: string;
-  readonly seq: number;
-  readonly at: number;
-  readonly jpeg: Buffer;
-}
-
 export type RemotePreviewWatch =
-  | { readonly kind: "frame"; readonly frame: RemotePreviewFrame }
   | { readonly kind: "unavailable" }
   | { readonly kind: "busy" }
   | { readonly kind: "ended" }
   | { readonly kind: "superseded" }
   | { readonly kind: "timeout" };
 
-export type RemotePreviewAccept = "ok" | "no_target" | "stale_target" | "not_sending" | "no_viewers";
-
 interface Waiter {
-  readonly afterSeq: number;
   readonly resolve: (result: RemotePreviewWatch) => void;
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
 interface TargetSlot {
   target: RemotePreviewTarget;
-  frame: RemotePreviewFrame | null;
-  seq: number;
   readonly waiters: Map<string, Waiter>;
   readonly seen: Map<string, number>;
 }
@@ -98,21 +79,9 @@ export class RemotePreviewHub {
     return this.#count;
   }
 
-  /** 이 장이 찍힌 지 몇 ms 지났는가. 기기 사이 시계 차이를 타지 않으려고 응답에 나이로 싣는다. */
-  age(frame: RemotePreviewFrame): number {
-    return Math.max(0, this.#now() - frame.at);
-  }
-
-  /** 지금 들고 있는 장 — 테스트와 진단용. 원격 응답은 watch()만 쓴다. */
-  frame(targetId?: string): RemotePreviewFrame | null {
-    if (targetId !== undefined) return this.#slots.get(targetId)?.frame ?? null;
-    if (this.#slots.size === 1) return this.#slots.values().next().value?.frame ?? null;
-    return null;
-  }
-
   /**
-   * 캡처 대상 목록·호스트 설정이 바뀔 때마다 부른다. 목록에서 빠진 대상은 그 대상의 장과 대기 요청만
-   * 독립적으로 정리한다. 보내기가 꺼지면 모든 대상의 장과 대기 요청을 끝낸다. 원격에 보낼 상태가 달라졌으면 true.
+   * 캡처 대상 목록·호스트 설정이 바뀔 때마다 부른다. 목록에서 빠진 대상은 그 대상의 대기 요청만
+   * 독립적으로 정리한다. 보내기가 꺼지면 모든 대상의 대기 요청을 끝낸다. 원격에 보낼 상태가 달라졌으면 true.
    */
   update(targets: readonly RemotePreviewTarget[] | RemotePreviewTarget | null, sending: boolean): boolean {
     const before = JSON.stringify(this.state());
@@ -135,7 +104,7 @@ export class RemotePreviewHub {
         existing.target = nextTarget;
         ordered.set(id, existing);
       } else {
-        ordered.set(id, { target: nextTarget, frame: null, seq: 0, waiters: new Map(), seen: new Map() });
+        ordered.set(id, { target: nextTarget, waiters: new Map(), seen: new Map() });
       }
     }
     this.#slots = ordered;
@@ -146,33 +115,11 @@ export class RemotePreviewHub {
     return JSON.stringify(this.state()) !== before;
   }
 
-  /** 호스트 Desktop이 올린 장. 활성 대상의 장이고, 보내기가 켜져 있고, 그 대상을 받아 갈 세션이 있을 때만 받는다. */
-  accept(targetId: string, jpeg: Buffer): RemotePreviewAccept {
-    if (this.#slots.size === 0) return "no_target";
-    const slot = this.#slots.get(targetId);
-    if (!slot) return "stale_target";
-    if (!this.#sending) return "not_sending";
-    this.#recount();
-    if (slot.waiters.size === 0 && slot.seen.size === 0) return "no_viewers";
-    const frame: RemotePreviewFrame = { targetId, seq: ++slot.seq, at: this.#now(), jpeg };
-    slot.frame = frame;
-    const now = this.#now();
-    for (const [session, waiter] of slot.waiters) {
-      if (waiter.afterSeq >= frame.seq) continue;
-      slot.waiters.delete(session);
-      clearTimeout(waiter.timer);
-      slot.seen.set(session, now);
-      waiter.resolve({ kind: "frame", frame });
-    }
-    this.#recount();
-    return "ok";
-  }
-
   /**
-   * 원격 full 세션 하나가 지정 대상의 `afterSeq` 보다 새 장을 기다린다.
+   * 원격 full 세션 하나가 지정 대상을 본다. 대상이 끝나거나 대기 시간이 지나면 풀린다.
    * `targetId`가 없는 구버전 요청은 활성 대상이 정확히 하나일 때만 혼입 없이 그 대상으로 연결한다.
    */
-  watch(session: string, targetId: string | null, afterSeq: number, signal?: AbortSignal): Promise<RemotePreviewWatch> {
+  watch(session: string, targetId: string | null, signal?: AbortSignal): Promise<RemotePreviewWatch> {
     if (!this.#sending) return Promise.resolve({ kind: "unavailable" });
     const slot = targetId !== null
       ? (this.#slots.get(targetId) ?? null)
@@ -188,11 +135,6 @@ export class RemotePreviewHub {
       slot.waiters.delete(session);
       clearTimeout(previous.timer);
       previous.resolve({ kind: "superseded" });
-    }
-    const frame = slot.frame;
-    if (frame && frame.seq > afterSeq) {
-      this.#recount();
-      return Promise.resolve({ kind: "frame", frame });
     }
     return new Promise<RemotePreviewWatch>((resolve) => {
       let settled = false;
@@ -217,7 +159,7 @@ export class RemotePreviewHub {
         finish({ kind: "timeout" });
         this.#recount();
       }, this.#options.waitMs ?? REMOTE_PREVIEW_WAIT_MS);
-      slot.waiters.set(session, { afterSeq, resolve: finish, timer });
+      slot.waiters.set(session, { resolve: finish, timer });
       if (signal?.aborted) onAbort();
       else signal?.addEventListener("abort", onAbort, { once: true });
       this.#recount();
@@ -246,9 +188,8 @@ export class RemotePreviewHub {
     this.#sweep = null;
   }
 
-  /** 한 대상의 장을 버리고 기다림·시청 흔적을 끝낸다. */
+  /** 한 대상의 기다림·시청 흔적을 끝낸다. */
   #endSlot(slot: TargetSlot): void {
-    slot.frame = null;
     for (const waiter of slot.waiters.values()) {
       clearTimeout(waiter.timer);
       waiter.resolve({ kind: "ended" });
@@ -273,9 +214,6 @@ export class RemotePreviewHub {
 
   #recount(): void {
     const active = this.#activeSessions();
-    for (const slot of this.#slots.values()) {
-      if (slot.waiters.size === 0 && slot.seen.size === 0) slot.frame = null;
-    }
     const count = active.size;
     if (count !== this.#count) {
       this.#count = count;
@@ -350,7 +288,7 @@ export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: {
   const { hub, writeJson } = deps;
   const stillInFlight = new Set<string>();
   return async ({ req, res, pathname }) => {
-    if (pathname === DESKTOP_REMOTE_PREVIEW_FRAME_PATH || pathname === DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) {
+    if (pathname === DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) {
       if (!deps.isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
       if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
       if (!deps.isExactConsoleOrigin(req) || !deps.isDesktopClient(req)) { writeJson(res, 403, { error: "forbidden" }); return true; }
@@ -383,15 +321,6 @@ export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: {
         res.end(jpeg ?? undefined);
         return true;
       }
-      const type = req.headers["content-type"];
-      if (typeof type !== "string" || !type.startsWith("image/jpeg") || !targetId || !TARGET_ID.test(targetId)) { writeJson(res, 400, { error: "invalid_frame" }); return true; }
-      const bytes = await readRawBody(req, REMOTE_PREVIEW_MAX_BYTES);
-      if (!bytes || bytes.length < 3 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) { writeJson(res, 400, { error: "invalid_frame" }); return true; }
-      const outcome = hub.accept(targetId, bytes);
-      if (outcome !== "ok") { writeJson(res, 409, { error: outcome }); return true; }
-      res.writeHead(204, deps.withSecurityHeaders({ "Cache-Control": "no-store" }));
-      res.end();
-      return true;
     }
     if (pathname === REMOTE_PREVIEW_FRAME_PATH || pathname === REMOTE_PREVIEW_STATE_PATH) {
       // 호스트 화면 앞의 사람은 실시간 영상을 이미 본다. 이 경로는 원격 기기 전용이다.
@@ -414,26 +343,12 @@ export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: {
         writeJson(res, 400, { error: "invalid_target" });
         return true;
       }
-      const raw = Number(params.get(REMOTE_PREVIEW_AFTER_PARAM) ?? "0");
-      const afterSeq = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0;
       const controller = new AbortController();
       const abort = () => controller.abort();
       res.once("close", abort);
-      const result = await hub.watch(session.handle, rawTarget, afterSeq, controller.signal);
+      const result = await hub.watch(session.handle, rawTarget, controller.signal);
       res.off("close", abort);
       if (res.writableEnded || res.destroyed) return true;
-      if (result.kind === "frame") {
-        const { frame } = result;
-        res.writeHead(200, deps.withSecurityHeaders({
-          "Content-Type": "image/jpeg",
-          "Content-Length": String(frame.jpeg.length),
-          "Cache-Control": "no-store",
-          [REMOTE_PREVIEW_SEQ_HEADER]: String(frame.seq),
-          [REMOTE_PREVIEW_AGE_HEADER]: String(hub.age(frame)),
-        }));
-        res.end(frame.jpeg);
-        return true;
-      }
       if (result.kind === "unavailable") { writeJson(res, 409, { error: "preview_unavailable" }); return true; }
       if (result.kind === "busy") { writeJson(res, 429, { error: "preview_busy" }); return true; }
       res.writeHead(204, deps.withSecurityHeaders({ "Cache-Control": "no-store" }));
@@ -442,16 +357,4 @@ export function createRemotePreviewRouter(deps: RemotePreviewRouteDeps): (ctx: {
     }
     return false;
   };
-}
-
-async function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer | null> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buffer.length;
-    if (total > maxBytes) return null;
-    chunks.push(buffer);
-  }
-  return chunks.length === 0 ? null : Buffer.concat(chunks);
 }

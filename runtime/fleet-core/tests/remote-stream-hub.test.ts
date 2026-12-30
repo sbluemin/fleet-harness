@@ -801,7 +801,6 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
         cleanup: vi.fn(async () => undefined),
       } as never,
       dataDir: dataRoot,
-      systemFonts: { getFonts: async () => [] },
     });
     cleanupFns.push(() => server.stop());
     const loopbackEndpoint = await server.start({ dir, lockFile: path.join(dir, "console.lock") });
@@ -843,7 +842,7 @@ describe("Remote stream WS wire transport (4 MiB payload + header/envelope) and 
     expect(monTicketRes.status).toBe(200);
     const { ticket: monTicket } = JSON.parse(monTicketRes.body) as { ticket: string };
 
-    const blockedPost = await tlsRequest(remoteHost!, remotePort, "POST", "/api/v1/computer-use/stop", {
+    const blockedPost = await tlsRequest(remoteHost!, remotePort, "POST", "/api/v1/computer-use/permission-request", {
       Origin: remoteOrigin,
       Cookie: monitoring.cookie,
     });

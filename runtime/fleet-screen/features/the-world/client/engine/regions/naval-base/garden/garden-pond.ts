@@ -2,6 +2,7 @@ import {
   BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, InstancedMesh, Mesh, Object3D, ShaderMaterial, Vector3,
   type MeshStandardMaterial,
 } from "three";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../../water-shaders.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { GARDEN_BRIDGE as bridge, GARDEN_ORIGIN as origin, POND, pondReach } from "./garden-layout.js";
 
@@ -45,7 +46,7 @@ export function createPondWater(ctx: SceneContext, plazaY: number): Mesh<BufferG
     transparent: true,
     uniforms: {
       uTime: windTimeUniform, uNight: meadowNightUniform, uSunset: meadowSunsetUniform, uSnow: meadowSnowUniform,
-      uLights: { value: lights },
+      uLights: { value: lights }, uBed: { value: ctx.core.textures.gravelTile },
     },
     vertexShader: /* glsl */ `
       attribute float aShore;
@@ -65,34 +66,32 @@ export function createPondWater(ctx: SceneContext, plazaY: number): Mesh<BufferG
       varying float vShore;
       varying vec2 vPoint;
       varying vec3 vEye;
-      vec2 ripple(vec2 p, float t) {
-        vec2 a = vec2(cos(p.x * 1.7 + t + 1.3 * sin(p.y * .9 - t * .6)), sin(p.y * 2.1 - t * .8 + 1.1 * cos(p.x * 1.1 + t * .5)));
-        vec2 b = vec2(cos(p.x * 4.3 - p.y * 2.2 + t * 1.7), sin(p.y * 4.9 + p.x * 1.8 - t * 1.5));
-        return a * .062 + b * .034;
-      }
+      ${WATER_NOISE_GLSL}
+      ${WATER_SURFACE_GLSL}
       void main() {
         float t = uTime * .9;
         vec3 eye = normalize(vEye);
         float range = length(vEye);
-        vec2 slope = ripple(vPoint, t) * mix(1., .35, smoothstep(30., 110., range));
+        WaterRipples waves = waterRipples(vPoint, t * .37, range);
+        vec2 slope = -waves.tilt * mix(.86, .32, uSnow);
         vec3 n = normalize(vec3(slope.x, 1., slope.y));
         float facing = max(dot(eye, n), 0.);
         float fresnel = .05 + .8 * pow(1. - facing, 3.6);
 
-        float shallow = smoothstep(.55, .98, vShore + slope.x * .4);
-        vec3 deep = mix(vec3(.012, .19, .26), vec3(.006, .032, .085), uNight);
-        vec3 bank = mix(vec3(.1, .5, .46), vec3(.02, .1, .15), uNight);
-        vec3 col = mix(deep, bank, shallow);
-        // 얕은 바닥의 빛 그물
-        float net = abs(sin(vPoint.x * 2.6 + slope.y * 26. + t * .5) + sin(vPoint.y * 2.9 - slope.x * 24. - t * .4));
-        col += (1. - smoothstep(0., .22, net)) * mix(.12, .5, shallow) * vec3(.30, .52, .42) * (1. - uNight) * .55;
+        float shore = vShore + .048 * waves.swell + .045 * (vnoise(vPoint * 1.36) - .5);
+        float shallow = smoothstep(.52, .96, shore);
+        vec3 deep = mix(vec3(.012, .20, .27), vec3(.006, .032, .085), uNight);
+        vec3 bank = mix(vec3(.1, .47, .39), vec3(.02, .1, .15), uNight);
+        vec3 light = mix(vec3(.88, 1., .89), vec3(1.04, .74, .5), uSunset);
+        light = mix(light, vec3(.06, .11, .18), uNight);
+        vec3 col = waterBed(vPoint, waves, shore, mix(deep, bank, shallow), light);
 
         vec3 bounce = reflect(-eye, n);
         float high = clamp(bounce.y, 0., 1.);
         vec3 sky = mix(vec3(.66, .84, .93), vec3(.16, .46, .82), sqrt(high));
         sky = mix(sky, mix(vec3(1., .54, .3), vec3(.36, .34, .62), sqrt(high)), uSunset);
         sky = mix(sky, mix(vec3(.09, .15, .32), vec3(.015, .03, .1), sqrt(high)), uNight);
-        col = mix(col, sky, fresnel);
+        col = mix(col, sky, fresnel * (0.80 - 0.37 * shallow));
 
         // 해와 달이 부서지는 윤슬
         vec3 lamp = normalize(vec3(.64, .84, .38));
@@ -112,10 +111,10 @@ export function createPondWater(ctx: SceneContext, plazaY: number): Mesh<BufferG
         }
         col += warm * vec3(1., .56, .2) * (.03 + .85 * uNight);
 
-        float lip = smoothstep(.955, .985, vShore + .012 * sin(vPoint.x * 5. + t * 1.4) + .012 * sin(vPoint.y * 6. - t));
-        col = mix(col, mix(vec3(.75, .93, .9), vec3(.12, .2, .3), uNight), lip * .35);
+        float lip = waterWash(shore, waves);
+        col = mix(col, mix(vec3(.86, .95, .92), vec3(.12, .2, .3), uNight), lip);
         col = mix(col, vec3(.72, .85, .93) * mix(1., .3, uNight), uSnow * .5);
-        gl_FragColor = vec4(col, mix(.95, .72, shallow) + .2 * fresnel);
+        gl_FragColor = vec4(col, mix(.90, .61, shallow) + .10 * fresnel);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

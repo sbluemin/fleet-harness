@@ -351,8 +351,6 @@ export interface ObjectiveStore {
     readonly handOff?: boolean;
   }): Objective;
   /** 사람이 이 임무의 기록을 모두 읽었다. 이미 읽었으면 쓰지 않는다. */
-  missionSeen(objectiveId: string, missionId: string): Objective;
-  missionRemove(objectiveId: string, missionId: string): Objective;
   memberAdd(objectiveId: string, input: { readonly role: string; readonly brief?: string; readonly launch?: MemberLaunch }, by: ObjectiveReviewer, markEdited?: boolean): Objective;
   memberPatch(objectiveId: string, memberId: string, patch: { readonly role?: string; readonly brief?: string | null; readonly launch?: MemberLaunch | null }): Objective;
   /**
@@ -371,7 +369,6 @@ export interface ObjectiveStore {
   storedCommanderNext(objectiveId: string): MemberNext | null;
   memberRemove(objectiveId: string, memberId: string): { readonly objective: Objective; readonly removed: StoredMember; readonly missionIds: readonly string[] };
   /** 간선 토글 — `from` 이 `to` 의 선행. 있으면 끊고 없으면 잇는다. */
-  edgeToggle(objectiveId: string, from: string, to: string, why?: string, desired?: boolean): { readonly objective: Objective; readonly linked: boolean; readonly changed: boolean };
   plan(objectiveId: string, input: PlanInput): Objective;
   setPlanning(objectiveId: string, planning: boolean): Objective;
   /**
@@ -1459,7 +1456,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     return rest;
   };
   const assignmentNoted = (objectiveId: string) => { options.onAssignment?.(objectiveId); };
-  const withoutEdge = (mission: StoredMission, id: string): StoredMission => ({ ...mission, prerequisites: mission.prerequisites.filter((edge) => edge.id !== id) });
   const proposalsOf = (stored: StoredObjective, input: readonly CriterionProposalInput[]): readonly ObjectiveCriterionProposal[] => {
     const criteria = stored.criteria ?? [];
     const added = input.filter((proposal) => "text" in proposal && !("revise" in proposal)).length;
@@ -2093,17 +2089,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         : next;
     })),
 
-    missionSeen: (objectiveId, missionId) => update(objectiveId, (stored) => {
-      const { at, mission } = missionOf(stored, missionId);
-      const count = mission.records?.length ?? 0;
-      return (mission.seen ?? 0) === count ? stored : replaceMission(stored, at, { ...mission, seen: count });
-    }, false),
-
-    missionRemove: (objectiveId, missionId) => update(objectiveId, (stored) => {
-      missionOf(stored, missionId);
-      return { ...stored, missions: stored.missions.filter((mission) => mission.id !== missionId).map((mission) => withoutEdge(mission, missionId)) };
-    }),
-
     memberAdd: (objectiveId, input, by, markEdited = false) => update(objectiveId, (stored) => {
       if ((stored.members?.length ?? 0) >= MAX_MEMBERS) throw new ObjectiveStoreError("too_many_members");
       const launch = canonicalStoredLaunch(input.launch);
@@ -2156,25 +2141,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const missionIds = found.missions.filter((mission) => mission.member === memberId).map((mission) => mission.id);
       const objective = update(objectiveId, (stored) => ({ ...stored, members: stored.members?.filter((member) => member.id !== memberId), missions: stored.missions.map((mission) => mission.member === memberId ? { ...withoutAssignment(mission), member: undefined, memberBy: undefined } : mission) }));
       return { objective, removed, missionIds };
-    },
-
-    edgeToggle(objectiveId, from, to, why, desired) {
-      let linked = false, changed = false;
-      const objective = update(objectiveId, (stored) => {
-        missionOf(stored, from);
-        const { at, mission } = missionOf(stored, to);
-        const exists = mission.prerequisites.some((edge) => edge.id === from);
-        linked = desired ?? !exists;
-        // 끌기의 잇기와 팝업의 끊기는 명시적 의도다. 오래된 화면·중복 요청도 반대 동작으로 바뀌지 않는다.
-        if (linked === exists) return stored;
-        changed = true;
-        // 사람이 간선을 직접 이으면 양 끝 모두 자리가 정해진 것으로 본다 — 끊는 것은 자리를 되돌리지 않는다.
-        if (!linked) return replaceMission(stored, at, withoutEdge(mission, from));
-        const fromAt = stored.missions.findIndex((candidate) => candidate.id === from);
-        const withFrom = replaceMission(stored, fromAt, placed(stored.missions[fromAt]!));
-        return replaceMission(withFrom, at, { ...placed(mission), prerequisites: [...mission.prerequisites, { id: from, why: why ?? "human" }] });
-      });
-      return { objective, linked, changed };
     },
 
     plan: (objectiveId, input) => {

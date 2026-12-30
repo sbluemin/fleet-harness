@@ -9,7 +9,6 @@ import { admiralObjectiveDetail } from "../../../features/admiral/host/objective
 import { createAdmiralFeature, createAdmiralFleet, createFleetServe } from "../../../features/admiral/host/index.js";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, commodoreErrorResponse, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
-import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { CONSOLE_ROSTER_MAX_ROW_MEMBERS, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, type ConsoleRosterActivity } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterRun, type RosterCommanderSource } from "../../../features/commodore/host/roster.js";
 import { livePersonHold, objectiveRowNoteKinds } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -47,7 +46,7 @@ import { OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER, parseObjectivePhoneHandoffHeader 
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
 import { createPresenceHub, type PresenceConnectionContext } from "../transport/presence-hub.js";
-import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
@@ -79,7 +78,7 @@ import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-m
 
 import { createFleetComputerUsePlatform } from "../../../features/computer-use/runtime/fleet-helper.js";
 import { DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_COMPUTER_USE_RELAY_PATH } from "@fleet-console/protocol/desktop";
-import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason } from "@fleet-console/protocol/desktop";
 import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessRegistry } from "@fleet-console/lifecycle";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createApprovalCore } from "@fleet-console/approval";
@@ -114,19 +113,18 @@ import { createRemoteHostStore } from "../../../features/remote-access/host/remo
 import { createRemoteIdentityStore, fingerprintsMatch } from "../../../features/remote-access/host/remote-identity.js";
 import { createRemoteJoinGuard } from "../../../features/remote-access/host/remote-join-guard.js";
 import { createAgentOptionsService } from "../../../features/settings/host/agent-options.js";
-import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, acknowledgmentMatches, createConsoleSettingsStore, createGlobalSettingsRouter, createSettingsDocumentRouter, effectiveRemoteAccessAdvertisedTuple, readArchiveRetentionDays, readExperimentSettings, type ConsoleRemoteAccessSettings, type ConsoleThemeId, type RemoteAccessSettingsChange } from "../../../features/settings/host/settings-domain.js";
+import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, acknowledgmentMatches, createConsoleSettingsStore, createGlobalSettingsRouter, createSettingsDocumentRouter, effectiveRemoteAccessAdvertisedTuple, readArchiveRetentionDays, readExperimentSettings, type ConsoleRemoteAccessSettings, type RemoteAccessSettingsChange } from "../../../features/settings/host/settings-domain.js";
 import { createConsoleReleaseNotesService, type ConsoleReleaseNotesService } from "../../../features/updates/host/release-notes/release-notes.js";
 import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from "../../../features/updates/host/update-apply.js";
 import { createConsoleUpdateCheckService, type ConsoleUpdateCheckService } from "../../../features/updates/host/update-check.js";
-import { createDeferredDeletionCoordinator, createDeletionRestoreRoute, type DeferredDeletionReceipt } from "../../../features/objectives/host/records/deferred-deletion.js";
+import { createDeferredDeletionCoordinator, createDeletionRestoreRoute } from "../../../features/objectives/host/records/deferred-deletion.js";
 import { deletionObjectiveRecords, STATE_VERSION, type DurableConsoleState } from "../../../features/objectives/host/records/durable-state.js";
 import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/commodore/host/theaters/theater-domain.js";
 
-import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
+import { DESKTOP_SHELL_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellRouter, createDesktopUpdateRouter, emptyDesktopShell, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
 import { isDesktopDevelopmentEnvironment, readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
 import { createConsoleServeLifecycle, type ConsoleServeLifecycle } from "./serve-lifecycle.js";
 import { createAgentProcessSpawner } from "./agent-process.js";
-import { createSystemFontsRouter, createSystemFontsService, type SystemFontsService } from "../shell/system-fonts.js";
 import { catalogEntry } from "../transport/catalog-entry.js";
 import { buildApiCatalog, type ApiCatalogEntry } from "../transport/api-catalog.js";
 import type { ConsoleHealth, ConsoleObserverStatus } from "../transport/console-contract-types.js";
@@ -134,8 +132,6 @@ import { CONSOLE_SECURITY_HEADERS, encodeSseData, isLoopbackRemoteAddress, start
 import { RouteRegistry, UpgradeRegistry } from "../transport/route-registry/registry.js";
 import { createRemoteSessionBindings } from "../transport/remote-session-bindings.js";
 import { createStaticConsoleHandler, hasStaticConsoleAssets } from "../transport/static-console.js";
-import type { DesktopShellUpdateCommandKind, DesktopShellUpdateCommandSnapshot, DesktopShellUpdateSnapshot } from "../shell/desktop-contract.js";
-import { listLocalConsoles } from "./local-consoles.js";
 import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
 import { createConsoleDataPaths } from "./paths.js";
 import { createConsoleFailureLog } from "./failure-log.js";
@@ -157,7 +153,6 @@ export interface ConsoleServerDeps {
   readonly releaseNotes?: ConsoleReleaseNotesService;
   readonly updateCheck?: ConsoleUpdateCheckService;
   readonly updateApply?: ConsoleUpdateApplyService;
-  readonly systemFonts?: SystemFontsService;
   /** 테스트가 Auto 포트 후보를 결정적으로 주입하는 경계. 반환값은 [min, maxExclusive) 범위다. */
   readonly remoteRandomInt?: (min: number, maxExclusive: number) => number;
   /**
@@ -319,8 +314,6 @@ const SERVER_TIMEOUT_MS = 30 * 60 * 1000;
 const LOCAL_REQUEST_LIFETIME: RequestLifetime = { isLive: () => true, touch: () => true };
 const ENDED_REQUEST_LIFETIME: RequestLifetime = { isLive: () => false, touch: () => false };
 const MAX_BODY_BYTES = 1024 * 1024;
-/** 앱 자체 업데이트 명령의 시효. */
-const SHELL_UPDATE_COMMAND_TTL_MS = 60_000;
 const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
@@ -451,17 +444,11 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     "/api/v1/remote-hosts/:hostId/probes",
     "Check whether a remembered console answers and still presents its pinned certificate.",
   ),
-  accessGet(
-    "/api/v1/local-consoles",
-    "List the consoles running on this machine that this one can point a window at.",
-  ),
   { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
   settingsStrictPost("/api/v1/computer-use/permission-request", "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently."),
-  settingsStrictPost("/api/v1/computer-use/stop", "Stop Computer Use and revoke session access."),
   settingsStrictPost(COMPUTER_USE_STOP_OPERATOR_PATH, "Stop one current Computer Use operator. Available on loopback and full remote mobile sessions; monitoring sessions are refused and other remote sessions get 404."),
   { method: "GET", path: "/api/v1/desktop/computer-capture", summary: "Read the window Computer Use is capturing.", category: "Desktop", gate: "loopback", transport: "http" },
   desktopLocalPost(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, "Capture a still of the current offscreen Computer Use window for the local Desktop."),
-  desktopLocalPost(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, "Replace the single in-memory still of the Computer Use window while a full remote device is watching. Only the local Desktop window may upload."),
   desktopPreviewGet(REMOTE_PREVIEW_STATE_PATH, "Read whether a Computer Use still is available for this full remote session, for a screen that subscribed after the event stream opened. Loopback is 404 and monitoring sessions are refused."),
   desktopPreviewGet(REMOTE_PREVIEW_FRAME_PATH, "Long-poll the latest Computer Use still for a full remote session. Loopback is 404 and monitoring sessions are refused."),
   observerGet("/api/v1/objective-use", "List the Objectives currently using the computer or the browser. Full remote mobile sessions also receive computerOperators without apps."),
@@ -475,7 +462,6 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   executionStrictPost("/api/v1/browser/objectives/:objectiveId/viewport", "Set the viewport preset or size of an Objective's browser."),
   executionStrictPost("/api/v1/browser/objectives/:objectiveId/inspect", "Describe the page element under a viewport coordinate."),
   executionGet("/api/v1/browser/objectives/:objectiveId/favicon", "Serve a tab's favicon through the Console (the page CSP allows no external images)."),
-  executionStrictPost("/api/v1/browser/objectives/:objectiveId/place", "Tell the Desktop shell where an Objective's native browser view sits in the window."),
   { method: "GET", path: DESKTOP_BROWSER_PATH, summary: "Read native browser views for the single managing Desktop. Remote listeners and other shells are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
   desktopLockedStream(DESKTOP_BROWSER_EVENTS_PATH, "Stream native browser view snapshots to the managing Desktop only."),
   desktopRelayPost(DESKTOP_BROWSER_RELAY_PATH, "Return CDP results, events, and view sizes from the managing Desktop's native browser views."),
@@ -488,11 +474,8 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   executionStrictPost("/api/v1/browser/chrome/copy", "Copy the prepared Chrome extension folder path on the managing Desktop."),
   desktopLockedStream(DESKTOP_COMPUTER_USE_EVENTS_PATH, "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process."),
   desktopRelayPost(DESKTOP_COMPUTER_USE_RELAY_PATH, "Return the managing Desktop hello and Computer Use helper output and exits for the live channel; other channels are refused."),
-  desktopRelayPost(DESKTOP_BROWSER_FRAME_PATH, "Replace the single latest JPEG frame for one watched browser view. Only the managing Desktop may upload."),
   executionGet(DESKTOP_BROWSER_VIEWER_PATH, "Read the Fleet Browser projection (spaces, tabs, control, prompts, execution host) for a Desktop shell that does not manage this Console. Remote control is marked only for a qualified remote Desktop."),
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
-  executionGet("/api/v1/browser/viewer/frame", "Long-poll the latest JPEG of one open tab for a view-only Desktop shell."),
-  { method: "POST", path: "/api/v1/browser/viewer/unwatch", summary: "Stop view-only capture for one tab immediately.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: EVENTS_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the unified console real-time events stream.", category: "Observer", gate: "origin-strict", transport: "http" },
   { method: "GET", path: EVENTS_WS_PATH, summary: "Open the unified console real-time events WebSocket carrying objective, commodore, approval, settings, browser, and agent session events.", category: "Observer", gate: "one-use-ticket", transport: "websocket" },
   { method: "POST", path: REMOTE_STREAM_VIEWER_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the shared remote stream viewer transport.", category: "Desktop", gate: "origin-strict", transport: "http" },
@@ -521,7 +504,6 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
 ];
 
 export const REMOTE_HOSTS_PATH = "/api/v1/remote-hosts";
-export const LOCAL_CONSOLES_PATH = "/api/v1/local-consoles";
 
 /** 사람에게 넘긴 기준·검토·후속 가운데 아직 서 있는 것. 가장 이른 시각이 사이드바의 `personTurnAt` 이다. */
 function rosterPersonHolds(objective: Objective) {
@@ -807,16 +789,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const remotePreview = new RemotePreviewHub({
     onViewersChanged: () => broadcastRemotePreviewViewers(),
   });
-  const desktopThemeSseSubscribers = new Map<http.ServerResponse, string | null>();
-  /** 지금 Windows 캡션 버튼 바탕을 투명으로 띄워 둔 셸 주인('local' 또는 원격 세션 핸들). */
-  const desktopTransparentOverlayOwners = new Set<string>();
-  /**
-   * 셸 자신의 갱신 — 상태는 셸이 게시하고 창이 읽으며, 명령은 창이 보내고 셸이 읽는다. 두 방향 모두
-   * 소유자별로 갈라 담는다. 원격 Desktop이 붙어 있으면 두 창은 서로 다른 기계의 앱을 말하고 있다.
-   */
-  const desktopShellUpdateCommandSseSubscribers = new Map<http.ServerResponse, string>();
-  /** 창 조작 명령 구독 — 응답마다 그 셸의 주인. 명령은 걸어 두지 않으므로 지금 붙은 셸만 듣는다. */
-  const desktopWindowCommandSseSubscribers = new Map<http.ServerResponse, string>();
   /**
    * 관리하지 않는 Desktop 의 브라우저 투영 구독.
    * `fullDesktop` 은 접속 당시의 원격 Electron full 세션이고, 조작 자격은 셸 능력을 매 프레임에 다시 본다.
@@ -977,12 +949,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 서로 다른 기계를 가리키고 있어 덮어쓸 관계가 아니다.
    */
   const desktopShellsByOwner = new Map<string | "local", DesktopShellSnapshot>();
-  const desktopShellUpdatesByOwner = new Map<string | "local", DesktopShellUpdateSnapshot>();
-  /**
-   * 걸어 둔 명령은 붙는 구독자마다 다시 들려주므로 시효가 있어야 한다 — 없으면 한참 뒤에 붙은 셸이
-   * 사용자가 잊은 명령으로 앱을 재시작한다. Console 위임 요청과 같은 이유, 같은 시효다.
-   */
-  const desktopShellUpdateCommandsByOwner = new Map<string | "local", { readonly snapshot: DesktopShellUpdateCommandSnapshot; readonly at: number }>();
   // 창을 들고 있는 Desktop이 게시하는 호스트 목록. 브라우저 단독이면 비어 있다.
   let unsubscribeUpdateCheckChanges = updateCheck.onChange?.(() => {
     broadcastUpdateAvailable();
@@ -1642,10 +1608,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isRemoteAccessOwner: isLoopbackListener,
     readJsonBody,
     writeJson,
-    onThemeChanged: broadcastDesktopThemeChanged,
     onExperimentsChanged: async (next) => {
-      // 「대화 중심 화면」은 Desktop 의 신호등·캡션 띠 자리를 바꾼다 — 테마 이벤트로 셸에 알린다.
-      broadcastDesktopThemeChanged(consoleSettingsStore.load().general?.theme ?? "dark");
       if (!next.computerUse) await computerUse.stop();
       theWorldPresenceEnabled = next.theWorld === true;
       if (!theWorldPresenceEnabled) {
@@ -1669,36 +1632,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     onRemoteAccessChanged: (change) => reconcileRemoteAccess(change),
   });
-  const desktopThemeRouter = createDesktopThemeRouter({
-    getTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
-    getFonts: () => resolveConsoleFonts(consoleSettingsStore.load()),
-    isTransparentOverlay: (req) => {
-      const owner = shellOwnerOf(req);
-      return owner !== null && desktopTransparentOverlayOwners.has(owner);
-    },
-    setTransparentOverlay: (req, transparent) => {
-      const owner = shellOwnerOf(req);
-      if (owner === null) return;
-      setDesktopTransparentOverlay(owner, transparent);
-    },
-    readJsonBody,
-    isAuthorized: isExactConsoleOrigin,
-    writeJson,
-    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
-    subscribe: (req, res, snapshot) => {
-      const owner = shellOwnerOf(req);
-      res.writeHead(200, withSecurityHeaders({
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-      }));
-      res.write(":connected\n\n");
-      res.write(encodeSseData(DESKTOP_THEME_EVENT, snapshot));
-      desktopThemeSseSubscribers.set(res, owner);
-      startSseKeepaliveLifecycle(res, () => {
-        desktopThemeSseSubscribers.delete(res);
-      });
-    },
-  });
   const desktopUpdateRouter = createDesktopUpdateRouter({
     isAuthorized: isExactConsoleOrigin,
     writeJson,
@@ -1717,43 +1650,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 스크린샷이 relay 에 실리므로 그 몸은 일반 JSON 한도보다 크게 받는다.
    */
   const desktopBrowserRouter = createBrowserDesktopRouter({ desktopEngine, browserService, desktopBrowserSseSubscribers, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData });
-  const desktopShellUpdateRouter = createDesktopShellUpdateRouter({
-    getUpdate: (req) => {
-      const owner = shellOwnerOf(req);
-      return (owner === null ? undefined : desktopShellUpdatesByOwner.get(owner)) ?? emptyDesktopShellUpdate();
-    },
-    setUpdate: (req, snapshot) => {
-      const owner = shellOwnerOf(req);
-      if (owner === null) return;
-      desktopShellUpdatesByOwner.set(owner, snapshot);
-      broadcastDesktopShellUpdate(owner, snapshot);
-    },
-    getCommand: (req) => {
-      const owner = shellOwnerOf(req);
-      return owner === null ? emptyDesktopShellUpdateCommand() : readDesktopShellUpdateCommand(owner);
-    },
-    requestCommand: (req, command) => {
-      const owner = shellOwnerOf(req);
-      if (owner === null) return;
-      publishDesktopShellUpdateCommand(owner, command);
-    },
-    isAuthorized: isExactConsoleOrigin,
-    readJsonBody,
-    subscribeCommand: (req, res, snapshot) => {
-      const owner = shellOwnerOf(req);
-      if (owner === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
-      openDesktopSse(res, DESKTOP_SHELL_UPDATE_COMMAND_EVENT, snapshot);
-      desktopShellUpdateCommandSseSubscribers.set(res, owner);
-      startSseKeepaliveLifecycle(res, () => { desktopShellUpdateCommandSseSubscribers.delete(res); });
-    },
-    writeJson,
-    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
-  });
   const desktopShellRouter = createDesktopShellRouter({
-    getShell: (req) => {
-      const owner = shellOwnerOf(req);
-      return (owner === null ? undefined : desktopShellsByOwner.get(owner)) ?? emptyDesktopShell();
-    },
     isAuthorized: (req) => isExactConsoleOrigin(req) || isManagingDesktopProcess(req),
     readJsonBody,
     onPublished: (req) => {
@@ -1786,48 +1683,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   let screenRecordingPermissionReason: DesktopScreenPermissionReason | null = null;
   const desktopScreenPermissionRouter = createDesktopScreenPermissionRouter({
-    getReason: () => screenRecordingPermissionReason,
     setReason: (reason) => {
       if (screenRecordingPermissionReason === reason) return;
       screenRecordingPermissionReason = reason;
       logComputerCapture({ captureReason: "screen_permission", unavailableReason: reason ?? "none" });
     },
     isLoopback: isLoopbackListener,
-    isAuthorized: isSameOriginConsoleRead,
     isShellReport: (req) => isExactConsoleOrigin(req) && req.headers["user-agent"] === DESKTOP_SCREEN_PERMISSION_REPORT_AGENT && req.headers["sec-fetch-site"] === undefined,
     readJsonBody,
-    writeJson,
-    writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
-  });
-  const desktopWindowCommandRouter = createDesktopWindowCommandRouter({
-    isAuthorized: isExactConsoleOrigin,
-    readJsonBody,
-    requestCommand: (req, command, spaceId) => {
-      const owner = shellOwnerOf(req);
-      if (owner === null) return;
-      // 권한 요청은 Computer Use가 조작하는 이 기계의 셸에만, 실제로 그 사유로 공유가 막혀 있을 때만 보낸다.
-      if (command === "request-accessibility-permission") {
-        const admitted = owner === "local" && computerUse.captureUnavailabilities().some((entry) => entry.reason === "accessibility_permission_required");
-        logComputerCapture({ captureReason: "accessibility_request", admitted });
-        if (!admitted) return;
-      }
-      // 설정 열기도 사람이 누른 명령이 이 기계에 닿을 때만, Desktop이 보고한 화면 기록 사유가 있을 때만 보낸다.
-      if (command === "open-screen-recording-settings") {
-        const admitted = owner === "local" && screenRecordingPermissionReason === "screen_recording_permission_required";
-        logComputerCapture({ captureReason: "screen_recording_settings", admitted });
-        if (!admitted) return;
-      }
-      // 새로 적재된 화면은 '더 월드'가 닫힌 채 시작하므로, 이전 화면이 남긴 투명 오버레이가 있으면 여기서 걷는다.
-      if (command === "console-ready") setDesktopTransparentOverlay(owner, false);
-      publishDesktopWindowCommand(owner, command, spaceId);
-    },
-    subscribe: (req, res) => {
-      const owner = shellOwnerOf(req);
-      if (owner === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
-      openDesktopSse(res, DESKTOP_WINDOW_COMMAND_EVENT, { command: null });
-      desktopWindowCommandSseSubscribers.set(res, owner);
-      startSseKeepaliveLifecycle(res, () => { desktopWindowCommandSseSubscribers.delete(res); });
-    },
     writeJson,
     writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
   });
@@ -1837,17 +1700,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     readJsonBody,
     writeJson,
   });
-  const systemFontsRouter = createSystemFontsRouter({
-    systemFonts: deps.systemFonts ?? createSystemFontsService(),
-    writeJson,
-  });
   const objectiveRecordsRouter = createObjectiveRecordsRouter({
     store: objectiveRecords,
     isAuthorized: isTerminalAuthorized,
     readJsonBody,
     writeJson,
     persist: persistDurableState,
-    deleteObjective: (objectiveId): DeferredDeletionReceipt | null => deletionCoordinator.deleteObjective(objectiveId),
     isPendingDeletion: (objectiveId) => deletionCoordinator.hasPendingObjective(objectiveId),
     sensitiveFields: CORE_AGENT_SENSITIVE_FIELDS,
     executionModeOf: (id) => objectives?.executionModeOf(id),
@@ -1888,8 +1746,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 구 앱 SSE 호환 전용.
       const publishedShell = shellOwner === null ? undefined : desktopShellsByOwner.get(shellOwner);
       if (publishedShell !== undefined) writeConsoleEvent(subscriber, DESKTOP_SHELL_EVENT, publishedShell);
-      const publishedShellUpdate = shellOwner === null ? undefined : desktopShellUpdatesByOwner.get(shellOwner);
-      if (publishedShellUpdate !== undefined) writeConsoleEvent(subscriber, DESKTOP_SHELL_UPDATE_EVENT, publishedShellUpdate);
       // 다른 화면이 붙어도 엔진 호스트와 탭은 그대로다. 가용성만 다시 알린다.
       if (!consoleEventSubscribers.has(subscriber)) return;
       browserService.reconcile();
@@ -1940,7 +1796,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       return true;
     }
     if (await settingsDocumentRouter(ctx)) return true;
-    if (await systemFontsRouter(ctx)) return true;
     return globalSettingsRouter(ctx);
   });
   const remotePreviewRouter = createRemotePreviewRouter({
@@ -2230,7 +2085,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * Desktop 이 원격에서 건너와 이 콘솔의 탭을 자기 창에 그리는 길이 바로 이 경로다. 쓰기는 Origin 을 요구한다.
    */
   routeRegistry.register("/api/v1/browser", createBrowserRouter({
-    browserService, desktopEngine, browserMcp, chrome, sharedNotice: chromeMcp.sharedNotice, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
+    browserService, browserMcp, chrome, sharedNotice: chromeMcp.sharedNotice, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
     surfaceMode: (req) => surfaceModeOfRequest(req),
     isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
     isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),
@@ -2284,12 +2139,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   routeRegistry.register("/api/v1/desktop", async (context) => {
     if (await updateManagerRoutes(context)) return true;
     if (await desktopBrowserRouter(context)) return true;
-    if (await desktopShellUpdateRouter(context)) return true;
     if (await desktopShellRouter(context)) return true;
     if (await desktopScreenPermissionRouter(context)) return true;
-    if (await desktopWindowCommandRouter(context)) return true;
-    if (desktopUpdateRouter(context)) return true;
-    return desktopThemeRouter(context);
+    return desktopUpdateRouter(context);
   });
 
   // 요청과 업그레이드가 같은 Host 경계를 쓰도록 판정을 한 곳에 둔다.
@@ -2531,10 +2383,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     if (pathname === REMOTE_HOSTS_PATH || pathname.startsWith(`${REMOTE_HOSTS_PATH}/`)) {
       runAsyncBooleanHandler(handleRemoteHosts(req, res, pathname), res);
-      return;
-    }
-    if (pathname === LOCAL_CONSOLES_PATH) {
-      runAsyncBooleanHandler(handleLocalConsoles(req, res), res);
       return;
     }
     runAsyncBooleanHandler(routeRegistry.handle({ req, res, pathname }), res, () => {
@@ -3527,59 +3375,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
   }
 
-  function broadcastDesktopThemeToOwner(owner: string): void {
-    if (desktopThemeSseSubscribers.size === 0) return;
-    settleRemoteExpiry();
-    const theme = consoleSettingsStore.load().general?.theme ?? "dark";
-    const fonts = resolveConsoleFonts(consoleSettingsStore.load());
-    const data = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, {
-      transparentOverlay: desktopTransparentOverlayOwners.has(owner),
-    }));
-    for (const [res, subscriberOwner] of [...desktopThemeSseSubscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        desktopThemeSseSubscribers.delete(res);
-        continue;
-      }
-      if (subscriberOwner !== owner) continue;
-      try {
-        res.write(data);
-      } catch {
-        desktopThemeSseSubscribers.delete(res);
-      }
-    }
-  }
-
-  function setDesktopTransparentOverlay(owner: string, transparent: boolean): void {
-    const changed = transparent
-      ? !desktopTransparentOverlayOwners.has(owner) && (desktopTransparentOverlayOwners.add(owner), true)
-      : desktopTransparentOverlayOwners.delete(owner);
-    if (changed) broadcastDesktopThemeToOwner(owner);
-  }
-
-  function broadcastDesktopThemeChanged(theme: ConsoleThemeId): void {
-    if (desktopThemeSseSubscribers.size === 0) return;
-    settleRemoteExpiry();
-    const fonts = resolveConsoleFonts(consoleSettingsStore.load());
-    const defaultData = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts));
-    let transparentData: string | null = null;
-    for (const [res, owner] of [...desktopThemeSseSubscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        desktopThemeSseSubscribers.delete(res);
-        continue;
-      }
-      try {
-        if (owner !== null && desktopTransparentOverlayOwners.has(owner)) {
-          transparentData ??= encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, { transparentOverlay: true }));
-          res.write(transparentData);
-        } else {
-          res.write(defaultData);
-        }
-      } catch {
-        desktopThemeSseSubscribers.delete(res);
-      }
-    }
-  }
-
   /**
    * 원격 구독자가 섞일 수 있는 방송 앞에서 만료를 지금 시각으로 판정한다. 레지스트리의 만료 시계는
    * 기기가 잠들었다 깨면 늦게 울린다 — 그 사이 끝난 세션에 프레임이 나가지 않게, 만료된 세션의
@@ -3590,78 +3385,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     access.prune();
   }
 
-  function openDesktopSse(res: http.ServerResponse, event: string, snapshot: unknown): void {
-    res.writeHead(200, withSecurityHeaders({
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-    }));
-    res.write(":connected\n\n");
-    res.write(encodeSseData(event, snapshot));
-  }
-
-  function broadcastDesktopShellUpdate(owner: string | "local", snapshot: DesktopShellUpdateSnapshot): void {
-    broadcastConsoleEvent(
-      DESKTOP_SHELL_UPDATE_EVENT,
-      snapshot,
-      (subscriber) => subscriber.transport === "sse" && (subscriber.audience === "local" ? "local" : subscriber.sessionHandle) === owner,
-    );
-  }
-
   /**
-   * 한 셸 주인이 남긴 것을 한꺼번에 잊는다 — 게시한 집 주소, 그 셸의 갱신 상태, 걸어 둔 갱신 명령.
+   * 한 셸 주인이 남긴 것을 한꺼번에 잊는다 — 게시한 집 주소.
    * 세션 회수·페어링 회수·축출·원격 중지가 모두 이 문을 지나므로 셋이 갈라질 수 없다.
    */
   function forgetShellOwner(owner: string | "local"): void {
     desktopShellsByOwner.delete(owner);
-    desktopShellUpdatesByOwner.delete(owner);
-    desktopShellUpdateCommandsByOwner.delete(owner);
-    desktopTransparentOverlayOwners.delete(owner);
-  }
-
-  function readDesktopShellUpdateCommand(owner: string | "local"): DesktopShellUpdateCommandSnapshot {
-    const pending = desktopShellUpdateCommandsByOwner.get(owner);
-    if (pending === undefined) return emptyDesktopShellUpdateCommand();
-    if (Date.now() - pending.at <= SHELL_UPDATE_COMMAND_TTL_MS) return pending.snapshot;
-    desktopShellUpdateCommandsByOwner.delete(owner);
-    return emptyDesktopShellUpdateCommand();
-  }
-
-  function publishDesktopShellUpdateCommand(owner: string | "local", command: DesktopShellUpdateCommandKind): void {
-    const snapshot: DesktopShellUpdateCommandSnapshot = { command, commandId: `${Date.now()}-${crypto.randomUUID()}` };
-    desktopShellUpdateCommandsByOwner.set(owner, { snapshot, at: Date.now() });
-    if (desktopShellUpdateCommandSseSubscribers.size === 0) return;
-    settleRemoteExpiry();
-    const data = encodeSseData(DESKTOP_SHELL_UPDATE_COMMAND_EVENT, snapshot);
-    for (const [res, subscriber] of [...desktopShellUpdateCommandSseSubscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        desktopShellUpdateCommandSseSubscribers.delete(res);
-        continue;
-      }
-      if (subscriber !== owner) continue;
-      try {
-        res.write(data);
-      } catch {
-        desktopShellUpdateCommandSseSubscribers.delete(res);
-      }
-    }
-  }
-
-  function publishDesktopWindowCommand(owner: string | "local", command: DesktopWindowCommand, spaceId?: string): void {
-    if (desktopWindowCommandSseSubscribers.size === 0) return;
-    settleRemoteExpiry();
-    const data = encodeSseData(DESKTOP_WINDOW_COMMAND_EVENT, { command, ...(spaceId !== undefined ? { spaceId } : {}) });
-    for (const [res, subscriber] of [...desktopWindowCommandSseSubscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        desktopWindowCommandSseSubscribers.delete(res);
-        continue;
-      }
-      if (subscriber !== owner) continue;
-      try {
-        res.write(data);
-      } catch {
-        desktopWindowCommandSseSubscribers.delete(res);
-      }
-    }
   }
 
   function persistDurableState(): void {
@@ -3756,7 +3485,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel, onPairingRevoked: (pairingId) => presenceHub.revokePairing(pairingId) });
 
-  const { handleRemoteHosts, handleLocalConsoles } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
+  const { handleRemoteHosts } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
 
   const returnedServer: ConsoleServer = {
     host,
@@ -4431,7 +4160,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // A listener stop ends live sessions, but unused grants remain valid unless public identity changes.
     // 그 종료 신호가 세션별 채널과 셸 상태를 걷는다. 아래 루프는 세션 없이 남은 원격 셸 상태의 잔여분이다.
     access.revokeSessions("remote");
-    for (const owner of new Set([...desktopShellsByOwner.keys(), ...desktopTransparentOverlayOwners])) {
+    for (const owner of [...desktopShellsByOwner.keys()]) {
       if (owner === "local") continue;
       forgetShellOwner(owner);
     }

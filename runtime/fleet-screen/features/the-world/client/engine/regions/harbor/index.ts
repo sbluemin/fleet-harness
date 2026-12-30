@@ -33,7 +33,7 @@ const nearDrawnAt = new WeakMap<RegionStageContext, number>();
 
 function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
-  const sea = createSeaSurface(ctx.uniforms);
+  const sea = createSeaSurface(ctx);
   const paint = createPaintMaterial(ctx.uniforms);
   const { geometry: seaGeometry, outerCount } = createFarSeaGeometry();
   const { geometry: skylineGeometry, towerCount } = createSkylineGeometry();
@@ -99,7 +99,7 @@ function plantTrees(ctx: RegionStageContext, root: Group): void {
 
 function createNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
-  const sea = createSeaSurface(ctx.uniforms);
+  const sea = createSeaSurface(ctx);
   const paint = createPaintMaterial(ctx.uniforms);
   for (const geometry of [createWharfGeometry(ctx.groundHeight), createCapeGeometry(ctx.groundHeight), createBeachGeometry(ctx.groundHeight)]) {
     const mesh = new Mesh(geometry, paint);

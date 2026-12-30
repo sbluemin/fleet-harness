@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-history.js";
-import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopRecordCommand, type DesktopRecordReply } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopRecordCommand, type DesktopRecordReply } from "@fleet-console/protocol/desktop";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { BaseWindow, WebContentsView } from "electron";
 import { createHiddenBrowserParkingHost, parkedNativeBounds } from "../src/shell-window.js";
@@ -281,16 +281,11 @@ describe("managed browser auth and on-demand frames", () => {
   it("sends the lock token and access path, tracks watch lifecycle for unified GPU streaming without legacy HTTP frame posts or beginFrameSubscription", async () => {
     let lifetime: DesktopBrowserSnapshot = { generation: 1, epoch: "life", views: [view("view-1")], commands: [{ id: 1, viewId: "view-1", method: "Runtime.evaluate", params: {} }] };
     const relays: DesktopBrowserRelay[] = [];
-    const legacyFramePosts: string[] = [];
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const headerOf = (init?: RequestInit): Headers => new Headers(init?.headers);
     const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const url = new URL(String(input));
       if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) { relays.push(JSON.parse(String(init?.body))); return new Response(null, { status: 204 }); }
-      if (url.pathname === DESKTOP_BROWSER_FRAME_PATH) {
-        legacyFramePosts.push(url.pathname);
-        return new Response(null, { status: 204 });
-      }
       if (url.pathname === DESKTOP_BROWSER_PATH || url.pathname === DESKTOP_BROWSER_EVENTS_PATH) {
         expect(headerOf(init).get("authorization")).toBe("Bearer lock-token");
         expect(headerOf(init).get(DESKTOP_BROWSER_OWNER_HEADER)).toBe("owner-1");
@@ -351,7 +346,6 @@ describe("managed browser auth and on-demand frames", () => {
     expect(created[0]!.frameSubs).toEqual({ begin: 0, end: 0 });
     expect(created[0]!.commands).not.toContain("Page.startScreencast");
     expect(captureCalls).toHaveLength(0);
-    expect(legacyFramePosts).toHaveLength(0);
 
     // 감시 종료 시 onWatch(false) 및 파일 선택기 해제를 알린다.
     publish({ ...lifetime, generation: 3, watchedViewIds: [] });
@@ -370,21 +364,15 @@ describe("managed browser auth and on-demand frames", () => {
     expect(shell.remove).toHaveBeenCalledWith(nativeViews[0]);
     expect(closedViews).toEqual(["view-1"]);
     await vi.waitFor(() => expect(relays.flatMap((relay) => relay.detached ?? [])).toContain("view-1"));
-    expect(legacyFramePosts).toHaveLength(0);
     views.stop();
   });
 
   it("drives shared JPEG fallback via setStreamJpegFallback with initial static frame and CDP screencast without HTTP frame posts", async () => {
     let lifetime: DesktopBrowserSnapshot = { generation: 1, epoch: "life", views: [view("view-1")], commands: [] };
-    const legacyFramePosts: string[] = [];
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
     const fetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
       const url = new URL(String(input));
       if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) return new Response(null, { status: 204 });
-      if (url.pathname === DESKTOP_BROWSER_FRAME_PATH) {
-        legacyFramePosts.push(url.pathname);
-        return new Response(null, { status: 204 });
-      }
       if (url.pathname === DESKTOP_BROWSER_PATH) return Response.json(lifetime);
       if (url.pathname === DESKTOP_BROWSER_EVENTS_PATH) {
         const frame = new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`);
@@ -515,7 +503,6 @@ describe("managed browser auth and on-demand frames", () => {
       // 감시가 끝나면 폴백 스크린캐스트도 즉시 멈추고 구 HTTP POST 는 0회다.
       publish({ ...lifetime, generation: 3, watchedViewIds: [] });
       await vi.waitFor(() => expect(created[0]!.commands.filter((method) => method === "Page.stopScreencast")).toHaveLength(2));
-      expect(legacyFramePosts).toHaveLength(0);
       for (const fire of [...timers]) fire();
       expect(visible).toHaveBeenLastCalledWith(false);
       expect(focusStates()).toEqual([true, false]);

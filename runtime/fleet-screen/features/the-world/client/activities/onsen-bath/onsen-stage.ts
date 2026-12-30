@@ -69,12 +69,19 @@ function createRippleTexture(): CanvasTexture {
   if (g) {
     const ring = g.createRadialGradient(64, 64, 34, 64, 64, 63);
     ring.addColorStop(0, "rgba(255,255,255,0)");
-    ring.addColorStop(0.22, "rgba(255,255,255,0.28)");
-    ring.addColorStop(0.4, "rgba(255,255,255,0.04)");
-    ring.addColorStop(0.74, "rgba(255,255,255,1)");
+    ring.addColorStop(0.22, "rgba(255,255,255,0.24)");
+    ring.addColorStop(0.46, "rgba(194,235,239,0.04)");
+    ring.addColorStop(0.7, "rgba(255,255,255,0.53)");
     ring.addColorStop(1, "rgba(255,255,255,0)");
     g.fillStyle = ring;
     g.fillRect(0, 0, 128, 128);
+    g.lineCap = "round";
+    g.lineWidth = 2.5;
+    g.strokeStyle = "rgba(255,255,255,0.72)";
+    g.setLineDash([8, 4, 13, 17, 21, 5, 6, 19]);
+    g.beginPath();
+    g.ellipse(64, 64, 55, 56, 0, 0, 2 * Math.PI);
+    g.stroke();
   }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -123,6 +130,7 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
     });
     const mesh = new Mesh(rippleGeo, mat);
     soakFxGroup.add(mesh);
+    mesh.rotation.y = i * 2.4;
     rippleMaterials.push(mat);
     rippleMeshes.push(mesh);
   }

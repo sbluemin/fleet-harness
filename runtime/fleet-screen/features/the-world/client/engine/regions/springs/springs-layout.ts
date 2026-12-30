@@ -10,6 +10,8 @@ export const POOLS = [
 export const SPOUT_REACH = 2.52;
 
 export const DECK = { x: 4, z: 23, width: 9, depth: 10, y: 2.21 };
+/** 정자 물통은 탕과 수면만 공유한다. */
+export const PAIL_WATER = { x: DECK.x - 3.2, z: DECK.z - 4.1, r: 0.345, level: DECK.y + 0.6075 };
 export const POSTS = [-3.6, 3.6].flatMap(dx => [-3.4, 3.4].map(dz => ({
   x: DECK.x + dx, z: DECK.z + dz, r: 0.3,
 })));

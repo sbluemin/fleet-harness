@@ -25,7 +25,7 @@ export interface BrowserRemoteStreamAdapter {
 }
 
 interface ActiveViewWatch {
-  release: (lease: boolean) => void;
+  release: () => void;
   unsubscribeClose: () => void;
   quality: RemoteStreamQuality;
   remote: boolean;
@@ -50,7 +50,7 @@ export function createBrowserRemoteStreamAdapter(
     if (!entry) return;
     watches.delete(viewId);
     try { entry.unsubscribeClose(); } catch { /* already closed */ }
-    try { entry.release(false); } catch { /* engine already closed */ }
+    try { entry.release(); } catch { /* engine already closed */ }
   }
 
   const adapter: RemoteStreamChannelAdapter = {
@@ -90,9 +90,8 @@ export function createBrowserRemoteStreamAdapter(
       const existing = watches.get(viewId);
       if (!existing) {
         const release = desktopEngine.acquireWatch(viewId, { quality: demand.quality, remote: hasRemote });
-        const unsubscribeClose = desktopEngine.subscribeStream(
+        const unsubscribeClose = desktopEngine.onViewClosed(
           viewId,
-          () => undefined,
           () => {
             releaseWatch(viewId);
             hub.endTarget(
@@ -112,7 +111,7 @@ export function createBrowserRemoteStreamAdapter(
         existing.release = nextRelease;
         existing.quality = demand.quality;
         existing.remote = hasRemote;
-        try { prevRelease(false); } catch { /* engine already closed */ }
+        try { prevRelease(); } catch { /* engine already closed */ }
       }
     },
   };

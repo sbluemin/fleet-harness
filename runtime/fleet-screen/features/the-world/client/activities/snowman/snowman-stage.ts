@@ -19,6 +19,7 @@ import {
   type ShellMeshKind,
   type SnowmanDecoration,
 } from "./snowman-logic.js";
+import { WATER_NOISE_GLSL } from "../../engine/water-shaders.js";
 import { worldAsset } from "../../world-assets.js";
 
 export interface SnowmanStageDeps {
@@ -106,7 +107,7 @@ export function createSnowmanStage(deps: SnowmanStageDeps): SnowmanStageHandle {
   );
   const matPuddle = trackMat(
     new MeshStandardMaterial({
-      color: 0x7ec8f0,
+      color: 0x85d2d6,
       roughness: 0.1,
       metalness: 0.2,
       transparent: true,
@@ -114,6 +115,24 @@ export function createSnowmanStage(deps: SnowmanStageDeps): SnowmanStageHandle {
       depthWrite: false,
     }),
   );
+
+  // 녹은 눈은 땅이 그대로 비칠 만큼 얇다. 잔물결 기울기만 반사에 더한다.
+  const meltTime = { value: 0 };
+  matPuddle.customProgramCacheKey = () => "snowman-meltwater";
+  matPuddle.onBeforeCompile = shader => {
+    shader.uniforms["uMeltTime"] = meltTime;
+    shader.vertexShader = `varying vec2 vMelt;
+${shader.vertexShader}`
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n vMelt = position.xz;");
+    shader.fragmentShader = `varying vec2 vMelt;
+      uniform float uMeltTime;
+      ${WATER_NOISE_GLSL}
+      ${shader.fragmentShader}`.replace("#include <normal_fragment_maps>", /* glsl */ `
+        #include <normal_fragment_maps>
+        vec2 ripple = waveNoise(vMelt * 5.0 + vec2(uMeltTime * 0.64, -uMeltTime * 0.37)).yz;
+        normal = normalize(normal + mat3(viewMatrix) * vec3(ripple.x, 0.0, ripple.y) * 0.056);
+      `);
+  };
 
   // ── 1. 미완성 눈더미 (눈 오는 날 만들기 전) ──
   const moundGroup = new Group();
@@ -399,6 +418,7 @@ export function createSnowmanStage(deps: SnowmanStageDeps): SnowmanStageHandle {
       const puddleGrow = Math.min(1, m * 1.6);
       const puddleEvap = m > 0.80 ? Math.max(0, 1 - (m - 0.80) / 0.20) : 1;
       puddle.scale.setScalar(0.35 + puddleGrow * 0.92);
+      meltTime.value = frame.elapsed;
       matPuddle.opacity = 0.56 * puddleGrow * puddleEvap;
 
       // 녹는 물방울 반짝임

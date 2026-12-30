@@ -259,9 +259,6 @@ describe("own-screen remote browser shell", () => {
         headers: new Headers(request.headers),
         body,
       });
-      if (target.contractPath === "/api/v1/browser/viewer/stream") {
-        return new Response("not found", { status: 404 });
-      }
       if (target.contractPath === "/api/v1/browser/viewer/chrome") {
         return new Response(JSON.stringify(viewerSnapshot(true)), {
           status: 200,
@@ -581,7 +578,6 @@ describe("own-screen remote browser shell", () => {
     const makeFetch = () =>
       (async (input: string | URL | Request, init?: RequestInit) => {
         const href = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        if (href.includes("/viewer/stream")) return new Response("not found", { status: 404 });
         if (href.includes("/frame")) {
           return new Promise<Response>((_resolve, reject) => {
             const abort = () => reject(new DOMException("aborted", "AbortError"));

@@ -78,9 +78,12 @@ export const marshGround: RegionGround = {
   },
   meadow: (x, z) => smooth((Math.hypot(x, z) - 58) / 14) * 0.84,
   tint(x, z, y, out) {
-    if (y < WATER) out.setHex(0x168f98);
-    else if (y < WATER + 0.46) out.setHex(0xd9bd77);
-    else {
+    if (y < WATER + 0.46) {
+      // Wet sand continues under the translucent fringe without a hard turquoise step.
+      const dry = smooth((y - WATER + 0.19) / 0.52);
+      const wet = smooth((y - WATER + 0.8) / 0.56);
+      out.setRGB(0.008 + 0.24 * wet + 0.44 * dry, 0.27 + 0.24 * dry, 0.31 - 0.13 * wet + 0.007 * dry);
+    } else {
       const wave = Math.sin(0.11 * x + 0.07 * z + Math.cos(0.08 * z) * 1.4) * 0.65
         + Math.cos(0.17 * x - 0.13 * z) * 0.35;
       const t = smooth(wave * 0.5 + 0.5);

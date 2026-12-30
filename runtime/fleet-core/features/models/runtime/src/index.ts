@@ -55,10 +55,7 @@ export {
   type CatalogModelAllowance,
 } from "./fleet/routing-allowance.js";
 export {
-  buildModelCandidates,
   canonicalModelCandidateId,
-  type ModelCandidate,
-  type ModelCandidatesResponse,
 } from "./fleet/model-loadout.js";
 export {
   decideModelRoutingAssignment,

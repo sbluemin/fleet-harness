@@ -26,7 +26,6 @@
     "@modelcontextprotocol/sdk": "1.30.0",
     "@vscode/ripgrep": "1.18.0",
     "fflate": "0.8.2",
-    "font-list": "^2.1.0",
     "koffi": "3.3.2",
     "selfsigned": "^5.5.0",
     "tar": "7.5.22",

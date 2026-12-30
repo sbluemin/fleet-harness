@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { normalizeModelPoolSettings, parseModelPoolUpdate, resolveModelPoolSelection } from "../../src/settings/index.js";
-import { buildModelCandidates, buildModelLoadout } from "../../src/fleet/model-loadout.js";
+import { buildModelLoadout } from "../../src/fleet/model-loadout.js";
 import { decideModelRoutingBatch, type ModelRoutingBatchOptions } from "../../src/fleet/routing-batch.js";
 import { decideModelRoutingAssignment } from "../../src/fleet/routing-decision.js";
 import { parseCodexUsage } from "../../src/quota/codex.js";
@@ -317,7 +317,7 @@ describe("models settings store", () => {
     expect(normalizeModelPoolSettings(settings)).toEqual(settings);
     expect(settings.models).toEqual([{ id, speed: "fast", efforts: ["low", "medium"] }]);
     const exposure = resolveModelPoolSelection(settings);
-    expect(buildModelCandidates(exposure).candidates[0]?.efforts).toEqual(["low", "medium"]);
+    expect(buildModelLoadout(exposure).models[0]?.efforts).toEqual(["low", "medium"]);
     const { scores, costPerTaskUsd, timePerTaskMinutes } = catalogModelIntelligence(id)!;
     expect(buildModelLoadout(exposure).models[0]).toMatchObject({
       efforts: ["low", "medium"],
@@ -330,7 +330,7 @@ describe("models settings store", () => {
     expect(decideModelRoutingAssignment({ surface: "stage", requestedEffort: "high" }, exposure).effort).toBe("medium");
 
     restarted.write({ models: [{ id, fast: true, efforts: ["low", "medium", "high"] }] });
-    expect(buildModelCandidates(resolveModelPoolSelection(restarted.read())).candidates[0]?.efforts).toEqual(["low", "medium", "high"]);
+    expect(buildModelLoadout(resolveModelPoolSelection(restarted.read())).models[0]?.efforts).toEqual(["low", "medium", "high"]);
 
     // Console보다 CLI를 먼저 쓴 설치에서도 새 선택은 구판 이행과 독립적으로 유지된다.
     const freshDir = createDataDir();
@@ -387,7 +387,7 @@ describe("models settings store", () => {
 
     resolve();
     const exposure = resolveModelPoolSelection(restarted.read());
-    expect(buildModelCandidates(exposure).candidates[0]?.efforts).toEqual(["low", "medium"]);
+    expect(buildModelLoadout(exposure).models[0]?.efforts).toEqual(["low", "medium"]);
     // 사다리가 알려지면 없는 단계 제거와 전체 사다리의 키 생략은 종전처럼 적용한다.
     restarted.write({ models: [{ id, efforts: ["low", "medium", "retired"] }] });
     expect(restarted.read().models).toEqual(chosen);

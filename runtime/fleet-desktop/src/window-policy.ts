@@ -28,8 +28,7 @@ const DESKTOP_WINDOW_TITLE = "Fleet Console";
 /** 대화 다크의 `--canvas-abyss`(#121212). 사용자 테마를 모를 때의 창 바탕이며 Windows 캡션 버튼 오버레이와 같은 색이다. */
 export const CANVAS_FAR_BACKGROUND_COLOR = "#121212";
 /**
- * Console 맨 위 줄의 높이 — Console 이 테마 스냅샷 `chrome.band`·`titleBarOverlay.height` 로 보내는 값
- * (Console desktop-contract.ts `CONVERSATION_TOP_ROW`)과 같다. Desktop 은 Console 내부를 가져오지 않으므로 값을 맞춰 둔다.
+ * Console 화면 맨 위 줄의 높이 — conversation.css 의 `--conversation-top-row` 와 같다. 바꾸면 함께 바꾼다.
  */
 export const CONVERSATION_TOP_ROW = 52;
 

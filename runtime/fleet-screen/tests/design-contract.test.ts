@@ -1540,42 +1540,6 @@ describe("Console core design contract", () => {
     expect(components).toMatch(/\.whatsnew-card button:focus-visible \{[^}]*box-shadow: var\(--focus-face\);/);
   });
 
-  it("hands Desktop's browser chrome the theme tokens exactly as theme.css resolves them", () => {
-    // Desktop 이 그리는 플릿 브라우저 크롬은 Console 의 CSS 를 가져오지 않는다. 그 대신 Console 이 보내는 토큰 값이 theme.css 의 대화 중심 화면 값과 같아야 한다.
-    const theme = stripComments(desktopThemeSource());
-    const blockAt = (selector: string): Record<string, string> => {
-      const start = theme.indexOf(selector);
-      expect(start, selector).toBeGreaterThanOrEqual(0);
-      const open = theme.indexOf("{", start);
-      let depth = 0, end = open;
-      for (; end < theme.length; end += 1) { if (theme[end] === "{") depth += 1; else if (theme[end] === "}" && --depth === 0) break; }
-      const out: Record<string, string> = {};
-      for (const match of theme.slice(open + 1, end).matchAll(/^\s+--([a-z0-9-]+):\s*([^;]+);/gm)) out[match[1]!] = match[2]!.trim();
-      return out;
-    };
-    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(':root:not([data-view-mode="mobile"]):not([data-theme="light"])'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
-    const light = { ...blockAt(":root {"), ...blockAt(':root[data-theme="light"]') };
-    const resolve = (env: Record<string, string>, name: string): string => {
-      let value = env[name] ?? "";
-      for (let step = 0; step < 8; step += 1) { const alias = /^var\(--([a-z0-9-]+)\)$/.exec(value); if (!alias) break; value = env[alias[1]!] ?? value; }
-      return value;
-    };
-    const vectors = JSON.parse(
-      fs.readFileSync(
-        fileURLToPath(
-          new URL("../../fleet-protocol/features/settings/shared/vectors/desktop-theme-tokens.json", import.meta.url),
-        ),
-        "utf8",
-      ),
-    ) as Record<"dark" | "light", { readonly browser: Readonly<Record<string, string>>; readonly entryInkAbyss: string }>;
-    for (const [id, env] of [["dark", dark], ["light", light]] as const) {
-      const vector = vectors[id];
-      expect(vector, id).toBeDefined();
-      for (const [token, value] of Object.entries(vector.browser)) expect(value, `${id} --${token}`).toBe(resolve(env, token));
-      expect(vector.entryInkAbyss, `${id} entry --ink-abyss`).toBe(resolve(env, "canvas-abyss"));
-    }
-  });
-
   it("keeps the dark base tokens and selector while blocking palette escapes", () => {
     const theme = desktopThemeSource();
     const base = theme.slice(0, theme.indexOf(':root[data-theme="'));

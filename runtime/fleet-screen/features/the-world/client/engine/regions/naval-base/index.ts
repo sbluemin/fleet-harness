@@ -30,7 +30,7 @@ export const navalRegion: WorldRegionDefinition = {
   ],
   createFar(ctx) {
     const root = new Group();
-    const sea = createSeaSurface(ctx.uniforms);
+    const sea = createSeaSurface(ctx);
     const { geometry, outerCount } = createFarSeaGeometry();
     root.add(sea.createMesh(geometry));
     const shared = acquireNavalMaterials();
@@ -47,7 +47,7 @@ export const navalRegion: WorldRegionDefinition = {
   },
   createNear(ctx) {
     const root = new Group();
-    const sea = createSeaSurface(ctx.uniforms);
+    const sea = createSeaSurface(ctx);
     root.add(sea.createMesh(createNearSeaGeometry()));
     const trees = grove.map(([x, z], i) => {
       const position = toHarborLocal({ x, z });

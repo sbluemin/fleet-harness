@@ -5,6 +5,7 @@ import {
 } from "three";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { worldAsset } from "../../world-assets.js";
+import { createRippleTexture } from "../wetland-boat/ripple.js";
 
 /** 용선 놀이가 쓰는 블렌더 모델과 재질. 놀이 무대가 사라질 때 한꺼번에 정리한다. */
 
@@ -84,29 +85,16 @@ function ringTexture(width: number, glow: number): CanvasTexture {
   });
 }
 
-/** 물 위에 번지는 부드러운 고리. */
-function rippleTexture(): CanvasTexture {
-  return canvasTexture(128, 128, (g) => {
-    const ring = g.createRadialGradient(64, 64, 40, 64, 64, 63);
-    ring.addColorStop(0, "rgba(255,255,255,0)");
-    ring.addColorStop(0.55, "rgba(255,255,255,0.55)");
-    ring.addColorStop(0.72, "rgba(255,255,255,0.9)");
-    ring.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = ring;
-    g.fillRect(0, 0, 128, 128);
-  });
-}
-
 function wakeTexture(): CanvasTexture {
   return canvasTexture(256, 512, (g) => {
     g.scale(2, 2);
-    g.shadowColor = "#fff";
-    g.shadowBlur = 9;
-    // 위쪽이 뱃머리다. 양옆으로 벌어지는 물살과 가운데 포말.
+    g.lineCap = "round";
+    // 뱃머리에서 양옆으로 밀린 물결은 선미로 갈수록 잘게 흩어진다.
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 3; i += 1) {
+      for (let i = 0; i < 3; i++) {
         const fade = g.createLinearGradient(0, 0, 0, 256);
-        fade.addColorStop(0, `rgba(255,255,255,${0.62 - i * 0.17})`);
+        fade.addColorStop(0, "rgba(210,248,242,0)");
+        fade.addColorStop(0.23, `rgba(220,255,249,${0.44 - i * 0.1})`);
         fade.addColorStop(1, "rgba(255,255,255,0)");
         g.strokeStyle = fade;
         g.lineWidth = 4.6 - i * 1.3;
@@ -114,9 +102,13 @@ function wakeTexture(): CanvasTexture {
         g.moveTo(64 + side * 4, 6 + i * 26);
         g.quadraticCurveTo(64 + side * 26, 80 + i * 22, 64 + side * (48 - i * 6), 246);
         g.stroke();
+        g.lineWidth = 1.6 - i * 0.35;
+        g.setLineDash([4, 3, 11, 5, 2, 7, 6, 2]);
+        g.lineDashOffset = side * 13 + i * 7;
+        g.stroke();
+        g.setLineDash([]);
       }
     }
-    g.shadowBlur = 3;
     for (let i = 0; i < 110; i += 1) {
       const y = 70 + ((i * 67) % 180);
       const spread = (y - 40) * 0.12;
@@ -141,9 +133,9 @@ function whirlTexture(): CanvasTexture {
       for (let i = 0; i < 44; i += 1) {
         const t = i / 44;
         const a = arm * Math.PI * 0.4 + t * 4.6;
-        const r = 10 + t * 108;
+        const r = 10 + t * 108 + 2.2 * Math.sin(i * 0.65 + arm);
         g.strokeStyle = `rgba(235,255,255,${0.75 * (1 - t) + 0.08})`;
-        g.lineWidth = 2 + t * 5;
+        g.lineWidth = 2 + 2.6 * Math.sin(t * Math.PI) + 1.3 * Math.cos(i * 0.8);
         g.beginPath();
         g.arc(128, 128, r, a, a + 0.14);
         g.stroke();
@@ -240,7 +232,7 @@ export function createDragonboatMaterials(): DragonboatMaterials {
     ghost,
     wake: flat(own(wakeTexture()), { opacity: 0 }),
     whirl: flat(own(whirlTexture())),
-    ripple: flat(own(rippleTexture()), { blending: AdditiveBlending }),
+    ripple: flat(own(createRippleTexture()), { blending: AdditiveBlending }),
     fog,
     sprite(kind) {
       const material = own(new SpriteMaterial({

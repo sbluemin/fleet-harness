@@ -17,6 +17,7 @@ import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { RegionPlacement } from "../../engine/regions/region-contract.js";
 import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import { POOLS, random } from "../../engine/regions/springs/springs-layout.js";
+import { WATER_NOISE_GLSL } from "../../engine/water-shaders.js";
 import {
   BATH_POOL_SPOTS,
   BATH_SALT_BY_SLUG,
@@ -164,29 +165,26 @@ function createWaterTintMaterial(radius: number): ShaderMaterial {
       uniform vec3 uDeepColor;
       uniform vec3 uShallowColor;
 
+      ${WATER_NOISE_GLSL}
       void main() {
-        float rNorm = length(vLocal) / max(0.001, uRadius);
-        if (rNorm > 1.0) discard;
+        // 입욕제는 수면에 겹쳐지는 반투명한 물빛이다. 가장자리의 얕은 물일수록 바닥이 더 잘 보인다.
+        float r = length(vLocal);
+        float bank = uRadius - r;
+        float t = uClock * .58;
+        vec2 drift = -vLocal - vec2(t * .62, 0.);
+        vec3 wave = waveNoise(drift * vec2(.85, 1.55) + 3.7);
+        float swirl = vnoise(drift * .42 + wave.yz * .06);
+        float deep = smoothstep(.0, 3.4, bank + .14 * wave.x);
+        vec3 col = mix(uShallowColor, uDeepColor, deep * (.64 + .36 * swirl));
+        col *= .95 + .12 * wave.x + .09 * swirl;
 
-        float t = uClock * 0.95;
-        float swirl = sin(vLocal.x * 0.9 + t + cos(vLocal.y * 0.85 - t * 0.7))
-                    * cos(vLocal.y * 1.1 + t * 0.6);
-        float caustic = smoothstep(0.35, 0.98, 0.5 + 0.5 * swirl);
-
-        // 입욕제 투하 직후 퍼져 나가는 동심원 물결
-        float ringDist = abs(rNorm - uSplash);
-        float splashRing = (1.0 - smoothstep(0.0, 0.14, ringDist)) * (1.0 - smoothstep(0.65, 1.0, uSplash));
-
-        float rim = smoothstep(0.55, 0.98, rNorm + 0.035 * swirl);
-        vec3 col = mix(uDeepColor, uShallowColor, clamp(rim * 0.75 + caustic * 0.35, 0.0, 1.0));
-        col = mix(col, vec3(0.99, 0.99, 1.0), clamp(splashRing * 0.78 + smoothstep(0.9, 0.99, rNorm) * 0.45, 0.0, 0.9));
-
-        // 밤에도 은은히 색이 보이도록 최소 휘도 유지
-        col *= mix(vec3(1.0), vec3(0.52, 0.58, 0.68), uNight);
-
-        float edgeFade = 1.0 - smoothstep(0.93, 1.0, rNorm);
-        float alpha = uIntensity * edgeFade * (0.76 + 0.14 * caustic + 0.18 * splashRing);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+        // 투하 직후 얇은 파문이 퍼지며 밝은 부분만 잠깐 남는다.
+        float front = r - uRadius * uSplash + .14 * wave.x;
+        float splash = (1. - smoothstep(.04, .32, abs(front))) * (1. - smoothstep(.65, 1., uSplash));
+        col = mix(col, vec3(.95, 1., .98), splash * (.28 + .55 * swirl));
+        col *= mix(vec3(1.), vec3(.52, .58, .68), uNight);
+        float alpha = uIntensity * smoothstep(0., .74, bank) * (.30 + .27 * deep + .12 * swirl + .15 * splash);
+        gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -321,10 +319,10 @@ export function createBathSaltsStage(ctx: BathSaltsStageHostContext): BathSaltsS
     const bubbleMat = new MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xffffff,
-      emissiveIntensity: 0.35,
-      roughness: 0.2,
+      emissiveIntensity: 0.18,
+      roughness: 0.10,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0,
       depthWrite: false,
     });
     ownedMaterials.push(bubbleMat);
@@ -455,7 +453,7 @@ export function createBathSaltsStage(ctx: BathSaltsStageHostContext): BathSaltsS
         state.steamMat.uniforms["uNight"]!.value = frame.night;
         state.steamMat.uniforms["uIntensity"]!.value = intensity;
 
-        state.bubbleMat.opacity = 0.72 * intensity;
+        state.bubbleMat.opacity = 0.50 * intensity;
         for (let j = 0; j < state.bubbleSeeds.length; j += 1) {
           const seed = state.bubbleSeeds[j]!;
           const t = reduced ? 0.35 : ((frame.elapsed * seed.speed + seed.phase) % 1);

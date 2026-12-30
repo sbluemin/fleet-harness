@@ -13,7 +13,6 @@ export const OBJECTIVE_ARCHIVE_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: OBJECTIVE_DESCRIPTIONS_PATH, summary: "Read Objective metadata in request order by repeated objectiveId.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/:objectiveId/archive", summary: "Archive an Objective and its descendants without purging data.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/:objectiveId/access", summary: "Restore the complete Cluster for explicit use.", category: "Objectives", gate: "origin-write", transport: "http" },
-  { method: "POST", path: "/api/v1/objectives/records/:objectiveId/restore", summary: "Restore the complete Cluster without starting processes; chats are live/idle and terminals are dormant.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/archive/undo", summary: "Undo the matching archive receipt.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/records/archive/:objectiveId/purge-preview", summary: "Read the exact archived deletion set and revision.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/archive/purge", summary: "Schedule the confirmed archived set for deletion after a 10-second undo window.", category: "Objectives", gate: "origin-write", transport: "http" },
@@ -47,7 +46,7 @@ export function createObjectiveArchiveRouter(deps: {
     const batchPreview = pathname === "/api/v1/objectives/records/archive/purge-preview";
     const batchRestore = pathname === "/api/v1/objectives/records/archive/restore";
     const purgeUndo = pathname === "/api/v1/objectives/records/archive/purge-undo";
-    const item = batchRestore ? null : pathname.match(/^\/api\/v1\/objectives\/records\/([^/]+)\/(archive|describe|access|restore)$/);
+    const item = batchRestore ? null : pathname.match(/^\/api\/v1\/objectives\/records\/([^/]+)\/(archive|describe|access)$/);
     const preview = pathname.match(/^\/api\/v1\/objectives\/records\/archive\/([^/]+)\/purge-preview$/);
     const collection = pathname === "/api/v1/objectives/records/archive";
     const undo = pathname === "/api/v1/objectives/records/archive/undo";
@@ -95,7 +94,7 @@ export function createObjectiveArchiveRouter(deps: {
           } else result = await deps.archive.purge(confirmation);
         } else if (item?.[2] === "archive") result = await deps.archive.archive(id);
         else {
-          const intent = item?.[2] === "restore" ? "ensure-active" : body.intent ?? "ensure-active";
+          const intent = body.intent ?? "ensure-active";
           if (!["ensure-active", "open", "activate", "resume"].includes(String(intent))) throw new ObjectiveArchiveError(400, "invalid_archive_request");
           result = access(await deps.archive.access(id, intent as ObjectiveAccessIntent));
         }

@@ -186,7 +186,7 @@ interface WaterHit {
 
 const waterScratch: WaterHit = { edge: 99, level: 0 };
 
-function queryWater(x: number, z: number, out: WaterHit): void {
+export function queryWater(x: number, z: number, out: WaterHit): void {
   out.edge = 99;
   out.level = ALPINE_TARN.level;
   if (x < 34 || z < -30 || z > 74) return;

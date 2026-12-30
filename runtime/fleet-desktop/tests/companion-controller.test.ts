@@ -22,7 +22,6 @@ import {
   DESKTOP_SCREEN_ENTRY_URL,
 } from "../src/app-scheme.js";
 import {
-  COMPANION_CHAT_ANCHOR_CLEARANCE_X,
   computeCompanionChatBounds,
   type CompanionBounds,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
@@ -603,9 +602,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
 
-    // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
+    // The window opens in the corner of the workArea, wherever it was called from.
     const chatBounds = cardOnScreen(chat, controller);
-    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
+    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + workArea.width - 12);
     expect(chatBounds).toMatchObject({ width: 460, height: 620 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
@@ -829,25 +828,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(chats[0]!.live.isDestroyed()).toBe(false);
   });
 
-  it("clamps chat bounds strictly inside small work areas and keeps open companion windows in bounds across DPI changes", () => {
-    const small: CompanionWorkArea = { x: 100, y: 50, width: 420, height: 420, scaleFactor: 1 };
-    const bounds = computeCompanionChatBounds(small, { x: 410, y: 410 });
-    expect(bounds.x).toBeGreaterThanOrEqual(small.x);
-    expect(bounds.y).toBeGreaterThanOrEqual(small.y);
-    expect(bounds.x + bounds.width).toBeLessThanOrEqual(small.x + small.width);
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
-
-    // Stale anchor coordinates from a wider workArea must still clamp strictly inside the smaller area.
+  it("keeps open companion windows in bounds across DPI changes", () => {
     const shrunk125: CompanionWorkArea = { x: 0, y: 0, width: 1580, height: 850, scaleFactor: 1.25 };
     const shrunk150: CompanionWorkArea = { x: 0, y: 0, width: 1316, height: 709, scaleFactor: 1.5 };
-    for (const area of [shrunk125, shrunk150]) {
-      const clamped = computeCompanionChatBounds(area, { x: 1804, y: 900 });
-      expect(clamped.x).toBeGreaterThanOrEqual(area.x);
-      expect(clamped.y).toBeGreaterThanOrEqual(area.y);
-      expect(clamped.x + clamped.width).toBeLessThanOrEqual(area.x + area.width);
-      expect(clamped.y + clamped.height).toBeLessThanOrEqual(area.y + area.height);
-    }
-
     vi.useFakeTimers();
     try {
       const area100: CompanionWorkArea = { x: 0, y: 0, width: 1974, height: 1063, scaleFactor: 1 };
@@ -1228,7 +1211,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         controller.setMainWindowVisible(true);
         controller.setMainWindowMinimized(false);
       };
-      const spot = { x: 500, y: 120, size: 80 };
+      const spot = { x: 300, y: 120, size: 80 };
       const inChat = { chatOpen: true, chatInFront: true, chatAvatarHeld: true };
       const onDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false };
 
@@ -1334,9 +1317,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(chat.console.getBounds()).toEqual({ x: 40, y: 60, width: 700, height: 500 });
       controller.closeScreen();
       controller.savePosition({ xRatio: 0.5, yRatio: 0.5 });
-      controller.talk({ event: { type: "chat" }, anchor: near });
-      expect(chat.console.getBounds()).toMatchObject({ width: 700, height: 500 });
-      expect(chat.console.getBounds().x).toBeGreaterThan(40);
+      controller.talk({ event: { type: "chat" }, anchor: { ...near, x: near.x + 200 } });
+      expect(chat.console.getBounds()).toEqual({ x: 40, y: 60, width: 700, height: 500 });
       controller.dispose();
     } finally {
       vi.useRealTimers();
@@ -1501,7 +1483,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + 20, y: room.y + bubble1.y + bubble1.height + 3 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + bubble1.width + 30, y: room.y + bubble1.y + 20 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble2.x + 20, y: room.y + bubble2.y + 20 })).toBe(true);
-      const widened = computeCompanionChatBounds(workArea, { x: actor.hitX, y: actor.hitY });
+      const widened = computeCompanionChatBounds(workArea, { width: 460, height: 620 });
       controller.talk({ event: { type: "chat" } });
       expect(cardOnScreen(chat, controller)).toEqual(widened);
 
@@ -1939,18 +1921,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.dispose();
   });
 
-  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits screen clipboard write, localizes ko menus, and manages F1 global shortcut", async () => {
-    // P2: left/right/compact-center clearance (no 1px overlap with avatar body+hat+shadow).
+  it("clears hover on open/switch/close, activates macOS OS focus, permits screen clipboard write, localizes ko menus, and manages F1 global shortcut", async () => {
     const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
-    const leftActor = computeCompanionChatBounds(desktop, { x: 60, y: 540 });
-    expect(leftActor.x).toBeGreaterThanOrEqual(60 + COMPANION_CHAT_ANCHOR_CLEARANCE_X);
-    const rightActor = computeCompanionChatBounds(desktop, { x: 1360, y: 650 });
-    // The largest Admiral still stands clear of the chat.
-    expect(computeCompanionChatBounds(desktop, { x: 200, y: 540, actorSize: 112 }).x).toBeGreaterThan(200 + 56);
-    expect(rightActor.x + rightActor.width).toBeLessThanOrEqual(1360 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
-    const compact: CompanionWorkArea = { x: 0, y: 0, width: 960, height: 540, scaleFactor: 1 };
-    const centerCompact = computeCompanionChatBounds(compact, { x: 480, y: 300 });
-    expect(centerCompact.x >= 480 + COMPANION_CHAT_ANCHOR_CLEARANCE_X || centerCompact.x + centerCompact.width <= 480 - COMPANION_CHAT_ANCHOR_CLEARANCE_X).toBe(true);
 
     // D3 clipboard permission: ownScreenSession allows clipboard-sanitized-write for the screen while denying companion-overlay.
     type PermissionCheckFn = (
@@ -2791,20 +2763,31 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winController.dispose();
   });
 
-  it("keeps the screen reachable without an avatar, server or shortcut", () => {
+  it("keeps the screen reachable without an avatar, server or shortcut, and each monitor's window place across restarts", () => {
     const chat = createFakeScreen();
-    const controller = createCompanionController({
+    let saved: CompanionPrefs = { enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } };
+    const displays = [
+      { id: 1, label: "Built-in", primary: true, workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 } },
+      { id: 2, label: "External", primary: false, workArea: { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 } },
+    ];
+    const create = () => createCompanionController({
       platform: "darwin",
-      store: createInMemoryCompanionStore({ enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } }),
+      store: { load: () => saved, save: (next) => { saved = next; } },
       initialLocale: "ko",
       initialTheme: "dark",
       initialHomeConnectionId: null,
-      displays: createFakeDisplays({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }).source,
+      displays: {
+        getPrimaryWorkArea: () => displays[0]!.workArea,
+        getAllDisplays: () => displays,
+        getDisplayMatching: ({ x }) => displays[x >= displays[1]!.workArea.x ? 1 : 0]!,
+        subscribe: () => () => undefined,
+      },
       createOverlayWindow: vi.fn(),
       getScreen: () => chat.win,
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
+    const controller = create();
     // The app has already shown this window over its start screen.
     chat.win.console.setBounds(controller.getInitialBounds());
     chat.win.console.show();
@@ -2818,7 +2801,28 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: false });
     expect(chat.live.isVisible()).toBe(true);
+
+    // The other monitor starts from the size saved before monitors were told apart, then keeps its own window.
+    controller.closeScreen();
+    controller.selectDisplay(2);
+    controller.openChat();
+    expect(chat.console.getBounds()).toEqual({ x: 3360 - 12 - 520, y: 1080 - 12 - 700, width: 520, height: 700 });
+    chat.win.console.setBounds({ x: 1500, y: 50, width: 700, height: 600 });
+    controller.closeScreen();
+    controller.selectDisplay(1);
+    controller.openChat();
+    expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     controller.dispose();
+
+    // Rearranged monitors keep their windows, and so does one macOS renumbered, even when another monitor took its number.
+    displays[1]!.workArea = { ...displays[1]!.workArea, x: 2000 };
+    displays[1]!.id = 3;
+    displays.push({ id: 2, label: "Office", primary: false, workArea: { x: 5000, y: 0, width: 1280, height: 800, scaleFactor: 1 } });
+    const restarted = create();
+    expect(restarted.getInitialBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
+    restarted.selectDisplay(3);
+    expect(restarted.getInitialBounds()).toEqual({ x: 2060, y: 50, width: 700, height: 600 });
+    restarted.dispose();
   });
 });
 

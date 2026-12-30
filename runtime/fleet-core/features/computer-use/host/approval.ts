@@ -74,15 +74,6 @@ export function bindComputerUseApprovals(deps: {
       if (tools !== payload.tools || requestedBy !== payload.requestedBy) deps.core.amend(existing.id, { objectiveId, tools, requestedBy });
       return { id: existing.id, expiresAt: existing.expiresAt! };
     },
-    answer(_objectiveId, requestId, decision) {
-      try {
-        deps.core.answer(requestId, decision === "deny" ? "declined" : "always");
-        return { ok: true, capability: "computer" };
-      } catch (error) {
-        if (error instanceof ApprovalError && (error.code === "unknown_request" || error.code === "invalid_request" || error.code === "approval_failed")) return { ok: false, error: "request_not_found" };
-        throw error;
-      }
-    },
     release(requestId) {
       try { deps.core.withdraw(requestId); } catch (error) {
         if (!(error instanceof ApprovalError)) throw error;

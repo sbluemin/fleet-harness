@@ -19,6 +19,7 @@ import {
   CAMPFIRE_COAL_VERTEX,
   CAMPFIRE_FLAME_FRAGMENT,
   CAMPFIRE_FLAME_VERTEX,
+  GLSL3_TONEMAP_AND_COLORSPACE,
   FOUNTAIN_WATER_FRAGMENT,
   FOUNTAIN_WATER_VERTEX,
   makeSightFadeVertexComputeGlsl,
@@ -51,6 +52,7 @@ export interface MaterialsState {
   matParchment: MeshStandardMaterial;
   matTerracotta: MeshStandardMaterial;
   matWaterTile: ShaderMaterial;
+  matFountainSpill: ShaderMaterial;
   matRoofBase: MeshStandardMaterial;
   matFoliageBase: MeshStandardMaterial;
   matCrown: MeshStandardMaterial;
@@ -237,11 +239,40 @@ export function setupMaterials(ctx: SceneContext): void {
     glslVersion: GLSL3,
     transparent: true,
     uniforms: {
+      uBed: { value: textures.gravelTile },
       uTime: { value: 0 },
       uNight: { value: 0 },
     },
     vertexShader: FOUNTAIN_WATER_VERTEX,
     fragmentShader: FOUNTAIN_WATER_FRAGMENT,
+  }));
+
+  // 수반 사이 물줄기는 원통 묶음 하나로 그리고, 이음새를 지나도록 월드 높이로 결을 흘린다.
+  ctx.materials.matFountainSpill = markSharedMaterial(new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uTime: ctx.core.windTimeUniform, uNight: ctx.core.meadowNightUniform },
+    vertexShader: /* glsl */ `
+      out vec3 vPoint;
+      void main() {
+        vec4 point = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vPoint = point.xyz;
+        gl_Position = projectionMatrix * viewMatrix * point;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime, uNight;
+      in vec3 vPoint;
+      out vec4 fragColor;
+      void main() {
+        float drop = vPoint.y * 24.0 + uTime * 12.0;
+        float flash = smoothstep(-0.35, 0.86, sin(drop + 1.6 * sin(dot(vPoint.xz, vec2(11., 18.)))));
+        vec3 col = mix(vec3(.09, .56, .64), vec3(.88, .99, 1.), flash);
+        fragColor = vec4(col * mix(vec3(1.), vec3(.19, .35, .54), uNight), .62 + .34 * flash);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+      }
+    `,
   }));
 
   // 지붕 8색·나뭇잎 7색·깃발/꽃 색상을 instanceColor로 1 draw call 배칭하기 위한 백색 베이스 머티리얼

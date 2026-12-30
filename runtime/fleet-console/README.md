@@ -100,27 +100,13 @@ Desktop loads its bundled screen from `fleet-desktop://app`. It installs a verif
 
 The npm-global worker updates ordinary global packages in place. For a Desktop-managed `console/latest`, `POST /api/v1/updates/apply` returns `delegated`. Desktop relaunches and installs the new version at startup.
 
-## Fonts on WSL
+## Fonts
 
-Settings lists fonts installed on the Console host. WSL may lack fonts for Korean, Japanese, or Chinese. Expand the last row of the menu to see which fonts your screen cannot draw.
+Settings lists the fonts of the device that shows the screen. Expand the last row of the menu to see which fonts your screen cannot draw. The Console host's fonts are not listed.
 
-In Chrome or Edge, choose Load this device’s fonts on the local `127.0.0.1` page and grant permission once. Other browsers and mobile apps use the Console host’s list.
+In Chrome or Edge, choose Load this device’s fonts on the local `127.0.0.1` page and grant permission once.
 
 Fleet Desktop loads local fonts automatically for a Console on the same computer. For a remote Console, Desktop names the server in a prompt and remembers your answer until you quit. The device list stays on screen and is never saved or sent to Console.
-
-To use Windows fonts inside WSL, register the Windows font directories for your Linux user in `~/.config/fontconfig/fonts.conf`.
-
-```xml
-<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig>
-  <dir>/mnt/c/Windows/Fonts</dir>
-  <!-- Fonts installed for one Windows user; replace <windows-user>. -->
-  <dir>/mnt/c/Users/<windows-user>/AppData/Local/Microsoft/Windows/Fonts</dir>
-</fontconfig>
-```
-
-Run `fc-cache -f` and check the result with `fc-list : family | sort -u`. The first scan may take time. Console refreshes within five minutes or immediately after `fleet console restart`. It never edits fontconfig or copies fonts from Windows.
 
 ## Development
 
