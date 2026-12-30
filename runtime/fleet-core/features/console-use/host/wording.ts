@@ -32,7 +32,7 @@ export const CONSOLE_TOOL = {
 export const VIEW_LIMIT = 4_000;
 
 export const NOTES = {
-  unchanged: "No changes.",
+  unchanged: "No new or updated lines.",
   noMatches: "No matches. Try a shorter phrase in the screen language.",
   truncated: "Truncated at 4,000 characters. Use find to narrow the result.",
   pending: (step: number) => `Step ${step} is still running. Use wait with expected text. Do not repeat the action.`,

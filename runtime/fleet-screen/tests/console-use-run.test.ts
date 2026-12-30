@@ -49,6 +49,12 @@ it("never presses or fills what belongs to the person, and never reads a secret 
 it("does not press a covered or ambiguous control, and stops when the person keeps using the screen", async () => {
   document.body.innerHTML = `<ul><li><b>one</b><button>Install</button></li><li><b>two</b><button>Install</button></li></ul>`;
   expect(await go([{ click: "Install" }])).toMatchObject({ done: 0, error: { code: "ambiguous", candidates: [expect.stringContaining("one"), expect.stringContaining("two")] } });
+  const agent = runner();
+  const { view } = await agent.run([], new AbortController().signal);
+  const first = view!.lines.find((line) => line.context?.startsWith("one"))!;
+  // A number copied with another row's place is a mix-up, not a choice.
+  expect(await agent.run([{ click: `#${first.id} button Install · two` }], new AbortController().signal)).toMatchObject({ done: 0, error: { code: "notFound" } });
+  expect(await agent.run([{ click: `#${first.id} button Install · one` }], new AbortController().signal)).toMatchObject({ done: 1 });
   expect(await go([{ click: "Install · two" }], false)).toMatchObject({ done: 0, error: { code: "userBusy" } });
   document.body.insertAdjacentHTML("beforeend", "<div data-cover></div>");
   expect(await go([{ click: "Install · two" }])).toMatchObject({ done: 0, error: { code: "covered" } });

@@ -221,24 +221,29 @@ export class StepError extends Error {
 }
 const shortLine = ({ id, role, name, context }: ConsoleUseLine) => `#${id} ${role} ${name}${context ? ` · ${context}` : ""}`;
 
+/** What follows the last " · " of a copied line. A line cut short ends in an ellipsis. */
+const placeIn = (text: string) => { const cut = text.lastIndexOf(" · "); return cut < 0 ? "" : same(text.slice(cut + 3)).replace(/…$/u, ""); };
+/** A place that does not hold the control means another control. */
+const isIn = ({ element, line }: Control, place: string) => !place || [line.name, line.context ?? "", ...placesOf(element, line.name)].some((text) => same(text).includes(place));
+
 /**
  * `#7`, or a name: the exact one first, then the only one that contains it. A line copied from the view works too, with its
  * number in front or its place behind.
  */
 export function findControl(target: string, reading: Reading, accept: (element: Element) => boolean = () => true): Element {
-  const number = /^#(\d+)(?=\s|$)/u.exec(target.trim())?.[1];
+  const [, number, rest = ""] = /^#(\d+)(?:\s+(.*))?$/su.exec(target.trim()) ?? [];
   if (number) {
     const found = reading.controls.find(({ line }) => line.id === Number(number));
-    if (!found) throw new StepError("notFound");
+    if (!found || !isIn(found, placeIn(rest))) throw new StepError("notFound");
     return found.element;
   }
   const wanted = same(target);
   const usable = reading.controls.filter(({ element }) => accept(element));
   const named = (test: (name: string) => boolean) => usable.filter(({ line }) => test(same(line.name)));
   let exact = named((name) => name === wanted);
-  const cut = wanted.lastIndexOf(" · ");
-  // "Install · acme-tools": the name, in that place. A place that does not hold the control is not this control.
-  if (!exact.length && cut > 0) exact = named((name) => name === wanted.slice(0, cut)).filter(({ element, line }) => [line.context ?? "", ...placesOf(element, line.name)].some((place) => same(place).includes(wanted.slice(cut + 3).replace(/…$/u, ""))));
+  const place = placeIn(target);
+  // "Install · acme-tools": the name, in that place.
+  if (!exact.length && place) exact = named((name) => name === wanted.slice(0, wanted.lastIndexOf(" · "))).filter((control) => isIn(control, place));
   let found: readonly Control[] = exact.length ? exact : wanted ? named((name) => name.includes(wanted)) : [];
   // The same words on a disabled twin or on a row around the button are not a real choice.
   if (found.length > 1) found = narrowed(found);
