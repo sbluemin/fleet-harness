@@ -352,6 +352,12 @@ describe("mountScreen thin vertical slice", () => {
     const machine = appMock.registry!.get(sender.id)!;
     const browserSurface = { connectionId: sender.id, surfaceId: "global" };
 
+    // The machine that sent it is enough: nothing of it has been read yet.
+    act(() => { handoff!({ connectionId: sender.id, commodoreId: targetCommodoreId }); });
+    expect(bundle.pages!.openedWindows).toEqual([browserSurface]);
+    expect(bundle.pages!.selectedSpaces.at(-1)?.surface).toEqual(browserSurface);
+    closeConversationSurface();
+
     act(() => {
       replaceCommodoreList([{ commodoreId: targetCommodoreId, label: "Sender", theaters: [] } as never], machine);
       setServerConsoleState(machine, {
@@ -370,7 +376,6 @@ describe("mountScreen thin vertical slice", () => {
       openCommandBoard();
     });
     expect(isCommandBoardOpen()).toBe(true);
-    expect(bundle.pages!.openedWindows).toEqual([]);
 
     act(() => {
       handoff!({
@@ -386,12 +391,24 @@ describe("mountScreen thin vertical slice", () => {
       surface: browserSurface,
       spaceId: `commodore:${targetCommodoreId}`,
     });
-    expect(bundle.pages!.openedWindows).toEqual([browserSurface]);
+    expect(bundle.pages!.openedWindows).toEqual([browserSurface, browserSurface]);
 
     unmountActive();
     closeCommandBoard();
     closeConversationSurface();
     __resetStageViewStoreForTests();
+  });
+
+  it("covers the screen for a stopped lead only when no other machine of the fleet is reachable", async () => {
+    const home = createFakeServerConnection({ status: "closed" });
+    const box = createFakeServerConnection({ id: "srv-ssh", kind: "remote", accessPath: "ssh" });
+    mount(createFakeScreenSlots({ connections: [home, box] }).slots);
+    await flushUi();
+    expect(root.querySelector('[data-testid="real-app-mount"]')).not.toBeNull();
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+    act(() => { box.status.set("closed"); });
+    expect(root.querySelector('[data-screen-state="closed"]')).not.toBeNull();
+    unmountActive();
   });
 
   it("reads real theme CSS tokens as sRGB hex (#rrggbb/#rrggbbaa) and skips or omits unset tokens", async () => {
@@ -1270,8 +1287,12 @@ describe("mountScreen thin vertical slice", () => {
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-fleet-lead")).toBe("srv-m1c-a");
 
-    // 2) open -> closed -> reopenByUser() (connecting) -> open: ZERO App unmounts, overlay covers workspace!
+    // 2) open -> closed -> reopenByUser() (connecting) -> open: ZERO App unmounts. The other machine still works, so
+    //    the workspace stays usable until that one is gone too.
     act(() => { connA.status.set("closed"); });
+    await flushUi();
+    expect(root.querySelector(".screen-stop-overlay")).toBeNull();
+    act(() => { connB.status.set("closed"); });
     await flushUi();
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('.screen-stop-overlay[data-screen-state="closed"]')).not.toBeNull();

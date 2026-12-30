@@ -774,7 +774,8 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     // 다른 함대를 보던 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
     void (installedCommodore?.waitForListRefresh?.(server) ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
-        installed !== ctx
+        // 다른 함대에 다녀오면 화면이 새로 서며 다시 설치된다. 결과는 서버별로 적으므로 새 설치에서도 그대로 쓴다.
+        installed === null
         || capturedGeneration !== bucket.generation
         || reconnectGen !== bucket.reconnectGeneration
         || !isStoreAllowedToRequest(server)

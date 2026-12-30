@@ -931,11 +931,11 @@ export function closeBrowserSurface(server: ServerStore | null): void {
  * 좌측 사이드바나 명령 팔레트(⌘K)에서 사령관·지휘관을 골랐을 때 그 사령관이 사는 머신의 플릿 브라우저를 그 사령관 스페이스로 옮긴다.
  * 창이 닫혀 있어도 `PageSlot.selectSpace`로 전달한다(닫혀 있으면 다음 열 때 그 스페이스로 연다).
  */
-export function selectBrowserSpaceForCommodore(commodoreId: string): void {
+export function selectBrowserSpaceForCommodore(commodoreId: string, server: ServerStore | null = serverOfCommodore(commodoreId)): void {
   if (!COMMODORE_UUID.test(commodoreId)) return;
   selectBrowserSpaceForSurface(
     getScreenSlots()?.pages ?? null,
-    browserPageSurfaceOf(serverOfCommodore(commodoreId)),
+    browserPageSurfaceOf(server),
     commodoreBrowserSpaceId(commodoreId),
   );
 }

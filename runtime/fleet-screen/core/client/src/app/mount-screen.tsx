@@ -78,8 +78,8 @@ import {
   subscribeServerAddNotice,
   useAddServerModalState,
 } from "../runtime/server-navigation.js";
-import { getConversationMachine, moveConversation, subscribeConversationMachine } from "../runtime/conversation-machine.js";
-import { bindFleet, getFleetLead, subscribeFleetLead, useFleetLead } from "../runtime/fleet.js";
+import { getConversationMachine, subscribeConversationMachine } from "../runtime/conversation-machine.js";
+import { bindFleet, getFleetLead, getFleetMachines, onEveryMachine, subscribeFleet, subscribeFleetLead, useFleetLead } from "../runtime/fleet.js";
 import {
   registerServerBootHook,
   useServerBootState,
@@ -106,7 +106,7 @@ import {
   type ServerStoreRegistry,
 } from "../runtime/server-store.js";
 import { createWindowState, type WindowState } from "./window-state.js";
-import { App } from "./app.js";
+import { App, InstalledFeatures } from "./app.js";
 import {
   AddServerForm,
   StoppedConnectionCard,
@@ -414,17 +414,27 @@ function dismissAllForStopOverlay(): void {
   dismissPopupsForStopOverlay();
 }
 
+/** 대표 말고도 지금 쓸 수 있는 머신이 있는가. */
+function useOtherMachineOpen(lead: ServerStore): boolean {
+  const subscribe = useCallback((listener: () => void) => {
+    const offs = [subscribeFleet(listener), onEveryMachine((server) => server.connection.status.subscribe(listener))];
+    return () => { for (const off of offs) off(); };
+  }, []);
+  const read = useCallback(() => getFleetMachines(lead).some((server) => server !== lead && server.connection.status.get() === "open"), [lead]);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
 /**
- * 함대 하나의 화면. 화면이 서는지와 덮이는지는 대표의 연결만 정한다. 다른 머신이 끊기면 그 머신의 대화 칸에만 알린다.
+ * 함대 하나의 화면. 대표가 끊기고 쓸 수 있는 머신도 없을 때만 화면을 덮는다. 다른 머신이 끊기면 그 머신의 대화 칸에만 알린다.
  * 다른 함대로 가면 통째로 새로 선다(`key`).
  */
 function FleetAppHost({
   lead: store,
-  registry,
   onAddNotice,
+  onReady,
 }: {
   readonly lead: ServerStore;
-  readonly registry: FeatureRegistry;
+  readonly onReady: () => void;
   readonly onAddNotice: (result: ServerAddFailure) => void;
 }) {
   const slots = useScreenSlots();
@@ -433,8 +443,10 @@ function FleetAppHost({
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
   const bootState = useServerBootState(store);
-  // 이 기기의 함대로 돌아갈 길이 있으면 화면을 덮지 않고 대화 칸에서만 연결을 되살린다.
-  const keepsShell = slots.connections.home !== null && store.connection !== slots.connections.home && viewMode.effective !== "mobile";
+  // 이 기기의 함대로 돌아갈 길이 있거나 함대의 다른 머신이 살아 있으면, 화면을 덮지 않고 대화 칸에서만 연결을 되살린다.
+  const otherMachineOpen = useOtherMachineOpen(store);
+  const keepsShell = otherMachineOpen
+    || slots.connections.home !== null && store.connection !== slots.connections.home && viewMode.effective !== "mobile";
   const isIncompatible = status === "incompatible";
   // 재연결 중에는 저장된 테마와 언어로 화면을 바로 그린다. 열린 서버만 첫 설정을 기다린다.
   const bootingSettings = status === "open" && !bootState.settingsBooted;
@@ -444,6 +456,7 @@ function FleetAppHost({
   const shouldMountApp = keepsShell || (!isIncompatible && (hasMountedApp || ready));
   const showStopOverlay = !keepsShell && shouldMountApp && (status === "closed" || status === "unauthorized" || status === "connecting");
   const opaqueOverlay = status === "unauthorized" || !bootState.everOpened;
+  useLayoutEffect(() => { if (shouldMountApp) onReady(); }, [onReady, shouldMountApp]);
   const showConnectingCard = useDelayedReveal(!shouldMountApp && (status === "connecting" || bootingSettings));
 
   useEffect(() => {
@@ -490,13 +503,7 @@ function FleetAppHost({
             {t("screen.monitoring.banner")}
           </div>
         ) : null}
-        <FeatureRegistryProvider value={registry}>
-          <ComposerTopEntriesProvider value={registry.composerTopEntries ?? []}>
-            <GroupClusterProvider value={registry.objectiveRecordClusters}>
-              <App managed={slots.shell.managed} stopOverlayOpen={showStopOverlay} />
-            </GroupClusterProvider>
-          </ComposerTopEntriesProvider>
-        </FeatureRegistryProvider>
+        <App managed={slots.shell.managed} stopOverlayOpen={showStopOverlay} />
       </div>
       {showStopOverlay ? (
         <StoppedConnectionOverlay store={store} opaque={opaqueOverlay} onAddNotice={onAddNotice} />
@@ -596,6 +603,9 @@ function MountedScreenRoot({
     return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
   }, [lead, slots.shell.signalReady]);
 
+  const [appReady, setAppReady] = useState(false);
+  const markAppReady = useCallback(() => setAppReady(true), []);
+
   const content = useMemo(() => {
     if (lead === null) return <ZeroConnectionsScreen onAddNotice={showAddNotice} />;
     if (!featureRegistry) {
@@ -610,14 +620,17 @@ function MountedScreenRoot({
       );
     }
     return (
-      <FleetAppHost
-        key={lead.id}
-        lead={lead}
-        registry={featureRegistry}
-        onAddNotice={showAddNotice}
-      />
+      <FeatureRegistryProvider value={featureRegistry}>
+        <ComposerTopEntriesProvider value={featureRegistry.composerTopEntries ?? []}>
+          <GroupClusterProvider value={featureRegistry.objectiveRecordClusters}>
+            {/* 첫 화면이 설 때 한 번. 함대마다 새로 서는 화면 밖에 둔다. */}
+            {appReady ? <InstalledFeatures /> : null}
+            <FleetAppHost key={lead.id} lead={lead} onAddNotice={showAddNotice} onReady={markAppReady} />
+          </GroupClusterProvider>
+        </ComposerTopEntriesProvider>
+      </FeatureRegistryProvider>
     );
-  }, [lead, featureRegistry, showAddNotice, showLoadingCard, t]);
+  }, [appReady, lead, featureRegistry, markAppReady, showAddNotice, showLoadingCard, t]);
 
   const addServerModal = useAddServerModalState();
   const routerContent = (
@@ -737,7 +750,7 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
   let disposed = false;
   // 호스트가 보낸 선택은 돌려보내지 않는다.
   let following = false;
-  let followedId: string | null = null;
+  let followedId: string | null = state.host.initialTarget.connectionId ?? slots.connections.home?.id ?? null;
   const offFleet = servers.leadId.subscribe(() => {
     const id = servers.leadId.get();
     if (following || !id || state.store.get().form === "away") return;
@@ -751,11 +764,10 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
       const id = target.connectionId ?? slots.connections.home?.id ?? null;
       following = true;
       try {
-        // 호스트는 자리만 바뀌어도 같은 대상을 다시 보낸다. 대상이 바뀐 때만 대화를 옮긴다.
+        // 호스트는 자리만 바뀌어도 같은 대상을 다시 보낸다. 대상이 바뀐 때만 그 함대로 간다. 대화의 머신은 대화를 여는 쪽이 정한다.
         if (target.talk.form !== "away" && id && id !== followedId) {
           followedId = id;
           servers.openFleet(id);
-          moveConversation(servers.get(id));
         }
         state.follow(target);
       } finally {
@@ -783,7 +795,7 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
 
 /** 시험이 마운트한 화면의 서버 등록부를 명시적으로 넘겨받는 핸들. UI 조작이 아니라 런타임 계약(`servers.openFleet`)을 직접 부른다. */
 export interface ScreenTestMount extends ScreenHandle {
-  readonly servers: Pick<ServerStoreRegistry, "all" | "leadId" | "get" | "openFleet">;
+  readonly servers: Pick<ServerStoreRegistry, "all" | "leadId" | "get" | "getLead" | "openFleet">;
 }
 
 /**
@@ -870,10 +882,10 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
         closeObjectiveSearch();
       }
       if (objectiveId) {
-        syncSelectedObjectiveInConsole(commodoreId, objectiveId);
+        syncSelectedObjectiveInConsole(commodoreId, objectiveId, targetServer);
       } else if (commodoreId) {
         if (askId && !targetServer) return;
-        syncSelectedCommodoreInConsole(commodoreId, askId);
+        syncSelectedCommodoreInConsole(commodoreId, askId, targetServer);
       }
     }));
   }
@@ -926,17 +938,16 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
       closeObjectiveSearch();
       suspendTheWorld();
       closeStageView();
+      // 보낸 머신의 목록을 아직 읽지 못했어도 그 머신에서 연다.
       if (payload.objectiveId) {
-        syncSelectedObjectiveInConsole(payload.commodoreId ?? null, payload.objectiveId);
+        syncSelectedObjectiveInConsole(payload.commodoreId ?? null, payload.objectiveId, targetServer);
       } else if (payload.commodoreId) {
-        syncSelectedCommodoreInConsole(payload.commodoreId);
+        syncSelectedCommodoreInConsole(payload.commodoreId, undefined, targetServer);
       }
-      const server = getConversationMachine();
+      const server = targetServer ?? getConversationMachine();
       const resolvedCommodoreId = payload.commodoreId
         ?? (payload.objectiveId ? (findAnyObjective(payload.objectiveId, server)?.commodoreId ?? null) : null);
-      if (resolvedCommodoreId) {
-        selectBrowserSpaceForCommodore(resolvedCommodoreId);
-      }
+      if (resolvedCommodoreId) selectBrowserSpaceForCommodore(resolvedCommodoreId, server);
       openBrowserWindow(server);
     }));
   }

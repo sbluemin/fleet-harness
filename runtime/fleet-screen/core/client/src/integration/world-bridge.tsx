@@ -63,7 +63,7 @@ import { selectBrowserSpaceForCommodore } from "../../../../features/browser/cli
 import { PanelFadeSwitch, usePanelFadeLeaving } from "../../../../features/commodore/client/panel-fade.js";
 import { clearObjectiveDetailReturn } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
-import { readCommodoreList, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { readCommodoreList, serverOfCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import {
   CommodoreDescription,
@@ -2680,10 +2680,11 @@ export function openCreateTaskforce(options?: {
   });
 }
 
-export function syncSelectedCommodoreInConsole(commodoreId: string, askId?: string): void {
+/** `server`는 부른 쪽이 그 머신을 아는데 목록은 아직 읽지 못했을 때 쓴다. */
+export function syncSelectedCommodoreInConsole(commodoreId: string, askId?: string, server?: ServerStore | null): void {
   if (!commodoreId) return;
   setZoneCommodore(commodoreId);
-  openCommodoreConversation(commodoreId, askId ? { askId } : {});
+  openCommodoreConversation(commodoreId, askId ? { askId } : {}, serverOfCommodore(commodoreId) ?? server ?? null);
 }
 
 export function syncSelectedTaskforceInConsole(taskforceId: string): void {
@@ -2697,9 +2698,9 @@ export function syncSelectedObjectiveInWorld(commodoreId: string, objectiveId: s
   openCommanderConversation(commodoreId, objectiveId);
 }
 
-export function syncSelectedObjectiveInConsole(commodoreId: string | null, objectiveId: string): void {
+export function syncSelectedObjectiveInConsole(commodoreId: string | null, objectiveId: string, from?: ServerStore | null): void {
   if (!objectiveId) return;
-  const server = homeOfObjective(objectiveId);
+  const server = homeOfObjective(objectiveId) ?? from ?? null;
   const existing = findAnyObjective(objectiveId, server);
   const matchedRecord = getServerConsoleState(server).objectiveRecords.find(
     (item) => item.id === objectiveId && (!commodoreId || item.commodoreId === commodoreId),

@@ -30,7 +30,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { applyExternalExperiments, applyExternalMotion, getDisplaySettingsOwnerServer, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { applyExternalExperiments, applyExternalMotion, ensureDisplaySettingsLoaded, getDisplaySettingsOwnerServer, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -105,6 +105,25 @@ export interface AppProps {
   readonly stopOverlayOpen?: boolean;
 }
 
+/**
+ * 기능의 자료 층을 마운트마다 한 번 설치한다. 모든 머신을 서버별로 다루므로 다른 함대로 가도 다시 설치하지 않는다.
+ * 레일 목록은 부를 때마다 읽는다. 폰에서는 폰에만 서는 엔트리(사령관·목표)도 연다.
+ */
+export function InstalledFeatures() {
+  const registry = useFeatureRegistry();
+  const mobileLayout = useViewMode().effective === "mobile";
+  const desktopEntries = useDesktopRailEntries();
+  const allEntries = useRailEntries();
+  const railBindings = useRef(allEntries);
+  railBindings.current = mobileLayout ? allEntries : desktopEntries;
+  useEffect(() => registry.install(createHostCapabilities(() => {
+    for (const server of getFleetMachines()) {
+      void fetchObjectiveRecords(null, undefined, server).then((records) => hydrateServerObjectiveRecords(server, records)).catch(() => {});
+    }
+  }, { railBindings: () => railBindings.current, commodore: registry.commodore })), [registry]);
+  return null;
+}
+
 export function App({ managed, stopOverlayOpen }: AppProps = {}) {
   const settings = useDeviceDisplaySettingsStore();
   const lightMotion = settings.state?.lightMotion === true;
@@ -173,7 +192,10 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
         reloadIfUnread();
       }),
       subscribeServerConsoleReconnect(settingsOwner, reload),
+      // 다른 함대를 보며 시작하면 이 기기의 콘솔은 함대 부팅에 들지 않는다.
+      settingsOwner.subscribeStatus(() => { void ensureDisplaySettingsLoaded(); }),
     ];
+    void ensureDisplaySettingsLoaded();
     return () => { for (const off of offs) off(); };
   }, [settingsOwner]);
   const undoLast = useUndoLastClose();
@@ -269,18 +291,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
     });
     return () => bindExpandedSurfaceCloseNotifier(() => undefined);
   }, [surfaceDescriptors]);
-
-  // 플러그인 설치는 레일 목록을 부를 때마다 읽는다 — 대화 중심 화면의 탭(사령관·Theater 칸)이 서고 걷힐 때마다 레일 목록이
-  // 바뀌는데, 그때마다 모든 플러그인을 다시 설치하면 플러그인이 쥔 상태(사령관 기록·상태)가 비워진다.
-  // 폰에서는 폰에만 서는 엔트리(사령관·목표)도 연다. 데스크톱 목록에는 그것들이 없다.
-  const installBindings = mobileLayout ? paletteBindings : railBindings;
-  const railBindingsRef = useRef(installBindings);
-  railBindingsRef.current = installBindings;
-  useEffect(() => registry.install(createHostCapabilities(() => {
-    for (const server of getFleetMachines()) {
-      void fetchObjectiveRecords(null, undefined, server).then((records) => hydrateServerObjectiveRecords(server, records)).catch(() => {});
-    }
-  }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore })), [registry]);
 
   useEffect(() => {
     setObjectiveRecordsViewActive(objectiveRecordsViewVisible);
