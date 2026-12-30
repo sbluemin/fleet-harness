@@ -1125,7 +1125,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const connected = deps.displays.getAllDisplays?.() ?? [];
     // macOS는 다시 꽂은 모니터에 새 번호를 주고, 쓰던 번호를 다른 모니터에 주기도 한다. 이름까지 같아야 그 모니터이고, 빠진 번호는 이름으로 잇는다.
     const place = consolePlaces.find((entry) => entry.displayId === id && entry.label === label)
-      ?? (label ? consolePlaces.find((entry) => entry.label === label && !connected.some((other) => other.id === entry.displayId)) : undefined);
+      ?? (label ? consolePlaces.find((entry) => entry.label === label && !connected.some((other) => other.id === entry.displayId && other.label === label)) : undefined);
     return { id, label, x, y, place };
   };
   /** 제독이 있는 모니터에서 마지막으로 쓰던 자리와 크기. 제독이나 사령관이 선 곳은 보지 않는다. */

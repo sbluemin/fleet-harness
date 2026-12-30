@@ -2814,9 +2814,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     controller.dispose();
 
-    // Rearranged monitors keep their windows, and so does one macOS renumbered when it was plugged back in.
+    // Rearranged monitors keep their windows, and so does one macOS renumbered, even when another monitor took its number.
     displays[1]!.workArea = { ...displays[1]!.workArea, x: 2000 };
     displays[1]!.id = 3;
+    displays.push({ id: 2, label: "Office", primary: false, workArea: { x: 5000, y: 0, width: 1280, height: 800, scaleFactor: 1 } });
     const restarted = create();
     expect(restarted.getInitialBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     restarted.selectDisplay(3);
