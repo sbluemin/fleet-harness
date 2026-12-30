@@ -236,6 +236,8 @@ function QuickBubbleItem({
     const bubble = bubbleRef.current;
     const full = fullRef.current;
     if (!expansion || expansion.size || !bubble || !full) return;
+    // 접으며 자른 높이가 남아 있으면 잘린 크기를 잰다.
+    if (bodyRef.current) bodyRef.current.style.maxHeight = "";
     const heightAt = (px: number): number => {
       bubble.style.width = `${px}px`;
       full.style.width = `${px - BUBBLE_INLINE_PADDING_PX}px`;
@@ -282,10 +284,7 @@ function QuickBubbleItem({
   useLayoutEffect(() => {
     const body = bodyRef.current;
     // 펼친 높이는 기억하지 않는다. 접힌 높이로 정한 방향과 개수가 펼치는 동안 바뀌지 않는다.
-    if (expanded) {
-      if (body) body.style.maxHeight = "";
-      return;
-    }
+    if (expanded) return;
     if (body) body.scrollTop = 0;
     fold();
   }, [expanded, fold, item.entry, source.messageContent, truncated]);
