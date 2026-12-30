@@ -607,6 +607,12 @@ export const SHELL_BRIDGE_ACTIONS = {
       return target ? { target: target.target, on: raw.on } : null;
     },
   }),
+  managedReconnect: defineAction<"shell.managedReconnect", { readonly target: string }, BridgeManagedRunResult>({
+    name: "shell.managedReconnect",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
   managedUninstall: defineAction<"shell.managedUninstall", { readonly target: string }, BridgeManagedRunResult>({
     name: "shell.managedUninstall",
     budget: { capacity: 4, refillPerSecond: 0.5 },

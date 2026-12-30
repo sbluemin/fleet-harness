@@ -52,6 +52,7 @@ import { closeStageView } from "../../../../features/workbench/client/conversati
 import { openBrowserWindow, selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { keepFleetReady } from "../integration/fleet-boot.js";
+import { keepConversationPlace } from "../integration/conversation-place.js";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import {
   closeFeatureCardsReplay,
@@ -915,6 +916,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
     switchFleetRoute(previous, lead, routeBase);
   }));
   cleanups.push(keepFleetReady());
+  if (layoutPolicy.get().effective !== "mobile") cleanups.push(keepConversationPlace());
   if (slots.shell.onBrowserOpenHandoff) {
     cleanups.push(slots.shell.onBrowserOpenHandoff((payload) => {
       const targetConnectionId = payload.connectionId ?? slots.connections.home?.id ?? null;

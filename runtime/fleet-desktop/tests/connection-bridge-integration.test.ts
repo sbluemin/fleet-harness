@@ -789,6 +789,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedMaintenance",
       "shell.managedOpenLogsFolder",
       "shell.managedPrepareCapture",
+      "shell.managedReconnect",
       "shell.managedRemove",
       "shell.managedRequestPermission",
       "shell.managedRun",
@@ -987,6 +988,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       run: async () => null, takeOver: async () => undefined, maintenance: async () => undefined,
       setAutostart: async () => { throw new Error(`ssh failed token=${LOCK_TOKEN_SECRET}`); },
       uninstall: async () => { throw new Error(`ssh failed at ${homeServer.origin}`); },
+      reconnect: async () => { throw new Error(`ssh failed at ${homeServer.origin}`); },
     };
     const managedLifecycle = createManagedLifecycleBridge({
       registry,
@@ -1228,6 +1230,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedGetDetails", { target: "ssh-server-1" });
     await callAction("shell.managedSetAutostart", { target: "ssh-server-1", on: false });
     await callAction("shell.managedUninstall", { target: "ssh-server-1" });
+    await callAction("shell.managedReconnect", { target: "ssh-server-1" });
     expect(registry.snapshotRequestCredentials("ssh-server-1")?.localKey).toBe(LOCK_TOKEN_SECRET);
     bridge.emit("shell.managedServerJobsChanged", { jobs: managedLifecycle.setupJobs() });
     await callAction("updates.check", {});

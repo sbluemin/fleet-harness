@@ -194,6 +194,8 @@ export interface SshHost extends WslHost {
   forward(address: string, remotePort: number): Promise<number>;
   /** Drops what a sleep or a network change left half-open and connects again at once. */
   reconnectAll(): void;
+  /** The same for one server, because the person asked. Ends once it is connected, and fails with the reason if not. */
+  reconnect(address: string): Promise<void>;
   drop(address: string): void;
   dropAll(): void;
   /** The key a server shows, read without signing in. */
@@ -345,14 +347,28 @@ export function createSshHost(options: SshHostOptions): SshHost {
     tunnel?.child.kill();
   }
 
+  /** Drops the connection but keeps the address the screen already has. */
+  function renew(address: string): void {
+    const localPort = servers.get(address)?.localPort ?? null;
+    drop(address);
+    server(address).localPort = localPort;
+  }
+
   function reconnectAll(): void {
-    for (const [address, entry] of [...servers]) {
-      const { localPort } = entry;
-      drop(address);
-      server(address).localPort = localPort;
+    for (const address of [...servers.keys()]) {
+      renew(address);
       keep(address);
     }
     options.onChange?.();
+  }
+
+  async function reconnect(address: string): Promise<void> {
+    renew(address);
+    try { await open(address); } catch (error) {
+      options.onChange?.();
+      keep(address);
+      throw error;
+    }
   }
 
   async function run(args: readonly string[], source: WslPipeSource, timeoutMs: number): Promise<WslRunResult> {
@@ -438,7 +454,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
 
   const listDistros = async () => options.targets().map((name) => ({ name, running: servers.get(name)?.channel != null, version: null }));
   return {
-    open, keep, forward, drop, reconnectAll, hostKey, knownHostName, trust, sh, listDistros, distros: listDistros,
+    open, keep, forward, drop, reconnectAll, reconnect, hostKey, knownHostName, trust, sh, listDistros, distros: listDistros,
     isOpen: (address) => servers.get(address)?.channel != null,
     failure: (address) => servers.get(address)?.failure ?? null,
     dropAll: () => { for (const address of [...servers.keys()]) drop(address); },

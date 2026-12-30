@@ -308,6 +308,8 @@ export interface ChromeSnapshot {
   readonly passwordPrompt: ChromePasswordPromptSummary | null;
   readonly passwordPicker: ChromePasswordPickerSummary | null;
   readonly viewOnly: ChromeViewOnly | null;
+  /** Name of the machine this window belongs to. Absent while the fleet has only one machine. */
+  readonly machineName?: string;
 }
 
 /** Presence stream event pushed exclusively to a detached browser window for its bound surface. */

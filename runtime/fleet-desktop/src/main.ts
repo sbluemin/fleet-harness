@@ -86,6 +86,7 @@ import {
   createConsoleWindow,
   createQuickPanel,
   createSecureCompanionOverlayWindow,
+  browserWindowTitle,
   createSecureShellWindow,
   trafficLightPosition,
   installDetachedSessionPermissionHandlers,
@@ -1575,6 +1576,14 @@ async function boot(): Promise<void> {
       height: CONVERSATION_TOP_ROW,
     });
     const ownScreenManagedSurfaceIds = new Map<string, string>();
+    const ownScreenLang = (): "ko" | "en" =>
+      (desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en";
+    /** 이 컴퓨터의 함대에 머신이 하나뿐이면 이름을 적지 않는다. 다른 함대의 창에는 늘 적는다. */
+    const browserMachineName = (connectionId: string): string | null => {
+      const connection = ownScreenRegistry.get(connectionId);
+      if (!connection) return null;
+      return connection.managedKey !== null && ownScreenRegistry.managedTargetIds().length < 2 ? null : connection.label;
+    };
     const ownScreenPageSlots: PageSlotController<WebContentsView> = createPageSlotController<WebContentsView>({
         popupPools: ownScreenPopupPools,
         events: {
@@ -1590,6 +1599,7 @@ async function boot(): Promise<void> {
         },
         createDetachedWindow: ({ windowId, surface, onClosed, onResize, onZoomChanged }) => {
           const detachedShell = createSecureShellWindow(BaseWindow, WebContentsView, {
+            title: browserWindowTitle(ownScreenLang(), browserMachineName(surface.connectionId)),
             iconPath: desktopResources.iconPath,
             platform: process.platform,
             ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
@@ -1636,6 +1646,7 @@ async function boot(): Promise<void> {
             : () => {};
           const detachDetachedChrome = ownScreenChrome
             ? ownScreenChrome.attachDetachedWindow(windowId, surface, (_topic, snapshot) => {
+              if (!detachedShell.base.isDestroyed()) detachedShell.base.setTitle(browserWindowTitle(snapshot.lang, snapshot.machineName));
               screenBridge?.emit("chrome.snapshot", snapshot, { windowId, surface: snapshot.surface });
             })
             : () => {};
@@ -1774,7 +1785,7 @@ async function boot(): Promise<void> {
     let ownScreenAppearanceForeground: string | undefined;
     ownScreenChrome = createOwnScreenChromeController({
       platform: process.platform,
-      lang: () => ((desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en"),
+      lang: ownScreenLang,
       pageSlots: ownScreenPageSlots,
       getConnectionInfo: (connectionId) => {
         const rec = ownScreenRegistry.get(connectionId);
@@ -1791,6 +1802,7 @@ async function boot(): Promise<void> {
             fingerprint: rec.fingerprint,
             displayLabel: rec.label,
           },
+          machineName: browserMachineName(rec.id),
         };
       },
       fetchManagedConsole: ownScreenFetchManagedConsole,
@@ -2236,7 +2248,7 @@ async function boot(): Promise<void> {
       },
       onLocaleChanged: (nextLocale) => {
         ownScreenRegistry.setLocale(nextLocale);
-        ownScreenChrome?.notifyLocaleChanged();
+        ownScreenChrome?.republishAll();
         refreshNativeUpdateActions?.();
       },
       onAppearanceChanged: (appearance, _backdropTransparent) => {
@@ -2287,6 +2299,7 @@ async function boot(): Promise<void> {
         all: toBridgeConnectionRecords(ownScreenRegistry.listProjections(), ownScreenManagedLifecycle.cachedDetails),
         homeId: ownScreenRegistry.homeId(),
       });
+      ownScreenChrome?.republishAll();
     });
     const ownScreenExternalAdd = createExternalAccessLinkCoordinator({
       joinExecutor: ownScreenJoinExecutor,

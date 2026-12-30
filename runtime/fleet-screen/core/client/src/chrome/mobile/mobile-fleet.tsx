@@ -5,6 +5,7 @@ import { useAvatarClaims } from "../../../../../features/commodore/client/avatar
 import { commodoreListLoaded, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { indexClusters, type ClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
 import { StoppedConnectionCard } from "../../app/connection-status-card.js";
+import { ConversationLinkBand } from "../components/conversation-link-band.js";
 import { useFeatureRegistry } from "../../integration/feature-registry-context.js";
 import { rosterRows } from "../../integration/fleet-machines.js";
 import { createFleetRows, findFleetObjective, type FleetRow } from "../../integration/fleet-read.js";
@@ -75,13 +76,6 @@ export function useFleetCommodoresLoaded(): boolean {
 }
 
 const subscribeState = (listener: () => void, server: ServerStore): (() => void) => subscribeServerConsoleState(server, listener);
-
-/** 정해진 머신의 상태. `null`이면 빈 상태다. */
-export function useConsoleStateOf(server: ServerStore | null): ConsoleState {
-  const on = useCallback((listener: () => void) => subscribeServerConsoleState(server, listener), [server]);
-  const read = () => getServerConsoleState(server);
-  return useSyncExternalStore(on, read, read);
-}
 
 export function useFleetConsoleStates(): readonly OnMachine<ConsoleState>[] {
   return useEachMachine(subscribeState, getServerConsoleState);
@@ -186,7 +180,7 @@ export function useConversationPlace(owner: ConversationOwner | null): { readonl
   return { machine, waiting };
 }
 
-/** 대표가 아닌 머신이 끊기면 그 대화 자리에만 다시 잇는 카드를 세운다. 대표가 끊기면 화면 전체를 덮는 것은 앱이 한다. */
+/** 대표가 아닌 머신이 멈추면 그 대화 자리에만 다시 잇는 카드를, 잠시 끊기면 띠를 세운다. 대표가 끊기면 화면 전체를 덮는 것은 앱이 한다. */
 export function ConversationConnection({ machine, active, leading, onBack, children }: {
   readonly machine: ServerStore | null;
   readonly active: boolean;
@@ -199,7 +193,7 @@ export function ConversationConnection({ machine, active, leading, onBack, child
   const boot = useServerBootState(machine);
   const { lifecycle } = useManagedServer(machine);
   const stopped = machine !== null && machine !== lead && isServerConnectionStoppedForStage(status, boot, lifecycle);
-  if (!stopped) return children;
+  if (!stopped) return <><ConversationLinkBand machine={machine} />{children}</>;
   return <StoppedConversation machine={machine} active={active} leading={leading} onBack={onBack} />;
 }
 

@@ -4,15 +4,18 @@ import { getChromeState, getServerConsoleState, subscribeChromeState, subscribeS
 import { useMachine } from "../runtime/machine-scope.js";
 import { subscribeViewedTheater } from "../integration/viewed-theater.js";
 import { theaterLabelOrNull } from "../../../../features/commodore/client/theater-owner.js";
+import type { ServerStore } from "../runtime/server-store.js";
 import type { ConsoleState } from "../integration/types.js";
 
-/** 가장 가까운 `MachineScope`의 머신이 가진 상태. 감싼 것이 없으면 함대의 대표다. */
-export function useConsoleState(): ConsoleState {
-  const machine = useMachine();
-  const on = useCallback((listener: () => void) => subscribeServerConsoleState(machine, listener), [machine]);
-  const read = useCallback(() => getServerConsoleState(machine), [machine]);
+/** 정해진 머신의 상태. `null`이면 빈 상태다. */
+export function useConsoleStateOf(server: ServerStore | null): ConsoleState {
+  const on = useCallback((listener: () => void) => subscribeServerConsoleState(server, listener), [server]);
+  const read = useCallback(() => getServerConsoleState(server), [server]);
   return useSyncExternalStore(on, read, read);
 }
+
+/** 가장 가까운 `MachineScope`의 머신이 가진 상태. 감싼 것이 없으면 함대의 대표다. */
+export const useConsoleState = (): ConsoleState => useConsoleStateOf(useMachine());
 
 /** 테마와 열린 창처럼 어느 머신의 것도 아닌 상태. */
 export function useChromeState(): ChromeState {

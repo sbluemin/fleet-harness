@@ -22,6 +22,8 @@ import { closeSettingsModal, openSettingsModal } from "../features/settings/clie
 import { getConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 import { openWorkbenchEntry } from "../features/workbench/client/conversation/workbench/workbench-store.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
+import { getServerConsoleState } from "../core/client/src/integration/store.js";
+import { findServer } from "../core/client/src/runtime/fleet.js";
 import { openFleet } from "./console-menu.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -272,6 +274,8 @@ describe("one fleet over several machines (real App)", () => {
     resetRegisteredServerBootHooksForTest();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
   });
 
   const flush = (ms = 400) => act(async () => { await preloadObjectiveRecordsDesktop(); await vi.advanceTimersByTimeAsync(ms); });
@@ -472,6 +476,72 @@ describe("one fleet over several machines (real App)", () => {
     expect(home.sent.some(({ path }) => path.startsWith("/api/v1/agent/attachments"))).toBe(false);
     expect([...home.sent, ...box.sent].some(({ method }) => method === "DELETE")).toBe(false);
     expectNoCrossing(home, box);
+  });
+
+  it("says a broken line in the conversation it belongs to, keeps the words there, and connects again when asked", async () => {
+    await import("../core/client/src/app/screen-window-frame.js");
+    talkTarget = { connectionId: HOME.id, card: { x: 0, y: 0, width: 460, height: 620 }, talk: stepAdmiralTalk(ADMIRAL_TALK_AWAY, { type: "chat" }) };
+    const [, box] = await open({ ...HOME, admiral: true }, BOX) as [Machine, Machine];
+    const band = () => root.querySelector(".conversation-link-band");
+    await openCommodore(BOX);
+    drop(box);
+    await flush(3_000);
+    // A short break passes without a word.
+    expect(band()).toBeNull();
+    await flush(9_000);
+    expect(band()?.textContent).toContain("Reconnect");
+    expect(root.textContent).toContain("Dawn said hello");
+    await openCommodore(HOME);
+    expect(band()).toBeNull();
+    await openCommodore(BOX);
+    const asked = box.sent.length;
+    await click(band()?.querySelector("button"));
+    expect(box.sent.length).toBeGreaterThan(asked);
+    resume(box);
+    await flush(1_000);
+    expect(band()).toBeNull();
+    await say(BOX, "back again");
+    expect(bodies(box, "/api/v1/commodore/message")).toMatchObject([{ text: "back again" }]);
+  });
+
+  it("comes back to the open conversation after a reload, waits for a machine that is late, and starts with the Admiral in a new window", async () => {
+    await import("../core/client/src/app/screen-window-frame.js");
+    talkTarget = { connectionId: HOME.id, card: { x: 0, y: 0, width: 460, height: 620 }, talk: stepAdmiralTalk(ADMIRAL_TALK_AWAY, { type: "chat" }) };
+    const partner = () => root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label") ?? "";
+    const place = () => getConversationSurface()?.params.commodoreId ?? null;
+    const startAgain = async (type: "reload" | "navigate", ...seeds: readonly Seed[]) => {
+      act(() => unmount?.());
+      root.replaceChildren();
+      vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type } as unknown as PerformanceEntry]);
+      return await open({ ...HOME, admiral: true }, ...seeds);
+    };
+    await open({ ...HOME, admiral: true }, BOX);
+    await openCommodore(BOX);
+
+    await startAgain("reload", BOX);
+    expect(partner()).toContain("Dawn Commodore");
+    expect(root.textContent).toContain("Dawn said hello");
+
+    const [, late] = await startAgain("reload", { ...BOX, late: true }) as [Machine, Machine];
+    expect(place()).toBe(commodoreOf(BOX));
+    late.unreachable = false;
+    resume(late);
+    await flush(1_000);
+    expect(root.textContent).toContain("Dawn said hello");
+
+    // A goal's conversation comes back too, on its own machine.
+    await openGoal(BOX);
+    await startAgain("reload", BOX);
+    expect(getServerConsoleState(findServer(BOX.id)).activeObjectiveId).toBe(objectiveOf(BOX));
+
+    // The one that was open is gone: the Admiral takes the screen instead of an empty conversation.
+    await openCommodore(BOX);
+    await startAgain("reload", { ...BOX, digit: "4" });
+    expect(place()).toBeNull();
+
+    await openCommodore({ ...BOX, digit: "4" });
+    await startAgain("navigate", { ...BOX, digit: "4" });
+    expect(place()).toBeNull();
   });
 
   it("keeps working on the other machines when one drops, and settles that machine's unanswered message there without sending it twice", async () => {

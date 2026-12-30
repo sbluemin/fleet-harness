@@ -99,6 +99,8 @@ export interface OwnScreenChromeConnectionInfo {
   /** Main-process-only server origin used for SSE/frame/REST transport (never exposed to renderer). */
   readonly origin: string | null;
   readonly serverIdentity?: ChromeServerIdentityRedaction | null;
+  /** Shown in the window title and the address bar. Null while the fleet has only one machine. */
+  readonly machineName?: string | null;
 }
 
 export interface OwnScreenChromeWindowMetrics {
@@ -222,8 +224,8 @@ export interface OwnScreenChromeController {
   setForwardedShortcuts(chords: readonly string[]): void;
   /** Re-project active surfaces owned by `windowId` after resize/zoom/cutouts changes. */
   notifyWindowMetricsChanged(windowId: string): void;
-  /** Re-project all active surfaces after locale changes. */
-  notifyLocaleChanged(): void;
+  /** Re-project all active surfaces after the locale or a machine name changes. */
+  republishAll(): void;
   /** Read the most recently projected snapshot for a surface (used to seed detached window bootstrap). */
   getLatestSnapshot(surface: ChromeSurfaceRef): ChromeSnapshot | null;
   /** Stop remote streams for a closed or forgotten connection. */
@@ -983,6 +985,7 @@ export function createOwnScreenChromeController(
       viewerSnapshot: surfaceKindOf(entry) === "managed" ? null : viewerSnapshot,
       viewerQuality: entry.viewerQuality,
       serverIdentity: conn?.serverIdentity ?? (conn?.origin ? { origin: conn.origin } : null),
+      machineName: conn?.machineName ?? null,
     });
 
     const incomplete = !entry.remote && entry.managedChrome?.incomplete === true;
@@ -1488,7 +1491,7 @@ export function createOwnScreenChromeController(
       }
     },
 
-    notifyLocaleChanged() {
+    republishAll() {
       if (disposed) return;
       for (const entry of surfaces.values()) {
         if (deps.pageSlots.getSurfaceWindowId(entry.ref)) {

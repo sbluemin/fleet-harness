@@ -8,6 +8,8 @@ import { readAdmiralDraft } from "../../../../features/admiral/client/admiral-dr
 import { attachToCommodoreComposer } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { browserServices } from "../../../../features/execution/client/agent/index.js";
 import { useSlotValue } from "../runtime/screen-context.js";
+import { ConversationLinkBand } from "../chrome/components/conversation-link-band.js";
+import { wasConversationRestored } from "../integration/conversation-place.js";
 import { FleetAvatarScope, findFleetObjective } from "../integration/fleet-read.js";
 import { MachineScope, useMachine } from "../runtime/machine-scope.js";
 import type { ScreenWindowHost } from "../../../../slots/index.js";
@@ -473,6 +475,8 @@ function CompanionAdmiralStageContent({
   const composerOwner = windowHost ?? server;
   useEffect(() => {
     if (!ready) return;
+    // 새로고침 전에 따른 요청은 창에 남아 있다. 되살린 대화를 제독으로 덮지 않는다.
+    if (composerNonce && wasConversationRestored() && !composedRequests.has(composerOwner)) composedRequests.set(composerOwner, composerNonce);
     if (composerNonce) {
       if (composedRequests.get(composerOwner) === composerNonce) return;
       composedRequests.set(composerOwner, composerNonce);
@@ -639,6 +643,7 @@ function CompanionAdmiralStageContent({
               /></FleetAvatarScope>
             </div>
           ) : null}
+          {chatting && headed ? <ConversationLinkBand machine={machine} /> : null}
           {chatting && !flowOpen ? destination.tools : null}
           {/* 월드에 가려진 레일이 남아 있으면 같은 카드 상태를 읽어, 월드 대화 패널에서 연 카드를 닫아 버린다. */}
           <ContextRailHost

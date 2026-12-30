@@ -610,11 +610,11 @@ function BrowserChromeInner({
         trailingPx: horizontal ? 0 : state.trailing,
         showNav: !viewLocked,
         showClose: viewing,
-        showViewMark: viewing,
+        showViewMark: viewing || state.machineName !== undefined,
         hasBgChip,
         hasViewportChip,
       }),
-    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, viewing, hasBgChip, hasViewportChip],
+    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, viewing, state.machineName, hasBgChip, hasViewportChip],
   );
 
   // Determine active surface card according to legacy bar.ts priority:

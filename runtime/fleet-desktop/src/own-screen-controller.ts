@@ -188,6 +188,7 @@ export interface OwnScreenConnectionsPorts {
     | "sshTrust"
     | "setAutostart"
     | "uninstall"
+    | "reconnect"
     | "takeOver"
     | "maintenance"
     | "remove"
@@ -600,6 +601,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       deps.connections?.managedLifecycle.setupDismiss(place);
       return { ok: true as const };
     },
+
+    "shell.managedReconnect": async ({ target }) =>
+      deps.connections?.managedLifecycle.reconnect(target) ?? { ok: false, reason: "not_managed" },
 
     "shell.managedSetAutostart": async ({ target, on }) =>
       deps.connections?.managedLifecycle.setAutostart(target, on) ?? { ok: false, reason: "not_managed" },
