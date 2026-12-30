@@ -9,7 +9,7 @@ import type { ApiCatalogEntry } from "../core/host/transport/api-catalog.js";
 import { createAdmiralFleet, createFleetServe, type AdmiralCommodorePort } from "../features/admiral/host/index.js";
 import { createConsoleUseControl, type ConsoleUseRequest } from "../features/console-use/host/control.js";
 import { createConsoleHome, createConsoleMachine } from "../features/console-use/host/link.js";
-import { writeRule } from "../features/console-use/host/person-only.js";
+import { WRITE_RULES, writeRule } from "../features/console-use/host/person-only.js";
 import { bindConsoleUse, describe as describeReply } from "../features/console-use/host/tool.js";
 
 const view = (names: readonly string[], dialog: string | null = null): ConsoleUseView => ({
@@ -37,7 +37,7 @@ describe("what an agent may start from the screen", () => {
   it("lists every write route, refuses the person-only ones and leaves the person's own requests alone", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-use-"));
     const server = createConsoleServer({
-      port: 0, version: "test", dataDir: path.join(dir, "home"), systemFonts: { getFonts: async () => [] },
+      port: 0, version: "test", dataDir: path.join(dir, "home"),
       agentRuntime: { carrierRuntime: { jobs: { streaming: { register: () => () => undefined } } }, cleanup: async () => undefined } as never,
     });
     try {
@@ -52,6 +52,8 @@ describe("what an agent may start from the screen", () => {
       expect(writes.length).toBeGreaterThan(150);
       const place = (entry: ApiCatalogEntry) => entry.path.replaceAll(/:[A-Za-z]+/gu, "x");
       expect(writes.filter((entry) => writeRule(entry.method, place(entry)) === null).map((entry) => `${entry.method} ${entry.path}`)).toEqual([]);
+      const every = catalog.filter((entry) => entry.method !== "GET");
+      expect(WRITE_RULES.filter((rule) => !every.some((entry) => (!rule.method || rule.method === entry.method) && rule.path.test(place(entry)))).map((rule) => rule.path.source)).toEqual([]);
 
       const refused = { status: 403, error: "person_only" };
       const closed = ["approvals/answer", "commodore/message", "objectives/commander/message", "objectives/criterion/approve", "objectives/consult/answer", "objectives/commander/start", "commodore/delete", "access-links", "updates/apply", "not/listed"];

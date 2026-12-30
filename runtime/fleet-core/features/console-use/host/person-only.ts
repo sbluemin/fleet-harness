@@ -16,14 +16,13 @@ const PERSON_ONLY = `
   commodore/ask/answer commodore/description commodore/message commodore/message-receipt commodore/skip-failed
   commodore/routine-remove commodore/routine-toggle
   taskforce/continue taskforce/post
-  agent/sessions/*/chat-answer agent/sessions/*/message experiments/sessions/*/use-requests/*
+  agent/sessions/*/chat-answer agent/sessions/*/message
   objectives/commander/message objectives/commander/start objectives/commander/steer objectives/conversation/broadcast objectives/message-receipt
   objectives/consult/answer objectives/person-hold/return objectives/plan/request
   objectives/criterion/add objectives/criterion/annotate objectives/criterion/approve objectives/criterion/approve-all
   objectives/criterion/patch objectives/criterion/reject objectives/criterion/remove
-  objectives/edge/toggle objectives/followup/adopt objectives/followup/discard objectives/followup/retry
+  objectives/followup/adopt objectives/followup/discard objectives/followup/retry
   objectives/member/add objectives/member/next-cancel objectives/member/patch objectives/member/remove
-  objectives/mission/add objectives/mission/patch objectives/mission/remove objectives/mission/seen
   objectives/objective/complete objectives/objective/create objectives/objective/extend objectives/objective/hand-off objectives/objective/patch
   POST:objectives/records PATCH:objectives/records/*
 
@@ -33,17 +32,17 @@ const PERSON_ONLY = `
   models/oauth/*/start models/oauth/*/paste models/oauth/*/logout models/quota/*
   quota/*/start quota/*/paste quota/*/logout quota/anthropic-budget
 
-  admiral/clear commodore/clear commodore/delete taskforce/delete DELETE:agent/sessions/* DELETE:objectives/records/*
+  admiral/clear commodore/clear commodore/delete taskforce/delete
   objectives/records/archive/purge browser/objectives/*/clear-profile
-  desktop/screen-permission desktop/shell desktop/shell-update desktop/shell-update/command updates/apply
+  desktop/screen-permission desktop/shell updates/apply
 `;
 const ALLOWED = `
   approvals/list avatars console-use/result console-use/stop conversation-workbench deletions/*/restore events/ticket machines/*/attach
   admiral/coordinates admiral/report-level admiral/state admiral/stop admiral/style admiral/task-history admiral/transcript
   agent/attachments agent/attachments/* agent/history-search agent/settings agent/ticket
   agent/sessions/*/chat-coordinates agent/sessions/*/chat-stop
-  browser/chrome/copy browser/chrome/setup browser/open-desktop browser/viewer/unwatch
-  browser/objectives/*/inspect browser/objectives/*/navigate browser/objectives/*/place browser/objectives/*/profile
+  browser/chrome/copy browser/chrome/setup browser/open-desktop
+  browser/objectives/*/inspect browser/objectives/*/navigate browser/objectives/*/profile
   browser/objectives/*/tabs browser/objectives/*/viewport
   commodore/alias commodore/cli-status commodore/commander commodore/coordinates commodore/create commodore/delete-preview commodore/list
   commodore/marketplaces/add commodore/marketplaces/enable commodore/marketplaces/list commodore/marketplaces/remove commodore/marketplaces/update
@@ -53,8 +52,8 @@ const ALLOWED = `
   commodore/plugins/update commodore/plugins/updates
   commodore/retry commodore/retry-new-session commodore/theaters/add commodore/theaters/remove
   taskforce/create taskforce/list taskforce/members/add taskforce/members/remove taskforce/read taskforce/update
-  computer-use/stop computer-use/stop-operator
-  desktop/theme/overlay desktop/window/command remote-hosts/*/probes remote-stream/ticket
+  computer-use/stop-operator
+  remote-hosts/*/probes remote-stream/ticket
   models/cli-runtimes/action models/oauth/*/cancel models/oauth/*/select models/routing-assign models/routing-session/dispose
   objectives/attachment/add objectives/attachment/remove objectives/commander/compact objectives/commander/next-cancel objectives/commander/stop
   objectives/finished objectives/objective/archive objectives/objective/get objectives/palette-search
@@ -71,6 +70,7 @@ const compile = (list: string) => list.trim().split(/\s+/u).map((entry) => {
 });
 const PERSON_ONLY_ROUTES = compile(PERSON_ONLY);
 const ALLOWED_ROUTES = compile(ALLOWED);
+export const WRITE_RULES = [...PERSON_ONLY_ROUTES, ...ALLOWED_ROUTES];
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /** Null for a route in neither list. */
