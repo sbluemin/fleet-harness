@@ -1,15 +1,9 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import {
   DESKTOP_BROWSER_ANSWER_PERMISSION,
   DESKTOP_BROWSER_CLEANUP_FILES,
   DESKTOP_BROWSER_PASSWORD_ACTION,
   DESKTOP_BROWSER_SELECT_POPUP,
   DESKTOP_BROWSER_STAGE_FILES,
-  REMOTE_FILE_CHOOSER_MAX_FILE_BYTES,
-  REMOTE_FILE_CHOOSER_MAX_FILES,
-  REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES,
   isRemoteBrowserPasswordAction,
   isRemoteBrowserPermissionAction,
   isRemoteBrowserSelectPopupAction,
@@ -20,6 +14,7 @@ import {
 } from "@fleet-console/protocol/desktop";
 
 import type { PasswordPrompt } from "./browser-password-page.js";
+import { createUploadStaging, type UploadStagingOptions } from "./upload-staging.js";
 
 /**
  * 실행 측 Desktop 이 원격 시청자에게 넘기는 권한·비밀번호·select 훅.
@@ -30,8 +25,6 @@ import type { PasswordPrompt } from "./browser-password-page.js";
  */
 
 const PERMISSION_WAIT_MS = 120_000;
-/** 안전장치 — Console 이 정리 신호를 보내기 전에 끊겨도 임시 업로드 파일이 남지 않게 한다. */
-const DEFAULT_STAGING_TTL_MS = 30 * 60_000;
 
 export interface RemoteShellPasswordAgent {
   chromeAction(action: "password-pick" | "password-save" | "password-dismiss" | "password-never", username?: string, origin?: string): Promise<void>;
@@ -63,18 +56,6 @@ export interface BrowserRemoteShell {
   cleanupAll(): void;
 }
 
-function sanitizeUploadFilename(raw: string, index: number, used: Set<string>): string {
-  const base = path.basename(raw.replace(/[\\/]/g, "/")).replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "_").trim();
-  const clean = !base || base === "." || base === ".." ? `file-${index + 1}` : base.slice(0, 180);
-  if (!used.has(clean)) { used.add(clean); return clean; }
-  const ext = path.extname(clean);
-  const stem = ext ? clean.slice(0, -ext.length) : clean;
-  for (let suffix = 1; ; suffix += 1) {
-    const candidate = `${stem}-${suffix}${ext}`;
-    if (!used.has(candidate)) { used.add(candidate); return candidate; }
-  }
-}
-
 export function remotePasswordPrompt(prompt: PasswordPrompt | null): RemoteBrowserPasswordPrompt | null {
   if (!prompt) return null;
   const id = `password-${prompt.viewId}`;
@@ -84,27 +65,19 @@ export function remotePasswordPrompt(prompt: PasswordPrompt | null): RemoteBrows
   return { kind: "save-prompt", id, tabId: prompt.viewId, origin: prompt.origin, username: prompt.username, mode: prompt.mode };
 }
 
-export function createBrowserRemoteShell(deps: { readonly setTimeout?: typeof setTimeout; readonly clearTimeout?: typeof clearTimeout; readonly stagingTtlMs?: number } = {}): BrowserRemoteShell {
+export function createBrowserRemoteShell(deps: UploadStagingOptions = {}): BrowserRemoteShell {
   const schedule = deps.setTimeout ?? setTimeout;
   const cancel = deps.clearTimeout ?? clearTimeout;
-  const stagingTtlMs = deps.stagingTtlMs ?? DEFAULT_STAGING_TTL_MS;
   const tabs = new Map<number, string>();
   const watchedTabs = new Set<string>();
   const permissions = new Map<string, { readonly prompt: RemoteBrowserPermissionPrompt; readonly callback: (allow: boolean) => void; readonly timer: ReturnType<typeof setTimeout> }>();
   let password: RemoteBrowserPasswordPrompt | null = null;
   let selectPopup: RemoteBrowserSelectPopup | null = null;
   let selectAnswer: ((action: RemoteBrowserSelectPopupAction) => void) | null = null;
-  const stagedDirs = new Map<string, { readonly dir: string; readonly viewId: string | null; readonly timer: ReturnType<typeof setTimeout> }>();
+  const staging = createUploadStaging(deps);
+  const stagedByView = new Map<string, string>();
   let flush: (() => void) | null = null;
   let serial = 0;
-
-  const removeStagedDir = (stagingId: string): void => {
-    const entry = stagedDirs.get(stagingId);
-    if (!entry) return;
-    stagedDirs.delete(stagingId);
-    cancel(entry.timer);
-    try { fs.rmSync(entry.dir, { recursive: true, force: true }); } catch { /* 이미 정리됨 */ }
-  };
 
   const publish = (): void => { flush?.(); };
 
@@ -127,7 +100,7 @@ export function createBrowserRemoteShell(deps: { readonly setTimeout?: typeof se
       for (const [id, pending] of permissions) if (pending.prompt.tabId === tabId) finishPermission(id, false);
       if (selectPopup?.tabId === tabId) { selectPopup = null; selectAnswer = null; publish(); }
       if (password?.tabId === tabId) { password = null; publish(); }
-      for (const [stagingId, entry] of [...stagedDirs]) if (entry.viewId === tabId) removeStagedDir(stagingId);
+      for (const [stagingId, viewId] of stagedByView) if (viewId === tabId) { stagedByView.delete(stagingId); staging.remove(stagingId); }
     },
     setWatched(tabId, watching) {
       if (watching) {
@@ -168,42 +141,24 @@ export function createBrowserRemoteShell(deps: { readonly setTimeout?: typeof se
     },
     relayExtras: () => ({ selectPopup, permissionPrompts: [...permissions.values()].map((entry) => entry.prompt), passwordPrompt: password }),
     setFlush(next) { flush = next; next(); },
-    cleanupAll() { for (const stagingId of [...stagedDirs.keys()]) removeStagedDir(stagingId); },
+    cleanupAll() { stagedByView.clear(); staging.clear(); },
     async command(method, params, passwords) {
       if (method === DESKTOP_BROWSER_STAGE_FILES) {
-        const rawFiles = Array.isArray(params.files) ? params.files : null;
-        if (!rawFiles || rawFiles.length === 0 || rawFiles.length > REMOTE_FILE_CHOOSER_MAX_FILES) throw new Error("stage_files_invalid");
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-remote-upload-"));
-        try { fs.chmodSync(dir, 0o700); } catch { /* 플랫폼 허용 범위 */ }
-        const stagingId = `stage-${++serial}`;
-        const viewId = typeof params.viewId === "string" && params.viewId.length > 0 ? params.viewId : null;
-        const timer = schedule(() => removeStagedDir(stagingId), stagingTtlMs);
-        (timer as { unref?: () => void }).unref?.();
-        stagedDirs.set(stagingId, { dir, viewId, timer });
-        const used = new Set<string>();
-        const paths: string[] = [];
-        let total = 0;
-        try {
-          for (let index = 0; index < rawFiles.length; index += 1) {
-            const entry = rawFiles[index] as { name?: unknown; contentBase64?: unknown } | null;
+        const files: readonly unknown[] = Array.isArray(params.files) ? params.files : [];
+        // Decoded one at a time, so the size limits stop a large request early.
+        const decoded = function* () {
+          for (const file of files) {
+            const entry = file as { name?: unknown; contentBase64?: unknown } | null;
             if (!entry || typeof entry.name !== "string" || typeof entry.contentBase64 !== "string") throw new Error("stage_files_invalid");
-            const data = Buffer.from(entry.contentBase64, "base64");
-            if (data.byteLength > REMOTE_FILE_CHOOSER_MAX_FILE_BYTES) throw new Error("stage_file_too_large");
-            total += data.byteLength;
-            if (total > REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES) throw new Error("stage_files_too_large");
-            const fileName = sanitizeUploadFilename(entry.name, index, used);
-            const target = path.join(dir, fileName);
-            fs.writeFileSync(target, data, { mode: 0o600 });
-            paths.push(target);
+            yield { name: entry.name, data: Buffer.from(entry.contentBase64, "base64") };
           }
-          return { handled: true, result: { stagingId, paths } };
-        } catch (error) {
-          removeStagedDir(stagingId);
-          throw error;
-        }
+        };
+        const result = await staging.stage(files.length, decoded());
+        if (typeof params.viewId === "string" && params.viewId.length > 0) stagedByView.set(result.stagingId, params.viewId);
+        return { handled: true, result };
       }
       if (method === DESKTOP_BROWSER_CLEANUP_FILES) {
-        if (typeof params.stagingId === "string") removeStagedDir(params.stagingId);
+        if (typeof params.stagingId === "string") { stagedByView.delete(params.stagingId); staging.remove(params.stagingId); }
         return { handled: true, result: { cleaned: true } };
       }
       if (method === DESKTOP_BROWSER_ANSWER_PERMISSION) {

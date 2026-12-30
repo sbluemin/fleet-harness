@@ -873,10 +873,9 @@ async function boot(): Promise<void> {
       ...(wslConsoles?.machines() ?? []).map(({ id, address, connectionKey }) => ({ id, kind: "wsl" as const, name: address, connection: connectionOf(connectionKey) })),
       ...sshConsoles.machines().map(({ id, connectionKey }) => ({ id, kind: "ssh" as const, name: null, connection: connectionOf(connectionKey) })),
     ]);
-    // Computer Use and Chrome act on this computer itself. A Console on another computer does not get them.
-    const onThisComputer = next.filter(({ key }) => !isSshConnectionKey(key));
-    computerUseHost?.sync(onThisComputer);
-    chromeConnection?.sync(onThisComputer);
+    // Computer Use acts on this computer itself. A Console on another computer does not get it.
+    computerUseHost?.sync(next.filter(({ key }) => !isSshConnectionKey(key)));
+    chromeConnection?.sync(next);
     await followHomeStorage(connectionOf(HOME_CONNECTION_KEY));
     if (!alive()) return;
     await browserHost.sync(next, alive);

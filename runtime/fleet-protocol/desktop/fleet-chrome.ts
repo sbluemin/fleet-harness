@@ -17,6 +17,14 @@ export interface FleetChromeStatus {
   platform: "darwin" | "win32";
   error: string | null;
   activeGroup: string | null;
+  /** This Desktop fetches files from a Console on another machine. Missing on older Desktops. */
+  receivesFiles?: boolean;
+}
+
+/** A file on the Console's machine. An upload step names it by id, and Desktop fetches it over the command channel. */
+export interface FleetChromeUpload {
+  id: string;
+  name: string;
 }
 
 export interface FleetChromeCommand {
@@ -28,6 +36,7 @@ export interface FleetChromeCommand {
   groupKey?: string;
   groupLabel?: string;
   restrictToGroup?: boolean;
+  uploads?: readonly FleetChromeUpload[];
 }
 
 export interface FleetChromeResult {
@@ -52,7 +61,9 @@ export function isFleetChromeRequest(value: unknown): value is FleetChromeReques
   return typeof cmd.action === "string" && typeof cmd.owner === "string" && typeof cmd.participant === "string" && record(cmd.input)
     && (cmd.groupKey === undefined || typeof cmd.groupKey === "string" && cmd.groupKey.trim().length > 0 && cmd.groupKey.length <= 256)
     && (cmd.groupLabel === undefined || typeof cmd.groupLabel === "string" && cmd.groupLabel.length <= 256)
-    && (cmd.restrictToGroup === undefined || typeof cmd.restrictToGroup === "boolean");
+    && (cmd.restrictToGroup === undefined || typeof cmd.restrictToGroup === "boolean")
+    && (cmd.uploads === undefined || Array.isArray(cmd.uploads) && cmd.uploads.every((file) =>
+      record(file) && typeof file.id === "string" && file.id.length <= 64 && typeof file.name === "string" && file.name.length <= 1024));
 }
 
 export function isFleetChromeStatus(value: unknown): value is FleetChromeStatus {
