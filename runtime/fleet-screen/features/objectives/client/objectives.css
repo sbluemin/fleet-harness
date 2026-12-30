@@ -353,7 +353,6 @@ a.objectives-link:focus-visible { color: var(--brass-ink); text-decoration-color
 .objectives-att-thumb { position: relative; }
 .objectives-att-open { display: grid; place-items: center; width: 64px; height: 48px; padding: 0; overflow: hidden; border: 1px solid var(--surface-rim); border-radius: var(--radius-xs); background: var(--surface-panel-raised); cursor: zoom-in; transition: border-color var(--duration-fast); }
 .objectives-att-open:hover, .objectives-att-open:focus-visible { border-color: var(--brass); outline: none; }
-.objectives-att-thumb.is-sending .objectives-att-open { cursor: progress; }
 .objectives-att-open img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .objectives-att-n { position: absolute; left: 4px; bottom: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--objectives-radius-mini); background: color-mix(in oklch, var(--ink-abyss) 72%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-2xs); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 .objectives-att-x { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--surface-rim-strong); border-radius: 50%; background: var(--surface-panel); color: var(--text-secondary); cursor: pointer; opacity: 0; transition: opacity var(--duration-fast); }
@@ -362,9 +361,6 @@ a.objectives-link:focus-visible { color: var(--brass-ink); text-decoration-color
 .objectives-att-x:hover { color: var(--coral); border-color: var(--coral); }
 /* 누를 수만 있는 기기에는 hover 가 없다 — 지우기 과녁은 늘 보인다. */
 @media (hover: none) { .objectives-att-x { opacity: 1; } }
-.objectives-att-spin { width: 12px; height: 12px; border: 1.5px solid var(--text-tertiary); border-top-color: transparent; border-radius: 50%; animation: objectives-att-spin 0.9s linear infinite; animation-name: var(--state-motion, objectives-att-spin); }
-@keyframes objectives-att-spin { to { transform: rotate(360deg); } }
-.objectives-att-err { font-size: var(--t-xs); color: var(--coral); }
 /* 넘김 글리프 — 결과물 창의 이미지 양옆 가운데에 겹친다. 끝에 닿으면 꺼지고 흐려진다(돌지 않는다). */
 .objectives-att-view-step { position: absolute; top: 50%; display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--surface-rim-strong); border-radius: 50%; background: var(--glass-tint-panel); color: var(--text-secondary); cursor: pointer; transform: translateY(-50%); }
 .objectives-att-view-step svg { display: block; width: 16px; height: 16px; }
@@ -372,7 +368,7 @@ a.objectives-link:focus-visible { color: var(--brass-ink); text-decoration-color
 .objectives-att-view-step.is-next { right: var(--space-2); }
 .objectives-att-view-step:hover:not(:disabled) { color: var(--text-primary); }
 .objectives-att-view-step:disabled { opacity: 0.35; cursor: default; }
-@media (prefers-reduced-motion: reduce) { .objectives-att-spin { animation: none; } .objectives-att-open, .objectives-att-x { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .objectives-att-open, .objectives-att-x { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .objectives-records.is-open .objectives-records-inner { animation: none; } }
 
 /* 짚은 임무(목록 행과 함께) — 그 노드는 brass, 선행은 aurora, 들어오는 선도 aurora */

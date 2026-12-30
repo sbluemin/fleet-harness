@@ -17,7 +17,7 @@ import {
   type AntigravityQuotaCacheStore,
 } from "../host/antigravity-cache.js";
 import { createQuotaFeature } from "../host/index.js";
-import { handleAntigravityRefresh, handleConnect, handleProviderLogin, handleSpendBudget, handleSummary } from "../host/handlers.js";
+import { handleAntigravityRefresh, handleProviderLogin, handleSpendBudget, handleSummary } from "../host/handlers.js";
 import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import type { LoginPort, SpendBudgetPort } from "../host/handlers.js";
 
@@ -73,20 +73,6 @@ describe("quota route handlers", () => {
     const test = harness("GET", "/api/v1/quota/summary?forceProvider=antigravity");
     await handleSummary(test.req, test.res, test.ctx, test.service);
     expect(test.service.getSummary).toHaveBeenCalledWith({ force: false });
-  });
-
-  it("answers an older app's usage switch with the current summary, and only for authorized JSON posts", async () => {
-    // 구버전 앱은 끄기·켜기 모두 이 요청을 보낸다. 거절하면 그 화면에 오류가 남는다.
-    for (const connected of [true, false]) {
-      const legacy = harness("POST", "/api/v1/quota/connect", { provider: "claude", connected, id: "aa1122334455" });
-      await handleConnect(legacy.req, legacy.res, legacy.ctx, legacy.service);
-      expect(legacy.writes).toMatchObject([{ status: 200, payload: { providers: { claude: { status: "ok" } } } }]);
-    }
-    const unauthorized = harness("POST", "/api/v1/quota/connect", {});
-    (unauthorized.ctx.host.security as unknown as { isTerminalAuthorized: () => boolean }).isTerminalAuthorized = () => false;
-    await handleConnect(unauthorized.req, unauthorized.res, unauthorized.ctx, unauthorized.service);
-    expect(unauthorized.writes).toEqual([{ status: 401, payload: { error: "unauthorized" } }]);
-    expect(unauthorized.service.getSummary).not.toHaveBeenCalled();
   });
 
   it("forwards provider sign-in calls to Console only for authorized callers", async () => {

@@ -160,30 +160,6 @@ export async function patchObjective(objectiveId: string, input: ObjectivePatchC
   return assertObjectiveRecord(payload.objectiveRecord, response.status);
 }
 
-export async function createObjective(input: {
-  readonly commodoreId?: string;
-  readonly id?: string;
-  readonly theaterId: string;
-  readonly type: string;
-  readonly pluginId: string | null;
-  readonly title: string;
-  readonly payload?: Record<string, unknown>;
-  readonly geometry?: ObjectiveRecord["geometry"];
-}, signal: AbortSignal | undefined, server: ServerStore | null): Promise<ObjectiveRecord> {
-  // Objective 은 사령관의 것이다 — 부르는 쪽이 자기 문맥의 사령관을 싣는다. Theater 에서 주인을 찾지 않는다.
-  const commodoreId = input.commodoreId ?? null;
-  if (!commodoreId) throw new Error("commodore_required");
-  const response = await requestTo(server, "/api/v1/objectives/records", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...input, commodoreId }),
-    signal,
-  });
-  await assertOk(response);
-  const payload = await response.json() as { readonly objectiveRecord?: unknown };
-  return assertObjectiveRecord(payload.objectiveRecord, response.status);
-}
-
 function assertObjectiveRecord(value: unknown, status: number): ObjectiveRecord {
   const payload = value as Partial<ObjectiveRecord>;
   if (

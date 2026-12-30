@@ -2,7 +2,6 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  REMOTE_PREVIEW_MAX_SESSIONS,
   RemotePreviewHub,
   createRemotePreviewRouter,
   receivesRemotePreviewState,
@@ -13,13 +12,12 @@ import {
 } from "../features/computer-use/host/remote-preview.js";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
-  REMOTE_PREVIEW_FRAME_PATH,
   REMOTE_PREVIEW_STATE_PATH,
   readRemotePreviewState,
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 
 /**
- * 원격 미리보기(결정 8cd1a62d)의 노출 범위: 원격 full에게만, 메모리 최신 1장만, 대상이 바뀌거나 끝나거나 호스트가 끄면 즉시 폐기.
+ * 원격 미리보기(결정 8cd1a62d)의 노출 범위: 원격 full에게만, 창을 알아볼 식별자 없이.
  */
 
 const jpeg = (marker: number) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, marker, 0xff, 0xd9]);
@@ -32,88 +30,20 @@ const target = (id = "target-1", overrides: Partial<{ ownerKind: "objective" | "
   ...overrides,
 });
 
-const hubs: RemotePreviewHub[] = [];
 const servers: http.Server[] = [];
 afterEach(async () => {
-  for (const hub of hubs.splice(0)) hub.dispose();
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); })));
   vi.useRealTimers();
 });
 
-function hubWith(options: { graceMs?: number; waitMs?: number; maxSessions?: number; now?: () => number } = {}) {
-  const viewerEvents: number[] = [];
-  const hub = new RemotePreviewHub({ onViewersChanged: (count) => viewerEvents.push(count), ...options });
-  hubs.push(hub);
-  return { hub, viewerEvents };
-}
-
 describe("RemotePreviewHub", () => {
-  it("ends waiting watchers the moment the target changes, use ends, or the host turns sending off", async () => {
-    for (const end of [
-      (hub: RemotePreviewHub) => hub.update([target("target-2")], true),
-      (hub: RemotePreviewHub) => hub.update([], true),
-      (hub: RemotePreviewHub) => hub.update([target()], false),
-    ]) {
-      const { hub, viewerEvents } = hubWith({ waitMs: 5000 });
-      hub.update([target()], true);
-      const waiting = hub.watch("session-a", "target-1");
-      expect(end(hub)).toBe(true);
-      expect(await waiting).toEqual({ kind: "ended" });
-      // 시청 흔적도 바로 지운다.
-      expect(viewerEvents.at(-1)).toBe(0);
-      expect(hub.viewers()).toBe(0);
-    }
-  });
-
-  it("answers unavailable while there is nothing to show and reports the host-off state without a target leak", () => {
-    const { hub } = hubWith();
+  it("reports the host-off state and drops state with its target", () => {
+    const hub = new RemotePreviewHub();
     expect(hub.state()).toEqual({ targets: [], target: null, sending: false });
     hub.update([target()], false);
     expect(hub.state()).toEqual({ targets: [target()], target: target(), sending: false });
-    return expect(hub.watch("session-a", "target-1")).resolves.toEqual({ kind: "unavailable" });
-  });
-
-  it("keeps one waiting request per (session, target), a cap on distinct sessions, and forgets a session at once when it ends", async () => {
-    const { hub, viewerEvents } = hubWith({ waitMs: 5000 });
-    hub.update([target()], true);
-    const first = hub.watch("session-a", "target-1");
-    const second = hub.watch("session-a", "target-1");
-    expect(await first).toEqual({ kind: "superseded" });
-    expect(hub.viewers()).toBe(1);
-    const others = Array.from({ length: REMOTE_PREVIEW_MAX_SESSIONS - 1 }, (_, index) => hub.watch(`session-${index}`, "target-1"));
-    expect(hub.viewers()).toBe(REMOTE_PREVIEW_MAX_SESSIONS);
-    expect(await hub.watch("session-extra", "target-1")).toEqual({ kind: "busy" });
-    hub.forgetSession("session-a");
-    expect(await second).toEqual({ kind: "ended" });
-    expect(hub.viewers()).toBe(REMOTE_PREVIEW_MAX_SESSIONS - 1);
-    hub.update([], true);
-    await Promise.all(others);
-    expect(viewerEvents.at(-1)).toBe(0);
-  });
-
-  it("counts a watcher between polls for the grace period, then stops counting", async () => {
-    let now = 1_000;
-    const { hub, viewerEvents } = hubWith({ waitMs: 20, graceMs: 100, now: () => now });
-    hub.update([target()], true);
-    // 새 장 없이 대기 시간이 끝난다.
-    expect(await hub.watch("session-a", "target-1")).toEqual({ kind: "timeout" });
-    // 응답을 받고 다음 요청 전 — 아직 보는 중이다.
-    expect(hub.viewers()).toBe(1);
-    now += 150;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(hub.viewers()).toBe(0);
-    expect(viewerEvents).toEqual([1, 0]);
-  });
-
-  it("withdraws a waiting request whose connection closes", async () => {
-    const { hub } = hubWith({ waitMs: 5000, graceMs: 20 });
-    hub.update([target()], true);
-    const controller = new AbortController();
-    const waiting = hub.watch("session-a", "target-1", controller.signal);
-    controller.abort();
-    expect(await waiting).toEqual({ kind: "ended" });
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(hub.viewers()).toBe(0);
+    expect(hub.update([], true)).toBe(true);
+    expect(hub.state()).toEqual({ targets: [], target: null, sending: false });
   });
 
   it("strips native window identity before anything reaches a remote screen", () => {
@@ -136,14 +66,14 @@ describe("RemotePreviewHub", () => {
     });
   });
 
-  it("carries only a true minimized flag to remote screens, and announces the change", async () => {
+  it("carries only a true minimized flag to remote screens, and announces the change", () => {
     const native = { ...target(), pid: 5, windowId: 10, processStartedAt: 100, title: "Secret.txt" };
     expect(toRemotePreviewTarget({ ...native, minimized: true } as Parameters<typeof toRemotePreviewTarget>[0])).toEqual({ ...target(), minimized: true });
     expect(toRemotePreviewTarget({ ...native, minimized: false } as Parameters<typeof toRemotePreviewTarget>[0])).toEqual(target());
     expect(readRemotePreviewState({ target: { ...target(), minimized: true }, sending: true })).toEqual({ targets: [{ ...target(), minimized: true }], target: { ...target(), minimized: true }, sending: true });
     expect(readRemotePreviewState({ target: { ...target(), minimized: "yes" }, sending: true })).toEqual({ targets: [target()], target: target(), sending: true });
 
-    const { hub } = hubWith({ waitMs: 50 });
+    const hub = new RemotePreviewHub();
     hub.update([target()], true);
     // 같은 대상이 최소화되면 원격에 알릴 상태가 바뀐다.
     expect(hub.update([{ ...target(), minimized: true }], true)).toBe(true);
@@ -152,35 +82,9 @@ describe("RemotePreviewHub", () => {
     expect(hub.update([target()], true)).toBe(true);
     expect(hub.state()).toEqual({ targets: [target()], target: target(), sending: true });
   });
-
-  it("isolates per-target watchers and teardown when multiple operators run concurrently", async () => {
-    let now = 1_000;
-    const { hub, viewerEvents } = hubWith({ waitMs: 5000, graceMs: 100, now: () => now });
-    const t1 = target("target-1", { ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" });
-    const t2 = target("target-2", { ownerKind: "objective", objectiveId: "obj-1", commodoreId: "commodore-1", actor: "member-1" });
-    hub.update([t1, t2], true);
-    expect(hub.state()).toEqual({ targets: [t1, t2], target: null, sending: true });
-
-    // 같은 세션이 두 대상을 동시에 기다려도 서로 밀어내지 않고 시청자 수는 1로 센다.
-    const w1 = hub.watch("session-a", "target-1");
-    const w2 = hub.watch("session-a", "target-2");
-    expect(hub.viewers()).toBe(1);
-    expect(viewerEvents).toEqual([1]);
-
-    // 대상이 둘 이상일 때 ?target 없는 구버전 요청은 혼입을 막기 위해 거절한다.
-    expect(await hub.watch("session-legacy", null)).toEqual({ kind: "unavailable" });
-
-    expect(hub.update([t2], true)).toBe(true);
-    // target-1만 종료해도 target-2의 대기는 유지된다.
-    expect(await w1).toEqual({ kind: "ended" });
-    expect(hub.viewers()).toBe(1);
-    hub.update([], true);
-    expect(await w2).toEqual({ kind: "ended" });
-    expect(hub.viewers()).toBe(0);
-  });
 });
 
-describe("remote preview SSE recipients", () => {
+describe("remote preview event recipients", () => {
   const subscriber = (overrides: Partial<RemotePreviewSubscriber>): RemotePreviewSubscriber => ({ audience: "remote", client: "browser", access: "full", ...overrides });
   it("sends preview state only to full remote screens and viewer counts only to the local Desktop", () => {
     expect(receivesRemotePreviewState(subscriber({}))).toBe(true);
@@ -210,8 +114,8 @@ async function serve(hub: RemotePreviewHub, still?: Pick<RemotePreviewRouteDeps,
       if (req.headers["x-test-listener"] !== "remote") return null;
       const raw = req.headers["x-test-session"];
       if (typeof raw !== "string") return null;
-      const [handle, access] = raw.split(":");
-      return { handle: handle!, access: access === "monitoring" ? "monitoring" : "full" };
+      const [, access] = raw.split(":");
+      return { access: access === "monitoring" ? "monitoring" : "full" };
     },
     writeJson: (res, status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); },
     withSecurityHeaders: (headers) => headers,
@@ -227,20 +131,14 @@ async function serve(hub: RemotePreviewHub, still?: Pick<RemotePreviewRouteDeps,
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const host = { "x-test-origin": "exact", "user-agent": "Mozilla/5.0 Electron/43.1.0", "content-type": "image/jpeg" };
-  const watch = (session: string | null, afterSeq = 0, extra: Record<string, string> = {}, signal?: AbortSignal, targetId?: string | null) => {
-    const query = targetId !== undefined && targetId !== null
-      ? `target=${encodeURIComponent(targetId)}&afterSeq=${afterSeq}`
-      : `afterSeq=${afterSeq}`;
-    return fetch(`${base}${REMOTE_PREVIEW_FRAME_PATH}?${query}`, { headers: { "x-test-listener": "remote", ...(session ? { "x-test-session": session } : {}), ...extra }, ...(signal ? { signal } : {}) });
-  };
   const readState = (session: string | null, extra: Record<string, string> = {}) =>
     fetch(`${base}${REMOTE_PREVIEW_STATE_PATH}`, { headers: { "x-test-listener": "remote", ...(session ? { "x-test-session": session } : {}), ...extra } });
-  return { base, watch, readState, host, refreshes: () => refreshed };
+  return { base, readState, host, refreshes: () => refreshed };
 }
 
 describe("remote preview routes", () => {
   it("only captures the current offscreen target for the exact-origin loopback Desktop, with no frame on permission denial or release", async () => {
-    const { hub } = hubWith();
+    const hub = new RemotePreviewHub();
     const window = { ...target(), pid: 5, windowId: 10, processStartedAt: 100, title: "Fixture", offscreen: true };
     let live: typeof window | null = window;
     let reply: () => Promise<Buffer | null> = async () => jpeg(7);
@@ -286,44 +184,10 @@ describe("remote preview routes", () => {
     }
   });
 
-  it("counts only a full remote session as a viewer and refuses loopback, unauthenticated, monitoring, and cross-origin reads", async () => {
-    const { hub } = hubWith({ waitMs: 2000 });
-    const { base, watch } = await serve(hub);
-    hub.update(target(), true);
-    expect((await fetch(`${base}${REMOTE_PREVIEW_FRAME_PATH}`)).status).toBe(404);
-    expect((await watch(null)).status).toBe(401);
-    const monitoring = await watch("watcher:monitoring");
-    expect(monitoring.status).toBe(403);
-    expect(await monitoring.json()).toEqual({ error: "preview_full_only" });
-    expect((await watch("session-a:full", 0, { "x-test-read": "cross" })).status).toBe(403);
-    // 거부된 요청은 시청자로 세지 않는다.
-    expect(hub.viewers()).toBe(0);
-
-    const pending = watch("session-a:full");
-    await vi.waitFor(() => expect(hub.viewers()).toBe(1));
-    hub.update(null, true);
-    expect((await pending).status).toBe(204);
-  });
-
-  it("ends a waiting remote read with no content when use ends, and answers 409 once nothing is shown or the host turned sending off", async () => {
-    const { hub } = hubWith({ waitMs: 2000 });
-    const { watch } = await serve(hub);
-    expect((await watch("session-a:full")).status).toBe(409);
-    hub.update(target(), true);
-    const pending = watch("session-a:full");
-    await vi.waitFor(() => expect(hub.viewers()).toBe(1));
-    hub.update(null, true);
-    expect((await pending).status).toBe(204);
-    hub.update(target(), false);
-    const off = await watch("session-a:full");
-    expect(off.status).toBe(409);
-    expect(await off.json()).toEqual({ error: "preview_unavailable" });
-  });
-
-  it("lets a full remote screen that subscribed late read the current state once, under the same gate as frames", async () => {
-    const { hub } = hubWith({ waitMs: 2000 });
+  it("lets a full remote screen that subscribed late read the current state once, and refuses every other reader", async () => {
+    const hub = new RemotePreviewHub();
     const { base, readState, refreshes } = await serve(hub);
-    hub.update(target(), true);
+    hub.update([target()], true);
     expect((await fetch(`${base}${REMOTE_PREVIEW_STATE_PATH}`)).status).toBe(404);
     expect((await readState(null)).status).toBe(401);
     expect((await readState("watcher:monitoring")).status).toBe(403);
@@ -335,8 +199,6 @@ describe("remote preview routes", () => {
     expect(await response.json()).toEqual({ targets: [target()], target: target(), sending: true });
     // 읽기 전에 캡처 대상·설정에 맞춘다.
     expect(refreshes()).toBe(before + 1);
-    // 상태 읽기는 시청이 아니다 — 호스트가 장을 뽑기 시작하지 않는다.
-    expect(hub.viewers()).toBe(0);
     hub.update([target()], false);
     expect(await (await readState("session-a:full")).json()).toEqual({ targets: [target()], target: target(), sending: false });
     // 최소화 여부도 같은 관문 뒤에서만 읽힌다.
@@ -346,8 +208,8 @@ describe("remote preview routes", () => {
     expect((await fetch(`${base}${REMOTE_PREVIEW_STATE_PATH}`)).status).toBe(404);
   });
 
-  it("routes concurrent target-scoped frame polls and offscreen stills independently while rejecting ambiguous legacy polls", async () => {
-    const { hub } = hubWith({ waitMs: 2000 });
+  it("captures concurrent offscreen stills independently and lists every target", async () => {
+    const hub = new RemotePreviewHub();
     const t1 = target("target-1", { ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" });
     const t2 = target("target-2", { ownerKind: "objective", objectiveId: "obj-1", commodoreId: "commodore-1", actor: "member-1" });
     const windows = new Map([
@@ -356,7 +218,7 @@ describe("remote preview routes", () => {
     ]);
     const captureStill = vi.fn(async (win: { windowId: number }) => jpeg(win.windowId));
     const captureTarget = vi.fn((id: string) => windows.get(id) ?? null);
-    const { base, host, watch, readState } = await serve(hub, { captureTarget, captureStill });
+    const { base, host, readState } = await serve(hub, { captureTarget, captureStill });
 
     // 각 offscreen 대상은 자기 id로 조회되며 서로 겹치지 않는다.
     const [s1, s2] = await Promise.all([
@@ -372,30 +234,5 @@ describe("remote preview routes", () => {
 
     hub.update([t1, t2], true);
     expect(await (await readState("session-a:full")).json()).toEqual({ targets: [t1, t2], target: null, sending: true });
-
-    // 잘못된 target id는 400, 대상이 여럿일 때 target 생략 구버전 요청은 409.
-    expect((await watch("session-a:full", 0, {}, undefined, "bad/id")).status).toBe(400);
-    expect((await watch("session-a:full", 0)).status).toBe(409);
-
-    const p1 = watch("session-a:full", 0, {}, undefined, "target-1");
-    const p2 = watch("session-a:full", 0, {}, undefined, "target-2");
-    await vi.waitFor(() => expect(hub.viewers()).toBe(1));
-    hub.update([t2], true);
-    expect((await p1).status).toBe(204);
-    hub.update([], true);
-    expect((await p2).status).toBe(204);
-  });
-
-  it("refuses a fifth distinct session while four are watching", async () => {
-    const { hub } = hubWith({ waitMs: 2000 });
-    const { watch } = await serve(hub);
-    hub.update(target(), true);
-    const controller = new AbortController();
-    const pending = Array.from({ length: REMOTE_PREVIEW_MAX_SESSIONS }, (_, index) => watch(`session-${index}:full`, 0, {}, controller.signal).catch(() => null));
-    await vi.waitFor(() => expect(hub.viewers()).toBe(REMOTE_PREVIEW_MAX_SESSIONS));
-    const extra = await watch("session-extra:full");
-    expect(extra.status).toBe(429);
-    controller.abort();
-    await Promise.all(pending);
   });
 });

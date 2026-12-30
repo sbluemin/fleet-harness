@@ -136,75 +136,6 @@ function collectWsFrames(ws: WebSocket): {
   };
 }
 
-function openSse(url: string): Promise<{
-  readonly status: number;
-  readonly contentType: string | null;
-  waitFor(event: string, match?: (data: Record<string, unknown>) => boolean, timeoutMs?: number): Promise<Record<string, unknown>>;
-  close(): void;
-}> {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
-      const frames: Array<{ readonly event: string; readonly data: Record<string, unknown> }> = [];
-      const waiters: Array<{
-        readonly event: string;
-        readonly match: (data: Record<string, unknown>) => boolean;
-        readonly resolve: (data: Record<string, unknown>) => void;
-        readonly timer: ReturnType<typeof setTimeout>;
-      }> = [];
-      let buf = "";
-      let currentEvent = "message";
-      let dataLines: string[] = [];
-      res.setEncoding("utf8");
-      res.on("data", (chunk: string) => {
-        buf += chunk;
-        const lines = buf.split(/\r?\n/u);
-        buf = lines.pop() ?? "";
-        for (const line of lines) {
-          if (line.length === 0) {
-            if (dataLines.length > 0) {
-              try {
-                const payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-                frames.push({ event: currentEvent, data: payload });
-                for (let i = waiters.length - 1; i >= 0; i -= 1) {
-                  const w = waiters[i]!;
-                  if (w.event === currentEvent && w.match(payload)) {
-                    waiters.splice(i, 1);
-                    clearTimeout(w.timer);
-                    w.resolve(payload);
-                  }
-                }
-              } catch { /* ignore */ }
-            }
-            currentEvent = "message";
-            dataLines = [];
-          } else if (line.startsWith("event:")) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith("data:")) {
-            dataLines.push(line.slice(5).trim());
-          }
-        }
-      });
-      resolve({
-        status: res.statusCode ?? 0,
-        contentType: res.headers["content-type"] ?? null,
-        waitFor(event, match = () => true, timeoutMs = 4_000) {
-          const existing = frames.find((f) => f.event === event && match(f.data));
-          if (existing) return Promise.resolve(existing.data);
-          return new Promise((resWait, rejWait) => {
-            const timer = setTimeout(() => rejWait(new Error(`Timed out waiting for SSE event "${event}"`)), timeoutMs);
-            waiters.push({ event, match, resolve: resWait, timer });
-          });
-        },
-        close() {
-          req.destroy();
-          res.destroy();
-        },
-      });
-    });
-    req.on("error", reject);
-  });
-}
-
 function remoteHttpsRequest(options: {
   readonly port: number;
   readonly method: string;
@@ -238,8 +169,8 @@ function remoteHttpsRequest(options: {
   });
 }
 
-describe("unified console events WebSocket and legacy SSE adapters", () => {
-  it("enforces exact origin & one-use tickets, streams live objective/settings/agent events over WS, and keeps legacy SSE adapters working", async () => {
+describe("unified console events WebSocket", () => {
+  it("enforces exact origin & one-use tickets, and streams live settings events over WS", async () => {
     const fixture = await startFixture();
 
     // Minor 2 retains the events transport introduced in 2.1.
@@ -298,15 +229,6 @@ describe("unified console events WebSocket and legacy SSE adapters", () => {
       replayWs.once("close", () => reject(new Error("closed")));
     })).rejects.toThrow();
 
-    // Legacy SSE compat adapters remain open and receive the same live events for already-installed apps.
-    const legacyObjSse = await openSse(`${fixture.origin}/api/v1/objectives/events`);
-    const legacyAgentSse = await openSse(`${fixture.origin}/api/v1/agent/events`);
-    expect(legacyObjSse.status).toBe(200);
-    expect(legacyObjSse.contentType).toContain("text/event-stream");
-    expect(legacyAgentSse.status).toBe(200);
-    expect(legacyAgentSse.contentType).toContain("text/event-stream");
-    await legacyObjSse.waitFor("objective-use:state");
-
     try {
       // Installed clients read this boolean on load, save and subsequent settings events.
       const path = `${fixture.origin}/api/v1/settings/global`;
@@ -320,9 +242,7 @@ describe("unified console events WebSocket and legacy SSE adapters", () => {
       expect(saved.status).toBe(200);
       expect(await saved.json()).toMatchObject({ state: { experiments } });
       await expect(collector.waitFor("settings:experiments")).resolves.toMatchObject({ experiments });
-      await expect(legacyObjSse.waitFor("settings:experiments")).resolves.toMatchObject({ experiments });
 
-      // Settings language update reaches BOTH Events WS and legacy objectives SSE adapter.
       const langRes = await fetch(`${fixture.origin}/api/v1/settings/global`, {
         method: "PUT",
         headers: { Origin: fixture.origin, "Content-Type": "application/json" },
@@ -330,11 +250,8 @@ describe("unified console events WebSocket and legacy SSE adapters", () => {
       });
       expect(langRes.status).toBe(200);
       await expect(collector.waitFor("settings:language", (d) => d.language === "en")).resolves.toMatchObject({ language: "en" });
-      await expect(legacyObjSse.waitFor("settings:language", (d) => d.language === "en")).resolves.toMatchObject({ language: "en" });
     } finally {
       ws.close();
-      legacyObjSse.close();
-      legacyAgentSse.close();
     }
   });
 

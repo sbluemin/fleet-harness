@@ -13,6 +13,7 @@ import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { deliverConsoleStop, readConsoleLockFile } from "@fleet-console/lifecycle";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
+import { EVENTS_TICKET_PATH, EVENTS_WS_PATH, parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
 import { DESKTOP_SHELL_PATH } from "../core/host/shell/desktop-contract.js";
@@ -28,6 +29,7 @@ import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } 
 import { createConsoleServeLifecycle } from "../core/host/bootstrap/serve-lifecycle.js";
 import { createConsoleServer, SERVER_API_CATALOG, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
 import { ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
+import { captureObjectiveRecords } from "./fixtures/objective-records.js";
 import type { AgentCliDetector } from "../features/execution/host/agent/agent-cli-detect.js";
 import { canonicalizeTheaterPathSync, workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 import type { TheaterRegistration } from "../features/commodore/host/theaters/theater-domain.js";
@@ -272,7 +274,7 @@ describe("console agent observability", () => {
 
     // 다른 계정이 보낼 수 있는 요청: 토큰이 없거나 틀리면 출처를 맞춰도 읽기, 쓰기, 화면, 스트림이 모두 막힌다.
     for (const headers of [{}, { [LOCAL_KEY_HEADER]: "wrong" }, { Authorization: "Bearer wrong" }]) {
-      for (const [method, pathname] of [["GET", "/console/"], ["GET", "/api/v1/browser"], ["GET", "/api/v1/objectives/events"], ["POST", "/api/v1/events/ticket"]] as const) {
+      for (const [method, pathname] of [["GET", "/console/"], ["GET", "/api/v1/browser"], ["GET", "/api/v1/objectives/records"], ["POST", "/api/v1/events/ticket"]] as const) {
         expect((await fetch(`${origin}${pathname}`, { method, headers: { ...headers, Origin: origin } })).status, `${method} ${pathname}`).toBe(401);
       }
     }
@@ -295,7 +297,7 @@ describe("console agent observability", () => {
     expect((await fetch(`${origin}/api/v1/quota/summary`, { headers: { ...key, Origin: origin } })).status).toBe(200);
   });
 
-  it("rebroadcasts native browserPreviews to open Desktop SSE streams when a WSL-identified managed Console receives PUT /api/v1/desktop/shell", async () => {
+  it("rebroadcasts native browserPreviews to open Desktop event connections when a WSL-identified managed Console receives PUT /api/v1/desktop/shell", async () => {
     const ownerId = "desktop-wsl-owner-1";
     vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
     vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
@@ -304,7 +306,7 @@ describe("console agent observability", () => {
     vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, CONSOLE_PACKAGE_ROOT);
 
     const desktopBrowserAbort = new AbortController();
-    const objectiveSseAbort = new AbortController();
+    let events: WebSocket | null = null;
     try {
       const fixture = await startFixture({ release: { channel: "local", version: "test", packageRoot: CONSOLE_PACKAGE_ROOT } });
       const origin = fixture.endpoint.slice(0, -1);
@@ -353,42 +355,16 @@ describe("console agent observability", () => {
       const previewUrl = `${origin}${CHROME_PREVIEW_PATH}?tabId=expired`;
       expect((await fetch(previewUrl, { headers: desktopRendererHeaders })).status).toBe(403);
 
-      // 3. Desktop 렌더러가 먼저 SSE(/api/v1/objectives/events)를 연다.
-      const sseRes = await fetch(`${origin}/api/v1/objectives/events`, {
-        headers: { ...desktopRendererHeaders, Accept: "text/event-stream" },
-        signal: objectiveSseAbort.signal,
-      });
-      expect(sseRes.status).toBe(200);
-      const sseReader = sseRes.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      // 3. Desktop 렌더러가 먼저 이벤트 WebSocket을 연다.
+      const ticketRes = await fetch(`${origin}${EVENTS_TICKET_PATH}`, { method: "POST", headers: { ...desktopRendererHeaders, Origin: origin, "Content-Type": "application/json" }, body: "{}" });
+      expect(ticketRes.status).toBe(200);
+      const { ticket } = await ticketRes.json() as { ticket: string };
+      events = new WebSocket(`${origin.replace(/^http/u, "ws")}${EVENTS_WS_PATH}?ticket=${encodeURIComponent(ticket)}`, { headers: { ...desktopRendererHeaders, Origin: origin } });
       const received: Array<{ readonly event: string; readonly data: Record<string, unknown> }> = [];
-      const pump = (async () => {
-        try {
-          for (;;) {
-            const chunk = await sseReader.read();
-            if (chunk.done) break;
-            buffer += decoder.decode(chunk.value, { stream: true });
-            let boundary = buffer.indexOf("\n\n");
-            while (boundary !== -1) {
-              const block = buffer.slice(0, boundary);
-              buffer = buffer.slice(boundary + 2);
-              let eventName = "";
-              const dataLines: string[] = [];
-              for (const line of block.split("\n")) {
-                if (line.startsWith("event:")) eventName = line.slice(6).trim();
-                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-              }
-              if (eventName && dataLines.length > 0) {
-                try {
-                  received.push({ event: eventName, data: JSON.parse(dataLines.join("\n")) as Record<string, unknown> });
-                } catch { /* ignore non-json frames */ }
-              }
-              boundary = buffer.indexOf("\n\n");
-            }
-          }
-        } catch { /* aborted on cleanup */ }
-      })();
+      events.on("message", (raw) => {
+        const frame = parseConsoleEventFrame(String(raw));
+        if (frame) received.push({ event: frame.event, data: JSON.parse(frame.data) as Record<string, unknown> });
+      });
 
       await vi.waitFor(() => {
         expect(received.some((frame) => frame.event === "objective-use:state" && !("browserPreviews" in frame.data))).toBe(true);
@@ -396,7 +372,7 @@ describe("console agent observability", () => {
       }, { timeout: 2_000 });
       const framesBeforePublish = received.length;
 
-      // 4. 메인 관리 호출이 PUT /api/v1/desktop/shell 로 셸 증명을 게시하면 이미 열린 SSE 에 즉시 재방송되어야 한다.
+      // 4. 메인 관리 호출이 PUT /api/v1/desktop/shell 로 셸 증명을 게시하면 이미 열린 연결에 즉시 재방송되어야 한다.
       const publishRes = await fetch(`${origin}${DESKTOP_SHELL_PATH}`, {
         method: "PUT",
         headers: {
@@ -434,11 +410,10 @@ describe("console agent observability", () => {
       expect((await fetch(previewUrl, { headers: { ...desktopRendererHeaders, Origin: "https://other.example" } })).status).toBe(403);
 
       desktopBrowserAbort.abort();
-      objectiveSseAbort.abort();
-      await Promise.allSettled([hostReader.cancel(), sseReader.cancel(), pump]);
+      await Promise.allSettled([hostReader.cancel()]);
     } finally {
       desktopBrowserAbort.abort();
-      objectiveSseAbort.abort();
+      events?.close();
       vi.unstubAllEnvs();
     }
   });
@@ -513,6 +488,7 @@ describe("console agent observability", () => {
   });
 
   it("deletes only a confirmed Commodore and never recreates its owner through durable saves or restart", async () => {
+    const createRecord = captureObjectiveRecords();
     let owner = "", keptOwner = "", theater = "", claudeHome = "";
     const activeId = "10000000-0000-4000-8000-000000000001", archivedId = "10000000-0000-4000-8000-000000000002";
     const closedId = "10000000-0000-4000-8000-000000000003", keptId = "10000000-0000-4000-8000-000000000004", childId = "10000000-0000-4000-8000-000000000005";
@@ -554,9 +530,7 @@ describe("console agent observability", () => {
         const response = await fetch(new URL(`api/v1/${route}`, fixture.endpoint), { method: "POST", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const value = await response.json(); expect(response.status, JSON.stringify(value)).toBe(expected); return value as T;
       };
-      // 목표 생성 HTTP는 제거됐다 — 삭제 집계용 추가 목표는 레코드 공개 경로로 둔다.
-      const pendingRecord = await fetch(new URL("api/v1/objectives/records", fixture.endpoint), { method: "POST", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify({ commodoreId: owner, theaterId: workspaceHash(theater), title: "Pending" }) });
-      expect(pendingRecord.status).toBe(201);
+      createRecord({ commodoreId: owner, theaterId: workspaceHash(theater), title: "Pending" });
       const before = fs.readFileSync(path.join(ownerDirectory, "state.json"), "utf8");
       await post("commodore/delete", { commodoreId: owner, alias: "Delete exactly", language: "ko" }, 400);
       await post("commodore/delete", { commodoreId: owner, confirm: true, alias: "Delete exactly ", language: "ko" }, 409);
@@ -1175,6 +1149,7 @@ describe("console static and terminal ticket boundary", () => {
   });
 
   it("ignores retired opt-ins, blocks auto-memory and limits subagents to Commanders on restore", async () => {
+    const createRecord = captureObjectiveRecords();
     const memory: (boolean | undefined)[] = [];
     const requests: import("@fleet-console/agent-runtime/claude").ClaudeSessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeSdkOptions) => {
@@ -1314,10 +1289,8 @@ describe("console static and terminal ticket boundary", () => {
     const sharing = (await post<{ commodores: readonly { commodoreId: string; theaters: readonly { theaterId: string }[] }[] }>("commodore/list", {})).commodores
       .filter((row) => row.theaters.some((theater) => theater.theaterId === theaterId)).map((row) => row.commodoreId).sort();
     expect(sharing).toEqual([ownerId, freshId].sort());
-    const record = await post<{ objectiveRecord: { id: string; executionMode?: string } }>("objectives/records", { commodoreId: freshId, theaterId: workspaceHash(registered), title: "General session" });
-    // 휴대폰은 방식을 보내지 않고 목표를 만든다. 옛 방식으로 읽히지 않고 Swarm으로 서야 한다.
-    expect(record.objectiveRecord.executionMode).toBe("swarm");
-    const recordFile = path.join(ownerRoot, freshId, "objectives", record.objectiveRecord.id, "objective.json");
+    const record = createRecord({ commodoreId: freshId, theaterId: workspaceHash(registered), title: "General session" });
+    const recordFile = path.join(ownerRoot, freshId, "objectives", record.id, "objective.json");
     const recordBefore = fs.readFileSync(recordFile, "utf8");
     expect(JSON.parse(recordBefore).cwd).toBe(registered);
     await post("commodore/theaters/remove", { commodoreId: freshId, theaterId });
@@ -1344,6 +1317,7 @@ describe("console static and terminal ticket boundary", () => {
     fs.writeFileSync(file, JSON.stringify({ custom: "keep", projects: { elsewhere: { hasTrustDialogAccepted: true } } }), { mode: 0o600 });
     vi.stubEnv("CLAUDE_CONFIG_DIR", config);
     try {
+      const createRecord = captureObjectiveRecords();
       const fixture = await startFixture();
       await createTheater(fixture, first);
       expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ custom: "keep", projects: { elsewhere: { hasTrustDialogAccepted: true } } });
@@ -1358,9 +1332,7 @@ describe("console static and terminal ticket boundary", () => {
       expect((await post("commodore/theaters/add", { commodoreId, folderGrantId: grant.folderGrantId })).status).toBe(400);
       const owner = (await (await post("commodore/list", {})).json() as { commodores: { commodoreId: string; theaters: unknown[] }[] }).commodores.find((row) => row.commodoreId === commodoreId);
       expect(owner?.theaters).toEqual([{ theaterId, label: "second", status: "available" }]);
-      const created = await post("objectives/records", { commodoreId, theaterId, title: "Unregistered folder" });
-      expect(created.status).toBe(201);
-      const record = (await created.json() as { objectiveRecord: { id: string } }).objectiveRecord;
+      const record = createRecord({ commodoreId, theaterId, title: "Unregistered folder" });
       const saved = JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "commodore", commodoreId, "objectives", record.id, "objective.json"), "utf8"));
       expect(saved.cwd).toBe(fs.realpathSync(second));
       await post("commodore/theaters/remove", { commodoreId, theaterId });
@@ -1371,20 +1343,15 @@ describe("console static and terminal ticket boundary", () => {
 
   it("never lets an Objective take a Fleet or plugin Session Browser owner id", async () => {
     // 사람과 플러그인 세션의 소유자 좌표를 Objective이 차지하면 다른 세션의 탭에 닿는다.
-    const fixture = await startFixture();
-    const origin = new URL(fixture.endpoint).origin;
+    const createRecord = captureObjectiveRecords();
+    await startFixture();
     for (const id of ["global", "plugin-browser:reserved-session"]) {
-      const response = await fetch(`${origin}/api/v1/objectives/records`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", origin },
-        body: JSON.stringify({ id, commodoreId: "c1", theaterId: "theater", type: "terminal", pluginId: null, title: "spoof" }),
-      });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "objectiveRecord_exists" });
+      expect(() => createRecord({ id, commodoreId: "c1", theaterId: "theater", title: "spoof" })).toThrow("objectiveRecord_exists");
     }
   });
 
-  it("stamps server-owned objectives launchedBy on HTTP POST, defaults missing agent session, and ignores client launchedBy on POST/PATCH", async () => {
+  it("ignores a client launchedBy on PATCH", async () => {
+    const createRecord = captureObjectiveRecords();
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-launch-src-"));
     tempDirs.push(cwd);
     const fixture = await startFixture();
@@ -1392,19 +1359,7 @@ describe("console static and terminal ticket boundary", () => {
     const { id: theaterId, commodoreId } = await createTheater(fixture, cwd);
     const readDoc = (objectiveId: string) => JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "commodore", commodoreId, "objectives", objectiveId, "objective.json"), "utf8"));
 
-    // POST ignores spoofed launchedBy, stamps objectives source, and defaults a dormant claude-code session when omitted.
-    const postRes = await fetch(`${origin}/api/v1/objectives/records`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", origin },
-      body: JSON.stringify({ commodoreId, theaterId, title: "Companion Created", launchedBy: { kind: "feature", featureId: "spoofed" } }),
-    });
-    expect(postRes.status).toBe(201);
-    const createdId = ((await postRes.json()) as { objectiveRecord: { id: string } }).objectiveRecord.id;
-    expect(readDoc(createdId)).toMatchObject({
-      launchedBy: { kind: "feature", featureId: "objectives" },
-      dormantBorn: true,
-      session: { harness: "claude-code" },
-    });
+    const createdId = createRecord({ commodoreId, theaterId, title: "Server owned" }).id;
 
     // PATCH ignores client attempts to overwrite or clear launchedBy.
     for (const forged of [{ kind: "feature", featureId: "hijacked" }, null]) {

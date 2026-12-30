@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_FRAME_SEQ_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, isDesktopBrowserTabAlias, isFleetBrowserOpenTarget, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, isDesktopBrowserHandoffOutcome, isDesktopBrowserTabAlias, isFleetBrowserOpenTarget, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
@@ -40,7 +40,7 @@ interface BrowserRouteDeps {
   readonly isRemoteBrowserControl?: (req: IncomingMessage) => boolean;
   /**
    * 원격 full 휴대폰 요청. 유효한 full 원격 세션, exact console origin, `X-Fleet-Presence` (`1/ios`·`1/android`)를
-   * 모두 가진 요청만 참이며, 대화 미리보기 프레임(`preview-frame`)과 handoff 대기 시간 연장(`global/control` `extend`)만 연다.
+   * 모두 가진 요청만 참이며, handoff 대기 시간 연장(`global/control` `extend`)만 연다.
    */
   readonly isRemoteFullMobile?: (req: IncomingMessage) => boolean;
   /** 이 요청의 원격 맞춤 소유자(세션 handle). 원격 Desktop 세션이 아니면 null. */
@@ -242,7 +242,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       }
       return true;
     }
-    const match = /^\/api\/v1\/browser\/objectives\/([^/]+)\/(state|screenshot|preview-frame|tabs|navigate|viewport|inspect|favicon|history|import|profile|clear-profile|surface|control|input|select-popup|permission|password-action|file-chooser)$/u.exec(pathname);
+    const match = /^\/api\/v1\/browser\/objectives\/([^/]+)\/(state|screenshot|tabs|navigate|viewport|inspect|favicon|history|import|profile|clear-profile|surface|control|input|select-popup|permission|password-action|file-chooser)$/u.exec(pathname);
     if (!match) { return replyError(res, 404, "not_found"); }
     const requestedId = decodeURIComponent(match[1] ?? "");
     const action = match[2] ?? "";
@@ -261,26 +261,6 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     const nativeWrite = isNativeBrowserWrite(req);
     const remoteControl = isRemoteBrowserControl(req);
     const remoteFullMobile = !nativeWrite && !remoteControl && isRemoteFullMobile(req);
-    if (action === "preview-frame") {
-      if (!nativeWrite && !remoteFullMobile) { return replyError(res, 403, "browser_viewer_read_only"); }
-      if (req.method !== "GET") { return replyError(res, 405, "method_not_allowed"); }
-      if (!sessionOwner || !commodoreOfBrowserSpace(requestedId)) { return replyError(res, 404, "browser_preview_not_current"); }
-      if (!browserService.available()) { return reply(res, 409, { error: "browser_unavailable", ...browserService.availability() }); }
-      if (!isSameOriginConsoleRead(req)) { return replyError(res, 403, "forbidden"); }
-      const params = readUrl(req).searchParams;
-      const controller = new AbortController();
-      const onClose = () => controller.abort();
-      res.once("close", onClose);
-      try {
-        const frame = await browserService.chatFrame(requestedId, params.get("participantId") ?? "", params.get("tabId") ?? "", controller.signal);
-        if (res.destroyed) return true;
-        if (!frame) { return replyError(res, 404, "browser_preview_not_current"); }
-        res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store", [DESKTOP_BROWSER_FRAME_SEQ_HEADER]: String(Date.now()) }));
-        res.end(frame);
-      } catch (error) { if (!res.destroyed) fail(error); }
-      finally { res.off("close", onClose); }
-      return true;
-    }
     if (!global && !objectiveRecord && !sessionOwner) { return replyError(res, 404, "objectiveRecord_not_found"); }
     const objectiveId = BROWSER_GLOBAL_ID;
     // 사람이 보고 있는 스페이스는 셸이 안다 — 표시 탭이 없을 때의 새 탭·뷰포트 요청에 실어 보낸다.

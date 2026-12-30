@@ -23,7 +23,7 @@ import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, objectiveStatus,
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK } from "../host/console-tools.js";
 import { MAX_TOOL_TITLE } from "../host/schemas/types.js";
 import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } from "../host/commodore-board.js";
-import { createLaunchService, recipientReplyTool, type LaunchService } from "../host/launch.js";
+import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, createSwarmCommanderMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES, FLEET_SWARM_COMMANDER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "../host/store.js";
@@ -517,42 +517,14 @@ describe("Objectives contract", () => {
     launch.dispose();
   });
 
-  it("registers once across concurrent requests and restart, enforcing ownership and retry content", async () => {
-    const h = harness(undefined, { modern: true });
-    const body = { commodoreId: "c1", requestId: "receipt", title: "Review", briefing: "Check scope" };
-    const send = async (input: object, service = { store: h.store as ObjectiveStore, launch: h.launch as LaunchService }, theaters = ["t1"]) => {
-      let result: { status: number; value: unknown } | undefined;
-      const ctx = { ...h.ctx, ownedTheaterIds: () => theaters, http: { ...h.ctx.http,
-        readJsonBody: async <T,>() => input as T,
-        writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; },
-      } };
-      const route = createObjectiveRoutes(ctx, service.store, service.launch).find(r => r.name === "objective/create")!;
-      await route.handler({ req: { method: "POST" } as never, res: {} as never, pathname: route.name });
-      return result;
-    };
-    const [first, second] = await Promise.all([send(body), send(body)]);
-    const [objectiveId] = h.savedIds();
-    expect(first).toEqual({ status: 200, value: { objectiveId } });
-    expect(second).toEqual(first);
-    expect(await send(body)).toEqual(first);
-    const restarted = h.restart();
-    expect(await send(body, restarted)).toEqual(first);
-    expect(restarted.store.find(objectiveId!)).toMatchObject({ hasSession: false, theaterId: "t1", addedBy: null, note: body.briefing });
-    expect(await send({ ...body, briefing: "Different" })).toMatchObject({ status: 409, value: { error: "request_conflict" } });
-    expect(await send({ ...body, theaterId: "t2" }, restarted, ["t1", "t2"])).toMatchObject({ status: 409, value: { error: "request_conflict" } });
-    expect(await send({ ...body, theaterId: "other" })).toMatchObject({ status: 409, value: { error: "theater_not_owned" } });
-    expect(await send({ ...body, requestId: "new" }, restarted, ["t1", "t2"])).toMatchObject({ status: 409, value: { error: "theater_required" } });
-    expect(h.savedIds()).toEqual([objectiveId]);
-  });
-
   // 새 보관 왕복은 옛 removed 파일의 기간 만료·생성 응답 손실·ID 충돌을 지나지 않는다. 이관의 독립 저장 방어다.
   it("migrates legacy removed and merged records without losing files across creation response loss, archive failure, ID collision and restart", async () => {
     const h = harness();
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
     const target = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy target" });
     const source = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy merged source", note: "original brief" });
-    const attached = h.store.attachmentAdd(source.id, { name: "legacy.png", type: "image/png", data: PNG });
-    const attachmentFile = h.store.attachmentPath(attached.objective, attached.attachment);
+    const attached = h.store.briefEdit(source.id, "original brief", [{ name: "legacy.png", type: "image/png", data: PNG }], "human");
+    const attachmentFile = h.store.attachmentPath(attached, attached.attachments[0]!);
     const collision = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy removed" });
     const completed = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Legacy pending completion", note: "completed without a session" });
     h.store.complete(completed.id);
@@ -1641,8 +1613,8 @@ describe("Objectives contract", () => {
     // 메모 첨부 — 머리 바이트가 이미지가 아니면 받지 않는다; 목표를 지우면 지휘관 Objective 이 닫히고 구성원도 따라 닫히며,
     // 복원 불가로 확정될 때(purged) 레코드와 첨부가 사라진다.
     expect(imageInfo(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'))).toBeNull();
-    const attached = store.attachmentAdd(objective.id, { name: "shot.png", type: "image/png", data: PNG });
-    const file = store.attachmentPath(attached.objective, attached.attachment);
+    const attached = store.briefEdit(objective.id, store.find(objective.id)!.note, [{ name: "shot.png", type: "image/png", data: PNG }], "human");
+    const file = store.attachmentPath(attached, attached.attachments[0]!);
     // 첨부는 그 목표 디렉터리 안에 산다 — 경로는 store 가 정하고 바깥으로 새지 않는다.
     expect(path.dirname(file)).toBe(path.join(objectivesDir, objective.id, "attachments"));
     await launch.remove(objective.id);
@@ -1728,7 +1700,7 @@ describe("Objectives contract", () => {
     const stray = path.join(workspace, "stray");
     fs.mkdirSync(stray);
     fs.symlinkSync(stray, path.join(objectivesDir, "alpha", "attachments"));
-    expect(() => linked.attachmentAdd("alpha", { name: "shot.png", type: "image/png", data: PNG })).toThrow(/unsafe_path/);
+    expect(() => linked.briefEdit("alpha", "a", [{ name: "shot.png", type: "image/png", data: PNG }], "human")).toThrow(/unsafe_path/);
     expect(fs.readdirSync(stray)).toEqual([]);
     fs.rmdirSync(binaryDir); fs.symlinkSync(stray, binaryDir);
     expect((await call("seal_evidence_from_path", { objectiveId: "alpha", path: source }, "alpha")).structuredContent.error).toBe("unsafe_path");
@@ -2643,10 +2615,9 @@ describe("Objectives contract", () => {
 
   it("keeps criteria proposed until the person decides, then awaits hand-off and reaches review only through hand_off", async () => {
     const { store, call, route, launch, events, savedObjective, launches, objectiveRecords, hostFault } = harness();
-    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Criteria", missions: [{ text: "fix" }] });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Criteria", missions: [{ text: "fix" }], criteria: ["tests pass", "copy unchanged"] });
     const as = objective.id;
-    const first = store.criterionAdd(as, "tests pass", "human").criteria[0]!;
-    const second = store.criterionAdd(as, "copy unchanged", "human").criteria[1]!;
+    const [first, second] = [objective.criteria[0]!, objective.criteria[1]!];
     const plan = (criteria: unknown) => call("plan", { objectiveId: as, missions: [{ title: "fix", text: "fix" }], criteria }, as);
     // 기준 제안은 사람이 구상을 명시적으로 요청한 국면에서만 열린다.
     expect((await plan([{ text: "new" }])).structuredContent.error).toBe("criteria_not_planning");
@@ -2719,17 +2690,16 @@ describe("Objectives contract", () => {
     expect((await handOff()).ok).toBe(true);
     expect(store.find(as)!).toMatchObject({ awaitingHandoff: false, awaitingReview: true, handoff: { by: "commander" } });
     expect((await handOff()).error).toBe("not_awaiting_handoff");
-    // 사람의 문구 변경과 새 작업은 앞선 충족 판단을 해당 기준/전체에서 거두고, 함께 인계 기록도 거둬 진행 중으로 돌린다.
-    store.criterionPatch(as, second.id, "copy unchanged in both languages");
-    expect(store.find(as)!.criteria.map((criterion) => criterion.met ?? null)).toEqual(["checked 1", null, "checked 3"]);
-    expect(store.find(as)!).toMatchObject({ awaitingHandoff: false, awaitingReview: false, handoff: null });
-    expect(savedObjective(as)).not.toHaveProperty("handoff");
+    // 새 작업은 앞선 충족 판단을 전부 거두고, 함께 인계 기록도 거둬 진행 중으로 돌린다.
     launch.missionAdded(as, { text: "one more" }, { by: "human" });
     expect(store.find(as)!.criteria.every((criterion) => !criterion.met)).toBe(true);
+    expect(store.find(as)!).toMatchObject({ awaitingHandoff: false, awaitingReview: false, handoff: null });
+    expect(savedObjective(as)).not.toHaveProperty("handoff");
     await route("plan/request", { objectiveId: as });
-    await plan([{ revise: second.id, text: "new copy" }]);
-    store.criterionRemove(as, second.id);
-    expect(store.find(as)!.criteriaProposals).toEqual([]); // 대상 기준 삭제와 제안 삭제는 같은 보드 변경이다.
+    expect((await call("plan", { objectiveId: as, criteria: [{ retire: second.id, reason: "covered by the first" }] }, as)).structuredContent).toMatchObject({ ok: true });
+    expect((await route("criterion/approve-all", { objectiveId: as })).status).toBe(200);
+    expect(store.find(as)!.criteria.some((criterion) => criterion.id === second.id)).toBe(false);
+    expect(store.find(as)!.criteriaProposals).toEqual([]);
     // 이미 구상 중이면 스티어링은 구상을 유지하고 제안 창도 닫지 않는다.
     expect((await route("commander/steer", { objectiveId: as })).status).toBe(200);
     expect(store.find(as)).toMatchObject({ planning: true, criteriaOpen: true });
@@ -2763,16 +2733,13 @@ describe("Objectives contract", () => {
     expect(() => launch.planApplied(as, {})).toThrow("invalid_arguments");
     expect((await call("plan", { objectiveId: as, criteria: [{ revise: first.id, text: "commander rewrite" }] }, as)).isError).toBe(false);
     const proposalId = store.find(as)!.criteriaProposals[0]!.id;
-    const personText = "나".repeat(300);
-    expect((await route("criterion/patch", { objectiveId: as, criterionId: first.id, patch: { text: personText } })).status).toBe(200);
-    expect(store.find(as)!.criteriaProposals).toEqual([]);
+    expect((await route("criterion/reject", { objectiveId: as, proposalId })).status).toBe(200);
     expect((await route("criterion/approve", { objectiveId: as, proposalId })).value).toEqual({ error: "unknown_proposal" });
-    expect(store.find(as)!.criteria.find((criterion) => criterion.id === first.id)!.text).toBe(personText);
-    // 전달을 기다리는 동안 생긴 편집은 스티어가 지우거나 옛 문구로 덮지 않는다.
+    // 전달을 기다리는 동안 생긴 편집은 스티어가 지우거나 덮지 않는다.
     store.setEdited(as, ["note"]);
-    hostFault.duringSend = () => { store.criterionPatch(as, first.id, "edited during send"); store.setEdited(as, ["criteria"]); };
+    hostFault.duringSend = () => { store.patch(as, { note: "edited during send" }); store.setEdited(as, ["criteria"]); };
     expect((await route("commander/steer", { objectiveId: as })).status).toBe(200);
-    expect(store.find(as)!.criteria.find((criterion) => criterion.id === first.id)!.text).toBe("edited during send");
+    expect(store.find(as)!.note).toBe("edited during send");
     expect(store.find(as)!.edited?.kinds).toContain("criteria");
     expect(store.find(as)).toMatchObject({ planning: false, criteriaOpen: true });
   });
@@ -4506,19 +4473,6 @@ describe("Objectives contract", () => {
     expect(store.find(objective.id)!.consultations.find((entry) => entry.id === failingId)?.delivery).toBe("uncertain");
     await launch.deliverConsultations(objective.id);
     expect(sent.filter((entry) => entry.text.includes(failingId)).length).toBe(0);
-
-    // HTTP consult/answer route persists human reply, survives restart, delivers notice, and rejects duplicates/unknown ids.
-    hostFault.sendError = null;
-    activity.set(objective.id, "idle");
-    const httpAsked = await call("consult_ask", { question: "Answer from HTTP route?" }, objective.id);
-    const httpConsultId = httpAsked.structuredContent.consultId as string;
-    const httpAnswered = await h.route("consult/answer", { objectiveId: objective.id, consultId: httpConsultId, answer: "Confirmed by human." });
-    expect(httpAnswered.status).toBe(200);
-    expect(store.find(objective.id)!.consultations.find((entry) => entry.id === httpConsultId)?.reply).toMatchObject({ kind: "advice", text: "Confirmed by human.", by: "human" });
-    expect(store.find(objective.id)!.consultations.find((entry) => entry.id === httpConsultId)?.delivery).toBe("submitted");
-    expect(h.restart().store.find(objective.id)!.consultations.find((entry) => entry.id === httpConsultId)?.reply).toMatchObject({ kind: "advice", text: "Confirmed by human.", by: "human" });
-    expect((await h.route("consult/answer", { objectiveId: objective.id, consultId: httpConsultId, answer: "Duplicate." })).status).toBe(409);
-    expect((await h.route("consult/answer", { objectiveId: objective.id, consultId: "missing-consult", answer: "Missing." })).status).toBe(404);
   });
 
   it("retries a consultation notice from the live-outcome sweep after a certain busy race", async () => {

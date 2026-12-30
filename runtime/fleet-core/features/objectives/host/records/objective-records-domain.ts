@@ -1,7 +1,7 @@
 import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { OBJECTIVES_LAUNCH_SOURCE, readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
+import { readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
 const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage", "subagentCalls"];
-// launchedBy는 소유·권한 검사에 쓰는 서버 전용 출처이고 subagentCalls는 실행이 관측한 기록이다. HTTP POST/PATCH 본문에서는 받지 않는다.
+// launchedBy는 소유·권한 검사에 쓰는 서버 전용 출처이고 subagentCalls는 실행이 관측한 기록이다. HTTP PATCH 본문에서는 받지 않는다.
 const HTTP_EXECUTION_FIELDS = EXECUTION_FIELDS.filter((key) => key !== "launchedBy" && key !== "subagentCalls");
 function httpExecutionFields(value: object): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => HTTP_EXECUTION_FIELDS.includes(key)));
@@ -312,15 +312,10 @@ export interface ObjectiveRecordsRouterDeps {
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly writeJson: (res: http.ServerResponse, status: number, payload: unknown) => void;
   readonly persist: () => void;
-  readonly isPendingDeletion?: (id: string) => boolean;
   readonly publishRenameEvent?: (event: ObjectiveRenameEvent) => void;
   readonly broadcastObjectiveChanged?: (node: ObjectiveRecord) => void;
-  // 요청도 함께 넘긴다 — 구독자가 어느 리스너에서 왔는지에 따라 받을 이벤트가 갈린다.
-  readonly subscribeObjectiveSse?: (req: http.IncomingMessage, res: http.ServerResponse) => void;
   readonly sensitiveFields?: readonly string[];
   readonly executionModeOf?: (objectiveId: string) => ExecutionMode | undefined;
-  /** 새로 만든 목표의 보드를 세운다 — 방식이 정해지지 않은 채 옛 목표로 읽히지 않게 한다. */
-  readonly onCreated?: (objectiveId: string) => void;
   readonly resolveLaunchCatalog?: () => Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }>;
 }
 
@@ -334,17 +329,14 @@ type ObjectiveRenameEvent = {
   readonly previousTitle: string;
 };
 
-type CreateObjectiveBody = Partial<ObjectiveRecordCreateInput>;
 type PatchObjectiveBody = {
   readonly title?: unknown;
 };
 
 export const OBJECTIVE_RECORDS_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/objectives/records", summary: "List Objectives.", category: "Objectives", gate: "loopback", transport: "http" },
-  { method: "POST", path: "/api/v1/objectives/records", summary: "Create an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "PATCH", path: "/api/v1/objectives/records/:objectiveId", summary: "Update an Objective.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/records/catalog", summary: "List available Objective launch kinds.", category: "Objectives", gate: "loopback", transport: "http" },
-  { method: "GET", path: "/api/v1/objectives/events", summary: "Stream Objective changes.", category: "Objectives", gate: "loopback", transport: "sse" },
 ];
 
 export function createObjectiveRecordsRouter(deps: ObjectiveRecordsRouterDeps): ObjectiveRecordsRouter {
@@ -359,14 +351,6 @@ export function createObjectiveRecordsRouter(deps: ObjectiveRecordsRouterDeps): 
         return true;
       }
       deps.writeJson(res, 200, deps.resolveLaunchCatalog ? await deps.resolveLaunchCatalog() : { plugins: [] });
-      return true;
-    }
-    if (pathname === "/api/v1/objectives/events") {
-      if (req.method !== "GET") {
-        deps.writeJson(res, 405, { error: "Method not allowed" });
-        return true;
-      }
-      deps.subscribeObjectiveSse?.(req, res);
       return true;
     }
     const itemMatch = pathname.match(/^\/api\/v1\/objectives\/records\/([^/]+)$/);
@@ -385,43 +369,7 @@ async function handleCollection(req: http.IncomingMessage, res: http.ServerRespo
     deps.writeJson(res, 200, { objectiveRecords: nodes.map((node) => sanitizeObjectiveRecord(node, deps)) });
     return;
   }
-  if (req.method !== "POST") {
-    deps.writeJson(res, 405, { error: "Method not allowed" });
-    return;
-  }
-  if (!deps.isAuthorized(req)) {
-    deps.writeJson(res, 401, { error: "unauthorized" });
-    return;
-  }
-  const body = await deps.readJsonBody<CreateObjectiveBody>(req);
-  if (!body || typeof body.commodoreId !== "string" || typeof body.theaterId !== "string" || typeof body.title !== "string") {
-    deps.writeJson(res, 400, { error: "invalid_objectiveRecord" });
-    return;
-  }
-  if (typeof body.id === "string" && deps.isPendingDeletion?.(body.id)) {
-    deps.writeJson(res, 409, { error: "pending_deletion" });
-    return;
-  }
-  try {
-    const fields = httpExecutionFields(body);
-    const hasSession = isRecord(fields.session);
-    const node = deps.store.create({
-      id: typeof body.id === "string" ? body.id : undefined,
-      commodoreId: body.commodoreId as string,
-      theaterId: body.theaterId,
-      title: body.title,
-      ...fields,
-      // 세션 없이 만든 목표(컴패니언 등)도 첫 구상·개시를 지날 수 있게 기본 휴면 에이전트 세션을 채운다.
-      ...(!hasSession ? { session: { harness: "claude-code" }, ...(fields.dormantBorn === undefined ? { dormantBorn: true } : {}) } : {}),
-      launchedBy: OBJECTIVES_LAUNCH_SOURCE,
-    });
-    deps.persist();
-    deps.onCreated?.(node.id);
-    deps.broadcastObjectiveChanged?.(node);
-    deps.writeJson(res, 201, { objectiveRecord: sanitizeObjectiveRecord(node, deps) });
-  } catch (error) {
-    deps.writeJson(res, 400, { error: error instanceof Error ? error.message : "invalid_objectiveRecord" });
-  }
+  deps.writeJson(res, 405, { error: "Method not allowed" });
 }
 
 async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, id: string, deps: ObjectiveRecordsRouterDeps): Promise<void> {

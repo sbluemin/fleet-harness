@@ -100,7 +100,7 @@ async function startStubUpstream(name: string): Promise<StubUpstream> {
       res.end(JSON.stringify({ name }));
       return;
     }
-    if (url === "/api/v1/objectives/events") {
+    if (url === "/api/v1/desktop/update/events") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache",
@@ -379,7 +379,7 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
 
     // 5. SSE stream pipes live chunks and closes upstream when client aborts
     const sseAbort = new AbortController();
-    const sseRes = await fetch(`${relay.origin}/s/srv-b/api/v1/objectives/events`, {
+    const sseRes = await fetch(`${relay.origin}/s/srv-b/api/v1/desktop/update/events`, {
       signal: sseAbort.signal,
     });
     expect(sseRes.status).toBe(200);

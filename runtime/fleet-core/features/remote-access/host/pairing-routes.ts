@@ -139,7 +139,7 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     if (!paired) return { status: 409, error: "paired_device_limit" };
     // 영속화가 끝난 뒤, 새 세션을 열기 전에 교체되는 자기 옛 세션과 종료 사유만 조용히 걷는다(다른 기기는 건드리지 않는다).
     if (existing !== null) {
-      access.revokeSessionsByPairing(existing.id, null);
+      access.revokeSessionsByPairing(existing.id);
       access.clearSessionEnd(existing.id);
     }
     return {
@@ -165,7 +165,7 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     }
     // 같은 기기의 옛 세션만 조용히 걷는다 — 다른 기기의 세션은 건드리지 않으며 안내도 보내지 않는다.
     // 반드시 openSession 전에 호출한다(열고 나서 걷으면 방금 연 새 세션까지 닫힌다).
-    access.revokeSessionsByPairing(paired.id, null);
+    access.revokeSessionsByPairing(paired.id);
     return {
       // 등급은 페어링이 정한다 — 재개가 monitoring을 full로 올릴 수 없어야 한다.
       session: access.openSession(listener.audience, paired.access, device ?? paired.device, paired.id),

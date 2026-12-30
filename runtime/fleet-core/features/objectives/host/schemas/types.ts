@@ -113,8 +113,6 @@ export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.opt
 const nonemptyCriterionText = z.string().trim().min(1);
 const criterionText = nonemptyCriterionText.max(MAX_CRITERION_TEXT);
 
-export const criterionAddSchema = z.object({ text: criterionText }).strict();
-export const criterionPatchSchema = z.object({ text: criterionText }).strict();
 /** 항해의 기준 — 짧은 한 줄과 그것을 보일 증거의 종류·내용. 자세한 조건은 목표 설명에 둔다. */
 export const criterionEvidenceSchema = z.object({ type: z.enum(CRITERION_EVIDENCE_TYPES), what: z.string().trim().min(1).max(MAX_CRITERION_EVIDENCE_WHAT) }).strict();
 export const voyageCriterionSchema = z.object({ text: nonemptyCriterionText.max(MAX_VOYAGE_CRITERION_TEXT), evidence: criterionEvidenceSchema }).strict();

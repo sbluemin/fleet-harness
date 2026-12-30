@@ -46,7 +46,7 @@ import { OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER, parseObjectivePhoneHandoffHeader 
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
 import { createPresenceHub, type PresenceConnectionContext } from "../transport/presence-hub.js";
-import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
+import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
@@ -104,7 +104,7 @@ import { bindComputerUseApprovals } from "../../../features/computer-use/host/ap
 import { createUseContext } from "../../../features/execution/host/use-context.js";
 import type { ObjectiveRecord } from "../../../features/objectives/host/records/objective-records-domain.js";
 import { createObjectiveRecordsStore, createObjectiveRecordsRouter, createSanitizedOpDto } from "../../../features/objectives/host/records/objective-records-domain.js";
-import { CONTROL_RECLAIMED_EVENT, controlReclaimedSnapshot, type ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
+import type { ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
 import { sanitizeAccessLabel } from "../../../features/remote-access/host/access-link.js";
 import { createAccessRegistry, createLoopbackListenerIdentity, listenerAuthority, listenerOrigin, readPairingCookie, readSessionCookie, resolveListenerIdentity, type AccessAudience, type AccessClass, type ListenerIdentity } from "../../../features/remote-access/host/auth.js";
 import { createPairedDeviceStore } from "../../../features/remote-access/host/paired-devices.js";
@@ -121,7 +121,7 @@ import { createDeferredDeletionCoordinator, createDeletionRestoreRoute } from ".
 import { deletionObjectiveRecords, STATE_VERSION, type DurableConsoleState } from "../../../features/objectives/host/records/durable-state.js";
 import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/commodore/host/theaters/theater-domain.js";
 
-import { DESKTOP_SHELL_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellRouter, createDesktopUpdateRouter, emptyDesktopShell, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
+import { DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellRouter, createDesktopUpdateRouter, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
 import { isDesktopDevelopmentEnvironment, readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
 import { createConsoleServeLifecycle, type ConsoleServeLifecycle } from "./serve-lifecycle.js";
 import { createAgentProcessSpawner } from "./agent-process.js";
@@ -253,10 +253,11 @@ export function resolveBrowserAllowedUploadRoots(
 }
 
 /**
- * 통합 실시간 이벤트 구독자는 자기가 어느 리스너·전송(WS 또는 구 앱 호환 SSE)에서 왔는지를 들고 다닌다.
+ * 통합 실시간 이벤트 구독자는 자기가 어느 리스너에서 왔는지를 들고 다닌다.
  * 제어권·브라우저·원격 미리보기 이벤트의 수신자가 구독자마다 다르기 때문이다.
  */
-interface ConsoleEventSubscriberBase {
+interface ConsoleEventSubscriber {
+  readonly ws: EventsWsSocket;
   readonly audience: AccessAudience;
   /** 원격 구독자의 세션 공개 이름. 루프백 구독자는 null이다. */
   readonly sessionHandle: string | null;
@@ -275,18 +276,6 @@ interface ConsoleEventSubscriberBase {
    */
   readonly remoteMobile: boolean;
 }
-
-interface ConsoleEventSseSubscriber extends ConsoleEventSubscriberBase {
-  readonly transport: "sse";
-  readonly res: http.ServerResponse;
-}
-
-interface ConsoleEventWsSubscriber extends ConsoleEventSubscriberBase {
-  readonly transport: "ws";
-  readonly ws: EventsWsSocket;
-}
-
-type ConsoleEventSubscriber = ConsoleEventSseSubscriber | ConsoleEventWsSubscriber;
 
 const WS_READY_STATE_OPEN = 1;
 
@@ -319,7 +308,7 @@ const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 const OBJECTIVE_RESTORED_EVENT_CHANNEL = "objective:restored";
 /** 브라우저 스트림의 제거 프레임 — 삭제 유예에 들어간 Objective 의 id 만 싣는다. */
-const OBJECTIVE_REMOVED_SSE_EVENT = "objective:removed";
+const OBJECTIVE_REMOVED_EVENT = "objective:removed";
 
 const observerGet = catalogEntry("Observer", "GET", "loopback");
 const observerPost = catalogEntry("Observer", "POST", "origin-write");
@@ -451,12 +440,10 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/desktop/computer-capture", summary: "Read the window Computer Use is capturing.", category: "Desktop", gate: "loopback", transport: "http" },
   desktopLocalPost(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, "Capture a still of the current offscreen Computer Use window for the local Desktop."),
   desktopPreviewGet(REMOTE_PREVIEW_STATE_PATH, "Read whether a Computer Use still is available for this full remote session, for a screen that subscribed after the event stream opened. Loopback is 404 and monitoring sessions are refused."),
-  desktopPreviewGet(REMOTE_PREVIEW_FRAME_PATH, "Long-poll the latest Computer Use still for a full remote session. Loopback is 404 and monitoring sessions are refused."),
   observerGet("/api/v1/objective-use", "List the Objectives currently using the computer or the browser. Full remote mobile sessions also receive computerOperators without apps."),
   { method: "GET", path: "/api/v1/browser", summary: "Read whether the managing Desktop's Fleet Browser is connected, plus this viewer's surface mode and execution host.", category: "Settings", gate: "origin-write", transport: "http" },
   executionStrictPost(DESKTOP_BROWSER_OPEN_PATH, "Ask the connected managing Desktop to open Fleet Browser for a conversation from the local web view."),
   executionGet("/api/v1/browser/objectives/:objectiveId/state", "Read an Objective's browser tab state; later changes arrive on the Objective event stream."),
-  executionGet("/api/v1/browser/objectives/:spaceId/preview-frame", "Read a participant's current tab frame for its Commodore chat on the managing Desktop or a remote full mobile app."),
   executionGet("/api/v1/browser/objectives/:objectiveId/screenshot", "Capture the active tab of an Objective's browser."),
   executionStrictPost("/api/v1/browser/objectives/:objectiveId/tabs", "Create, close or select a tab in an Objective's browser."),
   executionStrictPost("/api/v1/browser/objectives/:objectiveId/navigate", "Navigate an Objective's browser tab as the user."),
@@ -625,16 +612,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const access = createAccessRegistry({
     /**
      * 원격 세션이 끝나는 모든 길(회수·대체·언페어링·만료·리스너 종료)이 이 한 자리를 지난다.
-     * 순서가 있다: 회수 안내를 실을 Objective 스트림을 먼저 우아하게 닫고, 그 세션이 남긴 셸 상태를
-     * 잊고, 그 다음 그 세션으로 열린 나머지 연결(다른 SSE·채팅/터미널 WebSocket·진행 중 요청)을
-     * transport에서 파기한다. 안내를 쓰고 끝낸 응답은 파기 대상에서 빠지므로 마지막 프레임이 잘리지 않는다.
+     * 이벤트 WebSocket을 끊고, 그 세션이 남긴 셸 상태를 잊고, 그 다음 그 세션으로 열린 나머지 연결(SSE·채팅
+     * WebSocket·진행 중 요청)을 transport에서 파기한다.
      * 한 세션의 실패가 나머지 정리를 막지 않는다.
      */
     onSessionsEnded: (ended) => {
-      for (const { handle, notice } of ended) {
-        try { endSessionStreams(handle, notice); } catch (error) { recordFailure("session_stream_end_failed", error); }
+      for (const { handle } of ended) {
+        try { endSessionStreams(handle); } catch (error) { recordFailure("session_stream_end_failed", error); }
         try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
-        try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
         try { eventsTickets.invalidateForSession(handle); } catch (error) { recordFailure("events_ticket_invalidate_failed", error); }
         try { presenceHub.revokeSession(handle); } catch (error) { recordFailure("presence_session_revoke_failed", error); }
         try { remoteStreamTickets.invalidateForSession(handle); } catch (error) { recordFailure("remote_stream_ticket_invalidate_failed", error); }
@@ -776,7 +761,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const remoteStreamHub = new RemoteStreamHub({ onFailure: recordFailure });
   let lastBroadcastPreviewViewers = 0;
   function currentRemotePreviewViewers(): number {
-    return remotePreview.viewers() + remoteStreamHub.distinctSessions("computer-use");
+    return remoteStreamHub.distinctSessions("computer-use");
   }
   function broadcastRemotePreviewViewers(): void {
     const count = currentRemotePreviewViewers();
@@ -784,13 +769,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     lastBroadcastPreviewViewers = count;
     broadcastConsoleEvent(REMOTE_PREVIEW_VIEWERS_EVENT, { count }, receivesRemotePreviewViewers);
   }
-  /**
-   * 원격 미리보기(결정 8cd1a62d) — 호스트 Desktop이 올린 정지 화면 최신 1장을 메모리에만 들고 원격 full 화면에 나눠 준다.
-   * 받아 가는 세션 수가 바뀌면 로컬 Desktop에만 알려, 아무도 보지 않을 때는 뽑지도 올리지도 않게 한다.
-   */
-  const remotePreview = new RemotePreviewHub({
-    onViewersChanged: () => broadcastRemotePreviewViewers(),
-  });
+  /** 원격 미리보기(결정 8cd1a62d) — 원격 full 화면에 알릴 대상과 보내기 여부. 화면은 공용 원격 스트림이 나른다. */
+  const remotePreview = new RemotePreviewHub();
   /**
    * 관리하지 않는 Desktop 의 브라우저 투영 구독.
    * `fullDesktop` 은 접속 당시의 원격 Electron full 세션이고, 조작 자격은 셸 능력을 매 프레임에 다시 본다.
@@ -1426,7 +1406,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           if (sanitizedObjectiveJson(before) !== sanitizedObjectiveJson(changed)) {
             broadcastObjectiveChanged(changed);
           }
-          // 플러그인 서버는 브라우저 SSE 를 듣지 못한다 — 세션 좌표·표면이 바뀐 때만 id 힌트를 낸다. 저장은 이미 끝났으니
+          // 플러그인 서버는 브라우저 이벤트를 듣지 못한다 — 세션 좌표·표면이 바뀐 때만 id 힌트를 낸다. 저장은 이미 끝났으니
           // 구독자의 예외가 이 patch 를 부른 실행 경로로 새지 않게 격리한다.
           if ("subagentCalls" in input) publishPluginEvent(OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL, { objectiveId: id }, true);
           if (launchBefore !== launchJson(id)) {
@@ -1502,7 +1482,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         };
       },
       /**
-       * 이 채널의 publish를 브라우저 SSE 스트림으로도 내보낸다.
+       * 이 채널의 publish를 브라우저 이벤트 연결로도 내보낸다.
        *
        * 코어가 Objective 스트림을 소유하므로 플러그인은 두 번째 EventSource를 열지
        * 않고 같은 연결에 올라탄다 — 연결이 하나면 재접속·순서·생명주기도 하나다.
@@ -1660,7 +1640,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const next = isManagingDesktopProcess(req);
       if (next === managingShellProven) return;
       managingShellProven = next;
-      // 이미 열린 루프백 Desktop SSE 가 이전 viewer 스냅샷에 머물지 않도록 objective-use(browserPreviews 포함)를 즉시 재방송한다.
+      // 이미 열린 루프백 Desktop 연결이 이전 viewer 스냅샷에 머물지 않도록 objective-use(browserPreviews 포함)를 즉시 재방송한다.
       lastObjectiveUseSnapshot.delete("local");
       lastObjectiveUseSnapshot.delete("native");
       scheduleObjectiveUseBroadcast();
@@ -1675,8 +1655,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       else desktopShellsByOwner.set(owner, snapshot);
       // 이 게시에서 원격 조작 자격이 사라졌다면 그 세션이 선언한 시청 맞춤만 즉시 걷는다.
       if (hadRemoteControl && !shellHasRemoteControl(owner)) { try { browserService.clearRemoteFitsForOwner(owner); } catch { /* 다음 상태가 정리한다. */ } }
-      // 이 게시는 화면이 이미 물어본 뒤에 도착했을 수 있다(재기동·새로고침). 그 창에만 실어 보낸다.
-      broadcastDesktopShellChanged(owner, snapshot);
       // 원격 조작 능력이 이 게시에 실리거나 빠지면, 이미 열린 투영의 remoteControl 도 다시 보낸다.
       broadcastBrowserViewer();
     },
@@ -1708,70 +1686,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     readJsonBody,
     writeJson,
     persist: persistDurableState,
-    isPendingDeletion: (objectiveId) => deletionCoordinator.hasPendingObjective(objectiveId),
     sensitiveFields: CORE_AGENT_SENSITIVE_FIELDS,
     executionModeOf: (id) => objectives?.executionModeOf(id),
-    onCreated: (id) => objectives?.adoptCreated(id),
     resolveLaunchCatalog: resolveObjectiveCatalog,
     publishRenameEvent: (event) => consoleFeaturePorts.events.publish(OBJECTIVE_RENAMED_EVENT_CHANNEL, event),
     broadcastObjectiveChanged,
-    subscribeObjectiveSse: (req, res) => {
-      const listener = listenerForRequest(req);
-      const audience: AccessAudience = listener?.audience ?? "local";
-      const remoteSession = listener === null || listener.audience === "local"
-        ? null
-        : access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
-      const sessionHandle = remoteSession?.handle ?? null;
-      if (audience === "remote" && sessionHandle === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
-      const shellOwner = audience === "local" ? "local" : sessionHandle;
-      // 자기 Console을 여는 네이티브 뷰도 일반 Chrome UA를 쓴다. 현재 호스트가 소유한 뷰만 별도로 세어
-      // 그 페이지가 자기 엔진을 shared로 닫지 않게 한다. 표식만 있거나 다른 호스트의 요청이면 인정하지 않는다.
-      const viewId = req.headers[DESKTOP_BROWSER_VIEW_HEADER];
-      const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
-      const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
-      const remoteDesktop = remoteSession?.access === "full" && client === "desktop" && (isExactConsoleOrigin(req) || isSameOriginConsoleRead(req));
-      const remoteMobile = remoteSession?.access === "full" && client !== "desktop" && isExactConsoleOrigin(req) && isMobilePresenceRequest(req);
-      const subscriber: ConsoleEventSseSubscriber = { transport: "sse", res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop, remoteMobile };
-      res.writeHead(200, withSecurityHeaders({
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-      }));
-      consoleEventSubscribers.add(subscriber);
-      startSseKeepaliveLifecycle(res, () => {
-        if (consoleEventSubscribers.delete(subscriber)) browserService.reconcile();
-      }, (data) => writeRawObjectiveSse(subscriber, data));
-      writeRawObjectiveSse(subscriber, ":connected\n\n");
-      // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청은 이벤트로 다시 오지 않는다 — 지금 스냅샷을 실어 보낸다.
-      // 재연결도 이 자리를 지나므로 끊긴 사이의 변경은 여기서 한 번에 맞춰진다.
-      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, objectiveUseSnapshotForAudience(objectiveUseAudienceOf(subscriber)));
-      writeConsoleEvent(subscriber, APPROVAL_CHANNEL, approvals.snapshot());
-      // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 구 앱 SSE 호환 전용.
-      const publishedShell = shellOwner === null ? undefined : desktopShellsByOwner.get(shellOwner);
-      if (publishedShell !== undefined) writeConsoleEvent(subscriber, DESKTOP_SHELL_EVENT, publishedShell);
-      // 다른 화면이 붙어도 엔진 호스트와 탭은 그대로다. 가용성만 다시 알린다.
-      if (!consoleEventSubscribers.has(subscriber)) return;
-      browserService.reconcile();
-      // 붙기 전에 일어난 브라우저 변화는 이벤트로 다시 오지 않는다. 스트림이 끊겼다 다시 붙는 길도 이 자리를 지나므로,
-      // 그 사이 에이전트가 연 탭이나 바뀐 주소가 화면에 영영 낡은 채로 남지 않는다.
-      if (subscriber.client === "desktop" && subscriber.audience === "local") {
-        writeConsoleEvent(subscriber, COMPUTER_CAPTURE_STATE_EVENT, computerCaptureSnapshot());
-      }
-      if (receivesRemotePreviewViewers(subscriber)) writeConsoleEvent(subscriber, REMOTE_PREVIEW_VIEWERS_EVENT, { count: currentRemotePreviewViewers() });
-      if (receivesRemotePreviewState(subscriber)) {
-        syncRemotePreview();
-        writeConsoleEvent(subscriber, REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
-      }
-      if (subscriber.client !== "objective-browser") {
-        for (const browsing of browserService.status().objectiveRecords) writeConsoleEvent(subscriber, BROWSER_STATE_EVENT, { ...browserService.state(browsing), surfaceMode: surfaceModeOf(subscriber) });
-      }
-    },
   });
   const objectiveRecordArchiveRouter = createObjectiveArchiveRouter({ archive: objectiveRecordArchive, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson, sanitize: (node) => sanitizeArchiveObjective(node, true), executionModeOf: (id) => objectives?.executionModeOf(id) });
   const approvalRouter = createApprovalRouter({ core: approvals, isAuthorized: isTerminalAuthorized, readJsonBody, writeJson });
   routeRegistry.register(APPROVAL_LIST_PATH, (context) => context.pathname === APPROVAL_LIST_PATH ? approvalRouter(context) : false);
   routeRegistry.register(APPROVAL_ANSWER_PATH, (context) => context.pathname === APPROVAL_ANSWER_PATH ? approvalRouter(context) : false);
   routeRegistry.register("/api/v1/objectives/records", async (context) => await objectiveRecordArchiveRouter(context) || objectiveRecordsRouter(context));
-  routeRegistry.register("/api/v1/objectives/events", objectiveRecordsRouter);
   const writableCommodore = (id: string) => !!ownership?.entities.dirOf(id) && !ownership.isDeleting(id);
   const writableObjectiveAppearance = (id: string) => {
     const record = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord;
@@ -1955,8 +1880,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     requestLifetime,
     onConnected: (ws, context) => {
-      const subscriber: ConsoleEventWsSubscriber = {
-        transport: "ws",
+      const subscriber: ConsoleEventSubscriber = {
         ws,
         audience: context.audience,
         sessionHandle: context.sessionHandle,
@@ -2045,7 +1969,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     eventsWsTransport.close();
     presenceHub.dispose();
     for (const subscriber of [...consoleEventSubscribers]) {
-      if (subscriber.transport !== "ws") continue;
       consoleEventSubscribers.delete(subscriber);
       try { subscriber.ws.terminate(); } catch { /* ignore */ }
     }
@@ -2792,7 +2715,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * Objective 사용 스냅샷 — /api/v1/objective-use 응답과 같은 모양. 컴퓨터·브라우저 사용과 패널 안 허용
    * 요청을 한 번에 싣는다. 도구 이름·사유·시한뿐이라 경로·인자 같은 민감 정보는 없다.
    * 원천(ComputerUseService.owner, browserService, useRequests)이 바뀔 때마다
-   * scheduleObjectiveUseBroadcast 로 이 스냅샷을 objectiveRecords SSE 로 밀어 내보낸다.
+   * scheduleObjectiveUseBroadcast 로 이 스냅샷을 이벤트 연결로 밀어 내보낸다.
    */
   type ObjectiveUseAudience = AccessAudience | "native" | "remote-mobile";
   const OBJECTIVE_USE_STATE_EVENT = "objective-use:state";
@@ -2912,34 +2835,21 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const key = JSON.stringify(payload);
       if (key === lastObjectiveUseSnapshot.get(audience)) continue;
       lastObjectiveUseSnapshot.set(audience, key);
-      const encoded: { sse?: string; ws?: string } = {};
+      const encoded: { frame?: string } = {};
       for (const subscriber of subscribers) writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, payload, encoded);
     }
-  }
-
-  function writeRawObjectiveSse(subscriber: ConsoleEventSseSubscriber, data: string): void {
-    if (subscriber.audience === "remote") access.prune();
-    if (!consoleEventSubscribers.has(subscriber)) return;
-    if (subscriber.res.destroyed || subscriber.res.writableEnded) return;
-    subscriber.res.write(data);
   }
 
   function writeConsoleEvent(
     subscriber: ConsoleEventSubscriber,
     event: string,
     payload: unknown,
-    encoded?: { sse?: string; ws?: string },
+    encoded?: { frame?: string },
   ): boolean {
     // sweep 사이에도 만료된 세션에 프레임을 보내지 않는다. 초기 상태·heartbeat도 같은 문을 탄다.
     // resolveSession은 idle 수명을 늘리므로 쓰지 않는다. prune이 이 구독을 제거했는지 다시 본다.
     if (subscriber.audience === "remote") access.prune();
     if (!consoleEventSubscribers.has(subscriber)) return false;
-    if (subscriber.transport === "sse") {
-      if (subscriber.res.destroyed || subscriber.res.writableEnded) return false;
-      const frame = encoded?.sse ?? (encoded ? (encoded.sse = encodeSseData(event, payload)) : encodeSseData(event, payload));
-      subscriber.res.write(frame);
-      return true;
-    }
     if (subscriber.ws.readyState !== WS_READY_STATE_OPEN) return false;
     if (subscriber.ws.bufferedAmount > EVENTS_WS_MAX_BUFFERED_BYTES) {
       consoleEventSubscribers.delete(subscriber);
@@ -2947,7 +2857,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       browserService.reconcile();
       return false;
     }
-    const frame = encoded?.ws ?? (encoded ? (encoded.ws = encodeConsoleEventFrame(event, payload)) : encodeConsoleEventFrame(event, payload));
+    const frame = encoded?.frame ?? (encoded ? (encoded.frame = encodeConsoleEventFrame(event, payload)) : encodeConsoleEventFrame(event, payload));
     try {
       subscriber.ws.send(frame);
       return true;
@@ -2965,7 +2875,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     filter?: (subscriber: ConsoleEventSubscriber) => boolean,
   ): void {
     if (consoleEventSubscribers.size === 0) return;
-    const encoded: { sse?: string; ws?: string } = {};
+    const encoded: { frame?: string } = {};
     for (const subscriber of [...consoleEventSubscribers]) {
       if (filter && !filter(subscriber)) continue;
       writeConsoleEvent(subscriber, event, payload, encoded);
@@ -2975,7 +2885,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function broadcastObjectiveRemoved(objectiveId: string): void {
     presenceHub.invalidateTarget(`objective:${objectiveId}`);
     if (consoleEventSubscribers.size === 0) return;
-    broadcastConsoleEvent(OBJECTIVE_REMOVED_SSE_EVENT, { objectiveId });
+    broadcastConsoleEvent(OBJECTIVE_REMOVED_EVENT, { objectiveId });
     scheduleObjectiveUseBroadcast();
   }
   function broadcastObjectiveChanged(node: ObjectiveRecord): void {
@@ -3184,49 +3094,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     timer.unref();
   }
 
-  /** 집 주소는 게시한 창에만 돌아간다 — 구 앱 SSE 호환 전용. */
-  function broadcastDesktopShellChanged(owner: string | "local", snapshot: DesktopShellSnapshot): void {
-    broadcastConsoleEvent(
-      DESKTOP_SHELL_EVENT,
-      snapshot.homeOrigin === null ? emptyDesktopShell() : snapshot,
-      (subscriber) => subscriber.transport === "sse" && (subscriber.audience === "local" ? "local" : subscriber.sessionHandle) === owner,
-    );
-  }
-
   /**
-   * 이 세션으로 열려 있던 구독을 끝낸다. 세션이 죽어도 이미 열린 SSE는 스스로 끝나지 않으므로,
-   * 남겨 두면 자격을 잃은 기기가 다음 브로드캐스트부터 Objective 갱신을 계속 받는다 — 이
-   * 스트림에는 요청마다 걸리는 세션 게이트가 없다. 끊는 시점을 상대의 새로고침에 맡길 수 없다.
-   * 그쪽 화면이 스스로 물러나 주기를 기다리는 것은 규약을 지키는 클라이언트에만 성립하는
-   * 가정이고, 이 리스너는 인터넷을 향해 있다.
-   *
-   * 안내는 그 위에 얹힌다. 쿠키는 이미 무효라 다음 요청이 401이 되는데, SPA가 떠 있는 동안에는
-   * 그 401을 아무도 마주치지 않는다 — 이 이벤트가 원격 화면에 안내를 띄우는 유일한 신호다.
-   * 사유를 함께 싣는 이유는, 주인이 되찾은 것과 다른 기기가 이어받은 것이 그 화면 앞에 앉은
-   * 사람에게 서로 다른 일을 뜻하기 때문이다.
-   *
-   * `reason`이 null이면 닫기만 하고 아무것도 말하지 않는다. 닫는 일과 알리는 일을 가르는 것이
-   * 이 인자의 존재 이유다 — 둘을 하나로 두면 안내를 건너뛰는 자리가 정리까지 함께 건너뛴다.
+   * 이 세션으로 열려 있던 구독을 끝낸다. 세션이 죽어도 이미 열린 WebSocket은 스스로 끝나지 않으므로,
+   * 남겨 두면 자격을 잃은 기기가 다음 브로드캐스트부터 Objective 갱신을 계속 받는다. 끊는 시점을 상대의
+   * 새로고침에 맡길 수 없다. 이 리스너는 인터넷을 향해 있다.
+   * 계약 7.1: close 프레임 없이 끊고(1006) 사유는 HTTP 계약 프로브로 읽는다.
    */
-  function endSessionStreams(handle: string, reason: ControlReclaimedReason | null): void {
-    if (consoleEventSubscribers.size === 0) return;
-    const data = reason === null ? null : encodeSseData(CONTROL_RECLAIMED_EVENT, controlReclaimedSnapshot(reason));
+  function endSessionStreams(handle: string): void {
     for (const subscriber of [...consoleEventSubscribers]) {
       if (subscriber.sessionHandle !== handle) continue;
       consoleEventSubscribers.delete(subscriber);
-      if (subscriber.transport === "ws") {
-        // 계약 7.1: WebSocket은 close 프레임 없이 끊고(1006) 사유는 HTTP 계약 프로브로 읽는다.
-        try { subscriber.ws.terminate(); } catch (error) { recordFailure("session_stream_close_failed", error); }
-        continue;
-      }
-      try {
-        // 명시적 회수 안내만 이미 무효인 세션에 보낸다. 만료는 프레임 없이 끝난다.
-        if (data !== null) subscriber.res.write(data);
-        subscriber.res.end();
-      } catch (error) {
-        try { subscriber.res.destroy(); } catch (failure) { recordFailure("session_stream_destroy_failed", failure); }
-        recordFailure("session_stream_close_failed", error);
-      }
+      try { subscriber.ws.terminate(); } catch (error) { recordFailure("session_stream_close_failed", error); }
     }
   }
 
@@ -3571,12 +3449,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       readCatalogProviderStatuses = execution.readProviderStatuses;
       stopForArchive = execution.stopForArchive;
       purgeCoreObjective = (objectiveId) => { execution.purgeObjective(objectiveId); scheduleAvatarSweep(); };
-      // 통합 이벤트 WebSocket 구독자에게 에이전트 관측 이벤트를 직접 방송한다(구 앱은 `/api/v1/agent/events` SSE 어댑터를 계속 쓴다).
+      // 통합 이벤트 WebSocket 구독자에게 에이전트 관측 이벤트를 직접 방송한다.
       executionCleanupCallbacks.add(execution.subscribeSessionEvents((event) => {
         if (event.type === "session:updated") {
-          broadcastConsoleEvent("session:updated", { session: event.session }, (subscriber) => subscriber.transport === "ws");
+          broadcastConsoleEvent("session:updated", { session: event.session });
         } else if (event.type === "session:attention") {
-          broadcastConsoleEvent("session:attention", { session: event.session, reason: event.reason }, (subscriber) => subscriber.transport === "ws");
+          broadcastConsoleEvent("session:attention", { session: event.session, reason: event.reason });
         }
       }));
       // 사령관·지휘관만 받는 모델 후보 도구 — 사령관은 세션 묶음으로, 지휘관은 예약 HTTP 서버로 받는다.

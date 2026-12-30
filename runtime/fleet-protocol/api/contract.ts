@@ -1,5 +1,5 @@
 // Versioned API contract. See docs/arch-transition-contract.md, section 5.
-// Within a major the contract only grows; removing a path or field, or changing its meaning, raises the major.
+// Within a major the contract only grows; removing a path or field, or changing its meaning, raises the major (section 5 names two exceptions).
 
 /**
  * Version 2.0 requires the chat-only WebSocket.

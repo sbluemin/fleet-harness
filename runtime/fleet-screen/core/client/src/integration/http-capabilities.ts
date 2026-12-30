@@ -138,18 +138,6 @@ export function createClientCapabilities(
     },
     composer: {},
     objectiveRecords: {
-      create: async (input) => {
-        // 부르는 쪽이 자기 문맥의 사령관을 싣는다 — Theater 에서 주인을 찾지 않는다.
-        if (!input.commodoreId) throw new Error("commodore_required");
-        const response = await request("/api/v1/objectives/records", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        });
-        if (!response.ok) throw new ApiError(response.status, `Objective create failed: ${response.status}`);
-        const payload = await response.json() as { readonly objectiveRecord?: unknown };
-        return assertObjectiveRecord(payload.objectiveRecord);
-      },
       rename: async (objectiveId, title) => {
         const response = await request(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
           method: "PATCH",

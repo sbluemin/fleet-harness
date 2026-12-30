@@ -202,7 +202,6 @@ describe("claude auth page fixture with the real Console client", () => {
       ["GET", "/api/v1/models/quota?forceProvider=claude"],
       ["POST", "/api/v1/quota/codex/start", {}],
       ["POST", "/api/v1/quota/claude/logout", {}],
-      ["POST", "/api/v1/quota/connect", { provider: "claude", connected: true, id: "fake0001" }],
       ["POST", "/api/v1/quota/summary", {}],
       ["GET", "/api/v1/quota/summary?forceProvider=claude"],
       ["PUT", "/api/v1/quota/claude/start", {}],
@@ -220,7 +219,7 @@ describe("claude auth page fixture with the real Console client", () => {
       ["GET", "/api/v1/commodore/cli-status"],
       ["POST", "https://elsewhere.example/api/v1/quota/claude/start", {}],
       ["POST", "https://elsewhere.example/api/v1/models/oauth/claude/start", {}],
-      ["POST", "https://claude.com/api/v1/quota/connect", { provider: "claude", connected: true }],
+      ["POST", "https://claude.com/api/v1/quota/claude/start", {}],
     ];
     for (const [method, route, body] of refused) {
       const response = await fixture.fetch(route.startsWith("http") ? route : `${ORIGIN}${route}`, {

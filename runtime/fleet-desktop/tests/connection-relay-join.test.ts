@@ -2801,7 +2801,7 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     if (open3.ok) socketRelay.socketClose(open3.socketId, 1000, "done", sender);
   });
 
-  it("publishes desktop shell proof to managed WSL Consoles (accessPath=wsl) so relayed Desktop viewers receive native browserPreviews and preview-frame, and republishes across home origin change and WSL relay reconnect", async () => {
+  it("publishes desktop shell proof to managed WSL Consoles (accessPath=wsl) so relayed Desktop viewers receive native browserPreviews, and republishes across home origin change and WSL relay reconnect", async () => {
     const ownerId = "desktop-owner-win11";
     const wslManagedKey = "ubuntu-wsl-1";
     const wslLookupKey = wslConnectionKey(wslManagedKey);
@@ -2932,16 +2932,6 @@ describe("own-screen home shell republisher (main-process signals)", () => {
           browserCommodores: ["cmd-1"],
           ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
         }));
-        return;
-      }
-      if (url.pathname === "/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame" && req.method === "GET") {
-        if (!wslManagingShellProven) {
-          res.writeHead(403, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "browser_viewer_read_only" }));
-          return;
-        }
-        res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": String(previewJpeg.length) });
-        res.end(previewJpeg);
         return;
       }
       res.writeHead(404);
@@ -3076,13 +3066,11 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     const sender = { id: "main-wsl-doc" };
     const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
 
-    // A. Before home boots (activeOrigin=null), relayed viewer sees WSL as viewer-only and preview-frame is 403.
+    // A. Before home boots (activeOrigin=null), relayed viewer sees WSL as viewer-only.
     const preBrowser = await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser`))).json();
     expect(preBrowser).toMatchObject({ executionHost: { accessPath: "wsl" }, surfaceMode: "viewer" });
     const preUse = await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objective-use`))).json() as Record<string, unknown>;
     expect("browserPreviews" in preUse).toBe(false);
-    const preFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
-    expect(preFrame.status).toBe(403);
 
     // Open relayed Desktop viewer events WebSocket and observe WSL BEFORE home activeOrigin is ready -> deferred without burning backoff.
     const wsOpen1 = await socketRelay.socketOpen({ id: wslRegistered.id, kind: "events", fields: {} }, sender);
@@ -3110,7 +3098,7 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       expect(joined).toContain(`"tabId":"tab-wsl-1"`);
     }, { timeout: 2_000 });
 
-    // Relayed browser status, objective-use, and preview-frame now work natively.
+    // Relayed browser status and objective-use now work natively.
     expect(await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser`))).json()).toMatchObject({
       executionHost: { accessPath: "wsl" },
       surfaceMode: "native",
@@ -3118,9 +3106,6 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     expect(await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objective-use`))).json()).toMatchObject({
       browserPreviews: [samplePreview],
     });
-    const liveFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
-    expect(liveFrame.status).toBe(200);
-    expect(Buffer.from(await liveFrame.arrayBuffer())).toEqual(previewJpeg);
 
     // C. Deduplication and unverified keepKeys preserve state; absence + re-appearance publishes directly via observeManagedWsl.
     await republisher.observeManagedWsl([currentWslConnection()]);
@@ -3148,7 +3133,7 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     if (remoteWs.ok) socketRelay.socketClose(remoteWs.socketId, 1000, "done", sender);
     expect(managedEvents.some((e) => e.connectionId === remoteRegistered.id)).toBe(false);
 
-    // F. Upstream WSL events WS drop + in-place restart (new token, proof reset) -> reopen republishes with new token and restores preview-frame!
+    // F. Upstream WSL events WS drop + in-place restart (new token, proof reset) -> reopen republishes with new token and restores browserPreviews!
     const wsOpen2 = await socketRelay.socketOpen({ id: wslRegistered.id, kind: "events", fields: {} }, sender);
     expect(wsOpen2.ok).toBe(true);
 
@@ -3176,9 +3161,9 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       });
     }, { timeout: 2_000 });
 
-    const recoveredFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
-    expect(recoveredFrame.status).toBe(200);
-    expect(Buffer.from(await recoveredFrame.arrayBuffer())).toEqual(previewJpeg);
+    expect(await (await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objective-use`))).json()).toMatchObject({
+      browserPreviews: [samplePreview],
+    });
     if (wsOpen3.ok) socketRelay.socketClose(wsOpen3.socketId, 1000, "done", sender);
   });
 });

@@ -54,7 +54,7 @@ describe("remote request cookie guard", () => {
 
     setRequestGuardExtra(guard.session, () => undefined);
     expect(guard.request(request("https://127.0.0.1:4310/api/v1/contract")).requestHeaders?.Cookie).toBe(kept);
-    expect(guard.request(request("http://127.0.0.1:4310/api/v1/objectives/events")).requestHeaders?.Cookie).toBe(kept);
+    expect(guard.request(request("http://127.0.0.1:4310/api/v1/desktop/update/events")).requestHeaders?.Cookie).toBe(kept);
 
     setRequestGuardExtra(guard.session, null);
     expect(guard.request(request("https://127.0.0.1:4310/console/")).requestHeaders?.Cookie).toBe(kept);

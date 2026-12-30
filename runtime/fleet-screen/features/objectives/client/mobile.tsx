@@ -1138,7 +1138,7 @@ function BriefCard({ objective, t, language, say }: { readonly objective: Object
   return (
     <section className="objectives-m-card objectives-m-brief-sec" aria-label={t("objectives.objective.memo")}>
       {brief || attached ? <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3> : null}
-      <NoteAttachments objective={objective} t={t} touchable={!objective.done} error={null} sending={0}
+      <NoteAttachments objective={objective} t={t} touchable={!objective.done}
         onRemove={(attachment) => { void post(machine, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
       {brief ? (
         <>
