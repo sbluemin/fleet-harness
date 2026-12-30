@@ -157,10 +157,12 @@ describe("archive destructive action safeguards", () => {
     });
     const machines = [store("home", "home"), store("build-box", "remote")];
     const unbind = bindFleetForTest(machines);
+    // One moment for all of them: the list is newest first, and reads can straddle a millisecond.
+    const archivedAt = Date.now();
     const kept = new Map(machines.map((server) => [server.id, ["1", "2"].map((n) => `${server.id}-${n}`)]));
     mocks.fetchArchive.mockImplementation(async (_theater: undefined, _signal: undefined, server: ServerStore) => ({
       total: 2, revision: server.id === "home" ? 3 : 8,
-      entries: kept.get(server.id)!.map((id) => ({ location: "archived", rootObjectiveId: id, archivedAt: Date.now(),
+      entries: kept.get(server.id)!.map((id) => ({ location: "archived", rootObjectiveId: id, archivedAt,
         objectiveRecord: { id, commodoreId: `c-${server.id}`, theaterId: "theater", title: id, ts: { createdAt: 1, updatedAt: 1 } } })),
     }));
     mocks.preview.mockImplementation(async (id: string, _signal: undefined, server: ServerStore) => ({ targetId: id, objectiveIds: [id], revision: server.id === "home" ? 3 : 8 }));
