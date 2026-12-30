@@ -45,7 +45,7 @@
 .commodore-admiral-steps { color: var(--text-tertiary); }
 .commodore-admiral-label { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--t-sm); font-weight: var(--weight-bold); color: var(--id-amber); }
 .commodore-admiral-label > time { font-weight: var(--weight-regular); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.commodore-admiral-body .markdown-body { --font-content-size: var(--t-md); font-size: var(--t-md); line-height: 22px; color: var(--text-primary); }
+.commodore-admiral-body .markdown-body { --font-content: var(--font-ui); --font-content-size: var(--t-md); font-family: var(--font-ui); font-size: var(--t-md); line-height: 22px; color: var(--text-primary); }
 .commodore-admiral-body .markdown-body > * { margin-top: 0; margin-bottom: 0; }
 .commodore-admiral-body .markdown-body > * + * { margin-top: 10px; }
 .commodore-admiral-body .markdown-body :is(h1, h2, h3, h4) { font-size: var(--t-sm); font-weight: var(--weight-medium); line-height: 20px; color: var(--text-tertiary); }
@@ -56,6 +56,7 @@
 :root[data-view-mode="mobile"] .commodore-admiral-head { min-height: 44px; padding: 10px 6px 10px 10px; }
 :root[data-view-mode="mobile"] .commodore-admiral { line-height: 22px; }
 :root[data-view-mode="mobile"] .commodore-admiral-rows { column-gap: 8px; }
+:root[data-view-mode="mobile"] .commodore-admiral-body .markdown-body { --font-content: var(--m-sans); font-family: var(--m-sans); }
 :root[data-view-mode="mobile"] .commodore-admiral-body { padding: 0 10px 12px 41px; }
 @media (prefers-reduced-motion: reduce) {
   .commodore-admiral-head, .commodore-admiral-chevron { transition: none; }
