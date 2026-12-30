@@ -9,6 +9,7 @@ import { OVERLAY_ATTRIBUTE } from "./view.js";
 import "./console-use.css";
 
 const FADE_MS = 160;
+const LABEL_GAP = 24;
 const travelMs = (distance: number) => Math.min(420, 160 + distance * 0.35);
 const ease = (t: number) => t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
 
@@ -21,7 +22,14 @@ export function createAgentCursor(options: { readonly documents: () => readonly 
   let at: { x: number; y: number } | null = null;
 
   const reduced = (doc: Document) => doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-  const place = (layer: Layer) => { if (at) layer.cursor.style.transform = `translate3d(${at.x}px, ${at.y}px, 0)`; };
+  const place = (layer: Layer) => {
+    if (!at) return;
+    layer.cursor.style.transform = `translate3d(${at.x}px, ${at.y}px, 0)`;
+    // Near the right edge the name goes to the other side of the arrow.
+    const label = layer.cursor.querySelector("span");
+    const width = label?.offsetWidth ?? 0;
+    if (label) label.style.translate = at.x + LABEL_GAP + width > (layer.root.ownerDocument.defaultView?.innerWidth ?? Infinity) ? `${-(width + LABEL_GAP + 4)}px 0` : "";
+  };
   const layerOf = (doc: Document): Layer | null => {
     const held = layers.get(doc);
     if (held?.root.isConnected || !words) return held ?? null;
