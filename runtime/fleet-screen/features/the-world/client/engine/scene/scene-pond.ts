@@ -18,6 +18,7 @@ import {
 import { type BrookLifePart, brookLifeGeometry, createBrookLifeMaterial } from "../brook-life-models.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../water-shaders.js";
 import { paintWaterRipple } from "../world-prop-geometry.js";
 import type { SceneContext } from "./scene-context.js";
 import { ownMat } from "./scene-materials.js";
@@ -218,11 +219,14 @@ export function setupPondWater(ctx: SceneContext): void {
       uTime: { value: 0 },
       uNight: { value: 0 },
       uRain: { value: 0 },
+      uBed: { value: ctx.core.textures.gravelTile },
     },
     vertexShader: /* glsl */ `
       out vec3 vLocalPos;
+      out float vDistance;
       void main() {
         vLocalPos = position;
+        vDistance = length((modelViewMatrix * vec4(position, 1.0)).xyz);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -231,7 +235,10 @@ export function setupPondWater(ctx: SceneContext): void {
       uniform float uNight;
       uniform float uRain;
       in vec3 vLocalPos;
+      in float vDistance;
       out vec4 fragColor;
+      ${WATER_NOISE_GLSL}
+      ${WATER_SURFACE_GLSL}
       vec2 pondHash22(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
         p3 += dot(p3, p3.yzx + 33.33);
@@ -243,20 +250,15 @@ export function setupPondWater(ctx: SceneContext): void {
         // 깊이감: 중심부는 에메랄드 청록, 가장자리는 맑은 얕은 물빛
         vec3 deep = mix(vec3(0.035, 0.235, 0.37), vec3(0.015, 0.052, 0.14), uNight);
         vec3 shallow = mix(vec3(0.18, 0.68, 0.56), vec3(0.042, 0.18, 0.24), uNight);
-        float w1 = sin(p.x * 4.6 + uTime * 1.15 + sin(p.y * 3.7 - uTime * 0.85));
-        float w2 = cos(p.y * 10.8 - uTime * 1.45 + w1 * 1.3);
-        float ring = sin(r * 21.0 - uTime * 2.1 + 1.5 * w1);
-        float depth = smoothstep(0.18, 0.91, r + 0.042 * w1);
-        vec3 baseCol = mix(deep, shallow, depth);
-        baseCol *= 1.0 + 0.09 * w2 - 0.23 * smoothstep(0.82, 0.99, r);
-
-        // 잔물결에 흩어지는 하늘과 석등 반사. 등 아래에서 연못 안쪽으로 노란 빛이 길게 번진다.
-        float crest = smoothstep(0.32, 0.94, 0.72 * w2 + 0.28 * w1);
-        float caustic = smoothstep(0.52, 0.96, ring) * (0.5 + 0.5 * w1);
-        float lip = 1.0 - smoothstep(0.0, 0.048, abs(r - 0.87 - 0.025 * w2));
+        WaterRipples w = waterRipples(p * 1.5, uTime * 0.42, vDistance);
+        float depth = smoothstep(0.18, 0.91, r + 0.042 * w.swell);
+        vec3 light = mix(vec3(0.97, 1.02, 0.93), vec3(0.09, 0.14, 0.25), uNight);
+        vec3 baseCol = waterBed(p * 1.28, w, 0.16 + r * 0.76, mix(deep, shallow, depth), light);
+        // 잔물결에 흩어지는 하늘과 석등 반사
+        float crest = smoothstep(0.27, 0.90, w.fleck);
         vec3 sky = mix(vec3(0.76, 0.96, 1.0), vec3(0.30, 0.52, 0.82), uNight);
-        baseCol = mix(baseCol, sky, 0.22 * crest + 0.18 * caustic * depth + 0.24 * lip);
-        vec2 delta = p - vec2(1.08 + 0.095 * w2, -1.08);
+        baseCol = mix(baseCol, sky, 0.18 * crest + waterWash(r, w));
+        vec2 delta = p - vec2(1.08 + 0.13 * w.swell, -1.08);
         float lantern = exp(-dot(delta * vec2(9.0, 1.65), delta)) * (0.32 + crest * 0.68);
         baseCol = mix(baseCol, vec3(1.0, 0.65, 0.24), lantern * (0.08 + 0.60 * uNight));
 
@@ -295,7 +297,7 @@ export function setupPondWater(ctx: SceneContext): void {
           baseCol = mix(baseCol, rippleCol, crestMask * 0.78);
         }
 
-        fragColor = vec4(baseCol, mix(0.78, 0.94, depth));
+        fragColor = vec4(baseCol, mix(0.69, 0.84, depth));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     `,

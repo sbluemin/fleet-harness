@@ -1,4 +1,4 @@
-import { WATER_NOISE_GLSL } from "./water-shaders.js";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "./water-shaders.js";
 import { GROUND_TILE_METERS, GROUND_TILE_SLOPE } from "./ground-tiles.js";
 import { REGION_PLACEMENTS } from "./regions/region-layout.js";
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
@@ -590,23 +590,24 @@ out vec4 fragColor;
 uniform float uTime;
 uniform float uNight;
 
+${WATER_NOISE_GLSL}
+${WATER_SURFACE_GLSL}
+
 void main() {
   float r = min(length(vLocalXZ), 1.0);
   vec2 p = vWorldPos.xz;
-  float drift = sin(p.x * 4.5 - uTime * 1.2 + vLocalXZ.y * 3.0);
-  float wave = sin(r * 16.0 - uTime * 2.3 + drift * 1.3);
-  float slope = cos(vLocalXZ.y * 10.0 + uTime * 1.4 + drift);
-  vec3 shallow = mix(vec3(0.18, 0.68, 0.59), vec3(0.030, 0.120, 0.175), uNight);
-  vec3 deep = mix(vec3(0.027, 0.22, 0.37), vec3(0.010, 0.026, 0.082), uNight);
-  vec3 col = mix(deep, shallow, smoothstep(0.15, 0.94, r + 0.045 * wave));
-  col *= 1.0 + 0.11 * slope - 0.24 * smoothstep(0.88, 1.0, r);
-
-  // 담장에 닿아 끊어지는 작은 파문과 물결 방향으로 길게 번진 하늘빛
-  float ring = smoothstep(0.72, 1.0, wave) * (0.55 + 0.45 * drift);
-  float rim = 1.0 - smoothstep(0.0, 0.055, abs(r - 0.85 - 0.024 * slope));
-  float reflection = smoothstep(0.40, 0.96, 0.72 * slope + 0.28 * drift);
-  vec3 sky = mix(vec3(0.78, 0.97, 1.0), vec3(0.25, 0.46, 0.72), uNight);
-  col = mix(col, sky, 0.21 * ring + 0.26 * rim + 0.24 * reflection);
+  WaterRipples w = waterRipples(p * 2.2, uTime * 0.65, distance(cameraPosition, vWorldPos));
+  float rim = r + 0.04 * w.swell;
+  vec3 shallow = mix(vec3(0.10, 0.51, 0.46), vec3(0.030, 0.120, 0.175), uNight);
+  vec3 deep = mix(vec3(0.018, 0.24, 0.34), vec3(0.010, 0.026, 0.082), uNight);
+  vec3 body = mix(deep, shallow, smoothstep(0.18, 0.94, rim));
+  vec3 light = mix(vec3(1.06, 1.05, 0.96), vec3(0.06, 0.11, 0.19), uNight);
+  vec3 col = waterBed(p * 1.75, w, 0.22 + rim * 0.72, body, light);
+  vec3 sky = mix(vec3(0.78, 0.97, 1.0), vec3(0.12, 0.25, 0.42), uNight);
+  vec3 n = normalize(vec3(-w.tilt.x, 1.0, -w.tilt.y));
+  float fresnel = pow(1.0 - clamp(dot(n, normalize(cameraPosition - vWorldPos)), 0.0, 1.0), 3.0);
+  col = mix(col, sky, 0.46 * fresnel + waterWash(rim, w) + smoothstep(0.62, 0.96, w.fleck) * 0.15);
+  col *= 1.0 - 0.18 * smoothstep(0.90, 1.0, rim);
 
   fragColor = vec4(col, 0.93);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
