@@ -1184,16 +1184,35 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const minimize = (): void => {
         focused = false;
         vi.spyOn(chat.win.console, "isVisible").mockReturnValue(false);
+        chat.win.console.isMinimized = () => true;
+        // macOS says "hidden" right after "minimized".
         controller.setMainWindowMinimized(true);
+        controller.setMainWindowVisible(false);
         chat.emit("blur");
       };
       const restore = (): void => {
         vi.mocked(chat.win.console.isVisible).mockRestore();
+        chat.win.console.isMinimized = () => false;
+        controller.setMainWindowVisible(true);
         controller.setMainWindowMinimized(false);
       };
       const spot = { x: 500, y: 120, size: 80 };
       const inChat = { chatOpen: true, chatInFront: true, chatAvatarHeld: true };
       const onDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false };
+
+      // The first minimize after launch, before the Admiral has ever crossed over, empties the seat too.
+      controller.openChat();
+      controller.chatReady({ drawn: target().veil! });
+      vi.advanceTimersByTime(3_000);
+      controller.enter();
+      expect(target().seat).toBeUndefined();
+      minimize();
+      expect(target().seat).toMatchObject({ vacant: true });
+      restore();
+      vi.advanceTimersByTime(3_000);
+      expect(state()).toMatchObject(inChat);
+      controller.closeScreen();
+      vi.advanceTimersByTime(3_000);
 
       controller.enter();
       const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };

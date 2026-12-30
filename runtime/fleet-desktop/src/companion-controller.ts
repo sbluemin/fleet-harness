@@ -201,6 +201,7 @@ export interface CompanionChatWindowLike {
 /** 시스템 버튼이 있는 보통 창. 끌기, 크기 조절, 최대화와 화면 붙이기는 OS가 한다. */
 export interface CompanionConsoleWindowLike extends CompanionChatWindowLike {
   deferFullScreenClose?(close: () => void): boolean;
+  isMinimized?(): boolean;
   isMaximized(): boolean;
   isFullScreen(): boolean;
   getContentBounds(): CompanionBounds;
@@ -1219,7 +1220,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(chatClosing ? { chatClosing: true as const } : {}),
       ...((talk.form === "chat" || talk.form === "deck") && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
-      ...(avatarSeq > 0 ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
+      ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
     };
   };
@@ -3477,7 +3478,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const next = visible === true;
       if (mainWindowVisible === next) return;
       mainWindowVisible = next;
-      if (!next) mainWindowMinimized = false;
+      // macOS는 최소화한 직후에도 숨었다고 알린다. 최소화가 풀린 것은 아니다.
+      if (!next && screen?.console.isMinimized?.() !== true) mainWindowMinimized = false;
       syncWorldHidden();
       if (platform === "darwin") syncFullScreenMonitor();
       emitStateChanged();
