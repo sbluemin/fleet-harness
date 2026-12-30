@@ -53,7 +53,6 @@ export function buildShortcutGroups(t: T): readonly ShortcutGroup[] {
       title: t("shortcuts.group.map"),
       entries: [
         { combos: [[alt, "←"], [alt, "→"]], description: t("shortcuts.map.focusPrevNext") },
-        { combos: [["Right-click"]], description: t("shortcuts.map.contextMenu") },
       ],
     },
   ];

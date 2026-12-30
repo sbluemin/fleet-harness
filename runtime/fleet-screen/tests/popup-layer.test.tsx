@@ -33,7 +33,6 @@ import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-set
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
 import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workbench/client/sidebar/commodore-sidebar-sections.js";
-import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workbench/client/sidebar/group-context-menu.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1365,10 +1364,9 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       cleanups.push(bindScreenStorageForTest(createScreenStorage({ backend: fake.storage })));
     }
 
-    it("enforces LIFO Escape, containment, and focus restore for real SectionMenu -> CommodoreSectionMoveMenu & DatePicker", () => {
+    it("enforces LIFO Escape, containment, and focus restore for real SectionMenu -> CommodoreSectionMoveMenu", () => {
       ensureSidebarTestEnv();
       const anchor = new DOMRect(40, 40, 120, 28);
-      const patched: Array<Record<string, unknown>> = [];
 
       function SidebarMenuHarness() {
         const [open, setOpen] = useState(false);
@@ -1409,13 +1407,6 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
                     create: () => undefined,
                   }}
                 />
-                <ObjectiveScheduleMenu
-                  objective={{ today: false, dueDate: null }}
-                  locked={false}
-                  language="ko"
-                  patch={(next) => patched.push(next)}
-                  onClose={() => setOpen(false)}
-                />
               </SectionMenu>
             ) : null}
           </div>
@@ -1452,69 +1443,14 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       expect(popupRoot.querySelector(".workbench-sidebar-section-submenu")).toBeNull();
       expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).toBeNull();
 
-      // Reopen SectionMenu for nested DatePicker assertions.
+      // Reopen SectionMenu and close it from the keyboard.
       opener.focus();
       act(() => { opener.click(); });
       expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
 
-      // Open nested DatePicker portal inside SectionMenu -> focuses card container.
-      const dueTrigger = popupRoot.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
-      act(() => { dueTrigger.click(); });
-      const calendar = popupRoot.querySelector<HTMLElement>(".objectives-cal");
-      expect(calendar).not.toBeNull();
-      expect(popupDoc.activeElement).toBe(calendar);
-
-      // Clicking inside DatePicker keeps both DatePicker and SectionMenu open.
-      firePointerDown(calendar!.querySelector<HTMLElement>(".objectives-cal-month")!);
-      expect(popupRoot.querySelector(".objectives-cal")).not.toBeNull();
-      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
-
-      // 1st Escape closes DatePicker only (restoring focus to dueTrigger); 2nd Escape closes SectionMenu (restoring opener).
-      fireKey(popupDoc, "Escape");
-      expect(popupRoot.querySelector(".objectives-cal")).toBeNull();
-      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
-      expect(popupDoc.activeElement).toBe(dueTrigger);
-
       fireKey(popupDoc, "Escape");
       expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).toBeNull();
       expect(document.activeElement).toBe(opener);
-      expect(patched).toHaveLength(0);
-    });
-
-    it("mounts GroupContextMenu chip menu without group controls and closes on Escape", () => {
-      ensureSidebarTestEnv();
-      const anchor = new DOMRect(40, 40, 120, 28);
-
-      function ChipMenuHarness() {
-        const [menuOpen, setMenuOpen] = useState(true);
-        return menuOpen ? (
-          <GroupContextMenu
-            kind="chip"
-            anchor={anchor}
-            objectiveRecord={{
-              id: "obj-1",
-              title: "목표",
-              theaterId: "th-1",
-              commodoreId: "cmd-1",
-              createdAt: "",
-              updatedAt: "",
-              status: "open",
-              kind: "agent-chat",
-            } as never}
-            actions={{
-              onCloseObjective: () => undefined,
-            }}
-            onClose={() => setMenuOpen(false)}
-          />
-        ) : null;
-      }
-
-      const { popupDoc, popupRoot } = mountWithMode(() => <ChipMenuHarness />);
-      expect(popupRoot.querySelector(".group-context-menu-card")).not.toBeNull();
-      expect(popupRoot.querySelector(".group-context-menu-item--new")).toBeNull();
-
-      fireKey(popupDoc, "Escape");
-      expect(popupRoot.querySelector(".group-context-menu-card")).toBeNull();
     });
   },
 );

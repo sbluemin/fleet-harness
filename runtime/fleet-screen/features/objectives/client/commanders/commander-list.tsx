@@ -4,7 +4,6 @@ import { groupObjectiveCardRows } from "./commander-sort.js";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { openCommanderConversation } from "./commander-navigation.js";
-import { openCommanderRowMenu } from "../../../workbench/client/sidebar/commander-row-menu-store.js";
 import type { SideBarRowItem } from "../../../workbench/client/sidebar/side-bar-cluster-row.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
 import type { RosterEntry } from "../../../workbench/client/sidebar/console-roster.js";
@@ -15,15 +14,12 @@ import { useCommodoreMongleState } from "../../../commodore/client/commodore-hea
 import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import "./commander-list.css";
 
-function showRowMenu(item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) {
-  openCommanderRowMenu({ item, anchor, returnFocus, focusFirst });
-}
-
 /** 고스트 목록의 두 줄 행·고정 정렬. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
 export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, showCommanderAvatar = true, compactObjective = false, completedSection, heading, roster = null }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
+  /** 폰 목록만 넘긴다. 데스크톱의 목표 줄에는 메뉴가 없다. */
   readonly onRowMenu?: (item: SideBarRowItem) => void;
   /** 루틴 목록과 같은 테두리 카드 안에 행이 선다(작업 탭 목표 섹션). */
   readonly card?: boolean;
@@ -66,7 +62,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
         compactObjective={compactObjective && objectiveId !== null}
         onFocus={focus}
         presentation={presentations?.get(item)}
-        onContextMenu={roster ? undefined : onRowMenu ?? showRowMenu} />
+        onContextMenu={roster ? undefined : onRowMenu} />
     </Fragment>;
   });
 

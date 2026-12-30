@@ -29,7 +29,7 @@ import { mountScreen } from "../index.js";
 import type { CompanionChatHandle, CompanionChatTarget, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
-import { getState } from "../core/client/src/integration/store.js";
+import { getState, openObjectiveSearch } from "../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import {
   createFakeScreenSlots,
@@ -1542,7 +1542,7 @@ describe("mountScreen in a floating window", () => {
     }
   });
 
-  it("offers a goal's menu: opens its Commander in place, renames it, archives it and takes that back", async () => {
+  it("keeps a goal row free of menus while it opens its Commander, renames, archives and takes that back", async () => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const goalId = "44444444-4444-4444-8444-444444444444";
     let title = "Alpha goal";
@@ -1598,12 +1598,7 @@ describe("mountScreen in a floating window", () => {
     const click = (element: Element | null | undefined) => act(() => { (element as HTMLElement).click(); });
     const until = (check: () => void) => vi.waitFor(async () => { await flushUi(20); check(); });
     const row = () => root.querySelector(`[data-objective-panel-item="${goalId}"] li`);
-    const menu = () => root.querySelector('.group-context-menu-card[role="menu"]');
-    const rightClick = async () => {
-      act(() => { row()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
-      await flushUi();
-      return [...menu()!.querySelectorAll('[role^="menuitem"]')];
-    };
+    const sheet = () => root.querySelector(`[data-command-board-sheet="${goalId}"]`);
     await until(() => expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeTruthy());
     click(root.querySelector('[data-testid="companion-partner-avatar"]'));
     await flushUi();
@@ -1612,27 +1607,33 @@ describe("mountScreen in a floating window", () => {
     if (!root.querySelector(".commodore-objective-panel-list")) click(root.querySelector('[data-edge-chip="goals"]'));
     await until(() => expect(row()).toBeTruthy());
 
-    // Escape puts away the menu alone. The chat stays.
-    await rightClick();
-    act(() => { menu()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    // The row does not answer a right-click or the menu keys.
+    const press = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 });
+    act(() => { row()!.querySelector("button")!.dispatchEvent(press); });
+    for (const init of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
+      act(() => { row()!.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true })); });
+    }
     await flushUi();
-    expect(menu()).toBeNull();
-    expect(target.talk.form).toBe("chat");
+    expect(press.defaultPrevented).toBe(true);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
 
     // The Commander shares the same header. The star returns to Admiral even after visiting a Commodore.
-    click((await rightClick())[0]);
+    click(row()!.querySelector("button"));
+    await until(() => expect(sheet()?.querySelector(".command-board-sheet-open-link")).toBeTruthy());
+    click(sheet()!.querySelector(".command-board-sheet-open-link"));
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeTruthy());
-    expect(row()?.closest("[inert]")).toBeTruthy();
+    expect(sheet()?.closest("[inert]")).toBeTruthy();
     click(root.querySelector('[data-testid="companion-partner-back"]'));
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeNull());
     expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
     click(root.querySelector('[data-testid="companion-partner-avatar"]'));
     click(root.querySelector(`[data-partner-id="${COMMODORE_A}"]`));
-    await until(() => expect(row()?.closest("[inert]")).toBeNull());
+    await until(() => expect(sheet()?.closest("[inert]")).toBeNull());
+    act(() => { sheet()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await until(() => { expect(row()).toBeTruthy(); expect(row()!.closest("[inert]")).toBeNull(); });
 
-    click((await rightClick())[1]);
+    act(() => { row()!.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true })); });
     await flushUi();
-    // The same goal can appear in both lists. The panel that opened the menu must receive the editor.
     const input = row()!.querySelector("input")!;
     expect(document.activeElement).toBe(input);
     act(() => {
@@ -1648,7 +1649,12 @@ describe("mountScreen in a floating window", () => {
     act(() => { root.querySelector(`[data-command-board-sheet="${goalId}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     await until(() => expect(row()?.closest("[inert]")).toBeNull());
 
-    click((await rightClick()).at(-1));
+    act(() => { openObjectiveSearch("goal"); });
+    await until(() => expect(document.querySelector("#objective-search-input")).toBeTruthy());
+    const search = document.querySelector("#objective-search-input")!;
+    act(() => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+    await until(() => expect(document.querySelector(".objective-search-actions")).toBeTruthy());
+    click([...document.querySelectorAll(".objective-search-action")].at(-1));
     await until(() => expect(root.querySelector(".app-toast--undo")).toBeTruthy());
     expect(getState().objectiveRecords).toEqual([]);
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, metaKey: false, bubbles: true, cancelable: true })); });

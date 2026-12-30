@@ -14,7 +14,6 @@ import { useCommanderRows } from "../../objectives/client/commanders/commander-r
 import { groupObjectiveCardRows } from "../../objectives/client/commanders/commander-sort.js";
 import { commanderObjectiveId } from "../../objectives/client/objective-clusters.js";
 import { CommodorePanelHostContext } from "./commodore-panel-host.js";
-import { openCommanderRowMenu } from "../../workbench/client/sidebar/commander-row-menu-store.js";
 import {
   isSideBarRailCompact,
   setSideBarMotionWidth,
@@ -1047,12 +1046,12 @@ export function CommanderObjectivePanel({
 }
 
 /** 목록의 목표 한 줄. 패널이 다시 그려져도 이 줄의 값이 그대로면 다시 그리지 않는다. */
-const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, unread, t, onFocus, onContextMenu }: {
+const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, unread, t, onFocus }: {
   readonly item: SideBarRowItem;
   readonly objectiveId: string | null;
   readonly unread: boolean;
   readonly t: ReturnType<typeof getT>;
-} & Pick<ComponentProps<typeof SideBarClusterRow>, "onFocus" | "onContextMenu">) {
+} & Pick<ComponentProps<typeof SideBarClusterRow>, "onFocus">) {
   return (
     <div
       className={["commodore-objective-panel-item", unread ? "is-unread" : ""].filter(Boolean).join(" ")}
@@ -1082,7 +1081,6 @@ const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, u
             </span>
           )}
           onFocus={onFocus}
-          onContextMenu={onContextMenu}
         />
       </ol>
     </div>
@@ -1268,13 +1266,6 @@ export function CommodoreObjectivePanel({
     lastRowRef.current = id;
     setExpandedObjective(commodoreId, id);
   }, [commodoreId]);
-  const openRowMenu = useCallback<NonNullable<ComponentProps<typeof SideBarClusterRow>["onContextMenu"]>>((row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({
-    item: row,
-    anchor,
-    returnFocus,
-    focusFirst,
-    ...(host ? { open: (ownerId: string, id: string) => { uncoverChat(); host.openObjective(id, ownerId); } } : {}),
-  }), [host, uncoverChat]);
 
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -1283,7 +1274,7 @@ export function CommodoreObjectivePanel({
     const isDone = item.row.glyph === "done";
     const watermark = objectiveId ? (panelState.readWatermarks.get(objectiveId) ?? 0) : 0;
     const unread = hasObjectiveUnread(timeline, watermark, isDone);
-    return <PanelObjectiveRow key={key} item={item} objectiveId={objectiveId} unread={unread} t={t} onFocus={focusRow} onContextMenu={openRowMenu} />;
+    return <PanelObjectiveRow key={key} item={item} objectiveId={objectiveId} unread={unread} t={t} onFocus={focusRow} />;
   };
 
   const hasVisibleRows = visibleCount > 0;
