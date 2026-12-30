@@ -115,7 +115,7 @@ Try “Take a look at my project.” When you’re ready to change something, sa
 - **Your data.** Fleet keeps conversations, memory and settings in `~/.fleet` on the computer it runs on. The content your agents work with goes to the AI provider you choose.
 - **Network.** Fleet accepts connections only from the same computer until you turn on [Remote access](docs/guide.md#other-computers).
 - **Closing and quitting.** Agents keep working after you close the browser tab or app window. Quitting the app stops them, and so does `fleet console stop`.
-- **Updates.** Run `fleet update` for a terminal install. The desktop app offers its own updates.
+- **Updates.** Run `fleet update` if you installed from the terminal.
 
 ## Documentation
 
