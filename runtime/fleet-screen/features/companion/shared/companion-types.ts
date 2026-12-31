@@ -228,8 +228,7 @@ export interface CompanionRenderPerfStats {
   readonly rafActive: boolean;
   readonly renderState: CompanionRenderState;
   readonly idleThrottled: boolean;
-  /** `display`는 화면 주사율을 따른다. */
-  readonly targetFps: number | "display";
+  readonly targetFps: number;
   readonly effectiveDpr: number;
   readonly visible: boolean;
   readonly paused: boolean;

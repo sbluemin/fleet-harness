@@ -744,6 +744,8 @@ export function createCompanion3dRuntime(
   let rafTicks = 0;
   let lastRenderAt = 0;
   let lastRenderWallAt = 0;
+  /** 60장의 박자에서 다음에 그릴 시각. */
+  let activeBeatMs = 0;
   let nextWakeDeadlineMs = 0;
   let lastWakeIntervalMs = 0;
   let wokeFromThrottledTimer = false;
@@ -1224,13 +1226,10 @@ export function createCompanion3dRuntime(
   const hasCalmMotion = (): boolean => simulation.hasCalmMotion() || lastHasWorkMotion;
 
   /**
-   * 콘솔의 큰 아바타처럼 화면 주사율대로 그린다. 앞서 그려 두는 그림은 이 장수로는 상한에 몇 초 만에 닿으므로 쓰지 않는다.
-   * 가만히 서 있거나(배터리로 멈춘 때 포함) 움직임을 줄였으면 원래 박자를 지킨다.
+   * 부드러움을 켜면 무엇을 하든 60장으로 그린다. 가만히 서 있거나 배터리로 멈췄거나 움직임을 줄였어도 예외가 없다.
+   * 앞서 그려 두는 그림은 이 장수로는 상한에 몇 초 만에 닿으므로 쓰지 않는다.
    */
-  const rendersSmooth = (): boolean => {
-    const { smoothMotion, motionMode } = simulation.getBehaviorPreferences();
-    return smoothMotion && motionMode !== "still" && !batteryStillActive && !wantsReducedMotion();
-  };
+  const rendersSmooth = (): boolean => simulation.getBehaviorPreferences().smoothMotion;
 
   const canThrottleIdle = (): boolean =>
     !needsHighRateRender() && !hasCalmMotion();
@@ -1355,7 +1354,7 @@ export function createCompanion3dRuntime(
     }
 
     // 3단 렌더 티어 게이트: 순수 유휴(12Hz) / 산책·유휴 동작(20Hz) / 사람이 부른 반응(60Hz 상한).
-    // 부드러움을 켜면 셋 다 화면 주사율을 따른다.
+    // 부드러움을 켜면 셋 다 60장이다.
     const smooth = rendersSmooth();
     const activeHighRateNow = hasActiveHighRateReason();
     const highRateNow = dirty || activeHighRateNow;
@@ -1394,11 +1393,11 @@ export function createCompanion3dRuntime(
       }
     }
 
-    // 120~158Hz 고주사율 모니터에서도 활성 렌더가 60fps를 초과하지 않도록 상한 게이트를 둔다.
-    // dirty 단독 갱신(모드 전환·스펙 동기화)은 60fps 승격 없이 즉시 1프레임만 그리고 해당 티어로 복귀한다.
-    if (!smooth && activeHighRateNow && framesRendered > 0 && lastRenderAt > 0) {
-      const sinceLastRenderMs = sampleMs - lastRenderAt;
-      if (sinceLastRenderMs >= 0 && sinceLastRenderMs < COMPANION_ACTIVE_FRAME_INTERVAL_MS - ACTIVE_FRAME_GATE_TOLERANCE_MS) {
+    // 마지막에 그린 때부터 재면 화면 갱신의 정수 배로만 걸러져 75Hz는 38장, 144Hz는 48장이 된다.
+    // 다음에 그릴 시각을 이어 가며 세어 어느 주사율에서든 평균 60장을 지킨다.
+    if ((smooth || activeHighRateNow) && framesRendered > 0 && lastRenderAt > 0) {
+      const earlyMs = activeBeatMs - sampleMs;
+      if (earlyMs > ACTIVE_FRAME_GATE_TOLERANCE_MS && earlyMs <= COMPANION_ACTIVE_FRAME_INTERVAL_MS) {
         idleThrottled = false;
         nextWakeDeadlineMs = 0;
         lastWakeIntervalMs = 0;
@@ -1406,6 +1405,9 @@ export function createCompanion3dRuntime(
         return;
       }
     }
+    // 60Hz 언저리의 화면이 조금 이르게 와도 거르지 않도록 이른 만큼은 박자를 당기고, 한 장 넘게 늦었으면 지금부터 다시 센다.
+    const beatMs = Math.min(activeBeatMs, sampleMs) + COMPANION_ACTIVE_FRAME_INTERVAL_MS;
+    activeBeatMs = beatMs > sampleMs ? beatMs : sampleMs + COMPANION_ACTIVE_FRAME_INTERVAL_MS;
 
     if (activeHighRateNow) {
       nextWakeDeadlineMs = 0;
@@ -1613,12 +1615,12 @@ export function createCompanion3dRuntime(
       renderState === "hidden-stopped" || renderState === "empty-stopped"
         ? 0
         : rendersSmooth()
-          ? "display"
+          ? COMPANION_ACTIVE_TARGET_FPS
           : renderState === "calm-motion"
-          ? COMPANION_CALM_TARGET_FPS
-          : idleThrottled
-            ? COMPANION_IDLE_TARGET_FPS
-            : COMPANION_ACTIVE_TARGET_FPS;
+            ? COMPANION_CALM_TARGET_FPS
+            : idleThrottled
+              ? COMPANION_IDLE_TARGET_FPS
+              : COMPANION_ACTIVE_TARGET_FPS;
 
     return {
       framesRendered,
