@@ -105,10 +105,6 @@ import {
   subscribeCommodoreList,
 } from "../../commodore/client/commodore-list.js";
 import {
-  getGlobalSettingsStoreState,
-  subscribe as subscribeGlobalSettings,
-} from "../../settings/client/global-settings-store.js";
-import {
   isWorldAdmiralHat,
   sanitizeWorldCommodoreGifts,
   WORLD_COMMODORE_GIFTS_STORAGE_KEY,
@@ -658,14 +654,6 @@ function clearLegacyWeatherMode(): void {
     }
   } catch {
     // ignore localStorage write error
-  }
-}
-
-function isTheWorldExperimentEnabled(): boolean {
-  try {
-    return getGlobalSettingsStoreState(getFleetLead()).state?.experiments.theWorld === true;
-  } catch {
-    return false;
   }
 }
 
@@ -1309,7 +1297,6 @@ interface WorldBucket {
   worldStateLoaded: boolean;
   worldStateServerAvailable: boolean;
   commodoreWorldServerAvailable: boolean;
-  readonly persistedWorldFields: Set<TheWorldPersistedField>;
   readonly migratedWorldFields: Set<TheWorldPersistedField>;
   readonly worldFieldSeq: Record<TheWorldPersistedField, number>;
   readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
@@ -1607,15 +1594,6 @@ function readLegacyTheWorldMigrationPatch(
   return patch as TheWorldStatePatch;
 }
 
-function hasPendingLegacyWorldMigration(server: ServerStore, bucket: WorldBucket): boolean {
-  const patch = readLegacyTheWorldMigrationPatch(
-    server,
-    bucket.persistedWorldFields,
-    bucket.migratedWorldFields,
-  );
-  return Object.keys(patch).length > 0;
-}
-
 function isActivityPersistedField(field: TheWorldPersistedField): boolean {
   return field === "collection" || field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes";
 }
@@ -1648,7 +1626,6 @@ function applyTheWorldFieldsToBucket(
 ): void {
   if (bucket.disposed) return;
   for (const field of persistedFields) {
-    bucket.persistedWorldFields.add(field);
     clearLegacyTheWorldField(server, field);
   }
   const cur = bucket.state;
@@ -2212,11 +2189,6 @@ async function loadWorldServerState(
 
       const persistedFields = resolvePersistedFieldsFromResponse(data);
       const persistedSet = new Set<TheWorldPersistedField>(persistedFields);
-      bucket.persistedWorldFields.clear();
-      for (const field of persistedSet) {
-        bucket.persistedWorldFields.add(field);
-      }
-
       const legacyPatch = readLegacyTheWorldMigrationPatch(
         server,
         persistedSet,
@@ -2239,7 +2211,7 @@ async function loadWorldServerState(
         expectedActivityClearGen: activityClearGenBefore,
       });
 
-      if (legacyFields.length > 0 && isTheWorldExperimentEnabled() && !server.isReadOnly()) {
+      if (legacyFields.length > 0 && !server.isReadOnly()) {
         const eligiblePatch: Record<string, unknown> = {};
         const eligibleFields: TheWorldPersistedField[] = [];
         for (const field of legacyFields) {
@@ -2545,21 +2517,6 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
   }
   try {
     bucket.syncCleanups.push(
-      subscribeGlobalSettings(() => {
-        if (
-          !bucket.disposed
-          && isTheWorldExperimentEnabled()
-          && hasPendingLegacyWorldMigration(server, bucket)
-        ) {
-          void loadWorldServerState(server, bucket, { force: true });
-        }
-      }, server),
-    );
-  } catch {
-    /* partial mock in isolated tests */
-  }
-  try {
-    bucket.syncCleanups.push(
       server.subscribeStatus((status) => {
         if (status === "open" && !bucket.disposed && !bucket.worldStateLoaded) {
           void loadWorldServerState(server, bucket);
@@ -2599,7 +2556,6 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     worldStateLoaded: false,
     worldStateServerAvailable: false,
     commodoreWorldServerAvailable: false,
-    persistedWorldFields: new Set(),
     migratedWorldFields: new Set(),
     worldFieldSeq: createZeroWorldFieldRecord(),
     worldFieldInflight: createZeroWorldFieldRecord(),
@@ -3810,7 +3766,7 @@ function closeWorldBucketImmediate(
   }
 }
 
-/** 명시적 종료(월드 재우기·실험 OFF·컴패니언 진입 등): 3D 씬과 WebGL 리소스를 즉시 완전 언로드한다. */
+/** 명시적 종료(월드 재우기·컴패니언 진입 등): 3D 씬과 WebGL 리소스를 즉시 완전 언로드한다. */
 export function unloadTheWorld(onUnloaded?: () => void): void {
   exitTheWorld({ immediate: true, ...(onUnloaded ? { onExited: onUnloaded } : {}) });
 }

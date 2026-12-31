@@ -2693,8 +2693,6 @@ describe("World drawer composer auto-focus contract", () => {
   it("jumps from the commodore sidebar menu directly to that village and chat drawer while preserving suspended return", () => {
     vi.useFakeTimers();
     try {
-      let worldEnabled = false;
-      const enabledListeners = new Set<() => void>();
       const closeCommandBoard = vi.fn();
       const baseDeps = createStubDeps();
       const bootstrapDeps = {
@@ -2709,11 +2707,6 @@ describe("World drawer composer auto-focus contract", () => {
         clusters: { get: () => [], subscribe: () => () => undefined },
         getActiveObjectiveId: () => null,
         getViewedCommodoreId: () => null,
-        isEnabled: () => worldEnabled,
-        subscribeEnabled: (listener: () => void) => {
-          enabledListeners.add(listener);
-          return () => { enabledListeners.delete(listener); };
-        },
         closeCommandBoard,
         loadBridge: async () => baseDeps,
       } as unknown as Parameters<typeof createTheWorldClient>[0];
@@ -2741,14 +2734,8 @@ describe("World drawer composer auto-focus contract", () => {
         });
       };
 
-      // Hidden while theWorld experiment is disabled.
-      renderMenu("cmd-dori");
-      expect(mount.querySelector('[data-testid="commodore-world-village-shortcut"]')).toBeNull();
-
-      // Enable theWorld: simulate suspended World with Tori's drawer open.
-      worldEnabled = true;
+      // Suspend the World with Tori's drawer open.
       act(() => {
-        for (const listener of enabledListeners) listener();
         enterTheWorld({ reducedMotion: true });
         vi.advanceTimersByTime(250);
         openActorPanel("commodore:cmd-tori", "chat", null);

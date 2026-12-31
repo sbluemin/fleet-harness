@@ -137,8 +137,6 @@ function createTestRegistry(base: FeatureRegistry, options: {
     ],
     theWorld: {
       ...base.theWorld,
-      isEnabled: () => true,
-      subscribeEnabled: () => () => {},
       isActive: () => options.worldActiveRef.current,
       subscribeActive: (listener) => {
         worldListeners.add(listener);
@@ -211,9 +209,8 @@ function setupShellHarness() {
   } as unknown as CommodoreClientDeps));
   cleanups.push(installGlobalPlugins(consoleEvents));
 
-  // Enable theWorld experiment on this server store for stage shell transitions.
   hydrateGlobalSettings({
-    experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
+    experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true },
     shortcuts: {},
   } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
 
@@ -560,7 +557,7 @@ describe("plugin stage shell integration", () => {
     cleanups.push(bindFleetForTest(store));
 
     hydrateGlobalSettings({
-      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true },
       shortcuts: {},
     } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
 
@@ -822,7 +819,7 @@ describe("plugin stage shell integration", () => {
     cleanups.push(bindFleetForTest(store));
 
     hydrateGlobalSettings({
-      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true },
       shortcuts: {},
     } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
 

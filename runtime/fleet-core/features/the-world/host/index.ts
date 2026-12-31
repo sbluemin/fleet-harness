@@ -107,8 +107,6 @@ export const THE_WORLD_ASSETS_API_CATALOG: readonly ApiCatalogEntry[] = [
 ];
 
 export interface TheWorldFeatureDeps {
-  /** 실험 기능(`experiments.theWorld`) 활성 여부. 주입 시 꺼져 있으면 상태 변경을 403으로 차단한다. */
-  readonly isEnabled?: () => boolean;
   /** Console 데이터 디렉터리(`<consoleDataDir>/the-world/state.json` 영속화용). */
   readonly consoleDataDir?: string;
   /** 실시간 동기화 이벤트 버스(`the-world` 채널 방송용). */
@@ -282,7 +280,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       }
     }
   }
-  if (pending.size && deps.isEnabled?.() !== false) flushAwards();
+  if (pending.size) flushAwards();
 
   const handleMetrics: RouteHandler = async ({ req, res, pathname }) => {
     if (pathname !== THE_WORLD_METRICS_PATH) return false;
@@ -294,7 +292,6 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       deps.http.writeJson(res, 401, { error: "unauthorized" });
       return true;
     }
-    // 월드를 켜고 끄는 것은 함대 대표의 설정이다. 이 콘솔에서 꺼져 있어도 대표의 월드가 이 머신의 마을 크기를 묻는다.
     const url = new URL(req.url ?? THE_WORLD_METRICS_PATH, "http://localhost");
     const rawParams = Object.fromEntries(url.searchParams.entries());
     const parsed = metricsQuerySchema.safeParse(rawParams);
@@ -325,14 +322,9 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       deps.http.writeJson(res, 401, { error: "unauthorized" });
       return true;
     }
-    // GET은 experiments.theWorld 꺼짐/켜짐 모두 안전하게 응답해 콘솔·컴패니언이 403 없이 동기화한다.
     if (req.method === "GET") {
-      if (pending.size && deps.isEnabled?.() !== false) flushAwards();
+      if (pending.size) flushAwards();
       deps.http.writeJson(res, 200, stateStore.readState());
-      return true;
-    }
-    if (deps.isEnabled && !deps.isEnabled()) {
-      deps.http.writeJson(res, 403, { error: "the_world_disabled" });
       return true;
     }
     const raw = await deps.http.readJsonBody<unknown>(req);
@@ -361,7 +353,6 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     return true;
   };
 
-  // 다른 함대의 월드도 이 컴퓨터의 콘솔이 받아 두므로 이 콘솔의 experiments.theWorld를 따르지 않는다.
   const handleAssets: RouteHandler = async ({ req, res, pathname }) => {
     if (!assetStore) return false;
     if (!deps.security.isTerminalAuthorized(req)) {
@@ -432,7 +423,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     routes,
     stateStore,
     awardObjective(id: string) {
-      if (!stateStore || deps.isEnabled?.() === false) return;
+      if (!stateStore) return;
       pending.add(id);
       flushAwards();
     },

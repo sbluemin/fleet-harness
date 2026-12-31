@@ -48,7 +48,6 @@ import {
 } from "../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { ExperimentsSection } from "../features/settings/client/experiments-section.js";
 import { ShortcutsCard } from "../features/settings/client/shortcuts-section.js";
 import {
   failGlobalSettingsLoad,
@@ -2060,8 +2059,6 @@ describe("PortalDockEntry world lifecycle and Rest World control", () => {
 
   function createPortalDeps(): TheWorldCoreDeps {
     return {
-      isEnabled: () => true,
-      subscribeEnabled: () => () => undefined,
       commodore: {
         language: () => "ko",
         read: () => ({ view: null, asks: [], active: false, turning: false }),
@@ -2268,27 +2265,9 @@ describe("Desktop window and The World", () => {
     host.remove();
   });
 
-  it("decouples Desktop Companion from Experiments/The World and places its shortcut in Shortcuts on Desktop only", async () => {
+  it("places the Companion shortcut in Shortcuts on Desktop only", () => {
     const companion = createFakeCompanionControls(true);
-    const savedExperiments: ConsoleExperimentSettings[] = [];
-    const conn = createFakeServerConnection({
-      id: "home-settings-test",
-      kind: "home",
-      status: "open",
-      onRequest: async (path, init) => {
-        if (path === "/api/v1/computer-use") {
-          return jsonResponse({ supported: false, host: "unmanaged", helperAvailable: false, os: "darwin" });
-        }
-        if (path === "/api/v1/settings/global" && init?.method === "PUT") {
-          const body = JSON.parse(String(init.body ?? "{}")) as { experiments?: ConsoleExperimentSettings };
-          if (body.experiments) savedExperiments.push(body.experiments);
-          return jsonResponse({
-            state: makeGlobalSettingsState({ experiments: body.experiments }),
-          });
-        }
-        return jsonResponse({});
-      },
-    });
+    const conn = createFakeServerConnection({ id: "home-settings-test", kind: "home", status: "open" });
     const bundle = createFakeScreenSlots({ connections: [conn], home: conn, withStorage: true });
     const screenStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
     const serverStore = createServerStore({ connection: conn, screenStorage });
@@ -2298,67 +2277,23 @@ describe("Desktop window and The World", () => {
     cleanups.push(bindFleetForTest(serverStore));
     cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, companion.controls)));
 
-    const offStateKo = makeGlobalSettingsState({ language: "ko", experiments: { theWorld: false } });
-    hydrateGlobalSettings(offStateKo, serverStore);
-
+    const state = makeGlobalSettingsState({ language: "ko" });
+    hydrateGlobalSettings(state, serverStore);
     reactRoot = createRoot(host);
     act(() => {
-      reactRoot?.render(
-        <>
-          <ExperimentsSection state={offStateKo} saving={false} />
-          <ShortcutsCard state={offStateKo} saving={false} />
-        </>,
-      );
+      reactRoot?.render(<ShortcutsCard state={state} saving={false} />);
     });
-
-    // Experiments no longer contains a Desktop Companion toggle or entry hint.
-    expect(host.querySelector("[data-companion-sub-row]")).toBeNull();
-    expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
-    expect(host.querySelector('input[aria-label="데스크톱 컴패니언"]')).toBeNull();
     // Shortcuts exposes the Desktop Admiral global shortcut on Desktop.
     expect(host.querySelector('[data-settings-item="shortcut-desktop-companion"]')).not.toBeNull();
 
-    // Toggling The World ON or OFF never touches Desktop Companion.
-    const worldToggleOff = host.querySelector<HTMLInputElement>('input[aria-label="더 월드 (The World)"]');
-    await act(async () => {
-      worldToggleOff?.click();
-      await Promise.resolve();
-    });
-    expect(savedExperiments.at(-1)?.theWorld).toBe(true);
-    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
-
-    const onStateKo = makeGlobalSettingsState({ language: "ko", experiments: { theWorld: true } });
-    act(() => {
-      hydrateGlobalSettings(onStateKo, serverStore);
-      reactRoot?.render(
-        <>
-          <ExperimentsSection state={onStateKo} saving={false} />
-          <ShortcutsCard state={onStateKo} saving={false} />
-        </>,
-      );
-    });
-    const worldToggleOn = host.querySelector<HTMLInputElement>('input[aria-label="더 월드 (The World)"]');
-    await act(async () => {
-      worldToggleOn?.click();
-      await Promise.resolve();
-    });
-    expect(savedExperiments.at(-1)?.theWorld).toBe(false);
-    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
-
-    // Non-Desktop shell (slots.shell.companion === null) hides the Desktop Admiral shortcut group.
     cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, null)));
     act(() => {
-      reactRoot?.render(
-        <>
-          <ExperimentsSection state={onStateKo} saving={false} />
-          <ShortcutsCard state={onStateKo} saving={false} />
-        </>,
-      );
+      reactRoot?.render(<ShortcutsCard state={state} saving={false} />);
     });
     expect(host.querySelector('[data-settings-item="shortcut-desktop-companion"]')).toBeNull();
   });
 
-  it("gates PortalDockEntry row by theWorld without rendering any Companion chip across all (theWorld, companion) combinations", async () => {
+  it("shows the World portal even with a legacy opt-out and keeps Companion separate", async () => {
     // Wait for any previous test's reduced-motion exit transition (180ms) to settle back to closed.
     await new Promise((resolve) => setTimeout(resolve, 220));
     const companion = createFakeCompanionControls(true);
@@ -2375,43 +2310,18 @@ describe("Desktop window and The World", () => {
     const portalEntry = registry.sidebarTopEntries.find((entry) => entry.id === "the-world:portal");
     expect(portalEntry).toBeDefined();
 
-    // World OFF + Companion ON -> The World row does not appear.
     hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }), serverStore);
     reactRoot = createRoot(host);
     act(() => {
       reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
     });
-    expect(registry.theWorld.isEnabled()).toBe(false);
-    expect(host.querySelector(".the-world-portal-btn")).toBeNull();
-    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
-
-    // World ON + Companion OFF -> The World row visible, NO chip.
-    act(() => {
-      companion.enabledSlot.set(false);
-      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: true } }), serverStore);
-    });
-    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
-    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
-
-    // World ON + Companion ON -> The World row visible, STILL no sidebar Companion chip or guide.
-    act(() => {
-      companion.enabledSlot.set(true);
-    });
     expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
     expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
     expect(companion.enterSpy).not.toHaveBeenCalled();
-
-    // Non-Desktop shell (companion: null) + World ON -> row visible, no chip.
-    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, null)));
-    act(() => {
-      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
-    });
-    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
-    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
   });
 
-  it("never disables Companion or enables The World automatically when home The World is OFF", async () => {
+  it("does not rewrite legacy settings or change Companion on mount", async () => {
     const companion = createFakeCompanionControls(true);
     const puts: string[] = [];
     const homeConn = createFakeServerConnection({
@@ -2541,8 +2451,6 @@ describe("Desktop window and The World", () => {
     const dockRoot = createRoot(dockHost);
     cleanups.push(() => act(() => { dockRoot.unmount(); }));
     const deps: TheWorldCoreDeps = {
-      isEnabled: () => true,
-      subscribeEnabled: () => () => undefined,
       isReducedMotion: () => true,
       readCommodores: () => [],
       subscribeCommodores: () => () => undefined,

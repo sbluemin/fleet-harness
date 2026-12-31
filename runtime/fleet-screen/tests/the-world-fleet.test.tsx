@@ -2,8 +2,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 
 const worldRuntimeTracker = vi.hoisted(() => ({
@@ -53,14 +51,12 @@ vi.mock("../features/the-world/client/engine/world-runtime.js", () => ({
   },
 }));
 
-import { ensureServerSseConnected, resetConsoleChannelsForTest } from "../core/client/src/integration/objective-records-sse.js";
-import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
+import { ensureServerSseConnected, reconnectServerNow, resetConsoleChannelsForTest } from "../core/client/src/integration/objective-records-sse.js";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { bindFleet, bindFleetForTest } from "../core/client/src/runtime/fleet.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
-import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import type { TheWorldBootstrapDeps } from "../features/the-world/client/deps.js";
 import { createTheWorldClient } from "../features/the-world/client/index.js";
 import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, resetWorldProgressData, setAuroraEnabled, setGraphicsQuality, setSoundMuted, setVillageBiome, setWeatherMode, useWorldStore } from "../features/the-world/client/world-store.js";
@@ -75,29 +71,6 @@ function createDeferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-function makeGlobalSettings(overrides: Partial<GlobalSettingsState> = {}): GlobalSettingsState {
-  return {
-    consolePortMode: "dynamic",
-    consoleStaticPort: null,
-    seenFeatureTours: [],
-    theme: "dark",
-    lightMotion: false,
-    avatarFuzz: 1.05,
-    sidebarCommanderAvatar: true,
-    sidebarHideCommanders: false,
-    commodoreChatWidth: "full",
-    lowerUnfocusedFrameRate: true,
-    taskforceBubbleColor: false,
-    shortcuts: {},
-    fonts: DEFAULT_FONTS,
-    uiFont: { source: "builtin", id: "manrope", size: 14 },
-    language: "auto",
-    experiments: DEFAULT_EXPERIMENT_SETTINGS,
-    archiveRetentionDays: null,
-    ...overrides,
-  };
 }
 
 describe("The World of a fleet", () => {
@@ -256,9 +229,6 @@ describe("The World of a fleet", () => {
     store.storage.set("fleet.theWorld.districtNotes.v1", JSON.stringify({ "district:comm-1:th-1": "Harbor memo" }));
 
     cleanups.push(bindFleetForTest(store));
-    hydrateGlobalSettings(makeGlobalSettings({
-      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, theWorld: true },
-    }), store);
     ensureServerSseConnected(store);
 
     const probe = mountProbe(() => useWorldStore());
@@ -280,15 +250,13 @@ describe("The World of a fleet", () => {
       updatedAt: 100,
     }));
 
-    // First migration POST returns transient 500 -> attempt markers clear so retry on settings/reconnect succeeds
+    // First migration POST returns transient 500 -> attempt markers clear so retry on reconnect succeeds
     await vi.waitFor(() => {
       expect(worldPosts.filter((p) => p.ifUnset === true)).toHaveLength(1);
     });
     expect(store.storage.get("fleet.theWorld.unlockedStamps.v1")).not.toBeNull();
     act(() => {
-      hydrateGlobalSettings(makeGlobalSettings({
-        experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, theWorld: true },
-      }), store);
+      reconnectServerNow(store);
     });
 
     await vi.waitFor(() => {
@@ -491,8 +459,6 @@ describe("The World of a fleet", () => {
     };
 
     const deps: TheWorldBootstrapDeps = {
-      isEnabled: () => true,
-      subscribeEnabled: () => () => undefined,
       commodore: {
         language: () => "en",
         read: () => ({ view: null, entries: [], hasMore: false, transcriptLoaded: true, transcriptError: null, clearedThrough: 0, clearedAt: null, live: [] }),

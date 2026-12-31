@@ -1,5 +1,5 @@
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 
 import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
 import type { WorldForegroundContext } from "../shared/world-types.js";
@@ -441,8 +441,6 @@ function WorldErrorVeil({
 export interface TheWorldClient {
   readonly descriptor: ClientFeatureDescriptor;
   readonly Layer: () => React.JSX.Element | null;
-  readonly isEnabled: () => boolean;
-  readonly subscribeEnabled: (listener: () => void) => () => void;
   /** 현재 화면 포그라운드가 더 월드(`"world"`)인지 여부. 백그라운드 상주(`suspended`) 중에는 false. */
   readonly isActive: () => boolean;
   readonly subscribeActive: (listener: () => void) => () => void;
@@ -472,20 +470,17 @@ export interface TheWorldClient {
 }
 
 function CommodoreVillageMenuItem({
-  isEnabled,
-  subscribeEnabled,
   commodoreId,
   language,
   onClose,
   onEnter,
-}: Pick<TheWorldClient, "isEnabled" | "subscribeEnabled"> & {
+}: {
   readonly commodoreId: string;
   readonly language: "en" | "ko";
   readonly onClose: () => void;
   readonly onEnter: (commodoreId: string) => void;
 }) {
-  const enabled = useSyncExternalStore(subscribeEnabled, isEnabled, isEnabled);
-  if (!enabled || !commodoreId || commodoreId.startsWith("taskforce:")) return null;
+  if (!commodoreId || commodoreId.startsWith("taskforce:")) return null;
   const t = getPortalT(language);
   return (
     <button
@@ -583,8 +578,6 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         id: "village-chat",
         menu: ({ theater, language, onClose }) => (
           <CommodoreVillageMenuItem
-            isEnabled={deps.isEnabled}
-            subscribeEnabled={deps.subscribeEnabled}
             commodoreId={theater.id}
             language={language}
             onClose={onClose}
@@ -597,7 +590,6 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
 
   function Layer() {
     const serverKey = useWorldServerKey();
-    const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
     const worldLoaded = useWorldLoaded();
     const worldSnap = useWorldStore();
     const gathered = useGathered();
@@ -610,12 +602,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     const [stageReadyGen, setStageReadyGen] = useState<number>(-1);
     const stageMountedGenRef = useRef<number>(-1);
     useEffect(() => {
-      if (!enabled && worldLoaded) {
-        unloadTheWorld();
-      }
-    }, [enabled, worldLoaded]);
-    useEffect(() => {
-      if (!enabled || !worldLoaded || !isColdWaitingForSky) return undefined;
+      if (!worldLoaded || !isColdWaitingForSky) return undefined;
       if (stageReadyGen === entryGeneration) return undefined;
       let disposed = false;
       let raf1 = 0;
@@ -640,9 +627,9 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         if (raf2 !== 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf2);
         if (fallbackTimer !== 0) window.clearTimeout(fallbackTimer);
       };
-    }, [enabled, entryGeneration, isColdWaitingForSky, stageReadyGen, worldLoaded]);
+    }, [entryGeneration, isColdWaitingForSky, stageReadyGen, worldLoaded]);
     useEffect(() => {
-      if (!enabled || !worldLoaded) return;
+      if (!worldLoaded) return;
       const snap = getWorldStoreSnapshot();
       if (snap.lifecycle === "diving" && !snap.resumeDive && !snap.entryCanceling) {
         reportWorldEntryProgress(
@@ -651,8 +638,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
             : { stage: "loading_module", progress: 0.08 },
         );
       }
-    }, [enabled, worldLoaded, retryKey, entryGeneration]);
-    if (!enabled || !worldLoaded) return null;
+    }, [worldLoaded, retryKey, entryGeneration]);
+    if (!worldLoaded) return null;
     const allowStageMount =
       worldSnap.resumeDive
       || worldSnap.lifecycle === "open"
@@ -693,27 +680,17 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
 
   function isActive(): boolean {
     const snap = getWorldStoreSnapshot();
-    return deps.isEnabled() && !snap.entryCanceling && isWorldForegroundLifecycle(snap.lifecycle);
+    return !snap.entryCanceling && isWorldForegroundLifecycle(snap.lifecycle);
   }
 
   function getContext(): WorldForegroundContext {
-    if (!deps.isEnabled()) return "console";
     const snap = getWorldStoreSnapshot();
     if (snap.entryCanceling) return "console";
     return resolveWorldForegroundContext(snap.lifecycle);
   }
 
   function isLoaded(): boolean {
-    return deps.isEnabled() && isWorldLoadedLifecycle(getWorldStoreSnapshot().lifecycle);
-  }
-
-  function subscribeActive(listener: () => void): () => void {
-    const unsubEnabled = deps.subscribeEnabled(listener);
-    const unsubStore = subscribeWorldStore(listener);
-    return () => {
-      unsubEnabled();
-      unsubStore();
-    };
+    return isWorldLoadedLifecycle(getWorldStoreSnapshot().lifecycle);
   }
 
   function suspend(): void {
@@ -734,7 +711,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterCommodoreVillage(commodoreId: string): void {
-    if (!deps.isEnabled() || !commodoreId) return;
+    if (!commodoreId) return;
     closeStandup();
     const lifecycle = getWorldStoreSnapshot().lifecycle;
     if (lifecycle !== "open" && lifecycle !== "diving") {
@@ -751,7 +728,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterObjectiveQuest(commodoreId: string, objectiveId: string): void {
-    if (!deps.isEnabled() || !objectiveId) return;
+    if (!objectiveId) return;
     const resolvedCommodoreId =
       commodoreId
       || deps.clusters.get().find((cluster) => cluster.root === objectiveId || cluster.id === objectiveId)?.commodoreId
@@ -771,7 +748,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterTaskforceRoundtable(taskforceId: string): void {
-    if (!deps.isEnabled() || !taskforceId) return;
+    if (!taskforceId) return;
     if (!isActive()) {
       deps.closeCommandBoard?.();
       closeActorInteraction();
@@ -781,7 +758,6 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function toggleShortcut(): boolean {
-    if (!deps.isEnabled()) return false;
     const snap = getWorldStoreSnapshot();
     const current = snap.lifecycle;
     if (current === "closed" || current === "suspended" || (current === "diving" && snap.entryCanceling)) {
@@ -799,14 +775,12 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   return {
     descriptor,
     Layer,
-    isEnabled: deps.isEnabled,
-    subscribeEnabled: deps.subscribeEnabled,
     isActive,
-    subscribeActive,
+    subscribeActive: subscribeWorldStore,
     getContext,
-    subscribeContext: subscribeActive,
+    subscribeContext: subscribeWorldStore,
     isLoaded,
-    subscribeLoaded: subscribeActive,
+    subscribeLoaded: subscribeWorldStore,
     suspend,
     unload,
     close,

@@ -1458,8 +1458,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 .fc-settings-row.is-mobile .settings-help-line button { min-height: 0; padding: 0; color: var(--m-text-nav); font: inherit; text-decoration: underline; background: transparent; border: 0; }
 .fc-settings-row.is-mobile .fc-settings-row__control { flex: none; gap: 16px; }
 .fc-settings-row.is-mobile.is-disabled { pointer-events: none; opacity: 0.45; }
-.fc-settings-row.is-mobile .experimental-badge,
-:root .fc-settings-card.is-mobile .experimental-badge { height: 20px; padding: 0 7px; color: var(--m-text-nav); font-size: var(--m-fs-micro); font-weight: var(--weight-bold); line-height: 20px; letter-spacing: 0.04em; background: var(--m-chip); border: 0; border-radius: 6px; }
 
 /* 토글(44×26) — 켬 = 반전 면 + 반전 위 손잡이. 신호색·파란 켬은 쓰지 않는다. */
 .fc-settings-row.is-mobile .fc-settings-toggle { opacity: 1; }

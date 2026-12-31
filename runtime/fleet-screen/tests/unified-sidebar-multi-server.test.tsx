@@ -93,7 +93,6 @@ interface FakeUnifiedServerSeed {
   readonly commodoreListStatus?: () => number;
   /** This Console's own Admiral says this. */
   readonly admiralSays?: string;
-  readonly theWorld?: boolean;
   /** Boards and records of the seeded Commodores. Records wait for `recordsReady` when it is given. */
   readonly objectives?: readonly { readonly commodoreId: string; readonly id: string; readonly title: string }[];
   readonly recordsReady?: Promise<void>;
@@ -211,7 +210,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
           seenFeatureTours: ["commissioning", "taskforce"],
           theme: "dark",
           language: "en",
-          ...(seed.admiralSays !== undefined ? { experiments: { admiral: true, theWorld: seed.theWorld === true } } : {}),
+          ...(seed.admiralSays !== undefined ? { experiments: { admiral: true, theWorld: false } } : {}),
           ...(seed.includeRemoteAccess ? {
             remoteAccess: {
               enabled: false,
@@ -1749,10 +1748,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
   });
 
   it("keeps one Admiral and one World per fleet: a machine's Commodore changes neither, another fleet has its own", async () => {
-    const seed = { theWorld: true } as const;
-    const home = makeFakeServer({ ...seed, id: "home", kind: "home", label: "This computer", admiralSays: "Home Admiral here",
+    const home = makeFakeServer({ id: "home", kind: "home", label: "This computer", admiralSays: "Home Admiral here",
       commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }] });
-    // The machine never turned The World on, and still has an Admiral from when it stood alone.
+    // The machine still has an Admiral from when it stood alone.
     const ssh = makeFakeServer({ id: "ssh-box", kind: "remote", accessPath: "ssh", label: "build-box", admiralSays: "Machine Admiral here",
       commodores: [{ id: WSL_COMMODORE_ID, name: "SSH Commodore", theaterId: WSL_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }] });
     const other = makeFakeServer({ id: REMOTE_MACHINE_ID, kind: "remote", accessPath: "remote", label: "Studio Mac", admiralSays: "Studio Admiral here",
@@ -1800,11 +1798,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(active()).toBe("home");
     expect(root.querySelector(".companion-admiral")?.textContent).toContain("News from home");
 
-    // 4) A fleet reached by an access link has its own Admiral, and no World until it turns one on.
+    // 4) A fleet reached by an access link has its own Admiral, and its own World.
     act(() => { testMount.servers.openFleet(REMOTE_MACHINE_ID); });
     await flushUi(400);
     expect(says()).toBe("Studio Admiral here");
-    expect(portal()).toBeNull();
+    expect(portal()).not.toBeNull();
     act(() => { testMount.servers.openFleet("home"); });
     await flushUi(300);
     expect(says()).toContain("Home Admiral here");
@@ -1821,7 +1819,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
   });
 
   it("stands every machine's Commodores in one World, keeps it open across machines, and sends each word to the machine its Commodore lives on", async () => {
-    const seed = { theWorld: true, admiralSays: "Hello" } as const;
+    const seed = { admiralSays: "Hello" } as const;
     const home = makeFakeServer({ ...seed, id: "home", kind: "home", label: "This computer",
       commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }] });
     // Folder ids come from paths, so two machines can hand out the same one.

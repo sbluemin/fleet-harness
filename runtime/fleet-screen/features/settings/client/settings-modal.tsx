@@ -184,13 +184,13 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   const engine = useBrowserEngine();
   const nativeBrowser = useNativeBrowserSettingsCapability();
   const browserVisible = browserSettingsSectionVisible({ ...nativeBrowser, state, engine });
-  const coreSections = useMemo(
-    () => buildCoreSettingsSections(t, state, browserVisible),
-    [t, state, browserVisible],
-  );
   const pluginSections = useMemo(
     () => collectPluginSettingsSections(registry.providers, locale, t),
     [registry.providers, locale, t],
+  );
+  const coreSections = useMemo(
+    () => buildCoreSettingsSections(t, state, browserVisible, pluginSections),
+    [t, state, browserVisible, pluginSections],
   );
   const chips = useMemo(() => buildChips(coreSections, pluginSections), [coreSections, pluginSections]);
   const available = useMemo(() => new Set<string>(chips.map((chip) => chip.id)), [chips]);

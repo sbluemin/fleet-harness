@@ -644,14 +644,6 @@ function ObjectiveDetailBody({
   const openBriefLink = useObjectiveBriefOpenLink();
   const server = useMachine();
   const { theWorld, conversationSurfaces } = useFeatureRegistry();
-  const subscribeWorldEnabled = useCallback(
-    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
-    [theWorld],
-  );
-  const readWorldEnabled = useCallback(
-    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
-    [theWorld],
-  );
   const subscribeWorldActive = useCallback(
     (listener: () => void) => (theWorld?.subscribeActive ? theWorld.subscribeActive(listener) : () => {}),
     [theWorld],
@@ -660,7 +652,6 @@ function ObjectiveDetailBody({
     () => (theWorld?.isActive ? theWorld.isActive() : false),
     [theWorld],
   );
-  const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);
   const theWorldActive = useSyncExternalStore(subscribeWorldActive, readWorldActive, () => false);
   const objectiveSummaries = useObjectiveSummaries();
   // 상대 시각은 PR 결과에만 있다. 다른 목표는 시계 때문에 상세 전체를 갱신하지 않는다.
@@ -1792,7 +1783,6 @@ function ObjectiveDetailBody({
   );
 
   const showWorldShortcut = !hideWorldShortcut
-    && theWorldEnabled
     && !theWorldActive
     && typeof theWorld?.enterObjectiveQuest === "function";
   const worldQuestLabel = t("conversation.pill.openInWorld");

@@ -79,8 +79,6 @@ import "./taskforce.css";
 const SURFACE = TASKFORCE_SURFACE_ID;
 export { connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID, TaskforceStack };
 export interface TaskforceRoundtablePort {
-  readonly isEnabled: () => boolean;
-  readonly subscribeEnabled: (listener: () => void) => () => void;
   readonly openTaskforce: (taskforceId: string) => void;
 }
 let worldRoundtable: TaskforceRoundtablePort | undefined;
@@ -1307,15 +1305,9 @@ function RoundtableContinueGlyph() {
 
 function TaskforceRoundtableAction({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
   const port = useSyncExternalStore(subscribe, () => worldRoundtable, () => undefined);
-  const subscribeEnabled = useCallback(
-    (listener: () => void) => (port ? port.subscribeEnabled(listener) : () => {}),
-    [port],
-  );
-  const readEnabled = useCallback(() => (port ? port.isEnabled() : false), [port]);
-  const enabled = useSyncExternalStore(subscribeEnabled, readEnabled, () => false);
   const snapshot = useTaskforce(id);
   const rows = useTaskforces();
-  if (!port || !enabled) return null;
+  if (!port) return null;
   const t = taskforceT(language);
   const name = snapshot.state?.name ?? rows.find((row) => row.id === id)?.name ?? t("taskforce.title");
   const aria = t("taskforce.openInRoundtableAria", { name });

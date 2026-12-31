@@ -116,7 +116,7 @@ export interface ConsoleGeneralSettings {
   readonly archiveRetentionDays?: ArchiveRetentionDays;
 }
 
-type StoredExperimentSettings = Pick<ConsoleExperimentSettings, "computerUse" | "computerUseRemotePreview" | "theWorld">;
+type StoredExperimentSettings = Pick<ConsoleExperimentSettings, "computerUse" | "computerUseRemotePreview">;
 
 export const ARCHIVE_RETENTION_MIN_DAYS = 1;
 export const ARCHIVE_RETENTION_MAX_DAYS = 365;
@@ -401,8 +401,8 @@ export function isBindablePort(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 65_535;
 }
 
-function storedExperiments({ computerUse, computerUseRemotePreview, theWorld }: ConsoleExperimentSettings): StoredExperimentSettings {
-  return { computerUse, computerUseRemotePreview, theWorld };
+function storedExperiments({ computerUse, computerUseRemotePreview }: ConsoleExperimentSettings): StoredExperimentSettings {
+  return { computerUse, computerUseRemotePreview };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -593,8 +593,6 @@ async function mutateGlobalSettings(
     computerUse: body.experiments.computerUse ?? previousExperiments.computerUse,
     // 옛 클라이언트는 이 키를 모른다 — 빠진 요청이 저장된 꺼짐을 기본 켜짐으로 되돌리지 않게 이전 값을 잇는다.
     computerUseRemotePreview: body.experiments.computerUseRemotePreview ?? previousExperiments.computerUseRemotePreview,
-    // 더 월드 키를 모르는 옛 클라이언트·플러그인의 저장이 켜 둔 실험을 끄지 않게 이전 값을 잇는다.
-    theWorld: body.experiments.theWorld ?? previousExperiments.theWorld,
   });
   const computerUseChanged = nextExperiments.computerUse !== previousExperiments.computerUse;
   // 원격 미리보기 보내기도 호스트 화면을 원격에 내보낼지의 판단이라 같은 로컬 전용 규칙을 따른다.

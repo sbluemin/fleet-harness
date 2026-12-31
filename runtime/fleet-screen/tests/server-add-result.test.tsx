@@ -45,7 +45,7 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
       conversationSurfaces: [],
       objectiveRecordClusters: [],
       theaterInboxSections: [],
-      theWorld: { isEnabled: () => false, subscribeEnabled: () => () => undefined, isActive: () => false, subscribeActive: () => () => undefined, getContext: () => "console", subscribeContext: () => () => undefined, isLoaded: () => false, subscribeLoaded: () => () => undefined, suspend: () => undefined, unload: () => undefined, toggleShortcut: () => undefined },
+      theWorld: { isActive: () => false, subscribeActive: () => () => undefined, getContext: () => "console", subscribeContext: () => () => undefined, isLoaded: () => false, subscribeLoaded: () => () => undefined, suspend: () => undefined, unload: () => undefined, toggleShortcut: () => undefined },
       install: () => () => undefined,
     })),
   };

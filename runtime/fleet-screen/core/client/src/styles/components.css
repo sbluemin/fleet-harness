@@ -591,17 +591,6 @@
   line-height: 1.6;
 }
 
-/* 실험 기능 카드 — 행은 한 줄이다: 왼쪽 제목, 오른쪽에 모델 선택기와 스위치. 공유 fc-select만 쓰고
-   새 색을 들이지 않는다. 좁은 컨테이너에서는 카드 규칙대로 세로로 접힌다. */
-.experiments-row { align-items: center; }
-
-.experiments-row-controls {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-3);
-}
-
 /* 설정 행의 선택기는 ModelPicker와 같은 34px 한 높이로 선다 — 스위치(22px)·칩과 같은 무게이고,
    fc-select 기본 42px는 본문 폼의 높이라 행마다 간격이 달라진다. 글자와 패딩은 그대로 둔다. */
 .global-settings-row .fc-select__trigger,
@@ -821,26 +810,6 @@
   bottom: auto;
   overflow-y: auto;
 }
-/* ── 성숙도 표식 ───────────────────────────────────────────────────────
-   "아직 바뀔 수 있다"는 상태이므로 warn 채널을 쓴다. brass는 위치·포커스 전용이라 여기 오지
-   않는다. 같은 자리에 놓이는 보안 경고(.remote-danger)와는 다른 것을 말하므로 문법도 분리해
-   두었다 — 이쪽은 낱말 하나짜리 칩, 저쪽은 아이콘이 붙은 문장이다. */
-.experimental-badge {
-  margin-left: var(--space-2);
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--warn) 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--warn) 34%, transparent);
-  color: var(--warn-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
 /* ── 콘솔 추가 팝업 ───────────────────────────────────────────────────
    스위처와 설정의 "콘솔 추가..." 버튼이 함께 여는 한 장. 오버레이 지오메트리는
    .directory-browser-*의 계약을 승계한다 — 둘 다 배타적인 모달이라 같은 층에 산다.

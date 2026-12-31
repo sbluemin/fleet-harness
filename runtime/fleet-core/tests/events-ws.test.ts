@@ -230,13 +230,13 @@ describe("unified console events WebSocket", () => {
     })).rejects.toThrow();
 
     try {
-      // Installed clients read this boolean on load, save and subsequent settings events.
+      // Installed clients read these booleans on load, save and subsequent settings events.
       const path = `${fixture.origin}/api/v1/settings/global`;
-      expect(await (await fetch(path)).json()).toMatchObject({ experiments: { admiral: true } });
+      expect(await (await fetch(path)).json()).toMatchObject({ experiments: { admiral: true, theWorld: true } });
       const saved = await fetch(path, {
         method: "PUT",
         headers: { Origin: fixture.origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ experiments: { admiral: false, theWorld: true } }),
+        body: JSON.stringify({ experiments: { admiral: false, theWorld: false } }),
       });
       const experiments = { admiral: true, theWorld: true };
       expect(saved.status).toBe(200);

@@ -41,7 +41,6 @@ import type { KeyValueStore } from "../../../core/client/src/runtime/screen-stor
 import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { ComputerUseRow } from "./computer-use-row.js";
-import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField, type GlobalSettingsStoreState } from "./global-settings-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { ShortcutsCard } from "./shortcuts-section.js";
@@ -223,7 +222,13 @@ export function browserSettingsSectionVisible(input: {
   return input.engine.surfaceMode === "native" && input.engine.executionHost.status !== "unmanaged";
 }
 
-export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | null, browserVisible = false): readonly SettingsSectionNavItem[] {
+export function buildCoreSettingsSections(
+  t: T,
+  state: GlobalSettingsState | null,
+  browserVisible = false,
+  pluginSections: readonly PluginSettingsNavItem[] = [],
+): readonly SettingsSectionNavItem[] {
+  const experiments = pluginSections.filter((section) => section.group === "experiments");
   const remoteAvailable = state === null || state.remoteAccess !== undefined;
   return [
     {
@@ -288,20 +293,17 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       label: t("settings.core.advanced.label"),
       entries: [t("settings.core.backendApi.label"), t("settings.core.advanced.keywords")],
     },
-    {
-      id: "experiments",
-      group: "experiments",
+    { id: "archive", group: "machine", label: t("archive.title"), entries: [t("archive.search")] },
+    ...(experiments.length ? [{
+      id: "experiments" as const,
+      group: "experiments" as const,
       label: t("settings.core.experiments.label"),
       help: t("settings.experiments.intro"),
       entries: [
-        t("settings.experiments.aiCard"),
-        t("settings.theWorld.title"),
-        "The World",
-        "더 월드",
         t("settings.core.experiments.keywords"),
+        ...experiments.flatMap((section) => [section.sectionTitle, section.pluginLabel, ...section.entries]),
       ],
-    },
-    { id: "archive", group: "experiments", label: t("archive.title"), entries: [t("archive.search")] },
+    }] : []),
   ];
 }
 
@@ -385,13 +387,7 @@ export function renderSettingsSection(
     case "advanced":
       return <BackendApiSection />;
     case "experiments":
-      if (state === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
-      return (
-        <>
-          <ExperimentsSection state={state} saving={saving.has("experiments")} />
-          {renderEmbeddedPluginSections(pluginSections, t)}
-        </>
-      );
+      return renderEmbeddedPluginSections(pluginSections, t);
   }
 }
 
@@ -413,7 +409,7 @@ function ComputerUseSection({ state: { experiments }, saving }: { readonly state
 
 /**
  * 실험 그룹의 플러그인 섹션은 자기 칩이 없고 여기 카드로 선다. 각 섹션은 자기 경계 안에서 렌더된다 —
- * 한 플러그인 카드의 실패가 코어 카드까지 지우지 않는다.
+ * 한 플러그인 카드의 실패가 다른 카드까지 지우지 않는다.
  */
 export function renderEmbeddedPluginSections(pluginSections: readonly PluginSettingsNavItem[], t: T): ReactNode {
   return pluginSections

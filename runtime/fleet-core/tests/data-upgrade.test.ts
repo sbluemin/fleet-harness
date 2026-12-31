@@ -26,7 +26,7 @@ const oldSettings = {
   general: {
     theme: "maritime", sideBarDoubleClickOpen: true, reduceMotion: true, calmAvatars: false, uiFont: { source: "builtin", id: "jetbrains-mono", size: 16 },
     seenFeatureTours: ["commissioning", "effort-confirm-tip", "taskforce-intro"], language: "ko",
-    experiments: { computerUse: false, computerUseRemotePreview: true, theWorld: true, commodore: true, taskforce: true, commandBoard: true, admiral: true, analystModel: "sonnet[1m]", analystEffort: "medium", commodoreModel: "opus[1m]", commodoreEffort: "high" },
+    experiments: { computerUse: false, computerUseRemotePreview: true, theWorld: false, commodore: true, taskforce: true, commandBoard: true, admiral: true, analystModel: "sonnet[1m]", analystEffort: "medium", commodoreModel: "opus[1m]", commodoreEffort: "high" },
   },
 };
 /** `source`는 경로가 든 JSON을 문자열로 담는다. */
@@ -73,7 +73,7 @@ function expectUpgraded(h: ReturnType<typeof oldConsole>) {
   expect(settings.quota).toEqual({ toolbarProviders: ["claude"] });
   expect(settings.general).toEqual({
     theme: "dark", language: "ko", lightMotion: true, seenFeatureTours: ["commissioning"],
-    experiments: { computerUse: false, computerUseRemotePreview: true, theWorld: true },
+    experiments: { computerUse: false, computerUseRemotePreview: true },
     fonts: expect.objectContaining({ ui: { font: { source: "builtin", id: "jetbrains-mono" }, size: 16, cjk: "" } }),
   });
 }

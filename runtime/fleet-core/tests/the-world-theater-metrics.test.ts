@@ -165,9 +165,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     fs.mkdirSync(path.dirname(worldStateFile), { recursive: true });
     fs.writeFileSync(worldStateFile, JSON.stringify({ version: 1, auroraEnabled: false, stamps: ["first_dive"] }), "utf8");
 
-    let theWorldEnabled = false;
     const feature = createTheWorldFeature({
-      isEnabled: () => theWorldEnabled,
       consoleDataDir: tmpBase,
       events,
       listCommodoreTheaters: () => [],
@@ -177,7 +175,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const stateRoute = feature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
     expect(registeredChannels.has(THE_WORLD_CHANNEL)).toBe(true);
 
-    // 2. experiments.theWorld OFF: GET succeeds safely with default "clear" fallback and persistedFields; POST fails closed (403).
+    // 2. GET returns defaults alongside the persisted fields.
     await stateRoute.handler({ req: fakeReq("GET"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(writes.at(-1)?.status).toBe(200);
     expect(writes.at(-1)?.body).toMatchObject({
@@ -185,12 +183,8 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       persisted: true,
       persistedFields: ["auroraEnabled"],
     });
-    nextBody = { weatherMode: "snow" };
-    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
-    expect(writes.at(-1)).toEqual({ status: 403, body: { error: "the_world_disabled" } });
 
-    // 3. experiments.theWorld ON: field-level ifUnset migrates unset fields (weatherMode + Phase-2 fields) without overwriting persisted auroraEnabled, preserves unknown future fields, and emits live event.
-    theWorldEnabled = true;
+    // 3. Migrate unset fields without overwriting existing or unknown fields.
     nextBody = {};
     await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(writes.at(-1)).toEqual({ status: 400, body: { error: "invalid_request" } });
@@ -276,7 +270,6 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       },
     }), "utf8");
     const partiallyRecovered = createTheWorldFeature({
-      isEnabled: () => true,
       consoleDataDir: tmpBase,
       events,
       listCommodoreTheaters: () => [],
@@ -326,7 +319,6 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     // 5. Completely corrupt the-world/state.json falls back cleanly to defaults on reload.
     fs.writeFileSync(worldStateFile, "{not-valid-json", "utf8");
     const reloaded = createTheWorldFeature({
-      isEnabled: () => true,
       consoleDataDir: tmpBase,
       events,
       listCommodoreTheaters: () => [],
@@ -349,7 +341,6 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     tempDirs.push(symlinkConsoleDir);
     fs.symlinkSync(outsideDir, path.join(symlinkConsoleDir, "the-world"));
     const symFeature = createTheWorldFeature({
-      isEnabled: () => true,
       consoleDataDir: symlinkConsoleDir,
       events,
       listCommodoreTheaters: () => [],
@@ -541,7 +532,6 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const fakeRes = () => ({}) as http.ServerResponse;
 
     const feature = createTheWorldFeature({
-      isEnabled: () => true,
       consoleDataDir: tmpBase,
       events,
       listCommodoreTheaters: () => [],
@@ -696,7 +686,6 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     }, null, 2), "utf8");
 
     const cappedFeature = createTheWorldFeature({
-      isEnabled: () => true,
       consoleDataDir: tmpBase,
       events,
       listCommodoreTheaters: () => [],

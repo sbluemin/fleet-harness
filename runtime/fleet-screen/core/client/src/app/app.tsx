@@ -407,11 +407,10 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
     });
   }, [canUndoLastClose, consoleLocale, navigate, railBindings, registry.providers, resolvePanelShortcut, undoLastClose]);
 
-  // 「더 월드」 포털 단축키(⌘⇧W / Ctrl+Shift+W). 실험 기능 꺼짐·모바일 배치에서는 비활성.
+  // 「더 월드」 포털 단축키(⌘⇧W / Ctrl+Shift+W). 모바일 배치에서는 비활성.
   useEffect(() => {
     if (mobileLayout) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!registry.theWorld.isEnabled()) return;
       if (isKeyboardShortcutsModalOpen() || isShortcutRecording(document)) return;
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.code !== "KeyW") return;
       if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;

@@ -373,15 +373,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
 
   if (available.has("experiments")) {
     const experimentsLabel = coreLabel("experiments", t("settings.core.experiments.label"));
-    const aiCardLabel = t("settings.experiments.aiCard");
     const experimentItem = sectionItem("experiments", experimentsLabel);
-    items.push(
-      experimentItem("experiments-the-world", aiCardLabel, {
-        label: t("settings.theWorld.title"),
-        directAliases: ["더 월드", "The World"],
-        keywords: ["3d village meadow 초원 마을"],
-      }),
-    );
     for (const plugin of pluginSections) {
       if (plugin.group !== "experiments") continue;
       items.push(
@@ -490,7 +482,6 @@ const FALLBACK_SELECTORS: Readonly<Record<string, string>> = {
   "connectivity-console-port": ".console-port-row",
   "browser-password-list": ".settings-password-toolbar",
   "advanced-backend-api": ".backend-api-section",
-  "experiments-the-world": "[data-the-world-row]",
   "archive-retention": ".archive-retention",
   "archive-search": ".archive-sheet-toolbar, .archive-sheet-search",
 };

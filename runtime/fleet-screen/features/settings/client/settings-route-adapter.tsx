@@ -35,9 +35,12 @@ export function SettingsRouteAdapter() {
 
   useEffect(() => {
     const requested = new URLSearchParams(location.search).get("section");
+    const pluginSections = collectPluginSettingsSections(registry.providers, locale, t);
+    const state = getGlobalSettingsStoreState(getFleetLead()).state;
+    const browserVisible = browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state, engine: getBrowserEngineSnapshot(getFleetLead()) });
     const available = new Set<string>([
-      ...buildCoreSettingsSections(t, getGlobalSettingsStoreState(getFleetLead()).state, browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state: getGlobalSettingsStoreState(getFleetLead()).state, engine: getBrowserEngineSnapshot(getFleetLead()) })).map((section) => section.id),
-      ...collectPluginSettingsSections(registry.providers, locale, t).map((section) => section.id),
+      ...buildCoreSettingsSections(t, state, browserVisible, pluginSections).map((section) => section.id),
+      ...pluginSections.map((section) => section.id),
     ]);
     const section = resolveSettingsSectionId(requested, available) ?? "appearance";
     openSettingsSurface(section);

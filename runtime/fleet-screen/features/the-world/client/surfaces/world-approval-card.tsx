@@ -5,6 +5,7 @@ import type {
   WorldApprovalDecision,
   WorldQuestApprovalSummary,
 } from "../../shared/world-types.js";
+import { useT } from "../../../../core/client/src/i18n/index.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
@@ -89,6 +90,7 @@ export const WorldApprovalItem = memo(function WorldApprovalItem({
 }: WorldApprovalItemProps) {
   const t = getWorldT(deps.commodore.language());
   const [pending, setPending] = useState(false);
+  const coreT = useT();
   const [errorKind, setErrorKind] = useState<"failed" | "experiment_disabled" | null>(null);
 
   const isComputerUse = approval.type === "computer.use";
@@ -296,7 +298,7 @@ export const WorldApprovalItem = memo(function WorldApprovalItem({
 
       {errorKind ? (
         <p className="the-world-approval-error" role="alert" style={{ marginTop: 7 }}>
-          {t(errorKind === "experiment_disabled" ? "theWorld.approval.errorExperimentOff" : "theWorld.approval.errorFailed")}
+          {errorKind === "experiment_disabled" ? coreT("approval.experimentOff") : t("theWorld.approval.errorFailed")}
         </p>
       ) : null}
     </div>
