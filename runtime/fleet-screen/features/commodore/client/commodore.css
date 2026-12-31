@@ -898,6 +898,44 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .directory-browser-machine { margin-inline-start: var(--space-2); color: var(--text-tertiary); font-size: var(--t-sm); font-weight: var(--weight-regular); }
 .commodore-create-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--hairline); }
 .commodore-create-button { min-width: 72px; padding: 8px 18px; border-radius: var(--radius-pill); }
+/*
+ * 폰 — 화면 전체를 덮는 시트(.is-sheet). 왼쪽 위 둥근 닫기와 제목, 큰 미리보기, 크고 둥근 흰 이름 칸,
+ * 고른 모양과 색은 둥근 고리, 맨 아래 폭 전체 「만들기」 하나다. 색은 모바일 토큰(--m-*)만 쓴다.
+ */
+.commodore-create-scrim.is-sheet { --commodore-create-ring: color-mix(in srgb, var(--m-text-muted) 70%, var(--m-bg)); z-index: 52; padding: 0; place-items: stretch; background: var(--m-bg); }
+.is-sheet .commodore-create { width: 100%; height: 100%; max-height: none; color: var(--m-text); background: var(--m-bg); border: 0; border-radius: 0; box-shadow: none; animation: mobile-sheet-in 300ms cubic-bezier(0.05, 0.7, 0.1, 1); }
+.is-sheet .commodore-create-head { justify-content: flex-start; gap: 14px; padding: calc(12px + var(--m-safe-top, 0px)) 16px 4px; border-bottom: 0; }
+.is-sheet .commodore-create-head h2 { font-size: var(--m-fs-title); font-weight: var(--weight-medium); }
+.is-sheet .commodore-create-machine .fc-select__trigger { min-height: 30px; background: var(--m-surface); border-color: var(--m-hairline); color: var(--m-text-muted); }
+.is-sheet .commodore-create-machine .fc-select__trigger[aria-expanded="true"] { color: var(--m-text); border-color: var(--m-hairline-strong); }
+.is-sheet .commodore-create-close { order: -1; width: 44px; height: 44px; color: var(--m-text); background: var(--m-surface); box-shadow: 0 2px 10px rgb(0 0 0 / 0.08); }
+.is-sheet .commodore-create-close svg { width: 18px; height: 18px; stroke-width: 1.7; }
+.is-sheet .commodore-create-close:hover { background: var(--m-surface); }
+.is-sheet .commodore-create-body { gap: 18px; padding: 4px 20px 20px; scrollbar-width: none; }
+.is-sheet .commodore-create-body::-webkit-scrollbar { display: none; }
+/* 본문이 넘치면 줄이지 않고 스크롤한다 — 이름 칸·격자가 눌려 얇아지지 않게. */
+.is-sheet .commodore-create-body > * { flex-shrink: 0; }
+.is-sheet .commodore-create-body:has(> .commodore-create-customize) { flex-grow: 1; }
+.is-sheet .commodore-create-hero { height: 132px; }
+.is-sheet .commodore-create-body .mongle-picker-preview { margin-top: -14px; }
+.is-sheet .commodore-create-name { height: 56px; padding: 0 20px; font-size: var(--m-fs-heading); font-weight: var(--weight-medium); background: var(--m-surface); border: 1px solid var(--m-hairline); border-radius: var(--radius-xl); }
+.is-sheet .commodore-create-name::placeholder { color: var(--m-text-faint); opacity: 0.7; }
+.is-sheet .commodore-create-name:focus { border-color: var(--m-hairline-strong); }
+.is-sheet .commodore-create-body .mongle-picker-bases { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; gap: 6px 4px; }
+.is-sheet .commodore-create-body .mongle-picker-bases.is-promoted { grid-template-columns: repeat(3, calc((100% - 16px) / 5)); justify-content: center; }
+.is-sheet .commodore-create-body .mongle-picker-promoted { width: 100%; }
+.is-sheet .commodore-create-body .mongle-picker-base { padding: 3px; background: none; border: 0; }
+.is-sheet .commodore-create-body .mongle-picker-base:hover { background: none; }
+/* 고른 모양은 아래 색 점과 같은 둥근 고리다. 얼굴이 바닥 그림자를 함께 그리므로 몸 윤곽을 따라 두르면 그림자까지 번진다. */
+.is-sheet .commodore-create-body .mongle-picker-base[aria-checked="true"] { background: none; box-shadow: inset 0 0 0 2px var(--commodore-create-ring); }
+.is-sheet .commodore-create-body .mongle-picker-tones { gap: 12px 30px; }
+.is-sheet .commodore-create-body .mongle-picker-tone { padding: 4px; border: 2px solid transparent; }
+.is-sheet .commodore-create-body .mongle-picker-tone:hover { background: none; }
+.is-sheet .commodore-create-body .mongle-picker-tone i { width: 32px; height: 32px; }
+.is-sheet .commodore-create-body .mongle-picker-tone[aria-checked="true"] { border-color: var(--commodore-create-ring); }
+.is-sheet .commodore-create-foot { padding: 10px 16px calc(16px + var(--m-safe-bottom, 0px)); border-top: 0; }
+.is-sheet .commodore-create-button { flex: 1; height: 56px; font-size: var(--m-fs-body); font-weight: var(--weight-bold); }
+.is-sheet .commodore-create > .commodore-create-failed { border-top: 0; padding: 6px 20px 0; }
 /* 설정 맨 위의 Theater·플러그인 — 정보 목록과 같은 줄 문법. 아래와는 형제 .objectives-commodore-settings-divider(1px, --commodore-settings-line)로만 나눈다.
    Theater 제목은 이 칸의 SettingsRow(.fc-settings-row__label + 위 font-size 재정의)와 같은 크기·색·굵기. 플러그인 제목은 그 클래스를 그대로 쓴다. */
 .objectives-commodore-settings > :is(.commodore-theaters, .commodore-plugins) { padding-bottom: 18px; }
@@ -1162,6 +1200,10 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-decision-nav button:hover:not(:disabled) { background: var(--control-wash-hover); }
 .commodore-decision-nav button:disabled { opacity: 0.4; cursor: default; }
 .commodore-decision-nav button:focus-visible { box-shadow: var(--focus-face); outline: none; }
+/* 폰: 화살표가 단추 가운데에 서야 숫자 좌우 틈이 같다. 보이는 크기는 32px, 손이 닿는 자리는 44px다. */
+:root[data-view-mode="mobile"] .commodore-decision-nav { gap: 0; margin-inline-start: -8px; }
+:root[data-view-mode="mobile"] .commodore-decision-nav button { position: relative; display: grid; place-items: center; width: 32px; height: 32px; font-size: var(--t-lg); }
+:root[data-view-mode="mobile"] .commodore-decision-nav button::before { content: ""; position: absolute; inset: -6px; }
 .commodore-decision-kind { flex: none; padding: 0 6px; border-radius: var(--radius-xs); background: var(--control-wash); color: var(--text-secondary); font-size: var(--t-2xs); line-height: 18px; white-space: nowrap; }
 .commodore-decision-kind.is-ask { color: var(--aurora-ink); }
 .commodore-decision-title {
