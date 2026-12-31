@@ -718,6 +718,14 @@ export function usePopupRoot(): HTMLElement | null {
   return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
 }
 
+/**
+ * 팝업 뿌리 안에서 실제로 그려진 요소들. `<PopupPortal>`의 래퍼는 `display: contents`라 재면 언제나 0이므로 그 안의 것을 돌려준다.
+ * 팝업이 차지한 자리를 재는 곳은 뿌리의 `children` 대신 이것을 쓴다.
+ */
+export function popupSurfaces(root: Element | null): Element[] {
+  return [...root?.querySelectorAll(":scope > :not(.fc-popup-slot), :scope > .fc-popup-slot > *") ?? []];
+}
+
 /** 현재 차단형 모달(`blocking: true`)이 하나 이상 열려 있는지 구독한다. */
 export function usePopupModalOpen(): boolean {
   const controller = resolveController(React.useContext(PopupLayerContext));

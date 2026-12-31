@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createPortal } from "react-dom";
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { popupSurfaces } from "@fleet-console/ui/popup-layer";
 import type { CompanionSidePanelOwner, ScreenWindowHost } from "../../../../slots/index.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
@@ -151,7 +152,7 @@ function SidePanel({ owner, shown, open, root, popupRoot, host, onShape, onGone 
     const area = root.getBoundingClientRect();
     const rects = gone ? [] : [
       ...now.widest > 0 ? dip(area.width - now.widest, 0, area.width, area.height) : [],
-      ...[...popupRoot?.children ?? []].flatMap((element) => {
+      ...popupSurfaces(popupRoot).flatMap((element) => {
         const { left, top, right, bottom } = element.getBoundingClientRect();
         return dip(left, top, Math.min(right, area.width), Math.min(bottom, area.height));
       }),

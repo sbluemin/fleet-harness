@@ -1896,6 +1896,46 @@ describe("mountScreen in a floating window", () => {
     }
   });
 
+  it("gives a file opened from the desktop side panel the whole window until it closes", async () => {
+    // Desktop cuts the picture (Windows) and passes clicks through (macOS) outside the reported places.
+    const box = (width: number, height: number) => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON() {} });
+    // Like a browser, only what is laid out has a size. The portal's `display: contents` wrapper has none.
+    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.matches(".desktop-side-root, .media-viewer") ? box(1600, 1000) : box(0, 0);
+    });
+    const laidOut = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-objective-panel-split]") ? 400 : 0;
+    });
+    try {
+      const { connection } = createCompanionFixture({ admiral: true });
+      const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
+      const onSidePanel = vi.fn();
+      act(() => {
+        target = { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, sidePanel: { connectionId: "home" } };
+        handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell, onSidePanel });
+      });
+      const panel = { x: 1200, y: 0, width: 400, height: 1000 };
+      const places = () => onSidePanel.mock.lastCall?.[0].rects;
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(root.querySelector<HTMLElement>(".desktop-side-panel")?.style.opacity).toBe("1");
+      }, { timeout: 4_000 });
+      expect(places()).toEqual([panel]);
+
+      act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
+      await flushUi();
+      expect(root.querySelector(".desktop-side-root .media-viewer")?.textContent).toContain("Shared notes");
+      expect(places()).toEqual([panel, { x: 0, y: 0, width: 1600, height: 1000 }]);
+
+      act(() => { resetUnifiedViewer(); });
+      await flushUi();
+      expect(places()).toEqual([panel]);
+    } finally {
+      measured.mockRestore();
+      laidOut.mockRestore();
+    }
+  });
+
   it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
     const fixture = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({
