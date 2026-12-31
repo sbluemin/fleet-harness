@@ -109,6 +109,8 @@ export interface ResolvedLanding {
   readonly orbitZ: number;
 }
 
+type GroundRaycast = (raycaster: Raycaster) => Vector3 | null;
+
 export interface LandingTargetOptions {
   /** 착지 후 아바타와 카메라가 정면으로 바라볼 월드 목표 X (예: 마을 광장 중심·랜드마크). */
   readonly lookAtX?: number | undefined;
@@ -230,7 +232,11 @@ export interface PlayerAndCameraController {
     resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number },
     options?: LandingTargetOptions,
   ): ResolvedLanding;
-  startMeteorDive(landing: ResolvedLanding, getGroundHeight: (x: number, z: number) => number): void;
+  startMeteorDive(
+    landing: ResolvedLanding,
+    getGroundHeight: (x: number, z: number) => number,
+    raycastGround?: GroundRaycast,
+  ): void;
   teleportTo(
     x: number,
     z: number,
@@ -671,6 +677,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
   // 지평선·길드회관·풍차·원경 산맥이 시원하게 한눈에 들어오는 어드벤처 카메라 각도
   let camYaw = NAVAL_BASE_ENABLED ? 0 : 0.22;
+  const DIVE_LANDING_PITCH = 0.28;
   let camPitch = 0.28;
   let camDist = 9.8;
   let targetCamDist = 9.8;
@@ -1307,6 +1314,35 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
     }
     return best;
+  }
+
+  // 지면 높이만으로는 돌출된 암벽을 알 수 없다. 클릭을 확정할 때만 도착 구도에서
+  // 제독의 몸통과 양옆, 모자, 발끝까지 실제 보이는 지형과의 교차를 검사한다.
+  const landingProbes = [[0, 0.9], [-0.68, 0.9], [0.68, 0.9], [0, 1.7], [0, 0.28]] as const;
+  function resolveDiveCameraYaw(landing: ResolvedLanding, raycastGround: GroundRaycast): number {
+    const { x, endGy, z, targetCamYaw } = landing;
+    const reach = Math.cos(DIVE_LANDING_PITCH) * targetCamDist;
+    const eyeY = endGy + 1.12 + Math.sin(DIVE_LANDING_PITCH) * targetCamDist;
+    const { origin, direction } = occRaycaster.ray;
+    occRaycaster.near = 0.05;
+    for (const offset of FOCUS_YAW_OFFSETS_APPROACH) {
+      const yaw = normalizeAngle(targetCamYaw + offset);
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      origin.set(x + sin * reach, eyeY, z + cos * reach);
+      let clear = true;
+      for (const [side, height] of landingProbes) {
+        direction.set(x + cos * side, endGy + height, z - sin * side).sub(origin);
+        occRaycaster.far = direction.length();
+        direction.normalize();
+        if (raycastGround(occRaycaster)) {
+          clear = false;
+          break;
+        }
+      }
+      if (clear) return yaw;
+    }
+    return targetCamYaw;
   }
 
   function resolveApproachClearYaw(
@@ -2602,13 +2638,14 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     resolveDiveTarget(x, z, getGroundHeight, resolveMovement, options) {
       return resolveLandingTarget(x, z, "dive", getGroundHeight, resolveMovement, options);
     },
-    startMeteorDive(landing, getGroundHeight) {
+    startMeteorDive(landing, getGroundHeight, raycastGround) {
       autoWarpCam = null;
       spawnViewGuard = null;
       panelCamSnapshot = null;
       panelCamRestore = null;
       pondFocus = null;
-      beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, landing.targetCamYaw);
+      const yaw = raycastGround ? resolveDiveCameraYaw(landing, raycastGround) : landing.targetCamYaw;
+      beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, yaw);
       orbitAnchor.set(
         Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, landing.orbitX)),
         Math.max(0.5, getGroundHeight(landing.orbitX, landing.orbitZ)) + 0.8,
@@ -3350,7 +3387,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         } else {
           const diveYawDiff = normalizeAngle(diveState.targetCamYaw - camYaw);
           camYaw += diveYawDiff * (1 - Math.exp(-opts.dt * 7.5));
-          camPitch += (0.28 - camPitch) * (1 - Math.exp(-opts.dt * 3.5));
+          camPitch += (DIVE_LANDING_PITCH - camPitch) * (1 - Math.exp(-opts.dt * 3.5));
         }
 
         if (rawT >= 1) {

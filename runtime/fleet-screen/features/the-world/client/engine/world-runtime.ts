@@ -7064,7 +7064,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         livingWorkflowFx.setLandingPreview(null);
         landingPreviewActive = false;
       }
-      playerCtrl.startMeteorDive(landing, meadow.getGroundHeight);
+      const alpine = meadow.getRegionAt(landing.x, landing.z) === "alpine";
+      playerCtrl.startMeteorDive(landing, meadow.getGroundHeight, alpine ? meadow.raycastGround : undefined);
       director.spawnBurst(
         playerCtrl.player.x,
         playerCtrl.player.y + 0.55,

@@ -98,7 +98,8 @@ function buildFlagLines(ctx: RegionStageContext): readonly FlagLine[] {
     lines.push({ a: mastTop, b: new Vector3(x, o.y + up, z), sag: 0.8 });
   }
   // 산길: 등불 기둥이 선 바깥쪽과 산 쪽 바위를 가로질러 잇는다.
-  for (const s of [ALPINE_CAIRN_S, 330, ALPINE_REST_S - 6]) {
+  // 쉼터에서는 내리막 쪽으로 추적 카메라가 물러날 자리를 비운다.
+  for (const s of [ALPINE_CAIRN_S, 330, ALPINE_REST_S - 11]) {
     const p = sampleAlpineTrail(s);
     const out = besideTrail(s, -(p.halfWidth + 0.2));
     const inn = besideTrail(s + 5, p.halfWidth + 1.4);
