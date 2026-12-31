@@ -51,7 +51,7 @@ export interface CompanionRoomHit {
 }
 
 export type CompanionRoomMountState = Pick<CompanionOverlayMountState,
-  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "batteryStillActive" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition">;
+  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition">;
 
 export interface CompanionRoomMountOptions {
   readonly feeds: CommodoreFeeds;
@@ -366,7 +366,8 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
 
   const faces = useMemo(() => new Map(look?.faces.map((face) => [face.id, { ...face, outfit: face.outfit && portraitOutfit(face.outfit) }])), [look]);
   if (!look) return null;
-  const resting = still || state.paused === true || state.batteryStillActive === true || state.behaviorPreferences?.motionMode === "still";
+  // 「가만히」와 배터리 멈춤은 걷기만 멈춘다. 얼굴은 꺼낸 사령관처럼 계속 숨 쉬고 눈을 깜빡인다.
+  const resting = still || state.paused === true;
   const mark = computeOverlayMarkerLayout({
     xRatio: at.x / workArea.width, yRatio: (at.y + foot - size) / workArea.height, footYRatio: (at.y + foot) / workArea.height,
   }, workArea);
