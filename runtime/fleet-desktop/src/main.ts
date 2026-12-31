@@ -39,6 +39,7 @@ import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
 import { createLaunchController, type RuntimeEntryState } from "./launch-controller.js";
 import { FLEETS_DIRECTORY, isWslConnectionKey, wslConnectionKey, WslConsoleManager, type MaintenanceOffer } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
+import { tolerateRefusedTypeOfService } from "./socket-type-of-service.js";
 import { createSshHost, readSshConfigHosts } from "./ssh-host.js";
 import { SshConsoleManager } from "./ssh-console-manager.js";
 import { createServerBundle, npmCliBeside } from "./runtime/server-bundle.js";
@@ -230,6 +231,8 @@ if (process.platform === "win32") {
   // 되돌리지 않아 투명 창이 앱을 다시 켤 때까지 비어 있다. 켜져 있어도 카드가 서서히 짙어져 이어져 보이지 않는다.
   app.commandLine.appendSwitch("wm-window-animations-disabled");
 }
+// 콘솔이 멈추며 끊은 연결이 잡히지 않은 예외로 올라오지 않게, 첫 fetch 전에 건다.
+tolerateRefusedTypeOfService();
 // 특권 앱 스킴 등록은 반드시 app.whenReady() 전에 호출해야 한다.
 registerDesktopAppScheme(protocol);
 
