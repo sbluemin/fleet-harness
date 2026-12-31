@@ -177,12 +177,30 @@
 }
 
 .mobile-commander-sheet .commander-list-owner {
+  display: flex;
+  align-items: center;
+  width: 100%;
   min-height: 62px;
   gap: 12px;
   padding: 10px 16px;
   border-radius: 0;
+  border: 0;
   color: var(--m-text);
   font-family: var(--m-sans);
+  text-align: start;
+  background: transparent;
+}
+
+.mobile-commander-sheet .commander-list-owner > span:last-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mobile-commander-sheet .commander-list-owner :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mobile-commander-sheet .commander-list-owner:active,

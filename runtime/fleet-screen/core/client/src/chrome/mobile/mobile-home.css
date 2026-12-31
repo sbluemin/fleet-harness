@@ -219,6 +219,13 @@
   min-height: 68px;
   padding: 10px 12px 8px;
 }
+/* 단체방 줄은 카드 없이 서지만 사령관 카드의 바깥 여백·테두리·안쪽 여백을 더한 자리에서 시작한다. */
+:root[data-view-mode="mobile"] .mobile-home-roster .mobile-conv-row.is-taskforce {
+  width: calc(100% - 24px);
+  min-height: 70px;
+  margin: 0 12px 6px;
+  padding: 11px 13px 9px;
+}
 :root[data-view-mode="mobile"] .mobile-home-theater-chip {
   position: relative;
   display: inline-flex;

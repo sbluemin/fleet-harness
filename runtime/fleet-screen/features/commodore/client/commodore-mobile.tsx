@@ -38,7 +38,8 @@ import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.
 import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
-import { CommodoreDescription, CommodoreSettings, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
+import { rosterCoordinateWords } from "../../models/client/components/model-coordinate-list.js";
+import { CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import {
   commodoreLanguage,
   commodoreMobileActions,
@@ -69,6 +70,7 @@ import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import "../../../core/client/src/chrome/mobile/mobile-overlay-motion.css";
+import "../../settings/client/settings-mobile.css";
 import "./commodore-mobile.css";
 
 /**
@@ -382,7 +384,7 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
           </span>
         </div>
       ) : null}
-      <div key={navViewKey} className={`objectives-cm-fill${navMotionClass}`}>
+      <div key={navViewKey} className={`objectives-cm-fill${panel ? " is-panel" : ""}${navMotionClass}`}>
         {panel ? (
           <>
             {section === null && commodoreId ? <CommodoreMobileProfile t={t} commodoreId={commodoreId} view={view} name={title} sessions={sessionsPort} onOpen={openSection} onOpenMap={openMap} onEdit={editLook} /> : null}
@@ -467,7 +469,10 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
     : run.phase === "retrying" && run.nextWakeAt ? { text: t("commodore.meta.retrying", { time: clockTime(run.nextWakeAt) }) }
     : run.totals.actions > 0 ? { text: t("commodore.meta.handled", { n: run.totals.actions }) } : null;
   const memoryValue: ProfileValue = memory.loaded && memory.entries.length > 0 ? { text: t("commodore.mobile.count", { n: memory.entries.length }) } : null;
-  const settingsValue: ProfileValue = view ? { text: view.state.model ?? view.defaults.model } : null;
+  // 설정 화면의 모델 줄과 같은 이름으로 말한다 — 저장된 모델 id는 보이지 않는다.
+  const roster = useCommodoreRoster("agent");
+  const modelWords = view ? rosterCoordinateWords(roster, view.state.model !== undefined ? commodoreValue(view.state) : view.defaults, t("commodore.board.commander.effortAuto")) : null;
+  const settingsValue: ProfileValue = modelWords ? { text: [modelWords.model, modelWords.effort].filter(Boolean).join(" · ") } : null;
   const routinesValue: ProfileValue = view ? { text: t("commodore.routines.enabledCount", { n: (view.state.routines ?? []).filter((r) => r.enabled).length }) } : null;
   const usage = run ? [t("commodore.mobile.usage"), t("commodore.drawer.session", { n: run.totals.session }), t("commodore.drawer.cost", { cost: run.totals.costUsd.toFixed(2) })].join(" · ") : "";
   const mongleState = useCommodoreMongleState(commodoreId);
@@ -598,7 +603,7 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
     <div className="objectives-cm-content">
       <div className="objectives-cm-pad objectives-cm-settings">
         {failure ? <p className="objectives-cm-note" role="alert">{failure}</p> : null}
-        <CommodoreTheaters commodoreId={theaterId} />
+        <CommodoreTheaters commodoreId={theaterId} phone />
         <SettingsCard description={t("commodore.settings.modelHint")}>
           <SettingsRow label={t("commodore.settings.model")} icon={<SparkIcon />} disabled={!online}>
             <CommodoreCoordinateField
@@ -609,8 +614,8 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               fallback={defaults}
               disabled={!online}
               rowNote={(row) => mobileRowNote(t, commodoreGuide, row)}
-              {...(modelOverridden ? { reset: { label: t("commodore.settings.useDefault"), onSelect: () => act(() => setCommodoreCoordinates(theaterId, null)) } } : {})}
-              onChange={(next) => act(() => setCommodoreCoordinates(theaterId, commodoreCoordinates(state, defaults, next)))}
+              {...(modelOverridden ? { reset: { label: t("commodore.settings.useDefault"), onSelect: () => act(() => setCommodoreCoordinates(theaterId, null, server)) } } : {})}
+              onChange={(next) => act(() => setCommodoreCoordinates(theaterId, commodoreCoordinates(state, defaults, next), server))}
             />
           </SettingsRow>
         </SettingsCard>
@@ -623,9 +628,9 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               value={commanderValue(state)}
               fallback={COMMANDER_PRESET}
               disabled={!online}
-              judgment={{ active: commanderByJudgment(state), onPick: () => act(() => setCommodoreCommander(theaterId, null)) }}
+              judgment={{ active: commanderByJudgment(state), onPick: () => act(() => setCommodoreCommander(theaterId, null, server)) }}
               rowNote={(row) => mobileRowNote(t, commanderGuide, row)}
-              onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next)))}
+              onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next), server))}
             />
           </SettingsRow>
           <SettingsRow label={t("commodore.pool.title")} hint={t("commodore.pool.mobileScope")} icon={<PoolIcon />} disabled={!online}>
@@ -641,7 +646,6 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               <span className="fc-select__value">{poolCountLabel}</span>
             </button>
           </SettingsRow>
-          <CommodoreSettings key={theaterId} t={t} language={commodoreLanguage() ?? "en"} theaterId={theaterId} view={view} onFail={onFail} onClear={onClear} />
         </SettingsCard>
         <SettingsCard>
           {/* 정보 행 — 누름 없음. 값 줄은 다른 행의 값과 같은 자리·같은 글자다(비활성 단추가 아니다). */}
