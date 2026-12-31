@@ -26,7 +26,8 @@ const MOBILE_COMMODORE_KEY = "fleet.mobile.commodore";
 
 interface CommodoreListBucket {
   commodores: readonly ConsoleCommodoreSummary[];
-  loaded: boolean;
+  /** 빈 목록도 한 번 받았으면 이후 갱신이 실패해도 유지한다. */
+  hasList: boolean;
   lastRefreshSucceeded: boolean;
   /** 마지막 목록 읽기가 실패해 지금 보이는 목록을 믿을 수 없다 — 빈 목록(성공)과 가른다. 다음 성공 또는 전체 목록 교체에서 풀린다. */
   failed: boolean;
@@ -44,7 +45,7 @@ const buckets = createServerBucket<CommodoreListBucket>({
   key: COMMODORE_LIST_RETAIN_KEY,
   create: () => ({
     commodores: [],
-    loaded: false,
+    hasList: false,
     lastRefreshSucceeded: false,
     failed: false,
     refreshFlight: null,
@@ -57,7 +58,7 @@ const buckets = createServerBucket<CommodoreListBucket>({
   dispose: (bucket) => {
     bucket.disposed = true;
     bucket.commodores = [];
-    bucket.loaded = false;
+    bucket.hasList = false;
     bucket.lastRefreshSucceeded = false;
     bucket.failed = false;
     bucket.refreshFlight = null;
@@ -105,7 +106,7 @@ function saveMobileCommodore(commodoreId: string | null): void {
 /** 함대의 목록을 모두 읽었는데도 없는 사령관이면 폰의 선택을 거둔다. 아직 못 읽은 머신의 사령관은 남긴다. */
 function forgetMissingMobileCommodore(): void {
   if (selection().mobileCommodoreId === null || readMobileCommodoreId() !== null) return;
-  if (listedServers().every((server) => { const bucket = buckets.of(server); return bucket.loaded && !bucket.failed; })) saveMobileCommodore(null);
+  if (listedServers().every((server) => { const bucket = buckets.of(server); return bucket.hasList && !bucket.failed; })) saveMobileCommodore(null);
 }
 
 const listedServers = (): readonly (ServerStore | null)[] => getFleetLead() ? getFleetMachines() : [null];
@@ -121,11 +122,17 @@ function useCommodoreListSelector<T>(select: (bucket: CommodoreListBucket) => T)
 }
 
 const selectCommodores = (bucket: CommodoreListBucket): readonly ConsoleCommodoreSummary[] => bucket.commodores;
-const selectLoaded = (bucket: CommodoreListBucket): boolean => bucket.loaded;
-const selectFailed = (bucket: CommodoreListBucket): boolean => bucket.loaded && bucket.failed;
+const selectLoaded = (bucket: CommodoreListBucket): boolean => bucket.hasList || bucket.failed;
+const selectFailed = (bucket: CommodoreListBucket): boolean => bucket.failed;
 
 export function readCommodoreList(server: ServerStore | null): readonly ConsoleCommodoreSummary[] {
   return buckets.of(server).commodores;
+}
+
+/** 목록을 한 번도 받지 못한 경우에만 null이다. */
+export function readLastCommodoreList(server: ServerStore): readonly ConsoleCommodoreSummary[] | null {
+  const bucket = buckets.of(server);
+  return bucket.hasList ? bucket.commodores : null;
 }
 
 /** 함대의 모든 머신에서 읽어 둔 사령관. */
@@ -135,7 +142,7 @@ export const readFleetCommodores = (): readonly ConsoleCommodoreSummary[] => lis
 export function serverOfCommodore(commodoreId: string): ServerStore | null {
   const machines = getFleetMachines();
   return machines.find((server) => readCommodoreList(server).some((row) => row.commodoreId === commodoreId))
-    ?? machines.find((server) => { const bucket = buckets.of(server); return (!bucket.loaded || bucket.failed) && bucket.rosterIds.includes(commodoreId); })
+    ?? machines.find((server) => { const bucket = buckets.of(server); return (!bucket.hasList || bucket.failed) && bucket.rosterIds.includes(commodoreId); })
     ?? null;
 }
 
@@ -150,7 +157,7 @@ export function commodoreListFailed(server: ServerStore | null): boolean {
 }
 
 export function commodoreListLoaded(server: ServerStore | null): boolean {
-  return buckets.of(server).loaded;
+  return selectLoaded(buckets.of(server));
 }
 
 /** `server`를 주면 그 머신의 목록이 바뀔 때만 부른다. 생략하면 어느 머신의 목록이든, 고른 사령관이 바뀌어도 부른다. */
@@ -208,7 +215,7 @@ export function useMobileCommodoreSelection(): string | null {
 function adoptCommodores(bucket: CommodoreListBucket, server: ServerStore | null, next: readonly ConsoleCommodoreSummary[]): void {
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
   commodoreReads.of(server).list(bucket.commodores);
-  bucket.loaded = true;
+  bucket.hasList = true;
   bucket.failed = false;
   forgetMissingMobileCommodore();
 }
@@ -263,7 +270,6 @@ export function refreshCommodoreList(server: ServerStore | null): Promise<void> 
       } catch {
         if (bucket.disposed) return;
         // 목록이 비어도 기록의 commodoreId 로 섹션은 남는다.
-        bucket.loaded = true;
         bucket.lastRefreshSucceeded = false;
         bucket.failed = true;
       }

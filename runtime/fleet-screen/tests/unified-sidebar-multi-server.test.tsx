@@ -1914,8 +1914,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { ssh.connection.status.set("closed"); });
     await flushUi(100);
     expect(world().map(({ commodoreId, machine }) => [commodoreId, machine?.offline])).toEqual([[HOME_COMMODORE_ID, undefined], [WSL_COMMODORE_ID, true], [GONE_COMMODORE_ID, true]]);
-    // An empty list that did arrive takes precedence over the older roster, even while offline.
-    act(() => { replaceCommodoreList([], testMount.servers.get("gone-box")); });
+    // Once an empty list arrives, a failed refresh must not bring back a stale roster.
+    const goneStore = testMount.servers.get("gone-box");
+    act(() => { replaceCommodoreList([], goneStore); });
+    expect(world().some((row) => row.commodoreId === GONE_COMMODORE_ID)).toBe(false);
+    await act(async () => { await refreshCommodoreList(goneStore); });
     expect(world().some((row) => row.commodoreId === GONE_COMMODORE_ID)).toBe(false);
     act(() => { ssh.connection.status.set("open"); });
     await flushUi(300);
