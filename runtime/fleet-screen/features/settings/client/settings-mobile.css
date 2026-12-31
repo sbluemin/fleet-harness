@@ -72,3 +72,8 @@
 :root[data-view-mode="mobile"] .fc-settings-row.is-mobile .fc-settings-toggle__input:checked + .settings-switch .settings-switch-knob {
   transform: translateX(20px);
 }
+
+/* 읽기 전용 값 행은 누를 수 없으므로 누름 면과 손 모양을 두지 않는다. */
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile:has(.is-readonly),
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile .is-readonly { cursor: default; }
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:has(.is-readonly):active { background: transparent; }

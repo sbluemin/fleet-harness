@@ -441,15 +441,18 @@ export function SettingsInputRow({ label, valueText, helpTip, hint, icon, disabl
   const openInput = mobileHost.openInput;
   return (
     <SettingsRow label={label} hint={hint} helpTip={helpTip} icon={icon} disabled={disabled}>
-      <button
-        type="button"
-        className="fc-select__trigger fc-select--mobile"
-        disabled={disabled || readOnly}
-        aria-haspopup={readOnly ? undefined : "dialog"}
-        onClick={() => openInput({ title: label, ...input })}
-      >
-        <span className="fc-select__value">{valueText}</span>
-      </button>
+      {/* 읽기 전용 값은 꺼진 단추가 아니라 글이다. 다른 행의 지금 값과 같은 농도로 읽힌다. */}
+      {readOnly ? <span className="fc-select--mobile is-readonly"><span className="fc-select__value">{valueText}</span></span> : (
+        <button
+          type="button"
+          className="fc-select__trigger fc-select--mobile"
+          disabled={disabled}
+          aria-haspopup="dialog"
+          onClick={() => openInput({ title: label, ...input })}
+        >
+          <span className="fc-select__value">{valueText}</span>
+        </button>
+      )}
     </SettingsRow>
   );
 }

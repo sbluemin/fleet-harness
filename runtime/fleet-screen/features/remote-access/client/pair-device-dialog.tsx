@@ -5,6 +5,9 @@ import qrcode from "qrcode-generator";
 import { fetchRemoteAccessStatus } from "../../settings/client/global-settings-api.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
+import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import type { RemoteAccessLink } from "./contracts.js";
 
 /** 붙었는지 보려고 설정 화면을 다시 읽게 하지 않으려면 이 창이 스스로 확인해야 한다. */
@@ -57,8 +60,12 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
     };
   }, []);
 
+  // 폰에서는 하단 시트로 선다. 덮개·닫기·초점은 시트가 소유한다.
+  const sheet = useViewMode().effective === "mobile";
+  useMobileOverlayBack(sheet, onClose);
+
   usePopupDismiss({
-    open: true,
+    open: !sheet,
     layerId,
     surfaceRef: cardRef,
     outsidePolicy: "topmost",
@@ -66,7 +73,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
   });
 
   usePopupFocus({
-    open: true,
+    open: !sheet,
     layerId,
     containerRef: cardRef,
     initialFocusRef: closeRef,
@@ -154,6 +161,70 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
     void navigator.clipboard.writeText(link.link).then(() => setCopied(true)).catch(() => setCopied(false));
   };
 
+  // 폰은 시트 안쪽 폭(좌우 16씩)을 넘지 않는다. 그보다 큰 판은 접은 화면에서 옆으로 잘려 읽히지 않는다.
+  const qrSize = sheet ? Math.min(QR_TARGET_PX, window.innerWidth - 32) : QR_TARGET_PX;
+  const body = (
+    <>
+      <div className="pair-body">
+        <div className="pair-symbol" data-phase={phase}>
+          {phase === "waiting"
+            ? <QrCode value={link.link} size={qrSize} label={t("settings.remote.pair.qrLabel")} />
+            : <p className="pair-symbol-void">{t(phase === "paired" ? "settings.remote.pair.symbolDone" : "settings.remote.pair.symbolExpired")}</p>}
+        </div>
+
+        <div className="pair-side">
+          <ol className="pair-steps">
+            <li><span className="pair-step-index">1</span><span>{t("settings.remote.pair.step1")}</span></li>
+            <li><span className="pair-step-index">2</span><span>{t("settings.remote.pair.step2")}</span></li>
+            <li><span className="pair-step-index">3</span><span>{t("settings.remote.pair.step3")}</span></li>
+          </ol>
+
+          {phase === "waiting" ? <PairExpiry remainingMs={remainingMs} /> : null}
+
+          <p className={`pair-state is-${phase}`} role="status">
+            {phase === "paired"
+              ? renderMessage(t("settings.remote.pair.paired"), { device: pairedDevice ?? t("settings.remote.table.unnamedDevice") })
+              : phase === "expired"
+                ? t("settings.remote.pair.expired")
+                : t("settings.remote.pair.waiting")}
+          </p>
+
+          {link.access === "full" && phase === "waiting"
+            ? <p className="pair-warning">{t("settings.remote.warning")}</p>
+            : null}
+        </div>
+      </div>
+
+      {/*
+        QR을 읽을 수 없는 자리도 있다 — 카메라가 없는 기기, 화면을 공유 중인 회의, 원격 데스크톱.
+        링크 문자열은 접어 두되 없애지는 않는다. 이 창이 기존의 붙여넣기 경로를 막으면,
+        QR이 실패한 사람에게 남는 길이 사라진다.
+      */}
+      {phase === "waiting" ? (
+        <div className="pair-fallback">
+          {revealed ? (
+            <div className="pair-link-field">
+              <input readOnly value={link.link} aria-label={t("settings.remote.linkLabel")} onFocus={(event) => event.currentTarget.select()} />
+              <button type="button" onClick={copy}>{copied ? t("settings.remote.copied") : t("settings.remote.copy")}</button>
+            </div>
+          ) : (
+            <button type="button" className="pair-reveal" onClick={() => setRevealed(true)}>
+              {t("settings.remote.pair.reveal")}
+            </button>
+          )}
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (sheet) {
+    return (
+      <MobileSheet title={t("settings.remote.pair.title")} onClose={onClose}>
+        <div data-person-only="" className="pair-sheet">{body}</div>
+      </MobileSheet>
+    );
+  }
+
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div data-person-only="" className="pair-overlay" role="presentation">
@@ -170,55 +241,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
           <button ref={closeRef} type="button" className="pair-close" onClick={onClose} aria-label={t("common.close")}>×</button>
         </div>
 
-        <div className="pair-body">
-          <div className="pair-symbol" data-phase={phase}>
-            {phase === "waiting"
-              ? <QrCode value={link.link} size={QR_TARGET_PX} label={t("settings.remote.pair.qrLabel")} />
-              : <p className="pair-symbol-void">{t(phase === "paired" ? "settings.remote.pair.symbolDone" : "settings.remote.pair.symbolExpired")}</p>}
-          </div>
-
-          <div className="pair-side">
-            <ol className="pair-steps">
-              <li><span className="pair-step-index">1</span><span>{t("settings.remote.pair.step1")}</span></li>
-              <li><span className="pair-step-index">2</span><span>{t("settings.remote.pair.step2")}</span></li>
-              <li><span className="pair-step-index">3</span><span>{t("settings.remote.pair.step3")}</span></li>
-            </ol>
-
-            {phase === "waiting" ? <PairExpiry remainingMs={remainingMs} /> : null}
-
-            <p className={`pair-state is-${phase}`} role="status">
-              {phase === "paired"
-                ? renderMessage(t("settings.remote.pair.paired"), { device: pairedDevice ?? t("settings.remote.table.unnamedDevice") })
-                : phase === "expired"
-                  ? t("settings.remote.pair.expired")
-                  : t("settings.remote.pair.waiting")}
-            </p>
-
-            {link.access === "full" && phase === "waiting"
-              ? <p className="pair-warning">{t("settings.remote.warning")}</p>
-              : null}
-          </div>
-        </div>
-
-        {/*
-          QR을 읽을 수 없는 자리도 있다 — 카메라가 없는 기기, 화면을 공유 중인 회의, 원격 데스크톱.
-          링크 문자열은 접어 두되 없애지는 않는다. 이 창이 기존의 붙여넣기 경로를 막으면,
-          QR이 실패한 사람에게 남는 길이 사라진다.
-        */}
-        {phase === "waiting" ? (
-          <div className="pair-fallback">
-            {revealed ? (
-              <div className="pair-link-field">
-                <input readOnly value={link.link} aria-label={t("settings.remote.linkLabel")} onFocus={(event) => event.currentTarget.select()} />
-                <button type="button" onClick={copy}>{copied ? t("settings.remote.copied") : t("settings.remote.copy")}</button>
-              </div>
-            ) : (
-              <button type="button" className="pair-reveal" onClick={() => setRevealed(true)}>
-                {t("settings.remote.pair.reveal")}
-              </button>
-            )}
-          </div>
-        ) : null}
+        {body}
       </div>
       </div>
     </PopupPortal>

@@ -22,16 +22,19 @@ export function SetupDataChoice({ job }: { readonly job: ServerSetupJob }) {
 }
 
 /** 새로 추가할 때는 새로 시작이, 이미 쓰던 콘솔이면 이전이 먼저 고를 만한 쪽이다. 어느 쪽도 사람이 눌러야 시작한다. */
-export function SetupDataActions({ job, busy, actionRef, onChoose }: {
+export function SetupDataActions({ job, busy, cancelClass, submitClass, actionRef, onChoose }: {
   readonly job: ServerSetupJob;
   readonly busy: boolean;
+  /** 단추 모양은 단추가 선 창(데스크톱 카드·폰 시트)이 정한다. */
+  readonly cancelClass: string;
+  readonly submitClass: string;
   readonly actionRef: RefObject<HTMLButtonElement | null>;
   readonly onChoose: (move: boolean) => void;
 }) {
   const t = useT();
   const inUse = job.data?.inUse === true;
   const button = (move: boolean) => (
-    <button ref={move === inUse ? actionRef : undefined} type="button" className={move === inUse ? "add-host-submit" : "add-host-cancel"} disabled={busy} onClick={() => onChoose(move)}>
+    <button ref={move === inUse ? actionRef : undefined} type="button" className={move === inUse ? submitClass : cancelClass} disabled={busy} onClick={() => onChoose(move)}>
       {t(move ? "screen.addDialog.choose.move" : "screen.addDialog.choose.fresh")}
     </button>
   );

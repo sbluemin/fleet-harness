@@ -1,0 +1,70 @@
+/* 폰의 원격 접속. 「세부 설정」 하위 화면은 데스크톱과 같은 본문을 쓰고, 여기서 설정 화면의 묶음 카드 한 겹으로만 세운다.
+   색은 모바일 토큰만 쓰고, 모든 규칙은 모바일 배치 아래에만 선다. */
+
+/* 두 칸 전환: 폭 전체를 나눠 늘 한 줄에 선다. 고른 칸은 바탕보다 밝은 면이라 다크에서도 떠 보인다. */
+:root[data-view-mode="mobile"] .remote-subtabs { display: flex; flex-wrap: nowrap; align-self: stretch; gap: 0; padding: 4px; border: 0; border-radius: 26px; background: var(--m-chip); }
+:root[data-view-mode="mobile"] .remote-subtab { flex: 1 1 auto; justify-content: center; gap: 6px; min-width: 0; padding: 0 6px; border-radius: 22px; color: var(--m-text-muted); font-size: var(--t-sm); line-height: 1.3; text-align: center; word-break: keep-all; }
+:root[data-view-mode="mobile"] .remote-subtab.is-active { background: var(--m-surface); color: var(--m-text); box-shadow: 0 0 0 1px var(--m-hairline); }
+/* 수신 중 점은 글자 자리를 빼앗지 않게 모서리에 얹는다. */
+:root[data-view-mode="mobile"] .remote-subtab { position: relative; }
+:root[data-view-mode="mobile"] .remote-subtab-dot { position: absolute; top: 5px; right: 16px; }
+
+/* 안내 글과 지금 상태는 앞 화면의 토글 행과 「세부 설정」 요약 줄이 이미 말했다. */
+:root[data-view-mode="mobile"] .remote-section-head { display: none; }
+
+/* 묶음 카드 한 겹. 안쪽 선택지·미리보기는 상자를 벗고 머리카락 선으로만 갈린다. */
+:root[data-view-mode="mobile"] .remote-card,
+:root[data-view-mode="mobile"] .remote-advanced { border-color: var(--m-hairline); border-radius: 24px; background: var(--m-surface); }
+:root[data-view-mode="mobile"] .remote-card { padding: 16px; }
+:root[data-view-mode="mobile"] .remote-step { overflow: hidden; }
+:root[data-view-mode="mobile"] .remote-step-titles,
+:root[data-view-mode="mobile"] .remote-choice-desc,
+:root[data-view-mode="mobile"] .remote-step-hint { word-break: keep-all; overflow-wrap: anywhere; }
+:root[data-view-mode="mobile"] .remote-interface-presets.remote-mode-choices { gap: 0; margin-inline: -16px; border-block: 1px solid var(--m-hairline); }
+:root[data-view-mode="mobile"] .remote-mode-choices .remote-interface-preset { position: relative; padding: 14px 16px 14px 48px; border: 0; border-radius: 0; background: transparent; color: var(--m-text-muted); }
+:root[data-view-mode="mobile"] .remote-mode-choices .remote-interface-preset + .remote-interface-preset { border-top: 1px solid var(--m-hairline); }
+:root[data-view-mode="mobile"] .remote-mode-choices .remote-interface-preset:active { background: var(--m-selected); transform: none; }
+:root[data-view-mode="mobile"] .remote-mode-choices .remote-interface-preset::before { content: ""; position: absolute; top: 15px; left: 16px; width: 20px; height: 20px; box-sizing: border-box; border: 2px solid var(--m-text-muted); border-radius: 50%; }
+:root[data-view-mode="mobile"] .remote-mode-choices .remote-interface-preset.is-selected::before { border: 6px solid var(--m-text); }
+:root[data-view-mode="mobile"] .remote-choice-top { flex-wrap: wrap; justify-content: flex-start; gap: 4px 8px; }
+:root[data-view-mode="mobile"] .remote-choice-name { font-size: var(--m-fs-list); }
+:root[data-view-mode="mobile"] .remote-step-foot { border-top: 0; padding-top: 0; }
+:root[data-view-mode="mobile"] .remote-step-foot > .remote-create.is-primary { flex: 1 1 100%; }
+:root[data-view-mode="mobile"] .remote-route-preview,
+:root[data-view-mode="mobile"] .remote-forward-rule { padding: 12px 0 0; border-top: 1px solid var(--m-hairline); border-radius: 0; background: none; }
+:root[data-view-mode="mobile"] .remote-advanced-toggle,
+:root[data-view-mode="mobile"] .remote-advanced-body { padding-inline: 16px; }
+:root[data-view-mode="mobile"] .remote-card-head { align-items: flex-start; }
+:root[data-view-mode="mobile"] .remote-card-head .remote-create { white-space: nowrap; }
+:root[data-view-mode="mobile"] .remote-group > .remote-card-help { padding: 0 4px; color: var(--m-text-faint); font-size: var(--m-fs-caption); word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 단추 줄: 앞으로 가는 단추가 맨 위 폭 전체에 서고, 나머지가 그 아래로 쌓인다. */
+:root[data-view-mode="mobile"] .remote-step-foot:has(> .remote-actions-buttons) { flex-direction: column-reverse; align-items: stretch; gap: 8px; }
+:root[data-view-mode="mobile"] .remote-step-foot > .remote-actions-buttons { flex-direction: column-reverse; align-items: stretch; }
+:root[data-view-mode="mobile"] .remote-live-actions { flex: 1 1 100%; }
+:root[data-view-mode="mobile"] .remote-live-actions > .remote-create { flex: 1; }
+:root[data-view-mode="mobile"] .remote-live-actions > .is-primary { flex-basis: 100%; }
+:root[data-view-mode="mobile"] .remote-link-field { flex-wrap: wrap; }
+:root[data-view-mode="mobile"] .remote-link-field input { flex: 1 1 100%; text-overflow: ellipsis; }
+:root[data-view-mode="mobile"] .remote-link-field button { flex: 1; }
+:root[data-view-mode="mobile"] .remote-live-option-row { align-items: flex-start; gap: 8px; }
+:root[data-view-mode="mobile"] .remote-live-option-row > .settings-help-line { flex: 1 1 100%; color: var(--m-text-muted); font-size: var(--m-fs-secondary); line-height: 21px; }
+
+/* 링크와 기기: 네 칸 표는 접은 화면보다 넓다. 줄마다 이름 아래에 권한과 시각을 두고 동작은 오른쪽에 세운다. */
+:root[data-view-mode="mobile"] .remote-section { min-width: 0; }
+:root[data-view-mode="mobile"] :is(.remote-table, .remote-table tbody) { display: block; }
+:root[data-view-mode="mobile"] .remote-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:root[data-view-mode="mobile"] .remote-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; row-gap: 2px; }
+:root[data-view-mode="mobile"] .remote-table tbody tr + tr { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--m-hairline); }
+:root[data-view-mode="mobile"] .remote-table td { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+:root[data-view-mode="mobile"] .remote-table td:first-child { grid-column: 1 / 3; grid-row: 1; }
+:root[data-view-mode="mobile"] .remote-table td:nth-child(2) { grid-column: 1; grid-row: 2; }
+:root[data-view-mode="mobile"] .remote-table td:nth-child(3) { grid-column: 2; grid-row: 2; }
+:root[data-view-mode="mobile"] .remote-table td.remote-row-actions { display: flex; grid-column: 3; grid-row: 1 / 3; gap: 4px; }
+:root[data-view-mode="mobile"] .remote-table td.remote-table-empty { grid-column: 1 / -1; }
+
+/* 기기 연결 시트. QR과 안내가 한 열로 쌓인다. */
+.pair-sheet { display: flex; flex-direction: column; gap: 16px; padding-bottom: 8px; }
+.pair-sheet .pair-body { justify-content: center; }
+.pair-sheet .pair-side { flex: 1 1 100%; min-width: 0; }
+.pair-sheet .pair-reveal, .pair-sheet .pair-link-field :is(input, button) { min-height: 44px; }

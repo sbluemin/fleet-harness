@@ -12,13 +12,17 @@ import { useT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import type { UnifiedCreateReason } from "@fleet-console/protocol/desktop/console-section";
 import { isMachineOff } from "../../../core/client/src/integration/fleet-machines.js";
 import { getFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { machineLabelOf } from "../../../core/client/src/runtime/machine-label.js";
 import { refreshServerAttentionRoster } from "../../../core/client/src/runtime/server-attention.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { openTheaterInbox } from "./theaters/theater-inbox/store.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { createCommodore } from "./theaters-api.js";
-import { readFleetCommodores, refreshCommodoreList, setZoneCommodore } from "./commodore-list.js";
+import { readFleetCommodores, refreshCommodoreList, selectMobileCommodore, setZoneCommodore } from "./commodore-list.js";
+import { openCommodoreMobile } from "./commodore-state.js";
 
 let open = false;
 /** 처음 골라 둘 머신. 없으면 함대의 대표다. */
@@ -91,6 +95,10 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
   const alias = name.trim();
   const nameLimitReached = [...name].length >= COMMODORE_ALIAS_MAX_LENGTH;
 
+  // 폰에서는 화면 전체를 덮는 시트다. 뒤로가 시트를 먼저 닫고, 만든 뒤에는 history 항목을 걷고 나서 대화로 옮긴다.
+  const sheet = useViewMode().effective === "mobile";
+  const leaveSheet = useMobileOverlayBack(sheet, onClose, false);
+
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -108,16 +116,26 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
       await refreshCommodoreList(server);
       if (server) refreshServerAttentionRoster(server);
       if (!mounted.current) return;
-      if (onCreated) {
-        onCreated(commodoreId);
+      leaveSheet(() => {
+        if (onCreated) {
+          onCreated(commodoreId);
+          onClose();
+          return;
+        }
+        setZoneCommodore(commodoreId);
+        // 폰에는 가운데 대화 칸이 없다. 만든 사령관의 화면으로 옮긴다(첫 사령관은 대화, 그 뒤로는 설정).
+        if (sheet) {
+          selectMobileCommodore(commodoreId);
+          if (first) setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
+          else openCommodoreMobile("settings", commodoreId, true);
+          onClose();
+          return;
+        }
+        openCommodoreConversation(commodoreId, {}, server);
+        // 첫 사령관은 설정을 거치지 않고 바로 대화를 시작한다.
+        if (!first) openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "settings" });
         onClose();
-        return;
-      }
-      setZoneCommodore(commodoreId);
-      openCommodoreConversation(commodoreId, {}, server);
-      // 첫 사령관은 설정을 거치지 않고 바로 대화를 시작한다.
-      if (!first) openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "settings" });
-      onClose();
+      });
     } catch (error) {
       const reason = createFailure(error, machines.length > 1);
       if (reason) setCreateReason(reason);
@@ -134,7 +152,7 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
     open: true,
     layerId,
     surfaceRef: dialogRef,
-    dismissOnOutsidePointer: true,
+    dismissOnOutsidePointer: !sheet,
     outsidePolicy: "topmost",
     onDismiss: onClose,
   });
@@ -143,15 +161,20 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
     open: true,
     layerId,
     containerRef: dialogRef,
-    initialFocusRef: nameInputRef,
-    autoFocus: true,
+    initialFocusRef: sheet ? undefined : nameInputRef,
+    autoFocus: !sheet,
     trapTab: true,
     restoreFocus: true,
   });
 
+  const previewStates = !first || customizing
+    ? <MonglePreviewStates previewState={preview} label={t("avatar.editor.preview")} states={states} onPreviewState={setPreview} showLabel={false} />
+    : null;
+
+  // 폰 시트는 왼쪽 위 둥근 닫기와 제목(·머신 선택), 폭 전체 「만들기」 하나다. 닫기가 취소를 겸한다.
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="commodore-create-scrim" role="presentation">
+      <div className={sheet ? "commodore-create-scrim is-sheet" : "commodore-create-scrim"} role="presentation">
         <div
           ref={dialogRef}
           className="commodore-create"
@@ -178,14 +201,15 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
         </header>
         <div className="commodore-create-body">
           <div className="commodore-create-hero">
-            <MongleAvatar base={base} tone={tone} role="commodore" state={preview} size={112} label={alias || t("sidebar.commodore.createTitle")} decorative />
+            <MongleAvatar base={base} tone={tone} role="commodore" state={preview} size={sheet ? 124 : 112} label={alias || t("sidebar.commodore.createTitle")} decorative />
           </div>
+          {sheet ? previewStates : null}
           <div className="commodore-create-name-group">
             <input
               ref={nameInputRef}
               className="commodore-create-name"
               value={name}
-              autoFocus
+              autoFocus={!sheet}
               placeholder={t(first ? "sidebar.starter.placeholder" : "sidebar.commodore.namePlaceholder")}
               aria-label={t(first ? "sidebar.starter.placeholder" : "sidebar.commodore.name")}
               onChange={(event) => {
@@ -218,8 +242,8 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
             </button>
           ) : null}
           {!first || customizing ? <>
-            <MonglePreviewStates previewState={preview} label={t("avatar.editor.preview")} states={states} onPreviewState={setPreview} showLabel={false} />
-            <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
+            {sheet ? null : previewStates}
+            <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={sheet ? 46 : 44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
             <MongleToneDots base={base} tone={tone} label={t("avatar.editor.toneGroup")} names={tones} lockedLabel={t("avatar.editor.toneLocked")} onTone={setTone} />
           </> : null}
           {target && target !== machines[0] && blockedReason(target) === null
@@ -228,7 +252,7 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
         {createReason ? <p className="commodore-create-failed" role="alert">{failedNote(createReason)}</p>
           : failed ? <p className="commodore-create-failed" role="alert">{t("sidebar.commodore.failed")}</p> : null}
         <footer className="commodore-create-foot">
-          <button type="button" className="fc-btn fc-btn--secondary commodore-create-button" onClick={onClose}>{t("sidebar.commodore.cancel")}</button>
+          {sheet ? null : <button type="button" className="fc-btn fc-btn--secondary commodore-create-button" onClick={onClose}>{t("sidebar.commodore.cancel")}</button>}
           <button type="button" className="fc-btn fc-btn--primary commodore-create-button" disabled={!alias || busy} onClick={() => { void submit(); }}>{t("sidebar.commodore.create")}</button>
         </footer>
         </div>
