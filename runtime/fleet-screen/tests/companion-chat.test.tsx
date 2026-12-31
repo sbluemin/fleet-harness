@@ -311,11 +311,13 @@ describe("mountScreen in a floating window", () => {
       },
     });
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
+    const onSidePanel = vi.fn();
     act(() => {
       target = openTarget("lab", { type: "chat", openAsk: true });
       handle = mountScreen(root, slots, {
         initialTarget: target,
         onTalk: tell,
+        onSidePanel,
       });
     });
     await flushUi();
@@ -372,11 +374,12 @@ describe("mountScreen in a floating window", () => {
     expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
     expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeNull();
 
-    // A new selection in quick input can still expand the chat, even for the same partner.
+    // A new selection in quick input opens beside the desktop instead of the Console, even for the same partner.
+    onSidePanel.mockClear();
     act(() => { openCommodoreConversation(COMMODORE_B); });
     await flushUi();
-    expect(target.talk.form).toBe("chat");
-    expect(root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label")).toContain("Beta");
+    expect(target.talk.form).toBe("quick");
+    expect(onSidePanel.mock.calls).toEqual([[expect.objectContaining({ owner: { commodore: { connectionId: "lab", commodoreId: COMMODORE_B } } })]]);
 
     // Text typed but not sent survives closing and reopening the chat window.
     const draft = readAdmiralDraft();

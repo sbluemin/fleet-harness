@@ -14,6 +14,7 @@ import {
   COMPANION_CHAT_DEFAULT_HEIGHT,
   COMPANION_CHAT_DEFAULT_WIDTH,
   ADMIRAL_WAYS_SIZE,
+  computeAdmiralFlowChip,
   computeAdmiralQuickBounds,
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
@@ -56,6 +57,7 @@ import {
   type CompanionDeckTarget,
   type CompanionSidePanelInput,
   type CompanionSidePanelShape,
+  type CompanionSideTalk,
   type CompanionQuickSizeInput,
   type CompanionSavedPosition,
   type CompanionSetCommodoreOutInput,
@@ -566,6 +568,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 화면이 볼 연결. 화면은 한 번에 한 함대만 본다. 말하는 상대가 먼저이고, 없으면 켜 둔 옆 패널의 주인을 따른다. */
   const screenConnectionId = (): string | null => {
+    if (flowPopup) return pendingFlowRequest?.connectionId ?? serverConnectionId();
     const talking = chatConnectionId ?? serverConnectionId();
     if (!sidePanel || talk.form !== "away") return talking;
     const beside = sidePanel.commodore?.connectionId ?? serverConnectionId();
@@ -715,6 +718,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 콘솔에서 우측 패널을 펴 달라고 한 순서와 그 주인. */
   let sidePanelAsk: NonNullable<CompanionChatTarget["openSidePanel"]> | null = null;
   let sidePanelCursor = { x: 0, y: 0, movedAt: 0 };
+  /** 왼쪽 칸에 패널 주인과의 대화를 세우라고 한 순서. */
+  let sideTalk: CompanionSideTalk | null = null;
+  let sideTalkSeq = 0;
+  /** 왼쪽 칸에서 말하고 있는 사람. 제독이면 `""`, 사령관이면 그 열쇠이고, 아무와도 말하지 않으면 `null`이다. */
+  let sideTalking: string | null = null;
+  /** 가운데에 뜬 플로우. 말하는 상태와 따로라 두 칸이 그대로 남는다. */
+  let flowPopup = false;
+  let flowPopupGoneTimer: ReturnType<typeof setTimeout> | null = null;
   let chatPlanning = false;
   /** 닫히는 중이다. 제독이 떠난 뒤에 창을 거둔다. */
   let chatClosing: { readonly connectionId: string | null; readonly releases: boolean } | null = null;
@@ -1032,6 +1043,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) return false;
     const room = chatWindow.getBounds();
     if (talk.form === "chat") return isPointInBounds(x, y, room);
+    // 팝업이 뜬 동안의 첫 클릭은 팝업만 닫는다. 뒤 앱으로 넘기지 않는다.
+    if (flowPopup) return isPointInBounds(x, y, room);
     if (sidePanel && pointInRects(x - room.x, y - room.y, sidePanelRects)) return true;
     if (!chatOpen) return false;
     return pointInRects(x - room.x, y - room.y, talk.form === "deck" ? deckRects : [chatHitBounds(cardInRoom, chatOverflow), ...quickBubbles]);
@@ -1039,9 +1052,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 옆 패널이 켜져 있거나 아직 물러나는 중이라 투명한 창이 남아야 한다. */
   const sidePanelUp = (): boolean => sidePanel !== null || sidePanelGoneTimer !== null;
+  const flowPopupUp = (): boolean => flowPopup || flowPopupGoneTimer !== null;
+  /** 퀵 입력과 갑판이 물러나도 투명한 창을 남길 까닭. */
+  const panelStays = (): boolean => sidePanelUp() || flowPopupUp();
 
   /** Windows에서 말풍선 사이의 빈 곳 클릭을 아래 앱으로 넘기려고 커서를 살핀다. */
-  const winNeedsHitPoll = (): boolean => talk.form === "quick" && quickBubbles.length > 0;
+  const winNeedsHitPoll = (): boolean => !flowPopup && talk.form === "quick" && quickBubbles.length > 0;
 
   /** 패널에서는 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
   const applyChatHits = (reason: "layout" | "poll" = "layout"): void => {
@@ -1056,20 +1072,25 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           chatPassthrough = passes;
           panel.setIgnoreMouseEvents(passes, { forward: true });
         }
-      } else if (chatPassthrough === (chatOpen || sidePanel !== null)) {
+      } else if (chatPassthrough === (chatOpen || sidePanel !== null || flowPopup)) {
         // 접는 동안 눌리면 창이 다시 앞에 와서, 숨은 뒤에도 초점을 쥔다.
-        chatPassthrough = !chatOpen && sidePanel === null;
+        chatPassthrough = !chatOpen && sidePanel === null && !flowPopup;
         panel.setIgnoreMouseEvents(chatPassthrough);
       }
       // 커서 이동은 클릭 통과만 바꾼다. 퀵 입력과 말풍선의 창 모양은 배치가 바뀔 때 맞춘다.
       if (reason === "poll" && pollHits) return;
-      if (!chatOpen && deckFoldTimer === null && quickFoldTimer === null && !sidePanelUp()) return;
+      if (!chatOpen && deckFoldTimer === null && quickFoldTimer === null && !panelStays()) return;
       const { width: roomWidth, height: roomHeight } = placedRoom ?? workArea;
       const clip = (rect: CompanionBounds): CompanionBounds => {
         const x = Math.max(0, rect.x);
         const y = Math.max(0, rect.y);
         return { x, y, width: Math.max(1, Math.min(roomWidth, rect.x + rect.width) - x), height: Math.max(1, Math.min(roomHeight, rect.y + rect.height) - y) };
       };
+      if (flowPopupUp()) {
+        // 칩에서 커지고 칩으로 돌아가는 동안에도 잘리지 않게 창 전체를 쓰고, 다 돌아간 뒤에 줄인다.
+        panel.setShape([{ x: 0, y: 0, width: roomWidth, height: roomHeight }]);
+        return;
+      }
       if (deckFoldTimer !== null || talk.form === "deck") {
         // 창 모양 밖은 그림도 잘린다. 움직이는 동안에는 자르지 않고, 멈춘 뒤에는 그림자와 눈금까지 남긴다.
         const whole = deckMoving || deckFoldTimer !== null || deckRects.length === 0;
@@ -1128,6 +1149,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(commodores.length > 0 ? { commodores } : {}),
       ...(sidePanel ? { sidePanel: { ...sidePanel, left: workArea.width - sidePanelWidth } }
         : sidePanelLeaving > 0 ? { sidePanel: { left: workArea.width - sidePanelLeaving, closing: true as const } } : {}),
+      ...(flowPopup ? { flowPopup: true as const } : {}),
       enabled,
       overlayVisible: !snoozed && !hiddenByWorld && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
       snoozed,
@@ -1248,9 +1270,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     if (next.form !== "away") hostChat(next.form === "chat" ? "console" : "panel");
     // 문서가 콘솔로 옮겨 가면 바탕화면의 패널은 남을 수 없다.
-    if (next.form === "chat") dropSidePanel();
+    if (next.form === "chat") {
+      dropSidePanel();
+      dropFlowPopup();
+    }
     // 닫는 도중 퀵 입력을 다시 열면 지난 화면이 비친다. 새 화면의 준비 신호로 드러낸다. 켜 둔 옆 패널까지 가리지는 않는다.
-    if (enteringQuick && !sidePanelUp() && !deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) {
+    if (enteringQuick && !panelStays() && !deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) {
       veilChat(chatWindow);
     }
     chatOpen = next.form !== "away";
@@ -1301,11 +1326,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
       ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
       ...(chatClosing ? { chatClosing: true as const } : {}),
-      ...((talk.form === "chat" || talk.form === "deck") && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
+      ...((talk.form === "chat" || talk.form === "deck" || (talk.form === "away" && panelStays())) && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
       ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
       ...(sidePanel ? { sidePanel: sidePanel.commodore ?? { connectionId: serverConnectionId() } } : {}),
+      ...(sidePanel && sideTalk ? { sideTalk } : {}),
+      ...(flowPopupUp() ? { flowPopup: { open: flowPopup, from: flowChipInRoom() } } : {}),
       ...(sidePanelAsk ? { openSidePanel: sidePanelAsk } : {}),
     };
   };
@@ -1602,7 +1629,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
 
     const overlayBounds = overlayWindow.getContentBounds?.() ?? overlayWindow.getBounds?.() ?? workArea;
-    const coveredByChat =
+    const coveredByChat = flowPopup ||
       chatOpen
       && chatWindow !== null
       && !chatWindow.isDestroyed()
@@ -1716,7 +1743,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         fillWorkArea(overlayWindow);
       }
     }
-    if ((talk.form === "quick" || talk.form === "deck" || sidePanelUp()) && screen && !screen.panel.isDestroyed() && placedRoom) {
+    if ((talk.form === "quick" || talk.form === "deck" || panelStays()) && screen && !screen.panel.isDestroyed() && placedRoom) {
       if (!sameBounds(screen.panel.getBounds(), placedRoom)) applyWindowBounds(screen.panel, placedRoom);
       // 배율이 낮아질 때 WM_DPICHANGED가 창 크기와 영역을 되돌린 뒤 새 배율 기준으로 다시 맞춘다.
       applyChatHits();
@@ -1760,8 +1787,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       placeOverlay();
       if (talk.form === "deck") placeDeck();
       else if (talk.form === "quick") placeQuick();
-      else if (sidePanelUp()) placeSidePanel();
-      if (chatOpen) emitChatTargetChanged();
+      else if (panelStays()) placeSidePanel();
+      if (chatOpen || flowPopup) emitChatTargetChanged();
       scheduleWindowsDisplaySettle();
       emitDisplayChanged();
       if (overlayPointerTimer !== null) {
@@ -1809,6 +1836,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatVeilTimer = null;
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
     if (talk.form === "deck" || talk.form === "chat") emitStateChanged();
+    else if (talk.form === "away" && panelStays()) emitChatTargetChanged();
   };
 
   const stopChat = (): void => {
@@ -1816,6 +1844,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     leaveDeck = null;
     chatPresentPending = false;
     dropSidePanel();
+    dropFlowPopup();
     stopFold();
     stopQuickFold();
     stopChatHits();
@@ -2035,8 +2064,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const hideChatWindow = (): void => {
-    if (sidePanelUp() && screen && chatWindow === screen.panel) {
-      // 퀵 입력만 물러났다. 켜 둔 옆 패널은 제자리에 남는다.
+    if (panelStays() && screen && chatWindow === screen.panel) {
+      // 퀵 입력만 물러났다. 켜 둔 옆 패널과 플로우 팝업은 제자리에 남는다.
       startChatHits();
       return;
     }
@@ -2074,14 +2103,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 쓰던 앱의 초점을 그대로 두고 투명한 창에 옆 패널을 띄운다. 나오는 움직임은 창이 보인 뒤에 화면이 시작한다. */
   const showSidePanel = (): void => {
-    if (!sidePanel || talk.form === "chat" || quitting || disposed) return;
+    if ((!sidePanel && !flowPopup) || talk.form === "chat" || quitting || disposed) return;
     if (!chatWindow || chatWindow.isDestroyed()) bindChat();
     hostChat("panel");
     if (!chatWindow || chatWindow.isDestroyed() || hiddenByFullScreen) return;
     placeSidePanel();
     setChatBackgroundThrottling(false);
     if (!chatWindow.isVisible()) {
-      if (chatVeilTimer === null) chatWindow.setOpacity?.(1);
+      // 문서가 콘솔에서 막 옮겨 왔으면 콘솔의 그림이 남아 있다. 새 그림이 오를 때까지 비치지 않게 하고, 화면은 그 뒤에 움직인다.
+      if (!deps.showChatInactive && chatVeilTimer === null) veilChat(chatWindow);
       chatWindow.showInactive();
     }
     startChatHits();
@@ -2095,6 +2125,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 물러나는 움직임 없이 바로 비운다. */
   const dropSidePanel = (): void => {
+    sideTalk = null;
+    sideTalking = null;
     if (!sidePanelUp()) return;
     clearSidePanelGone();
     sidePanel = null;
@@ -2108,7 +2140,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearSidePanelGone();
     sidePanelRects = [];
     if (waited) emitStateChanged();
-    if (!chatOpen && deckFoldTimer === null && foldTimer === null && quickFoldTimer === null) hideChatWindow();
+    settlePanel();
+  };
+
+  /** 하나가 다 물러났다. 남은 것이 없으면 창을 거두고, 있으면 누를 수 있는 자리만 줄인다. */
+  const settlePanel = (): void => {
+    if (!chatOpen && !panelStays() && deckFoldTimer === null && foldTimer === null && quickFoldTimer === null) hideChatWindow();
     else applyChatHits();
   };
 
@@ -2126,16 +2163,129 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const closeSidePanel = (): void => {
     if (sidePanel === null) return;
     sidePanel = null;
+    sideTalk = null;
+    sideTalking = null;
     clearSidePanelGone();
     sidePanelLeaving = sidePanelWidth;
     sidePanelWidth = 0;
     sidePanelGoneTimer = setTimeout(finishSidePanelClose, SIDE_PANEL_GONE_LIMIT_MS);
     // 패널에서 닫았으면 초점이 이 창에 남아 있다. 쓰던 앱에 돌려준다.
-    if (!chatOpen && chatWindow && !chatWindow.isDestroyed() && chatWindow.isFocused()) {
-      if (!passChatFocusBelow()) releaseChatFocus();
-      returnToLastApp();
-    }
+    if (!flowPopup) giveFocusBack();
     if (talk.form === "quick") placeQuick();
+    emitChatTargetChanged();
+    emitStateChanged();
+  };
+
+  /** 투명한 창에 초점이 남아 있고 더 말할 것이 없으면 쓰던 앱에 돌려준다. */
+  const giveFocusBack = (): void => {
+    if (chatOpen || !chatWindow || chatWindow.isDestroyed() || !chatWindow.isFocused()) return;
+    if (!passChatFocusBelow()) releaseChatFocus();
+    returnToLastApp();
+  };
+
+  /** 사람이 말하거나 눌러 볼 것을 투명한 창에 띄웠다. 그 창에 초점을 준다. 한글 조합이 끊기지 않게 앱을 먼저 활성화한다. */
+  const focusPanel = (): void => {
+    if (deps.showChatInactive || !screen || chatWindow !== screen.panel || chatWindow.isDestroyed() || !chatWindow.isVisible()) return;
+    deps.activateApp?.();
+    chatWindow.show();
+    chatWindow.focus();
+  };
+
+  const personKey = (person: CompanionSidePanelInput | null): string => person?.commodore ? commodoreKey(person.commodore) : "";
+
+  /** 이 사람의 패널을 켠다. 이미 켜져 있으면 주인만 바꾼다. 바탕화면에 나와 있지 않은 사령관도 된다. */
+  const raiseSidePanel = (person: CompanionSidePanelInput): void => {
+    clearSidePanelGone();
+    if (!sidePanel || personKey(sidePanel) !== personKey(person)) {
+      sidePanel = person.commodore ? { commodore: person.commodore } : {};
+      sideTalk = null;
+    }
+    showSidePanel();
+  };
+
+  /** 왼쪽 칸에서 읽고 있는 답은 캐릭터 곁에 다시 띄우지 않는다. */
+  const clearReadWords = (): void => {
+    if (sideTalking === null) return;
+    const out = outCommodores.get(sideTalking);
+    if (sideTalking === (talkCommodore ?? "")) talk = { ...talk, words: null };
+    else if (sideTalking === "") admiralWords = null;
+    else if (out) out.words = null;
+  };
+
+  /**
+   * 바탕화면에서 대화를 편다. 왼쪽 칸에는 그 사람과의 대화가, 오른쪽 칸에는 그 사람의 일이 선다.
+   * 콘솔이 열려 있으면 문서가 하나라 콘솔을 접고 편다.
+   */
+  const openSideTalk = (person: CompanionSidePanelInput, ask: Omit<CompanionSideTalk, "seq"> = {}): void => {
+    if (!sessionActive || quitting || disposed) return;
+    if (talk.form === "chat") {
+      if (screen?.console.deferFullScreenClose?.(() => { if (talk.form === "chat") openSideTalk(person, ask); })) return;
+      closeChatInternal(true, false);
+      if (chatClosing) {
+        // 제독이 창에서 뛰어나오기를 기다리면 문서를 옮길 수 없다. 창을 바로 거두고 바탕화면의 제독이 제자리에 선다.
+        resetAvatar();
+        finishChatClose();
+      }
+    } else if (chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+    closeFlowPopup(false);
+    raiseSidePanel(person);
+    sideTalk = { seq: ++sideTalkSeq, ...ask };
+    sideTalking = personKey(person);
+    clearReadWords();
+    focusPanel();
+    emitChatTargetChanged();
+    emitStateChanged();
+  };
+
+  /** 플로우 칩의 가운데. 패널이 덮지 않은 자리에서 잡으므로 오버레이가 그리는 칩과 같다. */
+  const flowChipInRoom = (): { readonly x: number; readonly y: number } | null => {
+    const anchor = visibleOverlayAnchor();
+    if (!anchor || !placedRoom) return null;
+    const { x, y } = computeAdmiralFlowChip(openArea(), anchor);
+    return { x: x + workArea.x - placedRoom.x, y: y + workArea.y - placedRoom.y };
+  };
+
+  const clearFlowPopupGone = (): void => {
+    if (flowPopupGoneTimer !== null) clearTimeout(flowPopupGoneTimer);
+    flowPopupGoneTimer = null;
+  };
+
+  /** 움직임 없이 바로 비운다. */
+  const dropFlowPopup = (): void => {
+    clearFlowPopupGone();
+    flowPopup = false;
+  };
+
+  const finishFlowPopupClose = (): void => {
+    if (flowPopupGoneTimer === null) return;
+    clearFlowPopupGone();
+    emitChatTargetChanged();
+    settlePanel();
+  };
+
+  const openFlowPopup = (): void => {
+    if (!sessionActive || quitting || disposed || flowPopup) return;
+    if (chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+    clearFlowPopupGone();
+    flowPopup = true;
+    showSidePanel();
+    focusPanel();
+    applyChatHits();
+    emitChatTargetChanged();
+    emitStateChanged();
+  };
+
+  /** 보던 자리와 쓰던 글은 화면이 지킨다. `returnFocus`가 거짓이면 사람이 이미 다른 곳을 골랐다. */
+  const closeFlowPopup = (returnFocus = true): void => {
+    if (!flowPopup) return;
+    flowPopup = false;
+    notifyFlowClosed(screenConnectionId());
+    clearFlowPopupGone();
+    flowPopupGoneTimer = setTimeout(finishFlowPopupClose, SIDE_PANEL_GONE_LIMIT_MS);
+    if (returnFocus && !sidePanel) giveFocusBack();
+    startChatHits();
+    lastEmittedPointer = null;
+    pollOverlayPointer();
     emitChatTargetChanged();
     emitStateChanged();
   };
@@ -2451,8 +2601,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       created.on("sheet-end", () => { sheetOpen = false; });
       created.on("blur", () => {
         // 문서를 다른 창으로 옮기며 초점이 넘어간 것은 바깥이 아니다.
-        if (created !== chatWindow || !chatOpen || quitting || disposed || created.isDestroyed()) return;
+        if (created !== chatWindow || (!chatOpen && !flowPopup) || quitting || disposed || created.isDestroyed()) return;
         if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
+        closeFlowPopup(false);
+        if (!chatOpen) return;
         // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
         runTalk({ type: "outside" });
         chatLeft = talk.form === "chat";
@@ -2618,6 +2770,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   ): { readonly ok: true } => {
     if (!sessionActive || quitting || disposed) return { ok: true };
     if (event.type === "console") event = { type: "chat" };
+    if (event.type !== "ways" && !BESIDE_ADMIRAL.has(event.type)) closeFlowPopup(false);
     if (talk.form === "chat" && chatWindow && !chatWindow.isDestroyed()) {
       const calls = event.type === "summon" || event.type === "press" || event.type === "toggle-chat";
       // 나와 있는 제독이나 그 곁의 말을 눌렀다. macOS는 누르는 순간 채팅에 초점을 주기도 하므로 초점만 보고 닫지 않는다.
@@ -2636,6 +2789,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 나와 있는 제독 곁의 말은 채팅을 닫았을 때와 같은 규칙을 따른다. 채팅은 열린 채다.
     const next = BESIDE_ADMIRAL.has(event.type) && before.form === "chat" && !movesServer && wantsAvatarOut()
       ? besideAdmiral(before, event)
+      : BESIDE_ADMIRAL.has(event.type) && sideTalking === (talkCommodore ?? "") && before.form === "away"
+      ? { ...before, words: null }
       : step(before, event);
     if (next === before && !movesServer) {
       return { ok: true };
@@ -2745,7 +2900,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const runAdmiralTalk: typeof runTalk = (event, options) => {
     if (talkCommodore !== null) {
       if (BESIDE_ADMIRAL.has(event.type)) {
-        admiralWords = stepAdmiralTalk({ ...ADMIRAL_TALK_AWAY, words: admiralWords }, event).words;
+        admiralWords = sideTalking === "" ? null : stepAdmiralTalk({ ...ADMIRAL_TALK_AWAY, words: admiralWords }, event).words;
         emitChatTargetChanged();
         return { ok: true };
       }
@@ -2760,11 +2915,32 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const commodoreTalksInConsole = (event: AdmiralTalkEvent): boolean =>
     talk.form === "chat" || event.type === "chat" || event.type === "toggle-chat" || event.type === "console";
 
+  /**
+   * 바탕화면에서 고른 말이면 콘솔 대신 두 칸이 받는다. 받았으면 `true`다.
+   * 왼쪽 칸에서 이미 그 사람과 말하고 있으면 캐릭터를 누르거나 배지를 골라도 퀵 입력을 또 열지 않는다.
+   */
+  const talksBeside = (event: AdmiralTalkEvent, person: CompanionSidePanelInput, fromScreen: boolean): boolean => {
+    const same = sideTalking !== null && sideTalking === personKey(person) && !chatOpen;
+    if (event.type === "toggle-chat") openSideTalk(person);
+    else if (event.type === "chat" && event.mode !== "plan" && (!fromScreen || talk.form !== "chat")) {
+      openSideTalk(person, {
+        ...(event.notice ? { notice: event.notice } : {}),
+        ...(event.openAsk || event.mode === "ask" ? { ask: true as const } : {}),
+        // 말풍선의 「모두 보기」다. 화면이 연 것은 어디를 볼지 화면이 이미 정했다.
+        ...(event.mode === "chat" && !fromScreen ? { latest: true as const } : {}),
+      });
+    } else if (same && (event.type === "press" || event.type === "summon")) openSideTalk(person);
+    else if (same && event.type === "pick") openSideTalk(person, { notice: event.notice });
+    else return false;
+    return true;
+  };
+
   /** 꺼낸 사령관에게서 일어난 일. */
   const runCommodoreTalk = (out: OutCommodore, event: AdmiralTalkEvent, anchor?: CompanionAnchor, holdsFocus = false): { readonly ok: true } => {
     const key = commodoreKey(out);
     const speaking = talkCommodore === key;
     if (event.type === "sent" || BESIDE_ADMIRAL.has(event.type)) {
+      if (sideTalking === key && !chatOpen) return { ok: true };
       if (speaking) return runTalk(event, { connectionId: out.connectionId });
       const { words } = stepAdmiralTalk({ ...ADMIRAL_TALK_AWAY, words: out.words }, event);
       // 콘솔에서 읽고 있는 답은 바탕화면에 다시 띄우지 않는다.
@@ -2793,7 +2969,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const isReadingCommodore = (key: string): boolean =>
-    viewedCommodore === key && talk.form === "chat" && !chatLeft && !mainWindowMinimized;
+    sideTalking === key && !chatOpen || viewedCommodore === key && talk.form === "chat" && !chatLeft && !mainWindowMinimized;
 
   const clearCommodoreTimer = (out: OutCommodore): void => {
     if (out.timer !== null) clearTimeout(out.timer);
@@ -2894,6 +3070,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
+    closeFlowPopup(false);
+    if (!openMode) {
+      // 두 번 누르면 퀵 입력이 두 칸으로 넓어지고, 거기서 한 번 더 누르면 접힌다.
+      if (talk.form === "quick" && talkCommodore === null) { openSideTalk({}); return { ok: true }; }
+      if (sideTalking === "" && !chatOpen) {
+        if (chatWindow?.isFocused()) closeSidePanel();
+        else openSideTalk({});
+        return { ok: true };
+      }
+    }
     // 이미 떠 있으면 제독의 자리를 다시 물을 것이 없다. 최소화한 채팅도 여기서 꺼낸다.
     if (hasOpenChat() || talk.form === "chat") return runAdmiralTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
     if (platform === "darwin") {
@@ -3241,12 +3427,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         direct: wasChatOpen ? false : (input.direct ?? true),
       };
       flowOpen = true;
+      if (talk.form !== "chat") {
+        openFlowPopup();
+        emitChatTargetChanged();
+        return { ok: true };
+      }
       const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
       runAdmiralTalk({ type: "flow" }, { connectionId, ...(anchor ? { anchor } : {}) });
       return { ok: true };
     },
 
     closeFlow(): { readonly ok: true } {
+      if (flowPopup) {
+        closeFlowPopup();
+        return { ok: true };
+      }
       if (!chatOpen || quitting || disposed) return { ok: true };
       flowRequestNonce += 1;
       pendingFlowRequest = { nonce: flowRequestNonce, action: "leave" };
@@ -3356,6 +3551,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     talk({ event, connectionId: requested, commodoreId, anchor: from }: CompanionTalkInput, fromScreen = false): { readonly ok: true } {
+      if (flowPopup && !fromScreen && event.type !== "ways" && event.type !== "sent" && !BESIDE_ADMIRAL.has(event.type)) {
+        // 팝업 밖을 누른 한 번은 팝업만 닫는다. 칩을 다시 누른 것도 같다.
+        if (event.type !== "outside" && event.type !== "shown") closeFlowPopup();
+        return { ok: true };
+      }
+      if (event.type === "flow" && talk.form !== "chat") {
+        if (requested === undefined || resolveAllowedConnectionId(requested) !== null) openFlowPopup();
+        return { ok: true };
+      }
       // 옆 패널의 「결정」으로 여는 퀵 입력도 제독 곁에 선다. 화면은 제독이 선 자리를 모른다.
       const anchor = from ?? (fromScreen && !chatOpen && sidePanel ? visibleOverlayAnchor() : undefined);
       const speaking = commodoreId !== undefined && requested !== undefined
@@ -3365,8 +3569,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (commodoreId !== undefined || speaking) {
         if (!speaking || !sessionActive || quitting || disposed) return { ok: true };
         clearPendingSelection();
-        // 퀵 입력의 카드에서 목표나 다른 사령관을 골랐다. 고른 대화를 그대로 콘솔로 넓힌다.
-        if (fromScreen && event.type === "chat") return runAdmiralTalk(event, { connectionId: speaking.connectionId });
+        if (resolveAllowedConnectionId(speaking.connectionId) !== null
+          && talksBeside(event, { commodore: { connectionId: speaking.connectionId, commodoreId: speaking.commodoreId } }, fromScreen)) return { ok: true };
         return runCommodoreTalk(speaking, event, anchor, event.type === "outside");
       }
       const connectionId = requested === undefined ? undefined : resolveAllowedConnectionId(requested);
@@ -3378,6 +3582,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
         liveOverlayAnchor = { ...anchor };
       }
+      if (talksBeside(event, {}, fromScreen)) return { ok: true };
       return runAdmiralTalk(event, {
         ...(connectionId !== undefined ? { connectionId } : {}),
         ...(anchor ? { anchor } : {}),
@@ -3523,6 +3728,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     toggleSidePanel({ commodore }: CompanionSidePanelInput): { readonly ok: true } {
       if (!sessionActive || quitting || disposed) return { ok: true };
+      if (flowPopup) {
+        closeFlowPopup();
+        return { ok: true };
+      }
       const out = commodore && outCommodores.get(commodoreKey(commodore));
       if (commodore && !out) return { ok: true };
       if (talk.form === "chat") {
@@ -3538,31 +3747,37 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         closeSidePanel();
         return { ok: true };
       }
-      clearSidePanelGone();
-      sidePanel = commodore ? { commodore } : {};
-      showSidePanel();
+      raiseSidePanel(commodore ? { commodore } : {});
       emitChatTargetChanged();
       emitStateChanged();
       return { ok: true };
     },
 
-    setSidePanel({ rects, width, close, gone, commodore }: CompanionSidePanelShape): { readonly ok: true } {
+    setSidePanel({ rects, width, close, gone, owner, talking, flow }: CompanionSidePanelShape): { readonly ok: true } {
+      if (flow) {
+        if (flow === "close") closeFlowPopup();
+        else finishFlowPopupClose();
+        return { ok: true };
+      }
+      if (talking !== undefined) {
+        // 그사이 닫았으면 늦게 온 소식이다.
+        sideTalking = sidePanel && talking ? personKey(talking) : null;
+        clearReadWords();
+        emitChatTargetChanged();
+        return { ok: true };
+      }
       if (close) {
         closeSidePanel();
         return { ok: true };
       }
-      if (commodore) {
-        if (!sidePanel) return { ok: true };
-        if (outCommodores.has(commodoreKey(commodore))) {
-          sidePanel = { commodore };
-          emitChatTargetChanged();
-          emitStateChanged();
-        } else if (resolveAllowedConnectionId(commodore.connectionId) !== null) {
-          previousFrontAppPid = null;
-          void Promise.resolve(deps.showMainWindow(commodore.commodoreId, undefined, commodore.connectionId)).catch((error: unknown) => {
-            deps.log?.(`companion side panel commodore open failed: ${error instanceof Error ? error.message : String(error)}`);
-          });
-        }
+      if (owner) {
+        if (talk.form === "chat" || (owner.commodore && resolveAllowedConnectionId(owner.commodore.connectionId) === null)) return { ok: true };
+        if (chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+        closeFlowPopup(false);
+        raiseSidePanel(owner);
+        focusPanel();
+        emitChatTargetChanged();
+        emitStateChanged();
         return { ok: true };
       }
       if (!sidePanelUp()) return { ok: true };

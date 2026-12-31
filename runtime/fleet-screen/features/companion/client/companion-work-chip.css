@@ -52,6 +52,17 @@
   pointer-events: auto;
 }
 
+/* 제독 곁의 플로우 칩. 일이 없어도 늘 있어서 조금 옅게 서고, 커서가 가까이 오거나 열려 있으면 또렷해진다. */
+.companion-flow-chip {
+  z-index: 2;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+}
+.companion-flow-chip[data-on] { opacity: 0.84; }
+.companion-flow-chip[data-on]:is([data-near], :hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.companion-flow-chip svg { display: block; }
+
 /* 작은 칩을 조금 빗나가도 눌린다. */
 .companion-work-chip::before {
   content: "";

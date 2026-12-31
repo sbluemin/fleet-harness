@@ -34,7 +34,10 @@ export function useConsoleChatBindings(
   visible = true,
   sendInPage = send,
 ): void {
-  const floating = useContext(WindowChatContext) !== null;
+  const windowChat = useContext(WindowChatContext);
+  const floating = windowChat !== null;
+  const popup = windowChat?.flowPopup?.open === true;
+  const popupHost = popup ? windowChat?.host : undefined;
   const world = useProvidedFeatureRegistry()?.theWorld;
   const companion = useOptionalScreenSlots()?.shell.companion;
   const returnFromFlow = useRef<(() => void) | null>(null);
@@ -94,8 +97,9 @@ export function useConsoleChatBindings(
       const status = server.connection.status.get();
       return status === "open" || status === "reconnecting";
     },
-    isShown: () => visible && form === "chat" && world?.getContext() !== "world",
+    isShown: () => popup || visible && form === "chat" && world?.getContext() !== "world",
     show: () => {
+      if (popup) return;
       const fromWorld = world?.getContext() === "world";
       returnFromFlow.current = !visible && !fromWorld ? captureDestination() : null;
       if (!visible || fromWorld) showConsoleChat();
@@ -104,11 +108,15 @@ export function useConsoleChatBindings(
       if (form !== "chat") send({ type: "flow" });
     },
     close: () => {
+      if (popupHost) {
+        popupHost.onSidePanel?.({ rects: [], width: 0, flow: "close" });
+        return;
+      }
       closeCommandBoard(server);
       const restore = returnFromFlow.current;
       returnFromFlow.current = null;
       if (restore) restore();
       else if (!returnToWorldFromFlow() && floating) send({ type: "close" });
     },
-  }), [floating, form, send, server, visible, world]);
+  }), [floating, form, popup, popupHost, send, server, visible, world]);
 }

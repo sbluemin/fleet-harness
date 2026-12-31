@@ -1,4 +1,4 @@
-import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { MountScreen, ScreenHandle, ScreenSlots } from "./index.js";
 
@@ -71,6 +71,8 @@ export interface CompanionChatTarget {
   readonly seat?: CompanionChatSeat | null;
   /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인. `commodoreId`가 없으면 제독이다. */
   readonly sidePanel?: CompanionSidePanelOwner | null;
+  readonly sideTalk?: CompanionSideTalkTarget | null;
+  readonly flowPopup?: CompanionFlowPopupTarget | null;
   /** `seq`가 늘면 그 주인의 대화가 콘솔에 섰을 때 우측 패널을 편다. `commodoreId`가 없으면 제독이다. */
   readonly openSidePanel?: { readonly seq: number; readonly commodoreId: string | null };
 }
@@ -86,8 +88,31 @@ export interface CompanionSidePanelShape {
   readonly width: number;
   readonly close?: true;
   readonly gone?: true;
-  /** 이 사령관의 패널로 바꿔 달라. */
+  /** 이 사람의 패널로 바꾸거나 열어 달라. 비어 있으면 제독이다. */
+  readonly owner?: SidePanelPerson;
+  /** 왼쪽 칸에서 지금 말하고 있는 사람. 바뀔 때만 싣는다. */
+  readonly talking?: SidePanelPerson | null;
+  /** 플로우 팝업을 사람이 닫았거나, 칩으로 다 돌아갔다. */
+  readonly flow?: "close" | "gone";
+}
+
+interface SidePanelPerson {
   readonly commodore?: { readonly connectionId: string; readonly commodoreId: string };
+}
+
+/** 왼쪽 칸에 패널 주인과의 대화를 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
+export interface CompanionSideTalkTarget {
+  readonly seq: number;
+  readonly notice?: AdmiralTalkNotice;
+  readonly ask?: boolean;
+  /** 마지막 답이 시작하는 자리를 보인다. */
+  readonly latest?: boolean;
+}
+
+/** 바탕화면 가운데에 뜨는 플로우. `from`은 커지며 나오고 돌아갈 칩의 가운데(창 왼쪽 위에서 잰 DIP)다. */
+export interface CompanionFlowPopupTarget {
+  readonly open: boolean;
+  readonly from: { readonly x: number; readonly y: number } | null;
 }
 
 export interface CompanionChatSeat {

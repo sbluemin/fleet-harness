@@ -688,26 +688,9 @@
   letter-spacing: inherit;
 }
 
-.companion-quick-words > button {
-  margin: 6px 0 0 -8px;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.companion-quick-words > button:hover { background: var(--wash-hover); color: var(--text-primary); }
-.companion-quick-words:focus-visible,
-.companion-quick-words > button:focus-visible { box-shadow: var(--focus-face); outline: none; }
-
 @media (forced-colors: active) {
   .companion-chat-shell[data-form="quick"] { border: 1px solid CanvasText; }
-  .companion-quick-words:focus-visible,
-  .companion-quick-words > button:focus-visible { outline: 2px solid Highlight; }
+  .companion-quick-words:focus-visible { outline: 2px solid Highlight; }
 }
 
 .companion-chat-card[data-form="quick"] > .companion-chat-empty { flex: none; }

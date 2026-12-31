@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { delegationHeadline } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -19,6 +19,7 @@ import {
   QUICK_ADMIRAL_BUBBLE_MAX,
   prepareQuickAdmiralMessages,
 } from "../../../../features/companion/client/quick-admiral-bubbles-model.js";
+import { useReadOnHover } from "../../../../features/companion/client/read-on-hover.js";
 import { useChromeState } from "../hooks/use-store.js";
 
 /** 카드 속 사령관과 목표는 채팅과 같이 이름을 풀고, 누르면 채팅이 그 상대로 펼쳐진다. */
@@ -100,7 +101,7 @@ export function CompanionQuickBubbles({
   );
 }
 
-/** 퀵 입력에 이어 보일 보고. 글은 처음부터 모두 보이고, 글에서 뺀 카드만 그 자리에서 펼친다. */
+/** 퀵 입력에 이어 보일 보고. 글은 처음부터 모두 보이고, 글에서 뺀 카드는 커서를 올리면 그 자리에서 펴진다. */
 function QuickText({ title, text, language, onSent }: {
   readonly title?: string;
   readonly text: string;
@@ -110,19 +111,24 @@ function QuickText({ title, text, language, onSent }: {
   const [full, setFull] = useState(false);
   const reply = useQuickReply(language, onSent);
   const plain = admiralReplyBody(text);
+  const hides = plain !== text.trim();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useReadOnHover(rootRef, { itemOf: () => hides ? "text" : null, reading: full ? "text" : null, onRead: (id) => setFull(id !== null), active: hides });
   return (
-    <div className="companion-quick-words" tabIndex={0} data-testid="companion-quick-words">
+    <div
+      ref={rootRef}
+      className="companion-quick-words"
+      tabIndex={0}
+      data-testid="companion-quick-words"
+      onFocus={(event) => { if (hides && event.target.matches(":focus-visible")) setFull(true); }}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) setFull(false); }}
+    >
       {title ? <p className="companion-quick-words-title">{title}</p> : null}
       {full ? (
         <QuickCards language={language}>
           <StreamedMarkdown text={text} streaming={false} className="markdown-body companion-quick-words-full" language={language} siteLinks openui onOpenUISend={reply.send} onOpenUIDraft={reply.draft} />
         </QuickCards>
       ) : plain ? <BriefMarkdown text={plain} /> : null}
-      {plain !== text.trim() ? (
-        <button type="button" aria-expanded={full} onMouseDown={(event) => event.preventDefault()} onClick={() => setFull((value) => !value)}>
-          {getAdmiralT(language)(full ? "admiral.quick.collapse" : "admiral.quick.expand")}
-        </button>
-      ) : null}
     </div>
   );
 }

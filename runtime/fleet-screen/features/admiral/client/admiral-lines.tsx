@@ -153,11 +153,17 @@ export function AdmiralOperationLine({ title, emoji, state, stateLabel, language
 }
 
 export function useOpenOperation() {
-  const panel = useAdmiralNavigation()?.activityPanel;
+  const nav = useAdmiralNavigation();
+  const panel = nav?.activityPanel;
+  const open = nav?.openOperation;
   return useCallback((taskId: string) => {
+    if (open) {
+      open(taskId);
+      return;
+    }
     openAdmiralRailOverview(undefined, taskId);
     panel?.setOpen(true);
-  }, [panel]);
+  }, [open, panel]);
 }
 
 function AdmiralTargetLine({ row, members, lines, language, receivedAt }: {

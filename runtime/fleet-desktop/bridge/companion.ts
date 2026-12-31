@@ -8,7 +8,7 @@
  */
 
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import { readAdmiralTalkEvent, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { readAdmiralTalkEvent, type AdmiralTalk, type AdmiralTalkEvent, type AdmiralTalkNotice } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
@@ -188,6 +188,8 @@ export interface CompanionStateSnapshot {
   readonly commodores?: readonly CompanionOutCommodore[];
   /** 바탕화면 오른쪽 끝에 켜 둔 패널. 닫혀 있으면 싣지 않는다. */
   readonly sidePanel?: CompanionSidePanelState;
+  /** 가운데에 플로우 팝업이 떠 있다. */
+  readonly flowPopup?: true;
 }
 
 /** `commodore`가 없으면 제독의 패널이다. */
@@ -211,8 +213,28 @@ export interface CompanionSidePanelShape {
   readonly close?: true;
   /** 다 물러났다. 창을 숨겨도 된다. */
   readonly gone?: true;
-  /** 패널에서 사령관을 골랐다. 바탕화면에 나와 있으면 그 사령관의 패널로 바꾸고, 아니면 콘솔에서 연다. */
-  readonly commodore?: CompanionCommodoreRef;
+  /** 이 사람의 패널로 바꾸거나 열어 달라. 바탕화면에 나와 있지 않아도 된다. */
+  readonly owner?: CompanionSidePanelInput;
+  /** 왼쪽 칸에서 지금 말하고 있는 사람. 바뀔 때만 싣는다. 아무와도 말하지 않으면 `null`이다. */
+  readonly talking?: CompanionSidePanelInput | null;
+  /** 플로우 팝업을 사람이 닫았거나(`close`), 칩으로 다 돌아갔다(`gone`). */
+  readonly flow?: "close" | "gone";
+}
+
+/** 왼쪽 칸에 패널 주인과의 대화를 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
+export interface CompanionSideTalk {
+  readonly seq: number;
+  readonly notice?: AdmiralTalkNotice;
+  /** 답을 기다리는 첫 질문으로 간다. */
+  readonly ask?: true;
+  /** 마지막 답이 시작하는 자리를 보인다. */
+  readonly latest?: true;
+}
+
+/** 가운데에 뜬 플로우. `from`은 커지며 나오고 돌아갈 칩의 가운데이고 창 왼쪽 위에서 잰다. 칩이 없으면 `null`이다. */
+export interface CompanionFlowPopup {
+  readonly open: boolean;
+  readonly from: { readonly x: number; readonly y: number } | null;
 }
 
 /** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */
@@ -281,6 +303,9 @@ export interface CompanionChatTarget {
   readonly seat?: { readonly seq: number; readonly vacant?: true; readonly ask?: true };
   /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인. `commodoreId`가 없으면 제독이다. */
   readonly sidePanel?: { readonly connectionId: string | null; readonly commodoreId?: string };
+  readonly sideTalk?: CompanionSideTalk;
+  /** 플로우 팝업이 떠 있거나 물러나는 중이다. */
+  readonly flowPopup?: CompanionFlowPopup;
   /** 콘솔이 열린 채 칩을 누를 때마다 `seq`가 는다. 그 주인의 대화가 콘솔에 섰을 때 우측 패널을 편다. */
   readonly openSidePanel?: { readonly seq: number; readonly commodoreId: string | null };
 }
@@ -667,9 +692,10 @@ function validateSidePanelShapeArgs(raw: unknown): CompanionSidePanelShape | nul
   if (!isPlainRecord(raw) || !isSpan(raw.width, MAX_ANCHOR_COORD)) return null;
   const rects = readShape(raw.rects, MAX_DECK_RECTS);
   if (!rects || (raw.close !== undefined && raw.close !== true) || (raw.gone !== undefined && raw.gone !== true)) return null;
-  const commodore = raw.commodore === undefined ? undefined : readCompanionCommodoreRef(raw.commodore);
-  if (commodore === null) return null;
-  return { rects, width: raw.width, ...(commodore ? { commodore } : {}), ...(raw.close ? { close: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+  const owner = raw.owner === undefined ? undefined : validateSidePanelArgs(raw.owner);
+  const talking = raw.talking === undefined || raw.talking === null ? raw.talking : validateSidePanelArgs(raw.talking);
+  if (owner === null || (talking === null && raw.talking !== null) || (raw.flow !== undefined && raw.flow !== "close" && raw.flow !== "gone")) return null;
+  return { rects, width: raw.width, ...(owner ? { owner } : {}), ...(talking !== undefined ? { talking } : {}), ...(raw.flow ? { flow: raw.flow } : {}), ...(raw.close ? { close: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {

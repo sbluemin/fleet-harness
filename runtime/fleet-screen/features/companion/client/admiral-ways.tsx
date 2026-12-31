@@ -231,7 +231,7 @@ export function AdmiralWays({ anchor, workArea, openWidth, lower = 0, ...props }
   /** 발밑에 다른 것이 있어 그만큼 내려선다. */
   readonly lower?: number;
 }) {
-  const width = admiralWaysWidth(1 + (props.onFlow ? 1 : 0) + (props.onConsole ? 1 : 0));
+  const width = admiralWaysWidth([props.onChat, props.onFlow, props.onConsole].filter(Boolean).length);
   const placement = useMemo<AdmiralWaysPlacement | null>(
     () => {
       if (!anchor) return null;

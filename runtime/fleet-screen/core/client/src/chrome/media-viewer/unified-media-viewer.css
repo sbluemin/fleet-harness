@@ -25,6 +25,23 @@
 /* Keep photographs on a dark surround in either appearance. Text follows the reading surface. */
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .media-viewer,
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] .media-viewer { --viewer-dark: var(--text-primary); }
+/* 바탕화면의 옆 칸과 플로우 팝업 안에서는 창을 덮지 않고 그 칸의 바탕과 글자색으로 선다. */
+.media-viewer[data-seated] {
+  --viewer-dark: var(--canvas-abyss) !important;
+  --viewer-ink: var(--text-primary);
+  --viewer-pad-x: 14px;
+  --titlebar-leading-width: 0px;
+  --titlebar-trailing-width: 0px;
+  position: absolute;
+  z-index: 1;
+  padding: var(--viewer-pad-y) var(--viewer-pad-x) !important;
+  background: var(--canvas-abyss);
+  backdrop-filter: none;
+}
+.media-viewer[data-seated] :is(.media-viewer-image, .media-viewer-text) { box-shadow: none; }
+/* 초점은 자판을 받으려고 칸 전체가 쥔다. 바탕을 밝히면 결과의 색이 달라 보인다. */
+.media-viewer[data-seated]:focus-visible { box-shadow: none; }
+
 /* Native desktop titlebar cutouts: clear macOS traffic lights on the left and Windows caption buttons on the right
    while keeping the image frame, step arrows, caption, and thumbnail strip centered in the viewport.
    When Fleet Browser docks on the right, `.console-area` collapses `--titlebar-trailing-width` to 0px automatically. */

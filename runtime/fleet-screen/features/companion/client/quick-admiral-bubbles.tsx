@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { useReadOnHover } from "./read-on-hover.js";
 
 import { getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
 import { ConversationMessageContents } from "../../execution/client/agent/chat/group/message-content.js";
@@ -6,7 +7,6 @@ import type { AgentConversationProps } from "../../execution/shared/chat-rendere
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import {
   QUICK_BUBBLE_WIDTH_PX,
-  flipsToExpand,
   resolveQuickBubbleExpansion,
   resolveQuickBubbleLayout,
   resolveQuickBubbleWideWidth,
@@ -61,6 +61,12 @@ function readBubbleRects(root: HTMLElement): Map<string, DOMRect> {
   const standing = bubblesIn(root).filter((el) => typeof el.getAnimations !== "function" || !el.getAnimations().some((animation) => "animationName" in animation));
   return new Map(standing.map((el) => [el.dataset.quickBubbleId!, el.getBoundingClientRect()]));
 }
+
+/** 이 자리의 말풍선. 접어서 잘린 것만 펼 수 있고, 이미 펼친 것은 그대로 읽는다. */
+const bubbleIdAt = (target: Element): string | null => {
+  const bubble = target.closest<HTMLElement>("[data-quick-bubble-id]");
+  return bubble && (bubble.dataset.expanded !== undefined || bubble.querySelector("[data-cut]")) ? bubble.dataset.quickBubbleId! : null;
+};
 
 const edges = (rects: readonly DOMRect[]): string => [
   Math.min(...rects.map((rect) => rect.left)),
@@ -195,7 +201,7 @@ function QuickBubbleItem({
   delayMs,
   expansion,
   source,
-  onToggle,
+  onRead,
   onHeight,
   onMeasure,
 }: {
@@ -212,11 +218,10 @@ function QuickBubbleItem({
     readonly narrowWidth: number;
     readonly wideWidth: number;
     readonly shift: number;
-    readonly narrowMax: number;
     readonly maxHeight: number;
   } | null;
   readonly source: QuickBubbleSource;
-  readonly onToggle: (id: string) => void;
+  readonly onRead: (id: string | null) => void;
   readonly onHeight: (id: string, height: number, maxLines: number) => void;
   readonly onMeasure: (size: ExpandedSize) => void;
 }) {
@@ -231,7 +236,7 @@ function QuickBubbleItem({
   const size = expansion?.size ?? null;
   const width = !expansion || !size ? undefined : size.wide ? expansion.wideWidth : expansion.narrowWidth;
 
-  // 그리기 전에 기본 폭으로 재 보고, 길거나 카드가 있으면 넓은 폭으로 다시 잰다. 한번 정한 폭은 접을 때까지 둔다.
+  // 폭이 바뀌면 줄이 다시 나뉘어 읽던 자리를 잃는다. 카드와 표가 든 말만 넓히고 나머지는 높이만 늘린다.
   useLayoutEffect(() => {
     const bubble = bubbleRef.current;
     const full = fullRef.current;
@@ -243,12 +248,8 @@ function QuickBubbleItem({
       full.style.width = `${px - BUBBLE_INLINE_PADDING_PX}px`;
       return bubble.offsetHeight;
     };
-    let wide = expansion.wideWidth > expansion.narrowWidth && (item.entry.streaming || WIDE_CONTENT_RE.test(item.entry.text));
-    let need = heightAt(wide ? expansion.wideWidth : expansion.narrowWidth);
-    if (!wide && need > expansion.narrowMax && expansion.wideWidth > expansion.narrowWidth) {
-      wide = true;
-      need = heightAt(expansion.wideWidth);
-    }
+    const wide = expansion.wideWidth > expansion.narrowWidth && WIDE_CONTENT_RE.test(item.entry.text);
+    const need = heightAt(wide ? expansion.wideWidth : expansion.narrowWidth);
     chromeRef.current = need - full.offsetHeight;
     onMeasure({ id: item.id, wide, need });
   });
@@ -300,14 +301,31 @@ function QuickBubbleItem({
 
   const isFirst = index === 0;
   const isLast = index === total - 1;
-  const showMore = expanded || truncated;
+  const readable = expanded || truncated;
 
-  /** 접혀서 보이지 않는 단추나 링크에 키보드로 닿으면 펼쳐서 보인다. */
+  /** 말풍선이나 그 안의 단추에 키보드로 닿으면 펴지고, 떠나면 돌아온다. */
   const handleFocus = (event: ReactFocusEvent<HTMLDivElement>): void => {
-    const body = bodyRef.current;
-    if (expanded || !body || event.target.getBoundingClientRect().top + body.scrollTop < body.getBoundingClientRect().bottom) return;
-    onToggle(item.id);
+    if (!expanded && truncated && event.target.matches(":focus-visible")) onRead(item.id);
   };
+  const handleBlur = (event: ReactFocusEvent<HTMLDivElement>): void => {
+    if (expanded && !event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) onRead(null);
+  };
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== "Escape" || !expanded || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onRead(null);
+  };
+  /** 넘친 글은 안에서 구른다. 아래에 더 있으면 끝을 흐려 알린다. */
+  const markMore = useCallback(() => {
+    const body = bodyRef.current;
+    body?.toggleAttribute("data-more", body.scrollHeight - body.clientHeight - body.scrollTop > 6);
+  }, []);
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const timer = window.setTimeout(markMore, EXPAND_MS + 40);
+    return () => window.clearTimeout(timer);
+  }, [expanded, markMore, size]);
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const target = event.target;
@@ -340,6 +358,10 @@ function QuickBubbleItem({
       data-last={isLast || undefined}
       data-streaming={item.entry.streaming || undefined}
       data-expanded={expanded || undefined}
+      {...(readable ? { tabIndex: 0, role: "group", "aria-label": speakerName } : {})}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+      onKeyDown={handleKeyDown}
       onClick={handleClick}
       style={{
         "--bubble-delay": `${initialDelayRef.current}ms`,
@@ -353,25 +375,12 @@ function QuickBubbleItem({
         className={expanded ? "companion-quick-bubble-scroll" : "companion-quick-bubble-body"}
         data-cut={!expanded && truncated || undefined}
         data-testid={expanded ? "companion-quick-bubble-full" : undefined}
-        onFocus={handleFocus}
+        onScroll={expanded ? markMore : undefined}
       >
         <div ref={fullRef} className="companion-quick-bubble-full group-chat-bubble-body" style={width ? { width: width - BUBBLE_INLINE_PADDING_PX } : undefined}>
           <QuickBubbleContents item={item} speakerName={showSpeaker ? speakerName : null} source={source} />
         </div>
       </div>
-      {showMore ? (
-        <button
-          type="button"
-          className="companion-quick-bubble-more"
-          data-testid="companion-quick-bubble-more"
-          aria-expanded={expanded}
-          // 쓰던 입력창이 초점과 커서를 그대로 쥐고 있게 한다. 키보드로는 여전히 닿는다.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onToggle(item.id)}
-        >
-          {getAdmiralT(source.language)(expanded ? "admiral.quick.collapse" : "admiral.quick.expand")}
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -424,6 +433,8 @@ function useExpandMotion(rootRef: RefObject<HTMLDivElement | null>, active: bool
     for (const animation of running.current) animation.cancel();
     running.current = [];
     const bubbles = bubblesIn(root);
+    // 접히는 동안에는 속이 상자를 채운다. 도착할 자리는 그 모습을 걷고 잰다.
+    for (const el of bubbles) delete el.dataset.resizing;
     const after = readBubbleRects(root);
     const settled = JSON.stringify([...after].map(([id, rect]) => [id, Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)]));
     // 움직이는 중에 다시 그렸을 뿐 도착할 자리가 같으면 남은 시간만 잇는다.
@@ -610,15 +621,15 @@ export function QuickAdmiralBubbleStack({
 
   const expandedIndex = expandedId === null || layout.visibleCount <= 0 ? -1 : messages.findIndex((message) => message.id === expandedId);
   const size = expandedSize?.id === expandedId ? expandedSize : null;
-  const flips = expandedIndex >= 0 && flipsToExpand(layout, size?.need ?? null);
-  const placement = flips ? (layout.placement === "above" ? "below" : "above") : layout.placement;
+  const { placement } = layout;
   const expansion = useMemo(() => expandedIndex < 0 ? null : resolveQuickBubbleExpansion({
-    budget: flips ? layout.oppositeHeight : layout.maxStackHeight,
+    placement,
+    budget: layout.maxStackHeight,
     heights,
     visibleCount: layout.visibleCount,
     index: expandedIndex,
     need: size?.need ?? null,
-  }), [expandedIndex, flips, heights, layout, size?.need]);
+  }), [expandedIndex, heights, layout, placement, size?.need]);
   const wideRoom = geometry ? resolveQuickBubbleWideWidth({ ...geometry, side }) : { width: QUICK_BUBBLE_WIDTH_PX, shift: 0 };
   const narrowWidth = geometry ? Math.min(QUICK_BUBBLE_WIDTH_PX, geometry.cardRight - geometry.cardLeft) : QUICK_BUBBLE_WIDTH_PX;
 
@@ -636,10 +647,12 @@ export function QuickAdmiralBubbleStack({
   const onMeasure = useCallback((next: ExpandedSize) => {
     setExpandedSize((prev) => prev && prev.id === next.id && prev.wide === next.wide && Math.abs(prev.need - next.need) < 1 ? prev : next);
   }, []);
-  const onToggle = useCallback((id: string) => {
+  const onRead = useCallback((id: string | null) => {
+    if (id === expandedId) return;
     setExpandedSize(null);
-    onExpandedChange(id === expandedId ? null : id);
+    onExpandedChange(id);
   }, [expandedId, onExpandedChange]);
+  useReadOnHover(rootRef, { itemOf: bubbleIdAt, reading: expandedId, onRead, active: hasMessages && !closing });
 
   // 새 말이 들어오거나 스트리밍 중 줄이 늘 때:
   // 1) 밀려난 오래된 말풍선은 직전 자리에 absolute로 남겨 위로 부드럽게 흩어지게 한다.
@@ -833,7 +846,7 @@ export function QuickAdmiralBubbleStack({
             delayMs={delayMs}
             expansion={expansion && item.id === expandedId ? { ...expansion, size, narrowWidth, wideWidth: wideRoom.width, shift: wideRoom.shift } : null}
             source={source}
-            onToggle={onToggle}
+            onRead={onRead}
             onHeight={onBubbleHeight}
             onMeasure={onMeasure}
           />

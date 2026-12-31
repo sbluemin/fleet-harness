@@ -1,60 +1,57 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { popupSurfaces } from "@fleet-console/ui/popup-layer";
-import type { CompanionSidePanelOwner, ScreenWindowHost } from "../../../../slots/index.js";
+import type { CompanionSidePanelOwner, CompanionSideTalkTarget, ScreenWindowHost } from "../../../../slots/index.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { AdmiralNavigationContext, type AdmiralNavigationOverrides } from "../../../../features/admiral/client/admiral-nav-context.js";
-import { useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
+import { openAdmiralRailOverview, useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
 import { serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { CommodoreObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel.js";
-import { clampUnit, evaluateCriticallyDampedSpring } from "../../../../features/commodore/client/commodore-objective-panel-spring.js";
+import { clampUnit } from "../../../../features/commodore/client/commodore-objective-panel-spring.js";
+import { setExpandedObjective } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
-import { useAvatarAccent } from "../../../../features/commodore/client/avatars/avatar-accent.js";
-import { openTaskforce } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { PanelFadeSwitch } from "../../../../features/commodore/client/panel-fade.js";
-import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
-import { AvatarContextPill } from "../../../../features/workbench/client/conversation/context-rail/avatar-context-pill.js";
-import { ContextRailHost } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
-import { ObjectiveContent } from "../../../../features/workbench/client/conversation/conversation-shell.js";
-import { ConversationDockHost } from "../../../../features/workbench/client/conversation/conversation-dock-height.js";
+import { closeStageView, openStageView, useActiveStageViewId } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
-import { useConsoleLocale } from "../i18n/index.js";
-import { useConsoleState } from "../hooks/use-store.js";
-import { useFeatureRegistry } from "../integration/feature-registry-context.js";
+import { closeUnifiedViewer, useViewerSeat } from "../chrome/media-viewer/unified-media-viewer-store.js";
+import { closeSettingsModal, openSettingsModal, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
+import { useConsoleLocale, useT } from "../i18n/index.js";
 import { findFleetObjective } from "../integration/fleet-read.js";
-import { objectiveRecordsIncludingNested } from "../integration/store.js";
 import { findServer, isFleetMachine, subscribeFleet, useFleetLead, useFleetMachines } from "../runtime/fleet.js";
 import { MachineScope } from "../runtime/machine-scope.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import { ConversationPresenceSurface, useScreenSlots } from "../runtime/screen-context.js";
-import type { ServerStore } from "../runtime/server-store.js";
-import { readReducedMotion } from "./companion-chat-seat.js";
-import { CommanderFace, FreshCommanderBody, useCommanderSession, useCompanionCommander } from "./companion-commander.js";
+import { createGlide } from "./desktop-glide.js";
+import { openInConsole, requestDesktopSide, sideOwnerKey, useDesktopSideRequest, type DesktopLeftView } from "./desktop-side-requests.js";
+import { DesktopSideTalk, type DesktopTalkNavigation, type DesktopTalkRequest } from "./desktop-side-talk.js";
 import { WindowChatContext } from "./window-chat-context.js";
+import "./companion-chat.css";
 import "./desktop-side-panel.css";
 
-/** 지휘관 대화 칸의 폭. */
+/** 왼쪽 칸에 대화가 설 때의 폭과, 결과가 설 때 넓어질 수 있는 폭. */
 const CHAT_WIDTH = 388;
+const FILE_WIDTH = 560;
+/** 두 칸 옆에 남겨 두는 뒤 화면. 이만큼도 남지 않으면 왼쪽 칸이 오른쪽 칸을 덮는다. */
+const BEHIND_WIDTH = 240;
 /** 숨어 있던 창이 화면에 오르기를 기다리는 한도. 먼저 움직이면 나오는 앞부분이 보이지 않는다. */
 const SHOW_LIMIT_MS = 400;
-const FRAME_LIMIT_SEC = 0.034;
 /** 입력창에서 펼친 목록과 메뉴, 떠 있는 상세. 열려 있으면 Esc는 그것들의 몫이다. */
-const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly, .avatar-context-surface:not([inert]), [data-modal-open=\"true\"]";
+const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], [data-modal-open=\"true\"]";
+const NO_TALK: DesktopTalkRequest = { seq: 0 };
 
-const ownerKey = (owner: CompanionSidePanelOwner): string => owner.commodoreId ?? "admiral";
-
-/** 바탕화면 오른쪽 끝의 패널. 콘솔의 우측 패널과 지휘관 대화를 그대로 세우고, 여기서는 바탕과 자리, 나오고 물러나는 움직임, 닫는 규칙만 맡는다. */
+/** 바탕화면 오른쪽 끝의 두 칸. 오른쪽은 그 사람의 일이고, 왼쪽은 지금 읽고 말하는 것 하나다. 안은 콘솔의 것 그대로이고, 여기서는 바탕과 자리, 나오고 물러나는 움직임, 닫는 규칙만 맡는다. */
 export function DesktopSidePanel() {
   const chat = useContext(WindowChatContext);
   if (!chat?.sideRoot || !chat.host.onSidePanel) return null;
-  return <SidePanelSlot owner={chat.sidePanel} root={chat.sideRoot} popupRoot={chat.sidePopupRoot} host={chat.host} suspended={chat.deck} onShape={chat.host.onSidePanel} />;
+  return <SidePanelSlot owner={chat.sidePanel} talk={chat.sideTalk} root={chat.sideRoot} popupRoot={chat.sidePopupRoot} host={chat.host} veiled={chat.veiled} suspended={chat.deck} onShape={chat.host.onSidePanel} />;
 }
 
 interface SlotProps {
+  readonly veiled: boolean;
   readonly owner: CompanionSidePanelOwner | null;
+  readonly talk: CompanionSideTalkTarget | null;
   readonly root: HTMLElement;
   readonly popupRoot: HTMLElement | null;
   readonly host: ScreenWindowHost;
@@ -77,137 +74,159 @@ function SidePanelSlot(props: SlotProps) {
   return shown ? createPortal(<SidePanel {...props} shown={shown} open={owner !== null && !props.suspended && !elsewhere} onGone={onGone} />, props.root) : null;
 }
 
-interface Slide {
-  readonly value: number;
-  readonly speed: number;
-  readonly target: number;
-}
-
-const STILL: Slide = { value: 0, speed: 0, target: 0 };
-
-function SidePanel({ owner, shown, open, root, popupRoot, host, onShape, onGone }: SlotProps & {
+type SidePanelProps = SlotProps & {
   readonly shown: CompanionSidePanelOwner;
   readonly open: boolean;
   readonly onGone: () => void;
-}) {
+};
+
+function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, onShape, onGone }: SidePanelProps) {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
+  const t = useT();
   const lead = useFleetLead();
   const machines = useFleetMachines();
   const admiral = useAdmiralSettled();
   const { shell } = useScreenSlots();
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const chatRef = useRef<HTMLDivElement | null>(null);
+  const leftRef = useRef<HTMLDivElement | null>(null);
+  const curtainRef = useRef<HTMLDivElement | null>(null);
+  const edgeRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [panelWidth, setPanelWidth] = useState(0);
-  /** 패널 왼쪽에 편 지휘관. 콘솔이 고른 대화와는 따로다. */
-  const [commander, setCommander] = useState<string | null>(null);
-  /** 접히는 동안 남겨 둔 지휘관. */
-  const [heldCommander, setHeldCommander] = useState<string | null>(null);
-  if (commander && commander !== heldCommander) setHeldCommander(commander);
+  const areaWidth = useSyncExternalStore(subscribeWidth, readWidth);
+  const key = sideOwnerKey(shown);
 
-  const key = ownerKey(shown);
-  // 상세를 떠나거나 주인이 바뀌면 그 상세에서 편 대화도 접는다.
-  const [chatOwner, setChatOwner] = useState(key);
-  if (chatOwner !== key) {
-    setChatOwner(key);
-    setCommander(null);
+  // ── 왼쪽 칸에 무엇이 서 있나 ──
+  /** 콘솔이 고른 대화와는 따로다. */
+  const [view, setView] = useState<DesktopLeftView | null>(null);
+  /** 접히는 동안 남겨 둔 것. */
+  const [heldView, setHeldView] = useState<DesktopLeftView | null>(null);
+  if (view && view !== heldView) setHeldView(view);
+  const [leftOwner, setLeftOwner] = useState(key);
+  if (leftOwner !== key) {
+    setLeftOwner(key);
+    // 지휘관 대화는 앞 주인의 상세에서 편 것이다. 사람과의 대화는 새 주인을 따라가고, 단체방은 그대로 읽는다.
+    if (view?.kind === "commander") setView(null);
   }
+  const [request, setRequest] = useState(NO_TALK);
+  const [heardTalk, setHeardTalk] = useState(0);
+  if (talk && talk.seq !== heardTalk) {
+    setHeardTalk(talk.seq);
+    setRequest(talk);
+    setView((current) => current?.kind === "talk" ? current : { kind: "talk" });
+  }
+  const showTalk = useCallback((quiet = false) => {
+    // 창이 센 번호와 겹치지 않게 음수로 센다.
+    setRequest((current) => ({ seq: Math.min(0, current.seq) - 1, ...(quiet ? { quiet } : {}) }));
+    setView((current) => current?.kind === "talk" ? current : { kind: "talk" });
+  }, []);
+  const [detail, setDetail] = useState<{ readonly objectiveId: string; readonly nonce: number } | null>(null);
+  const expand = useCallback((objectiveId: string) => {
+    if (shown.commodoreId) setExpandedObjective(shown.commodoreId, objectiveId);
+    else setDetail((current) => ({ objectiveId, nonce: (current?.nonce ?? 0) + 1 }));
+  }, [shown.commodoreId]);
+
+  const asked = useDesktopSideRequest();
+  const heardAsk = useRef(0);
+  useLayoutEffect(() => {
+    if (!asked || !owner || heardAsk.current === asked.nonce || sideOwnerKey(asked.owner) !== key) return;
+    heardAsk.current = asked.nonce;
+    if (asked.detail) expand(asked.detail);
+    if (asked.left?.kind === "talk") showTalk();
+    else if (asked.left) setView(asked.left);
+  }, [asked, expand, key, owner, showTalk]);
+
+  /** 결과는 대화 위에 서고, 닫으면 그 밑의 대화로 돌아간다. */
+  const { viewing, seatRef } = useViewerSeat(root);
+  const viewsFile = open && viewing;
+  const closeLeft = useCallback(() => {
+    if (viewing) closeUnifiedViewer();
+    else setView(null);
+  }, [viewing]);
+  useEffect(() => { if (!open && viewing) closeUnifiedViewer(); }, [open, viewing]);
+
+  // 왼쪽 칸에서 누구와 말하는지 알린다. 거기서 읽는 답은 캐릭터 곁에 다시 뜨지 않는다.
+  const talking = open && view?.kind === "talk";
+  const toldTalking = useRef<string | null>(null);
+  useEffect(() => {
+    const next = talking ? key : null;
+    if (toldTalking.current === next) return;
+    toldTalking.current = next;
+    const { connectionId, commodoreId } = shown;
+    onShape({ rects: [], width: 0, talking: next === null ? null : connectionId && commodoreId ? { commodore: { connectionId, commodoreId } } : {} });
+  }, [key, onShape, shown, talking]);
 
   // ── 자리와 움직임 ──
-  const commanderRef = useRef(commander);
-  const motion = useRef({ panel: STILL, chat: STILL, frame: 0, last: 0, widest: 0, told: "" });
-  const latest = useRef({ panelWidth, onShape, onGone, owner, open });
-  latest.current = { panelWidth, onShape, onGone, owner, open };
-
-  const draw = useCallback(() => {
-    const { panel, chat } = motion.current;
-    const box = boxRef.current;
-    const chatBox = chatRef.current;
-    if (!box || !chatBox) return;
-    const hidden = panel.value <= 0 && panel.target === 0;
-    box.style.visibility = hidden ? "hidden" : "visible";
-    box.style.transform = panel.value === 1 ? "" : `translate3d(${(1 - panel.value) * (latest.current.panelWidth + 24)}px, 0, 0)`;
-    box.style.opacity = String(clampUnit(panel.value * 3.3));
-    chatBox.style.width = `${chat.value * CHAT_WIDTH}px`;
-    chatBox.style.opacity = String(clampUnit(chat.value * 2));
-    chatBox.style.visibility = chat.value <= 0 && chat.target === 0 ? "hidden" : "visible";
-  }, []);
+  const covers = panelWidth > 0 && areaWidth - panelWidth - CHAT_WIDTH < BEHIND_WIDTH;
+  const chatWidth = Math.min(CHAT_WIDTH, areaWidth);
+  const fileWidth = covers ? chatWidth : Math.max(CHAT_WIDTH, Math.min(FILE_WIDTH, areaWidth - panelWidth - BEHIND_WIDTH));
+  const leftWidth = viewsFile ? fileWidth : view ? chatWidth : 0;
+  const geometry = useRef({ panelWidth, covers });
+  geometry.current = { panelWidth, covers };
+  const latest = useRef({ onShape, onGone, owner, open, leftWidth });
+  latest.current = { onShape, onGone, owner, open, leftWidth };
+  const told = useRef({ widest: 0, text: "" });
+  const [glides] = useState(() => {
+    const settled = (): void => settleRef.current();
+    return {
+      panel: createGlide([{
+        element: () => boxRef.current,
+        at: (value) => ({
+          transform: value === 1 ? "none" : `translate3d(${(1 - value) * (geometry.current.panelWidth + 24)}px, 0, 0)`,
+          opacity: clampUnit(value * 3.3),
+        }),
+      }], { surface: () => boxRef.current, onSettled: settled }),
+      // 칸은 오른쪽 칸 뒤에서 드러난다. 칸과 속을 반대로 옮겨, 드러나는 동안 글은 제자리에 있다.
+      left: createGlide([
+        { element: () => leftRef.current, at: (value) => ({ transform: `translate3d(${(1 - value) * FILE_WIDTH}px, 0, 0)`, opacity: 1 }) },
+        { element: () => curtainRef.current, at: (value) => ({ transform: `translate3d(${(value - 1) * FILE_WIDTH}px, 0, 0)` }) },
+        { element: () => edgeRef.current, at: (value) => ({ transform: `translate3d(${-value * FILE_WIDTH}px, 0, 0)` }) },
+      ], { surface: () => leftRef.current, onSettled: settled }),
+    };
+  });
+  useEffect(() => () => { glides.panel.dispose(); glides.left.dispose(); }, [glides]);
 
   /** 누를 수 있는 자리를 알린다. Windows는 창 모양 밖의 그림을 자르므로, 움직이는 동안에는 지나온 자리와 도착할 자리를 모두 넣는다. */
   const tell = useCallback((gone = false) => {
-    const now = motion.current;
-    const { panelWidth: wide } = latest.current;
+    const { panelWidth: wide, covers: over } = geometry.current;
+    const across = (left: number): number => over ? Math.max(wide, left) : wide + left;
+    const { open: opens, leftWidth: left } = latest.current;
     // 창이 화면에 오르기를 기다리는 동안 설 자리를 먼저 알린다. 그 밑에 선 캐릭터가 패널보다 먼저 비킨다.
-    const settled = (latest.current.open && wide > 0 ? 1 : now.panel.target) * (wide + (commanderRef.current ? CHAT_WIDTH : 0));
-    const current = now.panel.value > 0 ? wide + now.chat.value * CHAT_WIDTH : 0;
-    now.widest = now.frame ? Math.max(now.widest, settled, current) : settled;
+    const settled = opens && wide > 0 ? across(left) : 0;
+    const moving = glides.panel.moving() || glides.left.moving();
+    told.current.widest = moving ? Math.max(told.current.widest, settled, across(glides.left.value() * FILE_WIDTH)) : settled;
     const zoom = host.getZoomFactor?.() ?? 1;
-    const dip = (left: number, top: number, right: number, bottom: number): CompanionBounds[] => {
-      const x = Math.max(0, Math.floor(left * zoom));
-      const y = Math.max(0, Math.floor(top * zoom));
+    const dip = (x0: number, y0: number, right: number, bottom: number): CompanionBounds[] => {
+      const x = Math.max(0, Math.floor(x0 * zoom));
+      const y = Math.max(0, Math.floor(y0 * zoom));
       const width = Math.ceil(right * zoom) - x;
       const height = Math.ceil(bottom * zoom) - y;
       return width > 0 && height > 0 ? [{ x, y, width, height }] : [];
     };
     const area = root.getBoundingClientRect();
     const rects = gone ? [] : [
-      ...now.widest > 0 ? dip(area.width - now.widest, 0, area.width, area.height) : [],
+      ...told.current.widest > 0 ? dip(area.width - told.current.widest, 0, area.width, area.height) : [],
       ...popupSurfaces(popupRoot).flatMap((element) => {
-        const { left, top, right, bottom } = element.getBoundingClientRect();
-        return dip(left, top, Math.min(right, area.width), Math.min(bottom, area.height));
+        const { left: x, top, right, bottom } = element.getBoundingClientRect();
+        return dip(x, top, Math.min(right, area.width), Math.min(bottom, area.height));
       }),
     ];
     const shape = { rects, width: Math.round(settled * zoom), ...(gone ? { gone: true as const } : {}) };
     const text = JSON.stringify(shape);
-    if (text === now.told) return;
-    now.told = text;
+    if (text === told.current.text) return;
+    told.current.text = text;
     latest.current.onShape(shape);
-  }, [host, popupRoot, root]);
+  }, [glides, host, popupRoot, root]);
 
-  const run = useCallback(() => {
-    const now = motion.current;
-    const settle = (): void => {
-      now.frame = 0;
-      draw();
-      const gone = now.panel.target === 0 && latest.current.owner === null;
-      tell(gone);
-      if (now.chat.target === 0) setHeldCommander(null);
-      if (gone) latest.current.onGone();
-    };
-    if (readReducedMotion(undefined)) {
-      cancelAnimationFrame(now.frame);
-      now.panel = { value: now.panel.target, speed: 0, target: now.panel.target };
-      now.chat = { value: now.chat.target, speed: 0, target: now.chat.target };
-      settle();
-      return;
-    }
-    if (now.frame) {
-      tell();
-      return;
-    }
-    const step = (at: number): void => {
-      const elapsed = Math.min(FRAME_LIMIT_SEC, (at - now.last) / 1000);
-      now.last = at;
-      let moving = false;
-      for (const part of ["panel", "chat"] as const) {
-        const { value, speed, target } = now[part];
-        if (value === target && speed === 0) continue;
-        const next = evaluateCriticallyDampedSpring(value, speed, target, elapsed);
-        now[part] = next.settled ? { value: target, speed: 0, target } : { value: next.value, speed: next.velocity, target };
-        moving ||= !next.settled;
-      }
-      if (!moving) {
-        settle();
-        return;
-      }
-      draw();
-      now.frame = requestAnimationFrame(step);
-    };
-    now.last = performance.now();
-    now.frame = requestAnimationFrame(step);
-    tell();
-  }, [draw, tell]);
-  useEffect(() => () => cancelAnimationFrame(motion.current.frame), []);
+  const settleRef = useRef<() => void>(() => undefined);
+  settleRef.current = () => {
+    if (glides.panel.moving() || glides.left.moving()) return;
+    if (glides.left.target() === 0 && view === null) setHeldView(null);
+    const hidden = glides.panel.target() === 0;
+    const gone = hidden && latest.current.owner === null;
+    tell(gone);
+    if (gone) latest.current.onGone();
+  };
 
   // 패널의 폭은 콘솔에서처럼 사람이 끌어 정한다. 여기서는 재기만 한다.
   useLayoutEffect(() => {
@@ -232,51 +251,62 @@ function SidePanel({ owner, shown, open, root, popupRoot, host, onShape, onGone 
     };
   }, []);
 
-  // 창이 화면에 오른 뒤에 나온다. 닫는 것은 기다리지 않는다.
+  // 안쪽이 다 그려지고 창이 화면에 오른 뒤에 나온다. 닫는 것은 기다리지 않는다.
   const ready = panelWidth > 0;
   useLayoutEffect(() => {
-    const now = motion.current;
+    const { panel, left } = glides;
     if (!open) {
-      if (now.panel.target === 0 && now.panel.value === 0) {
-        if (owner === null) run();
-        else tell();
+      if (panel.target() === 0 && !panel.moving()) {
+        settleRef.current();
         return undefined;
       }
-      now.panel = { ...now.panel, target: 0 };
-      now.chat = { ...now.chat, target: 0 };
-      run();
+      left.to(0);
+      panel.to(0);
+      tell();
       return undefined;
     }
-    if (!ready || now.panel.target === 1) return undefined;
-    draw();
+    if (!ready || panel.target() === 1) return undefined;
     const start = (): void => {
-      now.panel = { ...now.panel, target: 1 };
-      now.chat = { ...now.chat, target: commanderRef.current ? 1 : 0 };
-      run();
+      left.to(latest.current.leftWidth / FILE_WIDTH);
+      panel.to(1);
+      tell();
     };
-    if (now.panel.value > 0) {
+    if (panel.moving()) {
       start();
       return undefined;
     }
+    if (latest.current.leftWidth > 0) left.place(latest.current.leftWidth / FILE_WIDTH);
+    panel.prime(1);
     tell();
-    return waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
-  }, [draw, open, owner, ready, run, tell]);
+    // 가린 창이 드러나면 이 자리로 다시 온다.
+    return veiled ? undefined : waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
+  }, [glides, open, owner, ready, tell, veiled]);
 
   useLayoutEffect(() => {
-    commanderRef.current = commander;
-    const now = motion.current;
-    const target = open && commander ? 1 : 0;
-    if (now.panel.target === 0 || now.chat.target === target) return;
-    now.chat = { ...now.chat, target };
-    run();
-  }, [commander, open, run]);
+    if (glides.panel.target() === 0) return undefined;
+    // 새로 여는 칸은 안쪽이 그려진 뒤에 드러난다. 이미 서 있으면 바로 넓히거나 접는다.
+    const start = (): void => {
+      glides.left.to(leftWidth / FILE_WIDTH);
+      tell();
+    };
+    if (leftWidth > 0 && glides.left.target() === 0 && !glides.left.moving()) {
+      glides.left.prime(leftWidth / FILE_WIDTH);
+      tell();
+      return waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
+    }
+    start();
+    return undefined;
+  }, [glides, leftWidth, tell]);
 
   // 폭을 끌거나 메뉴를 펼치면 누를 수 있는 자리가 바뀐다.
-  useLayoutEffect(() => { draw(); if (motion.current.panel.target === 1) tell(); }, [draw, panelWidth, tell]);
+  useLayoutEffect(() => {
+    glides.panel.refresh();
+    if (glides.panel.target() === 1) tell();
+  }, [areaWidth, covers, glides, panelWidth, tell]);
   useEffect(() => {
     if (!open) return undefined;
     let frame = 0;
-    const later = (): void => { frame ||= requestAnimationFrame(() => { frame = 0; if (motion.current.panel.target === 1) tell(); }); };
+    const later = (): void => { frame ||= requestAnimationFrame(() => { frame = 0; if (glides.panel.target() === 1) tell(); }); };
     const popups = new MutationObserver(later);
     if (popupRoot) popups.observe(popupRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
     globalThis.addEventListener("resize", later);
@@ -285,61 +315,82 @@ function SidePanel({ owner, shown, open, root, popupRoot, host, onShape, onGone 
       globalThis.removeEventListener("resize", later);
       cancelAnimationFrame(frame);
     };
-  }, [open, popupRoot, tell]);
+  }, [glides, open, popupRoot, tell]);
 
   // ── 닫는 규칙 ──
   const close = useCallback(() => onShape({ rects: [], width: 0, close: true }), [onShape]);
+  const hasLeft = view !== null || viewsFile;
   useEffect(() => {
     if (!open) return undefined;
-    // 패널보다 먼저 듣는다. 목록에서 누른 Esc가 패널을 닫지 않게 하고, 펴 둔 대화부터 접는다.
+    // 패널보다 먼저 듣는다. 목록에서 누른 Esc가 패널을 닫지 않게 하고, 펴 둔 왼쪽 칸부터 접는다.
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
-      if (!root.contains(document.activeElement) && document.activeElement !== document.body) return;
-      if ((popupRoot?.childElementCount ?? 0) > 0 || root.querySelector(OPEN_LISTS)) return;
+      if (!boxRef.current?.contains(document.activeElement) && document.activeElement !== document.body) return;
+      if ((popupRoot?.childElementCount ?? 0) > 0 || boxRef.current?.querySelector(OPEN_LISTS)) return;
+      // 결과는 확대와 편집을 먼저 물리고 스스로 닫힌다.
+      if (document.activeElement?.closest(".media-viewer")) return;
       const list = panelRef.current?.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]');
-      if (!commanderRef.current && !list) return;
+      if (!hasLeft && !list) return;
       event.preventDefault();
       event.stopPropagation();
-      if (commanderRef.current) setCommander(null);
+      if (hasLeft) closeLeft();
     };
     globalThis.addEventListener("keydown", onKeyDown, true);
     return () => globalThis.removeEventListener("keydown", onKeyDown, true);
-  }, [open, popupRoot, root]);
+  }, [closeLeft, hasLeft, open, popupRoot]);
+  const readsCommander = view?.kind === "commander";
   useEffect(() => {
     const panel = panelRef.current;
-    if (!commander || !panel) return undefined;
-    // 상세에서 목록으로 돌아가면 그 상세에서 편 대화도 접는다.
+    if ((!readsCommander && !viewsFile) || !panel) return undefined;
+    // 상세에서 목록으로 돌아가면 그 상세에서 편 대화와 결과도 접는다.
     const changes = new MutationObserver(() => {
-      if (panel.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]')) setCommander(null);
+      if (!panel.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]')) return;
+      if (readsCommander) setView(null);
+      if (viewsFile) closeUnifiedViewer();
     });
     changes.observe(panel, { subtree: true, attributes: true, attributeFilter: ["data-panel-mode"] });
     return () => changes.disconnect();
-  }, [commander]);
+  }, [readsCommander, viewsFile]);
 
-  // ── 패널에서 나가는 길 ──
-  const toggleCommander = useCallback((objectiveId: string) => setCommander((current) => current === objectiveId ? null : objectiveId), []);
-  const showCommodore = useCallback((commodoreId: string) => {
-    const server = serverOfCommodore(commodoreId) ?? lead;
-    if (server) onShape({ rects: [], width: 0, commodore: { connectionId: server.id, commodoreId } });
-  }, [lead, onShape]);
+  // ── 두 칸 사이를 오가는 길 ──
+  const toggleCommander = useCallback((objectiveId: string) => {
+    if (viewing) closeUnifiedViewer();
+    setView((current) => current?.kind === "commander" && current.objectiveId === objectiveId && !viewing ? null : { kind: "commander", objectiveId });
+  }, [viewing]);
+  const openPerson = useCallback((commodoreId: string | null) => {
+    if (viewing) closeUnifiedViewer();
+    const server = commodoreId === null ? null : serverOfCommodore(commodoreId) ?? lead;
+    if ((commodoreId ?? "admiral") === key) showTalk();
+    else requestDesktopSide(host, {
+      owner: { connectionId: server?.id ?? lead?.id ?? null, ...(commodoreId === null ? {} : { commodoreId }) },
+      left: { kind: "talk" },
+    });
+  }, [host, key, lead, showTalk, viewing]);
+  const openRoom = useCallback((id: string, seq?: number) => {
+    if (viewing) closeUnifiedViewer();
+    setView({ kind: "room", id, seq });
+  }, [viewing]);
+  const openDetail = useCallback((objectiveId: string) => {
+    const found = findFleetObjective(objectiveId);
+    const commodoreId = found?.item.commodoreId;
+    if (!shown.commodoreId || !commodoreId || commodoreId === shown.commodoreId) expand(objectiveId);
+    else requestDesktopSide(host, { owner: { connectionId: found.server.id, commodoreId }, detail: objectiveId });
+  }, [expand, host, shown.commodoreId]);
+  const talkNavigation = useMemo<DesktopTalkNavigation>(() => ({ openPerson, openRoom, openDetail, closeLeft }), [closeLeft, openDetail, openPerson, openRoom]);
   const companion = shell.companion;
-  // 태스크포스는 바탕화면에 서지 않는다. 고른 단체방을 그대로 콘솔에서 연다.
-  const openRoom = useCallback((taskforceId: string, seq?: number) => {
-    openTaskforce(taskforceId, seq === undefined ? {} : { requestSeq: seq });
-    host.onTalk({ type: "chat" });
-  }, [host]);
   const here = useMemo<InPlaceNavigation>(() => ({
     openObjective: toggleCommander,
-    openObjectiveDetail: ({ objectiveId }) => toggleCommander(objectiveId),
-    openCommodore: showCommodore,
+    openObjectiveDetail: ({ objectiveId }) => openDetail(objectiveId),
+    openCommodore: openPerson,
     openTaskforce: openRoom,
-  }), [openRoom, showCommodore, toggleCommander]);
+  }), [openDetail, openPerson, openRoom, toggleCommander]);
   const navigation = useMemo<AdmiralNavigationOverrides>(() => ({
     openObjective: toggleCommander,
-    openCommodore: showCommodore,
-    openTaskforce: openRoom,
-  }), [openRoom, showCommodore, toggleCommander]);
-  const areaWidth = useSyncExternalStore(subscribeWidth, readWidth);
+    openCommodore: (id) => openPerson(id),
+    openTaskforce: (id) => openRoom(id),
+    openOperation: (taskId) => openAdmiralRailOverview(true, taskId),
+    openPlanning: () => host.onTalk({ type: "planning", on: true }),
+  }), [host, openPerson, openRoom, toggleCommander]);
   const panelHost = useMemo<CommodorePanelHost>(() => ({
     open: true,
     setOpen: (next) => { if (!next) close(); },
@@ -349,48 +400,81 @@ function SidePanel({ owner, shown, open, root, popupRoot, host, onShape, onGone 
     areaWidth,
     widthKey: ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY,
     openObjective: toggleCommander,
-    openCommodore: showCommodore,
+    openCommodore: openPerson,
     openFlow: (searchQuery) => {
       void companion?.openFlow?.({ ...(shown.connectionId ? { connectionId: shown.connectionId } : {}), ...(shown.commodoreId ? { commodoreId: shown.commodoreId } : {}), searchQuery }).catch(() => undefined);
     },
-  }), [areaWidth, close, companion, showCommodore, shown, toggleCommander]);
+    detail,
+  }), [areaWidth, close, companion, detail, openPerson, shown, toggleCommander]);
 
-  // 「결정」과 「채팅에서 보고 보기」는 제독의 퀵 입력에서 이어진다.
-  const { requestedAsk, requestedReport, transcript, olderReports } = admiral;
+  // 「결정」과 「채팅에서 보고 보기」는 누른 곳 바로 왼쪽의 제독 대화에서 이어진다.
+  const { requestedAsk, requestedReport } = admiral;
   const heard = useRef({ ask: requestedAsk?.nonce ?? 0, report: requestedReport?.nonce ?? 0 });
   useEffect(() => {
     const ask = requestedAsk?.nonce ?? 0;
-    const report = requestedReport?.nonce ?? 0;
+    const report = requestedReport?.nonce ?? heard.current.report;
     const before = heard.current;
     heard.current = { ask, report };
-    if (!open) return;
-    if (requestedAsk && ask !== before.ask) {
-      host.onTalk({ type: "pick", notice: { kind: "ask", id: `${requestedAsk.delegationId}:${requestedAsk.askId}` } });
-    } else if (requestedReport && report !== before.report) {
-      const entry = [...transcript, ...olderReports ?? []].find(({ seq }) => seq === requestedReport.seq);
-      const id = entry?.kind === "text" ? entry.reportDelegationIds?.[0] : undefined;
-      host.onTalk(id ? { type: "pick", notice: { kind: "review", id } } : { type: "chat" });
-    }
-  }, [host, olderReports, open, requestedAsk, requestedReport, transcript]);
+    if (!open || shown.commodoreId || (ask === before.ask && report === before.report)) return;
+    // 그 자리로 옮기는 일은 대화가 한다. 입력창으로 초점을 옮기지 않는다.
+    showTalk(true);
+    if (viewing) closeUnifiedViewer();
+  }, [open, requestedAsk, requestedReport, showTalk, shown.commodoreId, viewing]);
+
+  // 로그인처럼 콘솔의 모델 화면이나 설정에서 하는 일은 여기에 세울 자리가 없다. 콘솔을 그 화면으로 연다.
+  const stageView = useActiveStageViewId();
+  const settings = useSettingsModal();
+  const before = useRef({ stageView, settings });
+  useEffect(() => {
+    const was = before.current;
+    before.current = { stageView, settings };
+    // 콘솔에서 열어 둔 채 닫은 화면은 새로 고른 것이 아니다.
+    if (!open || !(stageView !== null && stageView !== was.stageView) && !(settings.open && !was.settings.open)) return;
+    closeStageView();
+    closeSettingsModal();
+    openInConsole(host, () => {
+      if (stageView !== null) openStageView(stageView);
+      else openSettingsModal(settings.section);
+    });
+  }, [host, open, settings, stageView]);
 
   const readOwner = useCallback(() => shown.commodoreId
     ? serverOfCommodore(shown.commodoreId) ?? machines.find(({ id }) => id === shown.connectionId) ?? null
     : lead, [lead, machines, shown]);
   const machine = useSyncExternalStore(subscribeCommodoreList, readOwner, readOwner);
   const label = language === "ko" ? "바탕화면 옆 패널" : "Desktop side panel";
+  const closeLabel = t("common.close");
 
   return (
     <ConversationPresenceSurface.Provider value={open ? "companion" : null}>
       <InPlaceNavigationContext.Provider value={here}>
         <AdmiralNavigationContext.Provider value={navigation}>
           <CommodorePanelHostContext.Provider value={panelHost}>
-            <div ref={boxRef} className="desktop-side-panel" role="complementary" aria-label={label} inert={!open || undefined} data-testid="desktop-side-panel" data-owner={key} style={{ visibility: "hidden" }}>
-              <div ref={chatRef} className="desktop-side-chat" inert={!commander || undefined}>
-                <PanelFadeSwitch>
-                  {heldCommander ? <SideCommander key={heldCommander} objectiveId={heldCommander} language={language} onGone={() => setCommander(null)} /> : null}
-                </PanelFadeSwitch>
+            <div
+              ref={boxRef}
+              className="desktop-side-panel"
+              role="complementary"
+              aria-label={label}
+              inert={!open || undefined}
+              data-testid="desktop-side-panel"
+              data-owner={key}
+              data-left={viewsFile ? "file" : view?.kind}
+              data-covers={covers || undefined}
+              style={{ visibility: "hidden", width: panelWidth || undefined, "--desktop-left-width": `${FILE_WIDTH}px`, "--desktop-chat-width": `${chatWidth}px`, "--desktop-file-width": `${fileWidth}px` } as React.CSSProperties}
+            >
+              <div ref={edgeRef} className="desktop-side-edge" aria-hidden="true" />
+              <div ref={leftRef} className="desktop-side-left" inert={!hasLeft || undefined} style={{ visibility: "hidden" }}>
+                <div ref={curtainRef} className="desktop-side-curtain">
+                  <div className="desktop-side-chat" data-behind={viewsFile || undefined} inert={viewsFile || undefined}>
+                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={shown.commodoreId ?? null} request={request} language={language} visible={open && view !== null && !viewsFile} navigation={talkNavigation} /> : null}
+                    <button type="button" className="commodore-objective-panel-close-btn desktop-side-close" aria-label={closeLabel} title={closeLabel} data-testid="desktop-side-left-close" onClick={closeLeft}>
+                      <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
+                    </button>
+                  </div>
+                  <div ref={seatRef} className="desktop-side-file" />
+                </div>
               </div>
-              <div ref={panelRef} className="desktop-side-owner" style={panelWidth ? { width: panelWidth } : undefined}>
+              <div ref={panelRef} className="desktop-side-owner">
                 <PanelFadeSwitch>
                   <MachineScope key={key} machine={machine}>
                     {shown.commodoreId
@@ -412,59 +496,3 @@ function subscribeWidth(notify: () => void): () => void {
   globalThis.addEventListener("resize", notify);
   return () => globalThis.removeEventListener("resize", notify);
 }
-
-/** 지휘관 대화. 본문과 입력창, 위의 아바타와 이름표는 채팅창의 것 그대로다. 상대를 바꾸는 목록과 돌아가는 별은 두지 않는다. */
-function SideCommander({ objectiveId, language, onGone }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onGone: () => void }) {
-  const lead = useFleetLead();
-  const machine: ServerStore | null = findFleetObjective(objectiveId)?.server ?? lead;
-  return <MachineScope machine={machine}><SideCommanderBody objectiveId={objectiveId} language={language} onGone={onGone} /></MachineScope>;
-}
-
-function SideCommanderBody({ objectiveId, language, onGone }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onGone: () => void }) {
-  const state = useConsoleState();
-  const { objectiveRecordKinds } = useFeatureRegistry();
-  const commander = useCompanionCommander(objectiveId, language);
-  const session = useCommanderSession(commander);
-  const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
-  const record = objectiveRecordsIncludingNested(state).find(({ id }) => id === objectiveId) ?? null;
-  const [column, setColumn] = useState<HTMLDivElement | null>(null);
-  const memberId = state.nestedBodySelection[objectiveId] ?? null;
-  return (
-    <div ref={setColumn} className="desktop-side-commander companion-chat-body conversation-column companion-admiral has-partner has-avatar-header" style={accent ?? undefined}>
-      {commander && session ? (
-        <div className="companion-partner-host">
-          <div className="companion-partner conversation-avatar-header">
-            <span className="companion-partner-avatar"><span className="companion-partner-face"><CommanderFace commander={commander} size={80} /></span></span>
-            <AvatarContextPill session={session} avatarKey={objectiveRecordAvatarKey(objectiveId)} titleTone titleMark={<SwarmGlyph mode={commander.mode} />} />
-          </div>
-        </div>
-      ) : null}
-      <ContextRailHost scope={{ kind: "objective", objectiveId, bodyObjectiveId: memberId ?? objectiveId }} headerSessionId={session?.id} hidden>
-        <ConversationDockHost.Provider value={column}>
-          {record ? (
-            <ObjectiveContent
-              unified
-              bodyOnly
-              ownerId={commander?.commodoreId ?? null}
-              memberId={memberId}
-              state={state}
-              objectiveRecord={record}
-              language={language}
-              objectiveRecordKinds={objectiveRecordKinds}
-              onClose={onGone}
-              browserSurfaceOpen={false}
-              suppressContextRail
-              tools={noTools}
-            />
-          ) : (
-            <div className="conversation-body is-surface companion-commander-layer">
-              <FreshCommanderBody objectiveId={objectiveId} language={language} onGone={onGone} />
-            </div>
-          )}
-        </ConversationDockHost.Provider>
-      </ContextRailHost>
-    </div>
-  );
-}
-
-const noTools = () => null;

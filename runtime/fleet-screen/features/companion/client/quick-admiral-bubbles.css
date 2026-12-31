@@ -168,14 +168,15 @@
 /* 카드는 제 폭을 갖지 않아, 글이 짧으면 말풍선이 카드를 못 보일 만큼 좁아진다. */
 .companion-quick-bubble:not([data-expanded]):has(.openui, .diagram) { width: min(332px, 100%); }
 
-/* 펼친 말풍선. 글이 넘치면 안에서 구르고, 접기 단추는 늘 아래에 남는다. */
+/* 펼친 말풍선. 글이 넘치면 안에서 구른다. */
 .companion-quick-bubble[data-expanded] { max-width: none; }
 
-/* 접히는 동안 글은 도착할 폭으로 이미 나뉘어 있고, 단추는 줄어드는 상자의 아래 변을 따라간다. */
+/* 접히는 동안 글은 도착할 폭으로 이미 나뉘어 있다. 줄어드는 상자를 끝까지 채우다가 상자의 아래 변에서 잘린다. */
 .companion-quick-bubble[data-resizing] > .companion-quick-bubble-body {
-  flex: none;
+  flex: 1 1 auto;
   width: var(--quick-rest-width);
-  animation: companion-quick-bubble-read 180ms ease-out;
+  min-height: 0;
+  max-height: none !important;
 }
 
 /* 스크롤 막대는 글 옆 여백에 선다. */
@@ -185,7 +186,6 @@
   overflow: hidden auto;
   overscroll-behavior: contain;
   outline: none;
-  animation: companion-quick-bubble-read 180ms ease-out;
 }
 
 /* 상자가 자라는 동안 잠깐 넘치는 것은 스크롤이 아니다. */
@@ -194,10 +194,6 @@
 .companion-quick-bubble-scroll:focus-visible {
   border-radius: 6px;
   box-shadow: var(--admiral-deck-focus);
-}
-
-@keyframes companion-quick-bubble-read {
-  from { opacity: 0.25; }
 }
 
 .companion-quick-bubble-full { display: flow-root; }
@@ -219,31 +215,12 @@
 }
 .companion-quick-bubble-full .markdown-body :is(p, li) { color: inherit; }
 
-.companion-quick-bubble > :is(.companion-quick-bubble-body, .companion-quick-bubble-scroll):not(:last-child) { margin-bottom: 5px; }
-
-.companion-quick-bubble-more {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  margin: auto 0 -2px -6px;
-  padding: 2px 7px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: none;
-  color: var(--admiral-deck-mid);
-  font: inherit;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.4;
-  cursor: pointer;
+.companion-quick-bubble-scroll[data-more] {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 2lh), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 2lh), transparent);
 }
 
-.companion-quick-bubble-more:hover {
-  background: var(--admiral-deck-wash);
-  color: var(--admiral-deck-strong);
-}
-
-.companion-quick-bubble-more:focus-visible {
+.companion-quick-bubble:focus-visible {
   outline: none;
   box-shadow: var(--admiral-deck-focus);
 }
@@ -274,7 +251,7 @@
 }
 
 @media (forced-colors: active) {
-  .companion-quick-bubble-more:focus-visible {
+  .companion-quick-bubble:focus-visible {
     outline: 2px solid Highlight;
   }
 }

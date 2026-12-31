@@ -209,7 +209,7 @@ const PLAIN_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const NOTICE_ID = /^[\w:.-]{1,200}$/u;
 
-function readNotice(raw: unknown): AdmiralTalkNotice | null {
+export function readAdmiralTalkNotice(raw: unknown): AdmiralTalkNotice | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { kind, id } = raw as Record<string, unknown>;
   if (kind !== "approval" && kind !== "ask" && kind !== "review") return null;
@@ -223,7 +223,7 @@ export function readAdmiralTalkEvent(raw: unknown): AdmiralTalkEvent | null {
   if (typeof type !== "string") return null;
   if (PLAIN_EVENTS.has(type)) return { type } as AdmiralTalkEvent;
   if (type === "planning" || type === "ways") return typeof on === "boolean" ? { type, on } : null;
-  const notice = rawNotice === undefined ? undefined : readNotice(rawNotice);
+  const notice = rawNotice === undefined ? undefined : readAdmiralTalkNotice(rawNotice);
   if (notice === null) return null;
   if (type === "pick") return notice ? { type, notice } : null;
   if (type !== "chat") return null;
@@ -250,7 +250,7 @@ export function readAdmiralTalk(raw: unknown): AdmiralTalk {
     form,
     ways: value.ways === true,
     words: phase === "sent" || phase === "reply" || phase === "passed" ? { phase, seen: words?.seen === true } : null,
-    notice: readNotice(value.notice),
+    notice: readAdmiralTalkNotice(value.notice),
     openAsk: value.openAsk === true,
     openPlan: value.openPlan === true,
     openFlow: value.openFlow === true,

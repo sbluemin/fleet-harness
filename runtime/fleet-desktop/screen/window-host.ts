@@ -1,4 +1,4 @@
-import { readAdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { readAdmiralTalk, readAdmiralTalkNotice, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionChatHandle, CompanionChatTheme, ConnectionSlot, ScreenWindowHost } from "@fleet-console/screen/slots";
 import type {
@@ -73,6 +73,8 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
   const openSidePanel = asked && typeof asked === "object" && typeof asked.seq === "number" && Number.isSafeInteger(asked.seq)
     && (asked.commodoreId === null || typeof asked.commodoreId === "string") ? { seq: asked.seq, commodoreId: asked.commodoreId } : null;
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
+  const sideTalk = normalizeSideTalk(rec.sideTalk);
+  const flowPopup = normalizeFlowPopup(rec.flowPopup);
   const commodore = readCompanionCommodoreRef(rec.commodore);
   const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
   return {
@@ -92,6 +94,8 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
     ...(typeof rec.veil === "number" && Number.isSafeInteger(rec.veil) && rec.veil >= 0 ? { veil: rec.veil } : {}),
     ...(sidePanel ? { sidePanel } : {}),
     ...(openSidePanel ? { openSidePanel } : {}),
+    ...(sideTalk ? { sideTalk } : {}),
+    ...(flowPopup ? { flowPopup } : {}),
     ...(typeof rec.returned === "number" && Number.isSafeInteger(rec.returned) && rec.returned >= 0 ? { returned: rec.returned } : {}),
   };
 }
@@ -101,6 +105,21 @@ function normalizeSidePanel(raw: unknown): CompanionChatTarget["sidePanel"] | nu
   const { connectionId, commodoreId } = raw as Record<string, unknown>;
   if (commodoreId === undefined) return { connectionId: isValidConnectionId(connectionId) ? connectionId : null };
   return readCompanionCommodoreRef(raw);
+}
+
+function normalizeSideTalk(raw: unknown): CompanionChatTarget["sideTalk"] | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { seq, notice: rawNotice, ask, latest } = raw as Record<string, unknown>;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null;
+  const notice = readAdmiralTalkNotice(rawNotice);
+  return { seq, ...(notice ? { notice } : {}), ...(ask === true ? { ask } : {}), ...(latest === true ? { latest } : {}) };
+}
+
+function normalizeFlowPopup(raw: unknown): CompanionChatTarget["flowPopup"] | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { open, from } = raw as Record<string, unknown>;
+  const at = typeof from === "object" && from !== null ? from as Record<string, unknown> : null;
+  return { open: open === true, from: at && typeof at.x === "number" && typeof at.y === "number" ? { x: at.x, y: at.y } : null };
 }
 
 function normalizeSeat(raw: unknown): CompanionChatTarget["seat"] | null {

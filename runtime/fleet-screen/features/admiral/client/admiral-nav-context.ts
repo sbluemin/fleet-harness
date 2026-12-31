@@ -17,6 +17,8 @@ export interface AdmiralNavigationOverrides {
   readonly openCommodore?: ((commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => void) | undefined;
   readonly openObjective?: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
   readonly openTaskforce?: ((taskforceId: string) => void) | undefined;
+  /** 작전을 이 화면의 활동 패널에서 펼친다. 없으면 콘솔의 패널을 편다. */
+  readonly openOperation?: ((taskId: string) => void) | undefined;
   /** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. */
   readonly openPlanning?: (() => void) | undefined;
   /** 첫 화면 가운데의 제독에 갈래를 단다. */

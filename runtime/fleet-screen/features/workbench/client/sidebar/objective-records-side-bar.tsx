@@ -23,6 +23,9 @@ import { consumeSideBarAddTheater, getServerConsoleState, openOnboarding, subscr
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { resolveTheaterInboxAddress } from "../../../commodore/client/theaters/theater-contributions.js";
 import { openTheaterInbox } from "../../../commodore/client/theaters/theater-inbox/store.js";
+import { CommandBoardGlyph } from "../../../flow/client/command-board-glyph.js";
+import { toggleCommandBoard, useCommandBoardOpen } from "../../../flow/client/command-board-store.js";
+import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
 import type { SidebarRowNavigation } from "./sidebar-headers.js";
 import { UnifiedSidebarList } from "./unified-sidebar-sections.js";
@@ -348,6 +351,7 @@ export function ObjectiveRecordsSideBar({
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />
         {topEntries}
+        <FlowSidebarEntry compact={compact} />
         {lastTopEntries}
         {navTrailing}
       </div>
@@ -371,6 +375,29 @@ export function ObjectiveRecordsSideBar({
     </aside>
   );
   return sidebar;
+}
+
+/** 모든 사령관의 목표를 보는 플로우. ⌘B와 같은 것을 여닫는다. */
+function FlowSidebarEntry({ compact }: { readonly compact: boolean }) {
+  const t = useT();
+  useShortcutOverrides();
+  const open = useCommandBoardOpen();
+  const shortcut = shortcutCommandLabel("console.command-board");
+  const title = t("commandBoard.title");
+  return (
+    <button
+      type="button"
+      className={`side-bar-flow-entry${compact ? " is-compact" : ""}`}
+      aria-pressed={open}
+      aria-label={compact ? title : undefined}
+      title={shortcut ? `${title} (${shortcut})` : title}
+      data-testid="side-bar-flow-entry"
+      onClick={() => { toggleCommandBoard(); }}
+    >
+      <CommandBoardGlyph size={compact ? 16 : 15} />
+      {compact ? null : <span>{title}</span>}
+    </button>
+  );
 }
 
 /** 사령관이 없는 사이드바는 목록이 아니라 시작 화면이다 — 유령 행 하나로 빈 높이를 남기지 않고,

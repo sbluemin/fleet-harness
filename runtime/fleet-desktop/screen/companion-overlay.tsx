@@ -80,6 +80,7 @@ export interface CompanionOverlayBootstrapData {
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
   readonly sidePanel?: CompanionSidePanelState | undefined;
+  readonly flowPopup?: true | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -102,6 +103,7 @@ export interface CompanionStateChangedPayload {
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
   readonly sidePanel?: CompanionSidePanelState | undefined;
+  readonly flowPopup?: true | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -527,6 +529,7 @@ export function mountCompanionOverlayDocument(
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
           sidePanel: crew.admiralPanel(),
+          flowPopup: payload.flowPopup === true,
           talk: shownTalk(),
           destination: destination(),
           flight,
