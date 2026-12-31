@@ -72,6 +72,7 @@ export interface StreetlampPoleAnchor {
 
 export interface MeadowSceneHandle {
   readonly group: Group;
+  readonly nightEffects: readonly Object3D[];
   readonly streetlampAnchors: readonly Vector3[];
   readonly streetlampPoles: readonly StreetlampPoleAnchor[];
   readonly lampGroundAnchors: readonly Vector3[];

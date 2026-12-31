@@ -1,4 +1,4 @@
-import { Box3, type BufferGeometry, type Camera, Frustum, InstancedMesh, type Material, Matrix4, Mesh } from "three";
+import { Box3, type BufferGeometry, type Camera, Frustum, InstancedMesh, Material, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Texture } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 const box = new Box3();
@@ -17,8 +17,13 @@ export function useBoxBounds(mesh: Mesh): void {
 /** 같은 재질의 정적 부품을 한 번에 그리되, 시야 밖 양 끝은 정점 처리도 건너뛴다.
  * 그림자와 본화면은 서로 다른 시야이므로 그리기 직전에 각자 범위를 정한다. */
 export function staticBatch(parts: BufferGeometry[], material: Material): Mesh {
+  // 텍스처도 별도 셰이더도 없는 정점 채색 부품은 UV를 합치거나 GPU에 올릴 필요가 없다.
+  const painted = (material instanceof MeshBasicMaterial || material instanceof MeshStandardMaterial)
+    && material.onBeforeCompile === Material.prototype.onBeforeCompile
+    && !Object.values(material).some(value => value instanceof Texture);
   let offset = 0;
   const ranges = parts.map(part => {
+    if (painted) part.deleteAttribute("uv");
     part.computeBoundingBox();
     const start = offset;
     offset += part.index?.count ?? part.getAttribute("position").count;
