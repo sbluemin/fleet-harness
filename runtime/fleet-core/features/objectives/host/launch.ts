@@ -856,7 +856,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     deliveryMusters.add(objectiveId);
     try { return await musterClaimed(objectiveId, scope, proceed); } finally { deliveryMusters.delete(objectiveId); }
   });
-  const musterClaimed = async (objectiveId: string, scope?: (current: Objective) => ReadonlySet<string>, proceed: () => boolean = () => true): ReturnType<LaunchService["muster"]> => {
+  const musterClaimed = async (objectiveId: string, scope?: (current: Objective) => ReadonlySet<string>, proceed?: () => boolean): ReturnType<LaunchService["muster"]> => {
+    const superseded = () => !!proceed && !proceed();
     let current = objective(objectiveId);
     if (current.planning) throw new ObjectiveStoreError("planning_only");
     if (current.criteriaProposals.length) throw new ObjectiveStoreError("criteria_pending");
@@ -922,10 +923,11 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       while (used.has(session)) session = memberSession(current.id, current.commander.sessionName, ++number);
       // launch 가 없으면 이번 소집의 라우팅 자리로 띄운다. 선택은 비워 두고, 자리가 없으면 그 구성원만 실패한다.
       // 라우팅 판단을 기다리는 사이 사람이 고른 모델이 있으면 그 선택이 라우팅 자리보다 앞선다 — 소집 전 스냅샷이 아니라 지금 값을 읽는다.
+      const selected = store.storedMember(objectiveId, member.id);
       const chosen = (objective(objectiveId).members.find((candidate) => candidate.id === member.id) ?? member).launch;
       const seat = chosen ? presetOf(chosen) : routed?.(member.id);
       if (!seat?.model) { members.push({ id: member.id, role: member.role, session, objectiveId: sessionId, state: "failed", error: "gateway_models_unavailable" }); continue; }
-      if (!proceed()) { members.push({ id: member.id, role: member.role, session, objectiveId: sessionId, state: "failed", error: "delivery_superseded" }); continue; }
+      if (superseded()) { members.push({ id: member.id, role: member.role, session, objectiveId: sessionId, state: "failed", error: "delivery_superseded" }); continue; }
       const preset = presetOf(seat);
       // 앞선 기동을 기다리는 동안 바뀐 허용값도 이번 기동부터 반영한다.
       // 새 구성원은 지휘관의 뷰와 무관하게 채팅으로 뜬다. 이미 있는 구성원의 뷰는 바꾸지 않는다.
@@ -952,12 +954,21 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       }
       rememberLanguage(launchedId, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en");
       store.memberLaunchState(objectiveId, member.id, { next: null });
+      // 전달하려는 소집은 목표 잠금 밖에서 돈다. 기록이 서기 전에 바뀐 모델은 저장만 됐으므로 열기 전에 지금 선택을 적용한다.
+      // 기록이 선 뒤의 변경은 그 요청이 스스로 적용한다. 개시의 소집은 이미 잠금 안일 수 있어 여기서 다시 잡지 않는다.
+      if (proceed) await orderedObjectiveRequest(objectiveId, async () => {
+        const latest = store.storedMember(objectiveId, member.id);
+        if (!latest || sameLaunch(latest.launch, selected?.launch)) return;
+        try { await reserve(objectiveId, member.id, latest.launch ?? null, selected ?? {}); }
+        // 거절된 사유는 reserve가 남긴다. 보드는 실제로 도는 선택으로 되돌린다.
+        catch { store.memberLaunchState(objectiveId, member.id, { launch: selected?.launch ?? null, launchBy: selected?.launchBy ?? "human" }); }
+      });
       try {
         const prepare = ctx.consoleControl?.prepareChat;
         if (!prepare) throw new ObjectiveStoreError("capability_unavailable");
-        if (!proceed()) throw new ObjectiveStoreError("delivery_superseded");
+        if (superseded()) throw new ObjectiveStoreError("delivery_superseded");
         await prepare(launchedId);
-        if (!proceed()) {
+        if (superseded()) {
           // 완료·중지의 정리는 아직 열리던 채팅을 놓쳤을 수 있다. 맡길 말이 없으니 바로 거둔다.
           await ctx.consoleControl?.disposeChat?.(launchedId, { ifIdle: true }).catch(() => undefined);
           throw new ObjectiveStoreError("delivery_superseded");

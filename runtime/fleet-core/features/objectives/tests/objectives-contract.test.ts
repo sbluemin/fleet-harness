@@ -4158,10 +4158,13 @@ describe("Objectives contract", () => {
       // The host reports a queued message its chat gave up without handing to the child.
       const giveUp = new Map<string, () => void>();
       const request = control.request.bind(control);
-      control.request = (input, canDeliver, onUndelivered) => { if (input.kind === "send" && onUndelivered) giveUp.set(input.display!, onUndelivered); return request(input, canDeliver, onUndelivered); };
+      let launching = false;
+      control.request = (input, canDeliver, onUndelivered) => { if (input.kind === "launch" && input.childSessionId === slow) launching = true; if (input.kind === "send" && onUndelivered) giveUp.set(input.display!, onUndelivered); return request(input, canDeliver, onUndelivered); };
       const received = (sessionId: string, text: string) => h.deliveries.filter((entry) => entry.objectiveId === sessionId && entry.display === text).length;
       const row = (text: string) => h.store.messages(id).find((message) => message.text === text)?.delivery;
-      return { ...h, id, fast, slow, open, giveUp, received, row, opening: () => vi.waitFor(() => { expect(opening).toBe(true); }) };
+      // The launch request is out with the settings it read, and the host has not created the record yet.
+      const launched = async () => { while (!launching) await Promise.resolve(); expect(h.objectiveRecords.get(slow)).toBeUndefined(); };
+      return { ...h, id, fast, slow, open, giveUp, received, row, launched, opening: () => vi.waitFor(() => { expect(opening).toBe(true); }) };
     };
 
     const x = await setup("Slow open");
@@ -4185,7 +4188,7 @@ describe("Objectives contract", () => {
     for (const step of ["stop", "complete", "remove", "remove-unlaunched"] as const) {
       const y = await setup(step);
       const waiting = y.launch.relay(y.id, y.slow, "late");
-      if (step === "remove-unlaunched") while (y.row("late") !== "held") await Promise.resolve();
+      if (step === "remove-unlaunched") await y.launched();
       else await y.opening();
       if (step === "stop") await y.launch.stop(y.id);
       else if (step === "complete") await y.launch.complete(y.id);
@@ -4200,6 +4203,20 @@ describe("Objectives contract", () => {
       else await y.launch.reopen(y.id);
       await vi.waitFor(() => { expect(y.row("late"), step).toBe("next_turn"); }, { timeout: 3_000 });
       expect(y.received(y.slow, "late"), step).toBe(1);
+    }
+
+    // A model picked while the member is being launched or opened is the one its first message runs on.
+    for (const step of ["launching", "opening"] as const) {
+      const z = await setup(`model ${step}`);
+      const waiting = z.launch.relay(z.id, z.slow, "late");
+      if (step === "launching") await z.launched();
+      else await z.opening();
+      await z.launch.memberPatched(z.id, z.slow, { launch: { mode: "model", model: "opus[1m]", effort: "high" } });
+      z.open();
+      expect((await waiting).delivery, step).toBe("next_turn");
+      expect(z.ctx.consoleControl!.coordinates!(z.slow), step).toMatchObject({ model: "opus[1m]", effort: "high", pending: null });
+      expect(z.store.storedMember(z.id, z.slow), step).toMatchObject({ launch: { model: "opus[1m]", effort: "high" } });
+      expect(z.received(z.slow, "late"), step).toBe(1);
     }
   }, 15_000);
 
