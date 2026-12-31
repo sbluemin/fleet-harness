@@ -321,6 +321,8 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
     const later = (): void => { frame ||= requestAnimationFrame(measure); };
     const changes = new MutationObserver(later);
     changes.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-open", "data-drag", "data-sail", "data-admiral-deck-hit"] });
+    // 첨부를 크게 보는 뷰어와 메뉴는 갑판 밖의 팝업 뿌리에 선다.
+    if (popupRoot.current) changes.observe(popupRoot.current, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
     const sizes = new ResizeObserver(later);
     sizes.observe(root);
     for (const element of root.querySelectorAll("[data-admiral-deck-hit]")) sizes.observe(element);
@@ -333,7 +335,7 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
       window.clearTimeout(quiet);
       cancelAnimationFrame(frame);
     };
-  }, [onDeck, open, place, rects, zoom]);
+  }, [onDeck, open, place, popupRoot, rects, zoom]);
   const status = useSlotValue(store.connection.status);
   const lost = status === "closed" || status === "unauthorized" || status === "incompatible";
   useEffect(() => { if (open && lost) onTalk({ type: "planning", on: false }); }, [lost, onTalk, open]);
