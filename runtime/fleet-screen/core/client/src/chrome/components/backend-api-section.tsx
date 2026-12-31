@@ -9,6 +9,7 @@ import type { ApiCatalogEntry } from "../../integration/types.js";
 import { useMachine } from "../../runtime/machine-scope.js";
 
 import { SettingsHelp } from "./settings-help.js";
+import "./backend-api-mobile.css";
 
 /**
  * 카탈로그는 선언된 라우트가 늘수록 길어지기만 했다 — 190개를 모두 펼친 채 열려 14화면을
