@@ -10,7 +10,7 @@ import { getFleetMachines, onEveryMachine, subscribeFleet, useFleetLead } from "
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getServerAttentionSnapshot, subscribeServerAttention } from "../../../core/client/src/runtime/server-attention.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { commodoreListFailed, commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../../commodore/client/commodore-list.js";
+import { readCommodoreList, readLastCommodoreList, subscribeCommodoreList } from "../../commodore/client/commodore-list.js";
 import { readAllObjectives, subscribeObjective } from "../../objectives/client/objectives-state.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
 
@@ -57,17 +57,13 @@ function keep<T>(held: WeakMap<object, { readonly inputs: readonly unknown[]; re
   return value;
 }
 
-/** 사령관 목록을 아직 못 읽었다. 첫 읽기가 실패해도 그렇다. 한 번 읽은 목록은 다음 읽기가 실패해도 남아 있어 그대로 쓴다. */
-const lacksList = (server: ServerStore): boolean =>
-  !commodoreListLoaded(server) || (commodoreListFailed(server) && readCommodoreList(server).length === 0);
-
 function readMachine(server: ServerStore | null, lead: ServerStore | null, source: ObjectiveClusterSource): FlowMachine {
   const off = server !== null && isOut(server, lead);
-  const lacking = server !== null && lacksList(server);
-  const listed = readCommodoreList(server);
-  const named = lacking ? getServerAttentionSnapshot(server).roster : null;
-  const roster = keep(rosters, server ?? DETACHED, [lead, off, lacking, listed, named], () => {
-    const known = lacking ? rosterRows(server) : listed;
+  // 목록을 한 번도 받지 못한 머신만 명부로 대신한다. 빈 목록을 받았으면 다음 읽기가 실패해도 비어 있다.
+  const listed = server ? readLastCommodoreList(server) : readCommodoreList(null);
+  const named = server && !listed ? getServerAttentionSnapshot(server).roster : null;
+  const roster = keep(rosters, server ?? DETACHED, [lead, off, listed, named], () => {
+    const known = listed ?? (server ? rosterRows(server) : []);
     return { server, lead: server === null || server === lead, off, commodores: off ? known.map((row) => ({ ...row, run: NO_RUN })) : known };
   });
   const objectives = off ? NO_OBJECTIVES : readAllObjectives(server);
@@ -115,7 +111,7 @@ export function useFlowMachines(): readonly FlowMachine[] {
       onEveryMachine((server) => {
         const own = [
           subscribeCommodoreList(listener, server), subscribeServerConsoleState(server, listener),
-          subscribeServerAttention(server, () => { if (lacksList(server)) listener(); }),
+          subscribeServerAttention(server, () => { if (readLastCommodoreList(server) === null) listener(); }),
           server.subscribeStatus(listener), server.connection.label.subscribe(listener),
         ];
         return () => { for (const off of own) off(); };
