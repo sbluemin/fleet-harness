@@ -182,6 +182,7 @@ export function createMeadowScene(
 
   return {
     group: ctx.core.root,
+    nightEffects: [ctx.ambient.fireflyInstanced, ctx.landmarks.lighthouseBeamPivot],
     streetlampAnchors: ctx.architecture.streetlampAnchors,
     streetlampPoles: ctx.architecture.streetlampPoles,
     lampGroundAnchors: ctx.architecture.lampGroundAnchors,

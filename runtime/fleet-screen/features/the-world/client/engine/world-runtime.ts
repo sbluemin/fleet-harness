@@ -5231,11 +5231,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const tier1: Object3D[] = [];
     const tier2Map = new Map<string, Object3D>();
 
+    // 블룸을 준비하는 동안에도 노을의 반딧불이와 등대는 직접 렌더에 먼저 나타난다.
+    const backgroundEffects = new Set<Object3D>([skyLighting.group, livingWorkflowFx.group, ...meadow.nightEffects]);
     // 날씨와 작업 알림은 입력 없이도 갑자기 켜진다. 그 밖의 숨은 가지는
     // 지역·모델별 예열이나 Three.js의 첫 사용 시점까지 프로그램을 잡아 두지 않는다.
     const visit = (obj: Object3D, parentVisible: boolean, warmHidden: boolean): void => {
       const effectiveVisible = parentVisible && obj.visible;
-      const includeHidden = warmHidden || obj === skyLighting.group || obj === livingWorkflowFx.group;
+      const includeHidden = warmHidden || backgroundEffects.has(obj);
       if (!effectiveVisible && !includeHidden) return;
       const renderable = obj as Object3D & {
         readonly isMesh?: boolean;
