@@ -1593,7 +1593,7 @@ html[data-view-mode="mobile"] .app-toast-action {
    아래 6px 는 DOM 뒤의 첫 행과 겹치므로 그 행보다 위에 세워 히트를 가져온다 — 그 행의 히트는 위 6px 만큼 줄어든다. */
 .mobile-conv-section.is-fold button { z-index: 1; display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -12px 0; color: var(--m-text-muted); --pr-inset: 0 -8px; }
 .mobile-conv-attention { margin: 2px 12px 6px; overflow: hidden; background: var(--m-surface); border-radius: 18px; }
-:root[data-mobile-scheme="light"] .mobile-conv-attention { border: 1px solid var(--m-hairline-strong); }
+:root[data-mobile-scheme="light"] :is(.mobile-conv-attention, .admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn, .admiral-request > summary) { border: 1px solid var(--m-hairline-strong); }
 .mobile-conv-attention .mobile-conv-row { min-height: 64px; padding: 8px 14px; }
 .mobile-conv-attention > :not(:first-child) { border-top: 1px solid var(--m-hairline); }
 
