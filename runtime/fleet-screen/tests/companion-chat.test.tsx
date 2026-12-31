@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { expectObjectivePanelReturn } from "./objective-panel.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -152,6 +153,9 @@ function nextTarget(from: CompanionChatTarget, event: AdmiralTalkEvent, connecti
   return { talk: next, connectionId, card: from.card, ...(next.form === "deck" ? { deck: DECK_PLACE } : {}) };
 }
 const DECK_PLACE = { area: { x: 0, y: 0, width: 1200, height: 800 }, anchor: null };
+
+/** The suite stubs getComputedStyle with inline styles only. */
+const realComputedStyle = globalThis.getComputedStyle;
 
 function openTarget(connectionId: string, event: AdmiralTalkEvent = { type: "chat" }): CompanionChatTarget {
   return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId, card: { x: 28, y: 22, width: 460, height: 620 } }, event);
@@ -1933,6 +1937,31 @@ describe("mountScreen in a floating window", () => {
     } finally {
       measured.mockRestore();
       laidOut.mockRestore();
+    }
+  });
+
+  it("leaves the Console top row draggable under the closed desktop side panel", async () => {
+    // Electron joins drag and no-drag boxes in document order, even where clicks pass through. A later no-drag box
+    // over the whole window takes every drag strip before it away. jsdom drops the property, so read it as a variable.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(`${import.meta.dirname}/../core/client/src/app/desktop-side-panel.css`, "utf8").replaceAll("-webkit-app-region", "--app-region");
+    document.head.append(style);
+    try {
+      const { connection } = createCompanionFixture({ admiral: true });
+      const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
+      act(() => { handle = mountScreen(root, slots, { initialTarget: openTarget("home"), onTalk: tell, onSidePanel: vi.fn() }); });
+      await flushUi();
+      const region = (element: Element) => realComputedStyle(element).getPropertyValue("--app-region").trim();
+      const side = root.querySelector(".desktop-side-root")!;
+      expect([side, ...side.querySelectorAll("*")].filter((element) => region(element) === "no-drag")).toEqual([]);
+
+      // The panel itself still takes clicks where the Console would drag.
+      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, sidePanel: { connectionId: "home" } }); });
+      await flushUi();
+      const panel = side.querySelector(".desktop-side-panel")!;
+      expect([panel, ...panel.querySelectorAll("*")].every((element) => region(element) === "no-drag")).toBe(true);
+    } finally {
+      style.remove();
     }
   });
 
