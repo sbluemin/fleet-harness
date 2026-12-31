@@ -420,6 +420,9 @@ export function createShellSlot(
     reportViewedCommodore(commodore) {
       void bridge.companion.reportViewedCommodore({ commodore }).catch(() => undefined);
     },
+    reportUnread(input) {
+      void bridge.companion.reportUnread(input).catch(() => undefined);
+    },
     onFlowClosed(listener) {
       return bridge.on.companionFlowClosed((payload) => listener(payload?.connectionId ?? null));
     },

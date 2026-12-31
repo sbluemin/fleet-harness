@@ -17,14 +17,16 @@ import { PanelFadeSwitch } from "../../../../features/commodore/client/panel-fad
 import { TaskforceActivityPanel } from "../../../../features/commodore/client/taskforce/taskforce-activity-panel.js";
 import { closeStageView, openStageView, useActiveStageViewId } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
+import { ColumnSplitDivider, useColumnSplitWidth } from "../chrome/pane/column-split-divider.js";
+import type { ColumnSplitWidthSpec } from "../chrome/pane/column-split-width.js";
 import { closeUnifiedViewer, useViewerSeat } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { closeSettingsModal, openSettingsModal, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { useConsoleLocale, useT } from "../i18n/index.js";
 import { findFleetObjective } from "../integration/fleet-read.js";
 import { findServer, isFleetMachine, subscribeFleet, useFleetLead, useFleetMachines } from "../runtime/fleet.js";
 import { MachineScope } from "../runtime/machine-scope.js";
-import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
-import { ConversationPresenceSurface, useScreenSlots } from "../runtime/screen-context.js";
+import { DESKTOP_CHAT_WIDTH_KEY, DESKTOP_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
+import { ConversationPresenceSurface, useOptionalScreenStorage, useScreenSlots } from "../runtime/screen-context.js";
 import { createGlide } from "./desktop-glide.js";
 import { openInConsole, requestDesktopSide, sideOwnerKey, useDesktopSideRequest, type DesktopLeftView } from "./desktop-side-requests.js";
 import { DesktopSideTalk, type DesktopTalkNavigation, type DesktopTalkRequest } from "./desktop-side-talk.js";
@@ -32,11 +34,16 @@ import { WindowChatContext } from "./window-chat-context.js";
 import "./companion-chat.css";
 import "./desktop-side-panel.css";
 
-/** 왼쪽 칸에 대화가 설 때의 폭과, 결과가 설 때 넓어질 수 있는 폭. */
-const CHAT_WIDTH = 388;
-const FILE_WIDTH = 560;
-/** 두 칸 옆에 남겨 두는 뒤 화면. 이만큼도 남지 않으면 왼쪽 칸이 오른쪽 칸을 덮는다. */
+/** 두 칸 옆에 남겨 두는 뒤 화면. 왼쪽 칸이 최소 폭으로도 이만큼 남기지 못하면 오른쪽 칸을 덮는다. */
 const BEHIND_WIDTH = 240;
+/** 왼쪽 칸. 사람이 끌어 정하고, 좁은 화면에서는 맞춰 줄인다. */
+const LEFT_WIDTH_SPEC: ColumnSplitWidthSpec = {
+  storageKey: DESKTOP_CHAT_WIDTH_KEY,
+  defaultWidthPx: 560,
+  minWidthPx: 360,
+  leadingMinWidthPx: BEHIND_WIDTH,
+  chromeWidthPx: 0,
+};
 /** 숨어 있던 창이 화면에 오르기를 기다리는 한도. 먼저 움직이면 나오는 앞부분이 보이지 않는다. */
 const SHOW_LIMIT_MS = 400;
 /** 입력창에서 펼친 목록과 메뉴, 떠 있는 상세. 열려 있으면 Esc는 그것들의 몫이다. */
@@ -175,15 +182,31 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
   }, [key, onShape, shown, talking]);
 
   // ── 자리와 움직임 ──
-  const covers = panelWidth > 0 && areaWidth - panelWidth - CHAT_WIDTH < BEHIND_WIDTH;
-  const chatWidth = Math.min(CHAT_WIDTH, areaWidth);
-  const fileWidth = covers ? chatWidth : Math.max(CHAT_WIDTH, Math.min(FILE_WIDTH, areaWidth - panelWidth - BEHIND_WIDTH));
-  const leftWidth = viewsFile ? fileWidth : view ? chatWidth : 0;
-  const geometry = useRef({ panelWidth, covers });
-  geometry.current = { panelWidth, covers };
-  const latest = useRef({ onShape, onGone, owner, open, leftWidth });
-  latest.current = { onShape, onGone, owner, open, leftWidth };
-  const told = useRef({ widest: 0, text: "" });
+  const covers = panelWidth > 0 && areaWidth - panelWidth - LEFT_WIDTH_SPEC.minWidthPx < BEHIND_WIDTH;
+  const leftSplit = useColumnSplitWidth({
+    spec: LEFT_WIDTH_SPEC,
+    widthStorage: useOptionalScreenStorage()?.device ?? null,
+    containerWidth: covers ? areaWidth : areaWidth - panelWidth,
+    active: open,
+    splitRef: leftRef,
+  });
+  const leftWidth = leftSplit.effectiveWidth;
+  const leftOpen = view !== null || viewsFile;
+  const geometry = useRef({ panelWidth, covers, leftWidth });
+  geometry.current = { panelWidth, covers, leftWidth };
+  const latest = useRef({ onShape, onGone, owner, open, leftOpen });
+  latest.current = { onShape, onGone, owner, open, leftOpen };
+  /** 선을 끄는 동안. 놓을 때까지 누를 수 있는 자리를 넓게 두고, 캐릭터도 놓은 뒤에 비킨다. */
+  const [resizing, setResizing] = useState(false);
+  const resizingRef = useRef(false);
+  resizingRef.current = resizing;
+  useEffect(() => {
+    if (!resizing) return undefined;
+    const end = (): void => setResizing(false);
+    for (const type of ["pointerup", "pointercancel", "blur"]) globalThis.addEventListener(type, end);
+    return () => { for (const type of ["pointerup", "pointercancel", "blur"]) globalThis.removeEventListener(type, end); };
+  }, [resizing]);
+  const told = useRef({ widest: 0, width: 0, text: "" });
   const [glides] = useState(() => {
     const settled = (): void => settleRef.current();
     return {
@@ -194,11 +217,11 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
           opacity: clampUnit(value * 3.3),
         }),
       }], { surface: () => boxRef.current, onSettled: settled }),
-      // 칸은 오른쪽 칸 뒤에서 드러난다. 칸과 속을 반대로 옮겨, 드러나는 동안 글은 제자리에 있다.
+      // 칸은 오른쪽 칸 뒤에서 드러난다. 칸과 속을 반대로 옮겨, 드러나는 동안 글은 제자리에 있다. 값은 칸의 폭 가운데 드러난 몫이다.
       left: createGlide([
-        { element: () => leftRef.current, at: (value) => ({ transform: `translate3d(${(1 - value) * FILE_WIDTH}px, 0, 0)`, opacity: 1 }) },
-        { element: () => curtainRef.current, at: (value) => ({ transform: `translate3d(${(value - 1) * FILE_WIDTH}px, 0, 0)` }) },
-        { element: () => edgeRef.current, at: (value) => ({ transform: `translate3d(${-value * FILE_WIDTH}px, 0, 0)` }) },
+        { element: () => leftRef.current, at: (value) => ({ transform: `translate3d(${(1 - value) * geometry.current.leftWidth}px, 0, 0)`, opacity: 1 }) },
+        { element: () => curtainRef.current, at: (value) => ({ transform: `translate3d(${(value - 1) * geometry.current.leftWidth}px, 0, 0)` }) },
+        { element: () => edgeRef.current, at: (value) => ({ transform: `translate3d(${-value * geometry.current.leftWidth}px, 0, 0)` }) },
       ], { surface: () => leftRef.current, onSettled: settled }),
     };
   });
@@ -206,13 +229,15 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
 
   /** 누를 수 있는 자리를 알린다. Windows는 창 모양 밖의 그림을 자르므로, 움직이는 동안에는 지나온 자리와 도착할 자리를 모두 넣는다. */
   const tell = useCallback((gone = false) => {
-    const { panelWidth: wide, covers: over } = geometry.current;
+    const { panelWidth: wide, covers: over, leftWidth: whole } = geometry.current;
     const across = (left: number): number => over ? Math.max(wide, left) : wide + left;
-    const { open: opens, leftWidth: left } = latest.current;
+    const { open: opens, leftOpen: left } = latest.current;
     // 창이 화면에 오르기를 기다리는 동안 설 자리를 먼저 알린다. 그 밑에 선 캐릭터가 패널보다 먼저 비킨다.
-    const settled = opens && wide > 0 ? across(left) : 0;
+    const settled = opens && wide > 0 ? across(left ? whole : 0) : 0;
     const moving = glides.panel.moving() || glides.left.moving();
-    told.current.widest = moving ? Math.max(told.current.widest, settled, across(glides.left.value() * FILE_WIDTH)) : settled;
+    told.current.widest = moving ? Math.max(told.current.widest, settled, across(glides.left.value() * whole)) : settled;
+    const held = resizingRef.current && opens;
+    if (!held) told.current.width = settled;
     const zoom = host.getZoomFactor?.() ?? 1;
     const dip = (x0: number, y0: number, right: number, bottom: number): CompanionBounds[] => {
       const x = Math.max(0, Math.floor(x0 * zoom));
@@ -222,14 +247,15 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
       return width > 0 && height > 0 ? [{ x, y, width, height }] : [];
     };
     const area = root.getBoundingClientRect();
+    const reach = held ? area.width : told.current.widest;
     const rects = gone ? [] : [
-      ...told.current.widest > 0 ? dip(area.width - told.current.widest, 0, area.width, area.height) : [],
+      ...reach > 0 ? dip(area.width - reach, 0, area.width, area.height) : [],
       ...popupSurfaces(popupRoot).flatMap((element) => {
         const { left: x, top, right, bottom } = element.getBoundingClientRect();
         return dip(x, top, Math.min(right, area.width), Math.min(bottom, area.height));
       }),
     ];
-    const shape = { rects, width: Math.round(settled * zoom), ...(gone ? { gone: true as const } : {}) };
+    const shape = { rects, width: Math.round(told.current.width * zoom), ...(gone ? { gone: true as const } : {}) };
     const text = JSON.stringify(shape);
     if (text === told.current.text) return;
     told.current.text = text;
@@ -246,13 +272,19 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     if (gone) latest.current.onGone();
   };
 
+  /** 선을 끌어 정했지만 아직 그려지지 않은 패널의 폭. 그전에 잰 옛 폭이 새 폭을 덮으면 두 칸의 합이 어긋난다. */
+  const askedWidth = useRef<number | null>(null);
+  useEffect(() => { askedWidth.current = null; }, [areaWidth, resizing]);
   // 패널의 폭은 콘솔에서처럼 사람이 끌어 정한다. 여기서는 재기만 한다.
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel || typeof ResizeObserver === "undefined") return undefined;
     const measure = (): void => {
       const layer = panel.querySelector<HTMLElement>('.panel-fade-layer[data-hidden="false"] [data-objective-panel-split]');
-      if (layer && layer.offsetWidth > 0) setPanelWidth(layer.offsetWidth);
+      const width = layer?.offsetWidth ?? 0;
+      if (width === 0 || (askedWidth.current !== null && askedWidth.current !== width)) return;
+      askedWidth.current = null;
+      setPanelWidth(width);
     };
     const sizes = new ResizeObserver(measure);
     const watch = (): void => {
@@ -285,7 +317,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     }
     if (!ready || panel.target() === 1) return undefined;
     const start = (): void => {
-      left.to(latest.current.leftWidth / FILE_WIDTH);
+      left.to(latest.current.leftOpen ? 1 : 0);
       panel.to(1);
       tell();
     };
@@ -293,7 +325,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
       start();
       return undefined;
     }
-    if (latest.current.leftWidth > 0) left.place(latest.current.leftWidth / FILE_WIDTH);
+    if (latest.current.leftOpen) left.place(1);
     panel.prime(1);
     tell();
     // 가린 창이 드러나면 이 자리로 다시 온다.
@@ -302,25 +334,26 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
 
   useLayoutEffect(() => {
     if (glides.panel.target() === 0) return undefined;
-    // 새로 여는 칸은 안쪽이 그려진 뒤에 드러난다. 이미 서 있으면 바로 넓히거나 접는다.
+    // 새로 여는 칸은 안쪽이 그려진 뒤에 드러난다. 이미 서 있으면 바로 접는다.
     const start = (): void => {
-      glides.left.to(leftWidth / FILE_WIDTH);
+      glides.left.to(leftOpen ? 1 : 0);
       tell();
     };
-    if (leftWidth > 0 && glides.left.target() === 0 && !glides.left.moving()) {
-      glides.left.prime(leftWidth / FILE_WIDTH);
+    if (leftOpen && glides.left.target() === 0 && !glides.left.moving()) {
+      glides.left.prime(1);
       tell();
       return waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
     }
     start();
     return undefined;
-  }, [glides, leftWidth, tell]);
+  }, [glides, leftOpen, tell]);
 
   // 폭을 끌거나 메뉴를 펼치면 누를 수 있는 자리가 바뀐다.
   useLayoutEffect(() => {
     glides.panel.refresh();
+    glides.left.refresh();
     if (glides.panel.target() === 1) tell();
-  }, [areaWidth, covers, glides, panelWidth, tell]);
+  }, [areaWidth, covers, glides, leftWidth, panelWidth, resizing, tell]);
   useEffect(() => {
     if (!open) return undefined;
     let frame = 0;
@@ -337,7 +370,6 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
 
   // ── 닫는 규칙 ──
   const close = useCallback(() => onShape({ rects: [], width: 0, close: true }), [onShape]);
-  const hasLeft = view !== null || viewsFile;
   useEffect(() => {
     if (!open) return undefined;
     // 패널보다 먼저 듣는다. 목록에서 누른 Esc가 패널을 닫지 않게 하고, 펴 둔 왼쪽 칸부터 접는다.
@@ -348,14 +380,14 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
       // 결과는 확대와 편집을 먼저 물리고 스스로 닫힌다.
       if (document.activeElement?.closest(".media-viewer")) return;
       const list = panelRef.current?.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]');
-      if (!hasLeft && !list) return;
+      if (!leftOpen && !list) return;
       event.preventDefault();
       event.stopPropagation();
-      if (hasLeft) closeLeft();
+      if (leftOpen) closeLeft();
     };
     globalThis.addEventListener("keydown", onKeyDown, true);
     return () => globalThis.removeEventListener("keydown", onKeyDown, true);
-  }, [closeLeft, hasLeft, open, popupRoot]);
+  }, [closeLeft, leftOpen, open, popupRoot]);
   const readsCommander = view?.kind === "commander";
   useEffect(() => {
     const panel = panelRef.current;
@@ -410,21 +442,35 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     openOperation: (taskId) => openAdmiralRailOverview(true, taskId),
     openPlanning: () => host.onTalk({ type: "planning", on: true }),
   }), [host, openPerson, openRoom, toggleCommander]);
+  // 가운데 선은 두 칸이 자리를 나누는 선이다. 두 폭을 한 번에 바꿔 전체 폭과 왼쪽 끝이 움직이지 않는다.
+  const shares = leftOpen && !covers;
+  const bothWidth = panelWidth + leftWidth;
+  const resizeLeft = useRef(leftSplit.resizeTo);
+  resizeLeft.current = leftSplit.resizeTo;
+  const share = useMemo<CommodorePanelHost["share"]>(() => shares ? {
+    maxWidth: bothWidth - LEFT_WIDTH_SPEC.minWidthPx,
+    onResize: (width) => {
+      askedWidth.current = width;
+      setPanelWidth(width);
+      resizeLeft.current(bothWidth - width);
+    },
+  } : undefined, [bothWidth, shares]);
   const panelHost = useMemo<CommodorePanelHost>(() => ({
+    share,
     open: true,
     setOpen: (next) => { if (!next) close(); },
     // 덮는 서랍은 목표를 열 때 스스로 닫히고 바깥을 막는다. 언제나 나란히 세운다.
     isDrawer: false,
     dockStageWidth: areaWidth,
     areaWidth,
-    widthKey: ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY,
+    widthKey: DESKTOP_PANEL_WIDTH_KEY,
     openObjective: toggleCommander,
     openCommodore: openPerson,
     openFlow: (searchQuery) => {
       void companion?.openFlow?.({ ...(shown.connectionId ? { connectionId: shown.connectionId } : {}), ...(ownerId ? { commodoreId: ownerId } : {}), searchQuery }).catch(() => undefined);
     },
     detail,
-  }), [areaWidth, close, companion, detail, openPerson, ownerId, shown, toggleCommander]);
+  }), [areaWidth, close, companion, detail, openPerson, ownerId, share, shown, toggleCommander]);
 
   // 「결정」과 「채팅에서 보고 보기」는 누른 곳 바로 왼쪽의 제독 대화에서 이어진다.
   const { requestedAsk, requestedReport } = admiral;
@@ -479,10 +525,11 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               data-owner={key}
               data-left={viewsFile ? "file" : view?.kind}
               data-covers={covers || undefined}
-              style={{ visibility: "hidden", width: panelWidth || undefined, "--desktop-left-width": `${FILE_WIDTH}px`, "--desktop-chat-width": `${chatWidth}px`, "--desktop-file-width": `${fileWidth}px` } as React.CSSProperties}
+              style={{ visibility: "hidden", width: panelWidth || undefined, "--desktop-left-width": `${leftWidth}px` } as React.CSSProperties}
+              onPointerDownCapture={(event) => { if (event.button === 0 && event.target instanceof Element && event.target.closest(".column-split-divider")) setResizing(true); }}
             >
               <div ref={edgeRef} className="desktop-side-edge" aria-hidden="true" />
-              <div ref={leftRef} className="desktop-side-left" inert={!hasLeft || undefined} style={{ visibility: "hidden" }}>
+              <div ref={leftRef} className="desktop-side-left" inert={!leftOpen || undefined} style={{ visibility: "hidden" }}>
                 <div ref={curtainRef} className="desktop-side-curtain">
                   <div className="desktop-side-chat" data-behind={viewsFile || undefined} inert={viewsFile || undefined}>
                     {heldView ? <DesktopSideTalk view={heldView} commodoreId={ownerId ?? null} request={request} language={language} visible={open && view !== null && !viewsFile} navigation={talkNavigation} /> : null}
@@ -492,6 +539,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
                   </div>
                   <div ref={seatRef} className="desktop-side-file" />
                 </div>
+                <ColumnSplitDivider label={language === "ko" ? "채팅 폭 조절" : "Resize chat"} split={leftSplit} className="desktop-side-left-divider" />
               </div>
               <div ref={panelRef} className="desktop-side-owner">
                 <PanelFadeSwitch>

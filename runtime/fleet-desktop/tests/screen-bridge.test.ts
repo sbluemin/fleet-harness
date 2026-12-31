@@ -254,6 +254,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.setWorldVisible": () => ({ ok: true }),
     "companion.setCommodoreOut": () => ({ ok: true }),
     "companion.reportViewedCommodore": () => ({ ok: true }),
+    "companion.reportUnread": () => ({ ok: true }),
     "companion.reportFlowOpen": () => ({ ok: true }),
     "companion.setSnoozed": () => ({
       enabled: false,
@@ -582,6 +583,7 @@ describe("sandboxed preload API surface", () => {
       "openMainWindow",
       "pickImages",
       "reportFlowOpen",
+      "reportUnread",
       "reportViewedCommodore",
       "setCommodoreOut",
       "setDeck",

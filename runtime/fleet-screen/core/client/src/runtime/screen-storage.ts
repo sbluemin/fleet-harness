@@ -14,6 +14,11 @@ export const OBJECTIVE_PANEL_SECTIONS_KEY = "fleet-console.commodore.objectivePa
 export const ADMIRAL_ACTIVITY_SECTIONS_KEY = "fleet-console.admiral.activityPanelSections";
 /** 제독 활동 패널 폭 기기 키 (CSS px 정수 문자열). 사령관 목표 패널 폭과 따로 기억한다. */
 export const ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY = "fleet-console.admiral.activityPanelWidth";
+/** 바탕화면 옆 패널의 오른쪽 칸과 왼쪽 칸의 폭 (CSS px 정수 문자열). 콘솔 패널의 폭과 따로 기억한다. */
+export const DESKTOP_PANEL_WIDTH_KEY = "fleet-console.desktop.panelWidth";
+export const DESKTOP_CHAT_WIDTH_KEY = "fleet-console.desktop.chatWidth";
+/** 바탕화면 플로우의 폭 (CSS px 정수 문자열). 높이는 비율로 정해진다. */
+export const DESKTOP_FLOW_WIDTH_KEY = "fleet-console.desktop.flowWidth";
 /** 사령관 목표 패널 필터 상태 기기 키 (JSON `{ filter: "all" | "active" | "waiting", filterOpen: boolean }`). */
 export const OBJECTIVE_PANEL_FILTER_KEY = "fleet-console.commodore.objectivePanelFilter";
 /** 사령관 목표 패널 기본 폭 (CSS px). */

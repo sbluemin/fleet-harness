@@ -247,6 +247,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setWorldVisible"
   | "setCommodoreOut"
   | "reportViewedCommodore"
+  | "reportUnread"
   | "setSnoozed"
   | "resetPosition"
   | "setPreferences"
@@ -883,6 +884,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     "companion.setCommodoreOut": (args, caller) => deps.companion?.setCommodoreOut(args, caller.role !== "main") ?? { ok: true as const },
 
     "companion.reportViewedCommodore": ({ commodore }) => deps.companion?.reportViewedCommodore(commodore) ?? { ok: true as const },
+    "companion.reportUnread": (args) => deps.companion?.reportUnread(args) ?? { ok: true as const },
 
     "companion.reportFlowOpen": ({ open }) => {
       if (deps.companion) return deps.companion.reportFlowOpen(open);

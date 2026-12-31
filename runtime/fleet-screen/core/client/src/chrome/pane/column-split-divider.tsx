@@ -34,6 +34,8 @@ export interface UseColumnSplitWidthOptions {
   readonly allowTemporaryExpand?: boolean;
   /** 분할 래퍼 ref (`parentElement.clientWidth` 실측 대상). */
   readonly splitRef: RefObject<HTMLElement | null>;
+  /** 사람이 끌거나 키로 바꿀 때마다 새 폭을 알린다. */
+  readonly onResize?: ((width: number) => void) | undefined;
 }
 
 export interface ColumnSplitDividerHandlers {
@@ -42,6 +44,8 @@ export interface ColumnSplitDividerHandlers {
   readonly onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onPointerCancel: (event: PointerEvent<HTMLDivElement>) => void;
+  /** 빠르게 끌고 떼면 붙든 포인터가 먼저 풀려 `pointerup`이 다른 요소로 간다. */
+  readonly onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 }
 
@@ -53,6 +57,8 @@ export interface UseColumnSplitWidthResult {
   readonly resizable: boolean;
   readonly dragging: boolean;
   readonly handlers: ColumnSplitDividerHandlers;
+  /** 이웃 칸이 바뀌어 이 칸도 바뀔 때. 끌어 놓은 것처럼 기억한다. */
+  readonly resizeTo: (width: number) => void;
 }
 
 /**
@@ -66,6 +72,7 @@ export function useColumnSplitWidth({
   active,
   allowTemporaryExpand = false,
   splitRef,
+  onResize,
 }: UseColumnSplitWidthOptions): UseColumnSplitWidthResult {
   const [desiredWidth, setDesiredWidth] = useState<number>(() => readColumnSplitWidth(widthStorage, spec));
   const [measuredContainerWidth, setMeasuredContainerWidth] = useState<number>(0);
@@ -159,6 +166,7 @@ export function useColumnSplitWidth({
     activeDrag.movedWidth = next;
     setExpanded(false);
     setDesiredWidth(next);
+    onResize?.(next);
   };
 
   const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
@@ -196,7 +204,14 @@ export function useColumnSplitWidth({
     event.preventDefault();
     setExpanded(false);
     setDesiredWidth(next);
+    onResize?.(next);
     writeColumnSplitWidth(widthStorage, next, spec);
+  };
+
+  const resizeTo = (width: number) => {
+    setExpanded(false);
+    setDesiredWidth(width);
+    writeColumnSplitWidth(widthStorage, width, spec);
   };
 
   return {
@@ -212,8 +227,10 @@ export function useColumnSplitWidth({
       onPointerMove,
       onPointerUp: finishDrag,
       onPointerCancel: finishDrag,
+      onLostPointerCapture: finishDrag,
       onKeyDown,
     },
+    resizeTo,
   };
 }
 
@@ -253,6 +270,7 @@ export function ColumnSplitDivider({ label, split, className }: ColumnSplitDivid
       onPointerMove={split.handlers.onPointerMove}
       onPointerUp={split.handlers.onPointerUp}
       onPointerCancel={split.handlers.onPointerCancel}
+      onLostPointerCapture={split.handlers.onLostPointerCapture}
       onKeyDown={split.handlers.onKeyDown}
     />
   );

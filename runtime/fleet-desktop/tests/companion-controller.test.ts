@@ -2985,8 +2985,13 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget().commodore).toBeUndefined();
 
       // A TaskForce has no quick input: a press opens it beside the desktop.
+      const waiting = () => controller.getState().commodores?.filter(({ unread }) => unread).map(({ commodoreId }) => commodoreId);
+      controller.reportUnread({ ...room, unread: true });
+      expect(waiting()).toEqual([room.commodoreId]);
       controller.talk({ event: { type: "press" }, ...room, anchor });
       expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, sidePanel: room, sideTalk: { seq: 1 } });
+      controller.reportUnread({ ...room, unread: false });
+      expect(waiting()).toEqual([]);
       controller.talk({ event: { type: "console" }, ...room, anchor });
       expect(showMainWindow).toHaveBeenLastCalledWith(undefined, undefined, "home", { surface: "taskforce", taskforceId });
 

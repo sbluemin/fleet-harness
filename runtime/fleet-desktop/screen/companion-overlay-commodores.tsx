@@ -131,7 +131,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     const { talk, destination, ...quick } = talkOf(keyOf(member.ref));
     // 몸이 그려진 뒤에야 사이드바의 자리에 세울 수 있다. 그전에는 바탕화면의 자리가 비치지 않게 숨긴다.
     const flight = member.hit ? member.out.flight ?? null : null;
-    member.mount.update({ sidePanel: panelOf(keyOf(member.ref)), talk, destination: flight ? "chat" : destination, ...quick, flight, offline: isOffline(member.ref) });
+    member.mount.update({ sidePanel: panelOf(keyOf(member.ref)), talk, destination: flight ? "chat" : destination, ...quick, flight, offline: isOffline(member.ref), unread: member.out.unread === true });
     const hides = member.out.flight?.way === "out" && !member.hit;
     if (hides) member.host.style.opacity = "0";
     else if (member.host.style.opacity !== "") {
@@ -186,6 +186,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
         sidePanel: panelOf(key),
         initialPosition: out.position,
         offline: isOffline(ref),
+        unread: out.unread === true,
         ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
       }, {
         feeds,

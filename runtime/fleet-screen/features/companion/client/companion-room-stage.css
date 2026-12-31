@@ -28,14 +28,41 @@
 }
 
 .companion-room-flight {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
   pointer-events: none;
 }
 
+/* 읽지 않은 답. 사이드바의 안 읽음과 같은 때에 뜨고 사라진다. */
+.companion-room-dot {
+  position: absolute;
+  top: 16%;
+  right: 6%;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 92%), 0 1px 4px rgb(0 0 0 / 40%);
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 200ms ease-out, transform 200ms ease-out;
+}
+
+.companion-room-dot[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-room-dot { transition: none; }
+}
+
 @media (forced-colors: active) {
   .companion-room-body:focus-visible {
     outline: 2px solid Highlight;
   }
+
+  .companion-room-dot { background: Highlight; }
 }

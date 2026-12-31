@@ -46,6 +46,7 @@ import {
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionOutCommodore,
+  type CompanionUnreadInput,
   type CompanionOverlayPointerState,
   type CompanionPickedImages,
   type CompanionPointerInput,
@@ -92,6 +93,7 @@ interface OutCommodore extends CompanionCommodoreRef {
   /** 이번에 켠 뒤로 그 서버에 닿은 적이 있다. 그전에는 그릴 모습을 모른다. */
   reached: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  unread?: boolean;
 }
 
 const commodoreKey = ({ connectionId, commodoreId }: CompanionCommodoreRef): string => `${connectionId}/${commodoreId}`;
@@ -355,6 +357,8 @@ export interface CompanionController {
   setCommodoreOut(input: CompanionSetCommodoreOutInput, fromDesktop?: boolean): { readonly ok: true };
   /** 콘솔 창이 지금 보이는 사령관의 대화. */
   reportViewedCommodore(commodore: CompanionCommodoreRef | null): { readonly ok: true };
+  /** 꺼낸 단체방에 읽지 않은 답이 있는지. */
+  reportUnread(input: CompanionUnreadInput): { readonly ok: true };
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean, shape?: CompanionPointerInput["shape"]): { readonly ok: true };
   /** 제독이나 채팅에서 일어난 일을 콘솔과 같은 규칙에 넘기고, 정해진 모습에 창을 맞춘다. */
@@ -1140,8 +1144,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatPassthroughTimer === null) poll();
   };
 
-  const commodoreStates = (): readonly CompanionOutCommodore[] => shownCommodores().map(({ connectionId, commodoreId, position, flight, away }) => ({
-    connectionId, commodoreId, position, ...(flight ? { flight } : {}), ...(away ? { away: true as const } : {}),
+  const commodoreStates = (): readonly CompanionOutCommodore[] => shownCommodores().map(({ connectionId, commodoreId, position, flight, away, unread }) => ({
+    connectionId, commodoreId, position, ...(flight ? { flight } : {}), ...(away ? { away: true as const } : {}), ...(unread ? { unread: true as const } : {}),
   }));
 
   const currentState = (): CompanionStateSnapshot => {
@@ -3524,6 +3528,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         out.words = null;
         emitChatTargetChanged();
       }
+      return { ok: true };
+    },
+
+    reportUnread({ unread, ...ref }: CompanionUnreadInput): { readonly ok: true } {
+      const out = outCommodores.get(commodoreKey(ref));
+      if (!out || (out.unread === true) === unread) return { ok: true };
+      out.unread = unread;
+      emitStateChanged();
       return { ok: true };
     },
 
