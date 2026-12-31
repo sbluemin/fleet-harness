@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/approval",
-  "version": "1.391.0",
+  "version": "1.391.1",
   "private": true,
   "type": "module",
   "exports": {

@@ -5,6 +5,15 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.391.1] - 2026-12-31
+
+### fleet-desktop
+
+#### Fixed
+- Fixed uneven Companion motion on displays that are not 60 Hz. Dragging the Admiral or a Commodore on a 75 Hz display drew only about 38 frames a second. It now draws 60 on any display that can show them. Smooth Motion always means 60 frames a second, even when they stand still or save battery.
+- Fixed the Console window not moving when dragged by its top row on Windows and macOS.
+- Fixed blank file previews in the Companion side panel. Text and images opened from shared files or evidence now appear in full on Windows, and the preview responds to clicks everywhere on macOS. Images attached to a plan on the desktop also open in full.
+
 ## [1.391.0] - 2026-12-30
 
 ### fleet-console
