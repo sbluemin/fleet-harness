@@ -13,6 +13,7 @@ import { selectAdmiral } from "../../../../features/workbench/client/conversatio
 import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/client/link-text.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
+import { popupSurfaces } from "@fleet-console/ui/popup-layer";
 import { useConsoleLocale } from "../i18n/index.js";
 import { useChromeState } from "../hooks/use-store.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
@@ -282,7 +283,7 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
   const rects = useCallback((): CompanionBounds[] => {
     const found = [
       ...rootRef.current?.querySelectorAll<HTMLElement>(`[data-admiral-deck-hit], ${OVERFLOWING}`) ?? [],
-      ...popupRoot.current?.children ?? [],
+      ...popupSurfaces(popupRoot.current),
     ];
     return found.flatMap((element) => {
       const box = element.getBoundingClientRect();
