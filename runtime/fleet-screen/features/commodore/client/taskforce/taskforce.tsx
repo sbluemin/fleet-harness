@@ -1,5 +1,5 @@
 import { useCommodoreSpeakerSection } from "../../../workbench/client/sidebar/sidebar-commands.js";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workbench/shared/context-rail.js";
@@ -512,7 +512,7 @@ function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonl
         <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
       </div>
     </header>
-    <TaskforceBody key={id} id={id} language={language}
+    <TaskforceBody key={id} id={id} language={language} composerPlaceholder={t("taskforce.composer.short")}
       onOpenReportDetail={(owner, objectiveId) => {
         setMobileReturnDestination({ kind: "taskforce", id });
         openOwnedObjectiveOnPhone(owner, objectiveId);
@@ -748,13 +748,17 @@ export interface TaskforceBodyProps {
   readonly id: string;
   readonly language: "ko" | "en";
   readonly chatWidth?: CommodoreChatWidth | undefined;
+  /** 입력창 설명 문구. 생략하면 성원 이름을 잇는다. 폰은 여러 이름이 한 줄을 넘쳐 짧은 문구를 준다. */
+  readonly composerPlaceholder?: string | undefined;
   readonly onOpenReportDetail?: (commodoreId: string, objectiveId: string) => void;
   readonly onOpenBoardAction?: (commodoreId: string, objectiveId: string) => void;
 }
 
-export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
+export function TaskforceBody({ id, language, chatWidth, composerPlaceholder, request, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
   const t = taskforceT(language);
   const snapshot = useTaskforce(id); const { state, entries, judging, reviewing, outcomes } = snapshot;
+  // 처음 읽은 방은 말풍선 여러 개의 마크다운을 한꺼번에 그린다. 그 첫 그리기만 나눠 해서 화면이 멈추지 않게 한다. 이후의 글은 바로 그린다.
+  const opened = useDeferredValue(snapshot.loaded);
   const cursor = useTaskforceCursor(id);
   const commodores = useRoomCommodores();
   const book = useAvatarBook();
@@ -789,7 +793,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   );
   const replies = useMemo(() => entries.filter(isCountableTaskforceReply).map(({ seq }) => ({ seq, id: String(seq) })), [entries]);
   const { boundary: boundaryEntry, scheduleMeasureRead } = useUnreadBoundary({
-    rootRef, scrollKey: `surface-chat:${SURFACE}:${id}`, loaded: snapshot.loaded, replies,
+    rootRef, scrollKey: `surface-chat:${SURFACE}:${id}`, loaded: opened, replies,
     readSeq: cursor?.seq, unread: unreadCount > 0, explicitTarget: !!request, reveal: requestReveal,
     markRead: (seq) => markTaskforceRead(id, seq, computeReadCommodoreCountAtSeq(entries, state?.counts?.commodore ?? 0, seq), server),
   });
@@ -1021,6 +1025,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     return out;
   }, [entries, boundaryEntry, supersedes, expandedSuperseded, language, t, buildLedgerItems, commodores]);
 
+  const deferredItems = useDeferredValue(items);
   const memberStatuses = useMemo(
     () => computeTaskforceMemberStatuses({
       members: state?.members ?? [],
@@ -1120,7 +1125,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const port = useMemo(() => taskforceAttachmentPort(id, server), [id, server]);
   const composerT = getCommodoreT(language);
   // 자리표는 사령관 입력과 같은 성격(상태·대상 정보, 사용법 설명 없음) — 판단할 성원 이름을 " · "로 잇는다.
-  const composerPlaceholder = state ? state.members.map((memberId) => memberName(memberId, language)).join(" · ") : "";
+  const placeholder = composerPlaceholder ?? (state ? state.members.map((memberId) => memberName(memberId, language)).join(" · ") : "");
   const activeSupersedeTarget = supersedesSeq !== null ? bySeq.get(supersedesSeq) ?? null : null;
   const supersedeTargetExcerpt = activeSupersedeTarget ? extractTaskforceExcerpt(activeSupersedeTarget.text, 24) : "";
   const supersedeLabel = supersedesSeq !== null ? t("taskforce.replaceCancel") : t("taskforce.replacePrevious");
@@ -1163,7 +1168,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
         };
       }}
       trailingActions={trailingActions}
-      placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
+      placeholder={placeholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
       const mentions = taskforceMentions(references, state.members);
       const seenPlugins = new Set<string>();
       const contextReferences: TaskforcePluginReference[] = [];
@@ -1208,7 +1213,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div ref={rootRef} className="taskforce-conversation" style={taskforceAccent} data-chat-width={chatWidth}>{Conversation ? <Conversation inheritAccent presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true, server).finally(() => setOlder(false)); } } : null} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div ref={rootRef} className="taskforce-conversation" style={taskforceAccent} data-chat-width={chatWidth}>{Conversation ? <Conversation inheritAccent presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={opened ? items : deferredItems} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!opened && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true, server).finally(() => setOlder(false)); } } : null} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;

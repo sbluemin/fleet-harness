@@ -33,9 +33,11 @@ type Snapshot = {
 const EMPTY: Snapshot = { entries: [], judging: [], reviewing: [], outcomes: EMPTY_OUTCOMES, judgingAt: -1, hasMore: false, loaded: false, error: false };
 const MAX_HELD_ENTRIES = 2_000;
 const MAX_CACHED_TASKFORCE_LEDGERS = 8;
+const JUDGING_EMIT_MS = 50;
 type ReadResult = TaskforceLedgerPage & { readonly taskforce: TaskforceState; readonly judging: TaskforceJudgingStatus };
 
 interface TaskforcesBucket {
+  judgingTimer?: ReturnType<typeof setTimeout> | undefined;
   readonly snapshots: Map<string, Snapshot>;
   readonly loadedLedgerLru: string[];
   readonly removed: Set<string>;
@@ -170,9 +172,16 @@ const buckets = createServerBucket<TaskforcesBucket>({
 });
 
 function emitBucket(bucket: TaskforcesBucket): void {
+  clearTimeout(bucket.judgingTimer);
+  bucket.judgingTimer = undefined;
   if (bucket.disposed) return;
   bucket.version += 1;
   for (const listener of new Set([...bucket.listeners, ...listeners])) listener();
+}
+
+/** 글 하나가 성원을 모두 깨우면 판단 소식이 성원 수만큼 잇달아 온다. 소식마다 화면을 다시 그리지 않게 모아서 알린다. */
+function emitJudging(bucket: TaskforcesBucket): void {
+  bucket.judgingTimer ??= setTimeout(() => emitBucket(bucket), JUDGING_EMIT_MS);
 }
 
 function readBucketTaskforce(bucket: TaskforcesBucket, id: string): Snapshot {
@@ -552,7 +561,11 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     }
     if (event.op === "taskforce-removed" && event.moved) { void followMoved(bucket, server, id); return; }
     if (event.op === "taskforce-removed") forgetTaskforce(bucket, server, id);
-    if (event.op === "taskforce-judging") rememberJudging(bucket, event);
+    if (event.op === "taskforce-judging") {
+      rememberJudging(bucket, event);
+      emitJudging(bucket);
+      return;
+    }
     emitBucket(bucket);
   });
   const offReconnect = next.consoleEvents.onReconnect?.((server) => {
