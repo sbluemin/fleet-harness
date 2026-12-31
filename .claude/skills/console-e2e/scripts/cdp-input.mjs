@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 /**
- * Exact CDP input for references/cdp-input.md: one key press, and a coarse-pointer/touch emulation holder.
+ * Renderer commands (references/desktop/shell-cdp.md) and exact input (references/cdp-input.md).
+ *
+ *   node cdp-input.mjs list --cdp <port|ws-url>
+ *   node cdp-input.mjs <mode> --cdp <port|ws-url> --url-prefix <prefix> [arguments]
+ *     eval/wait --js <expression|-> [--timeout-ms 10000 for wait]
+ *     click --x <css-x> --y <css-y> | text --text <string> | capture --out <file.png>
  *
  *   node cdp-input.mjs key   --cdp <port|ws-url> --url-prefix <prefix> --key <key> [--modifiers Alt,Control,Meta,Shift]
  *                            [--settle-ms 500] [--emulate-focus]
@@ -8,8 +13,7 @@
  *   node cdp-input.mjs probe --cdp <port|ws-url> --url-prefix <prefix>
  *
  * `--cdp` is a loopback DevTools port or the browser WebSocket URL (`agent-browser get cdp-url`). `--url-prefix`
- * must match exactly one page target, normally `http://127.0.0.1:<port>/console/`. Targets are reported as
- * origin + pathname only.
+ * or `--url-contains` must match exactly one page. Target labels omit queries and fragments.
  *
  * key   sends exactly one keyDown/keyUp pair. Modifiers ride on that pair as flags; no separate modifier key events
  *       are sent. For --settle-ms it counts keydown/keyup/keypress in the page's main frame with a capture-phase
@@ -22,12 +26,14 @@
  * probe read-only: prints the page's pointer/hover/touch state from a separate session and changes nothing.
  *       Exit 0 when coarse, hover:none and touch points are all present, 2 otherwise.
  *
- * No call activates a window or tab: Page.bringToFront, Target.activateTarget and Browser.setWindowBounds are
+ * The driver does not activate windows or tabs: Page.bringToFront, Target.activateTarget and Browser.setWindowBounds are
  * refused by the client itself. Exit 1 means the helper failed, not that the page misbehaved.
  */
 
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { text as readText } from 'node:stream/consumers';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const FORBIDDEN_METHODS = new Set(['Page.bringToFront', 'Target.activateTarget', 'Browser.setWindowBounds']);
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -69,11 +75,12 @@ function fail(message) {
 
 function parseArgs(argv) {
   const [mode, ...rest] = argv;
-  const options = {};
+  const options = Object.create(null);
   for (let i = 0; i < rest.length; i += 1) {
     const flag = rest[i];
     if (!flag.startsWith('--')) fail(`unexpected argument ${JSON.stringify(flag)}`);
     const name = flag.slice(2);
+    if (name in options) fail(`repeated option ${flag}`);
     if (name === 'emulate-focus') { options[name] = true; continue; }
     if (i + 1 >= rest.length) fail(`${flag} needs a value`);
     options[name] = rest[i + 1];
@@ -94,10 +101,11 @@ function isLoopback(hostname) {
 }
 
 async function browserWsUrl(cdp) {
+  let port;
   if (/^\d+$/.test(cdp)) {
-    const port = Number(cdp);
+    port = Number(cdp);
     if (port < 1 || port > 65535) fail('--cdp port is out of range');
-    const url = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) })
+    const url = await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) })
       .then((response) => response.json())
       .then((version) => version.webSocketDebuggerUrl)
       .catch((error) => fail(`cannot read DevTools port ${port}: ${error.message}`));
@@ -107,7 +115,9 @@ async function browserWsUrl(cdp) {
   let parsed;
   try { parsed = new URL(cdp); } catch { fail('--cdp must be a port or a ws:// URL'); }
   if (parsed.protocol !== 'ws:' || !isLoopback(parsed.hostname)) fail('--cdp must point at a loopback ws:// endpoint');
-  return cdp;
+  // Discovery through SSH may advertise the guest's port. Keep the browser path on our listener.
+  if (port) parsed.host = `127.0.0.1:${port}`;
+  return parsed.href;
 }
 
 class CdpClient {
@@ -151,7 +161,7 @@ class CdpClient {
     return new CdpClient(ws);
   }
 
-  send(method, params = {}, sessionId) {
+  send(method, params = {}, sessionId, timeoutMs = COMMAND_TIMEOUT_MS) {
     if (FORBIDDEN_METHODS.has(method)) return Promise.reject(new Error(`${method} would take window focus; refused`));
     if (this.closed) return Promise.reject(new Error('CDP connection closed'));
     const id = this.nextId;
@@ -159,8 +169,8 @@ class CdpClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`${method} did not answer within ${COMMAND_TIMEOUT_MS / 1000}s`));
-      }, COMMAND_TIMEOUT_MS);
+        reject(new Error(`${method} did not answer within ${timeoutMs}ms`));
+      }, timeoutMs);
       this.pending.set(id, { method, resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
@@ -175,25 +185,35 @@ class CdpClient {
 function describeTarget(url) {
   try {
     const parsed = new URL(url);
-    return `${parsed.origin}${parsed.pathname}`;
+    return parsed.host ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : parsed.protocol;
   } catch {
     return '(unparseable url)';
   }
 }
 
-async function attachPage(client, prefix) {
+async function listPages(client) {
   const { targetInfos } = await client.send('Target.getTargets');
-  const pages = targetInfos.filter((target) => target.type === 'page' && target.url.startsWith(prefix));
+  return targetInfos.filter((target) => target.type === 'page');
+}
+
+async function attachPage(client, options) {
+  const prefix = options['url-prefix']?.trim();
+  const part = options['url-contains'];
+  const pages = (await listPages(client)).filter(({ url }) => prefix ? url.startsWith(prefix) : url.includes(part));
   if (pages.length !== 1) {
-    fail(`--url-prefix matched ${pages.length} page targets; it must match exactly one`);
+    throw new Error(`${prefix ? '--url-prefix' : '--url-contains'} matched ${pages.length} page targets; expected exactly one (check list)`);
   }
   const { sessionId } = await client.send('Target.attachToTarget', { targetId: pages[0].targetId, flatten: true });
   return { sessionId, targetId: pages[0].targetId, target: describeTarget(pages[0].url) };
 }
 
-async function evaluate(client, sessionId, expression) {
-  const reply = await client.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
-  if (reply.exceptionDetails) throw new Error(`page evaluation failed: ${reply.exceptionDetails.text}`);
+async function evaluate(client, sessionId, expression, timeoutMs) {
+  const reply = await client.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId, timeoutMs);
+  const details = reply.exceptionDetails;
+  if (details) {
+    const reason = details.exception?.description ?? details.exception?.value ?? details.text;
+    throw new Error(`page evaluation failed: ${reason}`);
+  }
   return reply.result.value;
 }
 
@@ -291,7 +311,7 @@ async function runKey(client, options) {
   const modifierNames = options.modifiers ? options.modifiers.split(',').map((name) => name.trim()).filter(Boolean) : [];
   const definition = keyDefinition(options.key, modifierNames);
   const settleMs = positiveInt(options['settle-ms'], 500, '--settle-ms');
-  const { sessionId, target } = await attachPage(client, options['url-prefix']);
+  const { sessionId, target } = await attachPage(client, options);
   if (options['emulate-focus']) await client.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
   const runId = `run-${process.pid}-${Date.now()}`;
   const before = await evaluate(client, sessionId, counterScript(runId));
@@ -329,7 +349,7 @@ async function runHold(client, options) {
   if (!log || !path.isAbsolute(log)) fail('hold needs an absolute --log path (session scratchpad)');
   const intervalMs = positiveInt(options['interval-ms'], 500, '--interval-ms');
   const maxMinutes = positiveInt(options['max-minutes'], 60, '--max-minutes');
-  const { sessionId, targetId, target } = await attachPage(client, options['url-prefix']);
+  const { sessionId, targetId, target } = await attachPage(client, options);
   const emit = (event, extra = {}) => {
     const line = JSON.stringify({ at: new Date().toISOString(), event, ...extra });
     appendFileSync(log, `${line}\n`);
@@ -388,22 +408,95 @@ async function runHold(client, options) {
 }
 
 async function runProbe(client, options) {
-  const { sessionId, target } = await attachPage(client, options['url-prefix']);
+  const { sessionId, target } = await attachPage(client, options);
   const state = await evaluate(client, sessionId, STATE_EXPRESSION);
   await client.send('Target.detachFromTarget', { sessionId }).catch(() => {});
   process.stdout.write(`${JSON.stringify({ target, held: isHeld(state), state })}\n`);
   return isHeld(state) ? 0 : 2;
 }
 
+function coordinate(value, label) {
+  const n = Number(value);
+  if (!value?.trim() || !Number.isFinite(n) || n < 0) fail(`${label} must be a nonnegative viewport coordinate`);
+  return n;
+}
+
+async function waitFor(client, sessionId, options) {
+  const timeout = positiveInt(options['timeout-ms'], COMMAND_TIMEOUT_MS, '--timeout-ms');
+  if (timeout > 2_147_483_647) fail('--timeout-ms exceeds the timer limit');
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
+    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+    const value = await evaluate(client, sessionId, options.js, remaining);
+    if (value) return value;
+    await delay(Math.min(100, Math.max(0, deadline - performance.now())));
+  }
+  throw new Error(`wait condition was not met within ${timeout}ms`);
+}
+
+async function runScreen(client, options, mode) {
+  if (mode === 'list') {
+    const pages = await listPages(client);
+    console.log(JSON.stringify(pages.map(({ url }) => describeTarget(url))));
+    return 0;
+  }
+
+  const { sessionId, target } = await attachPage(client, options);
+  const send = (method, params) => client.send(method, params, sessionId);
+  let result;
+  if (mode === 'eval') {
+    result = { value: await evaluate(client, sessionId, options.js) };
+  } else if (mode === 'wait') {
+    result = { value: await waitFor(client, sessionId, options) };
+  } else if (mode === 'click') {
+    const x = coordinate(options.x, '--x');
+    const y = coordinate(options.y, '--y');
+    const point = { x, y, button: 'left', clickCount: 1 };
+    await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', buttons: 1 });
+    await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', buttons: 0 });
+    result = { x, y };
+  } else if (mode === 'text') {
+    if (!options.text) throw new Error('text needs --text');
+    await send('Input.insertText', { text: options.text });
+    result = { sent: options.text.length };
+  } else if (mode === 'capture') {
+    if (!options.out) throw new Error('capture needs --out');
+    const { data } = await send('Page.captureScreenshot', { format: 'png' });
+    const png = Buffer.from(data, 'base64');
+    writeFileSync(options.out, png, { flag: 'wx', mode: 0o600 });
+    result = { file: options.out, bytes: png.length };
+  }
+  console.log(JSON.stringify({ target, ...result }));
+  return 0;
+}
+
 async function main() {
   const { mode, options } = parseArgs(process.argv.slice(2));
-  const run = { key: runKey, hold: runHold, probe: runProbe }[mode];
-  if (!run) fail('expected a mode: key, hold, or probe');
-  if (!options.cdp || !options['url-prefix']) fail(`${mode} needs --cdp and --url-prefix`);
+  const modes = {
+    list: [], eval: ['js'], wait: ['js', 'timeout-ms'], click: ['x', 'y'], text: ['text'], capture: ['out'],
+    key: ['key', 'modifiers', 'settle-ms', 'emulate-focus'], hold: ['log', 'interval-ms', 'max-minutes'], probe: [],
+  };
+  if (!Object.hasOwn(modes, mode)) fail(`expected a mode: ${Object.keys(modes).join(', ')}`);
+  const allowed = ['cdp', ...modes[mode]];
+  if (mode !== 'list') allowed.push('url-prefix', 'url-contains');
+  for (const flag of Object.keys(options)) {
+    if (!allowed.includes(flag)) fail(`unexpected option --${flag} for ${mode}`);
+  }
+  if (!options.cdp) fail(`${mode} needs --cdp`);
+  if (mode !== 'list' && Boolean(options['url-prefix']?.trim()) === Boolean(options['url-contains']?.trim())) {
+    fail(`${mode} needs exactly one of --url-prefix or --url-contains`);
+  }
+  if (mode === 'eval' || mode === 'wait') {
+    if (options.js === '-') options.js = await readText(process.stdin);
+    if (!options.js?.trim()) fail(`${mode} needs --js with an expression or - for stdin`);
+  }
   const client = await CdpClient.connect(await browserWsUrl(options.cdp));
-  const code = await run(client, options);
-  client.close();
-  process.exit(code);
+  try {
+    const run = { key: runKey, hold: runHold, probe: runProbe }[mode] ?? runScreen;
+    process.exitCode = await run(client, options, mode);
+  } finally {
+    client.close();
+  }
 }
 
 main().catch((error) => fail(error.message));
