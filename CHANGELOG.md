@@ -5,6 +5,25 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.392.0] - 2026-12-31
+
+### fleet-console
+
+#### Added
+- Open Flow from the sidebar.
+
+### fleet-desktop
+
+#### Added
+- Finish more without opening the Console. Point at the Admiral or any Commodore and choose Chat to open the conversation and that person's work side by side on the desktop. You can answer questions, talk in a taskforce, look at results and complete a review there. Choose Console when you want the full window.
+- Open Flow from the small mark beside the Admiral. It appears in the middle of the desktop, and pressing anywhere else puts it away.
+
+#### Changed
+- Point at a long reply above quick input to read it in full. It folds back when you move away.
+
+#### Fixed
+- The side panel now keeps moving smoothly while the app is busy, such as the first time you open it.
+
 ## [1.391.1] - 2026-12-31
 
 ### fleet-desktop

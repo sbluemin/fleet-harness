@@ -1,6 +1,6 @@
 {
   "name": "@dotobokuri/fleet-mobile",
-  "version": "1.391.1",
+  "version": "1.392.0",
   "description": "Fleet Console mobile shell.",
   "private": true,
   "main": "index.ts",
