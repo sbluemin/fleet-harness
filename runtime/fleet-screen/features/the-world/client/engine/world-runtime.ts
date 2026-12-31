@@ -15,6 +15,7 @@ import {
   DataTexture,
   DoubleSide,
   DynamicDrawUsage,
+  Frustum,
   GLSL3,
   Group,
   HalfFloatType,
@@ -99,6 +100,7 @@ import {
   type MutableActorLiftResult,
   type MutableActorPoseSurface,
 } from "../../../character/motion/actor-presentation-policy.js";
+import { trackBootPrograms } from "./boot-programs.js";
 import { createShaderPace, takeSubmittable } from "./boot-shader-pace.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import {
@@ -5232,6 +5234,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   document.addEventListener("visibilitychange", onDocVisibilityChange);
 
   const collectPrewarmTiers = (): { readonly tier1: Object3D[]; readonly tier2: Object3D[] } => {
+    // 가시성 플래그가 켜져 있어도 첫 카메라 뒤에 있는 마을·지역은 뒤에서 나눠 준비한다.
+    // 마을로 바로 이동해 첫 카메라가 아직 따라오지 못한 경우에는 기존 범위를 보존한다.
+    scene.updateMatrixWorld();
+    const firstView = new Frustum().setFromProjectionMatrix(viewProj, camera.coordinateSystem, camera.reversedDepth);
+    const cameraAtSpawn = camera.position.distanceToSquared(playerPosVec) < 25 * 25;
     const tier1Keys = new Set<string>();
     const tier1: Object3D[] = [];
     const tier2Map = new Map<string, Object3D>();
@@ -5262,17 +5269,23 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         const mats = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
         const isInst = renderable.isInstancedMesh ? 1 : 0;
         const hasInstColor = renderable.isInstancedMesh && renderable.instanceColor != null ? 1 : 0;
-        const hasVertColor = renderable.geometry?.getAttribute("color") ? 1 : 0;
+        const colorSize = renderable.geometry?.getAttribute("color")?.itemSize ?? 0;
+        const hasNormal = renderable.geometry?.hasAttribute("normal") ? 1 : 0;
         const isSkinned = renderable.isSkinnedMesh ? 1 : 0;
-        const recvShadow = obj.receiveShadow ? 1 : 0;
-        const castShadow = obj.castShadow ? 1 : 0;
+        // 첫 tick 전에 움직이는 인스턴스의 경계를 미리 계산해 고정하지 않는다.
+        const inFirstView = effectiveVisible && (
+          !cameraAtSpawn || !obj.frustumCulled || renderable.isSkinnedMesh
+          || (obj instanceof InstancedMesh && !obj.boundingSphere)
+          || obj.intersectsFrustum(firstView)
+        );
         let needsTier1 = false;
         const tier2Keys: string[] = [];
         for (let i = 0; i < mats.length; i += 1) {
           const mat = mats[i];
           if (!mat) continue;
-          const key = `${mat.id}|${isInst}|${hasInstColor}|${hasVertColor}|${isSkinned}|${recvShadow}|${castShadow}|${obj.type}`;
-          if (effectiveVisible) {
+          // 그림자 수신은 유니폼이고 투사는 별도 깊이 패스다. 표면 프로그램은 공유한다.
+          const key = `${mat.id}|${isInst}|${hasInstColor}|${colorSize}|${hasNormal}|${isSkinned}|${obj.type}`;
+          if (inFirstView) {
             if (!tier1Keys.has(key)) {
               tier1Keys.add(key);
               tier2Map.delete(key);
@@ -5610,7 +5623,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 넘기는 것 자체가 멈추는 환경은 `createShaderPace`가 걸린 시간을 재서 프레임당 1~2개로 되돌린다.
       prewarmTimeoutId = window.setTimeout(() => finish(false), 10_000);
 
-      const waiting = [...tier1];
+      // 첫 그림자 패스도 화면에 필요하다. 긴 표면 대기열 끝에 두면 상한에서 빠질 수 있다.
+      const waiting = [...depthPrewarmSet, ...tier1.filter(obj => !depthPrewarmSet.has(obj))];
+      const programs = trackBootPrograms(renderer);
       let inFlight = 0;
       const pace = createShaderPace();
       // 동일 Material 인스턴스를 공유하는 서로 다른 변형(Mesh vs InstancedMesh 등)을 같은 프레임에 연달아
@@ -5623,41 +5638,52 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         return Array.isArray(material) ? material.filter(Boolean).map(({ id }) => id) : [(material as { readonly id: number }).id];
       };
 
-      const submitSingleObject = (obj: Object3D): Promise<unknown> => {
+      const submitSingleObject = (obj: Object3D): void => {
         const prevTarget = renderer.getRenderTarget();
         const isDepth = depthPrewarmSet.has(obj);
         lighting.fog = isDepth ? null : scene.fog;
         renderer.setRenderTarget(isDepth ? depthRT : null);
-        const compiled = renderer.compileAsync(obj, isDepth ? depthCam : camera, lighting).catch(() => {});
-        renderer.setRenderTarget(prevTarget);
-        lighting.fog = scene.fog;
-        return compiled;
+        const eye = isDepth ? depthCam : camera;
+        try {
+          if (programs) {
+            programs.submit(obj, eye, lighting);
+          } else {
+            const ids = materialIds(obj);
+            for (const id of ids) busyMaterials.add(id);
+            inFlight += 1;
+            tasks.push(renderer.compileAsync(obj, eye, lighting).catch(() => {}).finally(() => {
+              inFlight -= 1;
+              for (const id of ids) busyMaterials.delete(id);
+            }));
+          }
+        } finally {
+          renderer.setRenderTarget(prevTarget);
+          lighting.fog = scene.fog;
+        }
       };
 
       const submitNextBatch = (): void => {
-        if (disposed || contextLost || gen !== bootGeneration || finished) {
+        // 10초 보호 상한으로 건물 준비가 먼저 시작돼도 아직 못 넘긴 가시 셰이더를
+        // 첫 그리기까지 방치하지 않는다. 건물 대기 시간 안에서만 이어서 넘긴다.
+        if (disposed || contextLost || gen !== bootGeneration || (finished && (initialBuildingsReady || !programs))) {
           disposeDepthPrewarmTemp();
           return;
         }
         let now = performance.now();
         pace.beginFrame(now);
-        while (pace.canSubmit(now, inFlight)) {
-          const obj = takeSubmittable(waiting, materialIds, busyMaterials);
+        programs?.poll();
+        now = performance.now();
+        while (pace.canSubmit(now, programs?.count ?? inFlight)) {
+          const obj = programs ? waiting.shift() : takeSubmittable(waiting, materialIds, busyMaterials);
           if (!obj) break;
-          const ids = materialIds(obj);
-          for (const id of ids) busyMaterials.add(id);
-          inFlight += 1;
-          tasks.push(submitSingleObject(obj).finally(() => {
-            inFlight -= 1;
-            for (const id of ids) busyMaterials.delete(id);
-          }));
+          submitSingleObject(obj);
           const after = performance.now();
           pace.submitted(after - now);
           now = after;
         }
         pace.endFrame();
 
-        if (waiting.length > 0) {
+        if (!finished && waiting.length > 0) {
           const sent = tier1.length - waiting.length;
           config.onBootProgress?.({
             stage: "compiling_shaders",
@@ -5665,6 +5691,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
             completedCount: sent,
             totalCount: tier1.length,
           });
+        }
+        if (waiting.length > 0 || programs?.count) {
           scheduleNextBootTick(submitNextBatch);
           return;
         }
