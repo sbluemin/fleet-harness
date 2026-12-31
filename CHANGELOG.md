@@ -5,6 +5,14 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.393.1] - 2026-12-31
+
+### fleet-desktop
+
+#### Fixed
+- "How to install", shown when Claude Code is missing, opens the setup guide in your browser again.
+- The faces of a taskforce on the desktop no longer freeze when desktop characters are set to stay still.
+
 ## [1.393.0] - 2026-12-31
 
 ### fleet-desktop
