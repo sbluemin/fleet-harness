@@ -334,3 +334,20 @@
 :root[data-view-mode="mobile"] .models-recommendations.is-three-col {
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* 모델 담기 — 폰에는 끌기가 없어 손잡이를 두지 않는다. 접힌 폭에서는 추천 글을 이름 아래 줄로 내려 끝까지 보인다. */
+:root[data-view-mode="mobile"] .models-add-grip,
+:root[data-view-mode="mobile"] .models-add-row.is-in::before { display: none; }
+:root[data-view-mode="mobile"] .models-add-row { cursor: pointer; }
+@container models (max-width: 490px) {
+  :root[data-view-mode="mobile"] .models-add-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 9px;
+    row-gap: 1px;
+    padding-block: 8px;
+  }
+  :root[data-view-mode="mobile"] .models-add-name { grid-area: 1 / 2; }
+  :root[data-view-mode="mobile"] .models-add-intel { grid-area: 2 / 2; justify-self: start; max-width: 100%; }
+  :root[data-view-mode="mobile"] .models-add-in { grid-area: 1 / 3 / 3 / 4; }
+}

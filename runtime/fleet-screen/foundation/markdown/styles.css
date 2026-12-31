@@ -286,6 +286,19 @@ code.hljs {
   color: var(--quiet-decor-ink);
 }
 
+/* 할 일 항목은 체크 상자가 글머리다 — 점을 함께 세우지 않고 상자를 점 자리로 옮긴다. */
+.markdown-body li:is(:has(> input[type="checkbox"]), :has(> p:first-child > input[type="checkbox"])) {
+  list-style: none;
+}
+
+.markdown-body li > input[type="checkbox"],
+.markdown-body li > p:first-child > input[type="checkbox"] {
+  inline-size: 1em;
+  block-size: 1em;
+  margin: 0 0.13em 0 -1.4em;
+  vertical-align: -0.12em;
+}
+
 .markdown-body ol li::marker {
   color: var(--aurora-ink);
   font-family: var(--font-content);
@@ -420,6 +433,22 @@ code.hljs {
 
   .markdown-body table:not(:has(th:nth-child(4))) th {
     white-space: normal;
+  }
+}
+
+/* 폰은 스크롤 막대가 보이지 않는다. 오른쪽에 열이 더 있으면 끝을 흐려 알리고, 끝까지 밀면 걷는다.
+   넘치지 않는 표는 스크롤 시간축이 서지 않아 그대로다. */
+@supports (animation-timeline: scroll()) {
+  @keyframes markdown-table-more {
+    from { mask-position: 100% 0; }
+    to { mask-position: 0 0; }
+  }
+
+  :root[data-view-mode="mobile"] .markdown-body :is(table:not(.openui-table), .openui-table-frame) {
+    mask: linear-gradient(to left, transparent, #000 36px) 0 0 / calc(100% + 36px) 100% no-repeat;
+    animation: markdown-table-more linear both;
+    animation-timeline: scroll(self x);
+    animation-range: calc(100% - 36px) 100%;
   }
 }
 

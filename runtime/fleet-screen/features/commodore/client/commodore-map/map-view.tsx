@@ -139,6 +139,25 @@ function rectOverlapArea(a: LabelRect, b: LabelRect): number {
   return oh > 0 ? ow * oh : 0;
 }
 
+/** 허브에서 핵으로 이어지는 연결선(직선 근사)이 이름표 상자를 지나는지 — 선분을 상자의 네 변으로 잘라 남는 구간이 있으면 지난다. */
+function spokeCrosses(rect: LabelRect, ax: number, ay: number, bx: number, by: number): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dy = by - ay;
+  for (const [p, q] of [[-dx, ax - rect.x0], [dx, rect.x1 - ax], [-dy, ay - rect.y0], [dy, rect.y1 - ay]] as const) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
 /** 검색 초점 라벨이 핵·허브의 시각적 외곽(핵 나침반 틱 ~1.9×, 갈래·설명 칼라 ~1.4×)까지 피하도록 여유 반경을 계산한다. */
 function focusHubClearance(hub: HubOrb): number {
   if (hub.kind === "core") return Math.max(hub.r * 1.92 + 4, 24);
@@ -613,6 +632,10 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           return next.dist < best.dist;
         };
 
+        // 폰의 좁은 무대에서는 이름표가 제 연결선 위에 서기 쉽다. 선이 지나는 자리는 비우고 반대쪽이나 위·아래로 보낸다.
+        const spokeEnd = mobilePanel && allowVertical && hub && node.kind !== "core" ? hubOrbs.find((h) => h.kind === "core") : undefined;
+        const onSpoke = (rect: LabelRect): boolean => spokeEnd !== undefined && spokeCrosses(rect, point.x, point.y, spokeEnd.x, spokeEnd.y);
+
         const candidates: { x: number; y: number }[] = [];
         if (horizInY) {
           if (canRight) candidates.push({ x: rightX, y: point.y });
@@ -637,7 +660,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         for (let i = 0; i < candidates.length; i += 1) {
           const candidate = candidates[i]!;
           const rect = rectOf(candidate.x, candidate.y, w, pad);
-          const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
+          const blocked = near(id, rect) || onSpoke(rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
           if (blocked) continue;
           if (avoidSlots.length === 0) {
             chosenX = candidate.x;
@@ -731,7 +754,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
 
           for (const candidate of verticalCandidates) {
             const rect = rectOf(candidate.x, candidate.y, w, pad);
-            const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
+            const blocked = near(id, rect) || onSpoke(rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
             if (blocked) continue;
             if (avoidSlots.length === 0) {
               chosenX = candidate.x;
@@ -808,6 +831,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               } else if (selfDist < selfClear) {
                 score += 5_000 + (selfClear - selfDist) * 200;
               }
+              if (onSpoke(rect)) score += 1_000;
               if (near(id, rect)) {
                 score += 2_000;
                 for (const spot of shown) score += rectOverlapArea(rect, spot);
@@ -972,7 +996,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     } catch {
       /* project 실패는 그 프레임을 건너뛴다 */
     }
-  }, []);
+  }, [mobilePanel]);
 
   const trackEndCleanupRef = useRef<(() => void) | null>(null);
 

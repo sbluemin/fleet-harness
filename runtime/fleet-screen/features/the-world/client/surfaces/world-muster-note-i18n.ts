@@ -6,7 +6,7 @@ const KO_MESSAGES = {
   entryBtn: "오늘의 한마디",
   entryAria: "오늘의 한마디 작성 열기",
   title: "오늘의 한마디",
-  subtitle: "선택한 사령관의 기존 대화에 같은 지시를 개별 전달합니다. 단체방이나 새 목표는 만들지 않습니다.",
+  subtitle: "선택한 사령관의 기존 대화에 같은 지시를 개별 전달합니다. 태스크포스나 새 목표는 만들지 않습니다.",
   backToStandupBtn: "점호로 돌아가기",
   backToStandupAria: "오늘의 한마디 닫고 점호로 돌아가기",
 
@@ -72,7 +72,7 @@ const EN_MESSAGES: Readonly<Record<MusterNoteMessageKey, string>> = {
   entryBtn: "Muster Note",
   entryAria: "Open Muster Note composer",
   title: "Muster Note",
-  subtitle: "Delivers one shared instruction to each selected commodore's existing chat. No group chat or new objective is created.",
+  subtitle: "Delivers one shared instruction to each selected commodore's existing chat. No TaskForce or new objective is created.",
   backToStandupBtn: "Back to standup",
   backToStandupAria: "Close Muster Note and return to standup",
 

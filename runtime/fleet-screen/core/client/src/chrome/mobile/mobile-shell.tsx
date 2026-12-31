@@ -612,6 +612,7 @@ function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: strin
     variant: "centered",
     title: t("commandBoard.title"),
     leading: "back",
+    round: true,
     onBack: () => setMobileDestination({ kind: "home" }),
   });
   return (
