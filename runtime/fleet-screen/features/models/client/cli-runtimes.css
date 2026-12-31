@@ -121,7 +121,8 @@
 :root[data-view-mode="mobile"] .cli-runtime-state { grid-column: 2; align-items: flex-start; text-align: left; }
 :root[data-view-mode="mobile"] .cli-runtime-actions { grid-column: 2; justify-content: flex-start; }
 /* 폰은 상태와 동작이 위아래로 서므로 상태 점이 이미 말한 「최신」을 되풀이하지 않는다. 방금 끝난 체크만 남긴다. */
-:root[data-view-mode="mobile"] .cli-runtime-actions:has(> .cli-runtime-latest:not(.is-fresh)) { display: none; }
+:root[data-view-mode="mobile"] .cli-runtime-latest:not(.is-fresh),
+:root[data-view-mode="mobile"] .cli-runtime-actions:has(> .cli-runtime-latest:only-child:not(.is-fresh)) { display: none; }
 :root[data-view-mode="mobile"] .cli-runtime-toggle:first-child { margin-inline-start: -8px; }
 :root[data-view-mode="mobile"] :is(.cli-runtime-toggle, .cli-runtime-run, .cli-runtime-retry) { border-radius: var(--radius-pill); }
 :root[data-view-mode="mobile"] :is(.cli-runtime-run, .cli-runtime-retry) { padding: 0 18px; }
