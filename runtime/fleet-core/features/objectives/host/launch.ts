@@ -543,6 +543,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
   // 같은 목표에 기동 요청이 겹치면 Objective 이 둘 뜬다 — 기동이 끝날 때까지 자리를 잡아 둔다.
   const pending = new Set<string>();
+  /** 메시지 하나를 전하려고 구성원 하나만 세우는 중인 목표. 나머지 세션은 정해져 있어 다른 일을 막지 않는다. */
+  const deliveryMusters = new Set<string>();
+  /** 개시처럼 어느 세션이 설지 아직 정해지지 않은 소집이 도는가. */
+  const mustering = (id: string): boolean => pending.has(`${id}:muster`) && !deliveryMusters.has(id);
   const commanderClaims = new Map<string, { readonly mode: "start" | "plan"; readonly task: Promise<unknown> }>();
   const claim = async <T,>(key: string, run: () => Promise<T>, mode?: "start" | "plan"): Promise<T> => {
     const existing = commanderClaims.get(key);
@@ -801,9 +805,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     // removed/pending와 첨부는 보관 확정 전 건드리지 않는다. 응답을 잃어도 같은 ID·Theater·세션 이름으로 재시도한다.
     await ctx.objectiveRecords.archive(id).catch(asStoreError);
   };
-  /** 기동·소집 중인 목표의 완료 상태 변경을 거절한다. */
+  /** 기동·소집 중인 목표의 완료 상태 변경을 거절한다. 메시지 전달이 구성원을 세우는 중이면 막지 않는다. 그 전달이 보내기 직전에 다시 확인한다. */
   const assertIdle = (id: string) => {
-    if (pending.has(id) || pending.has(`${id}:muster`)) throw new ObjectiveStoreError("objective_busy");
+    if (pending.has(id) || mustering(id)) throw new ObjectiveStoreError("objective_busy");
   };
   /** 완료 해제·확장 전 지휘관 Objective 을 활성 위치로 되돌리는 요청. 완료는 보관하지 않으므로 의도를 남기지 않는다. */
   const lifecycleIntent = (id: string) => {
@@ -846,7 +850,13 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     };
     tick();
   };
-  const muster = (objectiveId: string, scope?: (current: Objective) => ReadonlySet<string>): ReturnType<LaunchService["muster"]> => claim(`${objectiveId}:muster`, async () => {
+  /** `proceed`를 주면 메시지 하나를 전하려는 소집이다. 세우는 사이 목표가 멈추거나 끝나면 거짓이 되고, 그 구성원은 더 열지 않는다. */
+  const muster = (objectiveId: string, scope?: (current: Objective) => ReadonlySet<string>, proceed?: () => boolean): ReturnType<LaunchService["muster"]> => claim(`${objectiveId}:muster`, async () => {
+    if (!proceed) return musterClaimed(objectiveId, scope);
+    deliveryMusters.add(objectiveId);
+    try { return await musterClaimed(objectiveId, scope, proceed); } finally { deliveryMusters.delete(objectiveId); }
+  });
+  const musterClaimed = async (objectiveId: string, scope?: (current: Objective) => ReadonlySet<string>, proceed: () => boolean = () => true): ReturnType<LaunchService["muster"]> => {
     let current = objective(objectiveId);
     if (current.planning) throw new ObjectiveStoreError("planning_only");
     if (current.criteriaProposals.length) throw new ObjectiveStoreError("criteria_pending");
@@ -915,6 +925,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const chosen = (objective(objectiveId).members.find((candidate) => candidate.id === member.id) ?? member).launch;
       const seat = chosen ? presetOf(chosen) : routed?.(member.id);
       if (!seat?.model) { members.push({ id: member.id, role: member.role, session, objectiveId: sessionId, state: "failed", error: "gateway_models_unavailable" }); continue; }
+      if (!proceed()) { members.push({ id: member.id, role: member.role, session, objectiveId: sessionId, state: "failed", error: "delivery_superseded" }); continue; }
       const preset = presetOf(seat);
       // 앞선 기동을 기다리는 동안 바뀐 허용값도 이번 기동부터 반영한다.
       // 새 구성원은 지휘관의 뷰와 무관하게 채팅으로 뜬다. 이미 있는 구성원의 뷰는 바꾸지 않는다.
@@ -933,12 +944,24 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           continue;
         }
       }
+      // 세우는 사이 명단에서 빠졌다. 삭제가 볼 수 없던 기록이므로 여기서 거둔다.
+      if (!store.find(objectiveId)?.members.some((candidate) => candidate.id === member.id)) {
+        if (ctx.objectiveRecords.get(launchedId)) ctx.objectiveRecords.deleteChild?.(launchedId);
+        members.push({ id: member.id, role: member.role, session, objectiveId: launchedId, state: "failed", error: "unknown_member" });
+        continue;
+      }
       rememberLanguage(launchedId, ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en");
       store.memberLaunchState(objectiveId, member.id, { next: null });
       try {
         const prepare = ctx.consoleControl?.prepareChat;
         if (!prepare) throw new ObjectiveStoreError("capability_unavailable");
+        if (!proceed()) throw new ObjectiveStoreError("delivery_superseded");
         await prepare(launchedId);
+        if (!proceed()) {
+          // 완료·중지의 정리는 아직 열리던 채팅을 놓쳤을 수 있다. 맡길 말이 없으니 바로 거둔다.
+          await ctx.consoleControl?.disposeChat?.(launchedId, { ifIdle: true }).catch(() => undefined);
+          throw new ObjectiveStoreError("delivery_superseded");
+        }
         members.push({ id: member.id, role: member.role, session, objectiveId: launchedId, state: "launched" });
       } catch (error) {
         members.push({ id: member.id, role: member.role, session, objectiveId: launchedId, state: "failed", error: failureCode(error) });
@@ -948,7 +971,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (broughtUp.length) store.noteAssignments(objectiveId, broughtUp);
     store.refresh(objectiveId);
     return members;
-  });
+  };
 
   /** 세션 좌표를 이 값으로 — 다음 기동이 읽는다. */
   const patchSessionPreset = (sessionId: string, preset: MemberPreset) => {
@@ -1224,7 +1247,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return { delivered: false };
     }
     touchLive(current.id);
-    store.setStopped(current.id, false);
+    clearStopped(current.id);
     return { delivered: true };
   };
   const tellCriteria = async (current: Objective, words: string, turn: (objective: Objective, language: PromptLanguage, words: string) => string, options?: LaunchOptions) => {
@@ -1252,7 +1275,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (firstWake) announceStarted(objectiveId);
     // 요청이 지휘관에게 닿은 뒤에만 누가 구상을 청했는지 남긴다. 행위자를 받지 않은 호출은 사람의 것이다(옛 관례와 같다).
     if (recordAs) current = store.recordStage(objectiveId, "planned", options?.actor ?? "human");
-    current = store.setStopped(objectiveId, false);
+    current = clearStopped(objectiveId);
     return { objective: current, objectiveId: objectiveId, ...(notice ? { notice } : {}) };
   };
 
@@ -1646,10 +1669,11 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     return code === "objectiveRecord_busy" || code === "session_awaiting_input" || code === "objective_busy" || code === "terminal_unavailable" || code === "request_timeout" || code === "slot_taken" || code === "capability_unavailable" || code === "not_dormant";
   };
   /**
-   * 받는 세션에 한 통을 넣는다. 기록이 이미 있을 때 부른다. 못 넣으면 held.
-   * 잠든 터미널은 재개하고, 아직 없는 구성원은 muster로 세운 뒤 넣는다.
+   * 받는 세션에 한 통을 넣고 그 결과를 기록에 남긴다. 기록이 이미 있을 때 부른다. 못 넣으면 held.
+   * 잠든 터미널은 재개하고, 아직 없는 구성원은 muster로 세운 뒤 넣는다. 목표 잠금 밖에서 돌므로, 기다리는 사이 중지·완료·구성원
+   * 삭제가 지나갔는지는 `canDeliver`로 보내기 직전까지 다시 본다.
    */
-  const pushToSession = async (objectiveId: string, targetId: string, memberId: string | null, message: { readonly messageId: string; readonly text: string; readonly replyTo?: string; readonly from: ObjectiveMessageParty }, speaker: { readonly objectiveId: string; readonly title: string }): Promise<ObjectiveMessageDelivery> => {
+  const pushToSession = async (objectiveId: string, targetId: string, memberId: string | null, message: { readonly messageId: string; readonly text: string; readonly replyTo?: string; readonly from: ObjectiveMessageParty }, speaker: { readonly objectiveId: string; readonly title: string }, canDeliver: () => boolean): Promise<ObjectiveMessageDelivery> => {
     if (ctx.objectiveRecords.isTransitioning?.(targetId) || attentionBlocks(targetId)) return "held";
     const observation = ctx.consoleControl?.observe(targetId);
     const node = referenceNode(targetId);
@@ -1658,16 +1682,17 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (memberId === null) {
           await ensureCommander(objectiveId);
         } else {
-          const mustered = await muster(objectiveId, () => new Set([memberId]));
+          const mustered = await muster(objectiveId, () => new Set([memberId]), canDeliver);
           // 라우팅이 모델을 주지 못한 구성원에게는 전달하지 않는다 — 조용히 미뤄 두지 않고 보낸 쪽에 그 사유를 돌려준다.
           const failure = mustered.find((entry) => entry.id === memberId && entry.state === "failed");
           if (failure?.error === "gateway_models_unavailable") throw routingUnavailable();
           if (failure) throw new ObjectiveStoreError(failure.error ?? "launch_failed", undefined, { hint: "Message held. Consult the Commodore or reassign the work." });
         }
       } catch (error) {
-        if (holdableDelivery(error)) return "held";
+        if (!canDeliver() || holdableDelivery(error)) return "held";
         throw error;
       }
+      if (!canDeliver()) return "held";
       if (!referenceNode(targetId) && ctx.consoleControl?.observe(targetId)?.lifecycle !== "live") return "held";
     }
     const before = ctx.consoleControl?.observe(targetId);
@@ -1689,20 +1714,28 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       ? (runsWithoutMissions(mode) ? FLEET_SWARM_COMMANDER_MCP_SERVER : FLEET_COMMANDER_MCP_SERVER)
       : FLEET_MEMBER_MCP_SERVER;
     const text = relayModelText(message.from, speaker.title, message.messageId, message.replyTo, body, told ? null : channelNotice(ctx.objectiveRecords.get(objectiveId)?.objectiveLanguage === "ko" ? "ko" : "en", roleServer), roleServer);
+    // 채팅이 접히며 자식에게 건네지지 못한 말은 전달된 것이 아니다. 기록을 되돌려 다음에 다시 보낸다.
+    let undelivered = false;
+    const onUndelivered = () => {
+      undelivered = true;
+      try { store.setMessageDelivery(objectiveId, message.messageId, "held"); } catch { return; /* 목표가 지워졌다. */ }
+      armHeldWatch();
+    };
     try {
       await control().request({
         kind: "send", objectiveId: targetId, text: memberId === null ? withOpenUIFeedback(targetId, text) : `${freshNotice}${text}`, display: body, displayFormat: "markdown",
         rosterSpeaker: speaker,
-      });
+      }, canDeliver, onUndelivered);
     } catch (error) {
-      if (holdableDelivery(error)) return "held";
+      if (failureCode(error) === "delivery_superseded" || holdableDelivery(error)) return "held";
       throw error;
     }
+    if (undelivered) return "held";
+    const delivery: ObjectiveMessageDelivery = !before ? "woke" : before.activity === "running" || before.activity === "background" ? "steered" : "next_turn";
+    store.setMessageDelivery(objectiveId, message.messageId, delivery);
     if (!told) store.markChannelTold(objectiveId, targetId);
     touchLive(targetId);
-    if (!before) return "woke";
-    if (before.activity === "running" || before.activity === "background") return "steered";
-    return "next_turn";
+    return delivery;
   };
   /**
    * 다시 넣을 수 있는 보류만 센다. 구성원이 로스터에서 빠졌거나 목표가 끝난 뒤의 구성원 행은 기록으로 남기되 다시 넣지 않는다.
@@ -1715,6 +1748,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (to.kind === "commander") return true;
     return !current.done && current.members.some((member) => member.id === to.memberId);
   };
+  /** 멈춤을 푼다. 멈춘 동안 보류된 메시지는 이때부터 다시 넣을 수 있다. */
+  const clearStopped = (objectiveId: string): Objective => {
+    const current = store.setStopped(objectiveId, false);
+    armHeldWatch();
+    return current;
+  };
   // 수신 세션마다 한 줄. relay 의 첫 시도와 flush 가 같은 줄을 써서, 느린 전달 중에 다음 틱이 같은 말을 다시 넣지 않는다.
   const targetChain = new Map<string, Promise<void>>();
   const enqueueTarget = (targetId: string, run: () => Promise<void>): Promise<void> => {
@@ -1724,12 +1763,17 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     targetChain.set(targetId, tracked);
     return tracked;
   };
-  const flushTarget = async (sessionId: string): Promise<void> => {
+  /**
+   * 그 세션 앞의 보류를 보낸 순서대로 넣는다. 하나라도 못 넣으면 거기서 멈춘다. 뒤 메시지가 앞으로 새지 않는다.
+   * `through`를 주면 그 메시지까지만 넣는다. 다시 넣을 수 없는 거절은 던지고 기록은 held로 남긴다.
+   */
+  const flushTarget = async (sessionId: string, through?: string): Promise<void> => {
     const owner = store.find(sessionId) ?? store.findMember(sessionId)?.objective;
     if (!owner) return;
     const queued = store.heldMessages(owner.id)
       .filter((message) => (message.to.kind === "commander" ? owner.id : message.to.memberId) === sessionId && canRetry(owner, message))
-      .sort((a, b) => a.at - b.at || a.messageId.localeCompare(b.messageId));
+      .sort((a, b) => a.at - b.at);
+    if (through && !queued.some((message) => message.messageId === through)) return;
     for (const message of queued) {
       if (disposed) return;
       const freshOwner = store.find(owner.id);
@@ -1737,14 +1781,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (!freshOwner || !fresh || fresh.delivery !== "held" || !canRetry(freshOwner, fresh)) continue;
       const speakerId = fresh.from.kind === "commander" ? freshOwner.id : fresh.from.memberId;
       const role = fresh.from.kind === "commander" ? "Commander" : freshOwner.members.find((member) => member.id === speakerId)?.role ?? "member";
-      try {
-        const delivery = await pushToSession(owner.id, sessionId, fresh.to.kind === "member" ? fresh.to.memberId : null, fresh, { objectiveId: speakerId, title: role });
-        if (delivery !== "held") store.setMessageDelivery(owner.id, fresh.messageId, delivery);
-        else return;
-      } catch {
-        // 다시 넣을 수 없는 거절은 이 틱을 여기서 끊는다. 기록은 held 로 남고, 뒤 메시지가 앞으로 새지 않는다.
-        return;
-      }
+      const canDeliver = () => {
+        const latest = store.find(owner.id);
+        return !disposed && !!latest && canRetry(latest, fresh);
+      };
+      const delivery = await pushToSession(owner.id, sessionId, fresh.to.kind === "member" ? fresh.to.memberId : null, fresh, { objectiveId: speakerId, title: role }, canDeliver);
+      if (delivery === "held" || fresh.messageId === through) return;
     }
   };
   // 보류 재시도는 live 턴 감시와 따로다. 재시작 뒤 휴면인 수신은 outcomeWatched 에 들어가지 않아, 그 루프만 믿으면 기록이 영원히 held 로 남는다.
@@ -1757,7 +1799,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (current.archived || current.removed) continue;
       const targets = new Set<string>();
       for (const message of store.heldMessages(current.id)) if (canRetry(current, message)) targets.add(message.to.kind === "commander" ? current.id : message.to.memberId);
-      for (const target of targets) pending.push(enqueueTarget(target, () => flushTarget(target)));
+      for (const target of targets) pending.push(enqueueTarget(target, () => flushTarget(target)).catch(() => undefined));
     }
     void Promise.all(pending).catch(() => undefined);
   };
@@ -1861,7 +1903,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (firstWake) announceStarted(objectiveId);
     // 개시가 닿은 목표는 「진행 중」에 서고, 누가 개시했는지 남는다. 행위자를 받지 않은 호출은 사람의 것이다.
     store.recordStage(objectiveId, "commenced", options?.actor ?? "human");
-    store.setStopped(objectiveId, false);
+    clearStopped(objectiveId);
     // 알림이 닿았을 때만 지운다 — 못 닿았으면 다음 시작이 다시 말한다.
     return { objective: store.setEdited(objectiveId, null), objectiveId: objectiveId, failed, ...(notice ? { notice } : {}) };
   };
@@ -2011,6 +2053,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const current = objective(objectiveId);
       store.reopen(objectiveId, current.done ? lifecycleIntent(objectiveId) : undefined, options?.actor);
       await applyObjectiveIntent(objectiveId);
+      armHeldWatch();
       return objective(objectiveId);
     }),
 
@@ -2318,7 +2361,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       touchLive(objectiveId);
       // 대기 중에 생긴 편집·제안은 옛 스냅샷으로 되돌리지 않는다. 알린 편집만 지운다.
       const delivered = store.find(objectiveId);
-      store.setStopped(objectiveId, false);
+      clearStopped(objectiveId);
       if ((delivered?.edited?.at ?? null) === reportedEditAt) store.setEdited(objectiveId, null);
       if (delivered && !delivered.done && !delivered.criteriaOpen && !runsWithoutMissions(delivered.executionMode)) store.setCriteriaOpen(objectiveId, true);
       // 지휘관이 다시 일하므로 앞선 충족 판단(곧 검토 대기)도 거둔다. 멈춘 뒤라면 보고 기대도 되살아난다.
@@ -2328,7 +2371,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     message: (objectiveId, memberId, text, options, attachmentIds) => orderedObjectiveRequest(objectiveId, async () => {
       if (options?.contextReferences?.length) await checkComputerReference(options);
       // 개시·구상이 지휘관을 띄우거나 구성원을 모으는 중이다 — 그 사이의 말은 어느 세션에 닿을지 정해지지 않았다.
-      if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
+      if (pending.has(objectiveId) || mustering(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       // 완료한 목표에도 지휘관과는 이야기할 수 있다 — 완료·확장 회차·보드는 그대로 둔다. 구성원은 임무를 닫았으므로 받지 않는다.
       const messageable = (): Objective => (memberId === null ? objective(objectiveId) : editableObjective(objectiveId));
       // 옛 정리(removed) 레코드는 「복원」처럼 먼저 보관으로 옮긴다.
@@ -2358,7 +2401,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         else if ((store.memberDispatch(member.id)?.at ?? -1) < quietNow()) store.recordDispatch(member.id, quietNow());
       }
       // 멈춤 표시는 보고 기대의 축이다 — 완료한 목표는 보고를 기다리지 않으므로 그 레코드를 고치지 않는다.
-      if (!store.find(objectiveId)?.done) store.setStopped(objectiveId, false);
+      if (!store.find(objectiveId)?.done) clearStopped(objectiveId);
       touchLive(target);
       let notified: boolean | null = null;
       if (member) {
@@ -2368,10 +2411,11 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return { objective: objective(objectiveId), notified, ...(humanInput ? { humanId: humanInput.id } : {}) };
     }),
 
-    relay: (fromSessionId, to, rawText, options) => {
+    relay: async (fromSessionId, to, rawText, options) => {
       const owned = store.find(fromSessionId) ?? store.findMember(fromSessionId)?.objective ?? null;
       if (!owned) throw new ObjectiveStoreError("not_participant");
-      return orderedObjectiveRequest(owned.id, async () => {
+      // 목표 잠금은 확인과 저장까지만 쥔다. 새 구성원 세션은 몇 분씩 걸려 열릴 수 있어, 전달까지 쥐면 같은 목표의 다른 메시지가 모두 막힌다.
+      const { messageId, target, attempt } = await orderedObjectiveRequest(owned.id, async () => {
         const text = rawText.trim();
         if (!text || text.length > 16_000) throw new ObjectiveStoreError("invalid_request");
         const current = store.find(owned.id);
@@ -2397,7 +2441,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (options?.replyTo && !store.messages(current.id).some((entry) => entry.messageId === options.replyTo)) throw new ObjectiveStoreError("unknown_message");
         const at = quietNow();
         const messageId = randomUUID();
-        const speaker = { objectiveId: fromSessionId, title: from.kind === "commander" ? "Commander" : fromMember!.role };
         store.appendMessage(current.id, {
           messageId, at, from, to: target, text,
           ...(options?.replyTo ? { replyTo: options.replyTo } : {}),
@@ -2405,30 +2448,20 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         });
         if (target.kind === "member") store.recordDispatch(target.memberId, at);
         if (from.kind === "member") store.setMemberDelivered(from.memberId, at);
-        let delivery: ObjectiveMessageDelivery = "held";
-        await enqueueTarget(targetId, async () => {
-          const owner = store.find(current.id);
-          const still = store.messages(current.id).find((entry) => entry.messageId === messageId);
-          if (!owner || !still || still.delivery !== "held" || !canRetry(owner, still)) {
-            delivery = still?.delivery ?? "held";
-            return;
-          }
-          try {
-            delivery = await pushToSession(current.id, targetId, target.kind === "member" ? target.memberId : null, { messageId, text, ...(options?.replyTo ? { replyTo: options.replyTo } : {}), from }, speaker);
-          } catch (error) {
-            if (!holdableDelivery(error)) throw error;
-          }
-          if (delivery !== "held") store.setMessageDelivery(current.id, messageId, delivery);
-          else armHeldWatch();
-        });
-        return { messageId, to: target.kind === "commander" ? "commander" : target.memberId, delivery };
+        // 줄은 잠금 안에서 서고, 기다리는 일은 잠금 밖에서 한다. 그래야 저장한 순서가 곧 전달 순서다.
+        return { messageId, target, attempt: enqueueTarget(targetId, () => flushTarget(targetId, messageId)) };
       });
+      try { await attempt; }
+      catch (error) { if (!holdableDelivery(error)) throw error; }
+      const delivery = store.messages(owned.id).find((entry) => entry.messageId === messageId)?.delivery ?? "held";
+      if (delivery === "held") armHeldWatch();
+      return { messageId, to: target.kind === "commander" ? "commander" : target.memberId, delivery };
     },
 
     broadcast: (objectiveId, text, options) => orderedObjectiveRequest(objectiveId, async () => {
       if (options?.contextReferences?.length) await checkComputerReference(options);
       const clientSendId = options?.actor === "human" ? options.clientSendId : undefined;
-      if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
+      if (pending.has(objectiveId) || mustering(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       const current = editableObjective(objectiveId);
       const validatedRefs = resolveContextReferences(current.commodoreId, options?.contextReferences);
       const deliveredText = applyContextReferences(text, validatedRefs);
@@ -2450,7 +2483,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         }
       }));
       if (!targets.some((target) => target.outcome === "sent")) return { targets };
-      store.setStopped(objectiveId, false);
+      clearStopped(objectiveId);
       return { targets, humanId };
     }),
 

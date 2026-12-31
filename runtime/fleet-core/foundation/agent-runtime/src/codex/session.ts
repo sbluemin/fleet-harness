@@ -20,6 +20,8 @@ type Turn = {
   request: RuntimeTurn;
   wireId?: string;
   pending: Set<string>;
+  /** Steered before `turn/start` answered. None of it has left for Codex. */
+  waiting: { readonly input: RuntimeInput; readonly sent: () => void; readonly unsent: (error: RuntimeError) => void }[];
   tools: Map<string, Fields>;
   answer: string;
   usage?: RuntimeTurnUsage;
@@ -189,7 +191,7 @@ export class CodexSession implements RuntimeSession {
     const input = inputOf(request, this.skills);
     let finish!: () => void;
     const settled = new Promise<void>((resolve) => { finish = resolve; });
-    const turn: Turn = { request, pending: new Set([request.id]), tools: new Map(), answer: "", settled, finish };
+    const turn: Turn = { request, pending: new Set([request.id]), waiting: [], tools: new Map(), answer: "", settled, finish };
     this.active = turn;
     if (request.signal) {
       turn.abort = () => { void this.interrupt(); };
@@ -201,18 +203,34 @@ export class CodexSession implements RuntimeSession {
       const wireId = text(object(result?.turn).id);
       if (error || !wireId) { this.settle(turn, { status: "failed", failure: error ?? invalid() }); return; }
       turn.wireId = wireId;
-      if (turn.interrupting) this.stop(turn);
+      if (turn.interrupting) { this.stop(turn); return; }
+      for (let next = turn.waiting.shift(); next; next = turn.waiting.shift()) {
+        this.forward(turn, next.input);
+        next.sent();
+      }
     }).catch(() => { /* Settled synchronously in the reply or disconnect handler. */ });
   }
 
-  async steer(input: RuntimeInput): Promise<void> {
+  /** Not `async`: a rejection must reach the caller before the events of the turn that ended. */
+  steer(input: RuntimeInput): Promise<void> {
     const turn = this.active;
-    if (!turn?.wireId || turn.interrupting || turn.pending.has(input.id)) throw invalid();
-    const body = inputOf(input, this.skills);
+    if (!turn || turn.interrupting || !input.content.length || turn.pending.has(input.id) || turn.waiting.some((entry) => entry.input.id === input.id)) return Promise.reject(invalid());
+    // Codex refuses `turn/steer` without the turn id that only the `turn/start` reply carries.
+    if (!turn.wireId) return new Promise((sent, unsent) => { turn.waiting.push({ input, sent, unsent }); });
+    this.forward(turn, input);
+    return Promise.resolve();
+  }
+
+  private forward(turn: Turn, input: RuntimeInput): void {
     turn.pending.add(input.id);
-    void this.wire.call("turn/steer", { threadId: this.threadId, expectedTurnId: turn.wireId, ...body }).catch(() => {
+    void this.wire.call("turn/steer", { threadId: this.threadId, expectedTurnId: turn.wireId, ...inputOf(input, this.skills) }).catch(() => {
       if (this.active === turn && turn.pending.delete(input.id)) this.emit({ kind: "input-cancelled", turnId: turn.request.id, inputId: input.id });
     });
+  }
+
+  /** The turn will not take the input still waiting for it. */
+  private release(turn: Turn): void {
+    for (const entry of turn.waiting.splice(0)) entry.unsent(invalid());
   }
 
   async interrupt(): Promise<void> {
@@ -221,6 +239,7 @@ export class CodexSession implements RuntimeSession {
     if (turn.interrupting) return turn.interrupting;
     const timer = setTimeout(() => { void this.close(); }, 5_000);
     turn.interrupting = turn.settled.finally(() => clearTimeout(timer));
+    this.release(turn);
     if (turn.wireId) this.stop(turn);
     return turn.interrupting;
   }
@@ -245,6 +264,7 @@ export class CodexSession implements RuntimeSession {
   private settle(turn: Turn, result: RuntimeTurnResult): void {
     if (this.active !== turn) return;
     if (turn.abort) turn.request.signal?.removeEventListener("abort", turn.abort);
+    this.release(turn);
     const turnId = turn.request.id;
     for (const inputId of turn.pending) this.emit({ kind: "input-cancelled", turnId, inputId });
     for (const callId of turn.tools.keys()) this.emit({ kind: "tool-end", turnId, callId, status: "cancelled" });

@@ -4140,6 +4140,69 @@ describe("Objectives contract", () => {
     }
   });
 
+  it("keeps an objective's other messages moving while one member's session opens slowly, and re-checks the board before sending", async () => {
+    const setup = async (title: string) => {
+      const h = harness(() => "http://console.invalid", { solo: true });
+      const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title, executionMode: "swarm" });
+      const by = { kind: "commodore" as const, commodoreId: "c1" };
+      h.store.memberAdd(id, { role: "Fast", launch: SONNET }, by);
+      const [fast, slow] = h.store.memberAdd(id, { role: "Slow", launch: SONNET }, by).members.map((member) => member.id) as [string, string];
+      await h.launch.startCommander(id);
+      await h.launch.relay(id, fast, "Start");
+      const control = h.ctx.consoleControl!;
+      const prepare = control.prepareChat!;
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      let opening = false;
+      control.prepareChat = async (sessionId) => { if (sessionId === slow) { opening = true; await gate; } return prepare(sessionId); };
+      // The host reports a queued message its chat gave up without handing to the child.
+      const giveUp = new Map<string, () => void>();
+      const request = control.request.bind(control);
+      control.request = (input, canDeliver, onUndelivered) => { if (input.kind === "send" && onUndelivered) giveUp.set(input.display!, onUndelivered); return request(input, canDeliver, onUndelivered); };
+      const received = (sessionId: string, text: string) => h.deliveries.filter((entry) => entry.objectiveId === sessionId && entry.display === text).length;
+      const row = (text: string) => h.store.messages(id).find((message) => message.text === text)?.delivery;
+      return { ...h, id, fast, slow, open, giveUp, received, row, opening: () => vi.waitFor(() => { expect(opening).toBe(true); }) };
+    };
+
+    const x = await setup("Slow open");
+    const first = x.launch.relay(x.id, x.slow, "slow 1");
+    const second = x.launch.relay(x.id, x.slow, "slow 2");
+    await x.opening();
+    expect((await x.launch.relay(x.fast, "commander", "from fast")).delivery).not.toBe("held");
+    expect((await x.launch.relay(x.id, x.fast, "to fast")).delivery).not.toBe("held");
+    await x.launch.message(x.id, null, "from the person");
+    expect(x.received(x.id, "from the person")).toBe(1);
+    expect([x.row("slow 1"), x.row("slow 2")]).toEqual(["held", "held"]);
+    x.open();
+    expect([(await first).delivery, (await second).delivery]).toEqual(["next_turn", "next_turn"]);
+    expect(x.deliveries.filter((entry) => entry.objectiveId === x.slow).map((entry) => entry.display)).toEqual(["slow 1", "slow 2"]);
+    // A delivery the chat gave up is not a delivery: the record returns to held and the message goes out again, once.
+    x.giveUp.get("slow 2")!();
+    expect(x.row("slow 2")).toBe("held");
+    await vi.waitFor(() => { expect(x.row("slow 2")).toBe("next_turn"); }, { timeout: 3_000 });
+    expect(x.received(x.slow, "slow 2")).toBe(2);
+
+    for (const step of ["stop", "complete", "remove", "remove-unlaunched"] as const) {
+      const y = await setup(step);
+      const waiting = y.launch.relay(y.id, y.slow, "late");
+      if (step === "remove-unlaunched") while (y.row("late") !== "held") await Promise.resolve();
+      else await y.opening();
+      if (step === "stop") await y.launch.stop(y.id);
+      else if (step === "complete") await y.launch.complete(y.id);
+      else await y.launch.memberRemoved(y.id, y.slow);
+      y.open();
+      expect((await waiting).delivery, step).toBe("held");
+      expect(y.received(y.slow, "late"), step).toBe(0);
+      if (step.startsWith("remove")) { expect(y.objectiveRecords.get(y.slow), step).toBeUndefined(); continue; }
+      expect(y.disposedChats, step).toContain(y.slow);
+      // The words outlive the interruption: resuming the objective delivers them once.
+      if (step === "stop") await y.launch.steer(y.id);
+      else await y.launch.reopen(y.id);
+      await vi.waitFor(() => { expect(y.row("late"), step).toBe("next_turn"); }, { timeout: 3_000 });
+      expect(y.received(y.slow, "late"), step).toBe(1);
+    }
+  }, 15_000);
+
   // shared/ 읽기 전용 경로 — 목록은 링크를 빼고 시각 내림차순, 파일은 바이트로 다시 판정한다.
   // 경로 탈출("..", 절대경로, 바깥 링크 경유)은 막고 응답에 바깥 표식을 남기지 않는다.
   it("serves an objective's shared folder read-only without following links or leaking outside paths", async () => {

@@ -843,7 +843,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   async function startChatBornSession(
     sessionId: string,
     reply: (status: number, value: unknown) => void,
-    launchOptions: { readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly attachmentIds?: readonly string[]; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void },
+    launchOptions: { readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly attachmentIds?: readonly string[]; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "undelivered" | "unknown") => void },
   ): Promise<void> {
     const rollback = (status: number, error: string) => {
       if (launchOptions.attachmentIds && launchOptions.attachmentIds.length > 0) {
@@ -902,7 +902,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     theaterId: string,
     cliId: AgentCliId,
     reply: (status: number, value: unknown) => void,
-    launchOptions: { readonly launchedBy?: NonNullable<ReturnType<typeof readObjectiveLaunchSource>>; readonly sourceObjectiveId?: string; readonly commodoreId?: string; readonly model?: string; readonly effort?: string; readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly sessionName?: string; readonly title?: string; readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }; readonly parentObjectiveId?: string; readonly childSessionId?: string; readonly attachmentIds?: readonly string[]; readonly dormant?: true; readonly newObjectiveId?: string; readonly geometry?: ObjectiveGeometry; readonly assertCurrent?: () => void; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void } = {},
+    launchOptions: { readonly launchedBy?: NonNullable<ReturnType<typeof readObjectiveLaunchSource>>; readonly sourceObjectiveId?: string; readonly commodoreId?: string; readonly model?: string; readonly effort?: string; readonly prompt?: string; readonly displayPrompt?: string; readonly displayFormat?: "markdown" | "text"; readonly sessionName?: string; readonly title?: string; readonly modelSpeed?: { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }; readonly parentObjectiveId?: string; readonly childSessionId?: string; readonly attachmentIds?: readonly string[]; readonly dormant?: true; readonly newObjectiveId?: string; readonly geometry?: ObjectiveGeometry; readonly assertCurrent?: () => void; readonly onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "undelivered" | "unknown") => void } = {},
   ): Promise<void> {
     // dormant 는 프로세스를 띄우지 않는다 — CLI 준비는 첫 send 로 깨울 때 그 기동이 따진다.
     if (!launchOptions.dormant) {
@@ -1017,7 +1017,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     return deliverMessage(sessionId, text, attachmentIds, (status, value) => ctx.host.http.writeJson(res, status, value), clientSendId);
   }
 
-  async function deliverMessage(sessionId: string, text: string, attachmentIds: readonly string[], reply: (status: number, value: unknown) => void, clientSendId?: string, assertCurrent: () => void = () => {}, onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin, presentation?: { readonly display?: string; readonly format?: "markdown" | "text" }): Promise<boolean> {
+  async function deliverMessage(sessionId: string, text: string, attachmentIds: readonly string[], reply: (status: number, value: unknown) => void, clientSendId?: string, assertCurrent: () => void = () => {}, onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "undelivered" | "unknown") => void, by?: ChatOrigin, presentation?: { readonly display?: string; readonly format?: "markdown" | "text" }): Promise<boolean> {
     if (ctx.host.objectiveRecords.isTransitioning?.(sessionId)) { reply(409, { error: "objectiveRecord_busy" }); return true; }
     // 제어 바이트(C0/C1, 입력 공백 \t/\n/\r 제외)만 제거해 개행과 공백 의미를 그대로 보존한다.
     const sanitized = sanitizeAgentMessageText(text);

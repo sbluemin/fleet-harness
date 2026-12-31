@@ -10,7 +10,7 @@ import { createCodexRuntime, type CodexProcessSpawner } from "../src/codex/index
 // The fixture speaks both sides of app-server stdio, including server-initiated requests. No installed CLI,
 // local credentials, disk writes or network. Deliberately use the same provider IDs in both processes.
 function fixture(account: string, options: {
-  mismatch?: boolean; persistent?: boolean; sandboxed?: boolean; additionalRoots?: string[]; ignoreRoots?: boolean;
+  mismatch?: boolean; persistent?: boolean; sandboxed?: boolean; additionalRoots?: string[]; ignoreRoots?: boolean; holdStart?: boolean;
 } = {}) {
   const home = path.resolve("fixture", account);
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
@@ -39,6 +39,7 @@ function fixture(account: string, options: {
         approvalPolicy: params.approvalPolicy, approvalsReviewer: "user", reasoningEffort: params.config.model_reasoning_effort,
         sandbox: params.sandbox === "danger-full-access" && !options.sandboxed ? { type: "dangerFullAccess" } : { type: "readOnly", networkAccess: false } }); break;
       case "turn/start":
+        if (options.holdStart) break;
         reply({ turn: { id: "turn" } });
         notify("item/started", { item: { id: "msg", type: "userMessage", clientId: params.clientUserMessageId } });
         break;
@@ -59,7 +60,7 @@ function fixture(account: string, options: {
     mcp: [{ name: "internal", transport: "http", url: "http://127.0.0.1:1", headers: { Authorization: `Bearer ${account}` } }],
     ...(options.additionalRoots ? { additionalRoots: options.additionalRoots } : {}),
   });
-  return { open, frames, notify, child, get closed() { return closed; }, get spawn() { return spawn; }, home };
+  return { open, frames, notify, send, child, get closed() { return closed; }, get spawn() { return spawn; }, home };
 }
 
 async function through(events: AsyncIterator<RuntimeEvent>, kind: RuntimeEvent["kind"]) {
@@ -240,4 +241,44 @@ it("reports the subagents Codex started, including one that finishes after the t
     { id: "child", phase: "called", label: "word_count", running: true }, { id: "child", phase: "ended", outcome: "success" },
   ]);
   await session.close();
+});
+
+it("holds input for a turn that is still starting, sends each once in order, and hands back what never left", async () => {
+  const steered = (x: ReturnType<typeof fixture>) => x.frames.filter((frame) => frame.method === "turn/steer").map((frame) => frame.params.clientUserMessageId);
+  const start = async () => {
+    const x = fixture("alpha", { holdStart: true });
+    const session = await x.open();
+    await session.send({ id: "first", content: "start" });
+    const settled: string[] = [];
+    const steer = (id: string) => { void session.steer!({ id, content: id }).then(() => settled.push(`sent:${id}`), () => settled.push(`unsent:${id}`)); };
+    steer("a"); steer("b");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(settled).toEqual([]);
+    expect(steered(x)).toEqual([]);
+    return { x, session, settled, steer, reply: (frame: object) => x.send({ id: x.frames.find(({ method }) => method === "turn/start")!.id, ...frame }) };
+  };
+
+  const running = await start();
+  running.reply({ result: { turn: { id: "turn" } } });
+  await expect.poll(() => running.settled).toEqual(["sent:a", "sent:b"]);
+  running.steer("c");
+  await expect.poll(() => steered(running.x)).toEqual(["a", "b", "c"]);
+  // Input that left stays with Codex: ending the turn cancels it in the stream and never hands it back.
+  running.x.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  const ended = await through(running.session.events[Symbol.asyncIterator](), "turn-ended");
+  expect(ended.flatMap((event) => event.kind === "input-cancelled" ? [event.inputId] : [])).toEqual(["first", "a", "b", "c"]);
+  expect(running.settled).toEqual(["sent:a", "sent:b", "sent:c"]);
+  await running.session.close();
+
+  for (const end of ["failed", "interrupted", "closed"] as const) {
+    const x = await start();
+    if (end === "failed") x.reply({ error: { code: -32603, message: "no turn" } });
+    else if (end === "interrupted") { void x.session.interrupt(); x.reply({ result: { turn: { id: "turn" } } }); }
+    else void x.session.close();
+    await expect.poll(() => x.settled, { message: end }).toEqual(["unsent:a", "unsent:b"]);
+    const events = await through(x.session.events[Symbol.asyncIterator](), "turn-ended");
+    expect(events.some((event) => event.kind === "input-cancelled" && event.inputId !== "first")).toBe(false);
+    expect(steered(x.x)).toEqual([]);
+    await x.session.close();
+  }
 });
