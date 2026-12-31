@@ -2810,10 +2810,12 @@ describe("AgentChatRegistry — idle child eviction", () => {
     expect(existsSync(path.join(claudeProj, `${s3}.jsonl`))).toBe(false);
   });
 
-  it("delivers a person's and a member's words once when they arrive while a Codex turn is still starting", async () => {
+  it("delivers a person's and a member's words once when they arrive as a Codex turn starts or ends", async () => {
     const dataDir = tempDir("chat-codex-start-");
     const log = path.join(dataDir, "wire.log");
     // turn/start is answered only once the gate file exists, so words land in the gap a busy host leaves open.
+    // "late" and "unread" replay a real account on Codex 0.180.0: a steer refused after the turn ended, and one accepted
+    // but dropped because the turn was stopped before reading it.
     const script = `
       const fs = require('node:fs');
       const input = require('node:readline').createInterface({ input: process.stdin });
@@ -2842,7 +2844,12 @@ describe("AgentChatRegistry — idle child eviction", () => {
           };
           if (!first) answer();
           else { const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(path.join(dataDir, "gate"))})) { clearInterval(timer); answer(); } }, 5); }
-        } else if (method === 'turn/steer') { record('steer:' + said(params)); send({ id, result: {} }); picked(); if (said(params).includes('member')) done('completed'); }
+        } else if (method === 'turn/steer' && process.env.START === 'late') {
+          record('steer:' + said(params));
+          if (said(params).includes('person')) done('completed');
+          send({ id, error: { code: -32600, message: 'no active turn to steer' } });
+        } else if (method === 'turn/steer' && process.env.START === 'unread') { record('steer:' + said(params)); send({ id, result: { turnId: 'turn-' + seq } }); }
+        else if (method === 'turn/steer') { record('steer:' + said(params)); send({ id, result: {} }); picked(); if (said(params).includes('member')) done('completed'); }
         else if (method === 'turn/interrupt') { send({ id, result: {} }); done('interrupted'); }
         else send({ id, result: {} });
       });
@@ -2851,7 +2858,7 @@ describe("AgentChatRegistry — idle child eviction", () => {
     process.env.CODEX_BIN = process.execPath;
     const member = { kind: "objectiveRecord" as const, objectiveId: "member-1", title: "Worker", roster: true as const };
     try {
-      for (const start of ["ok", "fail", "stop", "dispose"] as const) {
+      for (const start of ["ok", "fail", "stop", "dispose", "late", "unread"] as const) {
         rmSync(log, { force: true }); rmSync(path.join(dataDir, "gate"), { force: true });
         const registry = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
         const id = `obj-codex-${start}`;
@@ -2866,9 +2873,16 @@ describe("AgentChatRegistry — idle child eviction", () => {
         const settled: string[] = [];
         chat.send("go");
         await vi.waitFor(() => { expect(wire()).toHaveLength(1); });
+        const ending = start === "late" || start === "unread";
+        if (ending) { writeFileSync(path.join(dataDir, "gate"), ""); await new Promise((resolve) => setTimeout(resolve, 50)); }
         chat.send("person", {}, (outcome) => settled.push(`person:${outcome}`));
         chat.send("member", { display: "member" }, (outcome) => settled.push(`member:${outcome}`), member);
         await new Promise((resolve) => setTimeout(resolve, 20));
+        if (start === "unread") {
+          await vi.waitFor(() => { expect(wire()).toHaveLength(3); });
+          expect(chat.stopTurn()).toBe(true);
+          chat.send("after", {}, (outcome) => settled.push(`after:${outcome}`));
+        }
         if (start === "stop") expect(chat.stopTurn()).toBe(true);
         if (start === "dispose") await registry.dispose(id);
         writeFileSync(path.join(dataDir, "gate"), "");
@@ -2878,10 +2892,11 @@ describe("AgentChatRegistry — idle child eviction", () => {
           expect(wire()).toHaveLength(1);
           continue;
         }
-        await vi.waitFor(() => { expect(settled).toEqual(["person:succeeded", "member:succeeded"]); });
+        await vi.waitFor(() => { expect(settled).toEqual(["person:succeeded", "member:succeeded", ...(start === "unread" ? ["after:succeeded"] : [])]); });
         await drainTurn(registry, id);
         const via = start === "ok" ? "steer" : "start";
-        expect(wire().map((line) => line.replace(/:.*(go|person|member).*/, ":$1"))).toEqual(["start:go", `${via}:person`, `${via}:member`]);
+        expect(wire().map((line) => line.replace(/:.*(go|person|member|after).*/, ":$1"))).toEqual(["start:go",
+          ...(ending ? ["steer:person", "steer:member"] : []), `${via}:person`, `${via}:member`, ...(start === "unread" ? ["start:after"] : [])]);
         await registry.disposeAll();
       }
     } finally {

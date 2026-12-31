@@ -1109,7 +1109,10 @@ class AgentChatSession {
     // 접수를 곧바로 말한다. HTTP 응답보다 이 알림이 먼저 닿을 수 있고, 그것이 이 축을 서버가
     // 소유하는 이유다 — 화면이 자기 카운터를 세면 취소가 무엇을 지웠는지 둘이 따로 말하게 된다.
     this.pushQueue(presentation, by);
-    this.queueTurn(id, text, presentation, onSettled, by);
+    const queue = (): void => this.queueTurn(id, text, presentation, onSettled, by);
+    // 중지한 턴이 읽지 않은 말은 그 턴의 결말과 함께 돌아온다. 먼저 한 말이므로 이 말은 그 뒤에 선다.
+    if (this.settlingStoppedTurn && this.hostedDispatches.size > 0) void this.awaitTurnClose().then(queue);
+    else queue();
   }
 
   /** `queuedDispatches`에 선 지시를 다음 턴 줄 끝에 세운다. */
@@ -1189,7 +1192,7 @@ class AgentChatSession {
     });
     this.queuedDispatches.set(id, { text, display, ...displayFormat(presentation), attachments, ...(by ? { by } : {}) });
     this.pushQueue(presentation, by);
-    // 거절은 이 말이 자식에게 나가지 않았다는 뜻이다. 다시 우리 손에 있으므로 칩을 둔 채 다음 턴 줄로 돌린다.
+    // 거절은 모델이 이 말을 읽지 않았고 앞으로도 읽지 않는다는 뜻이다. 다시 우리 손에 있으므로 칩을 둔 채 다음 턴 줄로 돌린다.
     const reject = (): void => {
       if (!this.hostedDispatches.delete(messageId)) return;
       if (this.disposed) { onSettled?.("undelivered"); return; }

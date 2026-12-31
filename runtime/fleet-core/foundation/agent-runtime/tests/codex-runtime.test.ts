@@ -10,7 +10,7 @@ import { createCodexRuntime, type CodexProcessSpawner } from "../src/codex/index
 // The fixture speaks both sides of app-server stdio, including server-initiated requests. No installed CLI,
 // local credentials, disk writes or network. Deliberately use the same provider IDs in both processes.
 function fixture(account: string, options: {
-  mismatch?: boolean; persistent?: boolean; sandboxed?: boolean; additionalRoots?: string[]; ignoreRoots?: boolean; holdStart?: boolean;
+  mismatch?: boolean; persistent?: boolean; sandboxed?: boolean; additionalRoots?: string[]; ignoreRoots?: boolean; holdStart?: boolean; holdSteer?: boolean;
 } = {}) {
   const home = path.resolve("fixture", account);
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
@@ -43,6 +43,7 @@ function fixture(account: string, options: {
         reply({ turn: { id: "turn" } });
         notify("item/started", { item: { id: "msg", type: "userMessage", clientId: params.clientUserMessageId } });
         break;
+      case "turn/steer": if (!options.holdSteer) reply({ turnId: "turn" }); break;
       case "turn/interrupt": reply({}); notify("turn/completed", { turn: { id: "turn", status: "interrupted" } }); break;
     }
   });
@@ -260,10 +261,10 @@ it("holds input for a turn that is still starting, sends each once in order, and
 
   const running = await start();
   running.reply({ result: { turn: { id: "turn" } } });
-  await expect.poll(() => running.settled).toEqual(["sent:a", "sent:b"]);
+  await expect.poll(() => steered(running.x)).toEqual(["a", "b"]);
   running.steer("c");
   await expect.poll(() => steered(running.x)).toEqual(["a", "b", "c"]);
-  // Input that left stays with Codex: ending the turn cancels it in the stream and never hands it back.
+  // Codex took these and the turn ran to its end: they are cancelled in the stream and never handed back.
   running.x.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
   const ended = await through(running.session.events[Symbol.asyncIterator](), "turn-ended");
   expect(ended.flatMap((event) => event.kind === "input-cancelled" ? [event.inputId] : [])).toEqual(["first", "a", "b", "c"]);
@@ -281,4 +282,61 @@ it("holds input for a turn that is still starting, sends each once in order, and
     expect(steered(x.x)).toEqual([]);
     await x.session.close();
   }
+});
+
+it("hands back what Codex refused or a stopped turn left unread, in order and before the turn ends", async () => {
+  const start = async (holdSteer: boolean) => {
+    const x = fixture("alpha", { holdSteer });
+    const session = await x.open();
+    const events = session.events[Symbol.asyncIterator]();
+    await session.send({ id: "first", content: "start" });
+    await through(events, "input-started");
+    const settled: string[] = [];
+    const steer = (id: string) => { void session.steer!({ id, content: id }).then(() => settled.push(`taken:${id}`), () => settled.push(`back:${id}`)); };
+    const steers = () => x.frames.filter((frame) => frame.method === "turn/steer");
+    const refuse = (id: string) => x.send({ id: steers().find((frame) => frame.params.clientUserMessageId === id)!.id, error: { code: -32600, message: "no active turn to steer" } });
+    const read = (id: string) => x.notify("item/started", { item: { id: `item-${id}`, type: "userMessage", clientId: id } });
+    const end = (status: string) => x.notify("turn/completed", { turn: { id: "turn", status } });
+    const finish = async () => {
+      const seen = await through(events, "turn-ended");
+      const at = [...settled];
+      await session.close();
+      return { at, inputs: seen.flatMap((event) => event.kind === "input-started" || event.kind === "input-cancelled" ? [`${event.kind}:${event.inputId}`] : []), ended: seen.at(-1), sent: steers().map((frame) => frame.params.clientUserMessageId) };
+    };
+    return { session, steer, steers, refuse, read, end, finish, settled };
+  };
+
+  // Codex 0.180.0 on a real account: the refusal comes just before the end of the turn, or after it when the host reads late.
+  const before = await start(true);
+  before.steer("a");
+  await expect.poll(() => before.steers().length).toBe(1);
+  before.refuse("a"); before.end("completed");
+  expect(await before.finish()).toMatchObject({ at: ["back:a"], inputs: [], ended: { result: { status: "success" } } });
+
+  const after = await start(true);
+  after.steer("a"); after.steer("b");
+  await expect.poll(() => after.steers().length).toBe(2);
+  after.end("completed");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  after.steer("c");
+  expect(after.settled).toEqual([]);
+  after.refuse("a"); after.refuse("b");
+  expect(await after.finish()).toMatchObject({ at: ["back:a", "back:b", "back:c"], inputs: [], ended: { result: { status: "success" } }, sent: ["a", "b"] });
+
+  // Also measured: a stopped turn drops what it accepted and had not read. What it read stays read.
+  const stopped = await start(false);
+  stopped.steer("a"); stopped.steer("b"); stopped.steer("c");
+  await expect.poll(() => stopped.steers().length).toBe(3);
+  stopped.read("a");
+  await expect.poll(() => stopped.settled).toEqual(["taken:a"]);
+  void stopped.session.interrupt();
+  expect(await stopped.finish()).toMatchObject({ at: ["taken:a", "back:b", "back:c"], inputs: ["input-started:a"], ended: { result: { status: "cancelled" } } });
+
+  // A lost connection says nothing about what Codex read, so nothing comes back to be sent twice.
+  const lost = await start(true);
+  lost.steer("a");
+  await expect.poll(() => lost.steers().length).toBe(1);
+  void lost.session.close();
+  expect(await lost.finish()).toMatchObject({ inputs: ["input-cancelled:a"], ended: { result: { status: "cancelled" } } });
+  expect(lost.settled).toEqual(["taken:a"]);
 });
