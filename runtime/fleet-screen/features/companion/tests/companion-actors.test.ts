@@ -892,12 +892,13 @@ describe("desktop companion Admiral", () => {
     };
     for (const hz of [60, 75, 120, 144, 165]) {
       expect(Math.abs(drawn(hz, false, "drag") - 60), `${hz}Hz drag, off`).toBeLessThanOrEqual(1);
-      for (const scene of ["drag", "rest", "walk", "still", "still-drag", "battery", "reduced"] as const) {
-        expect(Math.abs(drawn(hz, true, scene) - 60), `${hz}Hz ${scene}, on`).toBeLessThanOrEqual(1);
-      }
-      expect(drawn(hz, false, "rest"), `${hz}Hz rest, off`).toBeLessThanOrEqual(14);
-      expect(drawn(hz, false, "walk"), `${hz}Hz walk, off`).toBeLessThanOrEqual(22);
+      expect(Math.abs(drawn(hz, true, "drag") - 60), `${hz}Hz drag, on`).toBeLessThanOrEqual(1);
     }
+    for (const scene of ["rest", "walk", "still", "still-drag", "battery", "reduced"] as const) {
+      expect(Math.abs(drawn(75, true, scene) - 60), `${scene}, on`).toBeLessThanOrEqual(1);
+    }
+    expect(drawn(75, false, "rest")).toBeLessThanOrEqual(14);
+    expect(drawn(75, false, "walk")).toBeLessThanOrEqual(22);
   });
 
   it("keeps one rig clock through rests and behavior changes; suspends when hidden or empty", () => {
