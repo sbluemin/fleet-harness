@@ -301,9 +301,9 @@
 .objectives-commodore-ref-input { overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; cursor: text; outline: none; }
 .objectives-commodore-ref-input.is-empty::before { content: attr(data-placeholder); float: left; height: 0; color: var(--text-tertiary); pointer-events: none; }
 /* CLI 안내 자리표는 길어서 폰 폭에서 두 줄로 넘치고, 캡슐의 한 줄 높이 밖으로 아래가 잘린다 — 문구는 그대로 두고
-   입력 높이에 영향을 주지 않는 절대 자리의 한 줄 말줄임으로 보인다. */
-.objectives-commodore-composer.is-cli-blocked .objectives-commodore-ref-input.is-empty { position: relative; }
-.objectives-commodore-composer.is-cli-blocked .objectives-commodore-ref-input.is-empty::before {
+   입력 높이에 영향을 주지 않는 절대 자리의 한 줄 말줄임으로 보인다. 폰의 태스크포스도 큰 글자에서 넘치지 않게 같은 규칙을 쓴다. */
+:is(.objectives-commodore-composer.is-cli-blocked, .taskforce-mobile-screen) .objectives-commodore-ref-input.is-empty { position: relative; }
+:is(.objectives-commodore-composer.is-cli-blocked, .taskforce-mobile-screen) .objectives-commodore-ref-input.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
   left: 0;
