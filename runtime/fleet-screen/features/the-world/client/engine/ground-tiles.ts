@@ -60,17 +60,29 @@ function readPixels(image: HTMLImageElement): Uint8ClampedArray {
 }
 
 /** `rise`는 높이 0..1이 한 화소 너비의 몇 배인지다. */
-function packGroundTile(source: ArrayLike<number>, size: number, rise: number): Uint8Array<ArrayBuffer> {
+function packGroundTile(source: Uint8ClampedArray, size: number, rise: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(size * size * 4);
-  const heightAt = (x: number, y: number): number => source[(((y + size) % size) * size * 2 + size + ((x + size) % size)) * 4]!;
+  // 높이는 한 바이트라 이웃 간 차이(-255..255)마다 한 번만 기울기를 계산한다.
   const scale = (rise / 255 / 2 / GROUND_TILE_SLOPE) * 127;
+  const slopes = new Uint8Array(511);
+  for (let delta = -255; delta <= 255; delta += 1) {
+    slopes[delta + 255] = slopeByte(delta * scale);
+  }
+
+  const rowBytes = size * 4;
+  const heightRow = (y: number): number => (y * 2 + 1) * rowBytes;
   for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const at = (y * size + x) * 4;
-      out[at] = slopeByte((heightAt(x + 1, y) - heightAt(x - 1, y)) * scale);
-      out[at + 1] = slopeByte((heightAt(x, y + 1) - heightAt(x, y - 1)) * scale);
-      out[at + 2] = source[(y * size * 2 + x) * 4]!;
-      out[at + 3] = heightAt(x, y);
+    const row = heightRow(y);
+    const above = heightRow(y === 0 ? size - 1 : y - 1);
+    const below = heightRow(y === size - 1 ? 0 : y + 1);
+    for (let x = 0; x < rowBytes; x += 4) {
+      const left = x === 0 ? rowBytes - 4 : x - 4;
+      const right = x === rowBytes - 4 ? 0 : x + 4;
+      const at = y * rowBytes + x;
+      out[at] = slopes[source[row + right]! - source[row + left]! + 255]!;
+      out[at + 1] = slopes[source[below + x]! - source[above + x]! + 255]!;
+      out[at + 2] = source[row - rowBytes + x]!;
+      out[at + 3] = source[row + x]!;
     }
   }
   return out;
