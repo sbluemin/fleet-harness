@@ -17,6 +17,8 @@ export interface CommodorePanelHost {
   readonly openCommodore: (commodoreId: string) => void;
   /** 플로우를 여는 길. 없으면 이 화면에서 연다. */
   readonly openFlow?: ((searchQuery: string) => void) | undefined;
+  /** 제독의 패널에 펼칠 목표. `nonce`가 바뀔 때마다 그 목표의 상세로 간다. */
+  readonly detail?: { readonly objectiveId: string; readonly nonce: number } | null | undefined;
 }
 
 export const CommodorePanelHostContext = createContext<CommodorePanelHost | null>(null);

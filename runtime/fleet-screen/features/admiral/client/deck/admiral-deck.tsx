@@ -723,7 +723,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
               boxRef={waysBox}
               onChat={chooseWay(() => onTalk({ type: "toggle-chat" }))}
               onFlow={onOpenFlow ? chooseWay(onOpenFlow) : undefined}
-              onConsole={onOpenConsole ? chooseWay(() => { onTalk({ type: "console" }); onOpenConsole(); }) : undefined}
+              onConsole={onOpenConsole ? chooseWay(onOpenConsole) : undefined}
               onLeave={() => { ways.current?.close(true); starRef.current?.focus({ preventScroll: true }); }}
             />
           );

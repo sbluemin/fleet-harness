@@ -86,8 +86,15 @@ function desktopHost() {
     if (args === null) throw new Error(`the bridge refused ${event.type}`);
     controller.talk(args);
   };
+  /** 바탕화면의 「채팅」과 두 번째 단축키는 콘솔 대신 두 칸을 편다. 콘솔에 선 채팅의 규칙은 「콘솔」로 연 채팅에서 본다. */
+  const inConsole = (event: AdmiralTalkEvent): AdmiralTalkEvent => {
+    const { form } = controller.getChatTarget().talk;
+    if (event.type === "toggle-chat") return { type: form === "chat" ? "close" : "console" };
+    return event.type === "summon" && form === "quick" ? { type: "console" } : event;
+  };
   return {
-    does(event: AdmiralTalkEvent) {
+    does(asked: AdmiralTalkEvent) {
+      const event = inConsole(asked);
       if (event.type === "summon") press();
       // 떠 있는 창 밖을 누르면 창이 초점을 잃는다.
       else if (event.type === "outside") chat.emit("blur");

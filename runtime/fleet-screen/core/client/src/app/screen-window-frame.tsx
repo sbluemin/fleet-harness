@@ -355,7 +355,7 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
         open={open}
         onTalk={onTalk}
         onGone={onGone}
-        onOpenFlow={() => onTalk({ type: "flow" })}
+        onOpenConsole={() => onTalk({ type: "console" })}
         onScreen={onScreen}
         onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...place.anchor, x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
       />
@@ -401,7 +401,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const [sideRoot, setSideRoot] = useState<HTMLDivElement | null>(null);
   const [sidePopupRoot, setSidePopupRoot] = useState<HTMLDivElement | null>(null);
   /** 바탕화면의 옆 패널만 켜져 있다. 메뉴와 좌표는 카드가 아니라 창 전체를 기준으로 선다. */
-  const sideOnly = ui.form === "away" && ui.sidePanel !== null;
+  const sideOnly = ui.form === "away" && (ui.sidePanel !== null || ui.flowPopup !== null);
   useLayoutEffect(() => bindConsoleAreaPopupRoot(sideOnly ? sidePopupRoot : popupRootRef.current), [sideOnly, sidePopupRoot]);
   // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
   useLayoutEffect(() => bindConsoleAreaElement(sideOnly ? sideRoot : shellRef.current), [sideOnly, sideRoot, ui.form]);
@@ -487,7 +487,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
 
   useEffect(() => {
     if (open) return;
-    resetUnifiedViewer();
+    resetUnifiedViewer(true);
     blurFocusedElement(shellRef.current);
   }, [open]);
 
@@ -629,13 +629,13 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
     : open && !decking && isTargetActive ? liveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
-  const { flowRequest, commodoreId, sidePanel, openSidePanel } = ui;
+  const { flowRequest, commodoreId, sidePanel, sideTalk, flowPopup, openSidePanel } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
   const windowChat = useMemo(() => ({
     host, talk: chatTalk, commodoreId, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-    sidePanel, sideRoot, sidePopupRoot, deck: decking, openSidePanel,
-  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, sidePanel, sideRoot, sidePopupRoot, decking, openSidePanel]);
+    sidePanel, sideTalk, flowPopup, sideRoot, sidePopupRoot, deck: decking, openSidePanel,
+  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, sidePanel, sideTalk, flowPopup, sideRoot, sidePopupRoot, decking, openSidePanel]);
   // 콘솔은 창을 가득 채운다. 카드의 자리는 퀵 입력만 쓴다.
   const fills = deckPlace !== null || shownForm === "chat";
 

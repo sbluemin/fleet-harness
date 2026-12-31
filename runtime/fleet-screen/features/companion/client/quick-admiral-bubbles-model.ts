@@ -20,12 +20,8 @@ const QUICK_BUBBLE_CARD_GAP_PX = 12;
 export const QUICK_BUBBLE_WIDTH_PX = 332;
 /** 펼친 말풍선의 가장 넓은 폭. 한글로 한 줄에 마흔 자쯤이라 눈이 다음 줄을 놓치지 않는다. */
 export const QUICK_BUBBLE_WIDE_PX = 560;
-/** 기본 폭으로 이보다 길어지면 위로만 자라지 않고 옆으로도 넓힌다. */
-const QUICK_BUBBLE_NARROW_MAX_PX = 320;
 /** 펼친 말이 적어도 이만큼은 보이도록 다른 말풍선이 자리를 내준다. */
 const QUICK_BUBBLE_READABLE_PX = 240;
-/** 펼칠 자리가 이보다 낮으면 카드 반대편을 본다. */
-const QUICK_BUBBLE_CRAMPED_PX = 160;
 /** 이보다 긴 말은 말풍선 안에서 스크롤한다. */
 const QUICK_BUBBLE_TALLEST_PX = 560;
 
@@ -191,44 +187,37 @@ export function resolveQuickBubbleWideWidth({ cardLeft, cardRight, areaWidth, si
   return { width, shift: Math.round(Math.min(Math.max(left, margin), Math.max(margin, areaWidth - margin - width)) - left) };
 }
 
-/** 다른 말풍선이 모두 비켜도 몇 줄밖에 안 보일 만큼 좁으면, 펼친 동안만 카드 반대편으로 옮긴다. */
-export function flipsToExpand(layout: QuickBubbleLayout, need: number | null): boolean {
-  return layout.maxStackHeight < QUICK_BUBBLE_CRAMPED_PX
-    && layout.oppositeHeight > layout.maxStackHeight + QUICK_BUBBLE_FLIP_ADVANTAGE_PX
-    && (need === null || need > layout.maxStackHeight);
-}
-
 export interface QuickBubbleExpansion {
   /** 함께 보일 말풍선의 자리(펼친 말 포함, 오래된 말부터). */
   readonly shown: readonly number[];
   /** 펼친 말풍선의 가장 큰 높이. 넘치면 안에서 스크롤한다. */
   readonly maxHeight: number;
-  /** 기본 폭으로 둘 수 있는 가장 큰 높이. 넘치면 옆으로 넓힌다. */
-  readonly narrowMax: number;
 }
 
 /**
- * 말풍선 하나를 펼쳤을 때의 자리. 방향과 다른 말풍선은 접혔을 때 그대로 두고 남는 높이를 펼친 말이 쓴다.
- * 읽을 만한 높이가 안 나올 때만 오래된 말부터 잠시 비키고, 가장 최근 말은 마지막까지 남긴다.
+ * 말풍선 하나를 펼쳤을 때의 자리. 입력창 쪽의 말은 그대로 두어 펼친 말의 그쪽 변이 움직이지 않고, 바깥으로만 자란다.
+ * 그래야 올려 둔 커서가 펴지는 동안에도 늘 말풍선 안에 있다. 읽을 만한 높이가 안 나오면 바깥쪽 말부터 잠시 비킨다.
  * `need`는 다 펼친 높이이며 아직 재지 않았으면 null이다.
  */
-export function resolveQuickBubbleExpansion({ budget, heights, visibleCount, index, need }: {
+export function resolveQuickBubbleExpansion({ placement, budget, heights, visibleCount, index, need }: {
+  readonly placement: "above" | "below";
   readonly budget: number;
   readonly heights: readonly number[];
   readonly visibleCount: number;
   readonly index: number;
   readonly need: number | null;
 }): QuickBubbleExpansion {
-  const others = heights.flatMap((_, at) => at !== index && at >= heights.length - visibleCount ? [at] : []);
+  const visible = heights.map((_, at) => at).filter((at) => at >= heights.length - visibleCount && at !== index);
+  const isNear = (at: number): boolean => placement === "above" ? at > index : at < index;
+  const near = visible.filter(isNear);
+  // 카드에서 먼 순서로 둔다.
+  const far = visible.filter((at) => !isNear(at)).sort((a, b) => placement === "above" ? a - b : b - a);
   const roomBeside = (kept: readonly number[]): number =>
     budget - kept.reduce((sum, at) => sum + Math.ceil(heights[at] ?? 44) + QUICK_BUBBLE_GAP_PX, 0);
-  const readable = Math.min(need ?? QUICK_BUBBLE_READABLE_PX, QUICK_BUBBLE_READABLE_PX);
-  const kept = [...others];
-  while (kept.length > 0 && roomBeside(kept) < readable) kept.shift();
-  const maxHeight = Math.max(QUICK_BUBBLE_MIN_ABOVE_PX, Math.min(QUICK_BUBBLE_TALLEST_PX, roomBeside(kept)));
+  const readable = Math.min(need ?? QUICK_BUBBLE_READABLE_PX, QUICK_BUBBLE_TALLEST_PX);
+  while (far.length > 0 && roomBeside([...near, ...far]) < readable) far.shift();
   return {
-    shown: [...kept, index].sort((a, b) => a - b),
-    maxHeight,
-    narrowMax: Math.min(QUICK_BUBBLE_NARROW_MAX_PX, maxHeight),
+    shown: [...near, ...far, index].sort((a, b) => a - b),
+    maxHeight: Math.max(QUICK_BUBBLE_MIN_ABOVE_PX, Math.min(QUICK_BUBBLE_TALLEST_PX, roomBeside([...near, ...far]))),
   };
 }

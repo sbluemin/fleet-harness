@@ -1,4 +1,4 @@
-/* 바탕화면 오른쪽 끝의 패널. 안은 콘솔의 우측 패널과 지휘관 대화 그대로이고, 여기서는 바탕과 자리만 준다. */
+/* 바탕화면 오른쪽 끝의 두 칸. 안은 콘솔의 우측 패널과 대화 그대로이고, 여기서는 바탕과 자리만 준다. */
 .desktop-side-root {
   position: absolute;
   inset: 0;
@@ -7,30 +7,31 @@
 }
 
 .desktop-side-root > * { pointer-events: auto; }
-.desktop-side-root > .console-area-popup-root { pointer-events: none; }
+.desktop-side-root > .console-area-popup-root { z-index: 5; pointer-events: none; }
 .desktop-side-root > .console-area-popup-root > * { pointer-events: auto; }
 
 /* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다.
-   창 전체를 덮는 두 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 패널이 닫힌 콘솔까지 끌 수 없게 된다. */
+   창 전체를 덮는 두 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 패널이 닫힌 콘솔까지 끌 수 없게 된다.
+   플로우 팝업과 그 바깥을 받는 자리는 떠 있는 동안에만 문서에 있다. */
 .desktop-side-panel, .desktop-side-panel *,
+.desktop-flow-out, .desktop-flow, .desktop-flow *,
 .desktop-side-root > .console-area-popup-root * { -webkit-app-region: no-drag !important; }
 
+/* 옮기는 것은 합성기가 한다. 움직이는 요소마다 제 층을 두어 안쪽이 늦게 그려져도 멈추지 않는다. */
 .desktop-side-panel {
   position: absolute;
   inset: 0 0 0 auto;
-  display: flex;
-  background: var(--canvas-abyss);
+  z-index: 1;
   color: var(--text-primary);
-  box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 42%);
-  will-change: transform;
+  will-change: transform, opacity;
 }
 
-:root[data-theme="light"] .desktop-side-panel { box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 16%); }
-
 .desktop-side-owner {
-  position: relative;
-  flex: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   display: flex;
+  background: var(--canvas-abyss);
   border-left: 1px solid var(--hairline);
 }
 
@@ -40,30 +41,75 @@
 /* 주인이 바뀌는 것은 화면을 옮기는 것이 아니라 내용이 바뀌는 것이다. 앞의 것이 사라지기를 기다리지 않고 함께 겹쳐 바꾼다. */
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduce-motion="on"]) .desktop-side-owner > .panel-fade-switch > .panel-fade,
-  :root:not([data-reduce-motion="on"]) .desktop-side-owner > .panel-fade-switch > .panel-fade[data-hidden="true"] {
+  :root:not([data-reduce-motion="on"]) .desktop-side-owner > .panel-fade-switch > .panel-fade[data-hidden="true"],
+  :root:not([data-reduce-motion="on"]) .desktop-side-talk .panel-fade-switch > .panel-fade,
+  :root:not([data-reduce-motion="on"]) .desktop-side-talk .panel-fade-switch > .panel-fade[data-hidden="true"] {
     transition: opacity 280ms ease-in-out;
   }
 }
 
-.desktop-side-chat {
-  position: relative;
-  flex: none;
-  width: 0;
-  overflow: hidden;
+/* 두 칸의 왼쪽 끝에 선 그림자. 칸이 드러나면 함께 옮긴다. */
+.desktop-side-edge {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 16px;
+  box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 42%);
+  will-change: transform;
 }
 
-/* 칸이 펴지는 동안 글줄이 다시 나뉘지 않게 폭을 지키고 오른쪽에 붙여 둔다. */
-.desktop-side-chat > .panel-fade-switch {
+:root[data-theme="light"] .desktop-side-edge { box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 16%); }
+
+/* 왼쪽 칸. 오른쪽 칸 뒤에서 드러나며, 드러나는 동안 글줄이 다시 나뉘지 않게 폭을 지킨다. */
+.desktop-side-left {
+  position: absolute;
+  inset: 0 100% 0 auto;
+  width: var(--desktop-left-width, 560px);
+  overflow: hidden;
+  background: var(--canvas-abyss);
+  will-change: transform;
+}
+
+/* 화면이 좁으면 오른쪽 칸을 덮는다. */
+.desktop-side-panel[data-covers] > .desktop-side-left { right: 0; z-index: 2; }
+.desktop-side-panel[data-covers] > .desktop-side-edge { left: 100%; z-index: 2; }
+
+.desktop-side-curtain {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+.desktop-side-chat {
   position: absolute;
   inset: 0 0 0 auto;
-  width: 388px;
+  /* 떠 있는 얼굴과 입력창이 위에 선 결과를 뚫고 나오지 않는다. */
+  isolation: isolate;
+  z-index: 0;
+  display: flex;
+  width: var(--desktop-chat-width, 388px);
   container: console-area companion-chat / size;
   --admiral-chat-vh: 1cqh;
 }
 
-.desktop-side-commander { height: 100%; }
-.desktop-side-commander .companion-partner-avatar { cursor: default; }
+.desktop-side-talk { height: 100%; }
+
+.desktop-side-chat > .desktop-side-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 8;
+}
+
+/* 결과. 대화 위에 서고, 걷히면 그 밑의 대화가 그대로 있다. */
+.desktop-side-file {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 1;
+  width: var(--desktop-file-width, 560px);
+}
+
+.desktop-side-file:empty { display: none; }
 
 @media (forced-colors: active) {
-  .desktop-side-panel { border-left: 1px solid CanvasText; }
+  .desktop-side-owner, .desktop-side-left { border-left: 1px solid CanvasText; }
 }

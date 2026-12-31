@@ -1,5 +1,6 @@
 import { admiralAccent } from "../../admiral/client/admiral-accent.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
+import { CompanionFlowChip } from "./companion-flow-chip.js";
 import { CompanionWorkChip, placeWorkChip, WORK_CHIP_HEIGHT } from "./companion-work-chip.js";
 import type { CompanionWorkKind } from "./companion-work.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -14,6 +15,7 @@ import {
   type AdmiralTalkEvent,
   type AdmiralTalkForm,
 } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { computeAdmiralFlowChip } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./companion-overlay.css";
@@ -363,6 +365,8 @@ export interface CompanionOverlayMountState {
   readonly offline?: boolean | undefined;
   /** 오른쪽 끝에 켜 둔 패널. `own`이면 이 캐릭터의 것이고, `left`는 작업 영역에서 잰 패널의 왼쪽 끝이다. */
   readonly sidePanel?: { readonly own: boolean; readonly left: number } | null | undefined;
+  /** 가운데에 플로우가 떠 있다. 제독 곁의 칩이 활성 색이 된다. */
+  readonly flowPopup?: boolean | undefined;
 }
 
 /** 이 무대에 제독 대신 서는 사령관. 처음 띄울 때 정하고 바꾸지 않는다. */
@@ -1626,6 +1630,23 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
         />
       )}
+      {!commodore && callbacks?.onOpenFlow && anchor && (
+        <CompanionFlowChip
+          shown={visible && !flying}
+          open={props.flowPopup === true}
+          near={isHoveringActor || waysOpen}
+          at={scaled(computeAdmiralFlowChip(bubbleArea, anchor), toCss)}
+          accent={admiralAccent}
+          label={t("companion.ways.openFlow")}
+          onPress={() => {
+            runtimeRef.current?.setBadgeHovering(false);
+            waysRef.current?.close();
+            const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
+            if (connectionId) callbacks.onOpenFlow?.({ connectionId, anchor });
+          }}
+          onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
+        />
+      )}
       {showsWords && anchor && talk.words && (
         <div
           onPointerEnter={() => { setOverWords(true); noticeHover.onPointerEnter(); }}
@@ -1671,15 +1692,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           anchor={anchor}
           workArea={workArea}
           openWidth={bubbleArea.width}
-          chatOpen={talk.form === "chat"}
+          chatOpen={false}
           t={t}
           boxRef={waysBoxRef}
           onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
-          onFlow={callbacks?.onOpenFlow && (() => chooseWay(() => {
-            const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
-            const at = anchorRef.current;
-            if (connectionId && at) callbacks.onOpenFlow?.({ connectionId, anchor: at });
-          }))}
+          onConsole={() => chooseWay(() => tell({ type: "console" }))}
           onLeave={leaveWays}
         />
       </div>
@@ -1696,8 +1713,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             style={{ left: `${contextMenu.leftPx}px`, top: `${contextMenu.topPx}px` }}
           >
             <div className="companion-overlay-menu-header">{t("companion.admiral")}</div>
-            {menuItem("open-chat", t("companion.menu.openChat"), () => runtimeRef.current?.openChat("chat"),
+            {menuItem("open-chat", t("companion.ways.openChat"), () => tell({ type: "toggle-chat" }),
               chatShortcut ? formatCompanionShortcutLabel(chatShortcut, usesAppleCommandKey()) : undefined)}
+            {menuItem("open-console", t("companion.ways.openConsole"), () => tell({ type: "console" }))}
             {!commodore && menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
             <div className="companion-overlay-menu-sep" role="separator" />
             <div className="companion-overlay-menu-group">

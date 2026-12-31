@@ -4,7 +4,6 @@ import { createTranslator } from "@fleet-console/i18n/translate";
 export const companionEn = {
   "companion.overlay.canvasAria": "Fleet Desktop Companion 3D Overlay",
   "companion.menu.aria": "Companion actions",
-  "companion.menu.openChat": "Open chat",
   "companion.menu.openPlan": "Plan an operation",
   "companion.menu.sizeSection": "Size",
   "companion.menu.sizeAuto": "Auto",
@@ -75,7 +74,6 @@ export type CompanionMessageKey = keyof typeof companionEn;
 export const companionKo: Record<CompanionMessageKey, string> = {
   "companion.overlay.canvasAria": "Fleet 데스크톱 컴패니언 3D 오버레이",
   "companion.menu.aria": "컴패니언 메뉴",
-  "companion.menu.openChat": "대화 열기",
   "companion.menu.openPlan": "작전 입안",
   "companion.menu.sizeSection": "크기",
   "companion.menu.sizeAuto": "자동",

@@ -1,0 +1,36 @@
+/* 바탕화면 가운데의 플로우. 뒤를 어둡게 하지 않고 그림자로만 뜬다. 밖을 누르는 한 번은 이 투명한 자리가 받아 팝업만 닫는다. */
+.desktop-flow-out {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+
+.desktop-flow {
+  /* 창 버튼은 콘솔 창에만 있다. */
+  --titlebar-leading-width: 0px;
+  --titlebar-trailing-width: 0px;
+  position: absolute;
+  z-index: 4;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--hairline-strong), 0 30px 90px rgb(0 0 0 / 46%), 0 6px 22px rgb(0 0 0 / 22%);
+  container: console-area companion-chat / size;
+  will-change: transform, opacity;
+}
+
+:root[data-theme="light"] .desktop-flow { box-shadow: 0 0 0 1px rgb(0 0 0 / 10%), 0 30px 80px rgb(0 0 0 / 28%), 0 6px 20px rgb(0 0 0 / 12%); }
+
+/* 칩으로 돌아가는 동안에도 속은 그대로 보인다. */
+.desktop-flow .companion-flow[data-behind-chat] { opacity: 1; visibility: inherit !important; }
+
+.desktop-flow-file:not(:empty) {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+}
+
+@media (forced-colors: active) {
+  .desktop-flow { border: 1px solid CanvasText; }
+}

@@ -143,6 +143,23 @@ export function computeAdmiralWaysPlacement(
   };
 }
 
+/** 제독 곁 플로우 칩의 지름. */
+export const ADMIRAL_FLOW_CHIP = 26;
+
+/** 플로우 칩의 가운데. 발밑의 칩, 머리 위의 배지, 안쪽의 퀵 입력을 피해 바깥쪽 어깨 옆에 선다. 바깥이 모자라면 안쪽 어깨로 간다. */
+export function computeAdmiralFlowChip(
+  area: Pick<CompanionPlacementArea, "width" | "height">,
+  anchor: CompanionPlacementAnchor,
+): { readonly x: number; readonly y: number } {
+  const reach = actorRadius(anchor) + 12;
+  const edge = ADMIRAL_FLOW_CHIP / 2 + 6;
+  const out = anchor.x > area.width / 2 ? 1 : -1;
+  const outward = anchor.x + out * reach;
+  const x = outward >= edge && outward <= area.width - edge ? outward : anchor.x - out * reach;
+  const y = anchor.y - Math.round((anchor.actorSize ?? 45) * 0.49);
+  return { x: Math.round(x), y: Math.round(Math.max(edge, Math.min(area.height - edge, y))) };
+}
+
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */
 export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds {
   const margin = COMPANION_CHAT_EDGE_MARGIN;

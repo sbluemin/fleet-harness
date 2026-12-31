@@ -3012,6 +3012,29 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   padding: 0 var(--space-1);
 }
 
+/* 플로우. 이웃한 「플러그인」 줄과 같은 높이와 바탕이다. */
+.side-bar-flow-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--t-md)/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-bar-flow-entry:hover { background: var(--wash-hover); color: var(--text-primary); }
+.side-bar-flow-entry[aria-pressed="true"] { background: var(--surface-row-selected); color: var(--text-primary); font-weight: var(--weight-bold); }
+.side-bar-flow-entry:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.side-bar-flow-entry > svg { flex: none; }
+.side-bar-flow-entry.is-compact { width: 36px; height: 34px; padding: 0; justify-content: center; }
+
 .sidebar-count-badge {
   position: relative;
   min-width: 18px;

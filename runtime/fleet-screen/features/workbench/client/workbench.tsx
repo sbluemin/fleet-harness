@@ -13,6 +13,7 @@ import { consumeObjectiveFocus, hydrateServerObjectiveRecords, machineOfObjectiv
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { MobileShell } from "../../../core/client/src/chrome/mobile/mobile-shell.js";
 import { setMobileDestination, takeMobileConversationDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { DesktopFlowPopup } from "../../../core/client/src/app/desktop-flow-popup.js";
 import { DesktopSidePanel } from "../../../core/client/src/app/desktop-side-panel.js";
 import { ObjectiveBodyPool, type ObjectiveBodyConfig } from "../../../core/client/src/chrome/pane/objective-body-pool.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
@@ -117,7 +118,7 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
       {mobile
         ? <MobileShell theme={state.activeTheme} language={language} onCloseObjective={handleClose} />
         : <DesktopShell aliasEditor={aliasEditor} language={language} deletionToast={deletionToast} mutationError={mutationError} onClose={handleClose} />}
-      {mobile ? null : <DesktopSidePanel />}
+      {mobile ? null : <><DesktopSidePanel /><DesktopFlowPopup /></>}
     </ObjectiveBodyPool>
   );
 }

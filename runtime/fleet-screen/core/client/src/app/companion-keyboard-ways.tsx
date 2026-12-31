@@ -73,7 +73,7 @@ export function CompanionKeyboardWays({ placement, locale, onTalk }: {
         t={t}
         boxRef={boxRef}
         onChat={() => onTalk({ type: "toggle-chat" })}
-        onFlow={() => onTalk({ type: "flow" })}
+        onConsole={() => onTalk({ type: "console" })}
         onLeave={leave}
       />
     </div>

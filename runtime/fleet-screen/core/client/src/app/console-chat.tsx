@@ -19,7 +19,9 @@ import { ConversationPresenceSurface, useOptionalScreenSlots } from "../runtime/
 import type { ScreenWindowHost } from "../../../../slots/index.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
+import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { requestDesktopSide, runConsoleErrand } from "./desktop-side-requests.js";
 import { CompanionCommodoreQuick } from "./companion-commodore-quick.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
 import { useConsoleChatBindings } from "./console-chat-bindings.js";
@@ -55,6 +57,7 @@ export function ConsoleChat(props: ConsoleChatProps) {
     if (!host || nonce === undefined || !chatting || shownSelections.get(host) === nonce) return;
     shownSelections.set(host, nonce);
     showConsoleChat();
+    runConsoleErrand();
   }, [chatting, host, nonce]);
   return lead ? <MachineScope machine={lead}><FleetChat key={lead.id} server={lead} conversation={conversation} {...props} /></MachineScope> : null;
 }
@@ -90,9 +93,21 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
     if (form === "chat") return;
     if (!windowChat && before.form === "chat" && visible) selectAdmiral();
     else if (form === "quick" && before.form === "quick" && target && target !== before.target) {
-      send({ type: "chat", mode: "chat" });
+      if (!windowChat) send({ type: "chat", mode: "chat" });
+      else {
+        // 바탕화면에서는 콘솔 대신 두 칸이 받는다. 사람은 두 칸 모두 그 사람으로, 단체방은 왼쪽 칸, 목표는 오른쪽 칸의 상세로 간다.
+        const { surface, objectiveId } = destination;
+        const speaking = windowChat.commodoreId;
+        const quickOwner = { connectionId: speaking ? serverOfCommodore(speaking)?.id ?? null : server.id, ...(speaking ? { commodoreId: speaking } : {}) };
+        const { commodoreId, taskforceId } = surface?.params ?? {};
+        if (objectiveId) requestDesktopSide(windowChat.host, { owner: quickOwner, detail: objectiveId });
+        else if (typeof taskforceId === "string") requestDesktopSide(windowChat.host, { owner: quickOwner, left: { kind: "room", id: taskforceId } });
+        else if (typeof commodoreId === "string") {
+          requestDesktopSide(windowChat.host, { owner: { connectionId: surface?.server?.id ?? serverOfCommodore(commodoreId)?.id ?? server.id, commodoreId }, left: { kind: "talk" } });
+        }
+      }
     }
-  }, [form, send, target, visible, windowChat]);
+  }, [destination, form, send, server, target, visible, windowChat]);
 
   useLayoutEffect(() => {
     if (!windowChat && form === "away") send({ type: "chat", mode: "chat" });
