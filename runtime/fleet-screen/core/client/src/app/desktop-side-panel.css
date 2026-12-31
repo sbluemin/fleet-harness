@@ -10,8 +10,10 @@
 .desktop-side-root > .console-area-popup-root { pointer-events: none; }
 .desktop-side-root > .console-area-popup-root > * { pointer-events: auto; }
 
-/* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다. */
-.desktop-side-root, .desktop-side-root * { -webkit-app-region: no-drag !important; }
+/* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다.
+   창 전체를 덮는 두 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 패널이 닫힌 콘솔까지 끌 수 없게 된다. */
+.desktop-side-panel, .desktop-side-panel *,
+.desktop-side-root > .console-area-popup-root * { -webkit-app-region: no-drag !important; }
 
 .desktop-side-panel {
   position: absolute;
