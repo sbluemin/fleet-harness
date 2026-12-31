@@ -512,7 +512,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       assertCurrent();
       if (input.kind === "interrupt") {
         // Objective 세션의 중단은 채팅 턴 하나뿐이다 — PTY 로 보내는 경로는 제거됐다.
-        const confirmed = targetChat ? await chatRegistry.get(objectiveId)?.interruptForConsole() : false;
+        const confirmed = targetChat ? await chatRegistry.get(objectiveId)?.interruptForConsole(input.closing ? { closing: true } : {}) : false;
         if (!confirmed) throw new ConsoleControlError("interrupt_unconfirmed");
         settled("interrupted");
         return { objectiveId, delivery: "requested" };

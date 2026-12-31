@@ -21,6 +21,8 @@ export interface ConsoleActionInput {
   readonly text?: string;
   /** send 전용 — 전달 직전에도 live여야 한다. 방송이 휴면 세션을 뜻밖에 깨우지 않게 한다. */
   readonly liveOnly?: boolean;
+  /** interrupt 전용 — 부른 쪽이 곧 이 대화를 접는다(`disposeChat`). 그때까지 줄 선 말로 새 턴을 열지 않는다. */
+  readonly closing?: boolean;
   /**
    * 신뢰된 플러그인 send 전용 표시 출처. 사람 입력을 대행했음을 원장에 명시하며 권한은 바꾸지 않는다.
    * `act` 는 그 말이 함께 간 보드 행위(개시·구상·방향 수정)다 — 표시 문면은 그 행위에 덧붙인 말이다.

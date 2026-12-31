@@ -2848,7 +2848,7 @@ describe("AgentChatRegistry — idle child eviction", () => {
           record('steer:' + said(params));
           if (said(params).includes('person')) done('completed');
           send({ id, error: { code: -32600, message: 'no active turn to steer' } });
-        } else if (method === 'turn/steer' && process.env.START === 'unread') { record('steer:' + said(params)); send({ id, result: { turnId: 'turn-' + seq } }); }
+        } else if (method === 'turn/steer' && ['unread', 'halt'].includes(process.env.START)) { record('steer:' + said(params)); send({ id, result: { turnId: 'turn-' + seq } }); }
         else if (method === 'turn/steer') { record('steer:' + said(params)); send({ id, result: {} }); picked(); if (said(params).includes('member')) done('completed'); }
         else if (method === 'turn/interrupt') { send({ id, result: {} }); done('interrupted'); }
         else send({ id, result: {} });
@@ -2858,7 +2858,7 @@ describe("AgentChatRegistry — idle child eviction", () => {
     process.env.CODEX_BIN = process.execPath;
     const member = { kind: "objectiveRecord" as const, objectiveId: "member-1", title: "Worker", roster: true as const };
     try {
-      for (const start of ["ok", "fail", "stop", "dispose", "late", "unread"] as const) {
+      for (const start of ["ok", "fail", "stop", "dispose", "late", "unread", "halt"] as const) {
         rmSync(log, { force: true }); rmSync(path.join(dataDir, "gate"), { force: true });
         const registry = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
         const id = `obj-codex-${start}`;
@@ -2873,7 +2873,7 @@ describe("AgentChatRegistry — idle child eviction", () => {
         const settled: string[] = [];
         chat.send("go");
         await vi.waitFor(() => { expect(wire()).toHaveLength(1); });
-        const ending = start === "late" || start === "unread";
+        const ending = start === "late" || start === "unread" || start === "halt";
         if (ending) { writeFileSync(path.join(dataDir, "gate"), ""); await new Promise((resolve) => setTimeout(resolve, 50)); }
         chat.send("person", {}, (outcome) => settled.push(`person:${outcome}`));
         chat.send("member", { display: "member" }, (outcome) => settled.push(`member:${outcome}`), member);
@@ -2882,6 +2882,18 @@ describe("AgentChatRegistry — idle child eviction", () => {
           await vi.waitFor(() => { expect(wire()).toHaveLength(3); });
           expect(chat.stopTurn()).toBe(true);
           chat.send("after", {}, (outcome) => settled.push(`after:${outcome}`));
+        }
+        if (start === "halt") {
+          // 목표 중지는 이 대화를 곧 접는다. 다른 대상의 중지를 기다리는 동안에도 돌아온 말로 새 턴을 열지 않는다.
+          await vi.waitFor(() => { expect(wire()).toHaveLength(3); });
+          expect(await chat.interruptForConsole({ closing: true })).toBe(true);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          expect(wire()).toHaveLength(3);
+          expect(settled).toEqual([]);
+          await registry.dispose(id, { clearResume: true });
+          expect(settled).toEqual(["person:undelivered", "member:undelivered"]);
+          expect(wire()).toHaveLength(3);
+          continue;
         }
         if (start === "stop") expect(chat.stopTurn()).toBe(true);
         if (start === "dispose") await registry.dispose(id);

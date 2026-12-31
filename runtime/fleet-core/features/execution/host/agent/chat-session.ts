@@ -694,6 +694,8 @@ class AgentChatSession {
    * 그 사이에 들어온 디스패치는 그 한 건이 지나갈 때까지 기다린다.
    */
   private settlingStoppedTurn = false;
+  /** 곧 접힐 대화다. 접힐 때까지 줄 선 말을 보내지 않고, 접히면 `undelivered`로 돌려준다. */
+  private closingGate: { readonly opened: Promise<void>; readonly open: () => void } | null = null;
   private interruptingForConsole = false;
   /**
    * 지금 열린 턴의 프롬프트가 자식에 실제로 닿았는가.
@@ -1478,7 +1480,11 @@ class AgentChatSession {
    * 돌려주는 값은 "끊을 것이 있었는가"다. 없는데 true를 돌려주면 화면이 멈춤을 그리고 아무 일도
    * 일어나지 않는다.
    */
-  async interruptForConsole(): Promise<boolean> {
+  async interruptForConsole(options: { readonly closing?: true } = {}): Promise<boolean> {
+    if (options.closing && !this.disposed && !this.closingGate) {
+      let open!: () => void;
+      this.closingGate = { opened: new Promise((resolve) => { open = resolve; }), open };
+    }
     const session = this.session;
     if (!session || this.disposed || !this.turnOpen) return false;
     // UI의 낙관적 stop과 달리 MCP는 자식의 확인 전 완료를 보고하지 않는다.
@@ -1639,6 +1645,7 @@ class AgentChatSession {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.closingGate?.open();
     this.clearIdleTimer();
     this.stepReporter?.dispose();
     // 아직 시작하지 않은 예약은 여기서 거둔다. 남겨 두면 접는 도중에 자기 차례가 와 새 턴을
@@ -3559,6 +3566,7 @@ class AgentChatSession {
     // 자식이 스스로 깨어나 연 턴이 아직 돌고 있으면 그것이 닫힌 뒤에 선다. 그 턴에 올라타면
     // 남의 결말이 이 디스패치를 풀어, 아직 답하지도 않은 프롬프트가 끝난 것으로 그려진다.
     await this.awaitTurnClose();
+    if (this.closingGate) await this.closingGate.opened;
     // 기다리는 동안 세션이 접혔거나 중지가 눌렸다면 이 턴은 시작하지 않는다.
     if (this.disposed || stopped()) return;
     // 지난 턴 동안 공급자·계정이 바뀌었으면 이 턴은 새 CLI 세션에서 돈다. 이전 계정의 작업이 남아 접을 수 없으면 아래에서 거절한다.
