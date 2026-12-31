@@ -60,6 +60,8 @@
 }
 .mobile-primary-nav button { display: grid; place-items: center; width: 64px; height: 44px; padding: 0; color: var(--m-text-nav); background: none; border: 0; border-radius: var(--radius-pill); pointer-events: auto; }
 .mobile-primary-nav button[aria-current="page"] { color: var(--m-text); background: var(--m-surface); }
+/* 밝음에서는 흰 면이 바탕에 묻힌다 — 다른 카드와 같은 테두리로 고른 자리를 보인다. */
+:root[data-mobile-scheme="light"] .mobile-primary-nav button[aria-current="page"] { box-shadow: inset 0 0 0 1px var(--m-hairline-strong); }
 .mobile-shell[data-has-nav] > .mobile-shell-content { --m-nav-space: 54px; --m-safe-bottom: calc(var(--m-system-bottom) + var(--m-nav-space)); }
 .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-primary-nav { display: none; }
 .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
@@ -1591,6 +1593,7 @@ html[data-view-mode="mobile"] .app-toast-action {
    아래 6px 는 DOM 뒤의 첫 행과 겹치므로 그 행보다 위에 세워 히트를 가져온다 — 그 행의 히트는 위 6px 만큼 줄어든다. */
 .mobile-conv-section.is-fold button { z-index: 1; display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -12px 0; color: var(--m-text-muted); --pr-inset: 0 -8px; }
 .mobile-conv-attention { margin: 2px 12px 6px; overflow: hidden; background: var(--m-surface); border-radius: 18px; }
+:root[data-mobile-scheme="light"] :is(.mobile-conv-attention, .admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn, .admiral-request > summary) { border: 1px solid var(--m-hairline-strong); }
 .mobile-conv-attention .mobile-conv-row { min-height: 64px; padding: 8px 14px; }
 .mobile-conv-attention > :not(:first-child) { border-top: 1px solid var(--m-hairline); }
 

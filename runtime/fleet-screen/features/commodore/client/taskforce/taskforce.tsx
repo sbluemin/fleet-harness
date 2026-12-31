@@ -244,21 +244,24 @@ function Dialog({ title, appearance, onClose, children }: {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
   const language = useConsoleLocale();
+  // 더 월드의 창은 폰에서도 제 모습 그대로 선다.
+  const sheet = useViewMode().effective === "mobile" && appearance !== "world-light";
   const layerId = usePopupLayerId();
   usePopupDismiss({
-    open: true,
+    open: !sheet,
     layerId,
     surfaceRef: ref,
     outsidePolicy: "topmost",
     onDismiss: () => close.current(),
   });
   usePopupFocus({
-    open: true,
+    open: !sheet,
     layerId,
     containerRef: ref,
     trapTab: true,
     restoreFocus: true,
   });
+  if (sheet) return <MobileSheet title={title} className="taskforce-create-sheet" focusInputOnTouch={false} onClose={onClose}><div className="taskforce-dialog">{children}</div></MobileSheet>;
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div
@@ -524,8 +527,8 @@ function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonl
     />
     {details ? <MobileSheet title={t("taskforce.overview")} onClose={() => setDetails(false)}>
       <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
-        {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" className="context-rail-chip is-extra" aria-pressed={card === key} onClick={() => setCard(key)}>
-          <span className="context-rail-extra-icon" aria-hidden="true">{icon}</span><span className="context-rail-extra-val">{t(label)}</span>
+        {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" data-press="r1" aria-pressed={card === key} onClick={() => setCard(key)}>
+          {icon}<span>{t(label)}</span>
         </button>)}
       </div>
       <TaskforceDetails id={id} tab={card} language={language} onOpenCommodore={(member) => {

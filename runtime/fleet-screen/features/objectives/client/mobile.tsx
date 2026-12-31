@@ -13,8 +13,7 @@ import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { bandChoices, bandFailure } from "./board-actions.js";
-import { commodoreAliasOf, commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
-import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreAliasOf, livePersonHolds, openAsks, openCommodoreMobile } from "./board-commodore.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
@@ -35,6 +34,9 @@ import { NoteAttachments } from "./attachments.js";
 import { clearSelection, discardedFollowups, followupHoldRoute, isFollowupSelectable, newBatchId, openFollowups, pruneSelection, readBatches, readHistory, readSelectionRevs, steeredEdits, toggleFollowupSelection, useFollowupSelection } from "./followups.js";
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { detailTabOf, type DetailTab } from "./objectives-panel.js";
+import { myTurnItems } from "./my-turn.js";
+import { readTurnSource, subscribeTurnSource } from "./turn-source.js";
+import { reviewInfo } from "./swarm-review.js";
 import { loadObjective, findAnyObjective, serverOfObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
 import "./mobile.css";
 
@@ -170,15 +172,9 @@ const machineOf = (commodoreId: string | null): ServerStore | null => commodoreI
 // ── 「확인 필요」 행 ──
 
 const NO_ITEMS: readonly RailEntryAttentionItem[] = [];
-const MAX_ATTENTION_MEMO = 32;
-const attentionMemo = new Map<string, { readonly source: readonly Objective[]; readonly asks: readonly CommodoreAsk[]; readonly locale: ConsoleLocale; readonly answering: boolean; readonly items: readonly RailEntryAttentionItem[] }>();
 
-/** 「확인 필요」 행의 갱신 신호 — 목표 상태와 사령관 상태(답하는 중 메모)가 모두 행을 바꾼다. */
-export function subscribeDecisionAttention(listener: () => void): () => void {
-  const offObjective = subscribeObjective(listener);
-  const offCommodore = subscribeCommodore(listener);
-  return () => { offObjective(); offCommodore(); };
-}
+/** 「확인 필요」 행의 갱신 신호 — 목표·사령관·제독의 위임이 모두 행을 바꾼다. */
+export const subscribeDecisionAttention = subscribeTurnSource;
 
 /**
  * 레일 아이콘 배지의 수 — 「확인 필요」 행·사이드바 「내 결정」과 같은 판정이라 사람의 차례만 센다: 사람이 답할 목표(`personTurnAt`)와
@@ -192,41 +188,19 @@ export function personTurnCount(commodoreId: string | null): number {
 }
 
 /**
- * 사람의 차례마다 한 행 — 사령관의 질문(누르면 사령관 화면의 질문 카드)과 사령관이 사람에게 넘긴 항목
- * (데스크톱 「내 결정」 구역과 같은 판정 `personTurnAt`). 스냅샷이므로 같은 목록 상태·같은 언어면 같은 배열을 돌려준다.
+ * 사람의 차례마다 한 행 — 사령관의 질문(누르면 사령관 화면의 질문 카드)과 사령관이 사람에게 넘긴 항목. 확인 필요 화면의
+ * 「내 차례」와 같은 원천·같은 판정(`myTurnItems`)이라 홈·도구의 건수가 그 목록과 어긋나지 않는다.
+ * 호스트는 행의 값을 견주어 다시 그리므로 배열을 기억해 두지 않는다.
  */
 export function decisionAttentionItems(commodoreId: string | null, locale: ConsoleLocale): readonly RailEntryAttentionItem[] {
+  if (commodoreId === null) return NO_ITEMS;
   const server = machineOf(commodoreId);
-  const source = readBoard(commodoreId, server).objectives;
-  const key = commodoreId ?? "";
-  const answering = commodoreId !== null && commodoreBoardOf(commodoreId, server).active;
-  const asks = openAsks(commodoreId, server);
-  const hit = attentionMemo.get(key);
-  if (hit && hit.source === source && hit.asks === asks && hit.locale === locale && hit.answering === answering) {
-    attentionMemo.delete(key);
-    attentionMemo.set(key, hit);
-    return hit.items;
-  }
+  const turns = myTurnItems([readTurnSource(commodoreId, server)]);
+  if (turns.length === 0) return NO_ITEMS;
   const t = getT(locale, true);
-  const pending = source.filter((objective) => isListedObjective(objective) && personTurnAt(objective) !== null);
-  const items = pending.length === 0 && asks.length === 0 ? NO_ITEMS : [
-    ...asks.map((ask) => ({ id: `ask:${ask.id}`, title: ask.questions[0]?.text ?? "", reason: t("objectives.ask.title"), open: () => openCommodoreMobile("log", commodoreId) })),
-    ...pending.map((objective) => ({
-      id: objective.id,
-      clusterId: objective.id,
-      title: objective.title,
-      reason: t("objectives.autonomy.note.handed"),
-      open: () => openObjectiveOnPhone(objective.id, objective.theaterId, server),
-    })),
-  ];
-  attentionMemo.delete(key);
-  attentionMemo.set(key, { source, asks, locale, answering, items });
-  while (attentionMemo.size > MAX_ATTENTION_MEMO) {
-    const oldest = attentionMemo.keys().next().value;
-    if (oldest === undefined) break;
-    attentionMemo.delete(oldest);
-  }
-  return items;
+  return turns.map((item) => item.kind === "ask"
+    ? { id: item.key, title: item.ask.questions[0]?.text ?? item.ask.reason, reason: t("objectives.ask.title"), open: () => openCommodoreMobile("log", commodoreId) }
+    : { id: item.key, clusterId: item.objective.id, title: item.objective.title, reason: t("objectives.autonomy.note.handed"), open: () => openObjectiveOnPhone(item.objective.id, item.objective.theaterId, server) });
 }
 
 // ── 지휘관 목록의 「보관한 완료 N」 ──
@@ -670,6 +644,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       <div className="objectives-m-pad">
         {attention}
         {activeTab === "goal" ? <>
+          <ReviewCard objective={objective} t={t} />
           <BriefCard objective={objective} t={t} language={language} say={say} />
           <CriteriaCard objective={objective} t={t} />
           <ProposalsCard objective={objective} t={t} language={language} say={say} />
@@ -1161,6 +1136,31 @@ function BriefCard({ objective, t, language, say }: { readonly objective: Object
       ) : null}
     </section>
   );
+}
+
+/** 사람이 답할 차례인 목표의 맨 위 — 사령관이 넘긴 이유와 지휘관의 보고를 먼저 읽고 위의 단추로 답한다. 보고한 파일은 아래 공유 폴더가 연다. */
+function ReviewCard({ objective, t }: { readonly objective: Objective; readonly t: T }) {
+  const holds = livePersonHolds(objective);
+  if (holds.length === 0 && !(objective.awaitingReview && !objective.done)) return null;
+  const { report } = reviewInfo(objective);
+  const summary = report?.summary ?? [];
+  // 보고와 같은 말로 넘겼으면 한 번만 보인다.
+  const reasons = holds.flatMap((hold) => hold.reason && !summary.includes(hold.reason) ? [hold.reason] : []);
+  return <>
+    {reasons.length > 0 ? (
+      <section className="objectives-m-card" aria-label={t("objectives.mobile.review.reason")}>
+        <h3 className="objectives-m-card-label">{t("objectives.mobile.review.reason")}</h3>
+        {reasons.map((reason, index) => <p key={index} className="objectives-m-brief"><LinkText text={reason} /></p>)}
+      </section>
+    ) : null}
+    {summary.length > 0 ? (
+      <section className="objectives-m-card" aria-label={t("objectives.mobile.review.report")}>
+        <h3 className="objectives-m-card-label">{t("objectives.mobile.review.report")}</h3>
+        {summary.map((line, index) => <p key={index} className="objectives-m-brief"><LinkText text={line} /></p>)}
+      </section>
+    ) : null}
+    {reasons.length === 0 && summary.length === 0 ? <p className="objectives-m-secnote">{t("objectives.mobile.review.empty")}</p> : null}
+  </>;
 }
 
 /** 달성 기준 목록 — 충족 여부와 근거를 묶음 행 카드로 보여 준다. */
