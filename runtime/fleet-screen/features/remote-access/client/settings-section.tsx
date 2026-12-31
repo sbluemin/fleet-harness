@@ -270,7 +270,7 @@ function MobileRemoteAccess({ remote, saving }: { readonly remote: RemoteAccessS
     if (!listening) { save({ ...remote, enabled: false }); return; }
     pushMobileSheet({
       kind: "confirm",
-      spec: { question: t("settings.remote.stop.question"), cancelLabel: t("settings.remote.cancel"), confirmLabel: t("settings.remote.action.stop"), danger: true },
+      spec: { question: t("settings.remote.stop.question"), cancelLabel: t("settings.remote.cancel"), confirmLabel: t("settings.remote.action.stop"), danger: true, personOnly: true },
       resolve: (confirmed) => { if (confirmed) save({ ...remote, enabled: false }); },
     });
   };

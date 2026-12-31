@@ -14,6 +14,8 @@ export interface ClientMobileObjectiveCapability {
 
 
 export interface MobileConfirmSpec {
+  /** 사람만 답할 수 있는 확인. 단추 줄에 표시를 달아 에이전트가 누를 자리로 읽지 않는다. */
+  readonly personOnly?: boolean;
   readonly question: string;
   readonly cancelLabel: string;
   readonly confirmLabel: string;
