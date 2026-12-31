@@ -17,6 +17,7 @@ import {
   mesaCollapse,
   mesaRadius,
   rampPoint,
+  rampWallT,
   tierRadius,
   trailInner,
 } from "./canyon-shape.js";
@@ -236,7 +237,8 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     // 무너진 비탈에는 벽을 세우지 않는다. 다른 바위 단에 묻힌 자리는 높이 차가 없어 스스로 사라진다.
     const standing = 1 - smoothUnit((mesaCollapse(Math.atan2(p.z, p.x)) - 0.15) / 0.5);
     const steep = smoothUnit((top - foot - 0.6) / 1.8);
-    return { p, n, top, foot, rise: slumps ? steep * standing : steep };
+    const ramp = !far && p.z < RAMP_END_Z ? 1 - smoothUnit(Math.abs(rampWallT(p.x, p.z) - MID) / MID) : 0;
+    return { p, n, top, foot, ramp, rise: slumps ? steep * standing : steep };
   });
   // 바깥(낮은 쪽)을 앞면으로 둔다. 벽이 낮은 끝에서는 방향이 불확실해 전체를 더해 정한다.
   let cross = 0;
@@ -307,8 +309,16 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     const body = smoothUnit((1 - v) * 8);
     const relief = (s.out * crumble + wave * 0.24 + erode + (massive ? block * 1.5 : block * 1.2) * (1 - seam) - seam * 0.5) * (0.35 + 0.65 * body);
     const jag = (coordRandom(wrap(c), layer, 23) - 0.5) * (massive ? 0.16 : 0.3);
+    let off = lean(v) + (relief * smoothUnit((y - foot) / 2.4) + jag) * calm[c]!;
+    // 오르막 옆의 얇은 층은 아래 사암을 따라 닳는다. 윗입술을 조금 남기고 밑면은 벽 가까이 깎는다.
+    const ramp = data[c]!.ramp;
+    if (!massive && ramp > 0 && s.y0 > foot) {
+      const support = surface(c, layer - 1, s.y0).off;
+      const lip = 0.1 + 0.12 * f + 0.05 * wave;
+      off -= ramp * Math.max(0, off - support - lip);
+    }
     return {
-      off: lean(v) + (relief * smoothUnit((y - foot) / 2.4) + jag) * calm[c]!,
+      off,
       shade: (0.72 + 0.32 * smoothUnit(v * 1.5)) * (1 - seam * 0.42) * (0.9 + block * 0.16) * (massive ? 0.66 + 0.36 * smoothUnit(f * 2.4) : 1.04),
     };
   };
