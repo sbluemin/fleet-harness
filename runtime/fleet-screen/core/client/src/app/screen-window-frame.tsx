@@ -487,9 +487,12 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
 
   useEffect(() => {
     if (open) return;
-    resetUnifiedViewer(true);
+    // 켜 둔 두 칸을 눌러 퀵 입력이 접힐 때는 거기서 연 결과를 남긴다.
+    if (!sideOnly) resetUnifiedViewer();
     blurFocusedElement(shellRef.current);
   }, [open]);
+  // 두 칸과 플로우가 모두 물러나면 거기서 연 결과도 걷는다.
+  useEffect(() => sideOnly ? () => resetUnifiedViewer() : undefined, [sideOnly]);
 
   useEffect(() => {
     if (!open) return undefined;

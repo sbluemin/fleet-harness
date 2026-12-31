@@ -25,12 +25,6 @@
 /* 칩으로 돌아가는 동안에도 속은 그대로 보인다. */
 .desktop-flow .companion-flow[data-behind-chat] { opacity: 1; visibility: inherit !important; }
 
-.desktop-flow-file:not(:empty) {
-  position: absolute;
-  inset: 0;
-  z-index: 24;
-}
-
 /* 크기를 바꾸는 변과 모서리. 스크롤 막대를 덮지 않게 거의 바깥에 걸친다. 끄는 층 자체는 눌리지 않는다. */
 .desktop-flow-sides {
   position: absolute;

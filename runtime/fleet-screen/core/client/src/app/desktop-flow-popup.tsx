@@ -4,7 +4,6 @@ import { openConsoleArchive } from "../../../../features/settings/client/setting
 import { closeCommandBoard, openCommandBoard, openWholeCommandBoard } from "../../../../features/flow/client/command-board-store.js";
 import type { FlowNavigation } from "../../../../features/flow/client/flow-navigation.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
-import { closeUnifiedViewer, useViewerSeat } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import type { ScreenWindowHost } from "../../../../slots/index.js";
 import { useConsoleLocale } from "../i18n/index.js";
 import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
@@ -66,9 +65,7 @@ function FlowPopup({ host, open, veiled, from, request }: {
   readonly request: ScreenWindowHost["initialTarget"]["flowRequest"];
 }) {
   const korean = useConsoleLocale() === "ko";
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const bindCard = useCallback((element: HTMLDivElement | null) => { cardRef.current = element; setFrame(element); }, []);
   const width = useSyncExternalStore(subscribeSize, () => globalThis.innerWidth);
   const height = useSyncExternalStore(subscribeSize, () => globalThis.innerHeight);
   const storage = useOptionalScreenStorage()?.device ?? null;
@@ -152,8 +149,6 @@ function FlowPopup({ host, open, veiled, from, request }: {
     });
   }, [open, request]);
 
-  const { viewing, seatRef } = useViewerSeat(frame);
-  useEffect(() => { if (!open && viewing) closeUnifiedViewer(); }, [open, viewing]);
   const navigation = useMemo<FlowNavigation>(() => ({
     // 대화로 나가면 팝업은 칩으로 돌아가고 두 칸이 펴진다.
     openCommodore: (commodoreId) => requestDesktopSide(host, {
@@ -177,7 +172,7 @@ function FlowPopup({ host, open, veiled, from, request }: {
     <ConversationPresenceSurface.Provider value={open ? "flow" : null}>
       {open ? <div className="desktop-flow-out" data-testid="desktop-flow-out" onPointerDown={(event) => event.preventDefault()} onClick={close} /> : null}
       <div
-        ref={bindCard}
+        ref={cardRef}
         className="desktop-flow"
         role="dialog"
         aria-label={korean ? "플로우" : "Flow"}
@@ -186,7 +181,6 @@ function FlowPopup({ host, open, veiled, from, request }: {
         style={{ width: size.width, height: size.height, left, top, visibility: "hidden" }}
       >
         {board}
-        <div ref={seatRef} className="desktop-flow-file" />
       </div>
       {open ? (
         <div className="desktop-flow-sides" aria-hidden="true" style={{ width: size.width, height: size.height, left, top }}>
