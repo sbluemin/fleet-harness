@@ -8,10 +8,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { REAPER_DRAIN_MAX_MS } from "@fleet-console/lifecycle";
 import { CONSOLE_SERVE_EXIT_LOCK_HELD, CONSOLE_STOP_DEADLINE_MS, CONSOLE_STOP_REQUEST_REVISION, ESCALATION_MARGIN_MS, EXTERNAL_ESCALATION_MS, OWNED_GROUP_TERM_GRACE_MS, PROCESS_TABLE_TIMEOUT_MS, consoleExitRecordPath, parseConsoleExitRecord } from "@fleet-console/protocol/lifecycle";
 
-import { commandOf, listDescendants, processStartTime } from "../fixtures/lifecycle-processes.js";
+import { ConsoleHelpers, commandOf, listDescendants, processStartTime } from "../fixtures/lifecycle-processes.js";
 import { seedClaudeAccount } from "../fixtures/lifecycle-account.js";
 import { resolveSiblingConsoleCliPath } from "../../cli/update/stop-console.js";
 import { createConsoleDaemonLifecycle, resolveDefaultServerModulePath } from "../../core/host/bootstrap/console-lifecycle.js";
@@ -27,25 +26,19 @@ const runBuiltSmoke = process.env.FLEET_BUILT_SMOKE === "1";
 // 실프로세스 serve와 임시 루트는 테스트 본문이 아니라 여기서 정리한다 — 끝나지 않는 await에 걸린 본문은
 // 타임아웃 뒤에도 finally에 도달하지 못해 serve가 남는다.
 const SERVES = new Set<ChildProcess>();
+const SERVE_HELPERS = new ConsoleHelpers();
 const ROOTS: string[] = [];
 
 afterEach(async () => {
-  // A killed Console's reaper records how it ended under the root: take its helpers (proved by start time) before the kill
-  // and let them finish before the root is removed.
-  const helpers: Array<readonly [number, string]> = [];
   await Promise.all([...SERVES].map(async (child) => {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    for (const entry of descendantsOf(child.pid!)) helpers.push([entry.pid, entry.startedAt]);
+    if (child.pid !== undefined) SERVE_HELPERS.capture(child.pid);
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     child.kill("SIGKILL");
     await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
   }));
   SERVES.clear();
-  const deadline = Date.now() + REAPER_DRAIN_MAX_MS + 1_000;
-  for (const [pid, startedAt] of helpers) {
-    while (processStartTime(pid) === startedAt && Date.now() < deadline) await delay(25);
-    if (processStartTime(pid) === startedAt) try { process.kill(pid, "SIGKILL"); } catch { /* Already gone. */ }
-  }
+  await SERVE_HELPERS.drain();
   for (const root of ROOTS.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -145,6 +138,7 @@ afterEach(async () => {
     await waitForHealthyConsole(lock, 15_000);
     // stop proves the pid by its start time only for a Console started at least 2s before the identity probe.
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, spawnedAt + 2_500 - Date.now())));
+    expect(SERVE_HELPERS.capture(child.pid!), "expected to observe the Console reaper before stop").toBeGreaterThan(0);
     // stop waits for the Console's exit to read how it ended, so this test must keep reaping its child while stop runs.
     const stop = await exitOf(spawn(process.execPath, [cliDist, "stop"], { env: isolatedEnv(root, slot), stdio: "ignore" }), 30_000);
     expect(await exited).toEqual({ code: 0, signal: null });
@@ -207,7 +201,10 @@ afterEach(async () => {
     }
     OWNED.clear();
   }
-  for (const run of runs) for (const dir of [run.dir, run.tmp]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  for (const run of runs) {
+    await run.helpers.drain();
+    for (const dir of [run.dir, run.tmp]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
   if (left.length > 0) throw new Error(`lifecycle processes survived SIGKILL: ${left.join("; ")}`);
   if (unproven.length > 0) throw new Error(`agent records that no live process proves (not signalled): ${unproven.join("; ")}`);
 });
@@ -429,12 +426,17 @@ afterEach(async () => {
       "  syncBuiltinESMExports();",
       "}",
     ]);
-    const start = await runCli(["start"], { ...run.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`, FLEET_TEST_CONSOLE_START_TIMEOUT_MS: "5000" }, 30_000);
+    const starting = runCli(["start"], { ...run.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`, FLEET_TEST_CONSOLE_START_TIMEOUT_MS: "5000" }, 30_000);
+    // start can reclaim the lock before it returns. Observe the reaper while startup is stalled.
+    await Promise.race([starting, waitForFile(marker, 30_000)]);
     const lockPid = readRunLock(run)?.pid;
     // start가 detached로 띄운 Console이다. 기다리기 전에 등록해야 start보다 오래 사는 Console도 afterEach가 거둔다.
     if (lockPid !== undefined) own(lockPid);
+    const helpers = lockPid === undefined ? 0 : run.helpers.capture(lockPid);
+    const start = await starting;
     // Fail on a missing injection before waiting for a normally ready Console to exit.
     expect(fs.existsSync(marker), "the Console must hold the lock and still be starting when start gives up").toBe(true);
+    expect(helpers, "expected to observe the Console reaper during startup").toBeGreaterThan(0);
     expect(start.status).not.toBe(0);
     if (lockPid !== undefined) await waitUntil(() => !isAlive(lockPid), 20_000, "the starting Console outlived start's cleanup");
     lifecycleCheck("L8", fs.existsSync(exited), "start does not SIGKILL a lock-holding starting Console before it can stop by itself");
@@ -574,6 +576,7 @@ afterEach(async () => {
     expect(health.stopRequest).toBe(CONSOLE_STOP_REQUEST_REVISION);
 
     const lifecycle = createConsoleDaemonLifecycle({ env: run.env, platform: "win32", report: () => {} });
+    expect(run.helpers.capture(consoleProcess.pid!), "expected to observe the Console reaper before stop").toBeGreaterThan(0);
     const stoppedAt = Date.now();
     const result = await lifecycle.stop();
     const elapsedMs = Date.now() - stoppedAt;
@@ -779,6 +782,7 @@ async function waitForFile(file: string, timeoutMs: number): Promise<void> {
 }
 
 interface LifecycleRun {
+  readonly helpers: ConsoleHelpers;
   readonly dir: string;
   readonly root: string;
   readonly lockFile: string;
@@ -806,6 +810,7 @@ async function createRun(name: string): Promise<LifecycleRun> {
   const pathbin = path.join(dir, "bin");
   const home = path.join(dir, "home");
   const run: LifecycleRun = {
+    helpers: new ConsoleHelpers(),
     dir,
     root,
     lockFile: path.join(root, "console", "console.lock"),

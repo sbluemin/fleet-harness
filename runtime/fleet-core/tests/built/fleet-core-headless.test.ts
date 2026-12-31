@@ -2,16 +2,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { REAPER_DRAIN_MAX_MS } from "@fleet-console/lifecycle";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_STOP_REQUEST_PATH } from "@fleet-console/protocol/lifecycle";
 
-import { listDescendants, processStartTime } from "../fixtures/lifecycle-processes.js";
+import { ConsoleHelpers } from "../fixtures/lifecycle-processes.js";
 
 const corePackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const coreCliDist = path.join(corePackageRoot, "dist", "cli.mjs");
@@ -19,33 +17,19 @@ const coreClientDist = path.join(corePackageRoot, "dist", "client");
 const runBuiltSmoke = process.env.FLEET_BUILT_SMOKE === "1";
 
 const SERVES = new Set<ChildProcess>();
-const HELPERS = new Map<number, string>();
+const HELPERS = new ConsoleHelpers();
 const ROOTS: string[] = [];
-
-// The detached reaper checks the exit record after serve exits. Capture it before it loses
-// its parent so removing that record cannot make it publish an external ending during rmSync.
-function trackHelpers(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  for (const { pid, startedAt } of listDescendants(child.pid)) HELPERS.set(pid, startedAt);
-}
 
 afterEach(async () => {
   await Promise.all([...SERVES].map(async (child) => {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    trackHelpers(child);
+    if (child.pid !== undefined) HELPERS.capture(child.pid);
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     child.kill("SIGKILL");
     await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
   }));
   SERVES.clear();
-  const deadline = Date.now() + REAPER_DRAIN_MAX_MS + 1_000;
-  for (const [pid, startedAt] of HELPERS) {
-    while (processStartTime(pid) === startedAt) {
-      if (Date.now() >= deadline) throw new Error(`Console helper ${pid} still running after shutdown`);
-      await delay(25);
-    }
-  }
-  HELPERS.clear();
+  await HELPERS.drain();
   for (const root of ROOTS.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -180,8 +164,7 @@ async function waitForReadyLock(
     expect(headRes.headers.get("cache-control")).toBe("no-store");
     expect(await headRes.text()).toBe("");
 
-    trackHelpers(child);
-    expect(HELPERS.size, "expected to observe the Console reaper before stop").toBeGreaterThan(0);
+    expect(HELPERS.capture(child.pid!), "expected to observe the Console reaper before stop").toBeGreaterThan(0);
     const exited = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>((resolve) => {
       child.once("exit", (code, signal) => resolve({ code, signal }));
     });

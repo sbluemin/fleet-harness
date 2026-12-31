@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+import { REAPER_DRAIN_MAX_MS } from "@fleet-console/lifecycle";
 
 export function processStartTime(pid: number): string | null {
   if (process.platform === "win32") return windowsProcesses().get(pid)?.startedAt ?? null;
@@ -85,4 +88,27 @@ export function commandOf(pid: number): string {
   if (process.platform === "win32") return windowsProcesses().get(pid)?.name ?? "";
   const result = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
   return result.status === 0 ? result.stdout : "";
+}
+
+// The detached reaper checks the exit record after serve exits. Capture it before it loses
+// its parent so removing that record cannot make it publish an external ending during rmSync.
+export class ConsoleHelpers {
+  private readonly helpers = new Map<number, string>();
+
+  capture(consolePid: number): number {
+    const children = listDescendants(consolePid);
+    for (const { pid, startedAt } of children) this.helpers.set(pid, startedAt);
+    return children.length;
+  }
+
+  async drain(): Promise<void> {
+    const deadline = Date.now() + REAPER_DRAIN_MAX_MS + 1_000;
+    for (const [pid, startedAt] of this.helpers) {
+      while (processStartTime(pid) === startedAt) {
+        if (Date.now() >= deadline) throw new Error(`Console helper ${pid} still running after shutdown`);
+        await delay(25);
+      }
+    }
+    this.helpers.clear();
+  }
 }
