@@ -162,6 +162,8 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+/* 폰에서는 플러그인 화면이 시트(51~53) 안에 선다 — 메뉴는 다른 선택 팝업처럼 그 위에 뜬다. */
+:root[data-view-mode="mobile"] .commodore-stage-popup { z-index: 60; }
 .commodore-stage-popup button {
   display: flex;
   justify-content: space-between;
@@ -479,4 +481,35 @@
   .commodore-stage-my-main { grid-template-columns: minmax(0,1fr); gap: 0; }
   .commodore-stage-row-open { padding-bottom: 0; }
   .commodore-plugins-tab { padding: 0 8px; }
+}
+
+/* ── 폰 시트 안의 플러그인 화면 ───────────────────────────────────────
+   바탕과 바깥 여백은 시트가 맡는다. 시트 제목이 화면 이름을 말하므로 본문 제목은 소리로만 남긴다. */
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage { background: transparent; color: var(--m-text); }
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage-scroll { --machine-stage-top: var(--space-1); scrollbar-gutter: auto; scrollbar-width: none; }
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage .commodore-plugins-stage-inner { gap: var(--space-4); padding-inline: 0; }
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage .machine-stage-side { padding-inline: 0; }
+[data-host-surface="mobile-sheet"] .commodore-stage-head .machine-stage-title,
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage .machine-stage-side > .machine-stage-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[data-host-surface="mobile-sheet"] .commodore-stage-head { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+[data-host-surface="mobile-sheet"] :is(.commodore-stage-head-main, .commodore-stage-head > .commodore-stage-toolbar) { flex: none; max-width: none; }
+[data-host-surface="mobile-sheet"] .commodore-stage-toolbar > .commodore-palette-search.is-inline { order: -1; flex: 1 0 100%; min-height: 44px; }
+[data-host-surface="mobile-sheet"] .commodore-stage-toolbar > :is(.commodore-stage-filters, .fc-btn--secondary) { margin-inline: 0 auto; min-width: 0; }
+[data-host-surface="mobile-sheet"] :is(.commodore-stage-toolbar, .commodore-mcp-actions) .fc-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 40px; padding-inline: 16px; border-radius: var(--radius-pill); line-height: 1; }
+[data-host-surface="mobile-sheet"] :is(.commodore-stage-icon, .commodore-plugin-reach) { width: 40px; height: 40px; }
+[data-host-surface="mobile-sheet"] .commodore-stage-nav { overflow-x: auto; scrollbar-width: none; }
+[data-host-surface="mobile-sheet"] .commodore-plugins-tabs { flex: 1 0 auto; flex-wrap: nowrap; gap: 0; }
+[data-host-surface="mobile-sheet"] .commodore-plugins-tab { height: 40px; padding: 0 10px; font-size: var(--m-fs-meta); }
+:root[data-view-mode="mobile"] .commodore-stage-popup button { min-height: 44px; font-size: var(--m-fs-secondary); }
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage .commodore-plugins-field { min-height: 44px; padding: 10px 14px; font-size: var(--m-fs-secondary); text-overflow: ellipsis; }
+[data-host-surface="mobile-sheet"] .commodore-plugins-stage .commodore-palette-input { text-overflow: ellipsis; }
+[data-host-surface="mobile-sheet"] .commodore-mcp-form :is(h1, h2) { font-size: var(--m-fs-title); }
+@container (max-width: 360px) {
+  /* 접은 폰에서는 개수를 빼야 세 탭이 한 줄에 선다. 개수는 아래 묶음 제목이 말한다. */
+  [data-host-surface="mobile-sheet"] .commodore-plugins-tab { padding: 0 8px; }
+  [data-host-surface="mobile-sheet"] .commodore-plugins-tab-count { display: none; }
+  /* 모두 갱신·새로고침·마켓플레이스 추가가 한 줄에 선다. */
+  [data-host-surface="mobile-sheet"] .commodore-stage-toolbar { gap: 8px 4px; }
+  [data-host-surface="mobile-sheet"] .commodore-stage-toolbar .fc-btn { padding-inline: 10px; }
+  [data-host-surface="mobile-sheet"] .commodore-stage-toolbar > .commodore-stage-icon { width: 34px; }
 }
