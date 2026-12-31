@@ -37,12 +37,13 @@ export function DesktopFlowPopup() {
   if (popup?.open && !kept) setKept(true);
   if (consoleShown && !popup && kept) setKept(false);
   if (!chat?.sideRoot || !kept) return null;
-  return createPortal(<FlowPopup host={chat.host} open={popup?.open === true} from={popup?.from ?? null} request={chat.flowRequest ?? null} />, chat.sideRoot);
+  return createPortal(<FlowPopup host={chat.host} open={popup?.open === true} veiled={chat.veiled} from={popup?.from ?? null} request={chat.flowRequest ?? null} />, chat.sideRoot);
 }
 
-function FlowPopup({ host, open, from, request }: {
+function FlowPopup({ host, open, veiled, from, request }: {
   readonly host: ScreenWindowHost;
   readonly open: boolean;
+  readonly veiled: boolean;
   readonly from: { readonly x: number; readonly y: number } | null;
   readonly request: ScreenWindowHost["initialTarget"]["flowRequest"];
 }) {
@@ -92,8 +93,8 @@ function FlowPopup({ host, open, from, request }: {
       return undefined;
     }
     glide.prime(1);
-    return waitPresentedThen(document.body, () => glide.to(1), SHOW_LIMIT_MS);
-  }, [glide, host, open]);
+    return veiled ? undefined : waitPresentedThen(document.body, () => glide.to(1), SHOW_LIMIT_MS);
+  }, [glide, host, open, veiled]);
 
   // 무엇을 보일지는 콘솔의 플로우와 같은 저장소가 정한다. 칩으로 열면 보던 것을 그대로 잇는다.
   const followed = useRef(0);

@@ -45,10 +45,11 @@ const NO_TALK: DesktopTalkRequest = { seq: 0 };
 export function DesktopSidePanel() {
   const chat = useContext(WindowChatContext);
   if (!chat?.sideRoot || !chat.host.onSidePanel) return null;
-  return <SidePanelSlot owner={chat.sidePanel} talk={chat.sideTalk} root={chat.sideRoot} popupRoot={chat.sidePopupRoot} host={chat.host} suspended={chat.deck} onShape={chat.host.onSidePanel} />;
+  return <SidePanelSlot owner={chat.sidePanel} talk={chat.sideTalk} root={chat.sideRoot} popupRoot={chat.sidePopupRoot} host={chat.host} veiled={chat.veiled} suspended={chat.deck} onShape={chat.host.onSidePanel} />;
 }
 
 interface SlotProps {
+  readonly veiled: boolean;
   readonly owner: CompanionSidePanelOwner | null;
   readonly talk: CompanionSideTalkTarget | null;
   readonly root: HTMLElement;
@@ -79,7 +80,7 @@ type SidePanelProps = SlotProps & {
   readonly onGone: () => void;
 };
 
-function SidePanel({ owner, shown, talk, open, root, popupRoot, host, onShape, onGone }: SidePanelProps) {
+function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, onShape, onGone }: SidePanelProps) {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const t = useT();
   const lead = useFleetLead();
@@ -277,8 +278,9 @@ function SidePanel({ owner, shown, talk, open, root, popupRoot, host, onShape, o
     if (latest.current.leftWidth > 0) left.place(latest.current.leftWidth / FILE_WIDTH);
     panel.prime(1);
     tell();
-    return waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
-  }, [glides, open, owner, ready, tell]);
+    // 가린 창이 드러나면 이 자리로 다시 온다.
+    return veiled ? undefined : waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
+  }, [glides, open, owner, ready, tell, veiled]);
 
   useLayoutEffect(() => {
     if (glides.panel.target() === 0) return undefined;

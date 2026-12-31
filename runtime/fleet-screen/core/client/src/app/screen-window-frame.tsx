@@ -608,7 +608,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   // 창에 닫기 전의 그림이 남아 있다. 프레임 수만 세면 화면이 밀릴 때 그 그림이 먼저 드러난다.
   const { veil } = ui;
   useEffect(() => {
-    if (veil === null || !open || !onDrawn) return undefined;
+    if (veil === null || (!open && !sideOnly) || !onDrawn) return undefined;
     let stop: (() => void) | null = null;
     // 숨은 문서의 그림은 화면에 오르지 않는다. 보이게 된 뒤에 확인한다.
     const watch = (): void => {
@@ -620,7 +620,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
       document.removeEventListener("visibilitychange", watch);
       stop?.();
     };
-  }, [onDrawn, open, veil]);
+  }, [onDrawn, open, sideOnly, veil]);
 
   const holdingQuick = closingQuick || foldingQuick;
   const cardShown = open || closingChat || holdingQuick;
@@ -634,8 +634,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const windowChat = useMemo(() => ({
     host, talk: chatTalk, commodoreId, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-    sidePanel, sideTalk, flowPopup, sideRoot, sidePopupRoot, deck: decking, openSidePanel,
-  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, sidePanel, sideTalk, flowPopup, sideRoot, sidePopupRoot, decking, openSidePanel]);
+    sidePanel, sideTalk, flowPopup, veiled: veil !== null, sideRoot, sidePopupRoot, deck: decking, openSidePanel,
+  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, sidePanel, sideTalk, flowPopup, veil, sideRoot, sidePopupRoot, decking, openSidePanel]);
   // 콘솔은 창을 가득 채운다. 카드의 자리는 퀵 입력만 쓴다.
   const fills = deckPlace !== null || shownForm === "chat";
 

@@ -17,6 +17,8 @@ export const WindowChatContext = createContext<{
   readonly sideTalk: CompanionSideTalkTarget | null;
   /** 바탕화면 가운데의 플로우. 물러나는 동안에도 `open`이 거짓인 채 남는다. */
   readonly flowPopup: CompanionFlowPopupTarget | null;
+  /** 창이 아직 가려져 있다. 두 칸과 팝업은 드러난 뒤에 움직인다. */
+  readonly veiled: boolean;
   readonly sideRoot: HTMLElement | null;
   readonly sidePopupRoot: HTMLElement | null;
   /** 갑판이 화면을 쓰고 있다. */

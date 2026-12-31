@@ -1326,7 +1326,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(talk.form === "quick" && chatAnchor ? { ways: waysInRoom(chatAnchor) } : {}),
       ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
       ...(chatClosing ? { chatClosing: true as const } : {}),
-      ...((talk.form === "chat" || talk.form === "deck") && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
+      ...((talk.form === "chat" || talk.form === "deck" || (talk.form === "away" && panelStays())) && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
       ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
@@ -1836,6 +1836,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatVeilTimer = null;
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
     if (talk.form === "deck" || talk.form === "chat") emitStateChanged();
+    else if (talk.form === "away" && panelStays()) emitChatTargetChanged();
   };
 
   const stopChat = (): void => {
@@ -2109,7 +2110,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     placeSidePanel();
     setChatBackgroundThrottling(false);
     if (!chatWindow.isVisible()) {
-      if (chatVeilTimer === null) chatWindow.setOpacity?.(1);
+      // 문서가 콘솔에서 막 옮겨 왔으면 콘솔의 그림이 남아 있다. 새 그림이 오를 때까지 비치지 않게 하고, 화면은 그 뒤에 움직인다.
+      if (!deps.showChatInactive && chatVeilTimer === null) veilChat(chatWindow);
       chatWindow.showInactive();
     }
     startChatHits();

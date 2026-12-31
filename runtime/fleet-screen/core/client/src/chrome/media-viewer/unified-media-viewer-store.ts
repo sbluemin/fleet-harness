@@ -202,7 +202,9 @@ export function openUnifiedViewer(request: OpenUnifiedViewerRequest): void {
   const activeIndex = clampIndex(request.activeIndex ?? 0, request.items.length);
   const previous = state;
   const opener = request.opener ?? previous?.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-  const seat = previous?.seat?.isConnected && previous.seat.contains(document.activeElement) ? previous.seat : seatOf(opener);
+  // 표시를 그리는 그림은 창 전체를 쓴다. 칸 안에 두면 옆의 단추로 칸을 닫을 때 저장하지 않은 표시가 확인 없이 사라진다.
+  const editable = request.items.some((item) => item.kind === "image" && item.edit !== undefined);
+  const seat = editable ? null : previous?.seat?.isConnected && previous.seat.contains(document.activeElement) ? previous.seat : seatOf(opener);
   state = { ...request, activeIndex, opener, seat };
   previous?.onClose?.(previous.items[previous.activeIndex] ?? null, previous.activeIndex);
   emit();
