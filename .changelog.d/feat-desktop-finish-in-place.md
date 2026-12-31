@@ -12,8 +12,8 @@ branch: feat/desktop-finish-in-place
 - Point at a long reply above quick input to read it in full. It folds back when you move away.
   ko: 퀵 입력 위의 긴 답은 커서를 올리면 전문이 펴지고, 떠나면 다시 접힙니다.
 #### Fixed
-- Fixed the side panel stuttering the first time it opened on Windows.
-  ko: Windows에서 옆 패널을 처음 열 때 끊기던 문제를 고쳤습니다.
+- The side panel now keeps moving smoothly while the app is busy, such as the first time you open it.
+  ko: 처음 열 때처럼 앱이 바쁜 순간에도 옆 패널이 멈추지 않고 부드럽게 열립니다.
 
 ### fleet-console
 #### Added
