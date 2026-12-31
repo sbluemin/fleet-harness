@@ -4185,6 +4185,21 @@ describe("Objectives contract", () => {
     await vi.waitFor(() => { expect(x.row("slow 2")).toBe("next_turn"); }, { timeout: 3_000 });
     expect(x.received(x.slow, "slow 2")).toBe(2);
 
+    // Stopping the objective asks each chat to hold its queue until it is folded, and what the chat then gives up waits for the resume.
+    const s = await setup("Stop hands back");
+    await s.launch.relay(s.id, s.fast, "unread");
+    s.activity.set(s.fast, "running");
+    const control = s.ctx.consoleControl!, { request, disposeChat } = control;
+    const interrupts: ConsoleActionInput[] = [];
+    control.request = (input, ...rest) => { if (input.kind === "interrupt") interrupts.push(input); return request(input, ...rest); };
+    control.disposeChat = async (sessionId, options) => { if (sessionId === s.fast) s.giveUp.get("unread")!(); await disposeChat!(sessionId, options); };
+    await s.launch.stop(s.id);
+    expect(interrupts).toContainEqual({ kind: "interrupt", objectiveId: s.fast, closing: true });
+    expect([s.row("unread"), s.received(s.fast, "unread")]).toEqual(["held", 1]);
+    await s.launch.steer(s.id);
+    await vi.waitFor(() => { expect(s.row("unread")).not.toBe("held"); }, { timeout: 3_000 });
+    expect(s.received(s.fast, "unread")).toBe(2);
+
     for (const step of ["stop", "complete", "remove", "remove-unlaunched"] as const) {
       const y = await setup(step);
       const waiting = y.launch.relay(y.id, y.slow, "late");

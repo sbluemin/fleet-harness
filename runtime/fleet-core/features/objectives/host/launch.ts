@@ -2510,7 +2510,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           if (!stoppable(sessionId)) return { objectiveId: sessionId, outcome: "skipped", reason: "not_working" };
           // background 는 진행 중인 턴 없이 작업만 남은 상태다 — 중단은 턴만 끊으므로 보내지 않는다.
           if (ctx.consoleControl?.observe(sessionId)?.activity === "background") return { objectiveId: sessionId, outcome: "skipped", reason: "not_in_turn" };
-          try { await control().request({ kind: "interrupt", objectiveId: sessionId }); return { objectiveId: sessionId, outcome: "interrupted" }; }
+          // 아래에서 대화를 접을 때까지 줄 선 말을 붙든다. 놓으면 다른 대상을 기다리는 사이 멈춘 목표가 새 턴을 연다.
+          try { await control().request({ kind: "interrupt", objectiveId: sessionId, closing: true }); return { objectiveId: sessionId, outcome: "interrupted" }; }
           catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             console.warn(`[objectives] Could not interrupt Objective ${sessionId} of objective ${objectiveId}: ${reason}`);

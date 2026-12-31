@@ -248,7 +248,8 @@ export interface RuntimeSession {
   send(turn: RuntimeTurn): Promise<void>;
   /**
    * Admits input into the active turn, not a second logical turn. A displaced wire request must not end the turn twice.
-   * Resolves once the input is handed to the provider. A rejection means it never was, so the caller still owns it.
+   * Resolves once the input is the provider's to account for. A rejection means the model will never see it, so the
+   * caller still owns it and no input-started or input-cancelled event follows.
    */
   steer?(input: RuntimeInput): Promise<void>;
   /** Stops the active turn, cancels its pending permissions, and waits for turn settlement. */
