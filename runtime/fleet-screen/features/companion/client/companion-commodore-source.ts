@@ -17,8 +17,10 @@ import {
   THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type TheWorldPersistedState, type WorldOutfit,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { OBJECTIVE_CHANNEL, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+import { MACHINES_PATH, machineConnectionId, parseMachines } from "@fleet-console/protocol/remote/machines";
 
 import type { SocketLike } from "../../../slots/index.js";
 import { renderOutfits } from "../../character/props/prop-outfit.js";
@@ -39,6 +41,7 @@ const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
 const EMPTY_LIST_READS = 5;
 const EMPTY_LIST_RETRY_MS = 2_000;
+const ROOM_LIST_PATH = `/api/v1/${TASKFORCE_ROUTE_NAMES.list}`;
 const RELAY_ERROR_HEADER = "x-fleet-relay-error";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -119,12 +122,17 @@ interface FeedListener {
   readonly commodoreId: string | null;
   readonly changed: () => void;
   readonly spoke?: (entry: CommodoreTranscriptEntry) => void;
-  /** 서버가 이 사령관은 없다고 했다. */
+  /** 이 단체방과 그 구성원의 소식을 듣는다. */
+  readonly roomId?: string;
+  /** 서버가 이 사령관이나 단체방은 없다고 했다. */
   readonly gone?: () => void;
 }
 
+export type CommodoreFeedRoom = Pick<TaskforceSummary, "name" | "members">;
+
 export interface CommodoreFeed {
   row(commodoreId: string): ConsoleCommodoreSummary | null;
+  room(taskforceId: string): CommodoreFeedRoom | null;
   asks(commodoreId: string): readonly CommodoreAsk[];
   book(): AvatarBook | null;
   outfit(commodoreId: string): WorldOutfit | undefined;
@@ -139,6 +147,7 @@ export interface CommodoreFeed {
 function createCommodoreFeed(connectionId: string, transport: CompanionHostTransport, onIdle: () => void): CommodoreFeed {
   const rows = new Map<string, ConsoleCommodoreSummary>();
   const asks = new Map<string, readonly CommodoreAsk[]>();
+  const rooms = new Map<string, CommodoreFeedRoom>();
   const objectives = new Map<string, Objective>();
   const listeners = new Set<FeedListener>();
   let avatarBook: AvatarBook | null = null;
@@ -148,6 +157,8 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
   let attempt = 0;
   let emptyReads = 0;
   let rereadTimer: ReturnType<typeof setTimeout> | null = null;
+  let missedRooms = 0;
+  let roomTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
   /** 조회하는 동안 도착한 소식이 더 새것이다. */
   let version = 0;
@@ -167,7 +178,50 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
   };
   const watched = (): Set<string> => new Set([...listeners].flatMap(({ commodoreId }) => commodoreId ?? []));
   const notify = (commodoreId?: string): void => {
-    for (const listener of [...listeners]) if (commodoreId === undefined || listener.commodoreId === commodoreId) listener.changed();
+    for (const listener of [...listeners]) {
+      if (commodoreId === undefined || listener.commodoreId === commodoreId
+        || (listener.roomId !== undefined && rooms.get(listener.roomId)?.members.includes(commodoreId))) listener.changed();
+    }
+  };
+  const roomListeners = (taskforceId?: string): readonly FeedListener[] =>
+    [...listeners].filter(({ roomId }) => roomId !== undefined && (taskforceId === undefined || roomId === taskforceId));
+  const readRooms = async (): Promise<void> => {
+    if (roomListeners().length === 0) return;
+    const at = version;
+    const list = await request(ROOM_LIST_PATH, {});
+    if (closed || !isRecord(list) || !Array.isArray(list.taskforces)) return;
+    const known = new Set<string>();
+    for (const { id, name, members } of list.taskforces as readonly TaskforceSummary[]) {
+      known.add(id);
+      if ((touched.get(id) ?? 0) <= at) rooms.set(id, { name, members });
+    }
+    const missing = roomListeners().filter(({ roomId }) => !known.has(roomId!) && (touched.get(roomId!) ?? 0) <= at);
+    if (missing.length === 0) missedRooms = 0;
+    // 막 켜진 서버의 빈 목록에 속지 않게 몇 번 더 물어본 뒤에야 지운 것으로 본다.
+    else if (missedRooms < EMPTY_LIST_READS) {
+      missedRooms += 1;
+      roomTimer ??= setTimeout(() => {
+        roomTimer = null;
+        if (!closed) void readRooms();
+      }, EMPTY_LIST_RETRY_MS);
+    } else {
+      missedRooms = 0;
+      for (const listener of missing) listener.gone?.();
+    }
+    for (const listener of roomListeners()) listener.changed();
+  };
+  const readRoomEvent = (event: TaskforceEvent): void => {
+    const { taskforceId: id } = event;
+    if (event.op !== "taskforce-state" && event.op !== "taskforce-removed") return;
+    version += 1;
+    touched.set(id, version);
+    if (event.op === "taskforce-removed") {
+      rooms.delete(id);
+      for (const listener of roomListeners(id)) listener.gone?.();
+      return;
+    }
+    rooms.set(id, { name: event.state.name, members: event.state.members });
+    for (const listener of roomListeners(id)) listener.changed();
   };
   const drop = (commodoreId: string): void => {
     rows.delete(commodoreId);
@@ -215,6 +269,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     notify();
   };
   const refresh = async (): Promise<void> => {
+    void readRooms();
     const at = version;
     const [list, world] = await Promise.all([
       request(COMMODORE_ROUTES.list, {}) as Promise<CommodoreListResponse | null>,
@@ -297,6 +352,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
         } else if (frame.event === OBJECTIVE_CHANNEL) {
           if (typeof payload.objectiveId === "string") readObjectiveEvent(payload as unknown as ObjectiveEvent);
         } else if (typeof payload.commodoreId === "string") readEvent(payload as unknown as CommodoreEvent);
+        else if (typeof payload.taskforceId === "string") readRoomEvent(payload as unknown as TaskforceEvent);
       };
       const lost = (): void => {
         if (socket !== opened) return;
@@ -319,6 +375,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
 
   return {
     row: (id) => rows.get(id) ?? null,
+    room: (id) => rooms.get(id) ?? null,
     asks: (id) => asks.get(id) ?? [],
     book: () => avatarBook,
     outfit: (id) => outfits[`commodore:${id}`],
@@ -330,11 +387,13 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       if (listeners.size === 1) connect();
       else if (listener.commodoreId !== null && rows.has(listener.commodoreId)) void Promise.all([readState(listener.commodoreId), readObjectives(listener.commodoreId)]);
       else if (listener.commodoreId !== null && socket) void refresh();
+      else if (listener.roomId !== undefined && socket) void readRooms();
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return;
         closed = true;
         if (timer !== null) clearTimeout(timer);
         if (rereadTimer !== null) clearTimeout(rereadTimer);
+        if (roomTimer !== null) clearTimeout(roomTimer);
         const active = socket;
         socket = null;
         if (active) {
@@ -351,10 +410,24 @@ export interface CommodoreFeeds {
   (connectionId: string): CommodoreFeed;
   /** 그 머신이 든 함대의 대표. 더 월드는 함대에 하나라 언제나 여기서 읽는다. */
   readonly leadOf: (connectionId: string) => string;
+  /** 대표 말고 그 함대에 든 머신들. 단체방의 구성원은 어느 머신에나 산다. */
+  readonly othersOf: (leadId: string) => Promise<readonly string[]>;
 }
 
-export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: (connectionId: string) => string = (id) => id): CommodoreFeeds {
+export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: (connectionId: string) => string = (id) => id, listed: (leadId: string) => readonly string[] = () => []): CommodoreFeeds {
   const feeds = new Map<string, CommodoreFeed>();
+  const othersOf = async (leadId: string): Promise<readonly string[]> => {
+    const known = listed(leadId);
+    if (known.length > 0) return known;
+    // 짝지은 서버 뒤의 머신은 그 서버만 안다.
+    try {
+      const response = await transport.request(leadId, MACHINES_PATH, { method: "GET", headers: { Accept: "application/json" } });
+      const machines = response.ok ? parseMachines(await response.json()) : null;
+      return (machines ?? []).filter(({ state }) => state === "on").map(({ id }) => machineConnectionId(leadId, id));
+    } catch {
+      return [];
+    }
+  };
   return Object.assign((connectionId: string) => {
     let feed = feeds.get(connectionId);
     if (!feed) {
@@ -362,7 +435,7 @@ export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: 
       feeds.set(connectionId, feed = created);
     }
     return feed;
-  }, { leadOf });
+  }, { leadOf, othersOf });
 }
 
 export function createCompanionCommodoreSource({ feeds, connectionId, commodoreId, locale: initialLocale, onAdmiralChanged, onNoticesChanged, onWorkChanged, onSpeech, onGone }: {

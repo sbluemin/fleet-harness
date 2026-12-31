@@ -1,0 +1,12 @@
+.taskforce-stack { --taskforce-avatar-size: 60%; display: block; position: relative; flex: 0 0 var(--taskforce-stack-size, 32px); width: var(--taskforce-stack-size, 32px); height: var(--taskforce-stack-size, 32px); overflow: hidden; }
+.taskforce-stack[data-count="1"] { --taskforce-avatar-size: 100%; }
+.taskforce-stack > .mongle-avatar,
+.conversation-pill-surface-mark > .taskforce-stack > .mongle-avatar,
+.console-shell.is-objective-records-view .side-bar-theater-header.is-card .side-bar-theater-anchor .taskforce-stack > .mongle-avatar { position: absolute; width: var(--taskforce-avatar-size); height: var(--taskforce-avatar-size); }
+.taskforce-stack > :nth-child(1) { top: 5%; left: 5%; z-index: 1; }
+.taskforce-stack > :nth-child(2) { top: 5%; right: 5%; z-index: 2; }
+.taskforce-stack > :nth-child(3) { bottom: 5%; left: 5%; z-index: 3; }
+.taskforce-stack > :nth-child(4) { bottom: 5%; right: 5%; z-index: 4; }
+.taskforce-stack[data-count="1"] > :first-child { top: 0; left: 0; }
+.taskforce-stack[data-count="2"] > :nth-child(2) { top: auto; bottom: 5%; }
+.taskforce-stack[data-count="3"] > :nth-child(3) { left: 20%; }

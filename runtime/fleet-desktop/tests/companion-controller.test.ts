@@ -2943,6 +2943,8 @@ describe("companion.openMainWindow argument validation", () => {
     };
     const a = { connectionId: "home", commodoreId: "a" };
     const b = { connectionId: "home", commodoreId: "b" };
+    const taskforceId = "0a1b2c3d-0000-4000-8000-000000000001";
+    const room = { connectionId: "home", commodoreId: `taskforce:${taskforceId}` };
     const out = (controller: CompanionController) => (controller.getState().commodores ?? []).map(({ commodoreId }) => commodoreId);
     vi.useFakeTimers();
     try {
@@ -2953,6 +2955,7 @@ describe("companion.openMainWindow argument validation", () => {
       expect(out(first.controller)).toEqual([]);
       first.controller.setCommodoreOut({ ...a, out: true });
       first.controller.setCommodoreOut({ ...b, out: true });
+      first.controller.setCommodoreOut({ ...room, out: true });
 
       first.controller.setWorldVisible(true, true);
       expect(first.controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
@@ -2964,7 +2967,7 @@ describe("companion.openMainWindow argument validation", () => {
       first.controller.dispose();
 
       const { controller, overlays, showMainWindow } = boot();
-      expect(out(controller)).toEqual(["a", "b"]);
+      expect(out(controller)).toEqual(["a", "b", room.commodoreId]);
       expect(controller.getState().snoozed).toBe(true);
       expect(overlays[0]!.win.isVisible()).toBe(true);
 
@@ -2981,6 +2984,12 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget()).toMatchObject({ talk: { form: "quick" } });
       expect(controller.getChatTarget().commodore).toBeUndefined();
 
+      // A TaskForce has no quick input: a press opens it beside the desktop.
+      controller.talk({ event: { type: "press" }, ...room, anchor });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, sidePanel: room, sideTalk: { seq: 1 } });
+      controller.talk({ event: { type: "console" }, ...room, anchor });
+      expect(showMainWindow).toHaveBeenLastCalledWith(undefined, undefined, "home", { surface: "taskforce", taskforceId });
+
       // With the Console open, a press goes to the conversation there instead.
       controller.revealScreen();
       controller.talk({ event: { type: "press" }, ...a, anchor });
@@ -2989,6 +2998,7 @@ describe("companion.openMainWindow argument validation", () => {
 
       controller.setCommodoreOut({ ...a, out: false });
       controller.setCommodoreOut({ ...b, out: false });
+      controller.setCommodoreOut({ ...room, out: false });
       expect(out(controller)).toEqual([]);
       expect(store.load().commodores).toBeUndefined();
       expect(overlays[0]!.win.isVisible()).toBe(false);

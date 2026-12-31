@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore, type ReactNode } from "react";
+import { taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 
 import { isMachineOff } from "../../../../core/client/src/integration/fleet-machines.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -55,7 +56,7 @@ export function SidebarRowMenu({ target, actions, placement, anchor, focusFirst 
   const onMachine = useMachineAway(server) ? { disabled: true, title: t("sidebar.commodore.machineAway") } : {};
   const pick = (action: () => void) => () => { onClose(); action(); };
   return <SectionMenu anchor={anchor} focusFirst={focusFirst} opener={opener} label={t("sidebar.commodoreSection.actions", { name })} onClose={onClose}>
-    {kind === "commodore" ? <CommodoreDesktopItem connectionId={server?.id ?? null} commodoreId={id} onClose={onClose} /> : null}
+    <CommodoreDesktopItem connectionId={server?.id ?? null} commodoreId={kind === "taskforce" ? taskforceRowId(id) : id} onClose={onClose} />
     {placement}
     <div className="theater-menu-divider" role="separator" />
     {kind === "taskforce"

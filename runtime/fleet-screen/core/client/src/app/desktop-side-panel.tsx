@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { plainRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { popupSurfaces } from "@fleet-console/ui/popup-layer";
 import type { CompanionSidePanelOwner, CompanionSideTalkTarget, ScreenWindowHost } from "../../../../slots/index.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
@@ -13,6 +14,7 @@ import { clampUnit } from "../../../../features/commodore/client/commodore-objec
 import { setExpandedObjective } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { PanelFadeSwitch } from "../../../../features/commodore/client/panel-fade.js";
+import { TaskforceActivityPanel } from "../../../../features/commodore/client/taskforce/taskforce-activity-panel.js";
 import { closeStageView, openStageView, useActiveStageViewId } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
 import { closeUnifiedViewer, useViewerSeat } from "../chrome/media-viewer/unified-media-viewer-store.js";
@@ -40,6 +42,18 @@ const SHOW_LIMIT_MS = 400;
 /** 입력창에서 펼친 목록과 메뉴, 떠 있는 상세. 열려 있으면 Esc는 그것들의 몫이다. */
 const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], [data-modal-open=\"true\"]";
 const NO_TALK: DesktopTalkRequest = { seq: 0 };
+
+/** 주인과 말하는 자리. 꺼낸 단체방이 주인이면 그 방이다. */
+const homeView = ({ commodoreId }: CompanionSidePanelOwner): DesktopLeftView => {
+  const roomId = roomOf(commodoreId);
+  return roomId === null ? { kind: "talk" } : { kind: "room", id: roomId };
+};
+const isHome = (view: DesktopLeftView | null, home: DesktopLeftView): boolean =>
+  view?.kind === home.kind && (view.kind !== "room" || home.kind !== "room" || view.id === home.id);
+function roomOf(ownerId: string | undefined): string | null {
+  const id = ownerId === undefined ? undefined : plainRowId(ownerId);
+  return id === undefined || id === ownerId ? null : id;
+}
 
 /** 바탕화면 오른쪽 끝의 두 칸. 오른쪽은 그 사람의 일이고, 왼쪽은 지금 읽고 말하는 것 하나다. 안은 콘솔의 것 그대로이고, 여기서는 바탕과 자리, 나오고 물러나는 움직임, 닫는 규칙만 맡는다. */
 export function DesktopSidePanel() {
@@ -95,6 +109,9 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
   const [panelWidth, setPanelWidth] = useState(0);
   const areaWidth = useSyncExternalStore(subscribeWidth, readWidth);
   const key = sideOwnerKey(shown);
+  const roomId = roomOf(shown.commodoreId);
+  /** 오른쪽 칸의 주인인 사령관. 제독이나 단체방이면 없다. */
+  const ownerId = roomId === null ? shown.commodoreId : undefined;
 
   // ── 왼쪽 칸에 무엇이 서 있나 ──
   /** 콘솔이 고른 대화와는 따로다. */
@@ -107,24 +124,25 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     setLeftOwner(key);
     // 지휘관 대화는 앞 주인의 상세에서 편 것이다. 사람과의 대화는 새 주인을 따라가고, 단체방은 그대로 읽는다.
     if (view?.kind === "commander") setView(null);
+    else if (view?.kind === "talk") setView(homeView(shown));
   }
   const [request, setRequest] = useState(NO_TALK);
   const [heardTalk, setHeardTalk] = useState(0);
   if (talk && talk.seq !== heardTalk) {
     setHeardTalk(talk.seq);
     setRequest(talk);
-    setView((current) => current?.kind === "talk" ? current : { kind: "talk" });
+    setView((current) => isHome(current, homeView(shown)) ? current : homeView(shown));
   }
   const showTalk = useCallback((quiet = false) => {
     // 창이 센 번호와 겹치지 않게 음수로 센다.
     setRequest((current) => ({ seq: Math.min(0, current.seq) - 1, ...(quiet ? { quiet } : {}) }));
-    setView((current) => current?.kind === "talk" ? current : { kind: "talk" });
-  }, []);
+    setView((current) => isHome(current, homeView(shown)) ? current : homeView(shown));
+  }, [shown]);
   const [detail, setDetail] = useState<{ readonly objectiveId: string; readonly nonce: number } | null>(null);
   const expand = useCallback((objectiveId: string) => {
-    if (shown.commodoreId) setExpandedObjective(shown.commodoreId, objectiveId);
+    if (ownerId) setExpandedObjective(ownerId, objectiveId);
     else setDetail((current) => ({ objectiveId, nonce: (current?.nonce ?? 0) + 1 }));
-  }, [shown.commodoreId]);
+  }, [ownerId]);
 
   const asked = useDesktopSideRequest();
   const heardAsk = useRef(0);
@@ -146,7 +164,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
   useEffect(() => { if (!open && viewing) closeUnifiedViewer(); }, [open, viewing]);
 
   // 왼쪽 칸에서 누구와 말하는지 알린다. 거기서 읽는 답은 캐릭터 곁에 다시 뜨지 않는다.
-  const talking = open && view?.kind === "talk";
+  const talking = open && isHome(view, homeView(shown));
   const toldTalking = useRef<string | null>(null);
   useEffect(() => {
     const next = talking ? key : null;
@@ -373,9 +391,10 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
   const openDetail = useCallback((objectiveId: string) => {
     const found = findFleetObjective(objectiveId);
     const commodoreId = found?.item.commodoreId;
-    if (!shown.commodoreId || !commodoreId || commodoreId === shown.commodoreId) expand(objectiveId);
-    else requestDesktopSide(host, { owner: { connectionId: found.server.id, commodoreId }, detail: objectiveId });
-  }, [expand, host, shown.commodoreId]);
+    // 단체방의 일에는 그 방에서 나온 목표만 있다. 고른 목표는 그것을 맡은 사령관의 칸에서 펼친다.
+    if (commodoreId && commodoreId !== ownerId && (ownerId || roomId !== null)) requestDesktopSide(host, { owner: { connectionId: found.server.id, commodoreId }, detail: objectiveId });
+    else if (roomId === null) expand(objectiveId);
+  }, [expand, host, ownerId, roomId]);
   const talkNavigation = useMemo<DesktopTalkNavigation>(() => ({ openPerson, openRoom, openDetail, closeLeft }), [closeLeft, openDetail, openPerson, openRoom]);
   const companion = shell.companion;
   const here = useMemo<InPlaceNavigation>(() => ({
@@ -402,10 +421,10 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     openObjective: toggleCommander,
     openCommodore: openPerson,
     openFlow: (searchQuery) => {
-      void companion?.openFlow?.({ ...(shown.connectionId ? { connectionId: shown.connectionId } : {}), ...(shown.commodoreId ? { commodoreId: shown.commodoreId } : {}), searchQuery }).catch(() => undefined);
+      void companion?.openFlow?.({ ...(shown.connectionId ? { connectionId: shown.connectionId } : {}), ...(ownerId ? { commodoreId: ownerId } : {}), searchQuery }).catch(() => undefined);
     },
     detail,
-  }), [areaWidth, close, companion, detail, openPerson, shown, toggleCommander]);
+  }), [areaWidth, close, companion, detail, openPerson, ownerId, shown, toggleCommander]);
 
   // 「결정」과 「채팅에서 보고 보기」는 누른 곳 바로 왼쪽의 제독 대화에서 이어진다.
   const { requestedAsk, requestedReport } = admiral;
@@ -439,8 +458,8 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
   }, [host, open, settings, stageView]);
 
   const readOwner = useCallback(() => shown.commodoreId
-    ? serverOfCommodore(shown.commodoreId) ?? machines.find(({ id }) => id === shown.connectionId) ?? null
-    : lead, [lead, machines, shown]);
+    ? serverOfCommodore(ownerId ?? "") ?? machines.find(({ id }) => id === shown.connectionId) ?? null
+    : lead, [lead, machines, ownerId, shown]);
   const machine = useSyncExternalStore(subscribeCommodoreList, readOwner, readOwner);
   const label = language === "ko" ? "바탕화면 옆 패널" : "Desktop side panel";
   const closeLabel = t("common.close");
@@ -466,7 +485,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               <div ref={leftRef} className="desktop-side-left" inert={!hasLeft || undefined} style={{ visibility: "hidden" }}>
                 <div ref={curtainRef} className="desktop-side-curtain">
                   <div className="desktop-side-chat" data-behind={viewsFile || undefined} inert={viewsFile || undefined}>
-                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={shown.commodoreId ?? null} request={request} language={language} visible={open && view !== null && !viewsFile} navigation={talkNavigation} /> : null}
+                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={ownerId ?? null} request={request} language={language} visible={open && view !== null && !viewsFile} navigation={talkNavigation} /> : null}
                     <button type="button" className="commodore-objective-panel-close-btn desktop-side-close" aria-label={closeLabel} title={closeLabel} data-testid="desktop-side-left-close" onClick={closeLeft}>
                       <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
                     </button>
@@ -477,8 +496,10 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               <div ref={panelRef} className="desktop-side-owner">
                 <PanelFadeSwitch>
                   <MachineScope key={key} machine={machine}>
-                    {shown.commodoreId
-                      ? <CommodoreObjectivePanel commodoreId={shown.commodoreId} theaterId={null} language={language} />
+                    {roomId !== null
+                      ? <TaskforceActivityPanel id={roomId} language={language} />
+                      : ownerId
+                      ? <CommodoreObjectivePanel commodoreId={ownerId} theaterId={null} language={language} />
                       : <AdmiralActivityPanel language={language} />}
                   </MachineScope>
                 </PanelFadeSwitch>

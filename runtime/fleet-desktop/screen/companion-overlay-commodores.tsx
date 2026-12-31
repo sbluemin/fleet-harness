@@ -5,15 +5,17 @@ import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import {
   createCommodoreFeeds,
   mountCompanionOverlay,
+  mountCompanionRoom,
   type CompanionBehaviorPreferences,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
+  type CompanionSavedPosition,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
-import type { CompanionCommodoreRef, CompanionOutCommodore } from "../bridge/companion.js";
+import { companionRoomId, type CompanionCommodoreRef, type CompanionOutCommodore } from "../bridge/companion.js";
 import type { CompanionChatTargetChangedPayload, CompanionOverlayBootstrapData, CompanionOverlayBridgeApi, CompanionStateChangedPayload } from "./companion-overlay.js";
 
 /** 사령관마다 다르지 않은 무대의 상태. */
@@ -31,12 +33,13 @@ interface ActorHit {
   readonly hitX: number;
   readonly hitY: number;
   readonly hitRadius: number;
+  readonly bound?: { readonly x: number; readonly y: number } | undefined;
 }
 
 interface Member {
   readonly ref: CompanionCommodoreRef;
   readonly host: HTMLElement;
-  readonly mount: CompanionOverlayMountHandle;
+  readonly mount: Pick<CompanionOverlayMountHandle, "update" | "invalidateAppearance" | "syncExternalPointer" | "getStandingPoint" | "getChipHeight" | "unmount">;
   out: CompanionOutCommodore;
   hit: ActorHit | null;
 }
@@ -45,7 +48,7 @@ const keyOf = ({ connectionId, commodoreId }: CompanionCommodoreRef): string => 
 const SETTINGS_PATH = "/api/v1/settings/global";
 
 /**
- * 바탕화면에 꺼낸 사령관들. 제독과 같은 무대를 하나씩 세우고, 빈자리의 클릭은 받지 않는다.
+ * 바탕화면에 꺼낸 사령관과 단체방들. 사령관은 제독과 같은 무대를 하나씩 세우고, 단체방은 겹친 얼굴로 세운다. 빈자리의 클릭은 받지 않는다.
  * 언제 나오고 들어가는지, 퀵 입력이 누구의 것인지는 메인 프로세스가 정한다.
  */
 export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme, locale, setPassthrough, onActorHitChange, admiralSpot }: {
@@ -60,7 +63,8 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   readonly admiralSpot: () => { readonly x: number; readonly y: number; readonly size: number; readonly chip: number } | null;
 }) {
   const feeds = createCommodoreFeeds(transport, (id) => connections.find((connection) => connection.id === id)?.fleetId
-    ?? connections.find((connection) => isMachineConnectionOf(id, connection.id))?.id ?? id);
+    ?? connections.find((connection) => isMachineConnectionOf(id, connection.id))?.id ?? id,
+  (leadId) => connections.filter(({ id, fleetId }) => id !== leadId && fleetId === leadId).map(({ id }) => id));
   const members = new Map<string, Member>();
   let shared: CrewState = {
     workArea: bootstrap.workArea,
@@ -160,6 +164,41 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     if (out.flight?.way === "out") element.style.opacity = "0";
     host.append(element);
     const { talk, destination } = talkOf(key);
+    const sendBack = (): void => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); };
+    const onHit = (hit: ActorHit | null): void => {
+      const member = members.get(key);
+      if (!member) return;
+      const first = member.hit === null && hit !== null;
+      member.hit = hit;
+      onActorHitChange(key, hit);
+      if (first && member.out.flight) present(member);
+    };
+    const callbacks = {
+      onPointerPassthroughChange: (passthrough: boolean) => setPassthrough(key, passthrough),
+      isPointerPressed: bridge.pointerPressed && (async () => (await bridge.pointerPressed!()).pressed),
+      onPositionChange: (position: CompanionSavedPosition) => { void bridge.savePosition?.({ ...position, commodore: ref }).catch(() => {}); },
+      onSeatFlight: (step: { readonly seq: number; readonly phase: "drawn" | "landed" }) => { void bridge.avatarFlight?.({ ...step, commodore: ref }).catch(() => {}); },
+    };
+    const taskforceId = companionRoomId(ref.commodoreId);
+    if (taskforceId !== null) {
+      const mount = mountCompanionRoom(element, {
+        ...shared,
+        sidePanel: panelOf(key),
+        initialPosition: out.position,
+        offline: isOffline(ref),
+        ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
+      }, {
+        feeds,
+        connectionId: ref.connectionId,
+        taskforceId,
+        onReturn: sendBack,
+        onGone: sendBack,
+        onHitChange: onHit,
+        callbacks: { ...callbacks, onTalk: (event, anchor) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); } },
+      });
+      members.set(key, { ref, host: element, mount, out, hit: null });
+      return;
+    }
     const mount = mountCompanionOverlay(element, {
       homeConnectionId,
       connections,
@@ -177,27 +216,17 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       commodore: {
         ...ref,
         feeds,
-        onReturn: () => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); },
-        onGone: () => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); },
+        onReturn: sendBack,
+        onGone: sendBack,
       },
       roamConfig: { keepOut: () => [...othersOf(key), ...panelZone()], keepOutWalksOnly: true, glideFromFirm: true },
-      onActorHitChange: (hit) => {
-        const member = members.get(key);
-        if (!member) return;
-        const first = member.hit === null && hit !== null;
-        member.hit = hit;
-        onActorHitChange(key, hit);
-        if (first && member.out.flight) present(member);
-      },
+      onActorHitChange: onHit,
       callbacks: {
-        onPointerPassthroughChange: (passthrough) => setPassthrough(key, passthrough),
+        ...callbacks,
         onTalk: (event, { anchor }) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); },
         onSidePanel: bridge.toggleSidePanel && (() => { void bridge.toggleSidePanel!({ commodore: ref }).catch(() => {}); }),
         onOpenLink: bridge.openLink && ((url) => { void bridge.openLink!({ url }).catch(() => {}); }),
         onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
-        isPointerPressed: bridge.pointerPressed && (async () => (await bridge.pointerPressed!()).pressed),
-        onPositionChange: (position) => { void bridge.savePosition?.({ ...position, commodore: ref }).catch(() => {}); },
-        onSeatFlight: (step) => { void bridge.avatarFlight?.({ ...step, commodore: ref }).catch(() => {}); },
         onPreferencesChange: bridge.setPreferences && ((patch) => { void bridge.setPreferences!(patch).catch(() => {}); }),
         onSelectDisplay: bridge.selectDisplay && ((displayId) => { void bridge.selectDisplay!({ displayId }).catch(() => {}); }),
       },
