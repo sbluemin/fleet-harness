@@ -3,12 +3,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
+import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { useT } from "../../i18n/index.js";
+import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import type { ServerStore } from "../../runtime/server-store.js";
 import { MachineScope } from "../../runtime/machine-scope.js";
@@ -71,6 +72,7 @@ function ConversationSearch({
   readonly onBack: () => void;
 }) {
   const t = useT();
+  const taskforceLabel = taskforceT(useConsoleLocale())("taskforce.title");
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SearchKind>("all");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -266,7 +268,7 @@ function ConversationSearch({
                 <span className="mobile-conv-row-copy">
                   <span className="mobile-conv-row-top">
                     <span className="mobile-conv-row-title">{tf.name}</span>
-                    <span className="mobile-conv-kind">TaskForce</span>
+                    <span className="mobile-conv-kind">{taskforceLabel}</span>
                   </span>
                   <span className="mobile-conv-row-sub">{previewPlainText(tf.preview?.text ?? "") || tf.topic || t("mobile.home.noMessage")}</span>
                 </span>

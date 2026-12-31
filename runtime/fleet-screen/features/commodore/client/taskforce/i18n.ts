@@ -32,7 +32,7 @@ const en = {
   "taskforce.name": "Name",
   "taskforce.namePlaceholder": "A short name for this TaskForce",
   "taskforce.createMode": "How to start",
-  "taskforce.create": "Create room only",
+  "taskforce.create": "Create only",
   "taskforce.createHint": "No one will be woken up.",
   "taskforce.oldMachine": "Update the other machine's Console to add its Commodores.",
   "taskforce.away": "Disconnected",
@@ -115,7 +115,7 @@ const en = {
   "taskforce.activity.bubbleAttention": "{n} awaiting review",
   "taskforce.activity.bubbleWorking": "{n} active",
   "taskforce.activity.bubbleIdle": "No active objectives",
-  "taskforce.activity.bubbleEmpty": "No objectives from this room yet",
+  "taskforce.activity.bubbleEmpty": "No objectives from this TaskForce yet",
   "taskforce.activity.searchPlaceholder": "Search activity…",
   "taskforce.activity.filterAria": "Filter activity",
   "taskforce.activity.filterAll": "All",
@@ -127,11 +127,11 @@ const en = {
   "taskforce.activity.completedSection": "Completed ({n})",
   "taskforce.activity.emptyMembers": "No participating Commodores yet.",
   "taskforce.activity.emptyFiltered": "No matching Commodores or objectives.",
-  "taskforce.activity.emptyDone": "No completed objectives from this room yet.",
+  "taskforce.activity.emptyDone": "No completed objectives from this TaskForce yet.",
   "taskforce.activity.openCommodore": "Open {name} conversation",
   "taskforce.activity.openObjective": "Open objective",
   "taskforce.activity.backToList": "Back to activity list",
-  "taskforce.activity.treeAria": "Participating Commodores and room objectives",
+  "taskforce.activity.treeAria": "Participating Commodores and TaskForce objectives",
 } as const;
 
 const ko: Record<keyof typeof en, string> = {
@@ -166,7 +166,7 @@ const ko: Record<keyof typeof en, string> = {
   "taskforce.name": "이름",
   "taskforce.namePlaceholder": "태스크포스를 구분할 짧은 이름",
   "taskforce.createMode": "시작 방식",
-  "taskforce.create": "방만 만들기",
+  "taskforce.create": "만들기만",
   "taskforce.createHint": "아무도 깨우지 않아요.",
   "taskforce.oldMachine": "이전 버전 머신의 사령관은 그 머신을 업데이트하면 함께할 수 있어요.",
   "taskforce.away": "연결 끊김",
@@ -249,7 +249,7 @@ const ko: Record<keyof typeof en, string> = {
   "taskforce.activity.bubbleAttention": "확인 필요 {n}건",
   "taskforce.activity.bubbleWorking": "진행 중 {n}건",
   "taskforce.activity.bubbleIdle": "진행 중인 목표 없음",
-  "taskforce.activity.bubbleEmpty": "이 방에서 생성된 목표 없음",
+  "taskforce.activity.bubbleEmpty": "이 태스크포스에서 생성된 목표 없음",
   "taskforce.activity.searchPlaceholder": "사령관·목표 검색",
   "taskforce.activity.filterAria": "활동 필터",
   "taskforce.activity.filterAll": "전체",
@@ -261,11 +261,11 @@ const ko: Record<keyof typeof en, string> = {
   "taskforce.activity.completedSection": "최근 완료 ({n})",
   "taskforce.activity.emptyMembers": "참여 중인 사령관이 없어요.",
   "taskforce.activity.emptyFiltered": "조건에 맞는 사령관이나 목표가 없어요.",
-  "taskforce.activity.emptyDone": "이 방에서 완료된 목표가 아직 없어요.",
+  "taskforce.activity.emptyDone": "이 태스크포스에서 완료된 목표가 아직 없어요.",
   "taskforce.activity.openCommodore": "{name} 대화 열기",
   "taskforce.activity.openObjective": "목표 열기",
   "taskforce.activity.backToList": "활동 목록으로 돌아가기",
-  "taskforce.activity.treeAria": "참여 사령관 및 이 방의 목표",
+  "taskforce.activity.treeAria": "참여 사령관 및 이 태스크포스의 목표",
 };
 
 const translators = { en: createTranslator({ ko, en }, "en"), ko: createTranslator({ ko, en }, "ko") };
