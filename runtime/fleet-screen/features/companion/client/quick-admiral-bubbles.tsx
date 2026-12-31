@@ -218,6 +218,7 @@ function QuickBubbleItem({
     readonly narrowWidth: number;
     readonly wideWidth: number;
     readonly shift: number;
+    readonly narrowMax: number;
     readonly maxHeight: number;
   } | null;
   readonly source: QuickBubbleSource;
@@ -236,11 +237,12 @@ function QuickBubbleItem({
   const size = expansion?.size ?? null;
   const width = !expansion || !size ? undefined : size.wide ? expansion.wideWidth : expansion.narrowWidth;
 
-  // 폭이 바뀌면 줄이 다시 나뉘어 읽던 자리를 잃는다. 카드와 표가 든 말만 넓히고 나머지는 높이만 늘린다.
+  // 그리기 전에 재서, 길거나 이어지는 중이거나 카드·표가 든 말은 옆으로도 넓힌다. 한번 정한 폭은 접을 때까지 둔다.
   useLayoutEffect(() => {
     const bubble = bubbleRef.current;
     const full = fullRef.current;
     if (!expansion || expansion.size || !bubble || !full) return;
+    const foldedHeight = Number.parseFloat(bodyRef.current?.style.maxHeight ?? "") || 0;
     // 접으며 자른 높이가 남아 있으면 잘린 크기를 잰다.
     if (bodyRef.current) bodyRef.current.style.maxHeight = "";
     const heightAt = (px: number): number => {
@@ -248,8 +250,14 @@ function QuickBubbleItem({
       full.style.width = `${px - BUBBLE_INLINE_PADDING_PX}px`;
       return bubble.offsetHeight;
     };
-    const wide = expansion.wideWidth > expansion.narrowWidth && WIDE_CONTENT_RE.test(item.entry.text);
-    const need = heightAt(wide ? expansion.wideWidth : expansion.narrowWidth);
+    let wide = false;
+    let need = heightAt(expansion.narrowWidth);
+    if (expansion.wideWidth > expansion.narrowWidth && (item.entry.streaming || need > expansion.narrowMax || WIDE_CONTENT_RE.test(item.entry.text))) {
+      const wideNeed = heightAt(expansion.wideWidth);
+      // 넓혀서 접혔을 때보다 낮아지면 올려 둔 커서가 밖으로 밀려나 펴고 접기를 되풀이한다.
+      wide = full.offsetHeight >= foldedHeight;
+      need = wide ? wideNeed : heightAt(expansion.narrowWidth);
+    }
     chromeRef.current = need - full.offsetHeight;
     onMeasure({ id: item.id, wide, need });
   });
