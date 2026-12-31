@@ -346,6 +346,9 @@ interface QueuedDispatch {
   readonly by?: ChatOrigin;
 }
 
+/** `undelivered`는 자식에게 한 번도 건네지지 않은 채 채팅이 접혔다는 뜻이다. `unknown`은 건넸는지 확인하지 못한 말이다. */
+export type ChatSendOutcome = "succeeded" | "failed" | "interrupted" | "undelivered" | "unknown";
+
 /**
  * 도는 턴에 건네 두고 자식이 집어가기를 기다리는 말 하나.
  *
@@ -358,7 +361,7 @@ interface HostedDispatch {
   readonly format?: "markdown";
   readonly attachments: readonly ChatAttachment[];
   readonly by?: ChatOrigin;
-  readonly onSettled?: (outcome: "succeeded" | "failed" | "interrupted" | "unknown") => void;
+  readonly onSettled?: (outcome: ChatSendOutcome) => void;
 }
 
 /** `send`가 받는 표시 문면 한 벌 — 자식에게 갈 프롬프트와 갈라서 다룬다. */
@@ -1095,18 +1098,23 @@ class AgentChatSession {
     return value;
   }
 
-  send(text: string, presentation: ChatDispatchPresentation = {}, onSettled?: (outcome: "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin): void {
-    if (this.disposed) { onSettled?.("unknown"); return; }
+  send(text: string, presentation: ChatDispatchPresentation = {}, onSettled?: (outcome: ChatSendOutcome) => void, by?: ChatOrigin): void {
+    if (this.disposed) { onSettled?.("undelivered"); return; }
     this.clearIdleTimer();
     const id = presentation.queueId ?? `q${++this.queueSeq}`;
     // 턴이 도는 동안 보낸 말은 그 턴이 집어간다 — Claude Code CLI와 같은 자리다. 앞 턴이 닫히기를
     // 기다리는 줄에 세우면 사용자가 방향을 고쳐 준 말이 이미 끝난 일에 대고 도착한다.
     if (this.handOverToRunningTurn(id, text, presentation, onSettled, by)) return;
-    this.pendingTurns += 1;
     this.queuedDispatches.set(id, { text, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [], ...(by ? { by } : {}) });
     // 접수를 곧바로 말한다. HTTP 응답보다 이 알림이 먼저 닿을 수 있고, 그것이 이 축을 서버가
     // 소유하는 이유다 — 화면이 자기 카운터를 세면 취소가 무엇을 지웠는지 둘이 따로 말하게 된다.
     this.pushQueue(presentation, by);
+    this.queueTurn(id, text, presentation, onSettled, by);
+  }
+
+  /** `queuedDispatches`에 선 지시를 다음 턴 줄 끝에 세운다. */
+  private queueTurn(id: string, text: string, presentation: ChatDispatchPresentation, onSettled?: (outcome: ChatSendOutcome) => void, by?: ChatOrigin): void {
+    this.pendingTurns += 1;
     this.turnFlight = this.turnFlight
       // 이 메시지는 사용자가 별도로 예약한 다음 턴이다. 현재 턴의 중지는 지금 도는 일만 닫으며,
       // 이미 접수된 다음 지시까지 취소하지 않는다 — 그 문은 `cancelQueued`가 따로 연다.
@@ -1115,11 +1123,13 @@ class AgentChatSession {
       .then(() => {
         // 자기 차례에 자리가 비어 있으면 그 사이 취소된 것이다. 취소는 좌표를 지우는 것이
         // 전부이고, 판정은 이 한 줄이 진다 — 별도의 취소 집합을 두면 그것이 영원히 자란다.
-        if (!this.queuedDispatches.delete(id)) { onSettled?.("interrupted"); return; }
+        if (!this.queuedDispatches.delete(id)) { onSettled?.(this.disposed ? "undelivered" : "interrupted"); return; }
         // 시작한 지시는 더 이상 예약이 아니다. 화면의 칩은 여기서 내려가고, 그 자리는 도는 턴이 잇는다.
         this.pushQueue();
         const before = this.seq;
-        return this.dispatch(text, { queueId: presentation.queueId, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by).then(() => {
+        let sent = false;
+        return this.dispatch(text, { queueId: presentation.queueId, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by, () => { sent = true; }).then(() => {
+          if (!sent && this.disposed) { onSettled?.("undelivered"); return; }
           const endingKind = readChatCommandLaneName(text) === null ? "turn-end" : "command-end";
           const end = this.journal.findLast((entry) => entry.seq > before && entry.event.kind === endingKind)?.event;
           onSettled?.(end?.kind === "turn-end" ? end.stopped ? "interrupted" : end.ok ? "succeeded" : "failed" : end?.kind === "command-end" ? end.ok ? "succeeded" : "failed" : "unknown");
@@ -1151,7 +1161,7 @@ class AgentChatSession {
     id: string,
     text: string,
     presentation: ChatDispatchPresentation,
-    onSettled?: (outcome: "succeeded" | "failed" | "interrupted" | "unknown") => void,
+    onSettled?: (outcome: ChatSendOutcome) => void,
     by?: ChatOrigin,
   ): boolean {
     if (readChatCommandLaneName(text) !== null) return false;
@@ -1179,13 +1189,11 @@ class AgentChatSession {
     });
     this.queuedDispatches.set(id, { text, display, ...displayFormat(presentation), attachments, ...(by ? { by } : {}) });
     this.pushQueue(presentation, by);
-    // 건네지 못했으면 건넨 척하지 않는다. 칩을 걷고 거짓을 남기지 않은 채 실패를 말한다.
+    // 거절은 이 말이 자식에게 나가지 않았다는 뜻이다. 다시 우리 손에 있으므로 칩을 둔 채 다음 턴 줄로 돌린다.
     const reject = (): void => {
       if (!this.hostedDispatches.delete(messageId)) return;
-      this.queuedDispatches.delete(id);
-      this.pushQueue();
-      onSettled?.("failed");
-      this.refreshIdleTimer();
+      if (this.disposed) { onSettled?.("undelivered"); return; }
+      this.queueTurn(id, text, presentation, onSettled, by);
     };
     try {
       void session.steer({ id: messageId, content: tagChatOrigin(text, by, display, displayFormat(presentation).format) }).catch(reject);
@@ -1633,10 +1641,6 @@ class AgentChatSession {
     // 아직 시작하지 않은 예약은 여기서 거둔다. 남겨 두면 접는 도중에 자기 차례가 와 새 턴을
     // 세우고, dispose는 그 턴의 완주를 기다리며 Objective 삭제·셧다운을 그만큼 붙든다.
     this.queuedDispatches.clear();
-    // 건넨 말의 결말은 자식이 말해 주는데, 그 자식을 지금 접는다. 기다리는 쪽을 풀어 주지 않으면
-    // 오지 않을 `command_lifecycle`을 영원히 기다린다.
-    for (const hosted of this.hostedDispatches.values()) hosted.onSettled?.("unknown");
-    this.hostedDispatches.clear();
     this.workflowJobs.clear();
     this.workflowRunListing = null;
     for (const wake of this.workflowReadWaiters.splice(0)) wake();
@@ -1660,6 +1664,10 @@ class AgentChatSession {
       this.clearResumableChildState();
     }
     if (session) await session.close().catch(() => undefined);
+    // 건넨 말의 결말은 자식이 말해 주는데, 그 자식을 접었다. 기다리는 쪽을 풀어 주지 않으면
+    // 오지 않을 `command_lifecycle`을 영원히 기다린다. 자식이 접히며 거절한 말은 이미 `undelivered`로 풀렸다.
+    for (const hosted of this.hostedDispatches.values()) hosted.onSettled?.("unknown");
+    this.hostedDispatches.clear();
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
     // 줄 서 있던 디스패치를 깨운다. 닫을 턴이 없어 closeTurn이 그냥 돌아가는 경로에서도 이들을
@@ -3487,13 +3495,18 @@ class AgentChatSession {
     void session.close().catch(() => undefined);
     // 건넨 말의 행방을 말해 줄 자식이 사라졌다. 칩을 걷고 기다리는 쪽을 풀어 준다 — 남겨 두면
     // 오지 않을 `command_lifecycle`을 기다리며 화면에 집혀가지 않는 칩이 영원히 선다.
+    // 자식이 접히며 거절한 말은 나간 적이 없다. 그 거절이 먼저 다음 턴 줄로 돌려놓도록 한 박자 뒤에 걷는다.
     if (this.hostedDispatches.size > 0) {
-      for (const [messageId, hosted] of this.hostedDispatches) {
-        this.queuedDispatches.delete(hosted.queueId);
-        this.hostedDispatches.delete(messageId);
-        hosted.onSettled?.("unknown");
-      }
-      this.pushQueue();
+      const handed = [...this.hostedDispatches];
+      queueMicrotask(() => {
+        const lost = handed.filter(([messageId]) => this.hostedDispatches.delete(messageId));
+        if (lost.length === 0) return;
+        for (const [, hosted] of lost) {
+          this.queuedDispatches.delete(hosted.queueId);
+          hosted.onSettled?.("unknown");
+        }
+        this.pushQueue();
+      });
     }
     for (const id of [...this.liveJobs]) this.push({ kind: "job-end", id, status: "stopped" });
     this.liveJobs.clear();
@@ -3532,7 +3545,8 @@ class AgentChatSession {
   private async dispatch(
     text: string,
     presentation: { readonly queueId?: string; readonly display: string; readonly format?: "markdown"; readonly attachments: readonly ChatAttachment[] },
-    by?: ChatOrigin,
+    by: ChatOrigin | undefined,
+    onSending: () => void,
   ): Promise<void> {
     if (this.disposed) return;
     // 이 턴이 자기 세대를 기억한다. 도중에 중지가 눌리면 세대가 어긋나고, 그 어긋남이 곧
@@ -3636,6 +3650,7 @@ class AgentChatSession {
       }
 
       if (lane === null) this.requestContextSnapshot(sendTo, "start");
+      onSending();
       try {
         await sendTo.send({ id: randomUUID(), content: tagChatOrigin(wireText, by, presentation.display, presentation.format) });
       } catch (sendError) {

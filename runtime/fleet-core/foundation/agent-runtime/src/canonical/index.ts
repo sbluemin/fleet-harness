@@ -246,7 +246,10 @@ export interface RuntimeSession {
   readonly events: AsyncIterable<RuntimeEvent>;
   /** Admits one primary turn while idle; completion arrives only via events. */
   send(turn: RuntimeTurn): Promise<void>;
-  /** Admits input into the active turn, not a second logical turn. A displaced wire request must not end the turn twice. */
+  /**
+   * Admits input into the active turn, not a second logical turn. A displaced wire request must not end the turn twice.
+   * Resolves once the input is handed to the provider. A rejection means it never was, so the caller still owns it.
+   */
   steer?(input: RuntimeInput): Promise<void>;
   /** Stops the active turn, cancels its pending permissions, and waits for turn settlement. */
   interrupt(): Promise<void>;

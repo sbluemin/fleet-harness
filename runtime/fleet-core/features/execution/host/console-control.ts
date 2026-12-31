@@ -67,7 +67,7 @@ const INFLIGHT_LIMIT_MS = 24 * 60 * 60_000;
 
 export interface ConsoleExecutionAdapter {
   observe(objectiveId: string): ConsoleObjectiveObservation | null;
-  execute(input: ConsoleActionInput, assertCurrent: () => void, settled: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, caller: ConsoleCaller): Promise<{ readonly objectiveId: string; readonly delivery: "queued" | "confirmed" | "requested" }>;
+  execute(input: ConsoleActionInput, assertCurrent: () => void, settled: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "undelivered" | "unknown") => void, caller: ConsoleCaller): Promise<{ readonly objectiveId: string; readonly delivery: "queued" | "confirmed" | "requested" }>;
   /** 떠 있는 채팅의 모델·강도 변경 — 채팅 화면의 라우트와 같은 검증·같은 세션 메서드를 지난다. 소유는 여기서 이미 따졌다. */
   coordinates?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   readCoordinates?(objectiveId: string): ConsoleCoordinates | null;
@@ -99,6 +99,7 @@ interface InFlight {
   readonly caller: ConsoleCaller;
   readonly input: ConsoleActionInput;
   readonly canDeliver?: () => boolean;
+  readonly onUndelivered?: () => void;
   readonly expiresAt: number;
   updatedAt: number;
   objectiveId?: string;
@@ -153,7 +154,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
    * 동작을 접수하고 전달을 시작한다. 검증 실패는 즉시 던지고, 전달의 성패는 돌려준 Promise 가 말한다.
    * 결과는 어디에도 남지 않는다 — 같은 입력을 다시 보내면 다시 실행된다. 지정 ID의 기동은 진행 중인 요청에만 합류한다.
    */
-  function accept(caller: ConsoleCaller, raw: ConsoleActionInput, canDeliver?: () => boolean): Promise<ConsoleActionResult> {
+  function accept(caller: ConsoleCaller, raw: ConsoleActionInput, canDeliver?: () => boolean, onUndelivered?: () => void): Promise<ConsoleActionResult> {
     if (disposed) fail("console_unavailable");
     if (!callerAvailable(caller)) fail("caller_unavailable");
     if (!callerAuthorized(caller)) fail("console_use_not_authorized");
@@ -184,13 +185,13 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       }
     }
     const id = randomUUID();
-    const entry: InFlight = { caller, input, ...(canDeliver ? { canDeliver } : {}), expiresAt: now() + 15 * 60_000, updatedAt: now() };
+    const entry: InFlight = { caller, input, ...(canDeliver ? { canDeliver } : {}), ...(onUndelivered ? { onUndelivered } : {}), expiresAt: now() + 15 * 60_000, updatedAt: now() };
     inflight.set(id, entry);
     entry.result = Promise.resolve().then(() => dispatch(id, entry));
     return entry.result;
   }
-  function request(caller: ConsoleCaller, input: ConsoleActionInput, canDeliver?: () => boolean): Promise<ConsoleActionResult> {
-    try { return accept(caller, input, canDeliver); }
+  function request(caller: ConsoleCaller, input: ConsoleActionInput, canDeliver?: () => boolean, onUndelivered?: () => void): Promise<ConsoleActionResult> {
+    try { return accept(caller, input, canDeliver, onUndelivered); }
     catch (error) { return Promise.reject(error instanceof ConsoleControlError ? error : new ConsoleControlError(code(error))); }
   }
   async function dispatch(id: string, entry: InFlight): Promise<ConsoleActionResult> {
@@ -202,7 +203,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       if (entry.canDeliver && !entry.canDeliver()) fail("delivery_superseded");
     };
     // 턴이 끝나면 진행 중 목록에서 내린다. 전달 전에 끝났다고 알려 오는 동작(재개·중단)도 있다.
-    const settled = () => { inflight.delete(id); };
+    const settled = (outcome: Parameters<Parameters<ConsoleExecutionAdapter["execute"]>[2]>[0]) => { inflight.delete(id); if (outcome === "undelivered") entry.onUndelivered?.(); };
     try {
       if (!adapter) fail("capability_unavailable");
       assertCurrent();

@@ -2810,6 +2810,86 @@ describe("AgentChatRegistry — idle child eviction", () => {
     expect(existsSync(path.join(claudeProj, `${s3}.jsonl`))).toBe(false);
   });
 
+  it("delivers a person's and a member's words once when they arrive while a Codex turn is still starting", async () => {
+    const dataDir = tempDir("chat-codex-start-");
+    const log = path.join(dataDir, "wire.log");
+    // turn/start is answered only once the gate file exists, so words land in the gap a busy host leaves open.
+    const script = `
+      const fs = require('node:fs');
+      const input = require('node:readline').createInterface({ input: process.stdin });
+      const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+      let seq = 0;
+      const said = (params) => params.input.map((block) => block.text).join('');
+      const record = (line) => fs.appendFileSync(${JSON.stringify(log)}, line + '\\n');
+      input.on('line', (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        const event = (method, rest) => send({ method, params: { threadId: 'thread', turnId: 'turn-' + seq, ...rest } });
+        const done = (status) => event('turn/completed', { turn: { id: 'turn-' + seq, status, items: [], error: null } });
+        const picked = () => event('item/started', { item: { type: 'userMessage', id: 'user-' + params.clientUserMessageId, clientId: params.clientUserMessageId } });
+        if (method === 'initialize') send({ id, result: { codexHome: process.env.CODEX_HOME } });
+        else if (method === 'model/list') send({ id, result: { data: [{ id: 'gpt-6.2-sol', model: 'gpt-6.2-sol', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }] }] } });
+        else if (method === 'thread/start') send({ id, result: { thread: { id: 'thread', ephemeral: true }, model: params.model, reasoningEffort: params.config.model_reasoning_effort, serviceTier: params.serviceTier, approvalPolicy: params.approvalPolicy, approvalsReviewer: 'user', sandbox: { type: params.sandbox.replace(/-([a-z])/g, (_, c) => c.toUpperCase()) } } });
+        else if (method === 'turn/start') {
+          seq += 1;
+          record('start:' + said(params));
+          const first = seq === 1;
+          const answer = () => {
+            if (first && process.env.START === 'fail') { send({ id, error: { code: -32603, message: 'no turn' } }); return; }
+            send({ id, result: { turn: { id: 'turn-' + seq, status: 'inProgress', items: [], error: null } } });
+            picked();
+            if (!first) done('completed');
+          };
+          if (!first) answer();
+          else { const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(path.join(dataDir, "gate"))})) { clearInterval(timer); answer(); } }, 5); }
+        } else if (method === 'turn/steer') { record('steer:' + said(params)); send({ id, result: {} }); picked(); if (said(params).includes('member')) done('completed'); }
+        else if (method === 'turn/interrupt') { send({ id, result: {} }); done('interrupted'); }
+        else send({ id, result: {} });
+      });
+    `;
+    const prevCodexBin = process.env.CODEX_BIN;
+    process.env.CODEX_BIN = process.execPath;
+    const member = { kind: "objectiveRecord" as const, objectiveId: "member-1", title: "Worker", roster: true as const };
+    try {
+      for (const start of ["ok", "fail", "stop", "dispose"] as const) {
+        rmSync(log, { force: true }); rmSync(path.join(dataDir, "gate"), { force: true });
+        const registry = new AgentChatRegistry(createFakeSdkFactory([]).factory, { idleTtlMs: null });
+        const id = `obj-codex-${start}`;
+        const chat = await registry.ensure(id, () => ({
+          ...seedFor(), cwd: dataDir, model: "codex--gpt-6.2-sol", effort: undefined,
+          runtimes: {
+            homes: { resolve: async () => ({ home: dataDir, accountId: "a", accountKey: "codex:a:k1" }), revision: () => 0 },
+            stdio: { spawnProcess: ({ env }: { readonly env: Readonly<Record<string, string | undefined>> }) => spawn(process.execPath, ["-e", script], { stdio: "pipe", env: { ...env, START: start } }) },
+          },
+        }));
+        const wire = (): readonly string[] => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+        const settled: string[] = [];
+        chat.send("go");
+        await vi.waitFor(() => { expect(wire()).toHaveLength(1); });
+        chat.send("person", {}, (outcome) => settled.push(`person:${outcome}`));
+        chat.send("member", { display: "member" }, (outcome) => settled.push(`member:${outcome}`), member);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (start === "stop") expect(chat.stopTurn()).toBe(true);
+        if (start === "dispose") await registry.dispose(id);
+        writeFileSync(path.join(dataDir, "gate"), "");
+        if (start === "dispose") {
+          // Codex가 받지 못한 말은 전달되지 않았다고 말한다. 부른 쪽이 기록을 되돌릴 근거다.
+          expect(settled).toEqual(["person:undelivered", "member:undelivered"]);
+          expect(wire()).toHaveLength(1);
+          continue;
+        }
+        await vi.waitFor(() => { expect(settled).toEqual(["person:succeeded", "member:succeeded"]); });
+        await drainTurn(registry, id);
+        const via = start === "ok" ? "steer" : "start";
+        expect(wire().map((line) => line.replace(/:.*(go|person|member).*/, ":$1"))).toEqual(["start:go", `${via}:person`, `${via}:member`]);
+        await registry.disposeAll();
+      }
+    } finally {
+      if (prevCodexBin === undefined) delete process.env.CODEX_BIN;
+      else process.env.CODEX_BIN = prevCodexBin;
+    }
+  });
+
   it("keeps plugin MCP relay leases alive past resumeOpenTimeoutMs after successful resume across Claude, Codex, and Antigravity", async () => {
     const dataDir = tempDir("chat-resume-lease-");
     const cwd = path.join(dataDir, "work");
