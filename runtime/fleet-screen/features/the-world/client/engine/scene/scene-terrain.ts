@@ -215,7 +215,9 @@ export function syncTerrainTerraceCaches(
 export function getTerrainBaseHeight(ctx: SceneContext, x: number, z: number): number {
   // 물체 하나를 놓을 때 같은 자리를 여러 번 묻는다(놓을지 판단, 접지 그림자, 차폐물).
   const { heightMemo } = ctx.terrain;
-  const slot = (Math.imul(Math.trunc(x * 1024), 73856093) ^ Math.imul(Math.trunc(z * 1024), 19349663)) & (HEIGHT_MEMO_SIZE - 1);
+  // 정수 좌표에서는 아래 10비트가 모두 0이다. 윗부분도 섞어 격자 표본이 64칸에 몰리지 않게 한다.
+  const hash = Math.imul(Math.trunc(x * 1024), 73856093) ^ Math.imul(Math.trunc(z * 1024), 19349663);
+  const slot = (hash ^ (hash >>> 16)) & (HEIGHT_MEMO_SIZE - 1);
   if (heightMemo.x[slot] === x && heightMemo.z[slot] === z) return heightMemo.y[slot]!;
   const y = computeTerrainBaseHeight(ctx, x, z);
   heightMemo.x[slot] = x;

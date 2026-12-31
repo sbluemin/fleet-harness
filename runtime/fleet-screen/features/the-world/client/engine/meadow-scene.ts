@@ -109,6 +109,7 @@ export {
 export function createMeadowScene(
   scene: Scene,
   options?: {
+    readonly initialView?: () => { readonly x: number; readonly y: number; readonly z: number };
     readonly onAssetMounted?: (object: Object3D) => void;
     readonly compileObject?: (object: Object3D) => Promise<void>;
     readonly isBootReady?: () => boolean;
@@ -186,7 +187,14 @@ export function createMeadowScene(
     lampGroundAnchors: ctx.architecture.lampGroundAnchors,
     campfireGroundAnchors: ctx.architecture.campfireGroundAnchors,
     windowGroundAnchors: ctx.architecture.windowGroundAnchors,
-    syncZones: (zones, villages) => syncZones(ctx, zones, villages),
+    syncZones(zones, villages) {
+      // 처음 마을로 바로 가는지도 이때 정해진다. 원점부터 세분하지 않고 입장할 곳의 지형을 준비한다.
+      if (!ctx.core.currentSignature && options?.initialView) {
+        const { x, y, z } = options.initialView();
+        ctx.terrain.terrainTiles.update(x, y, z);
+      }
+      return syncZones(ctx, zones, villages);
+    },
     setDistrictHighlight: (hovered, selected) => setDistrictHighlight(ctx, hovered, selected),
     setHoveredDistrict: (theaterIdOrDistrictId) => setHoveredDistrict(ctx, theaterIdOrDistrictId),
     getDistrictHitGroup() {

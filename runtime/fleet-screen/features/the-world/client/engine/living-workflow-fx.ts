@@ -144,6 +144,7 @@ export interface MemoryConsolidationAuraFxInput {
 }
 
 export interface LivingWorkflowFx {
+  readonly group: Group;
   /** 두 지점 사이로 포물선(2차 베지어) 별빛 전령 구슬을 발사한다. */
   spawnCourier(from: LivingWorkflowPoint, to: LivingWorkflowPoint, colorHex?: number): void;
   /** 내 캐릭터(`playerRig`)와 사령관 마을 사이로 고채도 별빛 위임 아크 빛줄기 + 전령 모트를 발사한다(0-GC 풀 재사용). */
@@ -3973,6 +3974,7 @@ export function createLivingWorkflowFx(
   }
 
   return {
+    group: root,
     spawnCourier,
     spawnAdmiralDelegationBeam,
     setSkyRingsVisible,

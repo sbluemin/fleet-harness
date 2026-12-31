@@ -20,6 +20,7 @@ import {
   HalfFloatType,
   InstancedBufferAttribute,
   InstancedMesh,
+  Light,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -917,14 +918,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   // PMREM 기반 IBL 환경맵은 React 커밋 useEffect에서 동기 GetProgramiv 스톨을 일으키지 않도록
   // 첫 양보 프레임(ensureEnvironmentMap)에서 1회 생성한 뒤 셰이더 예열을 시작한다.
-  let pmremGenerator: PMREMGenerator | null = null;
   let envRT: WebGLRenderTarget | null = null;
   const ensureEnvironmentMap = (): void => {
     if (disposed || contextLost || envRT) return;
-    pmremGenerator = new PMREMGenerator(renderer);
+    const generator = new PMREMGenerator(renderer);
     const envRoom = new RoomEnvironment();
-    envRT = pmremGenerator.fromScene(envRoom, 0.04);
-    envRoom.dispose();
+    try {
+      envRT = generator.fromScene(envRoom, 0.04);
+    } finally {
+      // 환경맵은 따로 소유한다. 변환에만 쓴 큐브맵과 블러 버퍼는 여기서 놓는다.
+      envRoom.dispose();
+      generator.dispose();
+    }
     scene.environment = envRT.texture;
     scene.environmentIntensity = 0.42;
   };
@@ -1114,6 +1119,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   const skyLighting = createSkyAndLighting(scene);
   const meadow = createMeadowScene(scene, {
+    initialView: () => pendingBootSpawnVillage
+      ? { x: pendingBootSpawnVillage.x, y: 0, z: pendingBootSpawnVillage.z }
+      : camera.position,
     onAssetMounted,
     compileObject: compileObjectShaders,
     isBootReady: () => prewarmCompleted,
@@ -5223,8 +5231,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const tier1: Object3D[] = [];
     const tier2Map = new Map<string, Object3D>();
 
-    const visit = (obj: Object3D, parentVisible: boolean): void => {
+    // 날씨와 작업 알림은 입력 없이도 갑자기 켜진다. 그 밖의 숨은 가지는
+    // 지역·모델별 예열이나 Three.js의 첫 사용 시점까지 프로그램을 잡아 두지 않는다.
+    const visit = (obj: Object3D, parentVisible: boolean, warmHidden: boolean): void => {
       const effectiveVisible = parentVisible && obj.visible;
+      const includeHidden = warmHidden || obj === skyLighting.group || obj === livingWorkflowFx.group;
+      if (!effectiveVisible && !includeHidden) return;
       const renderable = obj as Object3D & {
         readonly isMesh?: boolean;
         readonly isInstancedMesh?: boolean;
@@ -5273,11 +5285,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       const children = obj.children;
       for (let i = 0; i < children.length; i += 1) {
-        visit(children[i]!, effectiveVisible);
+        visit(children[i]!, effectiveVisible, includeHidden);
       }
     };
 
-    visit(scene, true);
+    visit(scene, true, false);
     return { tier1, tier2: [...new Set(tier2Map.values())] };
   };
 
@@ -5338,12 +5350,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (disposed || contextLost || gen !== bootGeneration) return;
 
       const { tier1, tier2 } = collectPrewarmTiers();
+      // compileAsync는 대상 장면 전체를 매번 순회해 광원을 찾는다. 예열 동안 광원의 종류와
+      // 수는 고정이므로 광원만 복제한다. 실제 장면의 부모 관계와 안개는 건드리지 않는다.
+      const lighting = new Scene();
+      lighting.environment = scene.environment;
+      lighting.fog = scene.fog;
+      scene.traverseVisible((obj) => {
+        if (obj instanceof Light) lighting.add(obj.clone(false));
+      });
       const tasks: Promise<unknown>[] = [];
 
       // 그림자 깊이 셰이더(MeshDepthMaterial, WebGL2 PCFShadowMap의 BasicDepthPacking)는
       // renderer.compileAsync(scene)이 컴파일하지 않아 첫 프레임 WebGLShadowMap.render()와 GLB 마운트 시
       // 동기 GetProgramiv 스톨(600~1400ms)을 유발한다.
-      // targetScene=scene을 전달해 USE_SHADOWMAP·SHADOWMAP_TYPE_PCF 매크로를 일치시킨 뒤
+      // 같은 광원과 그림자 설정을 전달해 USE_SHADOWMAP·SHADOWMAP_TYPE_PCF 매크로를 일치시킨 뒤
       // BackSide/DoubleSide × map(alphaTest) × Mesh/InstancedMesh(+instanceColor) 변형을 청크로 선컴파일한다.
       const depthPrewarmGeo = new SphereGeometry(0.01, 4, 3);
       const depthAlphaTex = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -5503,7 +5523,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           for (let b = 0; b < 2 && idx < queue.length; b += 1) {
             const target = queue[idx]!;
             idx += 1;
-            batchPromises.push(renderer.compileAsync(target, camera, scene).catch(() => {}));
+            batchPromises.push(renderer.compileAsync(target, camera, lighting).catch(() => {}));
           }
           renderer.setRenderTarget(prevTarget);
           void Promise.all(batchPromises).finally(() => {
@@ -5599,16 +5619,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const submitSingleObject = (obj: Object3D): Promise<unknown> => {
         const prevTarget = renderer.getRenderTarget();
         const isDepth = depthPrewarmSet.has(obj);
-        const prevFog = isDepth ? scene.fog : undefined;
-        if (isDepth) {
-          scene.fog = null;
-        }
+        lighting.fog = isDepth ? null : scene.fog;
         renderer.setRenderTarget(isDepth ? depthRT : null);
-        const compiled = renderer.compileAsync(obj, isDepth ? depthCam : camera, scene).catch(() => {});
+        const compiled = renderer.compileAsync(obj, isDepth ? depthCam : camera, lighting).catch(() => {});
         renderer.setRenderTarget(prevTarget);
-        if (isDepth && prevFog !== undefined) {
-          scene.fog = prevFog;
-        }
+        lighting.fog = scene.fog;
         return compiled;
       };
 
@@ -5667,10 +5682,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (envRT) {
       envRT.dispose();
       envRT = null;
-    }
-    if (pmremGenerator) {
-      pmremGenerator.dispose();
-      pmremGenerator = null;
     }
     if (bloomPipeline) {
       bloomPipeline.renderPass.dispose();
