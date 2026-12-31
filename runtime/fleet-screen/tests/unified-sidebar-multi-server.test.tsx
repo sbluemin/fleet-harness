@@ -33,7 +33,7 @@ import {
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
-import { refreshCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
+import { refreshCommodoreList, replaceCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
 import { openCommanderConversation } from "../features/objectives/client/commanders/commander-navigation.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
 import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/flow/client/command-board-data.js";
@@ -1829,8 +1829,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       commodores: [{ id: WSL_COMMODORE_ID, name: "SSH Commodore", theaterId: HOME_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }] });
     const other = makeFakeServer({ ...seed, id: REMOTE_MACHINE_ID, kind: "remote", accessPath: "remote", label: "Studio Mac",
       commodores: [{ id: REMOTE_COMMODORE_ID, name: "Remote Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }] });
-    // Drops while only its sidebar roster is known.
+    // The first list read fails while connected. Only the sidebar roster is known when the machine later drops.
     const gone = makeFakeServer({ id: "gone-box", kind: "remote", accessPath: "ssh", label: "gone-box",
+      commodoreListStatus: () => 503,
       commodores: [{ id: GONE_COMMODORE_ID, name: "Gone Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }] });
     const bundle = createFakeScreenSlots({
       connections: [home.connection, ssh.connection, gone.connection, other.connection], home: home.connection,
@@ -1839,6 +1840,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     let testMount!: ReturnType<typeof mountScreenForTest>;
     act(() => { testMount = mountScreenForTest(root, bundle.slots); activeHandle = testMount; });
     await flushUi(500);
+    expect(readFleetCommodores().find((row) => row.commodoreId === GONE_COMMODORE_ID)).toMatchObject({
+      alias: "Gone Commodore", machine: { id: "gone-box", offline: false },
+    });
     act(() => { gone.connection.status.set("closed"); });
     const servers = { home, ssh, other };
     const active = () => getConversationMachine()?.id;
@@ -1910,6 +1914,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { ssh.connection.status.set("closed"); });
     await flushUi(100);
     expect(world().map(({ commodoreId, machine }) => [commodoreId, machine?.offline])).toEqual([[HOME_COMMODORE_ID, undefined], [WSL_COMMODORE_ID, true], [GONE_COMMODORE_ID, true]]);
+    // Once an empty list arrives, a failed refresh must not bring back a stale roster.
+    const goneStore = testMount.servers.get("gone-box");
+    act(() => { replaceCommodoreList([], goneStore); });
+    expect(world().some((row) => row.commodoreId === GONE_COMMODORE_ID)).toBe(false);
+    await act(async () => { await refreshCommodoreList(goneStore); });
+    expect(world().some((row) => row.commodoreId === GONE_COMMODORE_ID)).toBe(false);
     act(() => { ssh.connection.status.set("open"); });
     await flushUi(300);
 
