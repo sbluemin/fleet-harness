@@ -7,7 +7,8 @@
 }
 
 .desktop-side-root > * { pointer-events: auto; }
-.desktop-side-root > .console-area-popup-root { z-index: 5; pointer-events: none; }
+/* 창 버튼은 콘솔 창에만 있다. 화면 전체에 뜨는 결과의 윗줄이 그 자리를 비우지 않는다. */
+.desktop-side-root > .console-area-popup-root { --titlebar-leading-width: 0px; --titlebar-trailing-width: 0px; z-index: 5; pointer-events: none; }
 .desktop-side-root > .console-area-popup-root > * { pointer-events: auto; }
 
 /* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다.
@@ -82,9 +83,8 @@
 .desktop-side-chat {
   position: absolute;
   inset: 0 0 0 auto;
-  /* 떠 있는 얼굴과 입력창이 위에 선 결과를 뚫고 나오지 않는다. */
+  /* 안에 떠 있는 얼굴과 입력창이 맨 왼쪽 끝의 구분선을 덮지 않는다. */
   isolation: isolate;
-  z-index: 0;
   display: flex;
   width: 100%;
   container: console-area companion-chat / size;
@@ -109,16 +109,6 @@
   right: 12px;
   z-index: 8;
 }
-
-/* 결과. 대화 위에 서고, 걷히면 그 밑의 대화가 그대로 있다. */
-.desktop-side-file {
-  position: absolute;
-  inset: 0 0 0 auto;
-  z-index: 1;
-  width: 100%;
-}
-
-.desktop-side-file:empty { display: none; }
 
 @media (forced-colors: active) {
   .desktop-side-owner, .desktop-side-left { border-left: 1px solid CanvasText; }

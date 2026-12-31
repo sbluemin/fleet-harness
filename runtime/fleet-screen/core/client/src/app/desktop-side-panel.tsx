@@ -19,7 +19,6 @@ import { closeStageView, openStageView, useActiveStageViewId } from "../../../..
 import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../chrome/pane/column-split-divider.js";
 import type { ColumnSplitWidthSpec } from "../chrome/pane/column-split-width.js";
-import { closeUnifiedViewer, useViewerSeat } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { closeSettingsModal, openSettingsModal, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { useConsoleLocale, useT } from "../i18n/index.js";
 import { findFleetObjective } from "../integration/fleet-read.js";
@@ -161,14 +160,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     else if (asked.left) setView(asked.left);
   }, [asked, expand, key, owner, showTalk]);
 
-  /** 결과는 대화 위에 서고, 닫으면 그 밑의 대화로 돌아간다. */
-  const { viewing, seatRef } = useViewerSeat(root);
-  const viewsFile = open && viewing;
-  const closeLeft = useCallback(() => {
-    if (viewing) closeUnifiedViewer();
-    else setView(null);
-  }, [viewing]);
-  useEffect(() => { if (!open && viewing) closeUnifiedViewer(); }, [open, viewing]);
+  const closeLeft = useCallback(() => setView(null), []);
 
   // 왼쪽 칸에서 누구와 말하는지 알린다. 거기서 읽는 답은 캐릭터 곁에 다시 뜨지 않는다.
   const talking = open && isHome(view, homeView(shown));
@@ -191,7 +183,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     splitRef: leftRef,
   });
   const leftWidth = leftSplit.effectiveWidth;
-  const leftOpen = view !== null || viewsFile;
+  const leftOpen = view !== null;
   const geometry = useRef({ panelWidth, covers, leftWidth });
   geometry.current = { panelWidth, covers, leftWidth };
   const latest = useRef({ onShape, onGone, owner, open, leftOpen });
@@ -377,8 +369,6 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       if (!boxRef.current?.contains(document.activeElement) && document.activeElement !== document.body) return;
       if ((popupRoot?.childElementCount ?? 0) > 0 || boxRef.current?.querySelector(OPEN_LISTS)) return;
-      // 결과는 확대와 편집을 먼저 물리고 스스로 닫힌다.
-      if (document.activeElement?.closest(".media-viewer")) return;
       const list = panelRef.current?.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]');
       if (!leftOpen && !list) return;
       event.preventDefault();
@@ -391,35 +381,30 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
   const readsCommander = view?.kind === "commander";
   useEffect(() => {
     const panel = panelRef.current;
-    if ((!readsCommander && !viewsFile) || !panel) return undefined;
-    // 상세에서 목록으로 돌아가면 그 상세에서 편 대화와 결과도 접는다.
+    if (!readsCommander || !panel) return undefined;
+    // 상세에서 목록으로 돌아가면 그 상세에서 편 대화도 접는다.
     const changes = new MutationObserver(() => {
-      if (!panel.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]')) return;
-      if (readsCommander) setView(null);
-      if (viewsFile) closeUnifiedViewer();
+      if (panel.querySelector('.panel-fade-layer[data-hidden="false"] [data-panel-mode="list"]')) setView(null);
     });
     changes.observe(panel, { subtree: true, attributes: true, attributeFilter: ["data-panel-mode"] });
     return () => changes.disconnect();
-  }, [readsCommander, viewsFile]);
+  }, [readsCommander]);
 
   // ── 두 칸 사이를 오가는 길 ──
   const toggleCommander = useCallback((objectiveId: string) => {
-    if (viewing) closeUnifiedViewer();
-    setView((current) => current?.kind === "commander" && current.objectiveId === objectiveId && !viewing ? null : { kind: "commander", objectiveId });
-  }, [viewing]);
+    setView((current) => current?.kind === "commander" && current.objectiveId === objectiveId ? null : { kind: "commander", objectiveId });
+  }, []);
   const openPerson = useCallback((commodoreId: string | null) => {
-    if (viewing) closeUnifiedViewer();
     const server = commodoreId === null ? null : serverOfCommodore(commodoreId) ?? lead;
     if ((commodoreId ?? "admiral") === key) showTalk();
     else requestDesktopSide(host, {
       owner: { connectionId: server?.id ?? lead?.id ?? null, ...(commodoreId === null ? {} : { commodoreId }) },
       left: { kind: "talk" },
     });
-  }, [host, key, lead, showTalk, viewing]);
+  }, [host, key, lead, showTalk]);
   const openRoom = useCallback((id: string, seq?: number) => {
-    if (viewing) closeUnifiedViewer();
     setView({ kind: "room", id, seq });
-  }, [viewing]);
+  }, []);
   const openDetail = useCallback((objectiveId: string) => {
     const found = findFleetObjective(objectiveId);
     const commodoreId = found?.item.commodoreId;
@@ -483,8 +468,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     if (!open || shown.commodoreId || (ask === before.ask && report === before.report)) return;
     // 그 자리로 옮기는 일은 대화가 한다. 입력창으로 초점을 옮기지 않는다.
     showTalk(true);
-    if (viewing) closeUnifiedViewer();
-  }, [open, requestedAsk, requestedReport, showTalk, shown.commodoreId, viewing]);
+  }, [open, requestedAsk, requestedReport, showTalk, shown.commodoreId]);
 
   // 로그인처럼 콘솔의 모델 화면이나 설정에서 하는 일은 여기에 세울 자리가 없다. 콘솔을 그 화면으로 연다.
   const stageView = useActiveStageViewId();
@@ -523,7 +507,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               inert={!open || undefined}
               data-testid="desktop-side-panel"
               data-owner={key}
-              data-left={viewsFile ? "file" : view?.kind}
+              data-left={view?.kind}
               data-covers={covers || undefined}
               style={{ visibility: "hidden", width: panelWidth || undefined, "--desktop-left-width": `${leftWidth}px` } as React.CSSProperties}
               onPointerDownCapture={(event) => { if (event.button === 0 && event.target instanceof Element && event.target.closest(".column-split-divider")) setResizing(true); }}
@@ -531,13 +515,12 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               <div ref={edgeRef} className="desktop-side-edge" aria-hidden="true" />
               <div ref={leftRef} className="desktop-side-left" inert={!leftOpen || undefined} style={{ visibility: "hidden" }}>
                 <div ref={curtainRef} className="desktop-side-curtain">
-                  <div className="desktop-side-chat" data-behind={viewsFile || undefined} inert={viewsFile || undefined}>
-                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={ownerId ?? null} request={request} language={language} visible={open && view !== null && !viewsFile} navigation={talkNavigation} /> : null}
+                  <div className="desktop-side-chat">
+                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={ownerId ?? null} request={request} language={language} visible={open && view !== null} navigation={talkNavigation} /> : null}
                     <button type="button" className="commodore-objective-panel-close-btn desktop-side-close" aria-label={closeLabel} title={closeLabel} data-testid="desktop-side-left-close" onClick={closeLeft}>
                       <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
                     </button>
                   </div>
-                  <div ref={seatRef} className="desktop-side-file" />
                 </div>
                 <ColumnSplitDivider label={language === "ko" ? "채팅 폭 조절" : "Resize chat"} split={leftSplit} className="desktop-side-left-divider" />
               </div>

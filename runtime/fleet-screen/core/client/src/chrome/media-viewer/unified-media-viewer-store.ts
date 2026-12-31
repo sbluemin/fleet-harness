@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 export type UnifiedViewerContext =
   | "chat-file"
@@ -124,8 +124,6 @@ export interface UnifiedViewerState {
   readonly items: readonly UnifiedViewerItem[];
   readonly activeIndex: number;
   readonly opener: HTMLElement | null;
-  /** 창 전체를 덮지 않고 이 자리에 선다. 나머지 화면은 그대로 눌린다. */
-  readonly seat?: HTMLElement | null;
   readonly onSelect?: (item: UnifiedViewerItem, index: number) => void;
   readonly onClose?: (lastItem: UnifiedViewerItem | null, lastIndex: number) => void;
   /** Mounted only for this session; owns live subscriptions and server requests. */
@@ -133,7 +131,7 @@ export interface UnifiedViewerState {
   readonly sourceId?: string;
 }
 
-export interface OpenUnifiedViewerRequest extends Omit<UnifiedViewerState, "activeIndex" | "opener" | "seat"> {
+export interface OpenUnifiedViewerRequest extends Omit<UnifiedViewerState, "activeIndex" | "opener"> {
   readonly activeIndex?: number;
   readonly opener?: HTMLElement | null;
 }
@@ -159,53 +157,11 @@ export function getUnifiedViewerState(): UnifiedViewerState | null {
   return state;
 }
 
-/** 결과를 제자리에서 보이는 화면. `root` 안에서 연 것만 받는다. */
-interface ViewerSeat { readonly root: HTMLElement; readonly element: HTMLElement }
-const seats = new Set<ViewerSeat>();
-/** 마지막으로 누른 곳. macOS와 자판으로 연 것은 초점이, 마우스로 연 것은 이것이 어디서 열었는지 안다. */
-let pressed: Element | null = null;
-if (typeof document !== "undefined") {
-  document.addEventListener("pointerdown", ({ target }) => { pressed = target instanceof Element ? target : null; }, true);
-  document.addEventListener("keydown", () => { pressed = null; }, true);
-}
-
-function seatOf(opener: HTMLElement | null): HTMLElement | null {
-  const from = [pressed, opener, document.activeElement].filter((element): element is Element => element?.isConnected === true);
-  for (const element of from) {
-    // 플로우 팝업은 두 칸과 같은 문서에 있다. 가장 안쪽의 자리가 받는다.
-    const found = [...seats].filter(({ root }) => root.contains(element)).sort((a, b) => a.root.contains(b.root) ? 1 : -1)[0];
-    if (found) return found.element;
-  }
-  return null;
-}
-
-/** `root` 안에서 연 결과를 이 자리에 세운다. */
-export function useViewerSeat(root: HTMLElement | null): { readonly viewing: boolean; readonly seatRef: (element: HTMLElement | null) => (() => void) | undefined } {
-  const slot = useMemo<{ seat: ViewerSeat | null }>(() => ({ seat: null }), []);
-  const seatRef = useCallback((element: HTMLElement | null) => {
-    if (!element || !root) return undefined;
-    const seat = { root, element };
-    slot.seat = seat;
-    seats.add(seat);
-    return () => {
-      seats.delete(seat);
-      slot.seat = null;
-    };
-  }, [root, slot]);
-  const read = (): boolean => state !== null && state.seat != null && state.seat === slot.seat?.element;
-  const viewing = useSyncExternalStore(subscribeUnifiedViewer, read, () => false);
-  useEffect(() => () => { if (state?.seat && !state.seat.isConnected) resetUnifiedViewer(); }, []);
-  return { viewing, seatRef };
-}
-
 export function openUnifiedViewer(request: OpenUnifiedViewerRequest): void {
   const activeIndex = clampIndex(request.activeIndex ?? 0, request.items.length);
   const previous = state;
   const opener = request.opener ?? previous?.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-  // 표시를 그리는 그림은 창 전체를 쓴다. 칸 안에 두면 옆의 단추로 칸을 닫을 때 저장하지 않은 표시가 확인 없이 사라진다.
-  const editable = request.items.some((item) => item.kind === "image" && item.edit !== undefined);
-  const seat = editable ? null : previous?.seat?.isConnected && previous.seat.contains(document.activeElement) ? previous.seat : seatOf(opener);
-  state = { ...request, activeIndex, opener, seat };
+  state = { ...request, activeIndex, opener };
   previous?.onClose?.(previous.items[previous.activeIndex] ?? null, previous.activeIndex);
   emit();
 }
@@ -237,9 +193,8 @@ export function closeUnifiedViewer(): void {
   current.onClose?.(lastItem, current.activeIndex);
 }
 
-/** `inWindow`면 창 전체를 덮은 것만 걷는다. 켜 둔 옆 칸에서 보는 결과는 남는다. */
-export function resetUnifiedViewer(inWindow = false): void {
-  if (!state || (inWindow && state.seat)) return;
+export function resetUnifiedViewer(): void {
+  if (!state) return;
   state = null;
   emit();
 }

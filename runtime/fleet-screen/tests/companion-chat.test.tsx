@@ -1929,7 +1929,14 @@ describe("mountScreen in a floating window", () => {
       }, { timeout: 4_000 });
       expect(places()).toEqual([panel]);
 
-      act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
+      const open = () => act(() => {
+        openUnifiedViewer({
+          context: "shared-folder",
+          opener: root.querySelector<HTMLElement>(".desktop-side-owner button"),
+          items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }],
+        });
+      });
+      open();
       await flushUi();
       expect(root.querySelector(".desktop-side-root .media-viewer")?.textContent).toContain("Shared notes");
       expect(places()).toEqual([panel, { x: 0, y: 0, width: 1600, height: 1000 }]);
@@ -1937,6 +1944,12 @@ describe("mountScreen in a floating window", () => {
       act(() => { resetUnifiedViewer(); });
       await flushUi();
       expect(places()).toEqual([panel]);
+
+      // A panel closed from its character takes the file with it, so the next one does not open under it.
+      open();
+      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY }); });
+      await flushUi();
+      expect(root.querySelector(".media-viewer")).toBeNull();
     } finally {
       measured.mockRestore();
       laidOut.mockRestore();

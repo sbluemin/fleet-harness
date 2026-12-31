@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
@@ -376,8 +375,6 @@ function ViewerNavigation({ items, activeIndex, locked, t }: Pick<UnifiedViewerS
 function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerState; layerId: string; language: ConsoleLocale; mobile: boolean; t: T }) {
   const root = useRef<HTMLDivElement>(null);
   const keepRef = useRef<HTMLButtonElement>(null);
-  /** 옆 칸이나 플로우 팝업 안에 섰다. 나머지 화면을 막지 않는다. */
-  const seated = state.seat != null;
   const opener = useRef(state.opener);
   opener.current = state.opener;
   const { items, activeIndex } = state;
@@ -505,49 +502,28 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
     };
   }, [mobile]);
 
-  const dismiss = (event: globalThis.KeyboardEvent | null): void => {
-    if (editing) {
-      if (event && editorHandleRef.current?.handleKeyDown?.(event)) return;
-      if (confirmLeave) {
-        setConfirmLeave(false);
-        return;
-      }
-      requestLeaveEdit();
-      return;
-    }
-    close();
-  };
   usePopupDismiss({
-    open: !seated, layerId, surfaceRef: root, outsidePolicy: "topmost",
+    open: true, layerId, surfaceRef: root, outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason === "blur") {
         closeUnifiedViewer();
         return;
       }
-      dismiss(reason === "escape" ? event as globalThis.KeyboardEvent : null);
+      if (editing) {
+        if (reason === "escape" && event && editorHandleRef.current?.handleKeyDown?.(event as globalThis.KeyboardEvent)) {
+          return;
+        }
+        if (confirmLeave) {
+          setConfirmLeave(false);
+          return;
+        }
+        requestLeaveEdit();
+        return;
+      }
+      close();
     },
   });
-  const dismissRef = useRef(dismiss);
-  dismissRef.current = dismiss;
-  // 제자리에 선 것은 거기에 초점이 있을 때만 Esc를 듣는다. 칸과 팝업보다 먼저 물러난다.
-  useEffect(() => {
-    const node = root.current;
-    if (!seated || !node) return;
-    const { opener: from } = state;
-    node.focus({ preventScroll: true });
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.isComposing || !node.contains(document.activeElement)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      dismissRef.current(event);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      if (node.contains(document.activeElement) && from?.isConnected) from.focus({ preventScroll: true });
-    };
-  }, [seated]);
-  usePopupFocus({ open: !seated, layerId, containerRef: root, initialFocusRef: root, returnFocusRef: opener, trapTab: true });
+  usePopupFocus({ open: true, layerId, containerRef: root, initialFocusRef: root, returnFocusRef: opener, trapTab: true });
 
   useLayoutEffect(() => {
     if (editing || confirmLeave) return;
@@ -643,9 +619,8 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
       data-zoomed={zoom.zoomed ? "true" : undefined}
       ref={root}
       tabIndex={-1}
-      data-seated={seated || undefined}
-      role={seated ? "region" : "dialog"}
-      aria-modal={seated ? undefined : "true"}
+      role="dialog"
+      aria-modal="true"
       aria-label={state.heading ?? item?.title ?? t("viewer.file")}
       onKeyDown={navigate}
       onPointerDownCapture={(event) => { pointerDownTargetRef.current = event.target; }}
@@ -675,9 +650,10 @@ export function UnifiedMediaViewerHost({ language = "en", mobile = false }: { la
   const state = useSyncExternalStore(subscribeUnifiedViewer, getUnifiedViewerState, () => null);
   const layerId = usePopupLayerId();
   if (!state) return null;
-  const viewer = <Viewer state={state} layerId={layerId} language={language} mobile={mobile} t={getT(language)} />;
   return <>
     {state.renderSource?.(language)}
-    {state.seat ? createPortal(viewer, state.seat) : <PopupPortal mode="modal" blocking layerId={layerId}>{viewer}</PopupPortal>}
+    <PopupPortal mode="modal" blocking layerId={layerId}>
+      <Viewer state={state} layerId={layerId} language={language} mobile={mobile} t={getT(language)} />
+    </PopupPortal>
   </>;
 }
