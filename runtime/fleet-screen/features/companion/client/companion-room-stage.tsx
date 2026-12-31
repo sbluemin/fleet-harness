@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 
+import "../../character/portrait/mongle-avatar.css";
 import "./companion-overlay.css";
 import "./companion-room-stage.css";
 import { DRAWN_DELAY_FRAMES, waitAnimationFrames, waitPresentedThen } from "../../admiral/client/admiral-avatar-paint.js";
