@@ -853,6 +853,54 @@ describe("desktop companion Admiral", () => {
     source.dispose();
   });
 
+  it("draws 60 frames a second on any display during a drag, and at all times with smooth motion on", () => {
+    const drawn = (hz: number, smoothMotion: boolean, scene: "drag" | "rest" | "walk" | "still" | "still-drag" | "battery" | "reduced"): number => {
+      const clock = createFakeClock();
+      const { adapter } = createMockRendererAdapter();
+      const runtime = createCompanion3dRuntime({
+        canvas: makeFakeCanvas(),
+        workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+        visible: true,
+        batteryStillActive: scene === "battery",
+        initialRoamDelayMs: 60_000,
+        roamConfig: { walkSpeedPxPerSec: 40, restMinMs: 60_000, restMaxMs: 60_000, random: seededRandom(7) },
+        createRendererAdapter: () => adapter,
+        requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+        cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+        setTimeoutImpl: clock.setTimeoutImpl,
+        clearTimeoutImpl: clock.clearTimeoutImpl,
+        nowImpl: clock.nowImpl,
+        exposeWindowPerf: false,
+      });
+      const motionMode = scene.startsWith("still") || scene === "battery" ? "still" : "calm";
+      runtime.setBehaviorPreferences({ actorSize: "auto", motionMode, hideOnFullScreen: false, stillOnBattery: true, smoothMotion });
+      runtime.setReducedMotion(scene === "reduced");
+      runtime.syncAdmiral(makeAdmiral());
+      const vsync = (): void => { clock.advanceTimers(1000 / hz); clock.flushRaf(0); };
+      for (let i = 0; i < hz; i += 1) vsync();
+      const { hitX, hitY } = runtime.getPerfStats().admiral!;
+      if (scene.endsWith("drag")) expect(runtime.handlePointerDown(hitX, hitY, 1)).toBe(true);
+      if (scene === "walk") expect(runtime.startWalkNow()).toBe(true);
+      const before = runtime.getPerfStats().framesRendered;
+      for (let i = 1; i <= hz; i += 1) {
+        if (scene.endsWith("drag")) runtime.handlePointerMove(hitX - (200 * i) / hz, hitY, 1);
+        vsync();
+      }
+      const frames = runtime.getPerfStats().framesRendered - before;
+      runtime.dispose();
+      return frames;
+    };
+    for (const hz of [60, 75, 120, 144, 165]) {
+      expect(Math.abs(drawn(hz, false, "drag") - 60), `${hz}Hz drag, off`).toBeLessThanOrEqual(1);
+      expect(Math.abs(drawn(hz, true, "drag") - 60), `${hz}Hz drag, on`).toBeLessThanOrEqual(1);
+    }
+    for (const scene of ["rest", "walk", "still", "still-drag", "battery", "reduced"] as const) {
+      expect(Math.abs(drawn(75, true, scene) - 60), `${scene}, on`).toBeLessThanOrEqual(1);
+    }
+    expect(drawn(75, false, "rest")).toBeLessThanOrEqual(14);
+    expect(drawn(75, false, "walk")).toBeLessThanOrEqual(22);
+  });
+
   it("keeps one rig clock through rests and behavior changes; suspends when hidden or empty", () => {
     const clock = createFakeClock();
     const { adapter, renderCalls, rigTimes, disposeSpy } = createMockRendererAdapter();
@@ -924,18 +972,6 @@ describe("desktop companion Admiral", () => {
     const framesAtHover = runtime.getPerfStats().framesRendered;
     clock.flushRaf(16);
     expect(runtime.getPerfStats().framesRendered).toBe(framesAtHover + 1);
-
-    // 158Hz(6.33ms/틱) 고주사율 환경에서도 활성 렌더는 60fps 상한 게이트 이하로 제한된다.
-    const framesBeforeHighHz = runtime.getPerfStats().framesRendered;
-    const ticksBeforeHighHz = runtime.getPerfStats().rafTicks;
-    for (let i = 0; i < 48; i += 1) {
-      expect(clock.flushRaf(6.33)).toBe(1); // ~304ms 경과
-    }
-    const highHzFrames = runtime.getPerfStats().framesRendered - framesBeforeHighHz;
-    const highHzTicks = runtime.getPerfStats().rafTicks - ticksBeforeHighHz;
-    expect(highHzTicks).toBe(48);
-    expect(highHzFrames).toBeGreaterThanOrEqual(14);
-    expect(highHzFrames).toBeLessThanOrEqual(19); // ~304ms에서 60fps 상한(<= 19프레임)
 
     runtime.handlePointerMove(10, 10);
     clock.flushRaf(16);
