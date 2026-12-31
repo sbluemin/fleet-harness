@@ -13,6 +13,7 @@ import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../fea
 import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
 import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
+import { readTurnSource } from "../../../../../features/objectives/client/turn-source.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import {
   finishedObjectives,
@@ -131,42 +132,10 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const sources = useMemo<readonly FleetTurnSource[]>(() => {
     void finishedRev;
     void commodoreRev;
-    const byOwner = new Map<string, typeof goals[number]["item"][]>();
-    for (const { item: goal } of goals) {
-      const list = byOwner.get(goal.commodoreId) ?? [];
-      list.push(goal);
-      byOwner.set(goal.commodoreId, list);
-    }
-    const admiralAsksByOwner = new Map<string, ReturnType<typeof openAsks>[number][]>();
-    for (const del of admiralSnap.state?.delegations ?? []) {
-      if (!del.openAsks?.length) continue;
-      const list = admiralAsksByOwner.get(del.commodoreId) ?? [];
-      for (const ask of del.openAsks) {
-        list.push({
-          id: ask.id,
-          at: del.updatedAt ?? del.createdAt ?? 0,
-          reason: ask.reason,
-          objectiveId: ask.objectiveId,
-          admiralDelegationId: del.id,
-          questions: ask.questions,
-        } as ReturnType<typeof openAsks>[number]);
-      }
-      admiralAsksByOwner.set(del.commodoreId, list);
-    }
-    return owners.map(({ server, item: owner }) => {
-      const liveAsks = openAsks(owner.commodoreId, server);
-      const extraAsks = admiralAsksByOwner.get(owner.commodoreId) ?? [];
-      const asks = liveAsks.length > 0 ? liveAsks : extraAsks;
-      return {
-        server,
-        commodoreId: owner.commodoreId,
-        active: readCommodore(owner.commodoreId, server).view?.active,
-        asks,
-        objectives: byOwner.get(owner.commodoreId) ?? [],
-        finished: finishedObjectives(owner.commodoreId, server),
-      };
-    });
-  }, [owners, goals, admiralSnap.state?.delegations, finishedRev, commodoreRev]);
+    void goals;
+    void admiralSnap;
+    return owners.map(({ server, item: owner }) => ({ server, ...readTurnSource(owner.commodoreId, server) }));
+  }, [owners, goals, admiralSnap, finishedRev, commodoreRev]);
 
   const turnItems = useMemo(() => myTurnItems(sources), [sources]);
 
@@ -265,6 +234,8 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     return options;
   }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, t]);
 
+  // 홈·도구가 세는 행과 같은 수: 내 차례에 허용 요청과 답을 기다리는 지휘관을 더한다.
+  const turnCount = turnItems.length + rows.filter((row) => row.kind !== "plugin").length;
   const nonPluginAttentionRows = rows.filter((row) => row.kind !== "plugin" && matches(
     row.kind === "objectiveRecord" ? row.objectiveRecord.title : row.title,
   ));
@@ -297,7 +268,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
               onClick={() => setFilter(tab)}
             >
               {copy[tab]}
-              {tab === "turn" && turnItems.length > 0 ? <span className="mobile-attention-filter-count">{turnItems.length}</span> : null}
+              {tab === "turn" && turnCount > 0 ? <span className="mobile-attention-filter-count">{turnCount}</span> : null}
             </button>
           ))}
         </div>
@@ -332,9 +303,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         : openGoal(item.objective.id, item.objective.theaterId, serverOf(item.commodoreId))
                     )}
                   >
-                    {item.kind === "ask" ? (
-                      <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="chat" size={18} /></span>
-                    ) : null}
+                    <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name={item.kind === "ask" ? "chat" : "target"} size={18} /></span>
                     <span className="mobile-group-row-copy">
                       {item.kind !== "ask" ? <SwarmGlyph mode={item.objective.executionMode} /> : null}{title}
                       <small className="is-awaiting">{`${ownerName} · ${copy[item.kind]}`} <MachineChip server={serverOf(item.commodoreId)} /></small>

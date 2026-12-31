@@ -1183,38 +1183,11 @@
   }
 }
 
-/* 모바일 읽기 세리프의 라틴 전용 가족 — 기기에 이미 있는 세리프를 이름으로 부르고(번들하지 않음),
-   라틴 범위만 맡아 한글·한자·가나는 --m-reading의 다음 가족(고딕)으로 넘긴다. Android는 시스템
-   Noto Serif를, Apple은 Georgia를 잡는다. 둘 다 없으면 이 가족이 비어 고딕으로 떨어진다. */
-@font-face {
-  font-family: "Fleet Reading Latin";
-  font-style: normal;
-  font-weight: 400;
-  src: local("Noto Serif"), local("NotoSerif-Regular"), local("NotoSerif"), local("Georgia");
-  unicode-range: U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF;
-}
-
-@font-face {
-  font-family: "Fleet Reading Latin";
-  font-style: normal;
-  font-weight: 600 700;
-  src: local("Noto Serif Bold"), local("NotoSerif-Bold"), local("Georgia Bold"), local("Georgia-Bold");
-  unicode-range: U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF;
-}
-
-@font-face {
-  font-family: "Fleet Reading Latin";
-  font-style: italic;
-  font-weight: 400;
-  src: local("Noto Serif Italic"), local("NotoSerif-Italic"), local("Georgia Italic"), local("Georgia-Italic");
-  unicode-range: U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF;
-}
-
 /* ── 모바일 팔레트 (data-view-mode="mobile" × data-mobile-scheme) ───────────────── */
 :root[data-view-mode="mobile"][data-mobile-scheme="dark"],
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] {
   --m-sans: "Noto Sans KR", system-ui, -apple-system, "Roboto", "Apple SD Gothic Neo", sans-serif;
-  --m-reading: "Fleet Reading Latin", "Noto Sans KR", "Apple SD Gothic Neo", system-ui, -apple-system, "Roboto", sans-serif;
+  --m-reading: var(--m-sans);
   --m-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Roboto Mono", "Nanum Gothic Coding", monospace;
 
   --m-font-scale: 1;
@@ -1780,6 +1753,10 @@ html:focus-visible {
   background: var(--scrollbar-thumb-hover);
   background-clip: padding-box;
 }
+
+/* 폰의 화면은 모두 막대 없이 굴린다 — 데스크톱 막대는 자리를 차지해 좌우 여백을 어긋나게 한다. */
+:where(:root[data-view-mode="mobile"], :root[data-view-mode="mobile"] *) { scrollbar-width: none; }
+:where(:root[data-view-mode="mobile"], :root[data-view-mode="mobile"] *)::-webkit-scrollbar { display: none; }
 
 @supports not selector(::-webkit-scrollbar) {
   * {

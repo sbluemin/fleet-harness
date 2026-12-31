@@ -60,7 +60,8 @@
 .taskforce-picker-group-count { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-2xs); font-weight: var(--weight-medium); }
 .taskforce-picker-option { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 12px; padding: 4px 12px 4px 11px; border: 0; border-radius: var(--taskforce-radius-row); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .taskforce-picker-option[data-active="true"], .taskforce-picker-option:hover { background: var(--wash-hover); }
-.taskforce-picker-option > span { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.taskforce-picker-option > .mongle-avatar { flex: none; }
+.taskforce-picker-option > span:not(.mongle-avatar) { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .taskforce-picker-note { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--text-secondary); font-size: var(--t-xs); text-align: right; white-space: nowrap; text-overflow: ellipsis; }
 .taskforce-picker-empty { display: flex; min-height: 46px; align-items: center; margin: 0; padding: 4px 11px; color: var(--text-tertiary); font-size: var(--t-sm); }
 .taskforce-close:hover { background: var(--wash-hover); }
@@ -220,7 +221,7 @@
 .conversation-panel-identity-mark > .taskforce-stack { flex-basis: 64px; width: 64px; height: 64px; transform: none; }
 .taskforce-conversation > .group-chat { flex: 1; min-height: 0; }
 .taskforce-foot { width: 100%; padding: 8px var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 16px; }
-.taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
+:root:not([data-view-mode="mobile"]) .taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
 /* 사령관 1:1과 같이 입력 캡슐이 대화 열 너비를 다 쓴다. */
 .taskforce-foot .objectives-commodore-composer { width: 100%; max-width: none; box-sizing: border-box; }
 .taskforce-paused { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid color-mix(in oklch, var(--warn) 35%, transparent); border-radius: var(--taskforce-radius-notice); background: color-mix(in oklch, var(--warn) 9%, var(--surface-panel)); color: var(--text-primary); font-size: var(--t-md); }
@@ -637,7 +638,7 @@
   display: grid;
   grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(44px, 1fr);
   align-items: start;
-  gap: 8px;
+  gap: 6px;
   box-sizing: border-box;
   min-height: calc(108px + var(--m-safe-top, 0px));
   padding: calc(var(--m-safe-top, 0px) + 12px) calc(14px + var(--m-safe-right, 0px)) 0 calc(14px + var(--m-safe-left, 0px));
@@ -645,8 +646,10 @@
   pointer-events: none;
 }
 .taskforce-mobile-screen > header:has(.context-rail-hchip) {
-  grid-template-columns: minmax(68px, 1fr) minmax(0, auto) minmax(68px, 1fr);
+  grid-template-columns: minmax(58px, 1fr) minmax(0, auto) minmax(58px, 1fr);
 }
+/* 인원수까지 한 줄에 서는 이름표라 좌우 여백을 줄여 방 이름에 자리를 준다. */
+.taskforce-mobile-screen .mobile-portrait-name { gap: 4px; padding-inline: 10px; }
 .taskforce-mobile-screen > header::before {
   content: "";
   position: absolute;
@@ -759,9 +762,28 @@
 .taskforce-mobile-screen .taskforce-conversation { flex: 1; height: auto; padding-top: 0; }
 /* MobileSheet는 .console-area-popup-root로 포털되므로 공개 호스트 속성(data-host-surface="mobile-sheet")으로 여백을 맞춘다. */
 [data-host-surface="mobile-sheet"] .taskforce-member-remove { visibility: visible; }
-.taskforce-sheet-cards { --context-rail-chip-width: 58px; display: flex; gap: var(--space-2); padding: 0 16px 16px; }
-.taskforce-sheet-cards .context-rail-chip[aria-pressed="true"] { background: var(--m-selected); }
-.taskforce-mobile-screen .taskforce-details, [data-host-surface="mobile-sheet"] .taskforce-details { padding: 0 16px 16px; }
+/* 시트 안 탭 — 「확인 필요」의 거르기 칩과 같은 알약이다. 좌우 여백은 시트 본문이 맡는다. */
+.taskforce-sheet-cards { display: flex; flex: none; gap: 6px; padding-bottom: 6px; }
+.taskforce-sheet-cards button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--m-hairline); border-radius: var(--radius-pill); background: transparent; color: var(--m-text-muted); font: inherit; font-size: var(--m-fs-caption); font-weight: var(--weight-medium); --pr-r: var(--radius-pill); }
+.taskforce-sheet-cards button svg { width: 16px; height: 16px; }
+.taskforce-sheet-cards button[aria-pressed="true"] { border-color: transparent; background: var(--m-inverse); color: var(--m-on-inverse); font-weight: var(--weight-bold); }
+.taskforce-sheet-cards button:focus-visible { outline: none; box-shadow: var(--focus-face); }
+[data-host-surface="mobile-sheet"] .taskforce-details { padding: 0 0 16px; }
+/* 바탕이 흰 시트에서 옅은 하늘색 글자는 묻힌다 — 같은 시트의 다른 행동과 같은 글자색을 쓴다. */
+[data-host-surface="mobile-sheet"] .commodore-theaters-add { min-height: 44px; color: var(--m-text); font-size: var(--m-fs-secondary); }
+[data-host-surface="mobile-sheet"] .commodore-theaters-add > .objectives-plus { color: inherit; }
+
+/* 새 태스크포스 — 폰에서는 시트다. 입력은 가운데서 굴러가고 만들기 줄은 바닥에 남는다. */
+.taskforce-create-sheet .mobile-sheet-body { padding: 0; overflow: hidden; }
+.taskforce-create-sheet .taskforce-dialog { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; overflow: hidden; border-radius: 0; color: var(--m-text); background: transparent; box-shadow: none; }
+.taskforce-create-sheet .taskforce-dialog > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.taskforce-create-sheet .taskforce-dialog-body { flex: 1; align-content: start; min-height: 0; padding: 6px 16px 16px; overflow-y: auto; scrollbar-width: none; }
+.taskforce-create-sheet .taskforce-dialog :is(input, textarea) { padding: 12px 14px; border-color: var(--m-hairline-strong); border-radius: 14px; background: var(--control-field); font-size: var(--m-fs-list); }
+.taskforce-create-sheet .taskforce-create-mode { background: var(--m-chip); border-radius: var(--radius-pill); }
+.taskforce-create-sheet .taskforce-create-mode button { min-height: 40px; border-radius: var(--radius-pill); }
+.taskforce-create-sheet .taskforce-create-mode button[aria-pressed="true"] { background: var(--m-inverse); color: var(--m-on-inverse); }
+.taskforce-create-sheet .taskforce-create-recipients button { min-height: 40px; }
+.taskforce-create-sheet .taskforce-create-foot { padding: 12px 16px 0; border-top: 0; }
 /* MobileSheet(z 51) 안에서 여는 턴 상한 선택 목록은 기본 --z-select-popover(40) 위에 서야 시트에 가려지지 않는다. */
 
 .taskforce-member-chat { display: inline-flex; flex: none; align-items: center; margin-inline-start: auto; color: var(--text-secondary); font-size: var(--t-sm); }

@@ -15,6 +15,7 @@ import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { openStageView, useStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
@@ -1617,6 +1618,8 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
   const t = getT(useConsoleLocale());
   const ct = useT();
   const machine = useMachine();
+  // 폰은 목록에 하는 일(거르기·모두 갱신)을 추가 단추와 한 줄에 모아 탭이 한 줄을 온전히 쓴다.
+  const phone = useViewMode().effective === "mobile";
   const isLead = useFleetLead() === machine;
   const machineLabel = useShownMachineLabel(machine);
   const { view, error } = useLiveCatalog(true);
@@ -2083,9 +2086,45 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
     ["hooks", "commodore.plugins.stage.typeHooks"],
   ];
 
+  const selectedType = typeFilters.find(([key]) => key !== "all" && key === typeFilter);
+  const summary = [selectedType ? t(selectedType[1]) : null, marketFilter ? sourceLabel(marketFilter) : null].filter(Boolean).join(" · ");
+  const clearSelection = () => { setTypeFilter("all"); setMarketFilter(null); };
+  const filters = (
+    <div className="commodore-stage-filters">
+      {summary ? <button type="button" className="commodore-stage-summary" aria-label={`${t("commodore.plugins.palette.resetFilters")}: ${summary}`} onClick={clearSelection}><span>{summary}</span> ×</button> : null}
+      <StagePopup triggerKey="filter" label={t("commodore.plugins.stage.filters")} icon={
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+      }>
+        {(close) => <>
+          <strong>{t("commodore.plugins.stage.typeAria")}</strong>
+          <div className="commodore-stage-types">
+            {typeFilters.map(([key, label]) => <button key={key} type="button" aria-pressed={typeFilter === key} onClick={() => setTypeFilter(key)}>{t(label)}</button>)}
+          </div>
+          <strong>{t("commodore.marketplaces.title")}</strong>
+          <button type="button" aria-pressed={!marketFilter} onClick={() => setMarketFilter(null)}>{t("commodore.plugins.palette.all")} <span>{installedTab ? mine.length : total}</span></button>
+          {filterSources.map((source) => (
+            <button key={source.name} type="button" aria-pressed={marketFilter === source.name} onClick={() => setMarketFilter(source.name)}>
+              {sourceLabel(source.name)} <span>{source.count}</span>
+            </button>
+          ))}
+          <button type="button" onClick={() => { clearSelection(); close(); }}>{t("commodore.plugins.palette.resetFilters")}</button>
+        </>}
+      </StagePopup>
+    </div>
+  );
+
+  const listActions = marketTab ? <button type="button" className="fc-btn fc-btn--secondary"
+    disabled={!view || view.marketplaces.some((m) => m.status === "syncing" || refreshing.includes(m.name))}
+    onClick={() => {
+      const generation = opGenRef.current;
+      setRefreshError(null);
+      void refresh().catch((reason) => { if (isCurrentOp(generation)) setRefreshError(codeOf(reason)); });
+    }}>{t("commodore.marketplaces.updateAll")}</button> : filters;
+
   const searchLabel = marketTab ? t("commodore.marketplaces.search") : installedTab ? t("commodore.plugins.stage.searchInstalled") : null;
   const toolbar = (
       <div className="commodore-stage-toolbar">
+        {phone ? listActions : null}
         <div className="commodore-palette-search is-inline">
           <SearchGlyph />
           <input
@@ -2154,33 +2193,6 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
     </p>
   ) : null;
 
-  const selectedType = typeFilters.find(([key]) => key !== "all" && key === typeFilter);
-  const summary = [selectedType ? t(selectedType[1]) : null, marketFilter ? sourceLabel(marketFilter) : null].filter(Boolean).join(" · ");
-  const clearSelection = () => { setTypeFilter("all"); setMarketFilter(null); };
-  const filters = (
-    <div className="commodore-stage-filters">
-      {summary ? <button type="button" className="commodore-stage-summary" aria-label={`${t("commodore.plugins.palette.resetFilters")}: ${summary}`} onClick={clearSelection}><span>{summary}</span> ×</button> : null}
-      <StagePopup triggerKey="filter" label={t("commodore.plugins.stage.filters")} icon={
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
-      }>
-        {(close) => <>
-          <strong>{t("commodore.plugins.stage.typeAria")}</strong>
-          <div className="commodore-stage-types">
-            {typeFilters.map(([key, label]) => <button key={key} type="button" aria-pressed={typeFilter === key} onClick={() => setTypeFilter(key)}>{t(label)}</button>)}
-          </div>
-          <strong>{t("commodore.marketplaces.title")}</strong>
-          <button type="button" aria-pressed={!marketFilter} onClick={() => setMarketFilter(null)}>{t("commodore.plugins.palette.all")} <span>{installedTab ? mine.length : total}</span></button>
-          {filterSources.map((source) => (
-            <button key={source.name} type="button" aria-pressed={marketFilter === source.name} onClick={() => setMarketFilter(source.name)}>
-              {sourceLabel(source.name)} <span>{source.count}</span>
-            </button>
-          ))}
-          <button type="button" onClick={() => { clearSelection(); close(); }}>{t("commodore.plugins.palette.resetFilters")}</button>
-        </>}
-      </StagePopup>
-    </div>
-  );
-
   const opened = openedId
     ? entriesById.get(openedId) ?? (installedSet.has(openedId) ? entryOf(openedId) : null)
     : null;
@@ -2240,6 +2252,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
           <>
             <header className="commodore-stage-head">
               <div className="commodore-stage-head-main">
+                {/* 폰은 시트 제목이 화면 이름을 말한다. 읽어 주는 이름만 남긴다. */}
                 <MachineHeading id={headingId} title={t("commodore.plugins.title")} />
                 <p className="commodore-stage-lede">{lede}</p>
               </div>
@@ -2247,13 +2260,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
             </header>
             <div className="commodore-stage-nav">
               {tabsBar}
-              {marketTab ? <button type="button" className="fc-btn fc-btn--secondary"
-                disabled={!view || view.marketplaces.some((m) => m.status === "syncing" || refreshing.includes(m.name))}
-                onClick={() => {
-                  const generation = opGenRef.current;
-                  setRefreshError(null);
-                  void refresh().catch((reason) => { if (isCurrentOp(generation)) setRefreshError(codeOf(reason)); });
-                }}>{t("commodore.marketplaces.updateAll")}</button> : filters}
+              {phone ? null : listActions}
             </div>
             <div
               role="tabpanel"
