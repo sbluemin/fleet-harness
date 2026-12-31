@@ -357,6 +357,8 @@ export interface DesktopCompanionControls {
   readonly onCommodoreRecalled?: ((listener: (connectionId: string, commodoreId: string) => void) => () => void) | null;
   /** Tell the Desktop shell which Commodore conversation the Console window shows, so its replies are not repeated on the desktop. */
   reportViewedCommodore?(commodore: { readonly connectionId: string; readonly commodoreId: string } | null): void;
+  /** Tell the Desktop shell whether a TaskForce standing on the desktop has replies the person has not read. */
+  reportUnread?(input: { readonly connectionId: string; readonly commodoreId: string; readonly unread: boolean }): void;
   /** Tell the Desktop shell whether The World (and its 3D Admiral) is visible on screen in the main window. */
   setWorldVisible?(visible: boolean, active?: boolean): void;
   /** Subscribe to companion chat/Flow closure notifications so the main window can restore The World when Flow was opened from it. */

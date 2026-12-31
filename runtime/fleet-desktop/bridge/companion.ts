@@ -118,6 +118,13 @@ export interface CompanionOutCommodore extends CompanionCommodoreRef {
   readonly flight?: CompanionAvatarFlight;
   /** 사이드바의 자리를 비웠다. 꺼내는 그림이 그 자리에 서기 전까지는 없다. */
   readonly away?: true;
+  /** 단체방에 읽지 않은 답이 있다. */
+  readonly unread?: true;
+}
+
+/** 사이드바가 세는 안 읽음과 같은 값이다. */
+export interface CompanionUnreadInput extends CompanionCommodoreRef {
+  readonly unread: boolean;
 }
 
 /** `seat`은 화면 문서 왼쪽 위에서 잰 사이드바 아바타의 자리다. 보이지 않으면 뛰지 않고 바로 나오거나 들어간다. */
@@ -594,6 +601,11 @@ function validateReportViewedCommodoreArgs(raw: unknown): { readonly commodore: 
   if (raw.commodore === null) return { commodore: null };
   const commodore = readCompanionCommodoreRef(raw.commodore);
   return commodore && { commodore };
+}
+
+function validateReportUnreadArgs(raw: unknown): CompanionUnreadInput | null {
+  const ref = readCompanionCommodoreRef(raw);
+  return ref && isPlainRecord(raw) && typeof raw.unread === "boolean" ? { ...ref, unread: raw.unread } : null;
 }
 
 export interface CompanionSetWorldVisibleInput {
@@ -1171,6 +1183,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["main"],
     validate: validateReportViewedCommodoreArgs,
+  }),
+  /** 꺼낸 단체방에 읽지 않은 답이 생겼거나 다 읽었다. 얼마나 읽었는지는 화면만 안다. */
+  reportUnread: defineCompanionAction<"companion.reportUnread", CompanionUnreadInput, { readonly ok: true }>({
+    name: "companion.reportUnread",
+    budget: { capacity: 40, refillPerSecond: 15 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateReportUnreadArgs,
   }),
   /** 콘솔 창에 더 월드가 화면에 보이는 동안 바탕화면 제독을 내린다. */
   setWorldVisible: defineCompanionAction<"companion.setWorldVisible", CompanionSetWorldVisibleInput, { readonly ok: true }>({

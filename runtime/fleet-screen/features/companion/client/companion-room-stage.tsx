@@ -38,7 +38,7 @@ const PANEL_GAP_PX = 16;
 const GLIDE_MS = 420;
 const FLIGHT_MAX_STEP_MS = 34;
 const MENU_WIDTH_PX = 188;
-const MENU_HEIGHT_PX = 150;
+const MENU_HEIGHT_PX = 76;
 
 interface Point { readonly x: number; readonly y: number }
 
@@ -51,7 +51,7 @@ export interface CompanionRoomHit {
 }
 
 export type CompanionRoomMountState = Pick<CompanionOverlayMountState,
-  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "batteryStillActive" | "sidePanel" | "flight" | "offline" | "avatarFuzz" | "initialPosition">;
+  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "batteryStillActive" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition">;
 
 export interface CompanionRoomMountOptions {
   readonly feeds: CommodoreFeeds;
@@ -390,7 +390,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
           className="companion-room-body"
           {...(flying ? {} : { "data-companion-hit": "" })}
           data-glides={drag || still ? undefined : ""}
-          aria-label={look.name}
+          aria-label={state.unread ? t("companion.room.unread") : look.name}
           aria-haspopup="dialog"
           style={{ width: size * toCss, height: size * toCss, transform: `translate(${(at.x - size / 2) * toCss}px, ${(at.y + foot - size) * toCss}px)` }}
           // 쓰던 입력창이 초점을 잃지 않는다.
@@ -417,6 +417,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
               const face = faces.get(id);
               return face ? <MongleAvatar key={id} base={face.base} tone={face.tone} role="commodore" state="idle" hat={face.hat} outfit={face.outfit} size={px} label="" decorative hideBadge placement={resting ? "transcript" : "live"} /> : null;
             }} />
+            <span className="companion-room-dot" data-shown={state.unread || undefined} data-testid="companion-room-dot" aria-hidden="true" />
           </span>
         </button>
       </div>
@@ -447,9 +448,6 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
       {menu ? (
         <div ref={menuRef} className="companion-overlay-context-menu companion-room-menu" role="menu" aria-label={t("companion.menu.aria")} style={{ left: menu.leftPx, top: menu.topPx, width: MENU_WIDTH_PX }}>
           <div className="companion-overlay-menu-header">{look.name}</div>
-          {item("open-chat", t("companion.ways.openChat"), () => tell("toggle-chat"))}
-          {item("open-console", t("companion.ways.openConsole"), () => tell("console"))}
-          <div className="companion-overlay-menu-sep" role="separator" />
           {item("return", t("companion.commodore.return"), onReturn)}
         </div>
       ) : null}

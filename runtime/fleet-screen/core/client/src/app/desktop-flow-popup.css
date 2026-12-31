@@ -7,7 +7,7 @@
 
 .desktop-flow {
   /* 창 버튼은 콘솔 창에만 있다. */
-  --titlebar-leading-width: 0px;
+  --titlebar-leading-width: 14px;
   --titlebar-trailing-width: 0px;
   position: absolute;
   z-index: 4;
@@ -30,6 +30,33 @@
   inset: 0;
   z-index: 24;
 }
+
+/* 크기를 바꾸는 변과 모서리. 스크롤 막대를 덮지 않게 거의 바깥에 걸친다. 끄는 층 자체는 눌리지 않는다. */
+.desktop-flow-sides {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none !important;
+}
+
+.desktop-flow-sides > div {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.desktop-flow-sides > :is([data-side="n"], [data-side="s"]) { left: 14px; right: 14px; height: 12px; cursor: ns-resize; }
+.desktop-flow-sides > :is([data-side="e"], [data-side="w"]) { top: 14px; bottom: 14px; width: 12px; cursor: ew-resize; }
+.desktop-flow-sides > [data-side="n"] { top: -9px; }
+.desktop-flow-sides > [data-side="s"] { bottom: -9px; }
+.desktop-flow-sides > [data-side="e"] { right: -9px; }
+.desktop-flow-sides > [data-side="w"] { left: -9px; }
+.desktop-flow-sides > :is([data-side="ne"], [data-side="se"], [data-side="sw"], [data-side="nw"]) { width: 24px; height: 24px; }
+.desktop-flow-sides > :is([data-side="ne"], [data-side="sw"]) { cursor: nesw-resize; }
+.desktop-flow-sides > :is([data-side="nw"], [data-side="se"]) { cursor: nwse-resize; }
+.desktop-flow-sides > :is([data-side="ne"], [data-side="nw"]) { top: -9px; }
+.desktop-flow-sides > :is([data-side="se"], [data-side="sw"]) { bottom: -9px; }
+.desktop-flow-sides > :is([data-side="ne"], [data-side="se"]) { right: -9px; }
+.desktop-flow-sides > :is([data-side="nw"], [data-side="sw"]) { left: -9px; }
 
 @media (forced-colors: active) {
   .desktop-flow { border: 1px solid CanvasText; }

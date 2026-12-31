@@ -259,6 +259,7 @@ export interface DesktopBridgeClient {
     | "reportFlowOpen"
     | "setCommodoreOut"
     | "reportViewedCommodore"
+    | "reportUnread"
   > & {
     getState(): Promise<CompanionStateSnapshot>;
     enter(): Promise<{ readonly ok: true }>;
@@ -508,6 +509,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "reportFlowOpen",
     "setCommodoreOut",
     "reportViewedCommodore",
+    "reportUnread",
     "getState",
     "setEnabled",
     "setShortcut",
@@ -1684,6 +1686,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async reportViewedCommodore(input) {
         record("companion.reportViewedCommodore", input);
+        return { ok: true as const };
+      },
+      async reportUnread(input) {
+        record("companion.reportUnread", input);
         return { ok: true as const };
       },
       async reportFlowOpen(input) {

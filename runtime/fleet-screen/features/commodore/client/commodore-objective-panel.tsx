@@ -443,9 +443,11 @@ export function ObjectivePanelShell({
   const scrimRef = useRef<HTMLDivElement | null>(null);
 
   const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(dockStageWidth);
+  const share = useContext(CommodorePanelHostContext)?.share;
+  const widthLimit = Math.min(OBJECTIVE_PANEL_MAX_WIDTH_PX, share ? share.maxWidth - OBJECTIVE_PANEL_SPLIT_CHROME_PX : Infinity);
   const widthSpec = useMemo(
-    () => ({ ...OBJECTIVE_PANEL_WIDTH_SPEC, storageKey: widthKey, defaultWidthPx: responsiveDefaultWidth }),
-    [responsiveDefaultWidth, widthKey],
+    () => ({ ...OBJECTIVE_PANEL_WIDTH_SPEC, storageKey: widthKey, defaultWidthPx: responsiveDefaultWidth, maxWidthPx: widthLimit }),
+    [responsiveDefaultWidth, widthKey, widthLimit],
   );
   const widthSplit = useColumnSplitWidth({
     spec: widthSpec,
@@ -453,6 +455,7 @@ export function ObjectivePanelShell({
     containerWidth: dockStageWidth > 0 ? dockStageWidth : undefined,
     active: visible && !isDrawerViewport,
     splitRef,
+    onResize: share && ((width) => share.onResize(width + OBJECTIVE_PANEL_SPLIT_CHROME_PX)),
   });
   const settledSplitWidth = widthSplit.effectiveWidth + OBJECTIVE_PANEL_SPLIT_CHROME_PX;
 

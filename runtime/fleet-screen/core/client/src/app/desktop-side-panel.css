@@ -14,7 +14,7 @@
    창 전체를 덮는 두 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 패널이 닫힌 콘솔까지 끌 수 없게 된다.
    플로우 팝업과 그 바깥을 받는 자리는 떠 있는 동안에만 문서에 있다. */
 .desktop-side-panel, .desktop-side-panel *,
-.desktop-flow-out, .desktop-flow, .desktop-flow *,
+.desktop-flow-out, .desktop-flow, .desktop-flow *, .desktop-flow-sides > div,
 .desktop-side-root > .console-area-popup-root * { -webkit-app-region: no-drag !important; }
 
 /* 옮기는 것은 합성기가 한다. 움직이는 요소마다 제 층을 두어 안쪽이 늦게 그려져도 멈추지 않는다. */
@@ -86,10 +86,20 @@
   isolation: isolate;
   z-index: 0;
   display: flex;
-  width: var(--desktop-chat-width, 388px);
+  width: 100%;
   container: console-area companion-chat / size;
   --admiral-chat-vh: 1cqh;
 }
+
+/* 맨 왼쪽 끝. 평소에는 보이지 않고, 올리거나 끌 때 콘솔의 구분선처럼 드러난다. */
+.desktop-side-left > .desktop-side-left-divider {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 9;
+  background: transparent;
+}
+
+.desktop-side-left > .desktop-side-left-divider:is(:hover, :focus-visible, .is-dragging) { background: var(--brass); }
 
 .desktop-side-talk { height: 100%; }
 
@@ -105,7 +115,7 @@
   position: absolute;
   inset: 0 0 0 auto;
   z-index: 1;
-  width: var(--desktop-file-width, 560px);
+  width: 100%;
 }
 
 .desktop-side-file:empty { display: none; }

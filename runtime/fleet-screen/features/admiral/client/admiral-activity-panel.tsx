@@ -1401,7 +1401,7 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
         tabsAriaLabel: t("admiral.rail.tabsAria"),
       }}
       returnFocusSelector='[data-edge-chip="activity"]'
-      widthKey={ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY}
+      widthKey={host?.widthKey ?? ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY}
       testId="admiral-activity-panel"
       renderBody={() => (
         // 펼친 목표는 그 목표의 머신에서 읽는다. 제독이 맡긴 일은 어느 머신에나 있다.

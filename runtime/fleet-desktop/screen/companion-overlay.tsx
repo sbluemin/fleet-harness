@@ -291,11 +291,6 @@ export interface MountCompanionOverlayDocumentOptions {
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
-/** 다른 앱이 쓰고 있거나 꺼 둔 단축키는 메뉴에 적지 않는다. */
-function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): string | null {
-  return shortcut?.status === "registered" ? shortcut.accelerator : null;
-}
-
 /** 아직 그려지지 않았거나, 다른 앱을 쓰느라 제독이 두고 나온 채팅은 제독에게 없는 것과 같다. */
 function isChatBehind(state: { readonly chatOpen: boolean; readonly chatInFront?: boolean | undefined }): boolean {
   return state.chatOpen && state.chatInFront === false;
@@ -430,7 +425,6 @@ export function mountCompanionOverlayDocument(
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       batteryStillActive: bootstrap.batteryStillActive === true,
-      chatShortcut: usableShortcut(bootstrap.shortcut),
     },
     {
       transport,
@@ -535,7 +529,6 @@ export function mountCompanionOverlayDocument(
           flight,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
-          ...(payload.shortcut !== undefined ? { chatShortcut: usableShortcut(payload.shortcut) } : {}),
         });
       }),
     );

@@ -79,7 +79,7 @@ export function useCompanionPartners(): readonly CompanionPartner[] {
 }
 
 /** 읽지 않은 답이 있는 태스크포스들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */
-function unreadTaskforces(): string {
+export function unreadTaskforces(): string {
   return fleetTaskforces.get()
     .filter(({ server, item }) => computeTaskforceUnreadCount({ lastSeq: item.lastSeq, counts: item.counts }, readTaskforceCursor(item.id, server)) > 0)
     .map(({ item }) => item.id)

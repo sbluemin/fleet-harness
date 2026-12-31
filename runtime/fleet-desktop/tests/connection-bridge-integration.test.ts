@@ -749,6 +749,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.pointerPressed",
       "companion.reportAnchor",
       "companion.reportFlowOpen",
+      "companion.reportUnread",
       "companion.reportViewedCommodore",
       "companion.resetPosition",
       "companion.savePosition",
@@ -1489,6 +1490,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("companion.setWorldVisible", { visible: false });
     await callAction("companion.setCommodoreOut", { connectionId: "home", commodoreId: "seed-commodore", out: false });
     await callAction("companion.reportViewedCommodore", { commodore: null });
+    await callAction("companion.reportUnread", { connectionId: "home", commodoreId: "seed-commodore", unread: false });
     bridge.emit("companion.commodoreRecalled", { connectionId: "home", commodoreId: "seed-commodore" });
     bridge.emit("companion.flowClosed", { connectionId: null });
     clockMs += 5_000;

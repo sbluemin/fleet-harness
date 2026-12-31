@@ -56,8 +56,6 @@ import { DRAWN_DELAY_FRAMES, floatingAdmiralHopSpot, waitAnimationFrames, waitPr
 import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
 import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
 import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
-import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
-import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
 import { WorldIcon } from "../../the-world/client/surfaces/world-icons.js";
 import { CompanionFinishedMark, CompanionFinishedText, CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
 import { getCompanionCommodoreT, getCompanionT, resolveCompanionLocale } from "./i18n.js";
@@ -348,8 +346,6 @@ export interface CompanionOverlayMountState {
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
-  /** 메뉴에 보여 줄 채팅 단축키. 쓸 수 없으면 null. */
-  readonly chatShortcut?: string | null | undefined;
   /**
    * 포인터를 받는 곳. `surface`는 화면 전체를 덮는 투명 창이라 빈자리의 클릭을 창이 통과시킨다.
    * `actor`는 다른 화면 위에 얹힌 자리라 제독의 몸(단추)과 배지, 메뉴만 받는다.
@@ -363,6 +359,8 @@ export interface CompanionOverlayMountState {
   readonly avatarFuzz?: number | undefined;
   /** 꺼낸 사령관의 서버가 끊겼다. 이름표에 적는다. */
   readonly offline?: boolean | undefined;
+  /** 꺼낸 단체방에 읽지 않은 답이 있다. */
+  readonly unread?: boolean | undefined;
   /** 오른쪽 끝에 켜 둔 패널. `own`이면 이 캐릭터의 것이고, `left`는 작업 영역에서 잰 패널의 왼쪽 끝이다. */
   readonly sidePanel?: { readonly own: boolean; readonly left: number } | null | undefined;
   /** 가운데에 플로우가 떠 있다. 제독 곁의 칩이 활성 색이 된다. */
@@ -416,7 +414,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     folding = false,
     behaviorPreferences,
     batteryStillActive = false,
-    chatShortcut = null,
     pointerTarget = "surface",
     menuToggles = ALL_MENU_TOGGLES,
     avatarFuzz,
@@ -1458,7 +1455,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const saveSizeDraft = (): void => {
     if (sizeDraft !== null && sizeDraft !== savedPreferences.actorSize) applyPreferencesPatch({ actorSize: sizeDraft });
   };
-  const menuItem = (action: string, label: string, run: () => void, hint?: string) => (
+  const menuItem = (action: string, label: string, run: () => void) => (
     <button
       type="button"
       role="menuitem"
@@ -1470,7 +1467,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       }}
     >
       <span>{label}</span>
-      {hint && <span className="companion-overlay-menu-chevron" aria-hidden="true">{hint}</span>}
     </button>
   );
   const menuToggle = (key: CompanionMenuToggle, label: string) => (
@@ -1713,11 +1709,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             style={{ left: `${contextMenu.leftPx}px`, top: `${contextMenu.topPx}px` }}
           >
             <div className="companion-overlay-menu-header">{t("companion.admiral")}</div>
-            {menuItem("open-chat", t("companion.ways.openChat"), () => tell({ type: "toggle-chat" }),
-              chatShortcut ? formatCompanionShortcutLabel(chatShortcut, usesAppleCommandKey()) : undefined)}
-            {menuItem("open-console", t("companion.ways.openConsole"), () => tell({ type: "console" }))}
-            {!commodore && menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
-            <div className="companion-overlay-menu-sep" role="separator" />
+            {!commodore && (
+              <>
+                {menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
+                <div className="companion-overlay-menu-sep" role="separator" />
+              </>
+            )}
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">
                 <span className="companion-overlay-menu-label">{t("companion.menu.sizeSection")}</span>
