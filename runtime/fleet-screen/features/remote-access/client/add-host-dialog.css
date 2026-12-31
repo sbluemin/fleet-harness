@@ -43,3 +43,8 @@
 .screen-add-notice .add-host-notice-open { margin-left: auto; }
 @keyframes add-host-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .add-host-steps li[data-state="on"] i { animation: none; } }
+/* 폰 시트(.mobile-sheet) 안의 같은 본문. 좌우 여백과 발은 시트가 소유한다. */
+.add-host-sheet .add-host-body { gap: 12px; padding: 2px 0 6px; }
+.add-host-sheet .add-host-lede, .add-host-sheet .add-host-note { color: var(--m-text-muted); font-size: var(--m-fs-secondary); word-break: keep-all; overflow-wrap: anywhere; }
+.add-host-sheet .add-host-known { margin: 0; }
+.add-host-sheet .add-host-known button, .add-host-sheet .add-host-move { min-height: 44px; }

@@ -6,6 +6,9 @@ import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.j
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { useFleets } from "../../../core/client/src/runtime/fleets.js";
+import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
 import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { addRemoteHost } from "./remote-hosts.js";
@@ -162,8 +165,14 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
   const close = () => { leaveJob(); onClose(); };
   const pickAgain = () => { leaveJob(); setPlace(null); setError(null); };
 
-  usePopupDismiss({ open: true, layerId, surfaceRef: cardRef, outsidePolicy: "topmost", onDismiss: close });
-  usePopupFocus({ open: true, layerId, containerRef: cardRef, initialFocusRef: view === "pick" ? inputRef : closeRef, returnFocusRef: openerRef, trapTab: true, restoreFocus: true });
+  // 폰에서는 같은 일을 하단 시트로 연다. 덮개·닫기·초점은 시트가 소유하고, 다른 화면으로 옮길 때는 시트의 history 항목을 먼저 걷는다.
+  const sheet = useViewMode().effective === "mobile";
+  const leaveSheet = useMobileOverlayBack(sheet, close);
+  const cancelClass = sheet ? "mobile-pill-secondary" : "add-host-cancel";
+  const submitClass = sheet ? "mobile-pill-secondary is-inverse" : "add-host-submit";
+
+  usePopupDismiss({ open: !sheet, layerId, surfaceRef: cardRef, outsidePolicy: "topmost", onDismiss: close });
+  usePopupFocus({ open: !sheet, layerId, containerRef: cardRef, initialFocusRef: view === "pick" ? inputRef : closeRef, returnFocusRef: openerRef, trapTab: true, restoreFocus: true });
 
   useEffect(() => {
     if (view === "pick") inputRef.current?.focus();
@@ -230,8 +239,10 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
         const outcome = describeServerAddResult(result, t);
         if (outcome.kind === "added") {
           draft = "";
-          runtime?.servers.openFleet(outcome.id);
-          onClose();
+          leaveSheet(() => {
+            runtime?.servers.openFleet(outcome.id);
+            onClose();
+          });
           return;
         }
         if (outcome.kind === "canceled") {
@@ -274,6 +285,140 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
     : view === "done" ? t("screen.addDialog.done.title", { name: job!.address })
     : t(worded(job!.via, failureKey(failure!, "title")), { name: job!.address });
 
+  const body = (
+    <>
+      {view === "pick" ? (
+        <form id={formId} className="add-host-body" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+          <input
+            ref={inputRef}
+            className={sheet ? "mobile-field" : "add-host-input"}
+            value={text}
+            placeholder={t(setup ? "screen.addDialog.placeholder" : "settings.remote.hosts.addLabel")}
+            aria-label={t(setup ? "screen.addDialog.placeholder" : "settings.remote.hosts.addLabel")}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={4096}
+            disabled={busy}
+            onChange={(event) => update(event.target.value)}
+          />
+          {listed.length > 0 ? (
+            <ul className="add-host-known" aria-label={t("screen.addDialog.known")}>
+              {listed.map((entry) => (
+                <li key={`${entry.via}:${entry.address}`}>
+                  <button type="button" disabled={busy} onClick={() => { update(entry.address); setChosen(entry); inputRef.current?.focus(); }}>
+                    <span>{entry.address}</span>
+                    <small>{entry.via === "wsl" ? t("screen.addDialog.wslDetail") : entry.detail}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {errorMessage !== null ? <div className="add-host-error-row">
+            <p className="add-host-error" role="alert">{errorMessage}</p>
+            {error?.kind === "wrongDialog" && (!isLink || isHome) ? <button type="button" className="add-host-move" onClick={() => {
+              setMode(isLink ? "machine" : "fleet");
+              setError(null);
+              inputRef.current?.focus();
+            }}>{t(isLink ? "screen.addDialog.goMachine" : "screen.addDialog.goFleet")}</button> : null}
+          </div>
+            : setup === null ? <p className="add-host-note">{t(manage === null ? "chrome.hosts.addLede" : "screen.addDialog.linkHint")}</p>
+            : value === "" ? null
+            : picked || listed.length === 0 ? <p className="add-host-lede">{t(picked?.via === "wsl" ? "screen.addDialog.planWsl" : "screen.addDialog.planSsh")}</p>
+            : null}
+        </form>
+      ) : null}
+
+      {view === "choose" ? <SetupDataChoice job={job!} /> : null}
+
+      {view === "run" ? (
+        <div className="add-host-body">
+          <SetupSteps job={job!} />
+          <p className="add-host-note">{t("screen.addDialog.run.note")}</p>
+        </div>
+      ) : null}
+
+      {view === "key" ? (
+        <div className="add-host-body">
+          <p className="add-host-lede">{t("screen.addDialog.key.body")}</p>
+          <code className="add-host-code">{failure!.fingerprint}</code>
+        </div>
+      ) : null}
+
+      {view === "failed" ? (
+        <div className="add-host-body">
+          <p className="add-host-lede">{t(worded(job!.via, failureKey(failure!, "body")), { detail: failure!.detail ?? "" })}</p>
+          {failure!.command ? <code className="add-host-code">{failure!.command}</code> : null}
+        </div>
+      ) : null}
+
+      {view === "done" && job?.result?.ok ? (
+        <div className="add-host-body">
+          <p className="add-host-lede">{t(job.data?.choice === "move" ? "screen.addDialog.done.moved" : worded(job.via, "screen.addDialog.done.body"))}</p>
+          {job.via === "wsl" ? null : <SetupAutostart target={job.result.target} initial={job.result.autostart} />}
+          {job.result.claudeMissing ? (
+            <>
+              <p className="add-host-lede">{t(worded(job.via, "screen.addDialog.done.claudeMissing"))}</p>
+              <code className="add-host-code">{CLAUDE_INSTALL_COMMAND}</code>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+  const foot = view === "pick" ? (
+      <>
+        <button type="button" className={cancelClass} onClick={close}>{t("common.cancel")}</button>
+        <button type="submit" form={formId} className={submitClass} disabled={busy || value === ""}>
+          {busy ? t("settings.remote.hosts.adding") : t(isLink ? "screen.addDialog.connect" : "screen.addDialog.installAndConnect")}
+        </button>
+      </>
+    ) : view === "choose" ? (
+      <SetupDataActions job={job!} busy={busy} cancelClass={cancelClass} submitClass={submitClass} actionRef={actionRef} onChoose={(move) => {
+        setBusy(true);
+        void setup!.choose(job!, move).catch(() => false).then(() => { if (aliveRef.current) setBusy(false); });
+      }} />
+    ) : view === "run" ? (
+      <>
+        <button type="button" className={cancelClass} onClick={pickAgain}>{t("screen.addDialog.another")}</button>
+        <button type="button" className={cancelClass} onClick={close}>{t("common.close")}</button>
+      </>
+    ) : view === "key" ? (
+      <>
+        <button type="button" className={cancelClass} onClick={pickAgain}>{t("common.cancel")}</button>
+        <button ref={actionRef} type="button" className={submitClass} disabled={busy} onClick={() => {
+          setBusy(true);
+          void setup!.trust(job!.address, failure!.fingerprint!).then((trusted) => {
+            if (!aliveRef.current) return;
+            setBusy(false);
+            // 그사이 다른 지문이 보였다면 다시 확인받는다. 두 경우 모두 처음부터 다시 연결해 본다.
+            if (trusted) connect(job!); else retry();
+          }).catch(() => { if (aliveRef.current) setBusy(false); });
+        }}>{t("screen.addDialog.key.confirm")}</button>
+      </>
+    ) : view === "done" ? (
+      <>
+        <button type="button" className={cancelClass} onClick={close}>{t("common.close")}</button>
+        <button ref={actionRef} type="button" className={submitClass} onClick={() => {
+          const home = runtime?.slots.connections.home ?? null;
+          const machine = job?.result?.ok ? runtime?.servers.get(job.result.target) ?? null : null;
+          leaveSheet(() => {
+            close();
+            // 설치하는 동안 다른 함대로 옮겼으면, 머신이 붙은 함대로 돌아가서 만든다.
+            if (!isHome && home) runtime?.servers.openFleet(home.id);
+            requestCommodoreCreate(machine);
+          });
+        }}>{t("sidebar.commodore.createTitle")}</button>
+      </>
+    ) : (
+      <>
+        <button type="button" className={cancelClass} onClick={pickAgain}>{t(job?.via === "wsl" ? "screen.addDialog.another" : "screen.addDialog.changeAddress")}</button>
+        {isRetryable(failure!) ? <button ref={actionRef} type="button" className={submitClass} disabled={busy} onClick={retry}>{t("screen.addDialog.retry")}</button> : null}
+      </>
+    );
+
+  if (sheet) return <MobileSheet title={title} onClose={close} footer={foot} className="add-host-sheet">{body}</MobileSheet>;
+
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div className="add-host-overlay" role="presentation">
@@ -288,133 +433,10 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
             </button>
           </div>
 
-          {view === "pick" ? (
-            <form id={formId} className="add-host-body" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-              <input
-                ref={inputRef}
-                className="add-host-input"
-                value={text}
-                placeholder={t(setup ? "screen.addDialog.placeholder" : "settings.remote.hosts.addLabel")}
-                aria-label={t(setup ? "screen.addDialog.placeholder" : "settings.remote.hosts.addLabel")}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                maxLength={4096}
-                disabled={busy}
-                onChange={(event) => update(event.target.value)}
-              />
-              {listed.length > 0 ? (
-                <ul className="add-host-known" aria-label={t("screen.addDialog.known")}>
-                  {listed.map((entry) => (
-                    <li key={`${entry.via}:${entry.address}`}>
-                      <button type="button" disabled={busy} onClick={() => { update(entry.address); setChosen(entry); inputRef.current?.focus(); }}>
-                        <span>{entry.address}</span>
-                        <small>{entry.via === "wsl" ? t("screen.addDialog.wslDetail") : entry.detail}</small>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {errorMessage !== null ? <div className="add-host-error-row">
-                <p className="add-host-error" role="alert">{errorMessage}</p>
-                {error?.kind === "wrongDialog" && (!isLink || isHome) ? <button type="button" className="add-host-move" onClick={() => {
-                  setMode(isLink ? "machine" : "fleet");
-                  setError(null);
-                  inputRef.current?.focus();
-                }}>{t(isLink ? "screen.addDialog.goMachine" : "screen.addDialog.goFleet")}</button> : null}
-              </div>
-                : setup === null ? <p className="add-host-note">{t(manage === null ? "chrome.hosts.addLede" : "screen.addDialog.linkHint")}</p>
-                : value === "" ? null
-                : picked || listed.length === 0 ? <p className="add-host-lede">{t(picked?.via === "wsl" ? "screen.addDialog.planWsl" : "screen.addDialog.planSsh")}</p>
-                : null}
-            </form>
-          ) : null}
-
-          {view === "choose" ? <SetupDataChoice job={job!} /> : null}
-
-          {view === "run" ? (
-            <div className="add-host-body">
-              <SetupSteps job={job!} />
-              <p className="add-host-note">{t("screen.addDialog.run.note")}</p>
-            </div>
-          ) : null}
-
-          {view === "key" ? (
-            <div className="add-host-body">
-              <p className="add-host-lede">{t("screen.addDialog.key.body")}</p>
-              <code className="add-host-code">{failure!.fingerprint}</code>
-            </div>
-          ) : null}
-
-          {view === "failed" ? (
-            <div className="add-host-body">
-              <p className="add-host-lede">{t(worded(job!.via, failureKey(failure!, "body")), { detail: failure!.detail ?? "" })}</p>
-              {failure!.command ? <code className="add-host-code">{failure!.command}</code> : null}
-            </div>
-          ) : null}
-
-          {view === "done" && job?.result?.ok ? (
-            <div className="add-host-body">
-              <p className="add-host-lede">{t(job.data?.choice === "move" ? "screen.addDialog.done.moved" : worded(job.via, "screen.addDialog.done.body"))}</p>
-              {job.via === "wsl" ? null : <SetupAutostart target={job.result.target} initial={job.result.autostart} />}
-              {job.result.claudeMissing ? (
-                <>
-                  <p className="add-host-lede">{t(worded(job.via, "screen.addDialog.done.claudeMissing"))}</p>
-                  <code className="add-host-code">{CLAUDE_INSTALL_COMMAND}</code>
-                </>
-              ) : null}
-            </div>
-          ) : null}
+          {body}
 
           <div className="add-host-foot">
-            {view === "pick" ? (
-              <>
-                <button type="button" className="add-host-cancel" onClick={close}>{t("common.cancel")}</button>
-                <button type="submit" form={formId} className="add-host-submit" disabled={busy || value === ""}>
-                  {busy ? t("settings.remote.hosts.adding") : t(isLink ? "screen.addDialog.connect" : "screen.addDialog.installAndConnect")}
-                </button>
-              </>
-            ) : view === "choose" ? (
-              <SetupDataActions job={job!} busy={busy} actionRef={actionRef} onChoose={(move) => {
-                setBusy(true);
-                void setup!.choose(job!, move).catch(() => false).then(() => { if (aliveRef.current) setBusy(false); });
-              }} />
-            ) : view === "run" ? (
-              <>
-                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("screen.addDialog.another")}</button>
-                <button type="button" className="add-host-cancel" onClick={close}>{t("common.close")}</button>
-              </>
-            ) : view === "key" ? (
-              <>
-                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("common.cancel")}</button>
-                <button ref={actionRef} type="button" className="add-host-submit" disabled={busy} onClick={() => {
-                  setBusy(true);
-                  void setup!.trust(job!.address, failure!.fingerprint!).then((trusted) => {
-                    if (!aliveRef.current) return;
-                    setBusy(false);
-                    // 그사이 다른 지문이 보였다면 다시 확인받는다. 두 경우 모두 처음부터 다시 연결해 본다.
-                    if (trusted) connect(job!); else retry();
-                  }).catch(() => { if (aliveRef.current) setBusy(false); });
-                }}>{t("screen.addDialog.key.confirm")}</button>
-              </>
-            ) : view === "done" ? (
-              <>
-                <button type="button" className="add-host-cancel" onClick={close}>{t("common.close")}</button>
-                <button ref={actionRef} type="button" className="add-host-submit" onClick={() => {
-                  const home = runtime?.slots.connections.home ?? null;
-                  const machine = job?.result?.ok ? runtime?.servers.get(job.result.target) ?? null : null;
-                  close();
-                  // 설치하는 동안 다른 함대로 옮겼으면, 머신이 붙은 함대로 돌아가서 만든다.
-                  if (!isHome && home) runtime?.servers.openFleet(home.id);
-                  requestCommodoreCreate(machine);
-                }}>{t("sidebar.commodore.createTitle")}</button>
-              </>
-            ) : (
-              <>
-                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t(job?.via === "wsl" ? "screen.addDialog.another" : "screen.addDialog.changeAddress")}</button>
-                {isRetryable(failure!) ? <button ref={actionRef} type="button" className="add-host-submit" disabled={busy} onClick={retry}>{t("screen.addDialog.retry")}</button> : null}
-              </>
-            )}
+            {foot}
           </div>
         </div>
       </div>
