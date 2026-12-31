@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
-import { commodoreListLoaded, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { commodoreListFailed, commodoreListLoaded, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
@@ -55,10 +55,16 @@ export const homeOfCommodore = (commodoreId: string): ServerStore | null => serv
 /** 그 목표가 사는 머신. 모르는 목표면 대표다. */
 export const homeOfObjective = (objectiveId: string): ServerStore | null => serverOfObjective(objectiveId) ?? getFleetLead();
 
+/** 읽어 둔 목록이 없을 때만 명부를 쓴다. 성공한 빈 목록은 그대로 믿는다. */
+function worldList(server: ServerStore) {
+  const listed = readCommodoreList(server);
+  return listed.length > 0 || (commodoreListLoaded(server) && !commodoreListFailed(server)) ? listed : null;
+}
+
 const mergeCommodores = memoize((): readonly WorldCommodoreRow[] => {
   const seen = new Set<string>();
   return worldMachines().flatMap((server, index) => {
-    const listed = commodoreListLoaded(server) ? readCommodoreList(server) : rosterRows(server);
+    const listed = worldList(server) ?? rosterRows(server);
     // 같은 사령관이 두 머신에 있으면(콘솔 폴더를 통째로 옮긴 경우) 앞 머신의 것 하나만 선다.
     const rows = listed.filter((row) => !seen.has(row.commodoreId));
     for (const row of rows) seen.add(row.commodoreId);
@@ -71,9 +77,14 @@ const mergeCommodores = memoize((): readonly WorldCommodoreRow[] => {
 
 export function readFleetCommodores(): readonly WorldCommodoreRow[] {
   const machines = worldMachines();
-  if (machines.length <= 1) return readCommodoreList(machines[0] ?? null);
+  const [first] = machines;
+  if (!first) return readCommodoreList(null);
+  if (machines.length === 1) {
+    const listed = worldList(first);
+    if (listed) return listed;
+  }
   return mergeCommodores(machines.flatMap((server) => [
-    server, readCommodoreList(server), commodoreListLoaded(server) ? null : getServerAttentionSnapshot(server).roster, isMachineOff(server), server.connection.label.get(),
+    server, worldList(server) ?? getServerAttentionSnapshot(server).roster, isMachineOff(server), server.connection.label.get(),
   ]));
 }
 
@@ -81,7 +92,11 @@ export function readFleetCommodores(): readonly WorldCommodoreRow[] {
 export const subscribeWorldMachines = fleetChanges.subscribe;
 
 export function subscribeFleetCommodores(listener: () => void): () => void {
-  return subscribeEveryMachine((server) => subscribeCommodoreList(listener, server), listener);
+  return subscribeEveryMachine((server) => {
+    const offList = subscribeCommodoreList(listener, server);
+    const offRoster = subscribeServerAttention(server, () => { if (!worldList(server)) listener(); });
+    return () => { offList(); offRoster(); };
+  }, listener);
 }
 
 export function subscribeEveryMachine(bind: (server: ServerStore) => () => void, listener: () => void): () => void {
