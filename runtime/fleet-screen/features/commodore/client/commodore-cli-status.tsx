@@ -7,7 +7,7 @@ import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/
 import type { ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { readCommodoreCliStatus, retryCommodore } from "./commodore-state.js";
 import { commodoreCliFailure } from "./commodore-chat.js";
-import { getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";
+import { getLoginStates, openExternal, subscribeLogins } from "../../quota/client/provider-login.js";
 import { CLI_AUTH_CHANGED_CHANNEL } from "@fleet-console/protocol/features/models/shared/oauth";
 import { subscribeServerConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
@@ -207,8 +207,8 @@ export function CommodoreCliFailureCard({ t, commodoreId, model, entries, onFail
 }
 
 export function openClaudeInstallGuide(): void {
-  // 다른 외부 링크와 같은 문법 — 새 창, opener 없음.
-  window.open(CLAUDE_CODE_INSTALL_URL, "_blank", "noopener,noreferrer");
+  // Desktop 셸은 `window.open`을 거절한다.
+  openExternal(CLAUDE_CODE_INSTALL_URL);
 }
 
 /** 그 머신이 골라진 「모델」 화면의 공급자 연결을 연다. */
