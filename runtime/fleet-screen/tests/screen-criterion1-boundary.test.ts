@@ -65,9 +65,8 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "core/client/src/app/companion-commodore-quick.tsx",
   // 팝업 아님: 바탕화면 오른쪽에 켜 둔 패널을 투명한 창의 제자리에 놓음.
   "core/client/src/app/desktop-side-panel.tsx",
-  // 바탕화면 가운데의 플로우와, 두 칸이나 그 플로우 안에 제자리로 서는 결과. 덮는 층이 아니라 화면의 한 칸이다.
+  // 바탕화면 가운데의 플로우. 덮는 층이 아니라 화면의 한 칸이다.
   "core/client/src/app/desktop-flow-popup.tsx",
-  "core/client/src/chrome/media-viewer/unified-media-viewer.tsx",
 ]);
 
 interface Finding {
