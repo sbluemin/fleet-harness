@@ -18,6 +18,7 @@ import {
   type CompanionBounds,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
+import { plainRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { isValidConnectionId } from "./connections.js";
 import {
   validateOpenExternalArgs,
@@ -93,13 +94,20 @@ export interface CompanionDropInput extends CompanionSavedPosition {
   readonly commodore?: CompanionCommodoreRef;
 }
 
-/** 바탕화면에 꺼낼 수 있는 사령관 하나. */
+/** 바탕화면에 꺼낼 수 있는 하나. 사령관이거나 단체방이다. */
 export interface CompanionCommodoreRef {
   readonly connectionId: string;
+  /** 단체방이면 사이드바에서 그 방의 줄을 부르는 이름(`taskforceRowId`)이다. */
   readonly commodoreId: string;
 }
 
-/** 몽글마다 WebGL 문맥을 하나 쓴다. Chromium은 문서 하나에 16개까지만 살려 두고 오래된 것부터 지운다. */
+/** 꺼낸 것이 단체방이면 그 방의 id. */
+export function companionRoomId(commodoreId: string): string | null {
+  const id = plainRowId(commodoreId);
+  return id !== commodoreId && TASKFORCE_ID.test(id) ? id : null;
+}
+
+/** 몽글마다 WebGL 문맥을 하나 쓴다. Chromium은 문서 하나에 16개까지만 살려 두고 오래된 것부터 지운다. 단체방의 얼굴은 문맥 하나를 나눠 쓰므로 세지 않는다. */
 export const MAX_OUT_COMMODORES = 12;
 
 /** 바탕화면에 꺼내 둔 사령관. */
@@ -547,6 +555,11 @@ export function isValidCompanionCommodoreId(value: unknown): value is string {
     && COMPANION_COMMODORE_ID_PATTERN.test(value);
 }
 
+/** 바탕화면에 꺼낼 수 있는 이름인가. 사령관만 받는 자리에는 `isValidCompanionCommodoreId`를 쓴다. */
+export function isValidCompanionOutId(value: unknown): value is string {
+  return isValidCompanionCommodoreId(value) || (typeof value === "string" && companionRoomId(value) !== null);
+}
+
 export function sanitizeCompanionConnectionLabel(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/gu, "").trim();
   if (cleaned.length === 0) return fallback;
@@ -564,7 +577,7 @@ function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | n
 }
 
 export function readCompanionCommodoreRef(raw: unknown): CompanionCommodoreRef | null {
-  if (!isPlainRecord(raw) || !isValidConnectionId(raw.connectionId) || !isValidCompanionCommodoreId(raw.commodoreId)) return null;
+  if (!isPlainRecord(raw) || !isValidConnectionId(raw.connectionId) || !isValidCompanionOutId(raw.commodoreId)) return null;
   return { connectionId: raw.connectionId, commodoreId: raw.commodoreId };
 }
 
@@ -728,7 +741,7 @@ function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   if (!isPlainRecord(raw)) return null;
   const { connectionId, commodoreId } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
-  if (commodoreId !== undefined && (connectionId === undefined || !isValidCompanionCommodoreId(commodoreId))) return null;
+  if (commodoreId !== undefined && (connectionId === undefined || !isValidCompanionOutId(commodoreId))) return null;
   const event = readAdmiralTalkEvent(raw.event);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (event === null || anchor === null) return null;

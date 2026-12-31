@@ -1,11 +1,12 @@
 import { useEffect } from "react";
+import { plainRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import type { DesktopOutCommodore } from "../../../../slots/index.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
 import { MenuItem } from "./commodore-sidebar-sections.js";
 import "./commodore-desktop.css";
 
-/** 사령관을 바탕화면에 꺼내고 돌려보내는 사이드바 쪽. 데스크톱 앱이 아니면 아무것도 서지 않는다. */
+/** 사령관과 단체방을 바탕화면에 꺼내고 돌려보내는 사이드바 쪽. `commodoreId`는 줄의 이름이라 단체방이면 `taskforce:`가 붙는다. 데스크톱 앱이 아니면 아무것도 서지 않는다. */
 
 const NONE: readonly DesktopOutCommodore[] = [];
 const seatKey = (connectionId: string, commodoreId: string): string => `${connectionId}/${commodoreId}`;
@@ -44,7 +45,10 @@ export function CommodoreDesktopItem({ connectionId, commodoreId, onClose }: {
   const t = useT();
   const companion = useOptionalScreenSlots()?.shell.companion;
   const out = useOutCommodores();
-  const limit = companion?.outCommodoreLimit ?? Infinity;
+  const isRoom = (id: string): boolean => plainRowId(id) !== id;
+  // 단체방은 몸이 없어 수를 세지 않는다.
+  const limit = isRoom(commodoreId) ? Infinity : companion?.outCommodoreLimit ?? Infinity;
+  const count = out.filter((item) => !isRoom(item.commodoreId)).length;
   const isOut = out.some((item) => item.connectionId === connectionId && item.commodoreId === commodoreId);
   const setOut = companion?.setCommodoreOut;
   if (!setOut || connectionId === null) return null;
@@ -52,7 +56,7 @@ export function CommodoreDesktopItem({ connectionId, commodoreId, onClose }: {
     <>
       <MenuItem
         icon={<DesktopIcon back={isOut} />}
-        {...(!isOut && out.length >= limit ? { disabled: true, title: t("sidebar.commodore.takeOutLimit", { count: limit }) } : {})}
+        {...(!isOut && count >= limit ? { disabled: true, title: t("sidebar.commodore.takeOutLimit", { count: limit }) } : {})}
         onClick={() => {
           onClose();
           const seat = readSeat(connectionId, commodoreId);

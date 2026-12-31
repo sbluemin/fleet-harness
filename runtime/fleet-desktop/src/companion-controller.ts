@@ -67,6 +67,7 @@ import {
   type CompanionStateSnapshot,
   type CompanionTalkInput,
   type CompanionWorkArea,
+  companionRoomId,
 } from "../bridge/companion.js";
 import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import { isValidConnectionId } from "../bridge/connections.js";
@@ -80,7 +81,7 @@ import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
 /** 갑판의 그림자와 눈금이 번지는 폭. */
 const DECK_RIM = 28;
-/** 꺼낸 사령관 하나. */
+/** 꺼낸 사령관이나 단체방 하나. */
 interface OutCommodore extends CompanionCommodoreRef {
   position: CompanionSavedPosition;
   /** 퀵 입력을 쓰지 않는 동안 곁에 남은 말. */
@@ -2968,6 +2969,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return runTalk(event, { connectionId: out.connectionId, ...(anchor ? { anchor } : {}) });
   };
 
+  /** 꺼낸 단체방에서 일어난 일. 곁의 말과 퀵 입력이 없어, 누르면 바로 두 칸이나 콘솔의 그 방으로 간다. */
+  const runRoomTalk = (out: OutCommodore, taskforceId: string, event: AdmiralTalkEvent): { readonly ok: true } => {
+    if (event.type !== "press" && event.type !== "toggle-chat" && event.type !== "console") return { ok: true };
+    const reachable = resolveAllowedConnectionId(out.connectionId) !== null;
+    if (reachable && (event.type === "toggle-chat" || (event.type === "press" && talk.form !== "chat"))) {
+      openSideTalk({ commodore: { connectionId: out.connectionId, commodoreId: out.commodoreId } });
+      return { ok: true };
+    }
+    previousFrontAppPid = null;
+    void Promise.resolve(reachable ? deps.showMainWindow(undefined, undefined, out.connectionId, { surface: "taskforce", taskforceId }) : deps.showMainWindow()).catch((error: unknown) => {
+      deps.log?.(`companion taskforce open failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    return { ok: true };
+  };
+
   const isReadingCommodore = (key: string): boolean =>
     sideTalking === key && !chatOpen || viewedCommodore === key && talk.form === "chat" && !chatLeft && !mainWindowMinimized;
 
@@ -3477,7 +3493,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           if (existing.flight?.way === "in") flyCommodore(existing, "out", existing.flight.seat);
           return { ok: true };
         }
-        if (outCommodores.size >= MAX_OUT_COMMODORES || resolveAllowedConnectionId(connectionId) === null) return { ok: true };
+        const full = companionRoomId(commodoreId) === null && [...outCommodores.values()].filter((out) => companionRoomId(out.commodoreId) === null).length >= MAX_OUT_COMMODORES;
+        if (full || resolveAllowedConnectionId(connectionId) === null) return { ok: true };
         const out: OutCommodore = { connectionId, commodoreId, position: freeCommodorePosition(), words: null, flight: null, away: from === null, reached: true, timer: null };
         outCommodores.set(key, out);
         savePrefs();
@@ -3569,6 +3586,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (commodoreId !== undefined || speaking) {
         if (!speaking || !sessionActive || quitting || disposed) return { ok: true };
         clearPendingSelection();
+        const room = companionRoomId(speaking.commodoreId);
+        if (room !== null) return runRoomTalk(speaking, room, event);
         if (resolveAllowedConnectionId(speaking.connectionId) !== null
           && talksBeside(event, { commodore: { connectionId: speaking.connectionId, commodoreId: speaking.commodoreId } }, fromScreen)) return { ok: true };
         return runCommodoreTalk(speaking, event, anchor, event.type === "outside");

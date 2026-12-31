@@ -263,7 +263,7 @@ function findCrossedDisplay(displays: readonly CompanionDisplayDescriptor[] | un
 }
 
 /** 작업 영역 좌표의 커서가 배지나 목록 위에 있는가. */
-function isOverHitTarget(
+export function isOverHitTarget(
   surface: Element | null,
   pointer: { readonly x: number; readonly y: number } | null,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
@@ -280,7 +280,7 @@ function isOverHitTarget(
 }
 
 /** 호스트나 운영체제가 움직임을 줄였는가. */
-function useReducedMotion(reduced: boolean): boolean {
+export function useReducedMotion(reduced: boolean): boolean {
   const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   const system = useSyncExternalStore(
     (listener) => {

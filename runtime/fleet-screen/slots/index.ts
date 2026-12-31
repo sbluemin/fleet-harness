@@ -311,9 +311,10 @@ export interface DesktopCompanionOpenFlowInput {
   readonly direct?: boolean;
 }
 
-/** 데스크톱 바탕화면에 꺼내 둔 사령관. */
+/** 데스크톱 바탕화면에 꺼내 둔 사령관이나 단체방. */
 export interface DesktopOutCommodore {
   readonly connectionId: string;
+  /** 단체방이면 사이드바 줄의 이름(`taskforceRowId`)이다. */
   readonly commodoreId: string;
   /** 사이드바의 자리를 비웠다. */
   readonly away: boolean;
@@ -346,9 +347,9 @@ export interface DesktopCompanionControls {
   readonly flowOpen?: SlotValue<boolean> | null;
   /** The connection whose Flow is currently open inside the companion chat window, or null when Flow is closed. */
   readonly flowConnectionId?: SlotValue<string | null> | null;
-  /** Commodores standing on the desktop. Absent on Desktop shells that cannot take them out. */
+  /** Commodores and TaskForces standing on the desktop. Absent on Desktop shells that cannot take them out. */
   readonly outCommodores?: SlotValue<readonly DesktopOutCommodore[]> | null;
-  /** How many Commodores can stand on the desktop at once. */
+  /** How many Commodores can stand on the desktop at once. TaskForces are not counted. */
   readonly outCommodoreLimit?: number;
   /** `seat` is the sidebar avatar in CSS px of this document (foot center and size); without it the Commodore appears or leaves in place. */
   setCommodoreOut?(input: { readonly connectionId: string; readonly commodoreId: string; readonly out: boolean; readonly seat?: { readonly x: number; readonly y: number; readonly size: number } }): void;

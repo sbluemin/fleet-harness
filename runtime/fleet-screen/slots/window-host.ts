@@ -79,6 +79,7 @@ export interface CompanionChatTarget {
 
 export interface CompanionSidePanelOwner {
   readonly connectionId: string | null;
+  /** 꺼낸 단체방의 패널이면 사이드바 줄의 이름(`taskforceRowId`)이다. */
   readonly commodoreId?: string;
 }
 
