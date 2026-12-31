@@ -149,6 +149,22 @@
 /* 시트의 구성원 줄은 좌우 여백이 달라 글자 축도 다르다 — 표식 칸과 그 사이만큼 들인다. */
 .command-board-sheet .objectives-subagents { padding: 0 0 7px 40px; }
 .command-board-sheet .objectives-members.is-compact .objectives-subagents { padding: 0 0 4px 34px; }
+/* 폰에서는 구성원이 없다는 안내도 같은 글자 축에서 시작한다. */
+:root[data-view-mode="mobile"] .command-board-sheet .objectives-members-empty { padding: 0 0 7px 40px; }
+/* 폰의 모델 선택 단추 — 공용 선택 칸의 윗선 음영과 면을 걷고, 값 상자 안의 아이콘과 글자 사이를 띄운다. */
+.command-board-sheet .fc-select--mobile.objectives-launch {
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.command-board-sheet .fc-select--mobile.objectives-launch > .fc-select__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
 .command-board-sheet-context-head {
   display: flex;
   align-items: center;
@@ -1872,4 +1888,37 @@
   flex-direction: column;
   height: 100%;
   background: var(--surface-panel);
+}
+
+/* 폰 상세의 머리 — 다른 폰 화면의 상단 막대(둥근 뒤로 · 가운데 제목 · 선 없음)와 같은 치수로 선다. */
+.command-board-sheet .command-board-sheet-topbar.is-phone {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 60px;
+  padding: calc(7px + var(--m-safe-top, 0px)) calc(14px + var(--m-safe-right, 0px)) 5px calc(14px + var(--m-safe-left, 0px));
+  border-bottom: 0;
+}
+.command-board-sheet .command-board-sheet-topbar.is-phone > .command-board-sheet-round-back {
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 50%;
+  background: var(--m-surface);
+  color: var(--m-text);
+}
+.command-board-sheet .command-board-sheet-topbar.is-phone > .command-board-sheet-title {
+  flex: 1 1 0;
+  color: var(--m-text);
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  text-align: center;
+}
+.command-board-sheet .command-board-sheet-topbar.is-phone .command-board-icon-btn {
+  width: 36px;
+  height: 44px;
+}
+/* 오른쪽 동작이 없으면 뒤로 단추만큼 비워 제목을 가운데에 둔다. */
+.command-board-sheet .command-board-sheet-topbar.is-phone:not(:has(> .command-board-sheet-title ~ *))::after {
+  content: "";
+  flex: none;
+  width: 44px;
 }
