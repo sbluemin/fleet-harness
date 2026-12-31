@@ -287,7 +287,8 @@ function QuickBubbleItem({
     const cut = full.offsetHeight > budget;
     body.style.maxHeight = cut ? `${wholeLinesWithin(full, budget)}px` : "none";
     setTruncated(cut);
-    if (bubble.offsetHeight > 0) onHeight(item.id, bubble.offsetHeight, maxLines);
+    // 접히는 동안의 높이를 접힌 높이로 기억하면, 다 접힌 뒤에도 자리가 모자란 줄 알고 다른 말풍선을 치운다.
+    if (bubble.offsetHeight > 0 && bubble.dataset.resizing === undefined) onHeight(item.id, bubble.offsetHeight, maxLines);
   }, [item.id, maxLines, onHeight]);
 
   useLayoutEffect(() => {
@@ -295,6 +296,12 @@ function QuickBubbleItem({
     // 펼친 높이는 기억하지 않는다. 접힌 높이로 정한 방향과 개수가 펼치는 동안 바뀌지 않는다.
     if (expanded) return;
     if (body) body.scrollTop = 0;
+    const bubble = bubbleRef.current;
+    if (bubble?.dataset.resizing !== undefined) {
+      // 펴지던 중에 접히면 상자와 글이 아직 펼치던 폭이다. 멈추고 접힌 폭으로 잰다. 움직임은 useExpandMotion이 직전 자리에서 다시 잇는다.
+      for (const animation of bubble.getAnimations()) if (!("animationName" in animation)) animation.cancel();
+      delete bubble.dataset.resizing;
+    }
     fold();
   }, [expanded, fold, item.entry, source.messageContent, truncated]);
 
