@@ -336,7 +336,7 @@ function PoolRecommendations({ t, entries, thresholds, roles }: {
   );
 }
 
-function ModelsPoolView({ t, ct, pool, visible, query, provider, roles }: {
+function ModelsPoolView({ t, ct, pool, visible, query, provider, roles, touch = false }: {
   readonly t: MT;
   readonly ct: CT;
   readonly pool: RoutingPoolData;
@@ -344,6 +344,8 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles }: {
   readonly query: string;
   readonly provider: ProviderFilter;
   readonly roles: readonly ModelGuideRole[];
+  /** 폰에서는 끌어 놓기가 없어 누르는 안내만 보인다. */
+  readonly touch?: boolean;
 }) {
   const [undo, setUndo] = useState<{ readonly text: string; readonly restore: () => void } | null>(null);
   const undoTimer = useRef<number | null>(null);
@@ -389,7 +391,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles }: {
             {visible.length === 0 ? (
               <div className={`models-empty${dropIndex === 0 ? " is-drop-target" : ""}`}>
                 <b>{pool.entries.length ? t("models.empty") : ct("commodore.pool.emptyTitle")}</b>
-                <span>{t("models.dropHint")}</span>
+                <span>{t(touch ? "models.tapEmptyHint" : "models.dropHint")}</span>
               </div>
             ) : (
               <>
@@ -442,6 +444,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles }: {
           onRemove={remove}
           draggingModelId={drag?.model.id ?? null}
           onStartDrag={startPointerDrag}
+          touch={touch}
           consumeSuppressedClick={consumeSuppressedClick}
         />
       </div>
@@ -643,7 +646,7 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
   );
 }
 
-export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingModelId = null, onStartDrag, consumeSuppressedClick }: {
+export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingModelId = null, onStartDrag, consumeSuppressedClick, touch = false }: {
   readonly query: string;
   readonly provider: ProviderFilter;
   readonly t: MT;
@@ -653,6 +656,7 @@ export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingM
   readonly draggingModelId?: string | null;
   readonly onStartDrag?: (event: ReactPointerEvent<HTMLElement>, group: ModelCatalogProvider, model: ModelCatalogModel) => void;
   readonly consumeSuppressedClick?: (event: ReactMouseEvent<HTMLElement>) => boolean;
+  readonly touch?: boolean;
 }) {
   const enabled = new Set(pool.entries.map((item) => item.entry.id));
   const groups = pool.providers.filter((group) => pool.providerVisible(group.id) && (provider === "all" || provider === group.id))
@@ -663,7 +667,7 @@ export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingM
     <section className="models-add" aria-labelledby="models-add-head">
       <header className="models-section-head">
         <h2 id="models-add-head">{ct("commodore.pool.addHead")}</h2>
-        <span>{t("models.dragHint")}</span>
+        <span>{t(touch ? "models.tapHint" : "models.dragHint")}</span>
       </header>
       {!groups.length && <p className="models-note">{t("models.empty")}</p>}
       <div className="models-add-groups">
@@ -799,7 +803,7 @@ function MobileMachineModels({ tab, setTab }: { readonly tab: ModelsPageSection;
       </div>
       <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`}>
         {tab === "pool"
-          ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={pool.entries} query="" provider="all" roles={visibleRoles} />
+          ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={pool.entries} query="" provider="all" roles={visibleRoles} touch />
           : tab === "providers"
             ? <ModelProviderList title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
             : <CliRuntimesPanel query="" />}
