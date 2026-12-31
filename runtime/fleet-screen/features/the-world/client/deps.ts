@@ -113,8 +113,6 @@ export interface WorldFleetPort {
 
 export interface TheWorldCoreDeps {
   readonly fleet?: WorldFleetPort;
-  readonly isEnabled: () => boolean;
-  readonly subscribeEnabled: (listener: () => void) => () => void;
   readonly commodore: CommodoreClientHost;
   readonly readCommodores: () => readonly WorldCommodoreRow[];
   readonly subscribeCommodores: (listener: () => void) => () => void;

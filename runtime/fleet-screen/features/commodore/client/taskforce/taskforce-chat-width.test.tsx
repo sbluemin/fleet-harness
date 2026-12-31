@@ -230,19 +230,10 @@ describe("taskforce chat width", () => {
     expect(conv!.querySelector(".commodore-chat-width")).toBeNull();
   });
 
-  it("shows and triggers the Roundtable continuation action only when The World roundtable port is enabled", async () => {
+  it("shows and triggers the Roundtable continuation action through the connected World port", async () => {
     setupHarness("full");
-    let enabled = false;
-    const listeners = new Set<() => void>();
     const openTaskforce = vi.fn();
-    cleanups.push(connectTaskforceRoundtable({
-      isEnabled: () => enabled,
-      subscribeEnabled: (listener) => {
-        listeners.add(listener);
-        return () => { listeners.delete(listener); };
-      },
-      openTaskforce,
-    }));
+    cleanups.push(connectTaskforceRoundtable({ openTaskforce }));
 
     const ctx: ConversationSurfaceContext = {
       params: { taskforceId: "tf-1" },
@@ -253,12 +244,6 @@ describe("taskforce chat width", () => {
 
     await act(async () => {
       root!.render(createElement("div", { className: "test-actions" }, taskforceConversationSurface.actions?.(ctx)));
-    });
-    expect(mountNode!.querySelector('[data-testid="taskforce-roundtable-continue"]')).toBeNull();
-
-    await act(async () => {
-      enabled = true;
-      for (const listener of listeners) listener();
     });
     const btn = mountNode!.querySelector<HTMLButtonElement>('[data-testid="taskforce-roundtable-continue"]');
     expect(btn).not.toBeNull();

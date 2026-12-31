@@ -71,16 +71,12 @@ export function buildChips(
   coreSections: ReturnType<typeof buildCoreSettingsSections>,
   pluginSections: readonly PluginSettingsNavItem[],
 ): readonly SettingsChip[] {
-  // 품긴 섹션(코어 embeddedIn·플러그인 experiments 그룹)은 칩을 갖지 않는다 — 그 말들은 품는 칩의
+  // 다른 페이지에 품긴 코어 섹션은 칩을 갖지 않는다 — 그 말들은 품는 칩의
   // 검색어로 합쳐져, 찾으면 품는 페이지로 간다.
   const embeddedWords = new Map<SettingsSectionId, string[]>();
   for (const section of coreSections) {
     if (!section.embeddedIn) continue;
     embeddedWords.set(section.embeddedIn, [...(embeddedWords.get(section.embeddedIn) ?? []), section.label, ...section.entries]);
-  }
-  for (const section of pluginSections) {
-    if (section.group !== "experiments") continue;
-    embeddedWords.set("experiments", [...(embeddedWords.get("experiments") ?? []), section.sectionTitle, section.pluginLabel, ...section.entries]);
   }
   const merged: SettingsChip[] = [
     ...coreSections.filter((section) => !section.embeddedIn).map((section) => ({
@@ -106,10 +102,10 @@ const settingsSearchProvider: PaneSearchProvider = (request) => {
   const t = getT(locale);
   const query = request.query.trim().toLowerCase();
   if (query === "") return Promise.resolve([]);
-  const chips = buildChips(
-    buildCoreSettingsSections(t, getGlobalSettingsStoreState(getFleetLead()).state, browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state: getGlobalSettingsStoreState(getFleetLead()).state, engine: getBrowserEngineSnapshot(getFleetLead()) })),
-    collectPluginSettingsSections(searchPluginsSnapshot, locale, t),
-  );
+  const pluginSections = collectPluginSettingsSections(searchPluginsSnapshot, locale, t);
+  const state = getGlobalSettingsStoreState(getFleetLead()).state;
+  const browserVisible = browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state, engine: getBrowserEngineSnapshot(getFleetLead()) });
+  const chips = buildChips(buildCoreSettingsSections(t, state, browserVisible, pluginSections), pluginSections);
   return Promise.resolve(chips
     .filter((chip) => chip.haystack.includes(query))
     .slice(0, request.limit)
@@ -186,8 +182,8 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
 
   const engine = useBrowserEngine();
   const nativeBrowser = useNativeBrowserSettingsCapability();
-  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ ...nativeBrowser, state, engine }));
   const pluginSections = collectPluginSettingsSections(registry.providers, locale, t);
+  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ ...nativeBrowser, state, engine }), pluginSections);
   const chips = useMemo(() => buildChips(coreSections, pluginSections), [coreSections, pluginSections]);
   const available = useMemo(() => new Set<string>(chips.map((chip) => chip.id)), [chips]);
   const activeId = resolveSettingsSectionId(hostSectionOf(ctx.params.section ?? null, coreSections, pluginSections), available) ?? "appearance";

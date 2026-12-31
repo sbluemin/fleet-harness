@@ -162,11 +162,6 @@ function Palette({
   const layerId = usePopupLayerId();
   const registry = useFeatureRegistry();
   const language = useConsoleLocale();
-  const theWorldEnabled = useSyncExternalStore(
-    registry.theWorld.subscribeEnabled,
-    registry.theWorld.isEnabled,
-    registry.theWorld.isEnabled,
-  );
   const railBindings = useDesktopRailEntries();
   const navigate = useNavigate();
   const location = useLocation();
@@ -318,12 +313,11 @@ function Palette({
       canUndoLastClose: undoAvailable,
       commodore,
       undoKind,
-      theWorldEnabled,
       canRenameActiveObjective,
       activeObjective,
       theaterSections: sectionEntries.map((section) => ({ theaterId: section.theaterId, sectionId: section.sectionId, pageId: section.pageId, titles: section.titles, icon: section.icon })),
     }) : EMPTY_RESULTS,
-    [open, state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, canRenameActiveObjective, activeObjective],
+    [open, state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, canRenameActiveObjective, activeObjective],
   );
   const recentCommandIds = useMemo(() => open ? readRecentCommandIds() : EMPTY_RESULTS, [open]);
   const commandSections = useMemo<readonly { readonly id: "recent" | PaletteCommandGroup | "matches"; readonly commands: readonly ScoredPaletteCommand[] }[]>(() => {

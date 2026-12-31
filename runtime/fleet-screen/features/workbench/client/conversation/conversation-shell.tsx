@@ -1743,18 +1743,8 @@ export function ObjectiveContent({ unified, bodyOnly = false, ownerId, memberId,
   const objectiveMongleState = objectiveRecordMongleState(objectiveRecord.id, state, clusters);
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const { theWorld } = useFeatureRegistry();
-  const subscribeWorldEnabled = useCallback(
-    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
-    [theWorld],
-  );
-  const readWorldEnabled = useCallback(
-    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
-    [theWorld],
-  );
-  const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);
   const worldCommodoreId = ownerId ?? "";
-  const canOpenWorldQuest = theWorldEnabled
-    && typeof theWorld?.enterObjectiveQuest === "function"
+  const canOpenWorldQuest = typeof theWorld?.enterObjectiveQuest === "function"
     && Boolean(worldCommodoreId);
   const worldQuestLabel = t("conversation.pill.openInWorld");
   const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objectiveRecord.title });

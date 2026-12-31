@@ -236,7 +236,7 @@ describe("global settings routes", () => {
     await legacyDisk.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(legacyDisk.writes[1]?.status).toBe(200);
     expect(legacyDisk.writes[1]?.body).toMatchObject({ state: { experiments: { taskforce: true } } });
-    expect(legacyDisk.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true, theWorld: false });
+    expect(legacyDisk.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true });
 
     const invalid = createRouterHarness({ body: { experiments: { taskforce: "no" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
@@ -266,7 +266,7 @@ describe("global settings routes", () => {
     await legacyDisk.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(legacyDisk.writes[1]?.status).toBe(200);
     expect(legacyDisk.writes[1]?.body).toMatchObject({ state: { experiments: { commandBoard: true } } });
-    expect(legacyDisk.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true, theWorld: false });
+    expect(legacyDisk.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true });
 
     const invalid = createRouterHarness({ body: { experiments: { commandBoard: "yes" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
@@ -274,18 +274,25 @@ describe("global settings routes", () => {
     expect(invalid.updateCalls).toBe(0);
   });
 
-  it("keeps The World experiment off by default, preserves opt-in across partial saves, and still answers the fleet lead's World with this Console's folder sizes", async () => {
-    expect(DEFAULT_EXPERIMENT_SETTINGS.theWorld).toBe(false);
-    expect(sanitizeConsoleSettingsData({ version: 1, general: {} }).general?.experiments).toBeUndefined();
-
-    const settings = createRouterHarness({ body: { experiments: { theWorld: true } } });
+  it("ignores legacy World opt-outs without storing the retired switch", async () => {
+    const legacy = { ...DEFAULT_EXPERIMENT_SETTINGS, theWorld: false };
+    const settings = createRouterHarness({ general: { experiments: legacy }, body: { experiments: { theWorld: false } } });
     await settings.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(settings.writes[0]?.body).toMatchObject({ experiments: { theWorld: false } });
+    expect(settings.writes[0]?.body).toMatchObject({ experiments: { theWorld: true } });
 
+    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[1]?.body).toMatchObject({ state: { experiments: { theWorld: true } } });
+    expect(settings.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true });
+
+    const invalidWorld = createRouterHarness({ body: { experiments: { theWorld: "yes" } } });
+    await invalidWorld.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(invalidWorld.writes[0]?.status).toBe(400);
+  });
+
+  it("answers the fleet lead's World with this Console's folder sizes", async () => {
     let listedCount = 0;
     const worldWrites: WriteJsonCall[] = [];
     const worldFeature = createTheWorldFeature({
-      isEnabled: () => settings.currentGeneral()?.experiments?.theWorld === true,
       listCommodoreTheaters: () => {
         listedCount += 1;
         return [];
@@ -310,20 +317,6 @@ describe("global settings routes", () => {
     await metricsRoute.handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_METRICS_PATH });
     expect(worldWrites[0]?.status).toBe(200);
     expect(listedCount).toBe(1);
-
-    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(settings.writes[1]?.status).toBe(200);
-    expect(settings.currentGeneral()?.experiments?.theWorld).toBe(true);
-
-    // Partial experiment updates that omit `theWorld` must not reset the opted-in value.
-    settings.setBody({ experiments: { taskforce: true } });
-    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(settings.writes[2]?.status).toBe(200);
-    expect(settings.currentGeneral()?.experiments?.theWorld).toBe(true);
-
-    const invalidWorld = createRouterHarness({ body: { experiments: { theWorld: "yes" } } });
-    await invalidWorld.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(invalidWorld.writes[0]?.status).toBe(400);
     worldFeature.dispose();
   });
 

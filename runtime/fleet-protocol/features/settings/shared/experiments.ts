@@ -50,7 +50,7 @@ export interface ConsoleExperimentSettings {
   readonly taskforce: boolean;
   /** 옛 클라이언트·플러그인 응답 호환 필드. 플로우(지휘판)는 상시 제공하며 옛 false 값도 true로 해석한다. */
   readonly commandBoard: boolean;
-  /** 더 월드(The World) — 3D 초원 마을 인터페이스. 옵트인이며 기본 꺼짐이다. */
+  /** 옛 클라이언트·플러그인 응답 호환 필드. 더 월드는 상시 제공하며 옛 false 값도 true로 해석한다. */
   readonly theWorld: boolean;
   /** 옛 클라이언트 응답 호환 필드. 제독은 상시 제공하며 옛 false 값도 true로 해석한다. */
   readonly admiral: boolean;
@@ -75,7 +75,7 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
   commodoreEffort: COMMODORE_DEFAULT_SELECTION.effort,
   taskforce: true,
   commandBoard: true,
-  theWorld: false,
+  theWorld: true,
   admiral: true,
 };
 
@@ -123,7 +123,7 @@ export function resolveExperimentSettings(value: unknown): ConsoleExperimentSett
     commodoreEffort: COMMODORE_DEFAULT_SELECTION.effort,
     taskforce: true,
     commandBoard: true,
-    theWorld: record.theWorld === true,
+    theWorld: true,
     admiral: true,
   };
 }

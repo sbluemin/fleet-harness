@@ -59,7 +59,7 @@ function fleet() {
 }
 
 const registry = partialFeatureRegistry({
-  theWorld: { isEnabled: () => false, subscribeEnabled: () => () => undefined, isActive: () => false, subscribeActive: () => () => undefined, getContext: () => "console", subscribeContext: () => () => undefined } as never,
+  theWorld: { isActive: () => false, subscribeActive: () => () => undefined, getContext: () => "console", subscribeContext: () => () => undefined } as never,
   objectiveRecordClusters: { get: () => NO_CLUSTERS, subscribe: () => () => undefined } as never,
 });
 

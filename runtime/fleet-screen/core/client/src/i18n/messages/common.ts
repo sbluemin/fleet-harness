@@ -42,7 +42,6 @@ export const commonEn = {
   "common.error.notFound": "Not found",
   "common.error.unauthorized": "Unauthorized",
   "common.error.internal": "Internal server error",
-  "common.experimental": "Experimental",
   // 실행 종류 옆에 늘 보이는 짧은 설명. 긴 설명 문장은 항목을 짚었을 때만 펼친다.
   "launchVariants.effort.track": "Reasoning effort",
   "launchVariants.effort.auto": "AUTO",
@@ -95,7 +94,6 @@ export const commonKo: Record<keyof typeof commonEn, string> = {
   "common.error.notFound": "찾을 수 없어요",
   "common.error.unauthorized": "권한이 없어요",
   "common.error.internal": "서버 내부 오류가 났어요",
-  "common.experimental": "실험",
   "launchVariants.effort.track": "추론 강도",
   "launchVariants.effort.auto": "자동",
   "launchVariants.effort.autoValue": "자동 — 모델 자체 기본값",

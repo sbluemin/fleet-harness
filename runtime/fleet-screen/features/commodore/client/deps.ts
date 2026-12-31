@@ -33,8 +33,6 @@ export interface CommodoreClientDeps {
   readonly mobileActions?: CommodoreMobileActions;
   /** 콘솔 태스크포스 헤더에서 더 월드 원탁으로 이어가기 위한 선택 포트. */
   readonly worldRoundtable?: {
-    readonly isEnabled: () => boolean;
-    readonly subscribeEnabled: (listener: () => void) => () => void;
     readonly openTaskforce: (taskforceId: string) => void;
   };
 }

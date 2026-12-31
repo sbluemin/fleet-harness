@@ -54,7 +54,7 @@ Close the app window and Admiral stays on your desktop. Press `Option+Shift+M` o
 
 ## The World
 
-The World shows your Commodores in a 3D village. Turn it on in **Settings → Experiments**.
+Open **The World** from the sidebar to see your Commodores in a 3D village.
 
 ## Terminal commands
 

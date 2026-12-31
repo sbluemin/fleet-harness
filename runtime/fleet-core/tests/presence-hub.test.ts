@@ -554,7 +554,7 @@ describe("presence real WebSocket boundary", () => {
     }
   });
 
-  it("gates The World room/mailbox targets and signposts on experiments.theWorld and live entities, and invalidates on disable", async () => {
+  it("limits World presence to known rooms, mailboxes and live signposts", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-presence-world-ws-"));
     liveTempDirs.push(dir);
     const server = createConsoleServer({
@@ -566,14 +566,6 @@ describe("presence real WebSocket boundary", () => {
     const endpoint = await server.start({ dir, lockFile: path.join(dir, "console.lock") });
     const origin = new URL(endpoint).origin;
 
-    const putTheWorld = async (enabled: boolean) => {
-      const res = await fetch(`${origin}/api/v1/settings/global`, {
-        method: "PUT",
-        headers: { Origin: origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ experiments: { theWorld: enabled } }),
-      });
-      expect(res.status).toBe(200);
-    };
     const createCommodore = async (alias: string) => {
       const res = await fetch(`${origin}/api/v1/commodore/create`, {
         method: "POST",
@@ -595,31 +587,6 @@ describe("presence real WebSocket boundary", () => {
           .map((f) => f.data as { devices: unknown[] })
           .find((d) => d.devices.length === 2),
       );
-
-      // Default `experiments.theWorld === false` must fail closed on both world targets.
-      desktop.ws.send(JSON.stringify({
-        event: PRESENCE_EVENTS.activity,
-        data: { v: 1, seq: 1, surface: "world", target: "world:main", mode: "viewing" },
-      }));
-      browser.ws.send(JSON.stringify({
-        event: PRESENCE_EVENTS.activity,
-        data: { v: 1, seq: 1, surface: "world", target: "mailbox:main", mode: "viewing" },
-      }));
-      // Follow with a known-allowed target to flush ordering before asserting denials.
-      desktop.ws.send(JSON.stringify({
-        event: PRESENCE_EVENTS.activity,
-        data: { v: 1, seq: 2, surface: "flow", target: "board:unified", mode: "viewing" },
-      }));
-      await waitFor(() =>
-        browser.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "board:unified"),
-      );
-      expect(browser.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "world:main")).toBe(false);
-      expect(desktop.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "mailbox:main")).toBe(false);
-
-      // Enable `experiments.theWorld`: allow only `world:main` / `mailbox:main` and verified signposts.
-      await putTheWorld(true);
-      desktop.frames.length = 0;
-      browser.frames.length = 0;
 
       // Unknown room and mailbox IDs remain denied.
       desktop.ws.send(JSON.stringify({
@@ -697,32 +664,15 @@ describe("presence real WebSocket boundary", () => {
         data: { v: 1, seq: 5, surface: "world", target: "mailbox:main", anchor: "signpost:guild-hall", point: { u: 0.5, v: 0.5 } },
       }));
 
-      // Disabling `experiments.theWorld` immediately invalidates active `world:main` & `mailbox:main`.
-      desktop.frames.length = 0;
-      browser.frames.length = 0;
-      await putTheWorld(false);
-
+      // A following activity on the same connection confirms delivery order.
+      browser.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 6, surface: "flow", target: "board:unified", mode: "viewing" },
+      }));
       await waitFor(() =>
-        browser.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { mode?: string }).mode === "idle"),
-      );
-      await waitFor(() =>
-        desktop.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { mode?: string }).mode === "idle"),
+        desktop.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "board:unified"),
       );
       expect(desktop.frames.some((f) => f.event === PRESENCE_EVENTS.click && (f.data as { target?: string }).target === "mailbox:main")).toBe(false);
-
-      // Re-entering `world:main` after disable is denied.
-      desktop.ws.send(JSON.stringify({
-        event: PRESENCE_EVENTS.activity,
-        data: { v: 1, seq: 10, surface: "world", target: "world:main", mode: "viewing" },
-      }));
-      desktop.ws.send(JSON.stringify({
-        event: PRESENCE_EVENTS.activity,
-        data: { v: 1, seq: 11, surface: "flow", target: "board:unified", mode: "viewing" },
-      }));
-      await waitFor(() =>
-        browser.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "board:unified"),
-      );
-      expect(browser.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "world:main")).toBe(false);
     } finally {
       desktop.ws.close();
       browser.ws.close();

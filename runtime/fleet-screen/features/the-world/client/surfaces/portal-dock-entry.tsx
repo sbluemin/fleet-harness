@@ -147,23 +147,8 @@ function resolveInitialActorId(deps: TheWorldCoreDeps): string | null {
 
 /**
  * 데스크톱 왼쪽 사이드바 상단(「목표」 행 바로 아래)에 장착되는 「더 월드」 진입 버튼.
- * 실험 기능(`experiments.theWorld`)이 꺼져 있으면 아무것도 그리지 않고 스냅샷 구독도 생략한다.
  */
 export function PortalDockEntry({
-  deps,
-  compact = false,
-  locale,
-}: {
-  readonly deps: TheWorldCoreDeps;
-  readonly compact?: boolean | undefined;
-  readonly locale?: ConsoleLocale | undefined;
-}) {
-  const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
-  if (!enabled) return null;
-  return <PortalDockEntryContent deps={deps} compact={compact} locale={locale} />;
-}
-
-function PortalDockEntryContent({
   deps,
   compact = false,
   locale,

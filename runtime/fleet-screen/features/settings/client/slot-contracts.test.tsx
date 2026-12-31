@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DesktopCompanionControls, FontSlot } from "../../../slots/index.js";
+import type { FontSlot } from "../../../slots/index.js";
 import { mountScreen } from "../../../core/client/src/app/mount-screen.js";
 import {
   bindScreenSlotsForTest,
@@ -33,7 +33,6 @@ import {
   type DeviceFontsState,
   type DeviceFontsUi,
 } from "./device-fonts.js";
-import { ExperimentsSection } from "./experiments-section.js";
 import { hydrateGlobalSettings, setGlobalSettingsField } from "./global-settings-store.js";
 import {
   browserSettingsSectionVisible,
@@ -631,38 +630,6 @@ describe("settings slot contracts (B2)", () => {
     // Contract 6.5: neither remote server ever receives /api/v1/system-fonts.
     expect(serverA.requests.filter((req) => req.url.includes("/api/v1/system-fonts"))).toEqual([]);
     expect(serverB.requests.filter((req) => req.url.includes("/api/v1/system-fonts"))).toEqual([]);
-  });
-
-  it("keeps Desktop Companion out of Experiments", async () => {
-    const baseSettings = {
-      language: "ko",
-      experiments: { computerUse: false, computerUseRemotePreview: false, commandBoard: false, theWorld: false },
-    } as unknown as GlobalSettingsState;
-    const makeCompanion = (enabledInitial: boolean): DesktopCompanionControls => ({
-      enabled: createFakeSlotValue(enabledInitial),
-      alwaysOn: true,
-      setEnabled: vi.fn(),
-      enter: vi.fn(),
-    });
-
-    container = document.createElement("div");
-    document.body.append(container);
-    root = createRoot(container);
-
-    // Experiments no longer contains a Desktop Companion toggle row.
-    const desktopCompanion = makeCompanion(true);
-    const desktopFake = createFakeScreenSlots();
-    const desktopSlots = {
-      ...desktopFake.slots,
-      shell: { ...desktopFake.slots.shell, companion: desktopCompanion },
-    };
-    cleanups.push(bindScreenSlotsForTest(desktopSlots));
-
-    act(() => {
-      root!.render(<ExperimentsSection state={baseSettings} saving={false} />);
-    });
-    expect(container.querySelector("[data-companion-sub-row]")).toBeNull();
-    expect(container.querySelector("[data-the-world-row]")).not.toBeNull();
   });
 
   it("syncs global settings language changes to device storage and slots.shell.setLocale even when a device locale was already persisted", async () => {

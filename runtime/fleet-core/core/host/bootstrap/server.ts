@@ -676,7 +676,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const WORLD_PRESENCE_MAILBOX_ID = "main";
   const WORLD_STATIC_SIGNPOSTS = new Set(["guild-hall", "roundtable", "campfire", "notice-board"]);
   let theWorldPresenceMounted = false;
-  let theWorldPresenceEnabled = false;
   function isLivePresenceCommodore(id: string): boolean {
     return Boolean(ownership && !ownership.isDeleting(id) && ownership.entities.ids().includes(id));
   }
@@ -689,7 +688,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       context.isLive()
       && context.access !== "monitoring"
       && theWorldPresenceMounted
-      && theWorldPresenceEnabled
       && Boolean(ownership)
     );
   }
@@ -1607,11 +1605,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     writeJson,
     onExperimentsChanged: async (next) => {
       if (!next.computerUse) await computerUse.stop();
-      theWorldPresenceEnabled = next.theWorld === true;
-      if (!theWorldPresenceEnabled) {
-        presenceHub.invalidateTarget(`world:${WORLD_PRESENCE_ROOM_ID}`);
-        presenceHub.invalidateTarget(`mailbox:${WORLD_PRESENCE_MAILBOX_ID}`);
-      }
       // 호스트가 원격 보내기를 끄면 원격에 나간 장과 기다리던 요청을 바로 거둔다.
       syncRemotePreview();
       for (const listener of experimentListeners) listener(next);
@@ -3757,7 +3750,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       };
       let knownTheWorldTheaterPaths = collectTheWorldTheaterPaths();
       const theWorldFeature = createTheWorldFeature({
-        isEnabled: () => readExperimentSettings(consoleSettingsStore).theWorld === true,
         consoleDataDir: durablePaths.dir,
         events: consoleFeaturePorts.events,
         listCommodoreTheaters: (commodoreId) => {
@@ -3793,12 +3785,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           knownTheWorldTheaterPaths = currentPaths;
         }
       });
-      theWorldPresenceEnabled = readExperimentSettings(consoleSettingsStore).theWorld === true;
       theWorldPresenceMounted = true;
       featureCleanupCallbacks.add(() => {
         unsubscribeTheWorldTheaters();
         theWorldPresenceMounted = false;
-        theWorldPresenceEnabled = false;
         presenceHub.invalidateTarget(`world:${WORLD_PRESENCE_ROOM_ID}`);
         presenceHub.invalidateTarget(`mailbox:${WORLD_PRESENCE_MAILBOX_ID}`);
         theWorldFeature.dispose();

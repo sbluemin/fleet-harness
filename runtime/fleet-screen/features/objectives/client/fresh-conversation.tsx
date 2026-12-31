@@ -1,7 +1,7 @@
 import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "./voyage-criteria.js";
 import { objectiveProgress, runsWithoutMissions } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "./swarm-glyph.js";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
@@ -80,13 +80,7 @@ function FreshWorldQuestAction({
   readonly language: "en" | "ko";
 }) {
   const world = useSyncExternalStore(subscribeFreshWorldObjective, () => worldObjectivePort, () => undefined);
-  const subscribeEnabled = useCallback(
-    (listener: () => void) => (world ? world.subscribeEnabled(listener) : () => {}),
-    [world],
-  );
-  const readEnabled = useCallback(() => (world ? world.isEnabled() : false), [world]);
-  const enabled = useSyncExternalStore(subscribeEnabled, readEnabled, () => false);
-  if (!world || !enabled) return null;
+  if (!world) return null;
   const t = getT(language);
   const label = t("objectives.world.openQuest");
   const aria = t("objectives.world.openQuestAria", { title });

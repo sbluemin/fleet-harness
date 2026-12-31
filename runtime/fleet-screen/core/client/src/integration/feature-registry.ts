@@ -25,7 +25,7 @@ import { currentAvatarFuzz } from "../../../../features/character/portrait/mongl
 import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/taskforce.js";
-import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
+import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
 import { onWorldExitToConsole } from "../../../../features/the-world/client/world-store.js";
 import {
@@ -37,7 +37,7 @@ import { getConversationSubject } from "../../../../features/workbench/client/co
 import { getConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { getConversationMachine } from "../runtime/conversation-machine.js";
-import { findServer, followFleetLead, getFleetLead } from "../runtime/fleet.js";
+import { findServer, getFleetLead } from "../runtime/fleet.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { keepFleetRosters } from "./fleet-machines.js";
 import { createFleetClusters, createFleetCommodoreHost, createWorldFleetPort, homeOfObjective, installWorldFleet, readFleetCommodores, readFleetObjectiveRecords, readFleetObjectiveRuntime, sendToWorldCommodore, sendToWorldObjective, subscribeFleetCommodores, subscribeFleetObjectiveRecords } from "./world-fleet.js";
@@ -81,9 +81,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   const fleetClusters = createFleetClusters(objectiveRecordClusters);
   const activeObjectiveId = (): string | null => getServerConsoleState(getConversationMachine()).activeObjectiveId;
   const theWorld = createTheWorldClient({
-    // 월드는 함대에 하나라 대표의 설정을 따른다.
-    isEnabled: () => getGlobalSettingsStoreState(getFleetLead()).state?.experiments.theWorld === true,
-    subscribeEnabled: (listener) => followFleetLead((lead) => subscribeGlobalSettings(listener, lead)),
     fleet: createWorldFleetPort(fleetClusters),
     commodore: createFleetCommodoreHost(commodore.host),
     readCommodores: readFleetCommodores,
@@ -275,8 +272,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         installWorldFleet(async (server) => (await import("./world-bridge.js")).ensureMachineMetrics(server)),
         installConsoleExecution(deps),
         admiral.install({ models: deps.models }),
-        commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }),
-        objectives.install({ consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }),
+        commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { openTaskforce: theWorld.enterTaskforceRoundtable } }),
+        objectives.install({ consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { openObjective: theWorld.enterObjectiveQuest } }),
         installQuotaClient({ settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
       ];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };

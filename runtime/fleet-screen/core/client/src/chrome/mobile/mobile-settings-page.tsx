@@ -204,7 +204,7 @@ export function MobileSettingsPage() {
     return () => controller.abort();
   }, [lead]);
 
-  const pluginSections = collectPluginSettingsSections(registry.providers, locale, t, "mobile");
+  const pluginSections = useMemo(() => collectPluginSettingsSections(registry.providers, locale, t, "mobile"), [registry.providers, locale, t]);
   const open = (id: MobileSectionId) => {
     const entry: MobileSettingsLocationState = { mobileSettingsEntry: true };
     navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { state: entry });
@@ -297,11 +297,11 @@ export function MobileSettingsPage() {
 
   const coreKeywords = useMemo(() => {
     const map = new Map<string, readonly string[]>();
-    for (const section of buildCoreSettingsSections(t, state)) {
+    for (const section of buildCoreSettingsSections(t, state, false, pluginSections)) {
       map.set(section.id, [section.label, ...section.entries]);
     }
     return map;
-  }, [t, state]);
+  }, [t, state, pluginSections]);
 
   if (active !== null) {
     const detailError = !LOCAL_IDS.has(active.id) && isDisplaySettingsSection(active.id as SettingsSectionId)
@@ -571,8 +571,10 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
     // 원격 접속은 실험 기능에서 승격되어 자기 행으로 선다 — 데스크톱의 「원격 접속」 범주와 같은 섹션(connectivity)을 연다.
     // 원격이 실리지 않은 콘솔(원격 세션)에는 포트만 남으므로 이름도 「연결」이다.
     { id: "connectivity", title: state?.remoteAccess === undefined ? t("settings.core.connectivity.label") : t("settings.remote.title"), value: null, icon: <MobileIcon name="remote" /> },
-    { id: "experiments", title: t("settings.core.experiments.label"), value: describeExperiments(state, t), valueInline: true, icon: <MobileIcon name="flask" /> },
   );
+  if (pluginSections.some((section) => section.group === "experiments")) {
+    use.push({ id: "experiments", title: t("settings.core.experiments.label"), value: null, icon: <MobileIcon name="flask" /> });
+  }
   const appVersion = appearance.appVersion;
   const appSuffix = appVersion ? ` · ${t("mobile.settings.appVersion")} ${appVersion}` : "";
   const versionRow = (): MobileSettingsRow => {
@@ -593,19 +595,5 @@ function languageLabel(state: GlobalSettingsState, t: (key: CoreMessageKey) => s
   // 자동이면 지금 풀린 언어를 괄호로 덧붙인다 — 「자동(한국어)」.
   if (state.language === "auto") return `${locale === "ko" ? "자동" : "Auto"}(${locale === "ko" ? t("settings.language.ko") : t("settings.language.en")})`;
   return state.language === "ko" ? t("settings.language.ko") : t("settings.language.en");
-}
-
-/**
- * remoteAccess가 실리지 않은 콘솔은 그 기능을 아예 갖고 있지 않다 — 데스크톱이 카드를 세우지
- * 않는 것과 같은 읽기로, 폰도 포트만 말한다.
- */
-/**
- * 「실험 기능」 행의 보조 줄 — 켜진 실험 기능의 개수(시안 S-47: 「{n}개 켜짐」, 하나도 없으면 「꺼짐」).
- * 세는 것은 이 페이지의 켬/끔 기능(컴퓨터 사용)이다.
- */
-function describeExperiments(state: GlobalSettingsState | null, t: (key: CoreMessageKey, params?: Record<string, string | number>) => string): string | null {
-  if (state === null) return null;
-  const on = [state.experiments.computerUse].filter(Boolean).length;
-  return on === 0 ? t("mobile.settings.off") : t("mobile.settings.experimentsOn", { count: on });
 }
 

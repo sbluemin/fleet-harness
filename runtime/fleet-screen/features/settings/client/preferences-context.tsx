@@ -28,7 +28,7 @@ export interface SettingsRowProps {
   readonly helpTip?: React.ReactNode;
   /** 모바일 설정 행의 앞 아이콘. 데스크톱은 그리지 않는다. */
   readonly icon?: React.ReactNode;
-  /** 제목 바로 뒤의 배지 — 보통 `<ExperimentalBadge>` 노드. */
+  /** 제목 바로 뒤의 배지. */
   readonly badge?: React.ReactNode;
   /** 지금 쓸 수 없는 행. 모바일은 행 전체를 흐리게 하고 누름을 막는다 — 컨트롤의 `disabled`는 호출부가 따로 준다. 이유 문장은 `hint` 끝에 붙인다. */
   readonly disabled?: boolean;
@@ -104,10 +104,6 @@ export interface SettingsSliderProps {
 
 export function defineSettingsSection(descriptor: SettingsSectionDescriptor): SettingsSectionDescriptor {
   return descriptor;
-}
-
-export function ExperimentalBadge({ children }: { readonly children: React.ReactNode }): React.ReactElement {
-  return <span className="experimental-badge">{children}</span>;
 }
 
 /**

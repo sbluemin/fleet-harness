@@ -34,7 +34,7 @@
 .settings-pane :is(.global-settings-row-text, .fc-settings-row__copy) { flex: 1 1 170px; min-width: 0; max-width: none; gap: 2px; }
 .settings-pane :is(.global-settings-resp-title, .fc-settings-row__label) { font-size: var(--t-base); font-weight: var(--weight-regular); letter-spacing: 0; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .settings-pane :is(.global-settings-help, .fc-settings-row__hint) { font-size: var(--t-sm); line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
-.settings-pane :is(.fc-settings-row__control, .experiments-row-controls) { flex: 0 1 auto; min-width: 0; max-width: 100%; width: auto; margin-left: auto; justify-content: flex-end; gap: 8px; }
+.settings-pane .fc-settings-row__control { flex: 0 1 auto; min-width: 0; max-width: 100%; width: auto; margin-left: auto; justify-content: flex-end; gap: 8px; }
 /* 코어의 한 행짜리 카드도 같은 그룹 면으로 선다. 제목이 있는 카드는 제목 아래부터 면을 잇는다. */
 .settings-pane .global-settings-card > .global-settings-row { background: var(--surface-panel); border: 1px solid var(--hairline); border-radius: var(--radius-md); }
 .settings-pane .global-settings-card > .global-settings-row + .global-settings-row { margin-top: -8px; border-top: 1px solid var(--hairline); border-top-left-radius: 0; border-top-right-radius: 0; }
@@ -127,7 +127,7 @@
 .settings-device-fonts-button[aria-disabled="true"] { cursor: progress; opacity: var(--control-disabled-opacity); }
 @container (max-width: 380px) {
   .settings-pane .settings-font-controls { flex-wrap: wrap; }
-  .settings-pane :is(.fc-settings-row__control, .experiments-row-controls) { flex-wrap: wrap; }
+  .settings-pane .fc-settings-row__control { flex-wrap: wrap; }
 }
 
 /* grid의 auto 트랙은 긴 API 그룹 이름의 min-content 폭을 부모 밖으로 밀 수 있다.
