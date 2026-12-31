@@ -508,4 +508,8 @@
   /* 접은 폰에서는 개수를 빼야 세 탭이 한 줄에 선다. 개수는 아래 묶음 제목이 말한다. */
   [data-host-surface="mobile-sheet"] .commodore-plugins-tab { padding: 0 8px; }
   [data-host-surface="mobile-sheet"] .commodore-plugins-tab-count { display: none; }
+  /* 모두 갱신·새로고침·마켓플레이스 추가가 한 줄에 선다. */
+  [data-host-surface="mobile-sheet"] .commodore-stage-toolbar { gap: 8px 4px; }
+  [data-host-surface="mobile-sheet"] .commodore-stage-toolbar .fc-btn { padding-inline: 10px; }
+  [data-host-surface="mobile-sheet"] .commodore-stage-toolbar > .commodore-stage-icon { width: 34px; }
 }
