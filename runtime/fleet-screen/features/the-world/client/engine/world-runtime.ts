@@ -955,6 +955,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       depthBuffer: true,
     });
     const composer = new EffectComposer(renderer, msaaTarget);
+    // 장면과 블룸은 모두 readBuffer에 그린다. 예열에 쓰는 타깃을 그 자리에 놓아
+    // 반대쪽 복제본에는 멀티샘플 색·깊이 버퍼를 할당하지 않는다.
+    composer.swapBuffers();
     const renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
     const bloomPass = new UnrealBloomPass(
@@ -966,6 +969,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     bloomPass.enabled = true;
     composer.addPass(bloomPass);
     const outputPass = new OutputPass();
+    // 마지막 패스는 화면에 직접 내보내므로 다음 프레임에도 같은 타깃을 쓴다.
+    outputPass.needsSwap = false;
     composer.addPass(outputPass);
     composer.setSize(w, h);
     bloomPipeline = { msaaTarget, composer, renderPass, bloomPass, outputPass };
@@ -5689,7 +5694,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       bloomPipeline.renderPass.dispose();
       bloomPipeline.bloomPass.dispose();
       bloomPipeline.outputPass.dispose();
-      bloomPipeline.msaaTarget.dispose();
       bloomPipeline.composer.dispose();
       bloomPipeline = null;
     }
