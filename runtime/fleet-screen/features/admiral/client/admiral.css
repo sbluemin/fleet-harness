@@ -1930,11 +1930,10 @@ p.admiral-line-body { margin: 0; }
   overflow-wrap: anywhere;
 }
 
-.admiral-conversation-shell[data-compact] .admiral-delegation-actions { flex-wrap: wrap; }
-.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn,
-.admiral-request > summary {
+.admiral-conversation-shell[data-compact] .admiral-delegation-actions { flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn {
   min-height: 40px;
-  background: var(--surface-panel-raised);
+  background: var(--control-rest);
   color: var(--text-primary);
   border-radius: var(--radius-md);
 }
@@ -1942,9 +1941,32 @@ p.admiral-line-body { margin: 0; }
 .admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn:disabled { color: var(--text-tertiary); cursor: default; }
 .admiral-conversation-shell[data-compact] .admiral-delegation-drill-btn:enabled:is(:hover, :focus-visible),
 .admiral-request > summary:is(:hover, :focus-visible) { background: var(--wash-selected); }
-.admiral-request { color: var(--text-secondary); font-size: var(--t-sm); }
-.admiral-request > summary { padding: 10px; cursor: pointer; }
-.admiral-request > div { white-space: pre-wrap; }
+/* 요청 펼침 줄은 위임 부제와 같은 글자 축에 서고, 브라우저 기본 세모 대신 꺾쇠가 열림을 말한다. */
+.admiral-request { padding-inline-start: 20px; color: var(--text-secondary); font-size: var(--t-sm); }
+.admiral-request > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 40px;
+  margin-inline-start: -8px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  list-style: none;
+  cursor: pointer;
+}
+.admiral-request > summary::-webkit-details-marker { display: none; }
+.admiral-request > summary > svg { flex: none; width: 12px; height: 12px; }
+.admiral-request[open] > summary > svg { transform: rotate(90deg); }
+.admiral-request > div { padding-bottom: 6px; white-space: pre-wrap; }
+
+/* 폰의 둥근 입력창 규칙보다 앞서, 질문 칸 바로 아래에서는 위쪽 모서리를 펴 한 몸으로 맞물린다. */
+:root[data-view-mode="mobile"] .mobile-admiral-chat .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:not(:has(> .admiral-composer-ring)) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
 
 .admiral-mobile-approval-flow {
   width: 100%;

@@ -20,6 +20,7 @@ import type { ConversationParticipant, ConversationSpeaker } from "../../executi
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
 import { OpenUIEntityAvatarContext } from "../../execution/client/agent/openui-boundary.js";
 import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
+import { ChevronGlyph } from "@fleet-console/ui/react";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workbench/client/conversation/conversation-composer-focus.js";
 import { ConversationDockHost, useConversationDockHeight } from "../../workbench/client/conversation/conversation-dock-height.js";
 import { useAvatarToneOf } from "../../commodore/client/avatars/avatar-accent.js";
@@ -246,7 +247,7 @@ function AdmiralDelegationEntry({
       </div>
       {compact && liveDelegation?.request ? (
         <details className="admiral-request">
-          <summary>{t("admiral.conversation.request")}</summary>
+          <summary>{t("admiral.conversation.request")}<ChevronGlyph direction="right" /></summary>
           <div>{liveDelegation.request}</div>
         </details>
       ) : null}
