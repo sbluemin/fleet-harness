@@ -771,7 +771,7 @@
 [data-host-surface="mobile-sheet"] .taskforce-details { padding: 0 0 16px; }
 /* 바탕이 흰 시트에서 옅은 하늘색 글자는 묻힌다 — 같은 시트의 다른 행동과 같은 글자색을 쓴다. */
 [data-host-surface="mobile-sheet"] .commodore-theaters-add { min-height: 44px; color: var(--m-text); font-size: var(--m-fs-secondary); }
-[data-host-surface="mobile-sheet"] .commodore-theaters-add > .objectives-plus { color: inherit; }
+[data-host-surface="mobile-sheet"] .commodore-theaters-add > .objectives-row-ic.objectives-plus { color: inherit; }
 
 /* 새 태스크포스 — 폰에서는 시트다. 입력은 가운데서 굴러가고 만들기 줄은 바닥에 남는다. */
 .taskforce-create-sheet .mobile-sheet-body { padding: 0; overflow: hidden; }
