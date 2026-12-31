@@ -5,6 +5,19 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.393.0] - 2026-12-31
+
+### fleet-desktop
+
+#### Added
+- Resize Flow on the desktop by dragging any edge or corner. It opens larger than before, keeps its shape and remembers your size.
+- See a dot on a taskforce standing on the desktop when it has replies you have not read.
+- Take a taskforce out to the desktop from its sidebar menu, just like a Commodore. Its members' faces stand together wherever you drag them, and pressing them opens the taskforce so you can read and reply without the Console.
+
+#### Changed
+- The chat beside the desktop starts wider. Drag the line in the middle to divide the space between the chat and the work panel, or drag the left edge to resize the chat. Both widths are remembered separately from the Console.
+- Right-click menus on the desktop no longer repeat Chat and Console, which appear when you point at the Admiral, a Commodore or a taskforce.
+
 ## [1.392.0] - 2026-12-31
 
 ### fleet-console
