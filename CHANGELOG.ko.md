@@ -5,6 +5,14 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.393.1] - 2026-12-31
+
+### fleet-desktop
+
+#### Fixed
+- Claude Code가 없을 때 나오는 「설치 방법」을 누르면 다시 브라우저에서 설치 안내가 열립니다.
+- 바탕화면에 꺼낸 단체방의 얼굴이 움직임을 「가만히」로 두면 멈춰 있던 문제를 고쳤습니다.
+
 ## [1.393.0] - 2026-12-31
 
 ### fleet-desktop
