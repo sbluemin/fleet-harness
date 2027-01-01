@@ -2,6 +2,7 @@ import type http from "node:http";
 
 import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
+import { conversationSearchPlainText } from "@fleet-console/openui/prune";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { z } from "zod";
 
@@ -83,7 +84,7 @@ function displayLines(entries: readonly ConversationSearchEntry[], group: boolea
       text = entry.questions?.map((q) => [q.text, ...q.options].join(" · ")).join("\n");
     } else if (group || entry.kind === "message" || entry.kind === "text") {
       text = entry.text
-        ? referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title })))
+        ? conversationSearchPlainText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))))
         : undefined;
     }
     if (!text) continue;

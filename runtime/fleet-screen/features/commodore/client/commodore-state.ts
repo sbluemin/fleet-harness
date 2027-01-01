@@ -1217,12 +1217,27 @@ export function useCommodoreRecovery(id: string) {
   return useCommodoreSelector(bucket => bucket.recovery.get(id), id);
 }
 
-export function useCommodoreNeedsRetry(id: string | null): boolean {
-  return useCommodoreSelector(bucket => {
-    if (!id || bucket.recovery.has(id)) return false;
+export function useCommodoreRetryPhase(id: string | null): "needed" | "retrying" | null {
+  return useCommodoreSelector((bucket) => {
+    if (!id || bucket.recovery.has(id)) return null;
     const run = bucket.theaters.get(id)?.view?.run;
-    return (run?.phase === "error" || run?.phase === "retrying") && !!run.failedMessage;
+    if (!run?.failedMessage) return null;
+    if (run.phase === "retrying") return "retrying";
+    if (run.phase === "error") return "needed";
+    return null;
   }, id);
+}
+
+export function useCommodoreRetryWakeAt(id: string | null): number | undefined {
+  return useCommodoreSelector((bucket) => {
+    if (!id || bucket.recovery.has(id)) return undefined;
+    const run = bucket.theaters.get(id)?.view?.run;
+    return run?.phase === "retrying" && run.failedMessage ? run.nextWakeAt : undefined;
+  }, id);
+}
+
+export function useCommodoreNeedsRetry(id: string | null): boolean {
+  return useCommodoreRetryPhase(id) === "needed";
 }
 
 // 같은 서버·사령관의 모든 화면에서 재시도와 건너뛰기를 한 번에 하나만 보낸다.

@@ -1,6 +1,6 @@
 import { openObjectiveSearch } from "../../../core/client/src/integration/store.js";
-import { shortcutCommandLabel } from "../../../core/client/src/integration/shortcut-bindings.js";
 import { useCommodoreList } from "../../commodore/client/commodore-list.js";
+import { computerUseNotice, useComputerUseStatus } from "../../computer-use/client/use-computer-use-status.js";
 import { searchDestinations } from "./search-destinations.js";
 import { ArchiveGlyph } from "../../objectives/client/archive/archive-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -202,6 +202,9 @@ function SettingsModal({ section, reveal, returnConversationId }: {
 
   const hasRemoteAccess = state === null || state.remoteAccess !== undefined;
   const hasCompanion = slots?.shell.companion != null;
+  const { status: computerUseStatus } = useComputerUseStatus(getFleetLead(), 0);
+  const computerUseNoticeKey = computerUseNotice(computerUseStatus);
+  const hasComputerUse = computerUseNoticeKey !== "unmanaged" && computerUseNoticeKey !== "unsupported";
 
   const owners = useCommodoreList();
   const destinations = useMemo(() => searchDestinations(locale, owners), [locale, owners]);
@@ -215,15 +218,15 @@ function SettingsModal({ section, reveal, returnConversationId }: {
       objectiveRecordKinds: registry.objectiveRecordKinds,
       hasRemoteAccess,
       hasCompanion,
+      hasComputerUse,
     })],
-    [destinations, t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion],
+    [destinations, t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion, hasComputerUse],
   );
 
-  // 검색칸 안에 서는 짧은 표기 — 조합을 지웠거나 길게 바꿨으면 낱말로 대신해 입력 자리를 지킨다.
-  const findShortcut = shortcutCommandLabel("console.search-objectiveRecords");
-  const findText = locale === "ko" ? "찾기" : "Find";
-  const findLabel = `${findShortcut} ${findText}`.trim();
-  const findHint = findShortcut !== "" && findShortcut.length <= "Ctrl+K".length ? findShortcut : findText;
+  // 설정 모달이 열린 동안은 전역 검색 단축키를 막으므로, 키 표기 대신 동작 이름으로 보여 준다.
+  const findText = locale === "ko" ? "전체 찾기" : "Find all";
+  const findLabel = locale === "ko" ? "전체 찾기 열기" : "Open global search";
+  const findHint = findText;
 
   const trimmed = query.trim();
   const isSearching = trimmed !== "";
@@ -287,6 +290,15 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     setRevealRequest({ seq: revealSeqRef.current, sectionId: activeId, itemId: reveal.itemId });
     // activeId 가 바뀔 때마다 다시 부르지 않는다 — 같은 seq 는 한 번만 펼친다.
   }, [reveal?.seq]);
+
+  // 좁은 가로 탭 줄에서 검색 이동 등으로 바뀐 활성 탭이 화면 안에 보이도록 스크롤한다.
+  useEffect(() => {
+    if (isSearching) return;
+    const activeTab = navRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (typeof activeTab?.scrollIntoView === "function") {
+      activeTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeId, isSearching]);
 
   const returnTarget = returnConversationId ?? engagedConversationId;
   const returnToWork = useMemo(() => (returnTarget !== null ? () => closeSettingsModal() : null), [returnTarget]);

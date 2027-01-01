@@ -25,7 +25,7 @@ import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import { CUSTOM_MCP_MARKETPLACE, isCustomMcp, marketplaceIconPath, pluginIconPath, splitPluginId, type CustomMcpCheck, type CustomMcpInput, type CustomMcpSaved, type CommodorePluginAuthView, type GlobalPluginReach, type GlobalPluginsView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { COMMODORE_CHANNEL, postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
-import { loadPluginAuth, serverNeedsAttention, trackPluginAuth, usePluginAuthNeeded, usePluginAuthState } from "./plugin-auth.js";
+import { loadPluginAuth, serverIsUnreachable, serverNeedsAttention, trackPluginAuth, usePluginAuthNeeded, usePluginAuthState } from "./plugin-auth.js";
 import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlugins } from "./global-plugins.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { commandTrust } from "../../console-use/client/person-only.js";
@@ -818,6 +818,11 @@ function usePluginAuthController(t: T, installedKey: string | null, epoch: numbe
             ) : server.failure === "locked" ? (
               <>
                 <span className="commodore-plugins-state is-failed" role="alert">{t("commodore.plugins.auth.reason.locked")}</span>
+                <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={auth.refresh}>{t("commodore.plugins.auth.refresh")}</button>
+              </>
+            ) : serverIsUnreachable(server) ? (
+              <>
+                <span className="commodore-plugins-state is-failed" role="alert">{t(`commodore.plugins.auth.reason.${server.failure ?? "unreachable"}`)}</span>
                 <button type="button" className="commodore-plugins-text" disabled={disabled} onClick={auth.refresh}>{t("commodore.plugins.auth.refresh")}</button>
               </>
             ) : (
@@ -1970,7 +1975,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
   const pendingIds = installed.filter((id) => auth.authOf.get(id)?.some(serverNeedsAttention));
   const banner = pendingIds.length ? (
     <button type="button" className="commodore-stage-banner" data-trigger-key="auth-banner" onClick={() => openDetail(pendingIds[0]!, "auth-banner")}>
-      {t("commodore.plugins.auth.banner", { n: pendingIds.length })}
+      {pendingIds.length === 1 ? t("commodore.plugins.auth.bannerOne") : t("commodore.plugins.auth.banner", { n: pendingIds.length })}
       <span>{pendingIds.map(entryOf).map((entry) => titleOf(entry, entry.name)).join(", ")}</span> ›
     </button>
   ) : null;
@@ -2292,12 +2297,33 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
                       </div>
                     ) : groups.length === 0 ? (
                       <div className="commodore-stage-empty-card">
-                        <p>{needle ? t("commodore.plugins.palette.empty", { query: query.trim() }) : t("commodore.plugins.stage.filterEmpty")}</p>
-                        {filtering ? (
-                          <button type="button" className="fc-btn fc-btn--secondary" onClick={resetFilters}>
-                            {t("commodore.plugins.palette.resetFilters")}
-                          </button>
-                        ) : null}
+                        {!filtering && total === 0 && enabled.some((marketplace) => marketplace.status === "failed") ? (
+                          <>
+                            <p role="alert">{t("commodore.plugins.stage.fetchFailed")}</p>
+                            <button
+                              type="button"
+                              className="fc-btn fc-btn--secondary"
+                              disabled={refreshing.length > 0}
+                              onClick={() => {
+                                setRefreshError(null);
+                                void refresh().catch((reason) => { setRefreshError(codeOf(reason)); });
+                              }}
+                            >
+                              {t("commodore.plugins.detail.retry")}
+                            </button>
+                          </>
+                        ) : !filtering && total === 0 && enabled.every((marketplace) => marketplace.status === "syncing") ? (
+                          <p role="status">{t("commodore.plugins.loading")}</p>
+                        ) : (
+                          <>
+                            <p>{needle ? t("commodore.plugins.palette.empty", { query: query.trim() }) : t("commodore.plugins.stage.filterEmpty")}</p>
+                            {filtering ? (
+                              <button type="button" className="fc-btn fc-btn--secondary" onClick={resetFilters}>
+                                {t("commodore.plugins.palette.resetFilters")}
+                              </button>
+                            ) : null}
+                          </>
+                        )}
                       </div>
                     ) : groups.map(({ marketplace, items, totalMatched, remaining }) => (
                       <div key={marketplace.name} className="commodore-stage-market-group">

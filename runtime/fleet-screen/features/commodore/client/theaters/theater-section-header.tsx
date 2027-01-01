@@ -7,7 +7,8 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/s
 import { useCommodoreUnreadCounts } from "../commodore-reads.js";
 import { useTaskforceUnreadCount } from "../taskforce/state.js";
 import { taskforceT } from "../taskforce/i18n.js";
-import { useCommodoreNeedsRetry } from "../commodore-state.js";
+import { useCommodoreRetryPhase, useCommodoreRetryWakeAt } from "../commodore-state.js";
+import { clockTime } from "../commodore-chat.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { TheaterInfo } from "../../../../core/client/src/integration/types.js";
@@ -161,8 +162,18 @@ export function TheaterSectionHeader({
   const localCommodoreId = presentation ? null : ownCommodoreId;
   const server = useMachine();
   const locale = useConsoleLocale();
-  const needsRetry = useCommodoreNeedsRetry(localCommodoreId);
-  const retryLabel = presentation?.needsRetry ?? needsRetry ? getCommodoreT(locale)("commodore.retry.needed") : null;
+  const retryPhase = useCommodoreRetryPhase(localCommodoreId);
+  const retryWakeAt = useCommodoreRetryWakeAt(localCommodoreId);
+  const commodoreT = getCommodoreT(locale);
+  const retryLabel = presentation
+    ? (presentation.needsRetry ? commodoreT("commodore.retry.needed") : null)
+    : retryPhase === "needed"
+      ? commodoreT("commodore.retry.needed")
+      : retryPhase === "retrying"
+        ? (retryWakeAt !== undefined
+          ? commodoreT("commodore.drawer.retryAt", { time: clockTime(retryWakeAt) })
+          : commodoreT("commodore.retry.running"))
+        : null;
   const localHandoff = useCommodoreBrowserHandoff(localCommodoreId);
   const browserHandoff = presentation ? presentation.handoff
     : localHandoff && { reason: localHandoff.reason, onOpen: () => { void openBrowserHandoffTab(localHandoff.spaceId, localHandoff.tabId, server); } };

@@ -223,7 +223,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   }
   extras.push({
     id: "routines",
-    label: t("commodore.edge.routinesAria", { summary: routinesBubbleTitle }),
+    label: t("commodore.edge.routinesAria", { summary: routines.length > 0 ? routinesBubbleTitle : routinesBubbleDetail }),
     icon: <RoutinesChipGlyph />,
     value: t("commodore.tasks.routines"),
     dot: enabledRoutines > 0,

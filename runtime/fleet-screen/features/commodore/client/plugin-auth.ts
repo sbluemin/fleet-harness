@@ -69,7 +69,12 @@ export function usePluginAuthState(): PluginAuthState {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+export function serverIsUnreachable(server: PluginServerAuthView): boolean {
+  return server.state === "failed" && (server.failure === "unreachable" || server.failure === "timeout");
+}
+
 export function serverNeedsAttention(server: PluginServerAuthView): boolean {
+  if (serverIsUnreachable(server)) return false;
   return server.state === "needs-auth" || server.state === "key-needed" || server.state === "failed";
 }
 

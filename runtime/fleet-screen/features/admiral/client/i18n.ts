@@ -86,7 +86,7 @@ const EN = {
   "admiral.rail.missionProgress": "{done}/{total} missions",
   "admiral.rail.taskStatus.completed": "Completed",
   "admiral.edge.activity": "Operations",
-  "admiral.reports.chip": "Report settings",
+  "admiral.reports.chip": "Reports",
   "admiral.reports.reply": "Ask about this report",
   "admiral.reports.unlink": "Remove report reference",
   "admiral.reports.missing": "This report is no longer available. Remove the reference or choose another report.",
@@ -654,7 +654,7 @@ export const needsAdmiralSignIn = (error: string | undefined, detail: string | u
 export function formatAdmiralRelativeTime(at: number, language: AdmiralLanguage, now = Date.now()): string {
   const t = getAdmiralT(language);
   const diffSec = Math.max(0, Math.floor((now - at) / 1000));
-  if (diffSec < 45) return t("admiral.justNow");
+  if (diffSec < 60) return t("admiral.justNow");
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return t("admiral.minutesAgo", { n: diffMin });
   const diffHour = Math.floor(diffMin / 60);

@@ -56,6 +56,7 @@ export interface BuildSettingsSearchItemsInput {
   readonly objectiveRecordKinds: readonly ObjectiveRecordKindSummary[];
   readonly hasRemoteAccess: boolean;
   readonly hasCompanion: boolean;
+  readonly hasComputerUse?: boolean;
 }
 
 /** 모달 검색 이동 시 활성 섹션이 접힘 영역을 자동으로 펼칠 수 있도록 전달하는 컨텍스트. */
@@ -164,11 +165,13 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         directAliases: ["움직임", "부드럽게", "절약", "가벼운 모션", "비포커스 프레임", "motion", "smooth motion", "light motion", "unfocused frame rate"],
         keywords: ["motion gpu animation fps frame rate smooth light default unfocused background 모션 애니메이션 절약 기본 부드럽게 60 프레임 비포커스"],
       }),
-      appearanceItem("appearance-motion-battery", themeTitle, {
-        label: t("settings.motion.stillOnBattery"),
-        directAliases: ["배터리 사용 시 멈춤", "stop on battery"],
-        keywords: ["battery companion roam still 배터리 절전 멈춤 돌아다니기"],
-      }),
+      ...(hasCompanion ? [
+        appearanceItem("appearance-motion-battery", themeTitle, {
+          label: t("settings.motion.stillOnBattery"),
+          directAliases: ["배터리 사용 시 멈춤", "stop on battery"],
+          keywords: ["battery companion roam still 배터리 절전 멈춤 돌아다니기"],
+        }),
+      ] : []),
       appearanceItem("appearance-bubble-color", themeTitle, {
         label: t("settings.motion.taskforceBubbleColor"),
         directAliases: ["말풍선 컬러", "taskforce bubble color"],
@@ -346,15 +349,17 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         directAliases: ["컴퓨터 사용", "Computer Use"],
         keywords: ["accessibility screen recording permission 권한 화면 기록 손쉬운 사용"],
       }),
-      makeItem({
-        id: "computer-use-remote-preview",
-        sectionId: "computer-use",
-        label: t("settings.computerUse.remotePreview"),
-        path: computerUseLabel,
-        fallbackId: "computer-use-enabled",
-        directAliases: ["창 미리보기 공유", "원격 미리보기", "remote preview"],
-        keywords: ["window share computer use 원격 기기 화면 공유"],
-      }),
+      ...(input.hasComputerUse !== false ? [
+        makeItem({
+          id: "computer-use-remote-preview",
+          sectionId: "computer-use",
+          label: t("settings.computerUse.remotePreview"),
+          path: computerUseLabel,
+          fallbackId: "computer-use-enabled",
+          directAliases: ["창 미리보기 공유", "원격 미리보기", "remote preview"],
+          keywords: ["window share computer use 원격 기기 화면 공유"],
+        }),
+      ] : []),
     );
   }
 

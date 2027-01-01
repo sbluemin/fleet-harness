@@ -59,7 +59,7 @@ function FleetMachineRow({ store }: { readonly store: ServerStore }) {
   const count = useCommodoreList().length;
   const read = useCommodoreListLoaded();
   const failed = useCommodoreListFailed();
-  const commodores = count > 0 ? t("fleet.commodoreCount", { count }) : read && !failed ? t("fleet.noCommodores") : null;
+  const commodores = count === 1 ? t("fleet.commodoreCountOne") : count > 1 ? t("fleet.commodoreCount", { count }) : read && !failed ? t("fleet.noCommodores") : null;
   return <MachineRow management={management} name={management.label} facts={[commodores]} />;
 }
 

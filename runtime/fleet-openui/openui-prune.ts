@@ -471,3 +471,188 @@ export function prune(source: string, final: boolean): Pruned {
   try { rewritten = jsonToOpenUI(cleaned as Parameters<typeof jsonToOpenUI>[0], schemaLibrary); } catch { drop(null, "the block could not be drawn"); return none(); }
   return { verdict: { kind: "render", source: rewritten }, dropped, corrected };
 }
+
+function collectOpenUIText(node: Node, out: string[]): void {
+  const p = node.props;
+  const push = (value: unknown) => {
+    if (typeof value === "string" || typeof value === "number") {
+      const s = String(value).trim();
+      if (s) out.push(s);
+    }
+  };
+  switch (node.typeName) {
+    case "Card":
+      push(p.title);
+      push(p.subtitle);
+      for (const child of list(p.children)) if (isNode(child)) collectOpenUIText(child, out);
+      return;
+    case "Progress": {
+      const label = typeof p.label === "string" ? p.label.trim() : "";
+      const ratio = typeof p.done === "number" && typeof p.total === "number" ? `${p.done}/${p.total}` : "";
+      const head = [label, ratio].filter(Boolean).join(" ");
+      if (head) out.push(head);
+      push(p.note);
+      return;
+    }
+    case "Stat":
+    case "Fact": {
+      const label = typeof p.label === "string" ? p.label.trim() : "";
+      const val = typeof p.value === "string" || typeof p.value === "number" ? String(p.value).trim() : "";
+      const line = label && val ? `${label}: ${val}` : (label || val);
+      if (line) out.push(line);
+      push(p.note);
+      return;
+    }
+    case "Step":
+    case "CheckItem":
+      push(p.label);
+      push(p.note);
+      return;
+    case "Callout":
+      push(p.title);
+      push(p.text);
+      return;
+    case "Table": {
+      const cols = list(p.columns).map((c) => String(c).trim()).filter(Boolean);
+      if (cols.length) out.push(cols.join(" · "));
+      for (const row of list(p.rows)) {
+        const cells = list(row).map((c) => String(c).trim()).filter(Boolean);
+        if (cells.length) out.push(cells.join(" · "));
+      }
+      return;
+    }
+    case "Compare":
+      for (const item of list(p.items)) if (isNode(item)) collectOpenUIText(item, out);
+      return;
+    case "Delta": {
+      const label = typeof p.label === "string" ? p.label.trim() : "";
+      const before = typeof p.before === "string" || typeof p.before === "number" ? String(p.before).trim() : "";
+      const after = typeof p.after === "string" || typeof p.after === "number" ? String(p.after).trim() : "";
+      const line = [label, before && after ? `${before} → ${after}` : (after || before)].filter(Boolean).join(": ");
+      if (line) out.push(line);
+      return;
+    }
+    case "Moment": {
+      const head = [typeof p.time === "string" ? p.time.trim() : "", typeof p.label === "string" ? p.label.trim() : ""].filter(Boolean).join(" ");
+      if (head) out.push(head);
+      push(p.note);
+      return;
+    }
+    case "Bars": {
+      const labels = list(p.labels);
+      const values = list(p.values);
+      const unit = typeof p.unit === "string" ? p.unit : "";
+      const parts = labels.map((l, i) => `${String(l).trim()} ${values[i] ?? ""}${unit}`.trim()).filter(Boolean);
+      if (parts.length) out.push(parts.join(" · "));
+      return;
+    }
+    case "Sparkline": {
+      const label = typeof p.label === "string" ? p.label.trim() : "";
+      const unit = typeof p.unit === "string" ? p.unit : "";
+      const vals = list(p.values).map((v) => `${v}${unit}`).join(", ");
+      if (label || vals) out.push([label, vals].filter(Boolean).join(": "));
+      return;
+    }
+    case "Breakdown": {
+      const label = typeof p.label === "string" ? p.label.trim() : "";
+      const segs = list(p.segments)
+        .filter((s): s is Node => isNode(s, "Segment"))
+        .map((s) => `${String(s.props.label ?? "").trim()} ${s.props.value ?? ""}`.trim())
+        .filter(Boolean);
+      if (label || segs.length) out.push([label, segs.join(" · ")].filter(Boolean).join(": "));
+      push(p.note);
+      return;
+    }
+    case "EntityCard":
+      push(p.title);
+      push(p.subtitle);
+      push(p.badge);
+      return;
+    case "Snippet":
+      push(p.label);
+      push(p.code);
+      return;
+    case "Tag":
+    case "Button":
+    case "Choice":
+    case "Input":
+    case "Select":
+      push(p.label);
+      push(p.why);
+      return;
+    case "Tab":
+    case "Collapsible":
+      push(p.label);
+      for (const child of list(p.children)) if (isNode(child)) collectOpenUIText(child, out);
+      return;
+    default:
+      for (const child of list(p.items)) if (isNode(child)) collectOpenUIText(child, out);
+      for (const child of list(p.fields)) if (isNode(child)) collectOpenUIText(child, out);
+      for (const child of list(p.children)) if (isNode(child)) collectOpenUIText(child, out);
+  }
+}
+
+/**
+ * OpenUI 블록 원문에서 사람이 읽는 제목·라벨·값만 평문으로 뽑는다.
+ * 대화 검색과 미리보기에서 `root = Card(...)` 같은 작성 코드 대신 화면에 보이는 내용을 보여 주기 위함이다.
+ */
+export function openUIPlainText(source: string): string {
+  if (!source.trim() || source.length > MAX_SOURCE) return "";
+  let result: ParseResult;
+  try { result = parser.parse(source); } catch { return ""; }
+  const root = result.root as Node | null;
+  if (!isNode(root, "Card")) return "";
+  const noop: Report = () => {};
+  const cleaned = cleanTree(root, noop, noop, result.meta);
+  if (!cleaned) return "";
+  const out: string[] = [];
+  collectOpenUIText(cleaned, out);
+  return out.join(" · ");
+}
+
+const OPENUI_FENCE_LANGS = new Set(["openui-lang", "openui"]);
+
+/**
+ * 대화 본문(마크다운·표·OpenUI 블록)을 검색·미리보기용 읽기 문장으로 정리한다.
+ * OpenUI 블록은 제목과 값만 남기고, 마크다운 표는 구분선을 빼고 셀 내용을 잇는다.
+ */
+export function conversationSearchPlainText(raw: string): string {
+  const withoutFences = raw.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_match, langRaw: string, body: string) => {
+    const lang = langRaw.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (OPENUI_FENCE_LANGS.has(lang)) {
+      const plain = openUIPlainText(body);
+      return plain ? `\n${plain}\n` : "\n";
+    }
+    const trimmed = body.trim();
+    return trimmed ? `\n${trimmed}\n` : "\n";
+  });
+  const lines: string[] = [];
+  for (const rawLine of withoutFences.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    // 마크다운 표 구분선(| --- | :---: |)은 제거한다.
+    if (/^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(trimmed)) continue;
+    // 마크다운 표 행(| a | b |)은 셀 텍스트만 가운뎃점으로 잇는다.
+    if (trimmed.includes("|") && (/^\|.*\|$/.test(trimmed) || trimmed.split("|").length >= 3)) {
+      const cells = trimmed
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => cell.trim())
+        .filter(Boolean);
+      if (cells.length > 0) {
+        lines.push(cells.join(" · "));
+        continue;
+      }
+    }
+    const cleaned = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s?/, "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1");
+    if (cleaned) lines.push(cleaned);
+  }
+  return lines.join("\n").trim();
+}

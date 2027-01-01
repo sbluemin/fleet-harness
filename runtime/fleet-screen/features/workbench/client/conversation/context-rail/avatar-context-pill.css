@@ -36,7 +36,12 @@
   color: var(--context-rail-ink);
   font-family: var(--font-code);
 }
-.avatar-context-count { flex: none; }
+.conversation-pill-sub.avatar-context-count,
+.avatar-context-count {
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+}
 .avatar-context-chevron { color: var(--text-secondary); flex: none; transform: rotate(calc(var(--anchored-t, 0) * 180deg)); }
 .conversation-avatar-header > .avatar-context-trigger[data-present] {
   background: transparent;

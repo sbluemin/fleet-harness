@@ -27,6 +27,9 @@ import {
 import { launchProviderCaption, launchProviderFromModelId } from "./components/launch-provider-glyphs.js";
 import { MachineBody, MachineHeading, MachineList, MachineNeeds, MachineStage, useMachineNeedsLogin } from "./components/machine-list.js";
 import { CliRuntimesPanel, CliRuntimesRecheck, useCliRuntimesTabSummary } from "./cli-runtimes-tab.js";
+import { loadModelAuth, useModelAuthStore } from "./model-auth.js";
+import { useCliAuth } from "../../quota/client/cli-auth.js";
+import { useQuotaSummary } from "../../quota/client/summary-store.js";
 import { ModelProviderList } from "./models-card.js";
 import { getModelsT, readableError, type ModelsMessageKey } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
@@ -118,6 +121,12 @@ function ModelsTabs({ t, tab, onTab, idBase, counts, needsLogin = false }: { rea
     { id: "runtimes", label: t("models.tab.runtimes") },
   ];
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  useEffect(() => {
+    const activeTab = refs.current[tab];
+    if (typeof activeTab?.scrollIntoView === "function") {
+      activeTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [tab]);
   return (
     <div className="models-tabs" role="tablist" aria-label={t("models.tabsAria")}>
       {tabs.map((item, index) => (
@@ -179,7 +188,7 @@ function MachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; reado
   const machine = useShownMachineLabel(useMachine());
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
-  const connected = connectedCount(pool, launchRoster !== null);
+  const connected = useConnectedProviderCount(pool);
   const [poolQuery, setPoolQuery] = useState("");
   const [providerQuery, setProviderQuery] = useState("");
   const [runtimeQuery, setRuntimeQuery] = useState("");
@@ -284,9 +293,35 @@ function MachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; reado
   );
 }
 
-/** 로스터를 아직 읽지 못했으면 연결 수를 지어내지 않는다. */
-const connectedCount = (pool: RoutingPoolData, known: boolean): string =>
-  known ? String(pool.providers.filter((provider) => pool.providerVisible(provider.id)).length) : "–";
+/** 실제 연결(로그인·API 키 설정)이 확인된 공급자 수를 센다. 노출 여부(미상 허용)와 구분한다. */
+function useConnectedProviderCount(pool: RoutingPoolData): string {
+  const machine = useMachine();
+  const { data: quota } = useQuotaSummary();
+  const settings = useSystemPromptSettingsStore();
+  const auth = useModelAuthStore();
+  const agy = useCliAuth("antigravity");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadModelAuth(controller.signal, machine);
+    return () => controller.abort();
+  }, [machine]);
+
+  if (!quota && !settings.state && !auth.state) return "–";
+  const count = pool.providers.filter((provider) => {
+    const id = provider.id;
+    const keyAuth = auth.state?.providers.find((entry) => entry.provider === id);
+    if (keyAuth) return keyAuth.signedIn;
+    const quotaStatus = quota?.providers[id]?.status;
+    if (id === "antigravity") {
+      if (agy.auth) return agy.auth.status === "signed_in";
+      return quotaStatus === "ok" || quotaStatus === "stale";
+    }
+    const status = quotaStatus ?? (id === "codex" ? settings.state?.modelLogin.codex : null) ?? null;
+    return status === "ok" || status === "stale";
+  }).length;
+  return String(count);
+}
 
 const DEFAULT_ROLES = ["overseer", "lead"] as const satisfies readonly ModelGuideRole[];
 const ADMIRAL_ROLES = ["admiral", "overseer", "lead"] as const satisfies readonly ModelGuideRole[];
@@ -817,7 +852,7 @@ function MobileMachineModels({ tab, setTab }: { readonly tab: ModelsPageSection;
   const scope = machine === null ? t("models.scope") : t("models.scopeOn", { machine });
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
-  const connected = connectedCount(pool, launchRoster !== null);
+  const connected = useConnectedProviderCount(pool);
   const visibleRoles = useVisibleRoles(pool.thresholds);
   const idBase = useId();
   return (
