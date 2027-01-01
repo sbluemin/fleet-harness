@@ -3582,8 +3582,16 @@
   padding: 12px 8px 8px;
   border: 1px solid var(--m-hairline-strong);
   border-radius: 24px;
-  background: var(--m-surface);
+  background-color: var(--m-composer-surface, var(--m-surface));
+  backdrop-filter: var(--m-composer-blur, none);
+  -webkit-backdrop-filter: var(--m-composer-blur, none);
   box-shadow: none;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-mobile-surface] .agent-chat-composer-frame {
+    transition: none;
+  }
 }
 
 [data-mobile-surface] .agent-chat-composer-field {
@@ -4071,7 +4079,7 @@
 
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-composer-frame {
   border-color: var(--m-hairline-strong);
-  background: var(--m-surface);
+  background-color: var(--m-composer-surface, var(--m-surface));
 }
 
 /* 문면 속 참조 토큰은 호스트 `.fc-mention-chip`이다(components.css). 여기에는 말풍선 자리를 두지 않는다. */

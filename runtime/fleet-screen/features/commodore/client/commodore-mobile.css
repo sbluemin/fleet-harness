@@ -133,16 +133,6 @@
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock::before,
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
   inset: var(--cm-fade-top, -8px) 0 0 0;
-  background: linear-gradient(
-    to bottom,
-    transparent 0,
-    color-mix(in srgb, var(--m-bg) 28%, transparent) 4px,
-    color-mix(in srgb, var(--m-bg) 78%, transparent) 10px,
-    var(--m-bg) 16px
-  );
-}
-:root[data-view-mode="mobile"][data-mobile-gesture-nav] .objectives-cm-conversation .group-chat > .group-chat-dock::before,
-:root[data-view-mode="mobile"][data-mobile-gesture-nav] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
   background: var(--m-fade-up, var(--m-bg));
 }
 /* 기록 탭의 독도 기록 위에 떠 있다 — 대화 화면의 독(호스트 대화 화면이 진다)과 같은 페이드이고, 기록이 독 높이(--m-dock-h, 기록 탭이 잰다)만큼
