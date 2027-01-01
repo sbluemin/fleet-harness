@@ -68,11 +68,13 @@ export class StaticInstanceView extends InstancedMesh {
     this.visible = count > 0;
     this.castShadow = casts;
     if (dirty) {
-      // 원본 전체가 아니라 이번에 골라 담은 앞부분만 보낸다.
+      // 그리기 전에 다시 고르면 아직 GPU에 보내지 못한 앞부분까지 한 범위로 남긴다.
       for (const attribute of [this.instanceMatrix, this.instanceColor]) {
         if (!attribute) continue;
-        attribute.clearUpdateRanges();
-        attribute.addUpdateRange(0, count * attribute.itemSize);
+        const length = count * attribute.itemSize;
+        const pending = attribute.updateRanges[0];
+        if (pending) pending.count = Math.max(pending.count, length);
+        else attribute.addUpdateRange(0, length);
         attribute.needsUpdate = true;
       }
     }
