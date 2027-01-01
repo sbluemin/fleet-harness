@@ -492,7 +492,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const unavailable = !isTargetActive || status === "closed" || status === "incompatible" || status === "unauthorized";
   // 연결 안내에는 높이를 재는 입력창이 없다. 기본 카드로도 그리기 완료를 알려 지난 대화가 드러나지 않게 한다.
   const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
-  const portalingQuick = ui.form === "chat" && (concurrentQuick || closingQuick || foldingQuick) && portalQuickHost !== null;
+  const portalingQuick = ui.form === "chat" && portalQuickHost !== null;
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize, portalingQuick ? portalQuickHost : null);
   const placed = (open || quick) && (!quick || (heightDip > 0 && ui.measured));
   // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
