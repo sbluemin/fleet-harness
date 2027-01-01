@@ -106,6 +106,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
 
   const initialAppearance = normalizeAppearanceSnapshot(win?.__fleetMobileAppearance);
   const foldWindow = createSlotValue(initialAppearance.foldWindow);
+  const gestureNavigation = createSlotValue<boolean>(initialAppearance.gestureNavigation);
   const insets = createSlotValue<SafeAreaInsets>(initialAppearance.insets);
   const colorMode = createSlotValue<ColorMode>(initialAppearance.colorMode);
   const textSize = createSlotValue<TextSize>(initialAppearance.fontScale);
@@ -284,6 +285,9 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     if (previous?.width !== next.foldWindow?.width || previous?.height !== next.foldWindow?.height) {
       foldWindow.set(next.foldWindow);
     }
+    if (gestureNavigation.get() !== next.gestureNavigation) {
+      gestureNavigation.set(next.gestureNavigation);
+    }
     colorMode.set(next.colorMode);
     textSize.set(next.fontScale);
     systemScheme.set(next.systemScheme);
@@ -348,6 +352,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     setLocale,
     insets: readonlySlotValue(insets),
     foldWindow: readonlySlotValue(foldWindow),
+    gestureNavigation: readonlySlotValue(gestureNavigation),
     setAppearance,
     systemBars,
     preferences,

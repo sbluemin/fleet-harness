@@ -203,6 +203,7 @@ internal object AppearanceBridge {
     insets: AppearanceInsets = AppearanceInsets.ZERO,
     systemFontScale: Double = 1.0,
     foldWindow: FoldWindow? = null,
+    gestureNavigation: Boolean = false,
   ): String {
     val safeFontScale = if (systemFontScale.isFinite() && systemFontScale > 0.0) systemFontScale else 1.0
     val value = JSONObject()
@@ -211,6 +212,7 @@ internal object AppearanceBridge {
       .put("systemScheme", if (systemDark) "dark" else "light")
       .put("fontScale", appearance.fontScale.wire)
       .put("systemFontScale", safeFontScale)
+      .put("gestureNavigation", gestureNavigation)
     appVersion?.takeIf { it.isNotBlank() }?.let { value.put("app", JSONObject().put("version", it.take(64))) }
     value.put("chrome", JSONObject().put("scrim", true).put("edge", true))
     value.put(

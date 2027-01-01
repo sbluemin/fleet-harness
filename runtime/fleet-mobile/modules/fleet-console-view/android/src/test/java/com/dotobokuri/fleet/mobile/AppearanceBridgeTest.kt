@@ -1,9 +1,11 @@
 package com.dotobokuri.fleet.mobile
 
+import androidx.core.graphics.Insets
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,6 +143,51 @@ class AppearanceBridgeTest {
     assertEquals(true, store.saveLocale("ko"))
     assertEquals("ko", store.loadLocale())
     assertFalse(store.saveLocale("bad_locale"))
+  }
+
+  @Test
+  fun resolveGestureNavigationPrefersOsModeAndFallsBackSafelyToInsets() {
+    assertTrue(resolveGestureNavigation(2))
+    assertTrue(resolveGestureNavigation(3))
+    assertFalse(resolveGestureNavigation(0))
+    assertFalse(resolveGestureNavigation(1))
+    // Fallback when OS mode is unreadable/unknown: gesture (hint on or hidden) vs 3-button (portrait or landscape)
+    assertTrue(
+      resolveGestureNavigation(
+        navMode = null,
+        tappable = Insets.of(0, 88, 0, 45),
+        mandatoryGestures = Insets.of(0, 124, 0, 96),
+        navBars = Insets.of(0, 88, 0, 45),
+      ),
+    )
+    assertTrue(
+      resolveGestureNavigation(
+        navMode = 99,
+        tappable = Insets.of(0, 88, 0, 0),
+        mandatoryGestures = Insets.of(0, 124, 0, 96),
+        navBars = Insets.of(0, 88, 0, 0),
+      ),
+    )
+    assertFalse(
+      resolveGestureNavigation(
+        navMode = null,
+        tappable = Insets.of(0, 94, 0, 144),
+        mandatoryGestures = Insets.of(0, 130, 0, 144),
+        navBars = Insets.of(0, 94, 0, 144),
+      ),
+    )
+    assertFalse(
+      resolveGestureNavigation(
+        navMode = null,
+        tappable = Insets.of(0, 88, 144, 0),
+        mandatoryGestures = Insets.of(0, 124, 144, 96),
+        navBars = Insets.of(0, 88, 144, 0),
+      ),
+    )
+    assertFalse(resolveGestureNavigation(navMode = null))
+
+    val json = parsed(AppearanceBridge.script(Appearance.DEFAULT, systemDark = true, gestureNavigation = true))
+    assertTrue(json.getBoolean("gestureNavigation"))
   }
 
   private fun parsed(script: String): JSONObject {

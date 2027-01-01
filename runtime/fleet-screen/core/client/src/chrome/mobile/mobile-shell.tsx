@@ -522,7 +522,7 @@ export function MobileShell({ theme, language, onCloseObjective }: {
   ) : null;
 
   const swipeBlocked = detailActive || infoOpen || activeTool !== null || isSplit;
-  const hideNavFade = showNav && !isSplit && ((activeTab === 1 && (admiralPage || selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
+  const hideNavFade = showNav && (isSplit || (activeTab === 1 && (admiralPage || selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
 
   return (
     <MachineScope machine={lead}>

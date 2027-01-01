@@ -217,6 +217,8 @@ export interface ShellSlot {
   setLocale(locale: string): void;
   /** Safe window on a flat, unfolded inner display, in dp before the keyboard. Absent or null on other displays. */
   readonly foldWindow?: SlotValue<{ readonly width: number; readonly height: number } | null>;
+  /** True only on Android gesture navigation where no tappable system buttons occupy the bottom edge. Absent or false elsewhere (3-button Android, iOS, web, Desktop). */
+  readonly gestureNavigation?: SlotValue<boolean>;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /**
