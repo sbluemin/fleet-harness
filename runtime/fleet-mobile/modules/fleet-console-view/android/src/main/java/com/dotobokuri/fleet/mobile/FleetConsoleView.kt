@@ -130,7 +130,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     FleetLinkInbox.attach(linkReceiver)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyWindowInsets(
-        resolveChromeInsets(insets),
+        insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()),
         insets.getInsets(WindowInsetsCompat.Type.ime()),
       )
       insets
@@ -1188,24 +1188,3 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         "try { return f() === true; } catch (_) { return false; } })()"
   }
 }
-
-/**
- * Resolves edge-to-edge chrome insets for the Console WebView and shell overlays.
- *
- * Gesture navigation on Android reports a small (or zero, when the hint bar is hidden)
- * `navigationBars.bottom` while reserving a taller `mandatorySystemGestures.bottom` zone
- * (32–48dp on Samsung foldables) for the home/recents gesture and rounded corners.
- * Merging only the bottom edge keeps 3-button navigation (`systemBars.bottom == mandatoryBottom`)
- * and top/horizontal insets unchanged (notably avoiding the +12dp top notification-shade gesture margin).
- */
-internal fun resolveChromeInsets(insets: WindowInsetsCompat): Insets = mergeChromeInsets(
-  systemChrome = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()),
-  mandatoryGestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()),
-)
-
-internal fun mergeChromeInsets(systemChrome: Insets, mandatoryGestures: Insets): Insets = Insets.of(
-  systemChrome.left,
-  systemChrome.top,
-  systemChrome.right,
-  maxOf(systemChrome.bottom, mandatoryGestures.bottom),
-)

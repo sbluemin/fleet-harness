@@ -18,45 +18,50 @@
   background: var(--m-bg);
 }
 
-/* Keep the system navigation bar inset opaque across all mobile screens (including
-   screens without primary tabs or bottom docks) while staying below sheets/drawers. */
-.mobile-frame::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  z-index: 2;
-  height: var(--m-system-bottom);
-  pointer-events: none;
-  background: var(--m-bg);
-}
-
-/* 탭은 레이아웃 행이 아니다. 뒤로 흐르는 스크롤과 입력 독에만 마지막 줄을 꺼낼 여백을 준다.
-   아이콘 줄과 시스템 내비 바 구간은 바탕색 100%로 덮어 띠 잘림과 아이콘 뒤 겹침을 막고,
-   독이 없는 화면(홈 등)에서만 탭 위로 짧은 페이드 꼬리를 올린다. */
+/* 탭은 레이아웃 행이 아니다. 본문은 탭과 시스템 제스처 영역 뒤로 끝까지 흐르며,
+   상단(--m-fade-top)과 같은 옅은 페이드만 깔아 버튼·제스처 막대 가독성을 지킨다.
+   독이 있는 화면(대화·더보기 등)에서는 독의 페이드 한 벌만 쓴다(data-nav-fade="none"). */
 .mobile-primary-nav {
   position: absolute; inset: auto 0 0 0; z-index: 2;
+  isolation: isolate;
   display: flex; justify-content: space-around; align-items: center;
   box-sizing: border-box;
   height: calc(54px + var(--m-system-bottom));
   padding: 0 var(--m-safe-right) var(--m-system-bottom) var(--m-safe-left);
-  background: var(--m-bg); pointer-events: none;
+  background: transparent; pointer-events: none;
 }
 .mobile-primary-nav::before {
   content: "";
   position: absolute;
-  inset: auto 0 100% 0;
-  height: var(--m-bottom-fade-tail, 28px);
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0;
+  z-index: -1;
   pointer-events: none;
   background: linear-gradient(
     to top,
-    var(--m-bg) 0,
-    color-mix(in srgb, var(--m-bg) 72%, transparent) 32%,
-    color-mix(in srgb, var(--m-bg) 26%, transparent) 68%,
+    color-mix(in srgb, var(--m-fade-bg, var(--m-bg)) 84%, transparent) 0,
+    color-mix(in srgb, var(--m-fade-bg, var(--m-bg)) 70%, transparent) max(1px, var(--m-system-bottom, 0px)),
+    color-mix(in srgb, var(--m-fade-bg, var(--m-bg)) 42%, transparent) calc(var(--m-system-bottom, 0px) + 34px),
+    color-mix(in srgb, var(--m-fade-bg, var(--m-bg)) 14%, transparent) calc(var(--m-system-bottom, 0px) + 60px),
     transparent 100%
   );
 }
 .mobile-shell[data-nav-fade="none"] > .mobile-primary-nav::before {
   display: none;
+}
+/* 하단 탭이나 입력·검색 독이 없는 화면(펼침 우측 개요, 설정 상세, 정보·상세 오버레이 등)도
+   내용이 화면 끝까지 흐르고 제스처 영역에만 상단과 같은 옅은 페이드를 둔다. */
+.mobile-home.is-split-overview::after,
+.mobile-tools-embedded-rail::after,
+.mobile-info-layer::after,
+.mobile-settings-page:not(.is-embedded):not(:has(.mobile-settings-search-dock))::after,
+.mobile-detail-layer:not(:has(.mobile-search-dock, .group-chat-dock, .objectives-cm-dock, .agent-chat-composer, .agent-chat-member-foot, .group-relay-foot, .mobile-settings-search-dock))::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 2;
+  height: calc(var(--m-system-bottom, 0px) + 32px);
+  pointer-events: none;
+  background: var(--m-fade-bottom-edge);
 }
 .mobile-primary-nav button { display: grid; place-items: center; width: 64px; height: 44px; padding: 0; color: var(--m-text-nav); background: none; border: 0; border-radius: var(--radius-pill); pointer-events: auto; }
 .mobile-primary-nav button[aria-current="page"] { color: var(--m-text); background: var(--m-surface); }
@@ -117,13 +122,14 @@
   --m-toast-bottom: calc(150px + var(--m-safe-bottom, 0px));
 }
 
-/* 떠 있는 줄의 가장자리 페이드 — 위쪽은 상태바~헤더 알약까지 점진적으로 옅어지고,
-   아래쪽 독(::before)은 독 상단 위 --m-bottom-fade-tail 구간에서 짧게 흐린 뒤 독과 하단 탭·시스템 내비 바까지 바탕색 100%로 이어진다.
+/* 떠 있는 줄의 가장자리 페이드 — 위쪽(상태바~헤더 알약)과 아래쪽(제스처 막대~탭·입력창) 모두
+   불투명 단색 띠 없이 점진적으로 옅어져 본문이 화면 양 끝까지 자연스럽게 흐른다.
    :root에 두어 document.body 포털 화면에서도 같은 값이다. */
 :root[data-view-mode="mobile"] {
   --m-fade-down: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 80%, transparent) 0, color-mix(in srgb, var(--m-bg) 52%, transparent) 30px, color-mix(in srgb, var(--m-bg) 20%, transparent) 58px, transparent 84px);
   --m-bottom-fade-tail: 28px;
-  --m-fade-up: linear-gradient(to bottom, transparent 0, color-mix(in srgb, var(--m-bg) 26%, transparent) 12px, color-mix(in srgb, var(--m-bg) 72%, transparent) 26px, var(--m-bg) 40px);
+  --m-fade-up: linear-gradient(to top, color-mix(in srgb, var(--m-bg) 84%, transparent) 0, color-mix(in srgb, var(--m-bg) 70%, transparent) max(1px, var(--m-safe-bottom, 0px)), color-mix(in srgb, var(--m-bg) 40%, transparent) calc(var(--m-safe-bottom, 0px) + 32px), color-mix(in srgb, var(--m-bg) 12%, transparent) calc(var(--m-safe-bottom, 0px) + 56px), transparent 100%);
+  --m-fade-bottom-edge: linear-gradient(to top, color-mix(in srgb, var(--m-bg) 82%, transparent) 0, color-mix(in srgb, var(--m-bg) 56%, transparent) max(1px, var(--m-system-bottom, 0px)), transparent 100%);
   --m-fade-top: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 52%, transparent) calc(var(--m-safe-top, 0px) + 30px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 58px), transparent calc(var(--m-safe-top, 0px) + 84px));
   --m-fade-top-portrait-h: calc(var(--m-safe-top, 0px) + 132px);
   --m-fade-top-portrait: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 56%, transparent) calc(var(--m-safe-top, 0px) + 48px), color-mix(in srgb, var(--m-bg) 22%, transparent) calc(var(--m-safe-top, 0px) + 96px), transparent calc(var(--m-safe-top, 0px) + 132px));
