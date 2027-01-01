@@ -14,6 +14,7 @@ import {
 } from "three";
 
 import { markSharedMaterial } from "../instanced-buckets.js";
+import { applyStorybookAtlas } from "../storybook.js";
 import {
   CAMPFIRE_COAL_FRAGMENT,
   CAMPFIRE_COAL_VERTEX,
@@ -38,6 +39,7 @@ export interface MaterialsState {
   matTimber: MeshStandardMaterial;
   matWood: MeshStandardMaterial;
   matWoodLight: MeshStandardMaterial;
+  matFence: MeshStandardMaterial;
   matBark: MeshStandardMaterial;
   matTreeBark: MeshStandardMaterial;
   matBarkBirch: MeshStandardMaterial;
@@ -162,6 +164,8 @@ export function setupMaterials(ctx: SceneContext): void {
     bumpScale: 0.042,
     roughness: 0.80,
   }));
+  ctx.materials.matFence = ownMat(ctx, new MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }));
+  applyStorybookAtlas(ctx.materials.matFence);
   const matBark = (ctx.materials.matBark = ownMat(ctx, new MeshStandardMaterial({
     color: 0x734d33,
     map: textures.barkMap,

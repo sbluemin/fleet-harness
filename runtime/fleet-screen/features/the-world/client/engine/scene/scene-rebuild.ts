@@ -198,7 +198,7 @@ function buildWorldStructures(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { villages, worldEpochGroup, zones } = pass;
 
   // 3. InstancedBucketBuilder로 모든 정적 건물·마을·구역·자연물 배칭 (오솔길 리본은 가로등 앵커 수집 직후 생성)
-  const bucketBuilder = (pass.bucketBuilder = createInstancedBucketBuilder({ rangeSpan: rangeSpanFor() }));
+  const bucketBuilder = (pass.bucketBuilder = createInstancedBucketBuilder({ rangeSpan: rangeSpanFor(), wood: ctx.materials }));
 
   buildGrandGuildHall(ctx, bucketBuilder, worldEpochGroup);
   buildPlazaCommons(ctx, bucketBuilder, worldEpochGroup);
