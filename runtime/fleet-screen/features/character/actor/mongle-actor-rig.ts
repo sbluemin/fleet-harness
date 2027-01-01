@@ -87,6 +87,8 @@ export interface MongleActorRigParams {
   readonly scale: number;
   /** 제독의 후광을 콘솔 아바타와 같은 색과 세기로 그린다. 켜지 않으면 더 월드의 후광 그대로다. */
   readonly consoleAura?: boolean | undefined;
+  /** 별도 렌더러를 쓰는 무대가 직접 소유하고 해제하는 재질. */
+  readonly rendererMaterials?: Pick<SharedMongleRigResources, "shadowMat" | "crateMat">;
   readonly onPropsReady?: (() => void) | undefined;
 }
 
@@ -380,6 +382,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   mat.customProgramCacheKey = () => `mongle-actor-${actorKind}${consoleAura ? "-console-aura" : ""}`;
 
   const shared = getSharedMongleRigResources();
+  const { shadowMat, crateMat } = params.rendererMaterials ?? shared;
 
   // 실제 바운딩 큐브 크기(boundRad * scale)와 일치시켜 카메라 프러스텀 컬링을 정확히 활성화한다.
   const volumeMesh = new Mesh(shared.cubeGeo, mat);
@@ -389,7 +392,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   group.add(volumeMesh);
 
   // 보이지 않는 그림자 캐스터 코어
-  const shadowCaster = new Mesh(shared.shadowSphereGeo, shared.shadowMat);
+  const shadowCaster = new Mesh(shared.shadowSphereGeo, shadowMat);
   shadowCaster.castShadow = true;
   shadowCaster.userData["isShadowCaster"] = true;
   shadowCaster.scale.setScalar(params.scale);
@@ -417,7 +420,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   group.add(contactDisc);
 
   // 결과 운반용 3D 선물 상자 & 사령관 정체성 색을 머금은 은은한 별빛 물방울 비콘
-  const crateMesh = new Mesh(shared.crateGeo, shared.crateMat);
+  const crateMesh = new Mesh(shared.crateGeo, crateMat);
   crateMesh.visible = false;
   group.add(crateMesh);
 

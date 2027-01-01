@@ -383,7 +383,13 @@ function createThreeCompanionRendererAdapter(
   renderer.shadowMap.enabled = false;
   renderer.info.autoReset = false;
 
-  acquireSharedMongleRigResources();
+  const shared = acquireSharedMongleRigResources();
+  // 공용 재질에 남은 dispose 리스너가 돌아간 사령관의 렌더러를 붙잡는다.
+  // 크기를 바꿔 리그를 갈 때도 같은 렌더러 안에서는 두 재질을 계속 쓴다.
+  const rendererMaterials = {
+    shadowMat: shared.shadowMat.clone(),
+    crateMat: shared.crateMat.clone(),
+  };
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(
@@ -449,6 +455,7 @@ function createThreeCompanionRendererAdapter(
         tone: spec.tone,
         quaker: spec.quaker,
         ...(spec.actorKind === "admiral" ? { starlight: true, consoleAura: true } : {}),
+        rendererMaterials,
         onPropsReady,
         role: "commodore",
         scale: actorScale,
@@ -643,6 +650,8 @@ function createThreeCompanionRendererAdapter(
       adapterDisposed = true;
       tapeParts?.screen.dispose();
       releaseRig();
+      rendererMaterials.shadowMat.dispose();
+      rendererMaterials.crateMat.dispose();
       releaseSharedMongleRigResources();
       renderer.dispose();
       try {
@@ -1206,9 +1215,9 @@ export function createCompanion3dRuntime(
   };
 
   const emitActorHit = (): void => {
-    const pose = isEffectivelyVisible() ? simulation.getPose() : null;
-    const shift = pose && projectedHit ? simulation.getShift() : null;
-    const next = pose && projectedHit ? { ...projectedHit, ...(shift ? { bound: { x: Math.round(projectedHit.hitX + shift.x), y: Math.round(projectedHit.hitY + shift.y) } } : {}) } : null;
+    const hit = isEffectivelyVisible() && simulation.hasActor() ? projectedHit : null;
+    const shift = hit ? simulation.getShift() : null;
+    const next = hit ? { ...hit, ...(shift ? { bound: { x: Math.round(hit.hitX + shift.x), y: Math.round(hit.hitY + shift.y) } } : {}) } : null;
     if (
       next?.hitX === emittedHit?.hitX && next?.hitY === emittedHit?.hitY && next?.hitRadius === emittedHit?.hitRadius
       && next?.topY === emittedHit?.topY && next?.propRects === emittedHit?.propRects
@@ -1218,10 +1227,10 @@ export function createCompanion3dRuntime(
     options.onActorHitChange?.(next);
   };
 
-  const emitOverlayMarker = (): void => {
+  const emitOverlayMarker = (drawnPose?: CompanionActorPoseState | null): void => {
     emitActorHit();
     if (!options.onOverlayMarkerChange) return;
-    const pose = isEffectivelyVisible() ? simulation.getPose() : null;
+    const pose = isEffectivelyVisible() ? drawnPose ?? simulation.getPose() : null;
     // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
     const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected && !interactionLocked;
     // 보고가 끝난 것은 배지로 알리지 않으므로 소식과 호버가 없어도 머리 위 자리를 알린다.
@@ -1330,8 +1339,8 @@ export function createCompanion3dRuntime(
     }, Math.max(0, delayMs));
   };
 
-  const renderSingleFrame = (nowMs: number): void => {
-    const result = rendererAdapter.render(simulation.getPose(), renderContext(elapsedSec));
+  const renderSingleFrame = (nowMs: number, pose: CompanionActorPoseState | null): void => {
+    const result = rendererAdapter.render(pose, renderContext(elapsedSec, undefined, pose));
     lastRendererInfo = result.info;
     projectedHit = result.projection;
     lastHasActiveTransition = result.hasActiveTransition === true;
@@ -1340,7 +1349,7 @@ export function createCompanion3dRuntime(
     lastRenderAt = nowMs;
     const wallNowMs = now();
     lastRenderWallAt = Number.isFinite(wallNowMs) ? Math.max(nowMs, wallNowMs) : nowMs;
-    emitOverlayMarker();
+    emitOverlayMarker(pose);
   };
 
   const hasActiveHighRateReason = (): boolean =>
@@ -1398,7 +1407,7 @@ export function createCompanion3dRuntime(
       renderState = "hidden-stopped";
       return;
     }
-    if (!simulation.getPose() && !projectedHit) {
+    if (!simulation.hasActor() && !projectedHit) {
       clearIdleWakeTimer();
       renderState = "empty-stopped";
       return;
@@ -1441,7 +1450,7 @@ export function createCompanion3dRuntime(
     idleWakeTimer = scheduleTimer(() => {
       idleWakeTimer = null;
       if (!isEffectivelyVisible()) return;
-      if (!simulation.getPose() && !projectedHit) return;
+      if (!simulation.hasActor() && !projectedHit) return;
       wokeFromThrottledTimer = true;
       if (rafId === 0) rafId = raf(tick);
     }, delayMs);
@@ -1496,7 +1505,7 @@ export function createCompanion3dRuntime(
           stillSheetRejected = true;
         } else {
           // 시트를 나눠 그리는 동안에도 화면의 라이브 캔버스는 현재 시각의 모습으로 유지한다.
-          renderSingleFrame(sampleMs);
+          renderSingleFrame(sampleMs, currentPose);
           if (rafId === 0) rafId = raf(tick);
           return;
         }
@@ -1517,8 +1526,8 @@ export function createCompanion3dRuntime(
       lastRenderAt = 0;
     }
 
-    if (!simulation.getPose()) {
-      if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
+    if (!simulation.hasActor()) {
+      if (dirty) renderSingleFrame(sampleMs, null); // Clear the last silhouette and release its rig.
       dirty = false;
       lastTickMs = 0;
       idleThrottled = false;
@@ -1601,8 +1610,8 @@ export function createCompanion3dRuntime(
     const stepped = dtSec > 0 && (simulation.hasActiveMotion() || simulation.hasCalmMotion()) && simulation.step(dtSec);
     const updateHit = stepped || dirty;
     dirty = false;
-    renderSingleFrame(sampleMs);
     const drawnPose = simulation.getPose();
+    renderSingleFrame(sampleMs, drawnPose);
     if (rendererAdapter.tape && drawnPose) {
       remember({ at: sampleMs, elapsedSec, pose: drawnPose });
     }
@@ -1612,7 +1621,7 @@ export function createCompanion3dRuntime(
     }
     if (updateHit && lastPointerPos !== null && activeGesture === null) {
       const onActor = updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
-      if (externalPointerEarly && externalPointerInside && simulation.getPose()) {
+      if (externalPointerEarly && externalPointerInside && simulation.hasActor()) {
         externalPointerEarly = false;
         options.onExternalPointer?.(lastPointerPos, onActor);
       }
@@ -1706,7 +1715,7 @@ export function createCompanion3dRuntime(
       renderState = "hidden-stopped";
       return;
     }
-    if (!simulation.getPose() && !projectedHit) {
+    if (!simulation.hasActor() && !projectedHit) {
       dropStillSheet();
       clearIdleWakeTimer();
       renderState = "empty-stopped";
@@ -1748,7 +1757,7 @@ export function createCompanion3dRuntime(
       emitOverlayMarker();
       return;
     }
-    if (!compileAsyncStarted && simulation.getPose()) {
+    if (!compileAsyncStarted && simulation.hasActor()) {
       triggerCompileAsyncPrewarm();
     }
     dirty = true;
@@ -2118,7 +2127,7 @@ export function createCompanion3dRuntime(
       if (pointer !== null && (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y))) return;
       const nextPointer = pointer !== null ? { x: pointer.x, y: pointer.y } : null;
       externalPointerInside = nextPointer !== null;
-      externalPointerEarly = nextPointer !== null && (!isEffectivelyVisible() || !simulation.getPose());
+      externalPointerEarly = nextPointer !== null && (!isEffectivelyVisible() || !simulation.hasActor());
       // 네이티브 누름·드래그 제스처가 진행 중이면 외부 커서 위치 갱신이 간섭하지 않는다.
       if (activeGesture !== null) return;
       if (!isEffectivelyVisible()) {
