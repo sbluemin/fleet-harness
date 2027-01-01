@@ -261,6 +261,7 @@ export interface DesktopBridgeClient {
     | "chatReady"
     | "reportFlowOpen"
     | "setCommodoreOut"
+    | "setSnoozed"
     | "reportViewedCommodore"
     | "reportUnread"
   > & {
@@ -514,6 +515,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "chatReady",
     "reportFlowOpen",
     "setCommodoreOut",
+    "setSnoozed",
     "reportViewedCommodore",
     "reportUnread",
     "getState",
@@ -1704,6 +1706,20 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async setCommodoreOut(input) {
         record("companion.setCommodoreOut", input);
         return { ok: true as const };
+      },
+      async setSnoozed(input) {
+        record("companion.setSnoozed", input);
+        if (typeof input?.snoozed !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        companionState = {
+          ...companionState,
+          snoozed: input.snoozed,
+          admiralAway: !input.snoozed,
+          overlayVisible: !input.snoozed && companionState.enabled,
+        };
+        companionStateChanged.emit(companionState);
+        return companionState;
       },
       async reportViewedCommodore(input) {
         record("companion.reportViewedCommodore", input);

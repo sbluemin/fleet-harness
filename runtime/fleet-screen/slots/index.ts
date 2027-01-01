@@ -318,6 +318,14 @@ export interface DesktopCompanionOpenFlowInput {
   readonly direct?: boolean;
 }
 
+/** 데스크톱 바탕화면에 꺼내 둔 제독의 상태. */
+export interface DesktopOutAdmiral {
+  /** 바탕화면에 꺼내 둔 상태. */
+  readonly out: boolean;
+  /** 콘솔의 상단 아바타를 흐리게 남긴다. 꺼내는 그림이 자리에 서기 전까지는 거짓이다. */
+  readonly away: boolean;
+}
+
 /** 데스크톱 바탕화면에 꺼내 둔 사령관이나 단체방. */
 export interface DesktopOutCommodore {
   readonly connectionId: string;
@@ -336,6 +344,10 @@ export interface DesktopCompanionControls {
    * Absent or false on older Desktop shells (which still rely on the in-Console Admiral while the main window is shown).
    */
   readonly alwaysOn?: boolean;
+  /** Whether the Admiral stands on the desktop and whether its in-Console avatar should dim. Absent outside Desktop. */
+  readonly admiralOut?: SlotValue<DesktopOutAdmiral> | null;
+  /** Bring the Admiral out to the desktop or put it back in Console. `seat` is the avatar in CSS px of this document. */
+  setAdmiralOut?(input: { readonly out: boolean; readonly seat?: { readonly x: number; readonly y: number; readonly size: number } }): void;
   /** The connection Desktop Companion follows: the WSL Console last used on this computer. Null or absent means the home Console. */
   readonly serverId?: SlotValue<string | null> | null;
   /** Enter Desktop Companion (legacy shells only). */

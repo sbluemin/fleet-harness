@@ -484,17 +484,17 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.setMainWindowVisible(true);
     expect(controller.getState().overlayVisible).toBe(true);
 
-    // Entering The World hides the desktop Admiral; minimizing or hiding Console or exiting World restores it.
+    // Entering The World keeps the desktop Admiral out, just like Commodores.
     controller.openChat();
     controller.setWorldVisible(true);
     expect(controller.getState().chatOpen).toBe(true);
     expect(chats[0]!.live.isVisible()).toBe(true);
-    expect(controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
-    expect(controller.getOverlayBootstrapData().overlayVisible).toBe(false);
+    expect(controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
+    expect(controller.getOverlayBootstrapData().overlayVisible).toBe(true);
     controller.setMainWindowMinimized(true);
     expect(controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
     controller.setMainWindowMinimized(false);
-    expect(controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
+    expect(controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
     controller.setWorldVisible(false);
     expect(controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
 
@@ -638,7 +638,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(targetPush?.envelope.payload).toMatchObject({
       talk: { ...ADMIRAL_TALK_AWAY, form: "chat", notice: { kind: "ask", id: "branch:ask" }, selectionNonce: 2 },
       connectionId: "home",
-      seat: { vacant: true, ask: true },
     });
 
     // Closing chat blurs + hides chat window (returning input to underlying app) and leaves the Admiral reachable.
@@ -659,7 +658,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       .toMatchObject({
         talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 },
         connectionId: "home",
-        seat: { vacant: true, ask: true },
       });
     chat.emit("blur");
     expect(chat.live.isVisible()).toBe(true);
@@ -971,7 +969,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(await moveTo(true)).toEqual([false, false]);
       // The shortcut still opens the chat there, without bringing the Admiral out.
       controller.talk({ event: { type: "console" }, connectionId: "home" });
-      expect(controller.getState()).toMatchObject({ chatOpen: true, chatInFront: true, overlayVisible: false });
+      expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: false });
       controller.talk({ event: { type: "close" } });
       // An unreadable answer changes nothing.
       expect(await moveTo(null)).toEqual([false, false]);
@@ -1113,17 +1111,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.45, yRatio: 0.5 } });
       expect(state()).toEqual([true, true]);
 
-      // The deck leaves with its panel, so the desktop first draws the Admiral over the one on the deck. Only then does the window open.
+      // Moving from the planning deck to Console lowers the deck and keeps the Admiral standing on the desktop.
       controller.setDeck({ rects: [], moving: false, drawn: true, star: { x: 580, y: 330, size: 60 } });
       controller.talk({ event: { type: "console" } });
-      expect(targets.at(-1)).toMatchObject({ talk: { form: "deck" } });
-      expect(controller.getState().avatarFlight).toMatchObject({ way: "out", seat: { x: 580, y: 330 } });
-      controller.avatarFlight({ seq: controller.getState().avatarFlight!.seq, phase: "drawn" });
-      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat" }, seat: { vacant: true, ask: true } });
-      expect(controller.getState().avatarFlight).toMatchObject({ way: "in" });
+      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat" } });
       expect([chat.console.win.isVisible(), chat.panel.win.isVisible()]).toEqual([true, false]);
-      controller.avatarFlight({ seq: controller.getState().avatarFlight!.seq, phase: "landed" });
-      controller.chatSeat({ seq: targets.at(-1)!.seat!.seq, shown: true });
+      expect(controller.getState()).toMatchObject({ chatPlanning: false, overlayVisible: true, admiralAway: true });
       controller.talk({ event: { type: "planning", on: true } });
       drawn();
       expect(state()).toEqual([true, true]);
@@ -1179,6 +1172,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     vi.useFakeTimers();
     try {
       const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+      const showMainWindow = vi.fn();
       let focused = false;
       let chat!: ReturnType<typeof createFakeScreen>;
       const state = () => controller.getState();
@@ -1201,7 +1195,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           });
           return chat.win;
         },
-        showMainWindow: vi.fn(),
+        showMainWindow,
         getBridge: () => ({ attach: () => () => undefined, emit: () => undefined }) as unknown as ScreenBridge,
       });
       const minimize = (): void => {
@@ -1221,107 +1215,70 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         controller.setMainWindowMinimized(false);
       };
       const spot = { x: 300, y: 120, size: 80 };
-      const inChat = { chatOpen: true, chatInFront: true, chatAvatarHeld: true };
-      const onDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false };
+      const outOnDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false, overlayVisible: true, admiralAway: true };
 
-      // The first minimize after launch, before the Admiral has ever crossed over, empties the seat too.
+      // Opening, minimizing, restoring, and closing Console keeps the Admiral out on the desktop without vacating the seat.
       controller.openChat();
       controller.chatReady({ drawn: target().veil! });
       vi.advanceTimersByTime(3_000);
       controller.enter();
       expect(target().seat).toBeUndefined();
+      expect(state()).toMatchObject(outOnDesktop);
       minimize();
-      expect(target().seat).toMatchObject({ vacant: true });
+      expect(target().seat).toBeUndefined();
+      expect(state()).toMatchObject(outOnDesktop);
       restore();
       vi.advanceTimersByTime(3_000);
-      expect(state()).toMatchObject(inChat);
+      expect(state()).toMatchObject(outOnDesktop);
       controller.closeScreen();
       vi.advanceTimersByTime(3_000);
+      expect(state()).toMatchObject({ chatOpen: false, chatAvatarHeld: false, overlayVisible: true, admiralAway: true });
 
-      controller.enter();
+      // Opening Console from the desktop leaves the Admiral standing on the desktop and dimmed in Console.
       const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
       controller.talk({ event: { type: "console" }, anchor: near });
-      expect(state()).toMatchObject({ chatOpen: true, chatAvatarHeld: false });
       controller.chatReady({ drawn: target().veil! });
-      controller.chatSeat({ seq: target().seat!.seq, spot });
+      expect(state()).toMatchObject(outOnDesktop);
+
+      // Pressing the desktop Admiral while Console is open opens the Admiral conversation in Console (matching Commodores).
+      controller.talk({ event: { type: "press" }, anchor: near });
+      expect(showMainWindow).toHaveBeenLastCalledWith(undefined, undefined, "home", { surface: "admiral" });
+
+      // Putting the Admiral back in from Console flies it into the header seat, then clears admiralAway and retires the overlay.
+      controller.setSnoozed(true, { seat: spot });
+      expect(state()).toMatchObject({ snoozed: true, admiralAway: true, overlayVisible: true });
       expect(state().avatarFlight).toMatchObject({ way: "in" });
       controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
-      expect(target().seat?.vacant).toBeUndefined();
-      expect(state().chatAvatarHeld).toBe(false);
-      controller.chatSeat({ seq: target().seat!.seq, shown: true });
-      expect(state()).toMatchObject(inChat);
-      const seated = target().seat;
+      expect(state()).toMatchObject({ snoozed: true, admiralAway: false, overlayVisible: false });
+      expect(state().avatarFlight).toBeUndefined();
 
-      // Another app in front leaves the Admiral seated, however long it stays there.
-      focused = false;
-      chat.emit("blur");
-      vi.advanceTimersByTime(10_000);
-      expect(target().seat).toEqual(seated);
-      expect(state()).toMatchObject(inChat);
+      // Taking the Admiral back out from Console flies it out and dims the header avatar once drawn.
+      controller.setSnoozed(false, { seat: spot });
+      expect(state()).toMatchObject({ snoozed: false, admiralAway: false, overlayVisible: true });
+      expect(state().avatarFlight).toMatchObject({ way: "out" });
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
+      expect(state().admiralAway).toBe(true);
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
+      expect(state()).toMatchObject(outOnDesktop);
+      expect(state().avatarFlight).toBeUndefined();
 
-      // Minimizing stands it on the desktop. Hovering it, or a reply arriving, leaves the window minimized.
+      // Minimizing keeps words arriving beside the desktop Admiral; pressing the Admiral focuses Admiral chat in Console.
       minimize();
-      expect(target().seat?.vacant).toBe(true);
-      expect(state()).toMatchObject(onDesktop);
-      const shows = vi.mocked(chat.win.console.show).mockClear();
-      controller.talk({ event: { type: "ways", on: true }, anchor: near });
-      controller.talk({ event: { type: "ways", on: false }, anchor: near });
-      expect(target().talk).toMatchObject({ form: "chat", ways: false });
-
-      // Words that arrive meanwhile stand beside the Admiral, as if the chat were closed.
       controller.talk({ event: { type: "relayed" } });
       expect(target().talk).toMatchObject({ form: "chat", words: { phase: "reply" } });
-
-      expect(shows).not.toHaveBeenCalled();
-      expect(state()).toMatchObject(onDesktop);
-
-      // Pressing the Admiral opens the window again and it hops back in.
-      const moved = { ...near, x: 900 };
-      controller.reportAnchor(moved);
-      controller.talk({ event: { type: "press" }, anchor: moved });
-      expect(shows).toHaveBeenCalled();
       restore();
-      expect(target()).toMatchObject({ talk: { form: "chat", words: null }, seat: { ask: true } });
-      controller.chatSeat({ seq: target().seat!.seq, spot });
-      expect(state().avatarFlight).toMatchObject({ way: "in" });
-      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
-      controller.chatSeat({ seq: target().seat!.seq, shown: true });
-      expect(state()).toMatchObject(inChat);
-      expect(state().avatarFlight).toBeUndefined();
 
-      // Hiding the Admiral seats it again. A renderer that never answers cannot leave it missing.
-      minimize();
+      // Putting the Admiral back without a seat retires the overlay immediately; bringing it back out restores it.
       controller.setSnoozed(true);
-      expect(target().seat?.vacant).toBeUndefined();
+      expect(state()).toMatchObject({ snoozed: true, admiralAway: false, overlayVisible: false });
       controller.setSnoozed(false);
-      expect(state()).toMatchObject(onDesktop);
-      restore();
-      vi.advanceTimersByTime(3_000);
-      expect(state()).toMatchObject(inChat);
+      expect(state()).toMatchObject(outOnDesktop);
 
-      // Closing while it is out just takes the window away.
-      minimize();
-      controller.closeScreen();
-      restore();
-      expect(state()).toMatchObject({ chatOpen: false, chatAvatarHeld: false });
-      expect(chat.live.isVisible()).toBe(false);
-
-      // Closing a seated window keeps it until the desktop has drawn the Admiral over it and the seat is empty. Then it opens where the person left it.
-      controller.talk({ event: { type: "console" }, anchor: near });
-      vi.advanceTimersByTime(3_000);
-      expect(state()).toMatchObject(inChat);
+      // Closing Console preserves its user-positioned bounds without waiting for an avatar leap.
       chat.win.console.setBounds({ x: 40, y: 60, width: 700, height: 500 });
       controller.closeScreen();
-      expect(target()).toMatchObject({ talk: { form: "away" }, chatClosing: true, seat: { ask: true } });
-      controller.chatSeat({ seq: target().seat!.seq, spot });
-      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
-      expect(target()).toMatchObject({ chatClosing: true, seat: { vacant: true } });
-      expect(chat.live.isVisible()).toBe(true);
-      controller.chatSeat({ seq: target().seat!.seq, shown: true });
       expect(chat.live.isVisible()).toBe(false);
-      expect(state().avatarFlight).toMatchObject({ way: "out" });
-      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
-      expect(state().avatarFlight).toBeUndefined();
+      expect(state()).toMatchObject({ chatOpen: false, overlayVisible: true, admiralAway: true });
       controller.talk({ event: { type: "console" }, anchor: near });
       expect(chat.console.getBounds()).toEqual({ x: 40, y: 60, width: 700, height: 500 });
       controller.closeScreen();
@@ -1923,7 +1880,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const labels = (trayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
     expect(labels).not.toContain("Desktop Companion");
     expect(labels).not.toContain("Return to Fleet Console");
-    expect(labels).toContain("Hide Admiral");
+    expect(labels).toContain("Return Admiral to console");
     expect(labels).toContain("Switch Display");
 
     controller.setSnoozed(true);
@@ -2094,7 +2051,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const koLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
     expect(koLabels).not.toContain("데스크톱 컴패니언");
     expect(koLabels).not.toContain("Fleet Console로 돌아가기");
-    expect(koLabels).toContain("제독 숨기기");
+    expect(koLabels).toContain("제독 바탕화면에서 넣기");
     expect(koLabels).toContain("제독 채팅 열기/닫기");
 
     controller.dispose();
@@ -2308,7 +2265,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(appSub.some((item) => item.label === "Fleet Console 종료")).toBe(true);
       expect(appSub.some((item) => item.label === "돌아다니기")).toBe(true);
       expect(appSub.some((item) => item.label === "움직임")).toBe(true);
-      expect(appSub.some((item) => item.label === "제독 숨기기")).toBe(true);
+      expect(appSub.some((item) => item.label === "제독 바탕화면에서 넣기")).toBe(true);
 
       controller.dispose();
     } finally {
@@ -2682,11 +2639,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       anchor: { x: 200, y: 200 },
     });
     expect(order).toEqual(["captureStart"]);
-    // The Admiral waits on the desktop until the window is up.
-    expect(macController.getChatTarget().seat?.ask).toBeUndefined();
+    expect(macController.getChatTarget().seat).toBeUndefined();
     resolveCapture!(4242);
     await vi.waitFor(() => expect(order).toEqual(["captureStart", "focus"]));
-    expect(macController.getChatTarget().seat).toMatchObject({ vacant: true, ask: true });
+    expect(macController.getState()).toMatchObject({ chatOpen: true, overlayVisible: true, admiralAway: true });
     macController.talk({ event: { type: "close" } });
     expect(restoredPids).toEqual([4242]);
 
@@ -2938,36 +2894,23 @@ describe("companion.openMainWindow argument validation", () => {
       controller.start();
       expect(controller.getState().overlayVisible).toBe(true);
 
-      // Enter The World -> overlay hides immediately.
+      // Entering The World leaves the desktop Admiral out, matching Commodores.
       controller.setWorldVisible(true, true);
-      expect(controller.getState().worldHidden).toBe(true);
-      expect(controller.getState().overlayVisible).toBe(false);
+      expect(controller.getState().worldHidden).toBe(false);
+      expect(controller.getState().overlayVisible).toBe(true);
 
-      // Minimize console + renderer reports document hidden while World remains active -> overlay returns.
       controller.setMainWindowMinimized(true);
       controller.setWorldVisible(false, true);
       expect(controller.getState().worldHidden).toBe(false);
       expect(controller.getState().overlayVisible).toBe(true);
 
-      // Restoring console immediately hides the overlay BEFORE renderer visibilitychange IPC arrives.
       controller.setMainWindowMinimized(false);
-      expect(controller.getState().worldHidden).toBe(true);
-      expect(controller.getState().overlayVisible).toBe(false);
-
-      // Occluded console reports hidden with active=true -> overlay returns; focusing console hides it immediately.
-      controller.setWorldVisible(false, true);
+      expect(controller.getState().worldHidden).toBe(false);
       expect(controller.getState().overlayVisible).toBe(true);
-      controller.notifyMainWindowFocused();
-      expect(controller.getState().worldHidden).toBe(true);
-      expect(controller.getState().overlayVisible).toBe(false);
 
-      // Even if focus arrives before restore finishes while minimized, focus hides the overlay immediately.
-      controller.setMainWindowMinimized(true);
-      controller.setWorldVisible(false, true);
-      expect(controller.getState().overlayVisible).toBe(true);
       controller.notifyMainWindowFocused();
-      expect(controller.getState().worldHidden).toBe(true);
-      expect(controller.getState().overlayVisible).toBe(false);
+      expect(controller.getState().worldHidden).toBe(false);
+      expect(controller.getState().overlayVisible).toBe(true);
     } finally {
       controller.dispose();
     }
@@ -3015,7 +2958,7 @@ describe("companion.openMainWindow argument validation", () => {
       first.controller.setCommodoreOut({ ...room, out: true });
 
       first.controller.setWorldVisible(true, true);
-      expect(first.controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
+      expect(first.controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
       expect(first.overlays[0]!.win.isVisible()).toBe(true);
       first.controller.setWorldVisible(false, false);
       first.controller.setSnoozed(true);
@@ -3194,11 +3137,12 @@ describe("companion.openMainWindow argument validation", () => {
       controller.talk({ event: { type: "flow" }, connectionId: "home" });
       expect(open()).toBe("left right");
 
-      // 월드가 가운데에 보이는 동안에만 바탕화면의 제독이 없다.
+      // 월드가 가운데에 보여도 바탕화면의 제독은 사령관처럼 남는다.
       controller.setWorldVisible(true);
       controller.openDesk({ center: true });
       draw("world", null);
-      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().worldHidden).toBe(false);
+      expect(controller.getState().overlayVisible).toBe(true);
       controller.openDesk({ center: false });
       expect(controller.getState().worldHidden).toBe(false);
       controller.setWorldVisible(false);
@@ -3471,40 +3415,40 @@ describe("companion.openMainWindow argument validation", () => {
     try {
       controller.start();
       const liveAnchor: CompanionAnchor = { x: 1180, y: 720, actorSize: 45 };
-      const arriving = { vacant: true, ask: true };
       controller.reportAnchor(liveAnchor);
 
-      // Console openChat hops from the live reported anchor and hops back on close.
+      // Opening Console keeps the Admiral standing on the desktop without vacating the header seat.
       expect(controller.openChat({ openMode: "chat" })).toEqual({ ok: true });
-      expect(targets.at(-1)!.seat).toMatchObject(arriving);
+      expect(targets.at(-1)!.seat).toBeUndefined();
+      expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: true, admiralAway: true });
       controller.talk({ event: { type: "close" } });
 
       const movedAnchor: CompanionAnchor = { x: 640, y: 500, actorSize: 45 };
       controller.reportAnchor(movedAnchor);
       controller.talk({ event: { type: "console" }, anchor: movedAnchor });
-      expect(targets.at(-1)!.seat).toMatchObject(arriving);
+      expect(targets.at(-1)!.seat).toBeUndefined();
       controller.talk({ event: { type: "close" } });
 
-      // Switching displays clears the stale anchor so openChat does not hop from the old display's spot.
+      // Switching displays keeps the Admiral out and clears the stale anchor.
       controller.selectDisplay(2);
       expect(controller.openChat({ openMode: "chat" })).toEqual({ ok: true });
-      expect(targets.at(-1)!.seat?.vacant).toBeUndefined();
+      expect(targets.at(-1)!.seat).toBeUndefined();
       controller.talk({ event: { type: "close" } });
 
-      // Entering The World clears live anchor; opening Flow right as World exits opens without a stale hop.
+      // Entering The World keeps the Admiral out; opening Flow still works cleanly.
       controller.reportAnchor(liveAnchor);
       controller.setWorldVisible(true, true);
       expect(controller.openFlow({ direct: true })).toEqual({ ok: true });
-      expect(targets.at(-1)!.seat?.vacant).toBeUndefined();
+      expect(targets.at(-1)!.seat).toBeUndefined();
       controller.talk({ event: { type: "close" } });
 
-      // Summon fallback timeout uses the live anchor when visible and omits it when snoozed/cleared.
+      // Summon fallback timeout opens quick input using the live anchor.
       controller.reportAnchor(liveAnchor);
       controller.summonChat();
       await vi.advanceTimersByTimeAsync(700);
       expect(targets.at(-1)!.talk.form).toBe("quick");
       controller.talk({ event: { type: "console" } });
-      expect(targets.at(-1)!.seat).toMatchObject(arriving);
+      expect(targets.at(-1)!.seat).toBeUndefined();
       controller.talk({ event: { type: "close" } });
     } finally {
       controller.dispose();

@@ -66,8 +66,8 @@ export const companionEn = {
   "companion.commodore.heading": "{name} · {count} waiting",
   "companion.commodore.return": "Return to sidebar",
   "companion.room.unread": "{name}, new replies",
-  "companion.menu.snooze": "Hide for now",
-  "companion.menu.hide": "Hide Admiral",
+  "companion.menu.snooze": "Return to console",
+  "companion.menu.hide": "Return to console",
   "companion.menu.resetPosition": "Reset position",
 } as const;
 
@@ -138,8 +138,8 @@ export const companionKo: Record<CompanionMessageKey, string> = {
   "companion.commodore.heading": "{name} · 확인 필요 {count}",
   "companion.commodore.return": "사이드바로 돌려보내기",
   "companion.room.unread": "{name}, 새 답변 있음",
-  "companion.menu.snooze": "잠시 숨기기",
-  "companion.menu.hide": "제독 숨기기",
+  "companion.menu.snooze": "바탕화면에서 넣기",
+  "companion.menu.hide": "바탕화면에서 넣기",
   "companion.menu.resetPosition": "위치 초기화",
 };
 

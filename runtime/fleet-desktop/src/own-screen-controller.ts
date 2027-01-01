@@ -899,12 +899,18 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.setSnoozed": ({ snoozed }): CompanionStateSnapshot => {
-      if (deps.companion) return deps.companion.setSnoozed(snoozed);
+    "companion.setSnoozed": ({ snoozed, seat }, caller): CompanionStateSnapshot => {
+      if (deps.companion) {
+        return deps.companion.setSnoozed(snoozed, {
+          ...(seat ? { seat } : {}),
+          fromDesktop: caller.role !== "main",
+        });
+      }
       return {
         enabled: false,
         overlayVisible: false,
         snoozed: false,
+        admiralAway: false,
         mainWindowVisible: true,
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         serverConnectionId: deps.connections?.registry.homeId() ?? null,

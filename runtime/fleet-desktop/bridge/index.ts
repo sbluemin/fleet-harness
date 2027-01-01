@@ -287,7 +287,6 @@ type NonMainActionName =
   | "companion.wordsShown"
   | "companion.openLink"
   | "companion.savePosition"
-  | "companion.setSnoozed"
   | "companion.resetPosition"
   | "companion.selectDisplay"
   | "companion.dragToDisplay"

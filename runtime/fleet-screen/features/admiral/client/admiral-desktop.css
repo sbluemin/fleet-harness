@@ -1,0 +1,208 @@
+/* 바탕화면에 나간 제독의 콘솔 아바타. 사령관의 사이드바 자리와 같은 흐린 모습으로 남긴다. */
+.companion-partner-avatar .companion-partner-face,
+.companion-partner-side.is-back .admiral-avatar,
+.admiral-welcome-avatar-float {
+  transition: opacity 220ms var(--ease-glide);
+}
+
+.companion-partner-avatar[data-out-away] .companion-partner-face,
+.companion-partner-side.is-back[data-out-away] .admiral-avatar,
+.admiral-welcome-avatar-float[data-out-away] {
+  opacity: 0.32;
+}
+
+/* 제독 상단·첫 화면 아바타 호버 선택창. 아바타 옆에 부드럽게 펼쳐지며 아바타 클릭을 가리지 않는다. */
+.admiral-desktop-picker {
+  position: absolute;
+  z-index: 4;
+  padding: 4px;
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow), 0 10px 24px rgb(0 0 0 / 0.22);
+  color: var(--text-primary);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  transition:
+    opacity 160ms var(--ease-glide),
+    transform 240ms var(--ease-spring),
+    visibility 0s 200ms;
+}
+
+.admiral-desktop-picker.is-header {
+  top: 22px;
+  right: calc(50% + 48px);
+  transform: translateX(10px) scale(0.95);
+  transform-origin: right center;
+}
+
+.admiral-desktop-picker.is-welcome {
+  top: 50%;
+  right: calc(100% + 10px);
+  transform: translateY(-50%) translateX(10px) scale(0.95);
+  transform-origin: right center;
+}
+
+/* 아바타와 선택창 사이 틈을 잇는 보이지 않는 다리. 커서가 건너는 동안 선택창이 접히지 않는다. */
+.admiral-desktop-picker::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: -14px;
+  bottom: -6px;
+  width: 16px;
+}
+
+.admiral-desktop-picker[data-open] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 160ms var(--ease-glide),
+    transform 260ms var(--ease-spring),
+    visibility 0s;
+}
+
+.admiral-desktop-picker.is-header[data-open] {
+  transform: translateX(0) scale(1);
+}
+
+.admiral-desktop-picker.is-welcome[data-open] {
+  transform: translateY(-50%) translateX(0) scale(1);
+}
+
+.companion-partner-host[data-list] .admiral-desktop-picker,
+.companion-partner:has(> .avatar-context-trigger[aria-expanded="true"]) .admiral-desktop-picker {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.admiral-desktop-picker-btn,
+.admiral-desktop-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--popover-row-gap);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--popover-row);
+  padding: 0 var(--popover-row-inline);
+  border: 0;
+  border-radius: var(--popover-row-radius);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--popover-font-size);
+  line-height: var(--popover-line-height);
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admiral-desktop-picker-btn:hover,
+.admiral-desktop-menu-item:hover {
+  background: var(--wash-hover);
+}
+
+.admiral-desktop-picker-btn:focus-visible,
+.admiral-desktop-menu-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.admiral-desktop-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--popover-icon);
+  height: var(--popover-icon);
+  color: var(--popover-icon-ink);
+}
+
+.admiral-desktop-icon svg {
+  width: var(--popover-icon);
+  height: var(--popover-icon);
+}
+
+.admiral-desktop-label {
+  flex: 1 1 auto;
+}
+
+/* 제독 아바타 우클릭 메뉴 */
+.admiral-desktop-menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.admiral-desktop-menu {
+  box-sizing: border-box;
+  width: var(--popover-width);
+  min-width: var(--popover-min-width);
+  padding: var(--popover-pad);
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow), 0 12px 26px rgb(0 0 0 / 0.28);
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.admiral-welcome-avatar-slot {
+  position: relative;
+}
+
+@container companion-chat (max-height: 560px) {
+  .admiral-desktop-picker.is-header {
+    top: 84px;
+    left: 0;
+    right: auto;
+    transform: translateY(-6px) scale(0.95);
+    transform-origin: top left;
+  }
+
+  .admiral-desktop-picker.is-header::after {
+    top: -12px;
+    right: 0;
+    bottom: auto;
+    left: 0;
+    width: auto;
+    height: 14px;
+  }
+
+  .admiral-desktop-picker.is-header[data-open] {
+    transform: translateY(0) scale(1);
+  }
+}
+
+:root[data-reduce-motion="on"] :is(
+  .admiral-desktop-picker,
+  .companion-partner-avatar .companion-partner-face,
+  .companion-partner-side.is-back .admiral-avatar,
+  .admiral-welcome-avatar-float
+) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admiral-desktop-picker,
+  .companion-partner-avatar .companion-partner-face,
+  .companion-partner-side.is-back .admiral-avatar,
+  .admiral-welcome-avatar-float {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .admiral-desktop-picker,
+  .admiral-desktop-menu {
+    border: 1px solid CanvasText;
+  }
+
+  .admiral-desktop-picker-btn:focus-visible,
+  .admiral-desktop-menu-item:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

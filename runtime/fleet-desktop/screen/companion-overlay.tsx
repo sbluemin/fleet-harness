@@ -78,6 +78,7 @@ export interface CompanionOverlayBootstrapData {
   readonly chatPlanning?: boolean | undefined;
   readonly chatAvatarHeld?: boolean | undefined;
   readonly chatInFront?: boolean | undefined;
+  readonly avatarFlight?: CompanionSeatFlight | undefined;
   readonly talk?: AdmiralTalk | undefined;
   readonly overlayVisible?: boolean | undefined;
   readonly position?: CompanionSavedPosition | undefined;
@@ -385,7 +386,7 @@ export function mountCompanionOverlayDocument(
   let quickBounds: CompanionBounds | null = null;
   /** 아직 그려지지 않은 퀵 입력은 제독에게 접힌 것과 같다. */
   const shownTalk = (): AdmiralTalk => chatBehind && !speaksWithCommodore ? { ...talk, form: "away" } : talk;
-  let flight: CompanionSeatFlight | null = null;
+  let flight: CompanionSeatFlight | null = bootstrap.avatarFlight ?? null;
   /** 채팅과 오가는 동안에는 선 자세를 지키고, 나와 있으면 채팅이 닫힌 것처럼 지낸다. */
   const destination = (): AdmiralTalk["form"] => flight ? "chat" : chatBehind && talk.form === "chat" ? "away" : talk.form;
 
@@ -439,12 +440,13 @@ export function mountCompanionOverlayDocument(
       displays: bootstrap.displays,
       workArea,
       visible: initialVisible,
-      onDeck: isAdmiralOnDeck(bootstrap) || bootstrap.chatAvatarHeld === true,
+      onDeck: isAdmiralOnDeck(bootstrap),
       paused: bootstrap.paused === true,
       theme: initialTheme,
       locale: initialLocale,
       talk: shownTalk(),
       destination: destination(),
+      flight,
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       motion: currentMotion,
@@ -561,7 +563,7 @@ export function mountCompanionOverlayDocument(
         const { covered, ...deskState } = crew.admiralDesk(admiralStood);
         mount.update({
           visible: showsAdmiral(payload),
-          onDeck: isAdmiralOnDeck(payload) || payload.chatAvatarHeld === true || covered && !flight,
+          onDeck: isAdmiralOnDeck(payload) || covered && !flight,
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           serverConnectionId: payload.serverConnectionId,

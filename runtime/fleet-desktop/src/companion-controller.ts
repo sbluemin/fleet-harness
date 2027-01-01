@@ -57,6 +57,7 @@ import {
   type CompanionPointerInput,
   type CompanionAvatarFlight,
   type CompanionAvatarFlightInput,
+  type CompanionAvatarSpot,
   type CompanionChatReadyInput,
   type CompanionChatSeatInput,
   type CompanionDeckInput,
@@ -146,12 +147,6 @@ const CHAT_READY_TIMEOUT_MS = 1_500;
 const CHAT_PASSTHROUGH_POLL_MS = 16;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
-/** 채팅이 제독의 자리를 알려 주거나 비운 자리를 다시 그리기를 기다리는 한도. */
-const AVATAR_SEAT_LIMIT_MS = 250;
-/** 여는 창이 첫 자리를 잡기를 기다리는 한도. */
-const AVATAR_SEAT_OPEN_LIMIT_MS = 900;
-/** 닫히는 창이 빈자리를 그렸다는 소식을 기다리는 한도. */
-const CHAT_VACATED_LIMIT_MS = 120;
 /** 채팅과 바탕화면 사이의 이동이 끝나지 않아도 제독을 도착한 것으로 치는 한도. */
 const AVATAR_FLIGHT_LIMIT_MS = 1_500;
 /** 제독 곁의 말이 그려졌다는 소식을 기다리는 한도. */
@@ -370,7 +365,10 @@ export interface CompanionController {
   closeScreen(): boolean;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
   toggleEnabled(): CompanionStateSnapshot;
-  setSnoozed(snoozed: boolean): CompanionStateSnapshot;
+  setSnoozed(
+    snoozed: boolean,
+    options?: { readonly seat?: CompanionAvatarSpot; readonly fromDesktop?: boolean },
+  ): CompanionStateSnapshot;
   toggleSnoozed(): CompanionStateSnapshot;
   resetPosition(): { readonly ok: true };
   setShortcut(input: CompanionSetShortcutInput): CompanionStateSnapshot;
@@ -603,12 +601,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   connections = mergeConnections(deps.initialConnections);
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
   let mainWindowMinimized = false;
-  /** 메인 창 렌더러가 보고한 더 월드(3D 제독) 활성 여부(최소화·가려짐 중에도 유지). */
-  let worldReportedActive = false;
-  /** 메인 창 렌더러가 보고한 더 월드(3D 제독) 가시 여부. */
-  let worldReportedVisible = false;
-  /** 더 월드가 화면에 보이는 동안 바탕화면 제독이 물러나 있다. */
-  let hiddenByWorld = false;
   /** 컴패니언 대화 창이 현재 플로우를 표시 중이다. */
   let flowOpen = false;
   let flowRequestNonce = 0;
@@ -704,17 +696,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const visibleOverlayAnchor = (): CompanionAnchor | undefined => (
     overlayVisible
     && !snoozed
-    && !hiddenByWorld
     && !hiddenByFullScreen
     && !powerPaused
     && liveOverlayAnchor !== null
       ? { ...liveOverlayAnchor }
       : undefined
   );
+  /** 콘솔로 돌아가는 비행 중에는 도착할 때까지 창과 제독이 남는다. */
+  const admiralReturning = (): boolean => avatarFlight?.way === "in" || avatarAsk === "in";
   /** 바탕화면에 제독이 나와 있다. 꺼낸 사령관만 있어도 창은 떠 있으므로 창과 따로 본다. */
-  const admiralShown = (): boolean => overlayVisible && !snoozed && !hiddenByWorld;
-  /** 바탕화면의 창을 띄워 둘 까닭이 있다. 제독이 물러나도 꺼낸 사령관은 남는다. */
-  const wantsOverlay = (): boolean => (!snoozed && !hiddenByWorld) || shownCommodores().length > 0;
+  const admiralShown = (): boolean => overlayVisible && (!snoozed || admiralReturning());
+  /** 바탕화면의 창을 띄워 둘 까닭이 있다. 제독을 넣어도 꺼낸 사령관은 남는다. */
+  const wantsOverlay = (): boolean => !snoozed || admiralReturning() || shownCommodores().length > 0;
   /** 모니터를 넘긴 창을 새 자리에 그릴 때까지 투명하게 둔 동안에만 있다. */
   let overlayVeilTimer: ReturnType<typeof setTimeout> | null = null;
   /** 이번에 끄는 동안 모니터를 넘었다. */
@@ -746,16 +739,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 채팅을 연 채 다른 앱으로 갔다. */
   let chatLeft = false;
   let chatReturns = 0;
-  /** 창을 최소화한 동안 제독이 바탕화면에 나와 있다. */
-  let avatarOut = false;
+  /** 제독이 바탕화면에 나가 있어 콘솔의 상단 아바타를 흐리게 남긴다. */
+  let admiralAway = !snoozed;
   /** 채팅과 바탕화면 사이를 오가는 중이다. 바탕화면의 창이 그린다. */
   let avatarFlight: CompanionAvatarFlight | null = null;
-  /** 채팅 안의 자리를 비웠다. */
-  let avatarVacant = false;
-  /** 채팅이 돌아온 제독을 그리기를 기다린다. */
-  let avatarLanding = false;
-  /** 채팅에 자리를 묻는 중이다. 돌아오는 동안에는 자리가 바뀔 때마다 다시 듣는다. */
-  let avatarAsk: "out" | "in" | null = null;
+  /** 바탕화면에서 제독을 넣을 때 콘솔 상단 아바타의 자리를 묻는 중이다. */
+  let avatarAsk: "in" | null = null;
   let avatarSeq = 0;
   let avatarLimitTimer: ReturnType<typeof setTimeout> | null = null;
   let chatConnectionId: string | null = null;
@@ -826,8 +815,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let deckDrawn = false;
   /** 갑판에 선 제독의 자리. 작업 영역에서 잰다. */
   let deckStar: CompanionAvatarFlight["seat"] | null = null;
-  /** 갑판의 제독을 바탕화면에 옮겨 그리기를 기다렸다가 채팅으로 떠난다. */
-  let leaveDeck: (() => void) | null = null;
   /** 다른 모니터로 옮긴 갑판을 새 자리에 그릴 때까지 투명하게 둔 동안에만 있다. */
   let deckVeilTimer: ReturnType<typeof setTimeout> | null = null;
   /** 접힌 갑판이 아직 내려가는 중이다. 안쪽이 끝났다고 알리지 못해도 거둔다. */
@@ -1258,7 +1245,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const next = currentConsoleObstacle();
     if (sameOptionalBounds(lastConsoleObstacle, next)) return;
     lastConsoleObstacle = next;
-    if (outCommodores.size > 0 && overlayVisible && !quitting && !disposed) emitStateChanged();
+    if (wantsOverlay() && overlayVisible && !quitting && !disposed) emitStateChanged();
   };
 
   const currentState = (): CompanionStateSnapshot => {
@@ -1271,8 +1258,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(shownDesk ? { desk: shownDesk } : {}),
       ...(consoleObstacle ? { consoleObstacle } : {}),
       enabled,
-      overlayVisible: !snoozed && !hiddenByWorld && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
+      overlayVisible: (!snoozed || admiralReturning()) && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
       snoozed,
+      admiralAway,
       paused: powerPaused,
       mainWindowVisible,
       homeConnectionId,
@@ -1282,11 +1270,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatOpen: chatOpen && !quitting,
       chatConnectionId,
       chatPlanning: standsOnDeck(),
-      chatAvatarHeld: isAvatarSeated(),
+      chatAvatarHeld: false,
       chatInFront: isChatInFront(),
       ...(avatarFlight ? { avatarFlight } : {}),
       flowOpen: chatOpen && flowOpen,
-      worldHidden: hiddenByWorld,
+      worldHidden: false,
       shortcut: currentShortcutState(),
       preferences: effectivePreferences(),
       motion,
@@ -1425,7 +1413,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const setTalk = (next: AdmiralTalk): void => {
-    if (next.form !== "chat") leaveChatAvatar();
     // 문서가 콘솔로 옮겨 가면 바탕화면의 세 칸은 남을 수 없다. 콘솔을 닫을 때 돌려놓게 모습만 적어 둔다.
     if (next.form === "chat" && talk.form !== "chat") {
       deskKept = desk;
@@ -1498,7 +1485,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(chatClosing ? { chatClosing: true as const } : {}),
       ...((talk.form === "chat" || talk.form === "deck" || (talk.form === "away" && panelStays())) && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
-      ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
+      ...(avatarAsk !== null ? { seat: { seq: avatarSeq, ask: true as const } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
       ...(talk.form !== "chat" && panelStays() ? { desk: { ...desk, from: deskOrigin(), pins: deskPins ?? DESK_PINS, ...(deskAsk ? { ask: deskAsk } : {}), ...(deskDismissed ? { dismissed: true as const } : {}), ...(deskOutside ? { outside: true as const } : {}) } } : {}),
       ...(talk.form === "chat" && carriedNonce === talk.selectionNonce ? { carried: true as const } : {}),
@@ -1519,22 +1506,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }, ms);
   };
 
-  const avatarAway = (): boolean => avatarOut || avatarFlight !== null;
-
   /** OS가 콘솔 창을 최소화해 두었다. 앱을 끌 때처럼 이미 닫힌 창에 물으면 예외가 나 종료가 멈춘다. */
   const isConsoleMinimized = (): boolean => screen !== null && !screen.console.isDestroyed() && screen.console.isMinimized?.() === true;
 
-  /** 창 안에 제독이 앉아 있다. 바탕화면의 제독은 물러나 있다. */
-  const isAvatarSeated = (): boolean => (talk.form === "chat" || chatClosing !== null) && !mainWindowMinimized
-    && !avatarAway() && !avatarVacant && !avatarLanding && chatVeilTimer === null
-    && screen !== null && !screen.console.isDestroyed() && screen.console.isVisible();
-
-  /** 갑판에 제독이 서 있다. 창으로 떠나는 순간부터는 바탕화면의 제독이다. */
+  /** 갑판에 제독이 서 있다. 갑판이 내려가기 전까지 바탕화면의 몸을 내린다. */
   const standsOnDeck = (): boolean => chatPlanning && deckDrawn && avatarFlight === null;
-
-  /** 창을 최소화해 제독이 바탕화면에 서야 한다. 다른 앱 뒤에 있기만 한 창에서는 앉은 채로 있는다. */
-  const wantsAvatarOut = (): boolean => mainWindowMinimized && talk.form === "chat" && overlayVisible && !snoozed && !hiddenByWorld
-    && !powerPaused && !quitting && !disposed && !deps.showChatInactive;
 
   /**
    * 제독이 오가는 동안의 창 모양. Windows는 모양 밖의 그림을 자르므로 창 전체를 쓰고, 그동안 누른 것은 뒤 앱에 넘긴다.
@@ -1556,103 +1532,49 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (changes) applyFlightShape();
   };
 
-  /** 채팅이나 바탕화면이 사라지거나 숨었다. 움직이지 않고 채팅 안의 제독으로 되돌린다. */
+  /** 진행 중인 제독의 꺼내기·넣기 비행을 정리한다. */
   const resetAvatar = (): void => {
     clearAvatarLimit();
-    if (avatarAway() || avatarVacant || avatarAsk || avatarLanding) avatarSeq += 1;
+    if (avatarFlight !== null || avatarAsk !== null) avatarSeq += 1;
     setAvatarFlight(null);
-    avatarOut = false;
-    avatarVacant = false;
-    avatarLanding = false;
     avatarAsk = null;
+    admiralAway = !snoozed;
   };
 
-  /** 채팅이 닫히거나 다른 모습이 된다. 돌아가던 제독은 그 자리에서 바탕화면으로 되돌아 나온다. */
-  const leaveChatAvatar = (): void => {
-    avatarAsk = null;
-    avatarOut = false;
-    avatarLanding = false;
-    if (avatarFlight?.way === "in") {
-      avatarSeq += 1;
-      setAvatarFlight({ ...avatarFlight, seq: avatarSeq, way: "out" });
-      limitAvatar(arriveAvatarOut, AVATAR_FLIGHT_LIMIT_MS);
-    } else if (avatarFlight === null && avatarLimitTimer !== null) {
-      clearTimeout(avatarLimitTimer);
-      avatarLimitTimer = null;
-    }
-  };
-
-  const arriveAvatarOut = (): void => {
-    if (avatarLimitTimer !== null) clearTimeout(avatarLimitTimer);
-    avatarLimitTimer = null;
+  const finishAdmiralOut = (): void => {
+    clearAvatarLimit();
     avatarAsk = null;
     setAvatarFlight(null);
-    if (talk.form === "chat") {
-      avatarOut = true;
-      avatarVacant = true;
-    }
+    admiralAway = !snoozed;
     emitStateChanged();
-    emitChatTargetChanged();
-    if (chatClosing) chatCloseTimer ??= setTimeout(finishChatClose, DRAWN_MS * 2);
-    // 나온 제독이 멈춰 있는 커서 밑에 설 수 있다.
     lastEmittedPointer = null;
     pollOverlayPointer();
   };
 
-  /** 채팅이 앉은 제독을 다시 그렸다. 바탕화면의 제독을 거둔다. */
-  const settleAvatarIn = (): void => {
-    if (avatarLimitTimer !== null) clearTimeout(avatarLimitTimer);
-    avatarLimitTimer = null;
+  const finishAdmiralIn = (): void => {
+    clearAvatarLimit();
+    avatarAsk = null;
     setAvatarFlight(null);
-    avatarLanding = false;
-    avatarOut = false;
+    admiralAway = false;
+    retireOverlay();
+    emitChatTargetChanged();
     emitStateChanged();
   };
 
-  const arriveAvatarIn = (): void => {
-    avatarAsk = null;
-    avatarVacant = false;
-    avatarLanding = true;
-    limitAvatar(settleAvatarIn, AVATAR_SEAT_LIMIT_MS);
-    emitChatTargetChanged();
-  };
-
-  const askSeat = (way: "out" | "in", without: () => void, limitMs = AVATAR_SEAT_LIMIT_MS): void => {
+  const askSeat = (without: () => void, limitMs = COMMODORE_SEAT_LIMIT_MS): void => {
     avatarSeq += 1;
-    avatarAsk = way;
+    avatarAsk = "in";
     limitAvatar(without, limitMs);
     emitChatTargetChanged();
   };
 
-  /** 바탕화면에 선 제독이 창의 자리로 뛰어든다. 앉을 자리는 도착할 때까지 비워 둔다. */
-  const bringAvatarIn = (): void => {
-    avatarVacant = true;
-    avatarLanding = false;
-    if (avatarFlight) {
-      // 나오던 중이다. 뜬 자리에서 방향만 바꾼다.
-      setAvatarFlight({ ...avatarFlight, seq: avatarSeq + 1, way: "in" });
-      askSeat("in", arriveAvatarIn, AVATAR_FLIGHT_LIMIT_MS);
-      emitStateChanged();
-      return;
-    }
-    askSeat("in", arriveAvatarIn, AVATAR_SEAT_OPEN_LIMIT_MS);
-  };
-
-  /** 최소화한 창의 제독은 이미 바탕화면에 그려져 있다. 창에는 빈자리만 남긴다. 움직이던 제독은 다 앉은 뒤에 나온다. */
-  const vacateMinimized = (): boolean => {
-    if (!wantsAvatarOut() || avatarAway() || avatarAsk !== null || avatarLanding || chatVeilTimer !== null) return false;
-    avatarOut = true;
-    avatarVacant = true;
-    return true;
-  };
-
-  /** 최소화가 풀렸다. 나와 있던 제독이 지금 선 자리에서 채팅으로 돌아간다. */
-  const comeBack = (): void => {
-    if (talk.form !== "chat" || !avatarAway() || avatarFlight?.way === "in" || avatarAsk === "in" || (avatarOut && !avatarVacant)) return;
-    // 채팅에는 나눈 말이 모두 있다.
-    if (talk.words && talk.words.phase !== "sent") talk = { ...talk, words: null };
-    if (liveOverlayAnchor) chatAnchor = { ...liveOverlayAnchor };
-    bringAvatarIn();
+  /** 화면 문서가 지금 보이는 자리. 콘솔 창이거나, 바탕화면에 펴 둔 가운데 칸이다. 보이지 않으면 `null`이다. */
+  const currentDocRoom = (): CompanionBounds | null => {
+    if (!screen) return null;
+    if (chatWindow === screen.panel) return desk.center && !screen.panel.isDestroyed() && screen.panel.isVisible() ? screen.panel.getBounds() : null;
+    return mainWindowVisible && !mainWindowMinimized && !screen.console.isDestroyed() && screen.console.isVisible()
+      ? screen.console.getContentBounds()
+      : null;
   };
 
   /** 사이드바가 지금 보이는 자리. 콘솔 창이나, 바탕화면에 펴 둔 왼쪽 칸이다. 보이지 않으면 `null`이다. */
@@ -1670,13 +1592,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const emitStateChanged = (): void => {
-    // 숨긴 제독과 월드의 제독은 바탕화면에 나오지 않는다. 채팅 안의 제독이 자리를 지킨다.
-    const returns = (snoozed || hiddenByWorld) && (avatarAway() || avatarVacant || avatarAsk !== null);
-    if (returns) resetAvatar();
-    const vacates = vacateMinimized();
     deps.getBridge()?.emit("companion.stateChanged", currentState());
     deps.onStateChanged?.();
-    if (returns || vacates) emitChatTargetChanged();
   };
 
   const emitChatTargetChanged = (): void => {
@@ -1812,7 +1729,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       && !chatWindow.isDestroyed()
       && chatWindow.isVisible()
       && talk.form !== "deck"
-      && !avatarOut
+      && !mainWindowMinimized
       && isPointInChatHit(cursor.x, cursor.y);
 
     const next: CompanionOverlayPointerState =
@@ -2021,7 +1938,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopConsoleObstacleWatch = null;
     lastConsoleObstacle = null;
     resetAvatar();
-    leaveDeck = null;
     chatPresentPending = false;
     deskKept = DESK_CLOSED;
     dropDesk();
@@ -2196,8 +2112,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const isChatInFront = (): boolean => chatOpen
-    // 나와 있는 제독에게는 채팅이 닫힌 것과 같다. 온 답과 소식이 제독 곁에 보인다.
-    && !avatarOut
+    // 콘솔이 열려 있어도 바탕화면의 제독은 사령관처럼 그대로 활동한다.
+    && talk.form !== "chat"
     && (talk.form !== "quick" || quickStage === "shown")
     // 새로 만든 창의 갑판이 그려지기 전에 제독을 내리면 그사이 아무도 없다.
     && (talk.form !== "deck" || chatVeilTimer === null);
@@ -2382,7 +2298,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 고정한 가운데가 남았으면 거기서 글을 쓰던 중일 수 있어 그대로 둔다.
     if (returnFocus && !hasLoose() && !desk.center && (was.center || !isDeskOpen() || hadLoose)) giveFocusBack();
     if (talk.form === "quick") placeQuick();
-    syncWorldHidden();
     emitChatTargetChanged();
     emitStateChanged();
     if (was.center && !desk.center) pollOverlayPointer();
@@ -2621,7 +2536,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     chatShowGeneration += 1;
     chatPresentPending = false;
-    leaveDeck = null;
     clearPendingSelection();
     stopFold();
     stopQuickFold();
@@ -2631,12 +2545,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const besideShown = talkCommodore === null ? admiralShown() : overlayVisible;
     const lowersDeck = emit && wasOpen && prevForm === "deck" && besideShown;
     const lowersChat = emit && wasOpen && prevForm === "chat";
-    // 창에 앉은 제독이 있으면 먼저 튀어나오고, 이미 나가 있으면 창만 거둔다.
-    const leaps = lowersChat && isAvatarSeated() && overlayVisible && !snoozed && !hiddenByWorld;
     const wasQuickMeasured = quickMeasured;
     if (chatWindow && !chatWindow.isDestroyed()) {
       const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && besideShown;
-      const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && (talkCommodore !== null || (!snoozed && !hiddenByWorld));
+      const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && (talkCommodore !== null || !snoozed);
       const releases = !deps.showChatInactive && restoreFocus && wasOpen && (lowersChat || !passChatFocusBelow());
       resetChatSelection(next);
       foldReleases = folds && releases && platform === "win32";
@@ -2659,8 +2571,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyChatHits();
       } else if (lowersChat) {
         chatClosing = { connectionId: prevConnectionId, releases };
-        if (leaps) askSeat("out", arriveAvatarOut);
-        else finishChatClose();
+        finishChatClose();
       } else {
         quickBubbles = [];
         quickBubbleVisuals = [];
@@ -2734,7 +2645,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
         chatWindow.focus();
       }
-      if (talk.form === "chat" && avatarVacant && !avatarAway() && avatarAsk === null) bringAvatarIn();
       if (quickDrawnPendingShow && talk.form === "quick") showQuick();
     };
     if (waitForFrontmostCapture !== null) {
@@ -2949,25 +2859,39 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 규칙을 돌리고, 바뀐 만큼만 창을 맞춘다. 무엇이 열리고 닫힐지는 여기서 정하지 않는다. */
   const runTalk = (
     event: AdmiralTalkEvent,
-    { connectionId = chatConnectionId ?? resolveAllowedConnectionId(), anchor, holdsFocus = false, consoleSource = "admiral" }: {
+    { connectionId = chatConnectionId ?? resolveAllowedConnectionId(), anchor, holdsFocus = false, consoleSource = "admiral", fromDesktop = false }: {
       readonly connectionId?: string | null;
       readonly anchor?: CompanionAnchor;
       /** 초점이 아직 채팅 창에 있다. 닫으면서 쓰던 앱으로 돌려준다. */
       readonly holdsFocus?: boolean;
       /** 콘솔을 열 때 어느 모니터를 따를지. 제독을 거치면 제독 모니터, Dock·트레이면 마지막 콘솔 모니터다. */
       readonly consoleSource?: "last" | "admiral";
+      /** 바탕화면의 제독을 눌러 온 일이다. 콘솔이 열려 있으면 사령관처럼 콘솔의 제독 대화로 간다. */
+      readonly fromDesktop?: boolean;
     } = {},
   ): { readonly ok: true } => {
     if (!sessionActive || quitting || disposed) return { ok: true };
     if (event.type === "console") event = { type: "chat" };
     if (talk.form === "chat" && chatWindow && !chatWindow.isDestroyed()) {
+      const desktopOpensAdmiral = fromDesktop && (event.type === "press" || event.type === "toggle-chat" || event.type === "words");
+      if (desktopOpensAdmiral) {
+        if (talk.words && talk.words.phase !== "sent") {
+          talk = { ...talk, words: null };
+          emitChatTargetChanged();
+        }
+        previousFrontAppPid = null;
+        const targetConnectionId = connectionId ?? serverConnectionId();
+        void Promise.resolve(
+          deps.showMainWindow(undefined, undefined, targetConnectionId ?? undefined, { surface: "admiral" }),
+        ).catch((error: unknown) => {
+          deps.log?.(`companion admiral open failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+        return { ok: true };
+      }
       const calls = event.type === "summon" || event.type === "press" || event.type === "toggle-chat";
-      // 나와 있는 제독이나 그 곁의 말을 눌렀다. macOS는 누르는 순간 채팅에 초점을 주기도 하므로 초점만 보고 닫지 않는다.
-      const called = avatarAway() && (event.type === "words" || (calls && event.type !== "summon"));
-      if (called || (calls && !chatWindow.isFocused())) {
-        // 채팅은 다른 창 뒤에 있을 수 있고, Windows에서는 최소화할 수도 있다. 닫지 않고 앞으로 꺼낸다.
+      if (calls && (!chatWindow.isFocused() || mainWindowMinimized)) {
+        // 채팅은 다른 창 뒤에 있거나 최소화돼 있을 수 있다. 닫지 않고 앞으로 꺼낸다.
         presentChat(captureFrontmostBeforeActivate());
-        if (chatWindow.isFocused()) comeBack();
         return { ok: true };
       }
     }
@@ -2975,8 +2899,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const wasOpen = hasOpenChat();
     const movesServer = chatConnectionId !== null && connectionId !== chatConnectionId;
     const step = movesServer ? stepAdmiralTalkElsewhere : stepAdmiralTalk;
-    // 나와 있는 제독 곁의 말은 채팅을 닫았을 때와 같은 규칙을 따른다. 채팅은 열린 채다.
-    const next = BESIDE_ADMIRAL.has(event.type) && before.form === "chat" && !movesServer && wantsAvatarOut()
+    // 콘솔이 최소화됐거나 다른 앱 뒤에 있을 때 온 답은 바탕화면 제독 곁에 보인다. 콘솔은 열린 채다.
+    const next = BESIDE_ADMIRAL.has(event.type) && before.form === "chat" && !movesServer && admiralShown() && (mainWindowMinimized || chatLeft)
       ? besideAdmiral(before, event)
       : BESIDE_ADMIRAL.has(event.type) && deskTalking === (talkCommodore ?? "") && before.form === "away"
       ? { ...before, words: null }
@@ -2995,32 +2919,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     // 전체 화면을 먼저 풀지 않으면 문서가 떠난 빈 화면이 남는다.
     if (before.form === "chat" && next.form !== "chat" && screen?.console.deferFullScreenClose?.(() => {
-      if (talk.form === "chat") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus, consoleSource });
+      if (talk.form === "chat") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus, consoleSource, fromDesktop });
     })) return { ok: true };
-    if (before.form === "deck" && next.form === "chat" && deckStar && deckDrawn && overlayVisible && !snoozed && !hiddenByWorld && !avatarFlight) {
-      // 갑판은 창과 함께 사라진다. 갑판의 제독을 바탕화면에서 같은 자리에 그린 뒤에 떠난다.
-      avatarSeq += 1;
-      setAvatarFlight({ seq: avatarSeq, way: "out", seat: deckStar });
-      const leave = leaveDeck = (): void => {
-        if (leaveDeck !== leave) return;
-        leaveDeck = null;
-        if (talk.form === "deck") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus, consoleSource });
-      };
-      limitAvatar(leave, AVATAR_SEAT_LIMIT_MS);
-      emitStateChanged();
-      return { ok: true };
-    }
     // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
     const captureWait = !wasOpen && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
     if (next.form === "deck" && before.form !== "deck") deckFrom = wasOpen && before.form === "quick" ? quickBoundsInWorkArea() : null;
     // 다시 펴는 갑판은 내려가던 것을 이어받는다.
     if (deckFoldTimer !== null) endDeckFold();
     const reopening = chatClosing && next.form === "chat";
-    if (reopening) {
-      stopChatClose();
-      // 아직 떠나지 않은 제독은 앉은 채로 남는다.
-      if (!avatarFlight && !avatarVacant) resetAvatar();
-    } else finishChatClose();
+    if (reopening) stopChatClose();
+    else finishChatClose();
     // 퀵 입력과 갑판은 가운데 칸을 대신한다. 콘솔은 보던 것을 이어받으므로 그대로 둔다.
     if (next.form !== "chat") closeCenter(false);
     setTalk(next);
@@ -3042,13 +2950,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (anchor && !(wasOpen && before.form === "quick")) chatAnchor = { ...anchor };
     // 앞 앱을 알아보느라 아직 뜨지 않은 창도 연 것이다. 그사이 온 소식이 제독의 자리를 지우지 않게 한다.
     else if (!wasOpen && before.form === "away" && !reopening) chatAnchor = null;
-    if (next.form === "chat" && before.form !== "chat") {
-      if (overlayVisible && !snoozed && !hiddenByWorld && !isAvatarSeated() && (chatAnchor !== null || avatarFlight)) {
-        // 나오던 제독은 바로 돌려세우고, 서 있던 제독은 창이 뜬 뒤에 떠난다.
-        if (avatarFlight) bringAvatarIn();
-        else avatarVacant = true;
-      } else resetAvatar();
-    }
     // 이미 초점을 가진 창이다. 다시 띄우지 않아야 짓던 글자가 끊기지 않는다.
     if (wasOpen && before.form === "quick" && next.form === "deck" && !movesServer) {
       placeDeck();
@@ -3237,25 +3138,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     overlayPassthrough = true;
   };
 
-  const syncWorldHidden = (): void => {
-    // 월드는 문서가 선 창에 보인다. 콘솔이면 본창이, 바탕화면이면 가운데 칸이 떠 있어야 한다.
-    const shown = screen !== null && chatWindow === screen.panel ? desk.center : mainWindowVisible && !mainWindowMinimized;
-    const nextWorldHidden = worldReportedVisible && shown;
-    if (nextWorldHidden === hiddenByWorld) return;
-    hiddenByWorld = nextWorldHidden;
-    if (hiddenByWorld) {
-      clearLiveOverlayAnchor();
-      retireOverlay();
-      clearOverlayHover();
-      emitStateChanged();
-      return;
-    }
-    if (sessionActive && !snoozed && !powerPaused && !quitting && !disposed) {
-      ensureOverlayWindow();
-    }
-    emitStateChanged();
-  };
-
   const startSession = (): void => {
     if (disposed || quitting || sessionActive) return;
     sessionActive = true;
@@ -3291,8 +3173,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!sessionActive) {
       startSession();
     }
-    // 제독을 숨겨 두었거나 월드가 떠 있어 오버레이가 없으면 아바타를 드러내지 않고 창만 띄운다.
-    if (snoozed || hiddenByWorld || !overlayVisible) {
+    // 제독을 넣어 두어 오버레이가 없으면 아바타를 드러내지 않고 창만 띄운다.
+    if (snoozed || !overlayVisible) {
       clearPendingSelection();
       return runAdmiralTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
     }
@@ -3456,7 +3338,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const consoleObstacle = currentConsoleObstacle();
       const shownDesk = currentDesk();
       lastConsoleObstacle = consoleObstacle;
-      const visible = enabled && !snoozed && !hiddenByWorld && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
+      const visible = enabled && (!snoozed || admiralReturning()) && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
       return {
         schemaVersion: 1,
         document: "companion-overlay",
@@ -3475,8 +3357,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         workArea,
         chatOpen,
         chatPlanning: standsOnDeck(),
-        chatAvatarHeld: isAvatarSeated(),
+        chatAvatarHeld: false,
         chatInFront: isChatInFront(),
+        ...(avatarFlight ? { avatarFlight } : {}),
         talk,
         ...(position ? { position } : {}),
         preferences: effectivePreferences(),
@@ -3545,7 +3428,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return currentState();
     },
 
-    setSnoozed(nextSnoozed: boolean): CompanionStateSnapshot {
+    setSnoozed(
+      nextSnoozed: boolean,
+      options?: { readonly seat?: CompanionAvatarSpot; readonly fromDesktop?: boolean },
+    ): CompanionStateSnapshot {
       const normalized = nextSnoozed === true;
       if (!enabled || quitting || disposed) {
         return currentState();
@@ -3553,6 +3439,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (snoozed === normalized) return currentState();
       snoozed = normalized;
       savePrefs();
+      const docRoom = currentDocRoom();
+      const from = options?.seat ? seatInWorkArea(options.seat, docRoom) : null;
       if (snoozed) {
         clearLiveOverlayAnchor();
         if (talk.form === "quick" && talkCommodore === null) closeChatInternal(true, true);
@@ -3562,15 +3450,43 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           deskDismissed = true;
           moveDesk(DESK_CLOSED);
         }
-        retireOverlay();
-        emitChatTargetChanged();
-        emitStateChanged();
+        if (avatarFlight?.way === "out") {
+          avatarSeq += 1;
+          admiralAway = true;
+          setAvatarFlight({ seq: avatarSeq, way: "in", seat: from ?? avatarFlight.seat });
+          limitAvatar(finishAdmiralIn, AVATAR_FLIGHT_LIMIT_MS);
+          emitStateChanged();
+        } else if (from && overlayVisible && !hiddenByFullScreen && !powerPaused) {
+          avatarSeq += 1;
+          admiralAway = true;
+          setAvatarFlight({ seq: avatarSeq, way: "in", seat: from });
+          limitAvatar(finishAdmiralIn, AVATAR_FLIGHT_LIMIT_MS);
+          emitStateChanged();
+        } else if (options?.fromDesktop && docRoom !== null && overlayVisible && !hiddenByFullScreen && !powerPaused) {
+          admiralAway = true;
+          askSeat(finishAdmiralIn, COMMODORE_SEAT_LIMIT_MS);
+          emitStateChanged();
+        } else {
+          finishAdmiralIn();
+        }
       } else {
         if (!sessionActive) startSession();
-        else if (!hiddenByWorld && !powerPaused) {
-          ensureOverlayWindow();
+        else if (!powerPaused) ensureOverlayWindow();
+        if (avatarFlight?.way === "in") {
+          avatarSeq += 1;
+          admiralAway = true;
+          setAvatarFlight({ seq: avatarSeq, way: "out", seat: from ?? avatarFlight.seat });
+          limitAvatar(finishAdmiralOut, COMMODORE_FLIGHT_LIMIT_MS);
+          emitStateChanged();
+        } else if (from && overlayVisible && !hiddenByFullScreen && !powerPaused) {
+          avatarSeq += 1;
+          admiralAway = false;
+          setAvatarFlight({ seq: avatarSeq, way: "out", seat: from });
+          limitAvatar(finishAdmiralOut, COMMODORE_FLIGHT_LIMIT_MS);
+          emitStateChanged();
+        } else {
+          finishAdmiralOut();
         }
-        emitStateChanged();
       }
       return currentState();
     },
@@ -3654,12 +3570,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         deps.log?.(`companion openFlow rejected disallowed connectionId=${input.connectionId}`);
         return { ok: false };
       }
-      if (hiddenByWorld) {
-        // 더 월드에서 플로우를 열면 월드가 내려가는 중이다. IPC 순서 경합으로 바로 닫히지 않게 먼저 푼다.
-        worldReportedVisible = false;
-        worldReportedActive = false;
-        syncWorldHidden();
-      }
       clearPendingSelection();
       const wasChatOpen = talk.form === "chat" && (connectionId === null || chatConnectionId === connectionId);
       flowRequestNonce += 1;
@@ -3703,13 +3613,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setWorldVisible(visible: boolean, active?: boolean): { readonly ok: true } {
-      const nextVisible = visible === true;
-      const nextActive = typeof active === "boolean" ? active : nextVisible;
-      if (worldReportedVisible === nextVisible && worldReportedActive === nextActive) return { ok: true };
-      worldReportedVisible = nextVisible;
-      worldReportedActive = nextActive;
-      syncWorldHidden();
+    setWorldVisible(_visible: boolean, _active?: boolean): { readonly ok: true } {
+      // 사령관과 마찬가지로 더 월드를 볼 때도 꺼낸 제독은 바탕화면에 남는다.
       return { ok: true };
     },
 
@@ -3841,7 +3746,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       clearPendingSelection();
-      if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
+      if (anchor && overlayVisible && !snoozed && !hiddenByFullScreen && !powerPaused) {
         liveOverlayAnchor = { ...anchor };
       }
       if (talksInCenter(event, {}, fromScreen)) return { ok: true };
@@ -3850,6 +3755,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ...(anchor ? { anchor } : {}),
         // 창이 스스로 바깥이라고 알렸다. 카드 둘레의 그림자를 눌러 초점이 옮겨 가지 않았다.
         holdsFocus: event.type === "outside",
+        fromDesktop: !fromScreen,
       });
     },
 
@@ -3890,32 +3796,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     chatSeat({ seq, spot, shown }: CompanionChatSeatInput): { readonly ok: true } {
-      if (seq !== avatarSeq) return { ok: true };
-      if (shown) {
-        if (avatarVacant && chatClosing) finishChatClose();
-        else if (avatarLanding) settleAvatarIn();
-        return { ok: true };
-      }
-      const way = avatarAsk;
-      if (way === null) return { ok: true };
-      const seat = spot && screen && !screen.console.isDestroyed() ? seatInWorkArea(spot, screen.console.getContentBounds()) : null;
-      if (avatarFlight) {
-        // 돌아가는 동안 창을 옮기거나 플로우를 여닫으면 새 자리로 간다.
-        if (seat && way === "in") {
-          setAvatarFlight({ ...avatarFlight, seat });
-          emitStateChanged();
-        }
-        return { ok: true };
-      }
+      if (seq !== avatarSeq || shown) return { ok: true };
+      if (avatarAsk !== "in") return { ok: true };
+      avatarAsk = null;
+      const seat = spot ? seatInWorkArea(spot, currentDocRoom()) : null;
       if (!seat || !overlayVisible) {
-        if (way === "out") arriveAvatarOut();
-        else arriveAvatarIn();
+        finishAdmiralIn();
         return { ok: true };
       }
-      if (way === "out") avatarAsk = null;
-      avatarOut = false;
-      setAvatarFlight({ seq, way, seat });
-      limitAvatar(way === "out" ? arriveAvatarOut : arriveAvatarIn, AVATAR_FLIGHT_LIMIT_MS);
+      setAvatarFlight({ seq, way: "in", seat });
+      limitAvatar(finishAdmiralIn, AVATAR_FLIGHT_LIMIT_MS);
+      emitChatTargetChanged();
       emitStateChanged();
       return { ok: true };
     },
@@ -3935,18 +3826,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       if (!avatarFlight || avatarFlight.seq !== seq) return { ok: true };
       if (phase === "drawn") {
-        if (avatarFlight.way !== "out") return { ok: true };
-        if (leaveDeck) leaveDeck();
-        else if ((talk.form === "chat" || chatClosing) && !avatarVacant) {
-          avatarVacant = true;
-          emitChatTargetChanged();
-          // 창이 빈자리를 그렸다고 알리면 바로 거둔다. 알리지 못해도 여기서 거둔다.
-          if (chatClosing) chatCloseTimer = setTimeout(finishChatClose, CHAT_VACATED_LIMIT_MS);
+        if (avatarFlight.way === "out" && !admiralAway) {
+          admiralAway = true;
+          emitStateChanged();
         }
         return { ok: true };
       }
-      if (avatarFlight.way === "out") arriveAvatarOut();
-      else if (avatarAsk === "in") arriveAvatarIn();
+      if (avatarFlight.way === "out") finishAdmiralOut();
+      else finishAdmiralIn();
       return { ok: true };
     },
 
@@ -4006,8 +3893,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 문서는 콘솔에 있다. 그 주인의 대화를 앞으로 꺼내고 거기서 우측 패널을 편다.
         if (!out || resolveAllowedConnectionId(out.connectionId) !== null) sidePanelAsk = { seq: (sidePanelAsk?.seq ?? 0) + 1, commodoreId: out?.commodoreId ?? null };
         if (out) return runCommodoreTalk(out, { type: "chat" });
-        runAdmiralTalk({ type: "chat" }, { connectionId: serverConnectionId() });
         emitChatTargetChanged();
+        previousFrontAppPid = null;
+        void Promise.resolve(
+          deps.showMainWindow(undefined, undefined, serverConnectionId() ?? undefined, { surface: "admiral" }),
+        ).catch((error: unknown) => {
+          deps.log?.(`companion admiral side panel open failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         return { ok: true };
       }
       const person = commodore ? { commodore } : {};
@@ -4096,7 +3988,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       position = next;
-      if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
+      if (anchor && overlayVisible && !snoozed && !hiddenByFullScreen && !powerPaused) {
         liveOverlayAnchor = { ...anchor };
       }
       // 사람이 놓은 모니터가 메뉴에서 고른 것보다 나중이다. 다시 켜도 그 모니터에 선다.
@@ -4138,7 +4030,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     reportAnchor(anchor: CompanionAnchor | null): { readonly ok: true } {
-      if (!overlayVisible || snoozed || hiddenByWorld || hiddenByFullScreen || powerPaused || quitting || disposed) {
+      if (!overlayVisible || snoozed || hiddenByFullScreen || powerPaused || quitting || disposed) {
         liveOverlayAnchor = null;
         return { ok: true };
       }
@@ -4221,7 +4113,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       mainWindowVisible = next;
       // macOS는 최소화한 직후에도 숨었다고 알린다. 최소화가 풀린 것은 아니다.
       if (!next && !isConsoleMinimized()) mainWindowMinimized = false;
-      syncWorldHidden();
       if (platform === "darwin") syncFullScreenMonitor();
       emitStateChanged();
     },
@@ -4230,12 +4121,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const next = minimized === true;
       if (mainWindowMinimized === next) return;
       mainWindowMinimized = next;
-      // 최소화에서 복원할 때 더 월드가 열려 있으면 렌더러 visibilitychange보다 먼저 오버레이를 내려 겹침을 막는다.
-      if (!next && mainWindowVisible && worldReportedActive) {
-        worldReportedVisible = true;
-      }
-      syncWorldHidden();
-      if (!next) comeBack();
       emitStateChanged();
     },
 
@@ -4254,13 +4139,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // Windows는 최소화한 직후에도 focus를 한 번 보낸다. 그때는 아직 최소화돼 있다.
       if (mainWindowMinimized && !isConsoleMinimized()) {
         mainWindowMinimized = false;
-        comeBack();
         emitStateChanged();
-      }
-      // 가려졌던 콘솔 창이 클릭·전환으로 앞에 나오면 더 월드가 열려 있는 즉시 오버레이를 내린다.
-      if (mainWindowVisible && worldReportedActive) {
-        worldReportedVisible = true;
-        syncWorldHidden();
       }
     },
 
