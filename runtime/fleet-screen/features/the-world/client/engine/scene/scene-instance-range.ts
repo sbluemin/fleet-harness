@@ -5,7 +5,7 @@
  * - 이동 반경이 중심 초원보다 클 때만 쓴다(`rangeSpanFor`). 그 전에는 모든 인스턴스를 항상 그린다.
  */
 
-import { Color, DynamicDrawUsage, type Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from "three";
+import { Color, DynamicDrawUsage, type Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3 } from "three";
 
 import type { InstanceRange, RangedInstances } from "../instanced-buckets.js";
 import { WORLD_MEADOW_CORE_RADIUS, WORLD_PLAY_RADIUS } from "../world-scale.js";
@@ -31,6 +31,7 @@ const FAR_TREE_DISTANCE = 520;
 
 export interface FarTree {
   readonly shape: FarTreeShape;
+  readonly blossom?: boolean;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -42,6 +43,7 @@ export interface FarTree {
 interface FarTreeLayer {
   readonly mesh: InstancedMesh;
   readonly trees: readonly FarTree[];
+  readonly blossom: InstancedBufferAttribute;
   readonly matrices: Float32Array;
   readonly colors: Float32Array;
 }
@@ -98,6 +100,9 @@ export function mountInstanceRanges(ctx: SceneContext, ranged: readonly RangedIn
 
 function createFarTreeLayer(models: FarTreeModels, shape: FarTreeShape, trees: readonly FarTree[], parent: Group): FarTreeLayer {
   const mesh = new InstancedMesh(models[shape], models.material, trees.length);
+  // 둥근 나무는 한 묶음으로 두고 벚나무의 낮게 퍼진 꽃가지만 구별한다.
+  const blossom = new InstancedBufferAttribute(new Uint8Array(trees.length), 1).setUsage(DynamicDrawUsage);
+  mesh.geometry.setAttribute("aBlossom", blossom);
   const matrices = new Float32Array(trees.length * 16);
   const colors = new Float32Array(trees.length * 3);
   const matrix = new Matrix4();
@@ -121,7 +126,7 @@ function createFarTreeLayer(models: FarTreeModels, shape: FarTreeShape, trees: r
   mesh.count = 0;
   mesh.matrixAutoUpdate = false;
   parent.add(mesh);
-  return { mesh, trees, matrices, colors };
+  return { mesh, trees, blossom, matrices, colors };
 }
 
 /** 카메라가 충분히 움직였을 때만 담긴 구획을 다시 고른다. */
@@ -169,10 +174,12 @@ function fillFarTrees(layer: FarTreeLayer, camX: number, camZ: number): void {
     const tree = trees[i]!;
     const dSq = tileDistanceSq(Math.floor(tree.x / RANGE_SPAN), Math.floor(tree.z / RANGE_SPAN), camX, camZ);
     if (dSq <= nearSq || dSq > farSq) continue;
+    layer.blossom.setX(count, tree.blossom ? 1 : 0);
     mesh.instanceMatrix.array.set(matrices.subarray(i * 16, i * 16 + 16), count * 16);
     mesh.instanceColor!.array.set(colors.subarray(i * 3, i * 3 + 3), count * 3);
     count += 1;
   }
+  if (count) layer.blossom.needsUpdate = true;
   commitCount(mesh, count);
 }
 

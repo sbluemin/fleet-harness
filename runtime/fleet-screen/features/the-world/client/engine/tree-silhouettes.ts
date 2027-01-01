@@ -133,11 +133,11 @@ export function createTreeSilhouetteGeometry(kind: TreeSilhouetteKind): BufferGe
 /** 두 모양이 함께 쓰는 재질. `snowUniform`은 장면의 눈 세기(0..1)다. 눈은 잎 덩어리의 윗부분에만 얹혀 흰 덩어리가 되지 않는다. */
 export function createTreeSilhouetteMaterial(snowUniform: { value: number }, nightUniform: { value: number }): MeshStandardMaterial {
   const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
-  material.customProgramCacheKey = () => "the-world-tree-silhouette-v3";
+  material.customProgramCacheKey = () => "the-world-tree-silhouette-v4";
   material.onBeforeCompile = (shader) => {
     shader.uniforms["uSnow"] = snowUniform;
     shader.uniforms["uNight"] = nightUniform;
-    shader.vertexShader = `attribute float aLeaf;\nattribute float aSnow;\nvarying float vLeaf;\nvarying float vSnow;\n${shader.vertexShader}`.replace(
+    shader.vertexShader = `attribute float aBlossom;\nattribute float aLeaf;\nattribute float aSnow;\nvarying float vLeaf;\nvarying float vSnow;\n${shader.vertexShader}`.replace(
       "#include <color_vertex>",
       /* glsl */ `
       #include <color_vertex>
@@ -145,7 +145,17 @@ export function createTreeSilhouetteMaterial(snowUniform: { value: number }, nig
       vLeaf = aLeaf;
       vSnow = aSnow;
       `,
-    );
+    ).replace("#include <begin_vertex>", /* glsl */ `
+      #include <begin_vertex>
+      // 같은 56면 안에서 아래 두 단은 옆으로 벌리고 맨 위 단은 비대칭으로 포갠다.
+      if (aBlossom > 0.5 && aLeaf > 0.5) {
+        float high = smoothstep(0.67, 0.93, position.y);
+        transformed.xz *= mix(vec2(1.07, 1.14), vec2(1.13, 1.02), high);
+        transformed.x += (0.54 - position.y) * 0.09;
+        transformed.y += (position.x * 0.09 + position.z * 0.12) * (1.0 - high);
+        vColor.rgb *= mix(vec3(1.28, 0.97, 1.09), vec3(1.15, 1.29, 1.25), aSnow);
+      }
+    `);
     shader.fragmentShader = `uniform float uSnow; uniform float uNight;\nvarying float vLeaf;\nvarying float vSnow;\n${shader.fragmentShader}`.replace(
       "#include <color_fragment>",
       /* glsl */ `
