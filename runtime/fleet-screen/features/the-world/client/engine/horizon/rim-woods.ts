@@ -3,6 +3,7 @@ import { Color, GLSL3, type Group, Mesh, Object3D, ShaderMaterial } from "three"
 import { disposeObjectTree } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
 import { loadNavalModel } from "../regions/naval-base/load-model.js";
+import { acquireSpraysAtlas } from "../storybook.js";
 import { hash2, smoothstep } from "../scene/scene-math.js";
 import type { FarSkyUniforms } from "./far-sky-uniforms.js";
 import { WORLD_OUTER_GAZEBO_POS, WORLD_OUTER_LIGHTHOUSE_POS, WORLD_PLAY_RADIUS } from "../world-scale.js";
@@ -15,8 +16,9 @@ const SECTORS = 10;
 const SPACING = 13;
 const INNER = WORLD_PLAY_RADIUS + 14;
 const OUTER = WORLD_PLAY_RADIUS + 210;
-/** 자세한 무리를 그리는 거리. 걸어서 다가갈 수 있는 안쪽 무리만 든다. */
 const NEAR_DISTANCE = 85;
+/** 가까운 무리가 이미 보이는 수종만 정자 뒤 첫 줄까지 잎을 나눠 그린다. */
+const EXTENDED_DISTANCE = 106;
 
 // 장면 조명을 읽지 않으므로 낮밤에 등불 수가 달라져도 셰이더를 다시 만들지 않는다.
 const VERTEX = /* glsl */ `
@@ -24,9 +26,15 @@ in vec4 color;
 out vec3 vLeaf;
 out vec3 vNormalW;
 out vec3 vWorld;
+#ifdef RIM_LEAVES
+out float vCrown;
+#endif
 void main() {
   vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
+#ifdef RIM_LEAVES
+  vCrown = color.a;
+#endif
   vNormalW = normalize(mat3(instanceMatrix) * normal);
   // 정점 색의 rgb는 명암의 절반 값, a는 잎 1 · 줄기 0이다.
   vLeaf = color.rgb * 2.0 * mix(vec3(0.235, 0.140, 0.092), instanceColor, color.a);
@@ -49,10 +57,34 @@ uniform float uFogDensity;
 uniform float uSnow;
 uniform float uNight;
 
+#ifdef RIM_LEAVES
+in float vCrown;
+uniform sampler2D uSprays;
+// 공용 그림의 불투명한 잎 칸을 뒤집어 이어 붙인다. 여백을 두고 원래 기울기로 밉맵을 고른다.
+float leaves(vec2 metres) {
+  vec2 tile = metres * vec2(0.18, 0.36);
+  vec2 mirrored = 1.0 - abs(2.0 * fract(tile * 0.5) - 1.0);
+  vec2 span = vec2(240.0, 112.0) / 1024.0;
+  vec2 uvLeaf = vec2(776.0 / 1024.0) + mirrored * span;
+  return textureGrad(uSprays, uvLeaf, dFdx(tile) * span, dFdy(tile) * span).g;
+}
+#endif
+
 void main() {
   vec3 n = normalize(vNormalW);
   float frost = (smoothstep(0.08, 0.30, n.y) * 0.34 + smoothstep(0.55, 0.92, n.y) * 0.48) * uSnow;
-  vec3 albedo = mix(vLeaf, mix(vec3(0.90, 0.94, 0.98), vec3(0.62, 0.74, 0.92), uNight), frost);
+  vec3 base = vLeaf;
+#ifdef RIM_LEAVES
+  // 빛은 수관 전체의 법선으로 받고 무늬는 실제 면의 방향으로 붙인다.
+  vec3 face = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  vec3 weight = face * face;
+  weight *= weight;
+  vec3 pattern = vec3(leaves(vWorld.zy), leaves(vWorld.xz), leaves(vWorld.xy));
+  float tone = dot(pattern, weight) / dot(weight, vec3(1.0));
+  float contrast = mix(1.25, 2.1, smoothstep(-0.3, 0.45, n.y));
+  base *= 1.0 + vCrown * clamp((tone - 0.76) * contrast, -0.48, 0.56);
+#endif
+  vec3 albedo = mix(base, mix(vec3(0.90, 0.94, 0.98), vec3(0.62, 0.74, 0.92), uNight), frost);
   vec3 light = uSunColor * max(dot(n, uSunDir), 0.0) + mix(uGroundLight, uSkyLight, n.y * 0.5 + 0.5);
   // 장면 재질이 환경맵에서 받는 빛의 몫. 없으면 노을과 밤에 잎의 초록이 검게 죽는다.
   light += mix(vec3(0.35, 0.75, 0.60) * smoothstep(0.0, 0.38, uNight), vec3(0.14, 0.24, 0.20), smoothstep(0.45, 0.95, uNight));
@@ -124,6 +156,13 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
   });
+  const nearMaterial = new ShaderMaterial({
+    glslVersion: GLSL3,
+    uniforms: { ...sky },
+    defines: { RIM_LEAVES: 1 },
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+  });
   const woods: TreeLevels[] = [];
   let disposed = false;
 
@@ -133,6 +172,7 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
       disposeObjectTree(scene);
       return;
     }
+    nearMaterial.uniforms["uSprays"] = { value: acquireSpraysAtlas(nearMaterial) };
     const stands = chooseStands(groundY);
     const dummy = new Object3D();
     const color = new Color();
@@ -154,8 +194,9 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
         }
         return trees;
       });
-      const levels = createTreeLevels({ near: near.geometry, far: far.geometry }, material, groups, NEAR_DISTANCE);
+      const levels = createTreeLevels({ near: near.geometry, far: far.geometry }, material, groups, NEAR_DISTANCE, EXTENDED_DISTANCE);
       for (const mesh of levels.far) mesh.name = `rim-woods-${kind}`;
+      levels.near.material = nearMaterial;
       levels.near.name = `rim-woods-${kind}-near`;
       woods.push(levels);
       root.add(...levels.far, levels.near);
@@ -172,6 +213,7 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
     dispose() {
       disposed = true;
       for (const levels of woods) levels.dispose();
+      nearMaterial.dispose();
       material.dispose();
     },
   };
