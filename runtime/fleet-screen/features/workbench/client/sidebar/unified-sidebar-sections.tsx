@@ -439,13 +439,29 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders
     onPointerDragStart: (event) => onPointerDragStart(event, rowKey),
   };
   const { onMenu, ...headerFrame } = frame;
+  const aliasEditing = !isTaskforce && !blocked && row.status !== "unreachable" && screenStore !== null
+    ? nav.aliasEditingFor(screenStore, row.commodoreId)
+    : undefined;
+  const editingAlias = aliasEditing?.editingAlias === true;
+  // 보드 읽기가 끝나는 순간 편집 중이던 머리가 갈아 끼워지며 입력칸이 초기화되지 않게, 편집이 끝날 때까지 시작할 때의 머리 종류를 유지한다.
+  const liveAtEditStartRef = useRef<boolean | null>(null);
+  if (!editingAlias) liveAtEditStartRef.current = null;
+  else if (liveAtEditStartRef.current === null) liveAtEditStartRef.current = live && commodore !== undefined;
+  const renderLiveCommodore = liveAtEditStartRef.current !== null
+    ? liveAtEditStartRef.current && commodore !== undefined
+    : live && commodore !== undefined;
   return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
     data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId} {...desktopSeat}>
     <RosterFaces roster={live ? null : roster}>
       {live && ownTaskforce ? <SidebarTaskforceHeader taskforce={ownTaskforce} frame={frame} nav={nav} />
-        : live && commodore ? <SidebarCommodoreHeader commodore={commodore} frame={frame} nav={nav} /> : rosterHeader({
-        commodoreId: row.commodoreId, name: row.name, preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, outfit, language: locale,
-        frame: { ...headerFrame, onContextMenu: onMenu, active: current, unavailable: blocked, ...nav.avatarEditingFor(screenStore, row.commodoreId) }, onOpen: open,
+        : renderLiveCommodore && commodore ? <SidebarCommodoreHeader commodore={commodore} frame={frame} nav={nav} /> : rosterHeader({
+        commodoreId: row.commodoreId,
+        name: commodore ? (commodore.alias ?? commodore.label) : row.name,
+        alias: commodore ? commodore.alias : row.name,
+        preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, outfit, language: locale,
+        frame: { ...headerFrame, onContextMenu: onMenu, active: current, unavailable: blocked, ...nav.avatarEditingFor(screenStore, row.commodoreId) },
+        aliasEditing,
+        onOpen: open,
       })}
       {!compact && !hideCommanders && !isTaskforce && expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
         <SidebarCommanderList commodoreId={row.commodoreId} selectedId={nav.selectedObjective(row.commodoreId)}

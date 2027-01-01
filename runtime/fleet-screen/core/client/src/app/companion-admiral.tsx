@@ -129,6 +129,9 @@ export interface CompanionAdmiralChatProps {
 
 /** 몇 장 안에 입력칸이 서지 않으면 초점을 옮기지 않는다. */
 const COMPOSER_FRAMES = 30;
+/** 쓰던 입력, 펼친 메뉴, 대화 상자, 질문 카드. 새 상대 입력창이 초점을 빼앗지 않는다. */
+const PARTNER_FOCUS_KEEP = 'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="dialog"], .commodore-decision-shell';
+const PARTNER_COMPOSER_HOST = ":is(.objectives-commodore-foot, .taskforce-foot, .group-chat-dock, .group-standin-dock)";
 
 /** 새 상대의 입력창이 서면 초점을 준다. 손가락으로 쓰는 화면에서는 자판을 띄우지 않는다. */
 export function focusPartnerComposer(stage: HTMLElement | null, commander = false): () => void {
@@ -136,6 +139,15 @@ export function focusPartnerComposer(stage: HTMLElement | null, commander = fals
   let frame = 0;
   let left = COMPOSER_FRAMES;
   const look = (): void => {
+    const doc = stage.ownerDocument;
+    if (doc.querySelector('[aria-modal="true"]:not([hidden])')) return;
+    const active = doc.activeElement;
+    if (active instanceof HTMLElement && active.closest(PARTNER_FOCUS_KEEP)) {
+      const inStageComposer = stage.contains(active)
+        && active.closest(PARTNER_COMPOSER_HOST) !== null
+        && !active.closest(".commodore-decision-shell");
+      if (!inStageComposer) return;
+    }
     const field = stage.querySelector<HTMLElement>(commander
       ? '.companion-commander-layer :is(.group-chat-dock, .group-standin-dock) :is([contenteditable="true"], textarea)'
       : ':is(.objectives-commodore-foot, .taskforce-foot) :is([contenteditable="true"], textarea)');
