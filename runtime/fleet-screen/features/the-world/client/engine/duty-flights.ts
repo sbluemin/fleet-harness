@@ -1,5 +1,6 @@
 import { type Scene, Vector3 } from "three";
 import { mapActorWorkToAnim } from "../../../character/motion/actor-presentation-policy.js";
+import { EXPEDITION_MOORING_MS } from "../../shared/world-types.js";
 import type { LiveActorMotion } from "./choreography-director.js";
 import { createDutyMeteors, dutyArc, FLIGHT_SECONDS, sampleDutyArc, type DutyArc } from "./duty-meteor.js";
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
@@ -11,7 +12,7 @@ export interface DutyFlightLayout {
   readonly pier: { readonly x: number; readonly z: number };
   /** 착륙장 기준 진입 고도와 구조물 위로 더 띄우는 높이(m). */
   readonly approachHeight: number;
-  readonly deck?: (owner: string) => Vector3 | undefined;
+  readonly deck?: (objectiveId: string) => Vector3 | undefined;
   readonly clearance: number;
 }
 
@@ -32,6 +33,7 @@ interface Deployment {
   slot: number;
   atBase: boolean;
   returnAt?: number;
+  aboard?: boolean;
   trip?: { arc: DutyArc; start: number; returning: boolean; launched: boolean; landed: boolean };
 }
 
@@ -72,9 +74,10 @@ export function createDutyFlights(
   function sync(m: LiveActorMotion, initial: boolean) {
     if (m.spec.role === "commander") return watch?.sync(m);
     if (m.spec.role !== "commodore") return;
-    const active = !!m.spec.onDuty || !!m.spec.embarked;
+    const { onDuty, expedition } = m.spec;
+    const returnAt = expedition?.doneAt ? expedition.doneAt + EXPEDITION_MOORING_MS : 0;
     let duty = deployments.get(m.spec.id);
-    if (!duty && !active) return;
+    if (!duty && !onDuty && returnAt <= Date.now()) return;
     if (!duty) {
       const occupied = new Set(Array.from(deployments.values(), d => d.slot));
       let slot = 0;
@@ -88,9 +91,12 @@ export function createDutyFlights(
         m.speechTimer = 0;
       }
     }
-    // 첫 휴식부터 센다. 다른 목표의 갱신은 대기를 늘리지 않고, 작업 재개는 귀환을 취소한다.
-    if (active) delete duty.returnAt;
+    // 멈춘 배에서는 바로 마을로 간다. 귀항 대기는 목표 완료 시각을 기준으로 한다.
+    if (onDuty) delete duty.returnAt;
+    else if (returnAt) duty.returnAt = returnAt;
+    else if (duty.aboard) duty.returnAt = 0;
     else duty.returnAt ??= Date.now() + RETURN_DELAY_MS;
+    duty.aboard = !!expedition;
     // 도중에 목표가 끝나거나 재개돼도 진행 중인 비행을 마친 뒤 반대편으로 향한다.
     if (!duty.trip) m.dutyPhase = duty.atBase ? "stationed" : "outbound";
   }
@@ -101,8 +107,8 @@ export function createDutyFlights(
   ): void {
     if (watch && m.spec.role === "commander") return watch.update(m, dt, focused, reduced, ground);
     const duty = deployments.get(m.spec.id)!;
-    const deck = m.spec.commodoreId && layout.deck?.(m.spec.commodoreId);
-    const active = !!deck || !!m.spec.onDuty || !!m.spec.embarked || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
+    const active = !!m.spec.onDuty || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
+    const deck = active && m.spec.expedition && layout.deck?.(m.spec.expedition.id);
     m.gazeTargetX = m.gazeTargetZ = null;
     m.carrying = false;
 

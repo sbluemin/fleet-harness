@@ -519,25 +519,6 @@ export function buildWorldSnapshot(
   const trophyRollups = deps.readTrophyVillageRollups?.() ?? {};
   const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
   const clusters = allClusters.filter((cluster) => cluster.row?.glyph !== "done");
-  const expeditions: WorldExpedition[] = [];
-  const embarked = new Set<string>();
-  const now = Date.now();
-  if (NAVAL_BASE_ENABLED) for (const cluster of allClusters) {
-    const { row, commodoreId, title } = cluster;
-    const id = cluster.root ?? cluster.avatarObjectiveId;
-    if (!id || !commodoreId || !row || row.glyph === "fresh") continue;
-    if (row.glyph === "done" && (!row.doneAt || now - row.doneAt >= EXPEDITION_MOORING_MS)) continue;
-    const missions = cluster.members.filter(m => m.missionNumber !== undefined);
-    // 임무 없는 항해의 진행률은 콘솔에서 봉인된 완료 기준 수로 계산한다.
-    const progress = missions.length
-      ? { done: missions.filter(m => m.progress === "done").length, total: missions.length }
-      : row.progress;
-    expeditions.push({
-      id, owner: commodoreId, title, started: row.createdAt ?? 0, doneAt: row.doneAt,
-      completed: progress?.done ?? 0, total: progress?.total ?? 0,
-    });
-    if (!row.doneAt) embarked.add(commodoreId);
-  }
   const records = deps.readObjectiveRecords();
   const recordById = new Map(records.map((rec) => [rec.id, rec]));
   // 구성원 활동을 합친 목표 상태로는 쉬는 지휘관까지 항만에 서므로 각 세션을 따로 본다.
@@ -566,6 +547,33 @@ export function buildWorldSnapshot(
       step = deps.getSessionWorkStep?.(member.objectiveId).step;
     }
     workByCluster.set(cluster, step ?? null);
+  }
+
+  const expeditions: WorldExpedition[] = [];
+  const crewed = new Map<string, WorldExpedition>();
+  const now = Date.now();
+  if (NAVAL_BASE_ENABLED) for (const cluster of allClusters) {
+    const { row, commodoreId, title } = cluster;
+    const id = cluster.root ?? cluster.avatarObjectiveId;
+    if (!id || !commodoreId || !row || row.glyph === "fresh") continue;
+    if (row.glyph === "done" && (!row.doneAt || now - row.doneAt >= EXPEDITION_MOORING_MS)) continue;
+    const missions = cluster.members.filter(m => m.missionNumber !== undefined);
+    // 임무 없는 항해의 진행률은 콘솔에서 봉인된 완료 기준 수로 계산한다.
+    const progress = missions.length
+      ? { done: missions.filter(m => m.progress === "done").length, total: missions.length }
+      : row.progress;
+    const ship: WorldExpedition = {
+      id, owner: commodoreId, title, started: row.createdAt ?? 0, doneAt: row.doneAt,
+      completed: progress?.done ?? 0, total: progress?.total ?? 0,
+    };
+    expeditions.push(ship);
+    // 쉬는 목표는 배만 남긴다. 일하는 배를 귀항한 배보다 우선한다.
+    if (!ship.doneAt && !workByCluster.has(cluster)) continue;
+    const other = crewed.get(commodoreId);
+    if (!other || (other.doneAt && !ship.doneAt)
+      || (!!other.doneAt === !!ship.doneAt && (ship.doneAt ?? ship.started) > (other.doneAt ?? other.started))) {
+      crewed.set(commodoreId, ship);
+    }
   }
 
   const zones: WorldZoneSpec[] = [
@@ -876,7 +884,7 @@ export function buildWorldSnapshot(
     actors.push({
       ...sharedCommodore,
       onDuty: hasRunningTeam,
-      embarked: embarked.has(row.commodoreId),
+      expedition: crewed.get(row.commodoreId),
       ...(offline ? { offlineMachine: row.machine!.label } : {}),
       isRetrying,
       workTicker: commodoreTicker,

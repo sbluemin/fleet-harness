@@ -12,6 +12,7 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
+import { isRestingWorldMonggle } from "./activities/activity-contract.js";
 import { distanceToBrookEdge } from "./engine/brook-geometry.js";
 import { nearestMainRoadPoint, WORLD_REGION_SITES } from "./engine/world-layout.js";
 import {
@@ -676,6 +677,15 @@ describe("fleet routine projection and structured command directives", () => {
         members: [{ objectiveId: "mem-tori-run", label: "Edit", name: "Builder", after: [], progress: "running" }],
       },
       {
+        id: "objective:obj-tori-paused",
+        theaterId: "th-tori",
+        commodoreId: "cmd-tori",
+        title: "더 최근에 시작했지만 멈춰 있는 목표",
+        root: "obj-tori-paused",
+        row: { order: 1, fold: ["obj-tori-paused"], createdAt: 100 },
+        members: [],
+      },
+      {
         id: "objective:obj-retry-team",
         theaterId: "th-retry",
         commodoreId: "cmd-retry",
@@ -712,6 +722,9 @@ describe("fleet routine projection and structured command directives", () => {
     const boriActor = findCommodore("cmd-bori");
     expect(boriActor.state).toBe("idle");
     expect(boriActor.onDuty).toBe(false);
+    expect(snapshot.expeditions?.some(ship => ship.id === "obj-bori-idle")).toBe(true);
+    expect(boriActor.expedition).toBeUndefined();
+    expect(isRestingWorldMonggle(boriActor)).toBe(true);
     expect(boriVillage.workStep).toBeNull();
     expect(boriVillage.teamWorking).toBe(false);
     expect(resolveVillageWorkSource(boriVillage, snapshot.actors)).toBe("none");
@@ -723,6 +736,8 @@ describe("fleet routine projection and structured command directives", () => {
     const toriMember = snapshot.actors.find((a) => a.id === "member:mem-tori-run")!;
     expect(toriActor.state).toBe("idle");
     expect(toriActor.onDuty).toBe(true);
+    expect(toriActor.expedition?.id).toBe("obj-tori-team");
+    expect(isRestingWorldMonggle(toriActor)).toBe(false);
     expect(snapshot.actors.find((a) => a.id === "commander:obj-tori-team")!.onDuty).toBeFalsy();
     expect(snapshot.navalObjectiveCount).toBe(2);
     expect(toriActor.workStep).toBeNull();
