@@ -168,11 +168,13 @@ const activityMutationSchema = z.object({
   }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
   recordOps: z.array(z.object({
     id: activityIdSchema,
+    expected: z.number().int().min(0).max(MAX_ACTIVITY_RECORD_VALUE).optional(),
     mode: z.enum(["set", "max", "add"]),
     value: z.number().int().min(0).max(MAX_ACTIVITY_RECORD_VALUE),
   }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
   noteOps: z.array(z.object({
     id: activityIdSchema,
+    expected: z.string().max(MAX_ACTIVITY_NOTE_LEN).nullable().optional(),
     value: z.string().refine(
       (val) => normalizeWorldActivityNoteText(val).length <= MAX_ACTIVITY_NOTE_LEN,
       "activity_note_too_long",

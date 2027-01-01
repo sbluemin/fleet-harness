@@ -180,6 +180,7 @@ export const angelRingsActivity: WorldActivityDefinition = {
 // 두 도전이 비행 자리와 무대를 함께 쓰고 기록과 보상은 각자 쓴다.
 export const devilRingsActivity: WorldActivityDefinition = {
   id: DEVIL_RINGS_ID,
+  notebook: { name: DEVIL_NAME, icon: "fire", requires: DEVIL_UNLOCK },
   onInteract(_spot, ctx) {
     if (ctx.storage.getRecord(DEVIL_UNLOCK) > 0) ctx.challenge.open();
   },

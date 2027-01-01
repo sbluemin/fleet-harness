@@ -142,12 +142,16 @@ export type WorldActivityRecordMode = "set" | "max" | "add";
 
 export interface WorldActivityRecordOp {
   readonly id: string;
+  /** 다른 화면에서 바뀐 기록으로 재료를 두 번 쓰지 않도록 한다. 미기록은 0. */
+  readonly expected?: number | undefined;
   readonly mode: WorldActivityRecordMode;
   readonly value: number;
 }
 
 export interface WorldActivityNoteOp {
   readonly id: string;
+  /** 저장된 글과 같을 때만 변경한다. 빈 자리는 null. */
+  readonly expected?: string | null | undefined;
   /** null 또는 빈 문자열이면 삭제, 아니면 트림 후 최대 MAX_ACTIVITY_NOTE_LEN 저장. */
   readonly value: string | null;
 }
@@ -247,6 +251,7 @@ export type WorldActivityMutationRejectionReason =
   | "note_too_long"
   | "insufficient_items"
   | "stale_collection"
+  | "stale_activity"
   | "collection_locked"
   | "unsupported_host"
   | "request_failed";
@@ -651,6 +656,7 @@ export function applyWorldActivityMutation(
       const val = Math.floor(op.value);
       const hasCur = Object.hasOwn(nextRecords, op.id);
       const cur = hasCur ? nextRecords[op.id]! : 0;
+      if (op.expected !== undefined && op.expected !== cur) return { ok: false, reason: "stale_activity" };
       if (op.mode === "set") {
         if (val === 0) {
           if (hasCur) {
@@ -702,6 +708,9 @@ export function applyWorldActivityMutation(
     for (const op of mutation.noteOps) {
       if (!isValidWorldActivityId(op.id)) continue;
       const hasCur = Object.hasOwn(nextNotes, op.id);
+      if (op.expected !== undefined && op.expected !== (hasCur ? nextNotes[op.id] : null)) {
+        return { ok: false, reason: "stale_activity" };
+      }
       const cleaned = op.value === null ? "" : normalizeWorldActivityNoteText(op.value);
       if (cleaned.length === 0) {
         if (hasCur) {

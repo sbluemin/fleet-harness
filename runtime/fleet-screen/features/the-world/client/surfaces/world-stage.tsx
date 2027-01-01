@@ -8085,6 +8085,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           {store.stampBookOpen ? (
             <CollectionClueContext.Provider value={clueControl}>
             <WorldStampBook
+              play={{
+                locale,
+                storage: activityStorage,
+                onVisit: ({ destination, id }, label) => {
+                  handleCloseStampBook();
+                  if (destination) handleWarpTo(destination.worldX, destination.worldZ, label, { exactLanding: true });
+                  else challenge.controls(id).open();
+                },
+              }}
               collection={{
                 villages: snapshot.villages,
                 reducedMotion,

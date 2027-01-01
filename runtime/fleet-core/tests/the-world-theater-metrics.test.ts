@@ -628,6 +628,16 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     });
 
     const eventsBeforeFail = published.length;
+    // Another client already used this slot. Do not spend its remaining ingredient.
+    nextBody = { activityMutation: {
+      itemDeltas: [{ id: "mushroom:glow_cap", delta: -1 }],
+      recordOps: [{ id: "recipe:skewer", mode: "set", value: 1, expected: 0 }],
+    } };
+    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(writes.at(-1)?.body).toMatchObject({
+      activityMutationResult: { applied: false, reason: "stale_activity" },
+      state: { activityItems: { "mushroom:glow_cap": 1 } },
+    });
     nextBody = {
       activityMutation: {
         itemDeltas: [
