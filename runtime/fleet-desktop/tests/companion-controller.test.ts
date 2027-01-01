@@ -3213,6 +3213,48 @@ describe("companion.openMainWindow argument validation", () => {
     }
   });
 
+  it("lets the cards leave for good when the Admiral goes to rest, and always puts the clear window away", () => {
+    const chat = createFakeScreen();
+    const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: createFakeDisplays(area).source,
+      createOverlayWindow: (at) => createFakeOverlayWindow(at).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+    const desk = () => controller.getChatTarget().desk;
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      controller.openDesk({ left: true, center: true });
+      controller.setSnoozed(true);
+      // The screen may say once more that the center folded. The cards are told to bring nothing back.
+      controller.openDesk({ center: false });
+      expect(desk()).toMatchObject({ left: false, center: false, right: false, dismissed: true });
+      vi.advanceTimersByTime(4000);
+      expect(desk()).toBeUndefined();
+      expect(chat.panel.win.isVisible()).toBe(false);
+
+      // Rest also forgets the cards that the open Console would have put back.
+      controller.setSnoozed(false);
+      controller.openDesk({ left: true });
+      controller.revealScreen();
+      controller.setSnoozed(true);
+      controller.closeScreen();
+      vi.advanceTimersByTime(4000);
+      expect(desk()).toBeUndefined();
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("folds the center when the person presses the bare desktop of another display, but not when a drag from it ends there", () => {
     const here = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
     const there = { x: -1280, y: 0, width: 1280, height: 800, scaleFactor: 1 };

@@ -85,6 +85,8 @@ export interface CompanionDeskTarget {
   /** 가운데 칸이 커지며 나오고 돌아갈 자리(창 왼쪽 위에서 잰 DIP). */
   readonly from: { readonly x: number; readonly y: number } | null;
   readonly ask?: CompanionDeskAsk;
+  /** 한꺼번에 접었다. 좁아서 밀려나 있던 칸도 되돌리지 않는다. */
+  readonly dismissed?: boolean;
 }
 
 /** 세 칸에 무엇을 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */

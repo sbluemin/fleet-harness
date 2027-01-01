@@ -279,6 +279,8 @@ export interface CompanionDeskTarget {
   /** 가운데 칸이 커지며 나오고 돌아갈 자리. 창 왼쪽 위에서 잰다. 제독이 없으면 `null`이다. */
   readonly from: { readonly x: number; readonly y: number } | null;
   readonly ask?: CompanionDeskAsk;
+  /** 제독을 재우며 한꺼번에 접었다. 좁아서 밀려나 있던 칸도 되돌리지 않는다. */
+  readonly dismissed?: boolean;
 }
 
 /** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */

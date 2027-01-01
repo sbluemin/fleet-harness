@@ -25,6 +25,7 @@ import { bindFleetForTest, getFleetLead } from "../core/client/src/runtime/fleet
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation-nav.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/flow/client/command-board-store.js";
+import { openMachines } from "../features/workbench/client/machines/open-machines.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { mountScreen } from "../index.js";
 import type { CompanionChatHandle, CompanionChatTarget, CompanionDeskShape, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
@@ -1960,6 +1961,37 @@ describe("mountScreen in a floating window", () => {
     act(() => { openCommodoreConversation(COMMODORE_A); });
     await settled(2);
     expect(isCommandBoardOpen()).toBe(false);
+  });
+
+  it("brings back the card a wide page pushed out when that page closes, but not when the Admiral goes to rest", async () => {
+    const { connection } = createCompanionFixture({ admiral: true });
+    const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
+    let desk = { left: false, center: false, right: true };
+    const show = (patch: Partial<typeof desk>, dismissed = false) => {
+      desk = { ...desk, ...patch };
+      return { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, ...(dismissed ? { dismissed } : {}) } };
+    };
+    act(() => {
+      handle = mountScreen(root, slots, {
+        initialTarget: show({}),
+        onTalk: vi.fn(),
+        desk: { open: (patch) => handle!.setTarget(show(patch)), report: vi.fn() },
+      });
+    });
+    await flushUi();
+    act(() => { openMachines(); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: true, right: false });
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: false, right: true });
+
+    act(() => { openMachines(); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: true, right: false });
+    act(() => { handle!.setTarget(show({ center: false }, true)); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: false, right: false });
   });
 
   it("leaves the Console top row draggable and keeps every desktop card clickable", async () => {

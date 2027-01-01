@@ -773,6 +773,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let deskTalking: string | null = null;
   /** 콘솔을 여는 동안 접어 둔 칸. 콘솔을 닫으면 그대로 돌려놓는다. */
   let deskKept = DESK_CLOSED;
+  /** 제독을 재우며 세 칸을 한꺼번에 접었다. 좁아서 밀려나 있던 칸도 화면이 되돌리지 않는다. */
+  let deskDismissed = false;
   /** 가운데에 보던 것을 그대로 이어 연 콘솔의 번호. */
   let carriedNonce: number | null = null;
   let pointerWasPressed = false;
@@ -1470,7 +1472,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
       ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
-      ...(talk.form !== "chat" && panelStays() ? { desk: { ...desk, from: deskOrigin(), ...(deskAsk ? { ask: deskAsk } : {}) } } : {}),
+      ...(talk.form !== "chat" && panelStays() ? { desk: { ...desk, from: deskOrigin(), ...(deskAsk ? { ask: deskAsk } : {}), ...(deskDismissed ? { dismissed: true as const } : {}) } } : {}),
       ...(talk.form === "chat" && carriedNonce === talk.selectionNonce ? { carried: true as const } : {}),
       ...(sidePanelAsk ? { openSidePanel: sidePanelAsk } : {}),
     };
@@ -2277,6 +2279,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const dropDesk = (): void => {
     clearDeskGone();
     desk = DESK_CLOSED;
+    deskDismissed = false;
     deskShape = { ...NO_DESK_SHAPE, heard: deskAskSeq };
     deskTalking = null;
   };
@@ -2323,10 +2326,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 세 칸을 이 모습으로 펴고 접는다. 무엇을 보일지는 화면이 정한다. `returnFocus`가 거짓이면 사람이 이미 다른 곳을 골랐다. */
   const moveDesk = (next: DeskOpen, returnFocus = true): void => {
     const was = desk;
+    // 물러나는 중에 접으라는 말이 한 번 더 올 수 있다. 창을 거두는 일은 그대로 남긴다.
+    const leaving = deskGoneTimer !== null;
     desk = { left: next.left, center: next.center, right: next.right };
     clearDeskGone();
-    if (isDeskOpen()) showDeskWindow();
-    else if (was.left || was.center || was.right) deskGoneTimer = setTimeout(finishDeskGone, DESK_GONE_LIMIT_MS);
+    if (isDeskOpen()) {
+      deskDismissed = false;
+      showDeskWindow();
+    } else if (leaving || was.left || was.center || was.right) deskGoneTimer = setTimeout(finishDeskGone, DESK_GONE_LIMIT_MS);
     if (was.center && !desk.center) {
       deskTalking = null;
       if (pendingFlowRequest) notifyFlowClosed(screenConnectionId());
@@ -3467,8 +3474,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (snoozed) {
         clearLiveOverlayAnchor();
         if (talk.form === "quick" && talkCommodore === null) closeChatInternal(true, true);
-        // 세 칸을 여닫는 칩이 제독과 함께 사라진다.
-        if (isDeskOpen()) moveDesk(DESK_CLOSED);
+        // 세 칸을 여닫는 칩이 제독과 함께 사라진다. 콘솔을 닫을 때 돌려놓을 모습도 지운다.
+        deskKept = DESK_CLOSED;
+        if (isDeskOpen()) {
+          deskDismissed = true;
+          moveDesk(DESK_CLOSED);
+        }
         retireOverlay();
         emitChatTargetChanged();
         emitStateChanged();

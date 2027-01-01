@@ -133,6 +133,7 @@ export function ConsoleDesk({ left, center, notices }: {
   // 갑판이 화면을 쓰는 동안에는 물러나 있는다. 접힌 것은 아니다.
   const shown = active && chat?.deck !== true ? target : CLOSED;
   const { left: leftOpen, center: centerOpen, right: rightOpen } = shown;
+  const dismissed = target?.dismissed === true;
   const open = useMemo<DeskOpen>(() => ({ left: leftOpen, center: centerOpen, right: rightOpen }), [centerOpen, leftOpen, rightOpen]);
   const setOpen = useCallback((patch: Partial<DeskOpen>) => host?.open(patch), [host]);
   const popupRoot = chat?.popupRoot ?? null;
@@ -292,6 +293,11 @@ export function ConsoleDesk({ left, center, notices }: {
     if (!active) return;
     const before = was.current;
     was.current = { open, view };
+    if (dismissed) {
+      stash.current = null;
+      ownMove.current = null;
+      return;
+    }
     const moved = ownMove.current;
     const byPerson = (side: "left" | "right"): boolean => open[side] !== before.open[side] && moved?.[side] !== open[side];
     if (moved && (moved.left === undefined || moved.left === open.left) && (moved.right === undefined || moved.right === open.right)) ownMove.current = null;
@@ -325,7 +331,7 @@ export function ConsoleDesk({ left, center, notices }: {
       stash.current = null;
       move({ [side]: true });
     }
-  }, [active, height, leftWidth, open, rightWidth, setOpen, view, wide, width]);
+  }, [active, dismissed, height, leftWidth, open, rightWidth, setOpen, view, wide, width]);
 
   // ── 움직임 ──
   const origin = useRef({ x: 0, y: 0 });
