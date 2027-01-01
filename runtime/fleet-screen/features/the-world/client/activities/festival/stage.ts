@@ -66,7 +66,7 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
       }
       if (command === "progress" && typeof payload === "number") square.progress(payload);
     },
-    update({ elapsed, dt }) {
+    update({ elapsed, dt, night }) {
       const now = Math.floor(Date.now() / 60_000);
       if (minute !== now) {
         minute = now;
@@ -76,7 +76,7 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
       const selected = preview ?? current;
       if (!selected) return;
       const reduced = ctx.isReducedMotion();
-      square.update(elapsed, reduced);
+      square.update(elapsed, reduced, night);
       const pair = ornaments.get(selected.id);
       if (pair && !reduced) {
         pair[0]!.rotation.y = Math.sin(elapsed * 1.6) * 0.23;
