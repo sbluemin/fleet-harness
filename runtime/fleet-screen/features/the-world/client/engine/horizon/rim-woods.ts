@@ -16,8 +16,9 @@ const SECTORS = 10;
 const SPACING = 13;
 const INNER = WORLD_PLAY_RADIUS + 14;
 const OUTER = WORLD_PLAY_RADIUS + 210;
-/** 정자 뒤 첫 줄까지는 여러 잎 무리로 나누고 더 먼 능선에는 단순한 수관을 그린다. */
-const NEAR_DISTANCE = 106;
+const NEAR_DISTANCE = 85;
+/** 가까운 무리가 이미 보이는 수종만 정자 뒤 첫 줄까지 잎을 나눠 그린다. */
+const EXTENDED_DISTANCE = 106;
 
 // 장면 조명을 읽지 않으므로 낮밤에 등불 수가 달라져도 셰이더를 다시 만들지 않는다.
 const VERTEX = /* glsl */ `
@@ -74,12 +75,14 @@ void main() {
   float frost = (smoothstep(0.08, 0.30, n.y) * 0.34 + smoothstep(0.55, 0.92, n.y) * 0.48) * uSnow;
   vec3 base = vLeaf;
 #ifdef RIM_LEAVES
-  // 서로 겹친 잎 무리에도 방향마다 무늬가 끊기거나 늘어나지 않게 한다.
-  vec3 weight = n * n;
+  // 빛은 수관 전체의 법선으로 받고 무늬는 실제 면의 방향으로 붙인다.
+  vec3 face = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  vec3 weight = face * face;
   weight *= weight;
   vec3 pattern = vec3(leaves(vWorld.zy), leaves(vWorld.xz), leaves(vWorld.xy));
   float tone = dot(pattern, weight) / dot(weight, vec3(1.0));
-  base *= 1.0 + vCrown * clamp((tone - 0.76) * 2.5, -0.62, 0.72);
+  float contrast = mix(1.25, 2.1, smoothstep(-0.3, 0.45, n.y));
+  base *= 1.0 + vCrown * clamp((tone - 0.76) * contrast, -0.48, 0.56);
 #endif
   vec3 albedo = mix(base, mix(vec3(0.90, 0.94, 0.98), vec3(0.62, 0.74, 0.92), uNight), frost);
   vec3 light = uSunColor * max(dot(n, uSunDir), 0.0) + mix(uGroundLight, uSkyLight, n.y * 0.5 + 0.5);
@@ -191,7 +194,7 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
         }
         return trees;
       });
-      const levels = createTreeLevels({ near: near.geometry, far: far.geometry }, material, groups, NEAR_DISTANCE);
+      const levels = createTreeLevels({ near: near.geometry, far: far.geometry }, material, groups, NEAR_DISTANCE, EXTENDED_DISTANCE);
       for (const mesh of levels.far) mesh.name = `rim-woods-${kind}`;
       levels.near.material = nearMaterial;
       levels.near.name = `rim-woods-${kind}-near`;

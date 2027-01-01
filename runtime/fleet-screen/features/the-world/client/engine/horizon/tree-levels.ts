@@ -19,10 +19,10 @@ export interface TreeLevels {
   dispose(): void;
 }
 
-/** 자세한 모양은 `distance` 안의 나무에만 쓴다. 무리(`groups`)는 화면 밖이면 통째로 그리지 않는다. */
+/** distance 안에 나무가 있으면 같은 근경 묶음에 extendTo까지 담는다. 원경은 구역별로 가린다. */
 export function createTreeLevels(
   geometry: { readonly near: BufferGeometry; readonly far: BufferGeometry }, material: Material,
-  groups: readonly PlantedTrees[], distance: number,
+  groups: readonly PlantedTrees[], distance: number, extendTo = distance,
 ): TreeLevels {
   const create = (geo: BufferGeometry, matrices: readonly number[], colors: readonly number[]) => {
     const mesh = new InstancedMesh(geo, material, matrices.length / 16);
@@ -66,6 +66,15 @@ export function createTreeLevels(
       if (Math.hypot(camX - sortX, camZ - sortZ) < RESORT_DISTANCE) return;
       sortX = camX;
       sortZ = camZ;
+      // 기존 거리 안에 같은 수종이 있을 때만 그 묶음을 더 멀리까지 채운다.
+      // 먼 나무 한 무리 때문에 비어 있던 근경 그리기가 생기지 않는다.
+      const extend = extendTo > distance && groups.some(({ matrices }) => {
+        for (let i = 0; i < matrices.length; i += 16) {
+          if (Math.hypot(matrices[i + 12]! - camX, matrices[i + 14]! - camZ) < distance) return true;
+        }
+        return false;
+      });
+      const limit = extend ? extendTo : distance;
       near.count = 0;
       groups.forEach((group, g) => {
         const rest = far[g]!;
@@ -73,7 +82,7 @@ export function createTreeLevels(
         const nearBefore = near.count;
         rest.count = 0;
         for (let i = 0; i < group.colors.length / 3; i += 1) {
-          const close = Math.hypot(group.matrices[i * 16 + 12]! - camX, group.matrices[i * 16 + 14]! - camZ) < distance;
+          const close = Math.hypot(group.matrices[i * 16 + 12]! - camX, group.matrices[i * 16 + 14]! - camZ) < limit;
           put(close ? near : rest, group, i);
         }
         // 전에도 지금도 가까운 나무가 없는 무리는 담긴 그대로다.
