@@ -120,27 +120,58 @@ export function createCompanionNoticeCollector(
     for (const [id, objective] of [...objectives]) if (!names.has(objective.commodoreId)) objectives.delete(id);
 
     let complete = true;
-    const queue = [...ids];
-    const worker = async (): Promise<void> => {
-      for (let commodoreId = queue.shift(); commodoreId !== undefined; commodoreId = queue.shift()) {
-        const [view, board] = await Promise.all([
-          request("/api/v1/commodore/state", { commodoreId }),
-          request("/api/v1/objectives/state", { commodoreId }),
-        ]);
-        if (current !== generation) return;
-        if (!isRecord(view) || !isRecord(board)) complete = false;
-        if (isRecord(view) && isRecord(view.state) && !touched.has(commodoreId)) setAsks(commodoreId, view.state.asks);
-        if (isRecord(board) && Array.isArray(board.objectives)) {
+    let statesHandled = false;
+    let boardsHandled = false;
+    if (ids.length > 1) {
+      const [statesBatch, boardsBatch] = await Promise.all([
+        request("/api/v1/commodore/states", { commodoreIds: ids }),
+        request("/api/v1/objectives/states", { commodoreIds: ids }),
+      ]);
+      if (current !== generation) return;
+      if (isRecord(statesBatch) && isRecord(statesBatch.views)) {
+        statesHandled = true;
+        for (const commodoreId of ids) {
+          const view = statesBatch.views[commodoreId];
+          if (isRecord(view) && isRecord(view.state) && !touched.has(commodoreId)) setAsks(commodoreId, view.state.asks);
+        }
+      }
+      if (isRecord(boardsBatch) && isRecord(boardsBatch.boards)) {
+        boardsHandled = true;
+        for (const commodoreId of ids) {
+          const list = boardsBatch.boards[commodoreId];
+          if (!Array.isArray(list)) continue;
           for (const [id, objective] of [...objectives]) {
             if (objective.commodoreId === commodoreId && !touched.has(id)) objectives.delete(id);
           }
-          for (const objective of board.objectives as readonly Objective[]) {
+          for (const objective of list as readonly Objective[]) {
             if (isRecord(objective) && typeof objective.id === "string" && !touched.has(objective.id)) setObjective(objective);
           }
         }
       }
-    };
-    await Promise.all(Array.from({ length: HYDRATE_CONCURRENCY }, worker));
+    }
+    if (!statesHandled || !boardsHandled) {
+      const queue = [...ids];
+      const worker = async (): Promise<void> => {
+        for (let commodoreId = queue.shift(); commodoreId !== undefined; commodoreId = queue.shift()) {
+          const [view, board] = await Promise.all([
+            statesHandled ? null : request("/api/v1/commodore/state", { commodoreId }),
+            boardsHandled ? null : request("/api/v1/objectives/state", { commodoreId }),
+          ]);
+          if (current !== generation) return;
+          if ((!statesHandled && !isRecord(view)) || (!boardsHandled && !isRecord(board))) complete = false;
+          if (!statesHandled && isRecord(view) && isRecord(view.state) && !touched.has(commodoreId)) setAsks(commodoreId, view.state.asks);
+          if (!boardsHandled && isRecord(board) && Array.isArray(board.objectives)) {
+            for (const [id, objective] of [...objectives]) {
+              if (objective.commodoreId === commodoreId && !touched.has(id)) objectives.delete(id);
+            }
+            for (const objective of board.objectives as readonly Objective[]) {
+              if (isRecord(objective) && typeof objective.id === "string" && !touched.has(objective.id)) setObjective(objective);
+            }
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: HYDRATE_CONCURRENCY }, worker));
+    }
     if (current === generation) hydrated = complete;
   };
 

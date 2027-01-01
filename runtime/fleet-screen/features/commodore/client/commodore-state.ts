@@ -400,7 +400,7 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       const nextRegistered = ids.join("\0");
       if (nextRegistered !== bucket.lastRegisteredIds) {
         bucket.lastRegisteredIds = nextRegistered;
-        for (const commodoreId of ids) void loadCommodore(commodoreId, false, server);
+        void loadCommodores(ids, false, server);
       }
       emitBucket(bucket);
     };
@@ -415,8 +415,11 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       bucket.experimentsKnown = true;
       bucket.enabledSnapshot = enabled;
       // 켜고 끈 결과는 서버의 view(enabled·active)에도 실린다 — 읽어 둔 사령관을 다시 읽는다.
-      if (toggled && !first) for (const [commodoreId, current] of bucket.theaters) if (current.view) void loadCommodore(commodoreId, true, server);
-      for (const row of readCommodoreList(server)) void loadCommodore(row.commodoreId, false, server);
+      if (toggled && !first) {
+        const loadedIds = [...bucket.theaters.entries()].filter(([, current]) => Boolean(current.view)).map(([id]) => id);
+        if (loadedIds.length > 0) void loadCommodores(loadedIds, true, server);
+      }
+      void loadCommodores(readCommodoreList(server).map((row) => row.commodoreId), false, server);
       emitBucket(bucket);
     };
     followSettings();
@@ -425,7 +428,7 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       subscribeGlobalSettings(followSettings, server),
       subscribeCommodoreList(followList, server),
       // 연결되기 전에 읽지 못한 사령관을 이어진 뒤에 읽는다.
-      server.subscribeStatus((status) => { if (status === "open") for (const row of readCommodoreList(server)) void loadCommodore(row.commodoreId, false, server); }),
+      server.subscribeStatus((status) => { if (status === "open") void loadCommodores(readCommodoreList(server).map((row) => row.commodoreId), false, server); }),
     ];
     return () => { for (const off of offs) off(); };
   });
@@ -574,10 +577,8 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
         }
         if (pruned) emitBucket(bucket);
       }
-      for (const theaterId of cachedViewIds) {
-        if (liveIds && !liveIds.has(theaterId)) continue;
-        if (bucket.theaters.get(theaterId)?.view) void loadCommodore(theaterId, true, server);
-      }
+      const reconnectViewIds = [...cachedViewIds].filter((theaterId) => (!liveIds || liveIds.has(theaterId)) && Boolean(bucket.theaters.get(theaterId)?.view));
+      if (reconnectViewIds.length > 0) void loadCommodores(reconnectViewIds, true, server);
       for (const theaterId of cachedTranscriptIds) {
         if (liveIds && !liveIds.has(theaterId)) continue;
         if (bucket.theaters.get(theaterId)?.transcriptLoaded || bucket.awaitedTranscripts.has(theaterId)) void loadTranscript(theaterId, { reset: true, server });
@@ -640,6 +641,93 @@ export function forgetCommodoreClient(commodoreId: string, theaterIds: readonly 
   pruneMissingCommodoreInBucket(bucket, server, commodoreId, false);
   if (!wasCommodoreRemoved(commodoreId)) publishCommodoreLifecycle({ op: "removed", commodoreId, theaterIds }, server);
   emitBucket(bucket);
+}
+
+const COMMODORE_BATCH_LIMIT = 200;
+
+function isUnsupportedBatchRoute(error: unknown): boolean {
+  const status = typeof error === "object" && error !== null ? (error as { readonly status?: unknown }).status : undefined;
+  return status === 404 || status === 405 || status === 501;
+}
+
+export function loadCommodores(commodoreIds: readonly string[], force = false, server: ServerStore | null = null): Promise<void> {
+  const bucket = buckets.of(server);
+  if (bucket.disposed || !bucket.enabledSnapshot || !canFetchForServer(server)) return Promise.resolve();
+  const targets: string[] = [];
+  const seen = new Set<string>();
+  const joined: Promise<void>[] = [];
+  for (const commodoreId of commodoreIds) {
+    if (!commodoreId || seen.has(commodoreId) || wasCommodoreRemoved(commodoreId)) continue;
+    seen.add(commodoreId);
+    if (!force && bucket.theaters.get(commodoreId)?.view) continue;
+    const inflight = bucket.loading.get(commodoreId);
+    if (inflight) {
+      if (force) bucket.reloadPending.add(commodoreId);
+      joined.push(inflight);
+      continue;
+    }
+    targets.push(commodoreId);
+  }
+  if (targets.length === 0) return joined.length ? Promise.all(joined).then(() => undefined) : Promise.resolve();
+  if (targets.length === 1) {
+    const single = loadCommodore(targets[0]!, force, server);
+    return joined.length ? Promise.all([...joined, single]).then(() => undefined) : single;
+  }
+  const chunks: Promise<void>[] = [];
+  for (let i = 0; i < targets.length; i += COMMODORE_BATCH_LIMIT) {
+    const chunk = targets.slice(i, i + COMMODORE_BATCH_LIMIT);
+    let resolveFlight!: () => void;
+    const request = new Promise<void>((resolve) => { resolveFlight = resolve; });
+    for (const id of chunk) bucket.loading.set(id, request);
+    void (async (): Promise<void> => {
+      let fallbackToSingle = false;
+      try {
+        const result = await post<{ readonly views?: Readonly<Record<string, CommodoreStateView>>; readonly missing?: readonly string[] }>(
+          server,
+          "/commodore/states",
+          withLanguage({ commodoreIds: chunk }),
+        );
+        if (bucket.disposed) return;
+        const views = result?.views && typeof result.views === "object" ? result.views : null;
+        if (!views) {
+          fallbackToSingle = true;
+          return;
+        }
+        const missing = new Set(Array.isArray(result.missing) ? result.missing : []);
+        let changed = false;
+        for (const id of chunk) {
+          if (wasCommodoreRemoved(id)) continue;
+          const view = views[id];
+          if (view) {
+            setTheaterInBucket(bucket, id, { view }, false);
+            changed = true;
+          } else if (missing.has(id)) {
+            pruneMissingCommodoreInBucket(bucket, server, id, false);
+            changed = true;
+          }
+        }
+        if (changed) emitBucket(bucket);
+      } catch (error) {
+        if (!bucket.disposed && isUnsupportedBatchRoute(error)) {
+          fallbackToSingle = true;
+        }
+      } finally {
+        const pendingReloads: string[] = [];
+        for (const id of chunk) {
+          if (bucket.loading.get(id) === request) bucket.loading.delete(id);
+          if (bucket.reloadPending.delete(id)) pendingReloads.push(id);
+        }
+        if (fallbackToSingle && !bucket.disposed) {
+          await Promise.all(chunk.map((id) => loadCommodore(id, force || pendingReloads.includes(id), server)));
+        } else if (pendingReloads.length > 0 && !bucket.disposed) {
+          await loadCommodores(pendingReloads, true, server);
+        }
+        resolveFlight();
+      }
+    })();
+    chunks.push(request);
+  }
+  return Promise.all([...joined, ...chunks]).then(() => undefined);
 }
 
 export function loadCommodore(commodoreId: string, force = false, server: ServerStore | null = serverOfCommodore(commodoreId)): Promise<void> {

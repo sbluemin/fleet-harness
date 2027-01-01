@@ -84,6 +84,7 @@ import {
   commodoreLiveRevision,
   consolidateCommodoreMemory,
   loadCommodore,
+  loadCommodores,
   loadCommodoreMemory,
   loadTranscript,
   openAsks,
@@ -3762,15 +3763,19 @@ export function createUseWorldQuestBoard(clustersSource: WorldClusterSource) {
     const approvalDescKey = useSyncExternalStore(subscribeFleetCommodoresLive, readApprovalDescKey, readApprovalDescKey);
 
     useEffect(() => {
+      const commodoresByServer = new Map<ServerStore | null, string[]>();
       for (const row of commodoreList) {
-        if (row.machine?.offline) continue;
+        if (row.machine?.offline || !row.commodoreId) continue;
         const server = homeOfCommodore(row.commodoreId);
-        if (row.commodoreId && readCommodore(row.commodoreId, server).view === null) {
-          void loadCommodore(row.commodoreId, false, server);
+        if (readCommodore(row.commodoreId, server).view === null) {
+          const list = commodoresByServer.get(server);
+          if (list) list.push(row.commodoreId);
+          else commodoresByServer.set(server, [row.commodoreId]);
         }
-        if (row.commodoreId) {
-          ensureFinishedObjectives(row.commodoreId, server);
-        }
+        ensureFinishedObjectives(row.commodoreId, server);
+      }
+      for (const [server, ids] of commodoresByServer) {
+        void loadCommodores(ids, false, server);
       }
     }, [commodoreList]);
 

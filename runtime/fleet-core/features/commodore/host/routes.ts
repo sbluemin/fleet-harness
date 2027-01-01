@@ -433,6 +433,29 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/plugins/icon", method: "GET", summary: "Read a plugin's icon image from inside the plugin folder or its cached external GitHub owner avatar.", handler: pluginIcon },
     { name: "commodore/marketplaces/icon", method: "GET", summary: "Read a marketplace's icon image from its local manifest folder or its cached GitHub owner avatar.", handler: marketplaceIcon },
     { name: "commodore/state", method: "POST", summary: "Read a Commodore's state: routines, description and model coordinates.", handler: json(commodoreRef, ({ commodoreId }) => view(commodoreId, read(commodoreId))) },
+    { name: "commodore/states", method: "POST", summary: "Read multiple Commodores' state views in one batch.", handler: json(z.object({ commodoreIds: z.array(ids).min(1).max(200), language: z.enum(["en", "ko"]).optional() }).strict(), ({ commodoreIds, language }) => {
+      const views: Record<string, CommodoreStateView> = {};
+      const missing: string[] = [];
+      for (const commodoreId of new Set(commodoreIds)) {
+        try {
+          hooks.assertWritable?.(commodoreId);
+        } catch (error) {
+          if (error instanceof CommodoreStoreError) {
+            missing.push(commodoreId);
+            continue;
+          }
+          throw error;
+        }
+        const state = store.read(commodoreId);
+        if (!state) {
+          missing.push(commodoreId);
+          continue;
+        }
+        const current = language ? store.setLanguage(commodoreId, language) : state;
+        views[commodoreId] = view(commodoreId, current);
+      }
+      return { views, missing };
+    }, false) },
     { name: "commodore/cli-status", method: "POST", summary: "Read whether this Commodore's chat can answer: the selected model’s CLI is missing, signed out, or ready. Read-only; credentials are checked, never written.", handler: json(commodoreRef.strict(), async ({ commodoreId }) => {
       read(commodoreId);
       if (!hooks.cliStatus) return { status: "ready" } satisfies CommodoreCliStatusView;
