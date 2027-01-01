@@ -8104,7 +8104,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onFishTrip={spot => {
                 handleCloseStampBook();
                 handleWarpTo(spot.x, spot.z, locale === "en" ? spot.en : spot.ko, {
-                  exactLanding: true, lookAtX: spot.waterX, lookAtZ: spot.waterZ, interactTarget: "fishing",
+                  exactLanding: true, lookAtX: spot.lookAt?.x ?? spot.waterX, lookAtZ: spot.lookAt?.z ?? spot.waterZ, interactTarget: "fishing",
                 });
               }}
               play={{

@@ -11,6 +11,7 @@ export interface FishingSpot {
   readonly en: string;
   readonly x: number;
   readonly z: number;
+  readonly lookAt?: { readonly x: number; readonly z: number };
   readonly waterX: number;
   readonly waterZ: number;
   readonly waterY: number;
@@ -34,9 +35,10 @@ export const FISHING_SPOTS: readonly FishingSpot[] = [
   },
   {
     id: "alpine", ko: "고산 호수", en: "Alpine lake",
-    // Leave the ice pillars on the waterfall side of the tarn in view.
+    // Look across the lake towards the bank. The snowy slope behind the angler is steeper than the walking camera.
+    lookAt: { x: alpine.x + ALPINE_TARN.x + 13.1, z: alpine.z + ALPINE_TARN.z + 13.8 },
     x: alpine.x + ALPINE_TARN.x + 9.3, z: alpine.z + ALPINE_TARN.z + 7.8,
-    waterX: alpine.x + ALPINE_TARN.x + 4.5, waterZ: alpine.z + ALPINE_TARN.z + 3.7, waterY: ALPINE_TARN.level,
+    waterX: alpine.x + ALPINE_TARN.x + 5.6, waterZ: alpine.z + ALPINE_TARN.z + 5.3, waterY: ALPINE_TARN.level,
   },
   {
     id: "harbor", ko: "바다 부두", en: "Ocean pier",
