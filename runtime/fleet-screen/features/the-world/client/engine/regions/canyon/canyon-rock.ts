@@ -12,6 +12,7 @@ import {
   TRAIL_OUTER,
   TRAIL_START_S,
   TRAIL_STOP_S,
+  WALL_FRONT,
   WALL_RUN,
   gorgePoint,
   mesaCollapse,
@@ -237,7 +238,7 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     // 무너진 비탈에는 벽을 세우지 않는다. 다른 바위 단에 묻힌 자리는 높이 차가 없어 스스로 사라진다.
     const standing = 1 - smoothUnit((mesaCollapse(Math.atan2(p.z, p.x)) - 0.15) / 0.5);
     const steep = smoothUnit((top - foot - 0.6) / 1.8);
-    const ramp = !far && p.z < RAMP_END_Z ? 1 - smoothUnit(Math.abs(rampWallT(p.x, p.z) - MID) / MID) : 0;
+    const ramp = !far && slumps && p.z < RAMP_END_Z ? 1 - smoothUnit(Math.abs(rampWallT(p.x, p.z) - MID) / MID) : 0;
     return { p, n, top, foot, ramp, rise: slumps ? steep * standing : steep };
   });
   // 바깥(낮은 쪽)을 앞면으로 둔다. 벽이 낮은 끝에서는 방향이 불확실해 전체를 더해 정한다.
@@ -251,7 +252,7 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
   const hidden = (c: number): boolean => data[c]!.rise < 0.02 && data[c + 1]!.rise < 0.02;
   /** 벽이 사라지는 끝에서는 땅속으로 잦아든다. */
   const put = (c: number, off: number, y: number, shade: number, layer?: number): void => {
-    const { p, n, rise, top, foot } = data[c]!;
+    const { p, n, rise, top, foot, ramp } = data[c]!;
     // 층 경계의 위아래를 조금씩 깎아 수평 판을 비스듬하게 잇는다.
     // 수직면과 턱이 같은 절단선을 쓰고, 발치와 꼭대기, 폭포 뒤에서는 원래 높이를 유지한다.
     if (layer !== undefined) {
@@ -259,6 +260,11 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
       const bevel = Math.max(0, Math.min(0.12, (y1 - y0) * 0.21, (y - foot) * 0.25, (top - y) * 0.25));
       const edge = y === y0 ? 1 : y === y1 ? -1 : 0;
       y += edge * bevel * calm[c]!;
+      // 들머리의 얇은 턱과 그 아래 사암을 같이 굽힌다. 두 층이 만나는 선은 같은 높이를 쓴다.
+      if (ramp > 0) {
+        const bend = Math.sin(p.z * 0.74 + p.x * 0.32) + 0.5 * Math.sin(p.z * 1.74 - p.x * 0.27);
+        y += bend * 0.21 * ramp * smoothUnit(Math.min(top - y, y - foot) / 1.6);
+      }
     }
     mesh.vertex(p.x + n.x * off * rise, y - (1 - rise) * 1.4, p.z + n.z * off * rise, shade);
   };
@@ -310,13 +316,23 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     const relief = (s.out * crumble + wave * 0.24 + erode + (massive ? block * 1.5 : block * 1.2) * (1 - seam) - seam * 0.5) * (0.35 + 0.65 * body);
     const jag = (coordRandom(wrap(c), layer, 23) - 0.5) * (massive ? 0.16 : 0.3);
     let off = lean(v) + (relief * smoothUnit((y - foot) / 2.4) + jag) * calm[c]!;
-    // 오르막 옆의 얇은 층은 아래 사암을 따라 닳는다. 윗입술을 조금 남기고 밑면은 벽 가까이 깎는다.
     const ramp = data[c]!.ramp;
+    if (massive && ramp > 0) {
+      // 절리 양옆을 둥글게 남기고 밑동과 윗입술을 깎는다. 이음새는 위아래 지층에 걸쳐 이어진다.
+      const rib = Math.cos(p.z * 1.31 + p.x * 0.36 + y * 0.19);
+      const hollow = smoothUnit((-rib - 0.2) / 0.8);
+      const shoulder = 4 * f * (1 - f);
+      const cut = (0.68 * shoulder + 0.22 * rib) * (1 - hollow) - 0.45 * hollow;
+      off += ramp * cut * smoothUnit((y - foot) / 1.4);
+    }
+    // 오르막 옆의 얇은 층은 아래 사암을 따라 닳는다. 윗입술을 조금 남기고 밑면은 벽 가까이 깎는다.
     if (!massive && ramp > 0 && s.y0 > foot) {
       const support = surface(c, layer - 1, s.y0).off;
       const lip = 0.1 + 0.12 * f + 0.05 * wave;
       off -= ramp * Math.max(0, off - support - lip);
     }
+    // 윗길과 보행 폭을 지키고 원경 벽이 틈 사이로 드러나지 않게 한다.
+    if (ramp > 0) off = Math.max(lean(v) - FAR_INSET * 0.7, Math.min(MID + WALL_FRONT - 0.2, off));
     return {
       off,
       shade: (0.72 + 0.32 * smoothUnit(v * 1.5)) * (1 - seam * 0.42) * (0.9 + block * 0.16) * (massive ? 0.66 + 0.36 * smoothUnit(f * 2.4) : 1.04),
