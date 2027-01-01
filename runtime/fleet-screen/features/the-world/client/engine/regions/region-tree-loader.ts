@@ -22,15 +22,22 @@ const urls = worldAssets("regions/trees/region-tree-");
 const loader = new GLTFLoader();
 const cache = new Map<TreeId, TreeParts | Promise<TreeParts | null>>();
 
-// 탑의 수관과 덩굴은 두 거리에서 같은 형상이다. 원경의 UV는 그대로 두고
-// 두 번째 UV만 근경으로 옮긴다. 정점과 인덱스 버퍼는 두 지오메트리가 공유한다.
+// 탑의 원경 수관, 양쪽에서 보이는 덩굴, 근경 잎가지 순서다.
+// 두 거리는 같은 정점과 인덱스 버퍼를 쓰고, 근경만 두 번째 UV로 잎 그림을 읽는다.
 function towerLeaves(crown: BufferGeometry): BufferGeometry | undefined {
   const atlas = crown.getAttribute("uv1");
   if (!atlas) return undefined;
   crown.deleteAttribute("uv1");
   const near = new BufferGeometry().setIndex(crown.index);
   near.attributes = { ...crown.attributes, uv: atlas };
-  near.userData["storybook"] = true;
+  const { nearIndexStart, farIndexCount, sprays } = crown.userData;
+  if (sprays && crown.index && typeof nearIndexStart === "number" && typeof farIndexCount === "number") {
+    crown.setDrawRange(0, farIndexCount);
+    near.setDrawRange(nearIndexStart, crown.index.count - nearIndexStart);
+    near.userData["sprays"] = true;
+  } else {
+    near.userData["storybook"] = true;
+  }
   return markSharedGeometry(near);
 }
 

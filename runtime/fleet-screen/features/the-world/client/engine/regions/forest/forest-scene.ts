@@ -13,7 +13,9 @@ import {
   type BufferGeometry,
   type Material,
 } from "three";
-import { applyStorybookAtlas } from "../../storybook.js";
+import { keepLeafNormals } from "../naval-base/garden/leaf-normals.js";
+import { applySpraysAtlas, applyStorybookAtlas } from "../../storybook.js";
+import { useSolidTreeShadow } from "../../tree-shadow.js";
 import type { WorldModelSlot } from "../../world-asset-registry.js";
 import { mountLandmarkModel } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
@@ -94,6 +96,7 @@ function instanced(
     }
   });
   mesh.castShadow = shadow;
+  if (shadow && geometry.userData["sprays"]) useSolidTreeShadow(mesh);
   mesh.receiveShadow = true;
   mesh.computeBoundingSphere();
   return mesh;
@@ -151,9 +154,23 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   root.add(detail);
   const ground = ctx.groundHeight;
   const { crown } = treeMaterials(ctx);
-  // 잎 무늬를 입힌 나무와 탑의 근경만 같은 재질을 쓴다.
+  // 근경 나무와 탑의 수관은 잎 사이를 비운다. 이전 릴리스의 나무에는 기존 그림을 쓴다.
+  let sprays: typeof crown | undefined;
   let painted: typeof crown | undefined;
   function nearLeaves(geometry: BufferGeometry): typeof crown {
+    if (geometry.userData["sprays"]) {
+      if (!sprays) {
+        sprays = crown.clone();
+        sprays.bumpMap = null;
+        sprays.onBeforeCompile = (shader, renderer) => {
+          crown.onBeforeCompile(shader, renderer);
+          keepLeafNormals(shader);
+        };
+        sprays.customProgramCacheKey = () => "forest-leaf-sprays";
+        applySpraysAtlas(sprays);
+      }
+      return sprays;
+    }
     if (!geometry.userData["storybook"]) return crown;
     if (!painted) {
       painted = crown.clone();
@@ -242,6 +259,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     canopy.setColorAt(0, tint.setRGB(1, 1, 1));
     canopy.position.set(TOWER.x, towerY, TOWER.z);
     canopy.castShadow = true;
+    if (leaves.userData["sprays"]) useSolidTreeShadow(canopy, tree.crown?.drawRange.count);
     canopy.receiveShadow = true;
     root.add(canopy);
   });
