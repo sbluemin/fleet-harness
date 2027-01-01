@@ -5,6 +5,50 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.398.0] - 2027-01-01
+
+### fleet-console
+
+#### Added
+- Dive from The World's naval pier and swim through coral gardens, a shipwreck and glowing depths to find prop fragments.
+- Fish in four more regions, track the best length of each species in the expanded fishing guide and see your biggest catch swim in the gallery.
+- Save up to 24 World photos in your Console, complete photo missions and hang a favorite on the gallery wall.
+- See your challenge progress and travel to activities from the Play tab in The World's voyage notebook.
+- Launch three challenges with special conditions each day from The World's Play tab and earn a supply box by clearing all three.
+- Visit five seasonal festivals in The World, practice their games anytime, and collect a returning outfit piece at each festival.
+- Follow the guardian's clues across eight regions to light a constellation above the maple observatory.
+- Follow each active objective on a ship in The World. Open the objective from its ship and watch the crew bring a crate home when it is complete.
+- Craft furniture for each village in The World, befriend five kinds of animals and ride a deer.
+- Gather resting Commodores at the muster bell for a relay, cheer on the beat or run the first leg yourself.
+
+#### Changed
+- Apply the 3D Commander avatars toggle to the right objective panel alongside the left sidebar, and update its settings label and description.
+
+#### Fixed
+- Removed the non-functioning browser toggle entry from the Shortcuts settings list.
+- Disable adding a Theater after a failed folder path lookup until you return to a valid folder, preventing the previous folder from being registered by mistake.
+- Distinguish scheduled automatic retries from manual retries in the Commodore sidebar, and show readable text instead of raw table or OpenUI code in conversation search results.
+- Keep focus while typing five-digit static Console ports, show validation feedback when the static port field is cleared, and hide Desktop-only settings from web settings search.
+- Report actual connected provider counts in Models, separate unreachable MCP servers from sign-in errors, and distinguish marketplace fetch failures from empty catalog filters.
+- Polish Console copy, accessibility labels, keyboard shortcut help, and narrow-viewport tab scrolling and search placeholders across Korean and English.
+- Hovering a Commodore entity card now shows the Commodore's name instead of an internal ID.
+- The Move status button in objective details no longer shows two arrows.
+- The welcome bubble in The World no longer covers the Admiral's work status.
+- The World now shows Ctrl+Shift+W in its switch shortcut hints on Windows.
+
+### fleet-desktop
+
+#### Fixed
+- Clicking the new-tab button in Fleet Browser while typing in the address bar now opens a new tab.
+- Unsubmitted address bar text in an empty Fleet Browser space no longer appears in another Commodore's empty space.
+- Long message bubbles in desktop quick input now expand on hover when the Console window is open.
+- Pressing Ctrl+K in Windows quick input now displays the search modal visibly whether Console is open or closed.
+- Windows Commodore quick input no longer clips the CLI login banner at the top, and bottom-right quick input at 100% display scale no longer stays invisible while accepting keyboard input.
+- Unplugging a secondary display on macOS now keeps Admiral's operation button attached to Admiral instead of leaving it detached.
+- Switching companion size to Large now spaces automatically placed characters and Group Rooms apart without moving characters you dragged manually.
+- Empty space to the left of a level-3 Little Comet companion accessory no longer blocks clicks to windows behind it, and the Group Room right-click menu shadow no longer clips or shows rectangular gaps.
+- Pressing Cmd+W, Ctrl+W, or Alt+F4 in desktop panes or quick input now closes them normally so they can be reopened without restarting Fleet Console.
+
 ## [1.397.0] - 2027-01-01
 
 ### fleet-console
