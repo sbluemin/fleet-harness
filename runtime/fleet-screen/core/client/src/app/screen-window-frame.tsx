@@ -2,7 +2,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ComponentProps, type CSSProperties, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent,
 } from "react";
-import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionChatLocale, CompanionChatTheme, CompanionDeckPlace, CompanionDeckShape, CompanionQuickSize } from "../../../../slots/index.js";
 import { useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
@@ -355,7 +355,6 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
         open={open}
         onTalk={onTalk}
         onGone={onGone}
-        onOpenConsole={() => onTalk({ type: "console" })}
         onScreen={onScreen}
         onMove={onDeck && ((anchor, dragging) => onDeck({ rects: rects(), moving: true, ...(dragging ? { dragging: true } : {}), anchor: { ...place.anchor, x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) } }))}
       />
@@ -365,6 +364,21 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onT
 
 /** 그림이 올랐다는 소식이 끝내 없을 때 창이 투명하게 남지 않게 하는 한도. */
 const VEIL_PRESENTED_LIMIT_MS = 5_000;
+
+/** 새로 고른 것이 없을 때의 대화. */
+const PLAIN_TALK: AdmiralTalk = { ...ADMIRAL_TALK_AWAY, form: "chat" };
+
+/** 콘솔과 가운데 칸이 함께 쓰는 대화가 마지막으로 따른 것. */
+interface MainSelection {
+  /** 콘솔 창이 고른 번호와, 세 칸이 들은 번호. 이미 따른 것을 다시 따르지 않는다. */
+  readonly chat: number;
+  readonly ask: number;
+  /** 새로 고를 때마다 는다. 두 창을 오가는 것으로는 늘지 않는다. */
+  readonly nonce: number;
+  /** 콘솔 창이 새로 고른 대화라 그 창의 상태를 그대로 따른다. */
+  readonly follows: boolean;
+  readonly talk: AdmiralTalk;
+}
 
 /** 창 모양과 입력만 맡는다. 내부에는 페이지와 같은 서버·기능·라우터가 선다. */
 export default function ScreenWindowFrame({ state, children }: { readonly state: WindowState; readonly children: ReactNode }) {
@@ -395,16 +409,19 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   /** 이 창이 보는 함대의 대표. 제독과 갑판이 거기 산다. */
   const lead = useFleetLead();
   const machines = useFleetMachines();
+  /** 콘솔 화면이 서는 면. 콘솔 창에서는 창을 채우고, 바탕화면에서는 투명한 채 세 칸만 보인다. */
+  const consoleRef = useRef<HTMLDivElement | null>(null);
+  const [consolePopupRoot, setConsolePopupRoot] = useState<HTMLDivElement | null>(null);
+  /** 퀵 입력의 카드와 작전 입안의 갑판이 서는 면. 세 칸 위에 함께 뜰 수 있어 콘솔 화면과 따로 둔다. */
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
-  // 퀵 입력과 갑판에서는 대화 본문이 숨는다. 팝업과 좌표 기준은 항상 실제 창의 카드다.
-  const [sideRoot, setSideRoot] = useState<HTMLDivElement | null>(null);
-  const [sidePopupRoot, setSidePopupRoot] = useState<HTMLDivElement | null>(null);
-  /** 바탕화면의 옆 패널만 켜져 있다. 메뉴와 좌표는 카드가 아니라 창 전체를 기준으로 선다. */
-  const sideOnly = ui.form === "away" && (ui.sidePanel !== null || ui.flowPopup !== null);
-  useLayoutEffect(() => bindConsoleAreaPopupRoot(sideOnly ? sidePopupRoot : popupRootRef.current), [sideOnly, sidePopupRoot]);
+  const { desk } = ui;
+  const onDesk = desk !== null;
+  /** 퀵 입력과 갑판에서는 메뉴와 좌표가 그 카드를, 그 밖에는 콘솔 화면을 기준으로 선다. */
+  const onCard = ui.form === "quick" || ui.form === "deck" || !onDesk && ui.form === "away";
+  useLayoutEffect(() => bindConsoleAreaPopupRoot(onCard ? popupRootRef.current : consolePopupRoot), [consolePopupRoot, onCard]);
   // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
-  useLayoutEffect(() => bindConsoleAreaElement(sideOnly ? sideRoot : shellRef.current), [sideOnly, sideRoot, ui.form]);
+  useLayoutEffect(() => bindConsoleAreaElement(onCard ? shellRef.current : consoleRef.current), [onCard, ui.form]);
   const quick = ui.form === "quick";
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
   const decking = ui.form === "deck";
@@ -445,14 +462,13 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   } else if (heldQuick && !open && !ui.quickClosing && !ui.folding) {
     setHeldQuick(null);
   }
+  // 콘솔도 세 칸도 모두 물러나면 제독으로 돌아간다. 먼저 걷으면 흐려지는 동안 다른 화면이 비친다. 세 칸이 남아 있으면 가운데 칸이 스스로 걷는다.
+  const consoleGone = ui.form !== "chat" && !closingChat && !onDesk;
   useLayoutEffect(() => {
-    if (ui.form === "chat") return;
-    // 창이 채팅을 떠나면 제독으로 돌아간다.
+    if (!consoleGone) return;
     selectAdmiral();
-  }, [lead, ui.form]);
-  // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
-  const chatGone = ui.form !== "chat" && !closingChat;
-  useEffect(() => { if (chatGone) closeCommandBoard(); }, [chatGone, lead]);
+    closeCommandBoard();
+  }, [consoleGone, lead]);
   const flowOpen = useCommandBoardOpen() && ui.form === "chat";
   useEffect(() => { onFlowOpenChange?.(flowOpen); }, [flowOpen, onFlowOpenChange]);
   const [quickHeight, setQuickHeight] = useState(0);
@@ -487,12 +503,15 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
 
   useEffect(() => {
     if (open) return;
-    // 켜 둔 두 칸을 눌러 퀵 입력이 접힐 때는 거기서 연 결과를 남긴다.
-    if (!sideOnly) resetUnifiedViewer();
+    // 펼쳐 둔 칸을 눌러 퀵 입력이 접힐 때는 거기서 연 결과를 남긴다.
+    if (!onDesk) {
+      resetUnifiedViewer();
+      blurFocusedElement(consoleRef.current);
+    }
     blurFocusedElement(shellRef.current);
   }, [open]);
-  // 두 칸과 플로우가 모두 물러나면 거기서 연 결과도 걷는다.
-  useEffect(() => sideOnly ? () => resetUnifiedViewer() : undefined, [sideOnly]);
+  // 세 칸이 모두 물러나면 거기서 연 결과도 걷는다. 보던 그대로 콘솔을 연 것이면 거기서 이어 본다.
+  useEffect(() => onDesk ? () => { if (!uiStore.get().carried) resetUnifiedViewer(); } : undefined, [onDesk, uiStore]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -540,7 +559,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useEffect(() => {
     if (seenReturn.current === returned) return;
     seenReturn.current = returned;
-    focusVisibleComposer(shellRef.current);
+    focusVisibleComposer(consoleRef.current);
   }, [returned]);
 
   const { seat } = ui;
@@ -558,7 +577,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     let told = "";
     let frame = 0;
     const look = (): void => {
-      const shell = shellRef.current;
+      const shell = consoleRef.current;
       const at = shell && !calm ? readChatSeat(shell) : null;
       const spot = at && { x: Math.round(at.x * zoom), y: Math.round(at.y * zoom), size: Math.round(at.size * zoom) };
       const key = JSON.stringify(spot);
@@ -582,12 +601,12 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
         if (target instanceof Element && !target.closest(".admiral-deck, .console-area-popup-root > *, .commodore-create-modal, [role='dialog']")) uiStore.send({ type: "outside" });
         return;
       }
-      // 켜 둔 옆 패널을 눌러도 퀵 입력만 접힌다.
-      if (target instanceof Element && (sideRoot?.contains(target) || target !== shellRef.current && target.contains(shellRef.current))) uiStore.send({ type: "outside" });
+      // 펼쳐 둔 칸을 눌러도 퀵 입력만 접힌다.
+      if (uiStore.get().form === "quick" && target instanceof Element && (consoleRef.current?.contains(target) || target !== shellRef.current && target.contains(shellRef.current))) uiStore.send({ type: "outside" });
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [open, sideRoot, uiStore]);
+  }, [open, uiStore]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -612,7 +631,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   // 창에 닫기 전의 그림이 남아 있다. 프레임 수만 세면 화면이 밀릴 때 그 그림이 먼저 드러난다.
   const { veil } = ui;
   useEffect(() => {
-    if (veil === null || (!open && !sideOnly) || !onDrawn) return undefined;
+    if (veil === null || (!open && !onDesk) || !onDrawn) return undefined;
     let stop: (() => void) | null = null;
     // 숨은 문서의 그림은 화면에 오르지 않는다. 보이게 된 뒤에 확인한다.
     const watch = (): void => {
@@ -624,50 +643,85 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
       document.removeEventListener("visibilitychange", watch);
       stop?.();
     };
-  }, [onDrawn, open, sideOnly, veil]);
+  }, [onDesk, onDrawn, open, veil]);
 
   const holdingQuick = closingQuick || foldingQuick;
-  const cardShown = open || closingChat || holdingQuick;
   const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
-  const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
-  const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
-    : open && !decking && isTargetActive ? liveTalk : null;
+  const cardForm = deckPlace ? "deck" : "quick";
+  const cardShown = deckPlace !== null || open && ui.form !== "chat" || holdingQuick;
+  const consoleForm = ui.form === "chat" || closingChat ? "chat" : onDesk ? "desk" : "away";
+
+  // 새로 고른 것이 있을 때만 대화가 바뀐다. 가운데에 보던 것을 콘솔로 옮기거나 되돌려 놓아도 같은 대화가 이어진다.
+  const [selection, setSelection] = useState<MainSelection>({ chat: 0, ask: 0, nonce: 0, follows: false, talk: PLAIN_TALK });
+  const ask = desk?.ask;
+  if (ui.form === "chat" && isTargetActive && selection.chat !== selectionNonce) {
+    setSelection(ui.carried
+      ? { ...selection, chat: selectionNonce, follows: false }
+      : { ...selection, chat: selectionNonce, nonce: selection.nonce + 1, follows: true, talk: PLAIN_TALK });
+  } else if (ask && ask.to !== "work" && selection.ask !== ask.seq) {
+    setSelection({
+      ...selection, ask: ask.seq, nonce: selection.nonce + 1, follows: false,
+      talk: {
+        ...PLAIN_TALK, notice: ask.notice ?? null, openAsk: ask.ask === true, openFlow: ask.to === "flow",
+        openComposer: ask.to === "talk" && ask.person.commodoreId === undefined && !ask.notice && ask.ask !== true && ask.latest !== true,
+      },
+    });
+  }
+  const chatTalk = closingChat ? heldChat?.talk ?? null : ui.form === "chat" && isTargetActive ? liveTalk : null;
+  const { nonce: mainNonce, talk: kept, follows } = selection;
+  const main = useMemo<AdmiralTalk | null>(() => chatTalk === null && !onDesk ? null
+    : { ...(follows && chatTalk ? chatTalk : kept), selectionNonce: mainNonce }, [chatTalk, follows, kept, mainNonce, onDesk]);
+  const quickTalk = holdingQuick ? heldQuick?.talk ?? null : quick && isTargetActive ? liveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
-  const { flowRequest, commodoreId, sidePanel, sideTalk, flowPopup, openSidePanel } = ui;
+  const { flowRequest, commodoreId, openSidePanel } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
   const windowChat = useMemo(() => ({
-    host, talk: chatTalk, commodoreId, flowRequest, quickSide: chatSide,
+    host, main, quick: quickTalk, commodoreId, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-    sidePanel, sideTalk, flowPopup, veiled: veil !== null, sideRoot, sidePopupRoot, deck: decking, openSidePanel,
-  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, sidePanel, sideTalk, flowPopup, veil, sideRoot, sidePopupRoot, decking, openSidePanel]);
-  // 콘솔은 창을 가득 채운다. 카드의 자리는 퀵 입력만 쓴다.
-  const fills = deckPlace !== null || shownForm === "chat";
+    desk, popupRoot: consolePopupRoot, veiled: veil !== null, deck: decking, openSidePanel,
+  }), [host, main, quickTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, desk, consolePopupRoot, veil, decking, openSidePanel]);
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
       <ObjectiveLinkOpenProvider value={handleOpenUIHttps}>
         <div
-          ref={bindShellRef}
+          ref={consoleRef}
           className="companion-chat-shell companion-chat-card console-area"
-          style={fills ? { inset: 0 } : cardStyle(shownCard, zoom)}
-          data-placed={(placed || closingChat || holdingQuick) || undefined}
-          data-quick-closing={closingQuick ? "true" : undefined}
+          style={{ inset: 0 }}
+          data-placed={consoleForm !== "away" || undefined}
           data-placing={(placing && ui.form === "chat") || undefined}
           data-admiral-arriving={(open && ui.form === "chat" && seat?.vacant && seat.ask) || undefined}
           data-chat-closing={closingChat || undefined}
-          inert={(closingChat || holdingQuick) || undefined}
+          inert={closingChat || undefined}
           role="region"
           aria-label={locale === "ko" ? "플릿 콘솔" : "Fleet Console"}
-          data-companion-chat-root="true"
+          data-companion-chat-root={consoleForm !== "away" ? "true" : undefined}
           data-admiral-out={seat?.vacant ? "true" : undefined}
-          data-open={cardShown ? "true" : "false"}
-          data-form={shownForm}
+          data-open={consoleForm !== "away" ? "true" : "false"}
+          data-form={consoleForm}
           data-connection-id={lead?.id ?? ui.connectionId ?? ""}
           onClick={handleShellClick}
         >
           <WindowChatContext.Provider value={windowChat}>
             {children}
           </WindowChatContext.Provider>
+          <div className="console-area-popup-root" ref={setConsolePopupRoot} />
+        </div>
+        <div
+          ref={bindShellRef}
+          className="companion-chat-shell companion-chat-card console-area"
+          style={deckPlace ? { inset: 0 } : cardStyle(shownCard, zoom)}
+          data-placed={(open && ui.form !== "chat" && placed || holdingQuick) || undefined}
+          data-quick-closing={closingQuick ? "true" : undefined}
+          inert={holdingQuick || undefined}
+          role="region"
+          aria-label={cardForm === "deck" ? (locale === "ko" ? "작전 입안" : "Operation plan") : (locale === "ko" ? "퀵 입력" : "Quick input")}
+          data-companion-chat-root={cardShown ? "true" : undefined}
+          data-open={cardShown ? "true" : "false"}
+          data-form={cardShown ? cardForm : "away"}
+          data-connection-id={lead?.id ?? ui.connectionId ?? ""}
+          onClick={handleShellClick}
+        >
           {deckPlace ? (
             <ConversationPresenceSurface.Provider value={decking ? "companion" : null}>
               <CompanionDeck
@@ -690,12 +744,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           ) : null}
           <div className="console-area-popup-root" ref={popupRootRef} />
         </div>
-        {host.onSidePanel ? (
-          <div ref={setSideRoot} className="desktop-side-root" onClick={handleShellClick}>
-            <div className="console-area-popup-root" ref={setSidePopupRoot} />
-          </div>
-        ) : null}
-        {shownForm === "chat" ? <CompanionChatSeats shellRef={shellRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
+        {consoleForm === "chat" ? <CompanionChatSeats shellRef={consoleRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
         {quick && !commodoreId && placed && ui.waysPlacement && lead ? (
           <CompanionKeyboardWays
             placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}

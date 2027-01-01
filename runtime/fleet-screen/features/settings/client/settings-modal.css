@@ -45,6 +45,16 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   animation: console-dialog-in var(--duration-base) var(--ease-spring);
 }
 
+/* 바탕화면의 가운데 칸에서는 떠 있는 대화상자가 아니라 그 칸을 채우는 화면이다. 칸 밖을 누르면 접히므로 닫기 단추를 두지 않는다. */
+.settings-modal.is-page {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+.settings-modal.is-page .settings-modal-close { display: none; }
+
 /* 다크 설정 모달 — 단일 연속 바탕(#121212 = L18.2%) 위에서 기존 모달 팔레트와 theme.css 제어 토큰을 잇는다. */
 :root:not([data-view-mode="mobile"]):not([data-theme="light"]) .settings-modal {
   --dialog-face: oklch(18.2% 0 0);

@@ -24,7 +24,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import type { PresenceActivityView } from "../../../../connection/index.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
-import { FleetMachinesPopover } from "../sidebar/fleet-switcher.js";
+import { openMachines } from "../machines/open-machines.js";
 import { LinkIcon } from "../sidebar/sidebar-menu-icons.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
@@ -32,7 +32,6 @@ import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCo
 import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/taskforce/state.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
-import { ConsoleManagementPopover } from "../sidebar/console-management-popover.js";
 import { PresenceDeviceGlyph, SidebarPresenceAvatars, useSidebarPresence, type SidebarPresenceRow } from "../sidebar/sidebar-presence-avatars.js";
 import "./conversation-dock.css";
 
@@ -237,7 +236,6 @@ export function SidebarEmblemMenu() {
   const lead = useLeadConsole();
   const { objectiveRecordSearchOpen: searchOpen } = useChromeState();
   const slots = useOptionalScreenSlots();
-  const [managing, setManaging] = useState<{ anchor: DOMRect; opener: HTMLElement } | null>(null);
   const [menu, setMenu] = useState<"emblem" | "devices" | null>(null);
   const open = menu === "emblem";
   const rows = useSidebarPresence(lead.store);
@@ -319,10 +317,8 @@ export function SidebarEmblemMenu() {
   const canConnectFleet = slots !== null && slots.connections.manage !== null && fleets.length < 2;
 
   const handleManage = () => {
-    const opener = triggerRef.current;
-    if (!opener) return;
     setMenu(null);
-    setManaging({ anchor: opener.getBoundingClientRect(), opener });
+    openMachines();
   };
 
   const handleConnectFleet = () => {
@@ -367,10 +363,9 @@ export function SidebarEmblemMenu() {
           ) : null}
         </button>
         {/* 새 버전 말풍선은 메뉴 밖에서 앰블럼을 가리킨다. 메뉴가 열리면 물러선다. */}
-        <ConsoleUpdateNotice suppressed={menu !== null || managing !== null} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
+        <ConsoleUpdateNotice suppressed={menu !== null} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
       </span>
 
-      {managing ? <FleetMachinesPopover anchor={managing.anchor} opener={managing.opener} onClose={() => setManaging(null)} /> : null}
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
           다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
       <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
@@ -419,20 +414,9 @@ function LeadRosterFailureBar() {
   const failed = useCommodoreListFailed();
   const lead = useLeadConsole();
 
-  const [machineCard, setMachineCard] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
-
-  // 목록이 다시 읽혀 바가 사라지면 그 바에서 연 카드도 함께 닫는다 — 다음 실패 때 옛 닻으로 다시 뜨지 않게 한다.
-  useEffect(() => {
-    if (!failed) setMachineCard(null);
-  }, [failed]);
-
   // 꺼졌거나 끊긴 머신은 흐린 행과 가운데 카드가 이미 말한다.
   if (!failed || !lead.store || (lead.kind !== "local" && lead.dotConnection === "offline")) return null;
   const store = lead.store;
-
-  const openProfile = (opener: HTMLButtonElement) => {
-    setMachineCard({ id: store.id, anchor: opener.getBoundingClientRect(), opener });
-  };
 
   const info = (
     <>
@@ -453,17 +437,11 @@ function LeadRosterFailureBar() {
         <div className="sidebar-roster-failure-bar" data-console-kind={lead.kind} title={t("chrome.consoles.rosterFailedHome")}>{info}</div>
       ) : (
         <button type="button" className="sidebar-roster-failure-bar" data-console-kind={lead.kind}
-          aria-label={label} title={label} aria-haspopup="dialog" onClick={(event) => openProfile(event.currentTarget)}>
+          aria-label={label} title={label} onClick={openMachines}>
           {info}
           <ChevronGlyph direction="right" className="sidebar-roster-failure-next" />
         </button>
       )}
-      {machineCard && machineCard.id === store.id ? (
-        <ConsoleManagementPopover
-          anchor={machineCard.anchor} opener={machineCard.opener} store={store}
-          onClose={() => setMachineCard(null)}
-        />
-      ) : null}
     </div>
   );
 }

@@ -2,15 +2,11 @@ import type { CompanionBounds } from "@fleet-console/protocol/features/companion
 import type { CompanionSavedPosition, CompanionWorkArea } from "../bridge/companion.js";
 
 /**
- * 꺼낸 사령관·단체방이 콘솔 창과 바탕화면 플로우 팝업을 가리지 않도록
+ * 꺼낸 사령관·단체방이 콘솔 창을 가리지 않도록
  * 같은 모니터의 겹침 영역과 처음 꺼낼 때의 빈자리를 계산한다.
  */
 
 const CONSOLE_MOVE_THROTTLE_MS = 50;
-const FLOW_RATIO = 1160 / 680;
-const FLOW_DEFAULT_WIDTH = 1440;
-const FLOW_REST_X = 48;
-const FLOW_REST_Y = 36;
 const INITIAL_SLOT_PADDING_PX = 40;
 /** 기본 오른쪽 자리가 콘솔 창에 가려졌을 때 처음 꺼내는 캐릭터가 우선 살피는 왼쪽 빈자리 후보. */
 const FALLBACK_LEFT_SLOTS: readonly CompanionSavedPosition[] = [0.085, 0.22].flatMap((xRatio) =>
@@ -62,35 +58,6 @@ export function resolveConsoleObstacle(
   if (!consoleWin || consoleWin.isDestroyed()) return null;
   if (!consoleWin.isVisible() || consoleWin.isMinimized?.() === true) return null;
   return intersectWorkAreaBounds(consoleWin.getBounds(), workArea);
-}
-
-/** 플로우 팝업이 처음 크기를 알리기 전에 쓰는 기본 카드 자리(`desktop-flow-popup.tsx`의 `fitFlow`와 같다). */
-export function estimateDefaultFlowObstacle(workArea: CompanionWorkArea): CompanionBounds {
-  const room = Math.min(workArea.width - FLOW_REST_X * 2, (workArea.height - FLOW_REST_Y * 2) * FLOW_RATIO);
-  const width = Math.max(1, Math.min(workArea.width, Math.round(Math.min(FLOW_DEFAULT_WIDTH, room))));
-  const height = Math.max(1, Math.min(workArea.height, Math.round(width / FLOW_RATIO)));
-  return {
-    x: Math.max(0, Math.round((workArea.width - width) / 2)),
-    y: Math.max(0, Math.round((workArea.height - height) / 2)),
-    width,
-    height,
-  };
-}
-
-/** 바탕화면 플로우 팝업이 덮는 자리(작업 영역 기준 DIP). */
-export function resolveFlowObstacle(
-  flowPopup: boolean,
-  reportedBounds: CompanionBounds | null,
-  workArea: CompanionWorkArea,
-): CompanionBounds | null {
-  if (!flowPopup) return null;
-  if (!reportedBounds) return estimateDefaultFlowObstacle(workArea);
-  const left = Math.max(0, Math.round(reportedBounds.x));
-  const top = Math.max(0, Math.round(reportedBounds.y));
-  const right = Math.min(workArea.width, Math.round(reportedBounds.x + reportedBounds.width));
-  const bottom = Math.min(workArea.height, Math.round(reportedBounds.y + reportedBounds.height));
-  if (right <= left || bottom <= top) return estimateDefaultFlowObstacle(workArea);
-  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 function isSlotCoveredByObstacle(

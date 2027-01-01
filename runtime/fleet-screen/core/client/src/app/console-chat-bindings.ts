@@ -11,6 +11,7 @@ import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/c
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalScreenSlots } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import { DeskContext } from "./console-desk-context.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { leaveWorldForFlow, returnToWorldFromFlow } from "./flow-world-return.js";
 
@@ -36,17 +37,16 @@ export function useConsoleChatBindings(
 ): void {
   const windowChat = useContext(WindowChatContext);
   const floating = windowChat !== null;
-  const popup = windowChat?.flowPopup?.open === true;
-  const popupHost = popup ? windowChat?.host : undefined;
+  const desk = useContext(DeskContext);
   const world = useProvidedFeatureRegistry()?.theWorld;
   const companion = useOptionalScreenSlots()?.shell.companion;
   const returnFromFlow = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
-    if (!visible) {
-      returnFromFlow.current = null;
-      closeCommandBoard(server);
-    }
-  }, [server, visible]);
+    if (visible) return;
+    returnFromFlow.current = null;
+    // 물러나는 가운데 칸은 다 물러날 때까지 보던 플로우를 그대로 둔다.
+    if (!desk) closeCommandBoard(server);
+  }, [desk, server, visible]);
 
   useEffect(() => {
     if (!companion?.setWorldVisible || !world) return;
@@ -97,26 +97,28 @@ export function useConsoleChatBindings(
       const status = server.connection.status.get();
       return status === "open" || status === "reconnecting";
     },
-    isShown: () => popup || visible && form === "chat" && world?.getContext() !== "world",
+    isShown: () => visible && form === "chat" && world?.getContext() !== "world",
     show: () => {
-      if (popup) return;
       const fromWorld = world?.getContext() === "world";
-      returnFromFlow.current = !visible && !fromWorld ? captureDestination() : null;
+      // 접혀 있던 가운데 칸을 플로우로 폈으면 돌아갈 화면이 없다.
+      returnFromFlow.current = !visible && !fromWorld && !(desk && !desk.center) ? captureDestination() : null;
       if (!visible || fromWorld) showConsoleChat();
       if (returnFromFlow.current) selectAdmiral();
       if (fromWorld) leaveWorldForFlow();
       if (form !== "chat") send({ type: "flow" });
     },
     close: () => {
-      if (popupHost) {
-        popupHost.onSidePanel?.({ rects: [], width: 0, flow: "close" });
+      const restore = returnFromFlow.current;
+      if (desk && !restore) {
+        returnFromFlow.current = null;
+        // 보던 플로우는 칸이 다 물러난 뒤에 걷힌다.
+        if (!returnToWorldFromFlow()) desk.setOpen({ center: false });
         return;
       }
       closeCommandBoard(server);
-      const restore = returnFromFlow.current;
       returnFromFlow.current = null;
       if (restore) restore();
       else if (!returnToWorldFromFlow() && floating) send({ type: "close" });
     },
-  }), [floating, form, popup, popupHost, send, server, visible, world]);
+  }), [desk, floating, form, send, server, visible, world]);
 }

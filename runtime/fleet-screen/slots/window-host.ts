@@ -69,53 +69,69 @@ export interface CompanionChatTarget {
    * 비우거나 돌아와 앉은 그림이 화면에 오르면 `shown`으로 알린다.
    */
   readonly seat?: CompanionChatSeat | null;
-  /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인. `commodoreId`가 없으면 제독이다. */
-  readonly sidePanel?: CompanionSidePanelOwner | null;
-  readonly sideTalk?: CompanionSideTalkTarget | null;
-  readonly flowPopup?: CompanionFlowPopupTarget | null;
+  /** 바탕화면에 펼친 세 칸. 콘솔 창에 있거나 모두 다 물러났으면 없다. */
+  readonly desk?: CompanionDeskTarget | null;
+  /** 이번에 연 콘솔은 가운데 칸에서 보던 것을 그대로 잇는다. 새로 고른 것이 없다. */
+  readonly carried?: boolean;
   /** `seq`가 늘면 그 주인의 대화가 콘솔에 섰을 때 우측 패널을 편다. `commodoreId`가 없으면 제독이다. */
   readonly openSidePanel?: { readonly seq: number; readonly commodoreId: string | null };
 }
 
-export interface CompanionSidePanelOwner {
-  readonly connectionId: string | null;
-  /** 꺼낸 단체방의 패널이면 사이드바 줄의 이름(`taskforceRowId`)이다. */
-  readonly commodoreId?: string;
+/** 바탕화면의 세 칸 가운데 펼 것. 모두 거짓이면 물러나는 중이다. */
+export interface CompanionDeskTarget {
+  readonly left: boolean;
+  readonly center: boolean;
+  readonly right: boolean;
+  /** 가운데 칸이 커지며 나오고 돌아갈 자리(창 왼쪽 위에서 잰 DIP). */
+  readonly from: { readonly x: number; readonly y: number } | null;
+  readonly ask?: CompanionDeskAsk;
+  /** 한꺼번에 접었다. 좁아서 밀려나 있던 칸도 되돌리지 않는다. */
+  readonly dismissed?: boolean;
 }
 
-/** 옆 패널이 차지한 자리(DIP). `rects`는 창 왼쪽 위에서 잰 누를 수 있는 자리이고, `width`는 자리를 잡은 뒤의 폭이다. */
-export interface CompanionSidePanelShape {
-  readonly rects: readonly CompanionBounds[];
-  readonly width: number;
-  readonly close?: true;
-  readonly gone?: true;
-  /** 이 사람의 패널로 바꾸거나 열어 달라. 비어 있으면 제독이다. */
-  readonly owner?: SidePanelPerson;
-  /** 왼쪽 칸에서 지금 말하고 있는 사람. 바뀔 때만 싣는다. */
-  readonly talking?: SidePanelPerson | null;
-  /** 플로우 팝업을 사람이 닫았거나, 칩으로 다 돌아갔다. */
-  readonly flow?: "close" | "gone";
-  /** 바탕화면 플로우 팝업 카드의 자리(작업 영역 기준 DIP). */
-  readonly flowBounds?: CompanionBounds;
-}
-
-interface SidePanelPerson {
-  readonly commodore?: { readonly connectionId: string; readonly commodoreId: string };
-}
-
-/** 왼쪽 칸에 패널 주인과의 대화를 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
-export interface CompanionSideTalkTarget {
+/** 세 칸에 무엇을 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
+export interface CompanionDeskAsk {
   readonly seq: number;
+  /** `talk`는 가운데에 그 사람과의 대화를, `flow`는 가운데에 플로우를, `work`는 오른쪽에 그 사람의 일을 세운다. */
+  readonly to: "talk" | "flow" | "work";
+  /** `commodoreId`가 없으면 제독이다. 꺼낸 단체방이면 사이드바 줄의 이름(`taskforceRowId`)이다. */
+  readonly person: { readonly connectionId: string | null; readonly commodoreId?: string };
   readonly notice?: AdmiralTalkNotice;
   readonly ask?: boolean;
   /** 마지막 답이 시작하는 자리를 보인다. */
   readonly latest?: boolean;
 }
 
-/** 바탕화면 가운데에 뜨는 플로우. `from`은 커지며 나오고 돌아갈 칩의 가운데(창 왼쪽 위에서 잰 DIP)다. */
-export interface CompanionFlowPopupTarget {
-  readonly open: boolean;
-  readonly from: { readonly x: number; readonly y: number } | null;
+/** 가운데 칸에 선 것. 모델과 설정처럼 대화도 플로우도 월드도 아닌 화면은 `page`다. */
+export type CompanionDeskView = "talk" | "flow" | "world" | "page";
+
+export interface CompanionDeskPerson {
+  readonly commodore?: { readonly connectionId: string; readonly commodoreId: string };
+}
+
+/** 화면이 그린 세 칸(DIP). `rects`는 누를 수 있는 자리이고 창 왼쪽 위에서 잰다. 나머지는 자리를 잡은 뒤의 값이다. */
+export interface CompanionDeskShape {
+  readonly rects: readonly CompanionBounds[];
+  /** 왼쪽과 오른쪽 칸이 화면 끝에서부터 차지하는 폭. 접혔으면 0이다. */
+  readonly left: number;
+  readonly right: number;
+  readonly center: CompanionBounds | null;
+  readonly view: CompanionDeskView | null;
+  /** 오른쪽 칸의 주인. */
+  readonly owner: CompanionDeskPerson;
+  /** 가운데 칸에서 지금 말하고 있는 사람. */
+  readonly talking: CompanionDeskPerson | null;
+  /** 마지막으로 따른 `CompanionDeskAsk`. */
+  readonly heard: number;
+  /** 움직임이 끝났다. */
+  readonly settled?: true;
+}
+
+/** 바탕화면에 세 칸을 펼칠 수 있는 창이 주는 손잡이. */
+export interface CompanionDeskHost {
+  /** 칸을 펴거나 접어 달라. 싣지 않은 칸은 그대로 둔다. */
+  readonly open: (patch: { readonly left?: boolean; readonly center?: boolean; readonly right?: boolean }) => void;
+  readonly report: (shape: CompanionDeskShape) => void;
 }
 
 export interface CompanionChatSeat {
@@ -163,8 +179,8 @@ export interface ScreenWindowHost {
   readonly onQuickSize?: (size: CompanionQuickSize) => void;
   /** 갑판의 모양이 바뀌었거나, 갑판째 옮겼거나, 다 내려갔다. */
   readonly onDeck?: (shape: CompanionDeckShape) => void;
-  /** 바탕화면 옆 패널의 자리가 바뀌었거나, 사람이 닫았거나, 다 물러났다. */
-  readonly onSidePanel?: (shape: CompanionSidePanelShape) => void;
+  /** 바탕화면에 펼친 세 칸을 여닫고 자리를 알린다. 없으면 세 칸을 펼칠 수 없는 창이다. */
+  readonly desk?: CompanionDeskHost;
   /** 제독이 앉는 자리를 쟀거나, 비우거나 다시 앉은 그림이 화면에 올랐다. */
   readonly onChatSeat?: (seat: CompanionChatSeatEvent) => void;
   /** `veil` 번호와 함께 받은 상태의 그림이 화면에 올랐다. */

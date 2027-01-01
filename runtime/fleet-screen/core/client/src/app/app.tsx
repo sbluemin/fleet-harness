@@ -465,7 +465,10 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
     </div>
   );
 
-  const floating = useContext(WindowChatContext) !== null;
+  const windowChat = useContext(WindowChatContext);
+  const floating = windowChat !== null;
+  /** 바탕화면에 세 칸으로 펼쳐져 있다. 화면을 덮는 안내와 스쳐 가는 알림은 콘솔에서만 뜬다. 바탕화면에서는 캐릭터가 알린다. */
+  const onDesk = windowChat?.desk != null;
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const bindConsoleAreaRef = useCallback((node: HTMLDivElement | null) => {
     consoleAreaReleaseRef.current?.();
@@ -498,7 +501,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
           <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
             {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
             <PersistentPluginComponents />
-            <ApprovalHost suppressPassivePopups={theWorldActive} />
+            <ApprovalHost suppressPassivePopups={theWorldActive || onDesk} />
             {!mobileLayout && <FloatingWidgetLayer />}
             {lead && <UpdateCurtain store={lead} />}
             {mobileLayout ? null : shellBars}
@@ -550,7 +553,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
             <SettingsModalHost visible={desktopObjectiveRecordsVisible} mobile={mobileLayout} />
             <TheaterInboxHost />
             <WhatsNewModal state={state} />
-            {!mobileLayout && (
+            {!mobileLayout && !onDesk && (
               <>
                 {startsHere ? <StartOnboarding state={state} /> : <CommissioningOverlay state={state} />}
                 <FleetAtAGlanceHost />

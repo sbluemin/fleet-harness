@@ -124,7 +124,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/mobile/mobile-subscreen-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 하위 화면 스택(전환 시 비움)" },
   { path: "core/client/src/chrome/pane/pane-width-store.ts", category: "device", owner: "skeleton", note: "기기 창 기준 페인 폭(storage.device)" },
   { path: "core/client/src/chrome/rail/objective-tabs.ts", category: "device", owner: "skeleton", note: "현재 마운트된 대화 화면의 레일 탭 등록부" },
-  { path: "core/client/src/app/desktop-side-requests.ts", category: "device", owner: "skeleton", note: "바탕화면 두 칸을 펴 달라는 마지막 요청과, 콘솔이 열리면 이을 일 하나" },
+  { path: "core/client/src/app/console-desk-context.ts", category: "device", owner: "skeleton", note: "바탕화면의 가운데 칸에서 설정과 결과 보기가 설 자리" },
   { path: "core/client/src/chrome/media-viewer/unified-media-viewer-store.ts", category: "device", owner: "skeleton", note: "일시적 공용 전체 확대 뷰어 상태(전환 시 닫음)" },
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
   { path: "features/objectives/client/commodore-host.ts", category: "per-server", owner: "feature-a", retainKey: "objectives:commodore-revision", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },

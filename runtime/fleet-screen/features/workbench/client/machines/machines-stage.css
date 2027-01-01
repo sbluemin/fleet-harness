@@ -1,0 +1,64 @@
+/* 머신 관리 화면. 바탕과 굴리는 자리는 모델 화면과 같은 틀(machine-list.css)이 지고, 여기서는 머신 줄만 그린다.
+   줄은 누르는 것이 아니라서 가리켜도 바탕이 바뀌지 않는다. 상태는 글자와 점 하나로만 말한다. */
+.machines-stage .machines-stage-inner { box-sizing: border-box; width: 100%; max-width: calc(1040px + var(--space-5) * 2); margin: 0 auto; padding-inline: max(var(--space-5), env(safe-area-inset-left)) max(var(--space-5), env(safe-area-inset-right)); }
+.machines-stage .machines-stage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); }
+.machines-stage .machines-stage-head p { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--t-md); line-height: 1.5; }
+.machines-stage .machines-stage-head .fc-btn { flex: none; }
+.machines-stage h2 { margin: var(--space-8) 0 var(--space-2); color: var(--text-primary); font-size: var(--t-base); font-weight: var(--weight-bold); }
+
+.machines-stage .machines-list { margin: 0; padding: 0; border-top: 1px solid var(--hairline); list-style: none; }
+.machines-stage .machines-row { display: grid; grid-template: "icon copy state actions more" auto "below below below below below" auto / 36px minmax(0, 1fr) auto auto 28px; align-items: center; column-gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--hairline); }
+/* 더 보기가 하나도 없는 화면(브라우저)에서는 그 자리를 비워 두지 않는다. */
+.machines-stage:not(:has(.machines-row-more)) .machines-row { grid-template: "icon copy state actions" auto "below below below below" auto / 36px minmax(0, 1fr) auto auto; }
+
+.machines-stage .machines-row-icon { grid-area: icon; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--control-rest); color: var(--text-secondary); }
+.machines-stage .machines-row-icon svg { width: 18px; height: 18px; }
+.machines-stage .machines-row-copy { grid-area: copy; min-width: 0; }
+.machines-stage .machines-row-copy strong { display: block; overflow: hidden; color: var(--text-primary); font-size: var(--t-base); font-weight: var(--weight-bold); line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.machines-stage .machines-row-copy p { margin: 1px 0 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
+.machines-stage .machines-row-copy p:empty { display: none; }
+.machines-stage .machines-row-copy p.is-warn { color: var(--warn-ink); }
+.machines-stage .machines-row-state { grid-area: state; color: var(--text-tertiary); font-size: var(--t-sm); white-space: nowrap; }
+.machines-stage .machines-row-state[data-tone="on"] { color: var(--text-secondary); }
+.machines-stage .machines-row-state[data-tone="on"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--positive); vertical-align: 1px; }
+.machines-stage .machines-row-state[data-tone="bad"] { color: var(--coral-ink); }
+
+.machines-stage .machines-row-actions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.machines-stage .machines-row-actions:empty { display: none; }
+.machines-stage .fc-btn { min-height: 34px; padding: 0 15px; border-radius: var(--radius-pill); white-space: nowrap; }
+.machines-stage .machines-row-actions .fc-btn { background: var(--control-rest); color: var(--text-primary); }
+.machines-stage .machines-row-actions .fc-btn:hover:not(:disabled) { background: var(--control-rest-hover); }
+.machines-stage .machines-row-actions .fc-btn.is-quiet { background: transparent; color: var(--text-secondary); }
+.machines-stage .machines-row-actions .fc-btn.is-quiet:hover { background: var(--wash-hover); color: var(--text-primary); }
+.machines-stage .machines-row-more { grid-area: more; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.machines-stage .machines-row-more svg { width: 16px; height: 16px; fill: currentColor; }
+.machines-stage .machines-row-more:is(:hover, [aria-expanded="true"]) { background: var(--wash-hover); color: var(--text-primary); }
+.machines-stage .machines-row-more:focus-visible { outline: none; box-shadow: var(--focus-face); }
+
+/* 관리 창의 되묻는 칸을 줄 폭에 맞게 눕힌다. 글은 이름과 같은 세로선에서 시작한다. */
+.machines-stage .machines-row-below { grid-area: below; gap: var(--space-2); margin-top: var(--space-3); padding: 0 0 0 50px; }
+.machines-stage .machines-row-below:empty { display: none; }
+.machines-stage .machines-row-below > :is(p, .console-management-confirm, .console-management-form) { margin: 0; padding-inline: 0; }
+.machines-stage .machines-row-below > p { font-size: var(--t-sm); }
+.machines-stage .machines-row-below > :is(.console-management-confirm, .console-management-form) { flex-flow: row wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.machines-stage .machines-row-below > .console-management-confirm > p { flex: 1 1 260px; }
+.machines-stage .machines-row-below > .console-management-form > input { flex: 1 1 220px; width: auto; min-height: 34px; }
+.machines-stage .machines-row-below .console-management-buttons { margin-left: auto; }
+.machines-stage .machines-row-below .console-management-buttons > button { min-height: 34px; padding-inline: 15px; border-radius: var(--radius-pill); }
+
+/* 좁으면 상태와 단추가 이름 아래 줄로 내려간다. */
+@container machine-stage (max-width: 600px) {
+  .machines-stage .machines-row { grid-template: "icon copy copy more" auto "icon state actions actions" auto "below below below below" auto / 36px auto minmax(0, 1fr) 28px; align-items: start; column-gap: 12px; }
+  .machines-stage:not(:has(.machines-row-more)) .machines-row { grid-template: "icon copy copy" auto "icon state actions" auto "below below below" auto / 36px auto minmax(0, 1fr); }
+  .machines-stage .machines-row-state { align-self: center; margin-top: 6px; }
+  .machines-stage .machines-row-actions { margin-top: 6px; }
+  .machines-stage .machines-row-below { padding-left: 48px; }
+}
+@media (hover: none) {
+  .machines-stage .fc-btn, .machines-stage .machines-row-below .console-management-buttons > button { min-height: 44px; }
+  .machines-stage .machines-row-more { width: 44px; height: 44px; margin: -8px; }
+}
+@media (forced-colors: active) {
+  .machines-stage .machines-row-more:focus-visible { outline: 2px solid Highlight; }
+  .machines-stage .machines-row-state[data-tone="on"]::before { background: Highlight; }
+}

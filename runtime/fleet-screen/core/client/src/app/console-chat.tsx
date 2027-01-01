@@ -3,7 +3,7 @@ import type { ConversationSurfaceSelection } from "../../../../features/workbenc
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
-import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { waitPaintedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { subscribeRingTone } from "../../../../features/admiral/client/ring/ring-theme.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
@@ -21,7 +21,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
-import { requestDesktopSide, runConsoleErrand } from "./desktop-side-requests.js";
+import { DeskContext } from "./console-desk-context.js";
 import { CompanionCommodoreQuick } from "./companion-commodore-quick.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
 import { useConsoleChatBindings } from "./console-chat-bindings.js";
@@ -50,14 +50,13 @@ export function ConsoleChat(props: ConsoleChatProps) {
   const conversation = useMachine();
   const windowChat = useContext(WindowChatContext);
   const host = windowChat?.host;
-  const nonce = windowChat?.talk?.selectionNonce;
-  const chatting = windowChat?.talk?.form === "chat";
-  // 창이 채팅을 새로 골랐을 때만 보조 화면을 걷는다. 다른 함대로 가면 화면이 새로 서므로, 이미 따른 선택을 창에 적어 보던 월드를 내리지 않는다.
+  const nonce = windowChat?.main?.selectionNonce;
+  const chatting = nonce !== undefined;
+  // 창이 대화를 새로 골랐을 때만 보조 화면을 걷는다. 다른 함대로 가면 화면이 새로 서므로, 이미 따른 선택을 창에 적어 보던 월드를 내리지 않는다.
   useLayoutEffect(() => {
     if (!host || nonce === undefined || !chatting || shownSelections.get(host) === nonce) return;
     shownSelections.set(host, nonce);
     showConsoleChat();
-    runConsoleErrand();
   }, [chatting, host, nonce]);
   return lead ? <MachineScope machine={lead}><FleetChat key={lead.id} server={lead} conversation={conversation} {...props} /></MachineScope> : null;
 }
@@ -77,37 +76,25 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
   const [page] = useState(createPageTalk);
   const pageTalk = useSyncExternalStore(page.subscribe, page.get, page.get);
   const send = windowChat?.host.onTalk ?? page.send;
-  const talk = windowChat ? windowChat.talk : pageTalk;
-  const form = talk?.form ?? "away";
+  const desk = useContext(DeskContext);
+  const { main, quick } = windowChat ?? { main: pageTalk, quick: null };
+  // 접힌 가운데 칸에는 대화를 세워 두지 않는다.
+  const talk = desk && !desk.centerShown ? null : main;
+  const form = quick ? "quick" : talk?.form ?? "away";
   const theme = useChromeState().activeTheme;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   useConsoleChatBindings(server, send, form, visible, page.send);
 
-  // 퀵 입력은 다른 포털에 다시 마운트된다. 그 바깥에서 채팅을 떠날 때의 상대와
-  // 퀵 입력이 열린 뒤 새로 고른 상대를 구분한다.
+  // 페이지에서 채팅을 떠날 때의 상대와, 그 뒤 새로 고른 상대를 구분한다. 창에서는 세 칸이 받는다(`ConsoleDesk`).
   const target = destination.surface ?? destination.objectiveId;
   const previous = useRef({ form, target });
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = { form, target };
-    if (form === "chat") return;
-    if (!windowChat && before.form === "chat" && visible) selectAdmiral();
-    else if (form === "quick" && before.form === "quick" && target && target !== before.target) {
-      if (!windowChat) send({ type: "chat", mode: "chat" });
-      else {
-        // 바탕화면에서는 콘솔 대신 두 칸이 받는다. 사람은 두 칸 모두 그 사람으로, 단체방은 왼쪽 칸, 목표는 오른쪽 칸의 상세로 간다.
-        const { surface, objectiveId } = destination;
-        const speaking = windowChat.commodoreId;
-        const quickOwner = { connectionId: speaking ? serverOfCommodore(speaking)?.id ?? null : server.id, ...(speaking ? { commodoreId: speaking } : {}) };
-        const { commodoreId, taskforceId } = surface?.params ?? {};
-        if (objectiveId) requestDesktopSide(windowChat.host, { owner: quickOwner, detail: objectiveId });
-        else if (typeof taskforceId === "string") requestDesktopSide(windowChat.host, { owner: quickOwner, left: { kind: "room", id: taskforceId } });
-        else if (typeof commodoreId === "string") {
-          requestDesktopSide(windowChat.host, { owner: { connectionId: surface?.server?.id ?? serverOfCommodore(commodoreId)?.id ?? server.id, commodoreId }, left: { kind: "talk" } });
-        }
-      }
-    }
-  }, [destination, form, send, server, target, visible, windowChat]);
+    if (windowChat || form === "chat") return;
+    if (before.form === "chat" && visible) selectAdmiral();
+    else if (form === "quick" && before.form === "quick" && target && target !== before.target) send({ type: "chat", mode: "chat" });
+  }, [form, send, target, visible, windowChat]);
 
   useLayoutEffect(() => {
     if (!windowChat && form === "away") send({ type: "chat", mode: "chat" });
@@ -125,33 +112,16 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
   }, [companion, viewed, reportedId]);
 
   if (pageTalk.form === "deck") return <PageDeck server={server} send={page.send} theme={theme} language={language} />;
-  if (!talk || form === "away") return null;
-  if (form === "quick" && windowChat?.commodoreId) {
-    return (
-      <CompanionCommodoreQuick
-        key={windowChat.commodoreId}
-        commodoreId={windowChat.commodoreId}
-        root={windowChat.quickRoot}
-        talk={talk}
-        onTalk={send}
-        onQuickHeight={windowChat.onQuickHeight}
-        language={language}
-        theme={theme}
-        side={windowChat.quickSide}
-        closing={windowChat.quickClosing}
-      />
-    );
-  }
-  const chat = (
-    <ConversationPresenceSurface.Provider value={visible && windowChat ? "companion" : visible ? "flow" : null}>
+  const chatOf = (own: AdmiralTalk, inView: boolean) => (
+    <ConversationPresenceSurface.Provider key={own.form} value={inView && windowChat ? "companion" : inView ? "flow" : null}>
       <CompanionAdmiralChat
         destination={destination}
-        visible={visible || form === "quick"}
+        visible={inView}
         server={server}
         conversation={conversation}
         language={language}
         theme={theme}
-        talk={talk}
+        talk={own}
         onTalk={send}
         onQuickHeight={windowChat?.onQuickHeight}
         quickClosing={windowChat?.quickClosing}
@@ -161,8 +131,23 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
       />
     </ConversationPresenceSurface.Provider>
   );
-  if (!windowChat) return <div className="companion-chat-shell" data-form={form}>{chat}</div>;
-  return chat;
+  const quickTalk = quick ? windowChat?.commodoreId ? (
+      <CompanionCommodoreQuick
+        key={windowChat.commodoreId}
+        commodoreId={windowChat.commodoreId}
+        root={windowChat.quickRoot}
+        talk={quick}
+        onTalk={send}
+        onQuickHeight={windowChat.onQuickHeight}
+        language={language}
+        theme={theme}
+        side={windowChat.quickSide}
+        closing={windowChat.quickClosing}
+      />
+  ) : chatOf(quick, true) : null;
+  const shown = talk ? chatOf(talk, visible) : null;
+  if (!windowChat) return shown && <div className="companion-chat-shell" data-form={form}>{shown}</div>;
+  return <>{shown}{quickTalk}</>;
 }
 
 function worldDeckTone(): "light" | "dark" | null {

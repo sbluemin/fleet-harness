@@ -33,38 +33,15 @@
 .console-shell.is-objective-records-view .objective-records-side-bar:not(.is-compact) > .fleet-name ~ .side-bar-nav-wrap { margin-top: 0; }
 .console-shell.is-objective-records-view .objective-records-side-bar.is-compact .side-bar-top-strip:has(> .fleet-name) { flex-direction: column; align-items: center; gap: 8px; }
 
-.fleet-menu-row { position: relative; display: flex; align-items: center; }
-.theater-menu-item.fleet-menu-item { min-height: 40px; padding-right: 34px; font-weight: var(--weight-medium); }
+.theater-menu-item.fleet-menu-item { min-height: 40px; font-weight: var(--weight-medium); }
 .fleet-menu-item > .admiral-avatar { margin-left: -3px; }
 .fleet-menu-item.is-broken > .admiral-avatar { opacity: 0.5; }
 .fleet-menu-end { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; padding-left: 12px; }
 .fleet-menu-end > .fleet-waiting-dot ~ .fleet-waiting-dot { display: none; }
 .fleet-menu-note { flex: none; color: var(--text-tertiary); font-size: var(--t-sm); font-weight: var(--weight-regular); }
-.fleet-menu-more {
-  position: absolute;
-  right: 6px;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  opacity: 0;
-}
-.fleet-menu-more svg { width: 16px; height: 16px; }
-.fleet-menu-row:is(:hover, :focus-within) .fleet-menu-more { opacity: 1; }
-.fleet-menu-more:hover { background: var(--wash-selected); color: var(--text-primary); }
-.fleet-menu-more:focus-visible { outline: none; box-shadow: var(--focus-face); }
-@media (hover: none) { .fleet-menu-more { opacity: 1; } }
-.fleet-machine-row { min-height: 40px; }
 .console-management .console-management-back { align-self: flex-start; gap: 4px; min-height: 28px; margin-left: -8px; padding: 0 8px 0 4px; }
 .console-management-back svg { flex: none; width: 14px; height: 14px; }
 @media (forced-colors: active) {
-  .fleet-name:focus-visible,
-  .fleet-menu-more:focus-visible { outline: 2px solid Highlight; }
+  .fleet-name:focus-visible { outline: 2px solid Highlight; }
   .fleet-waiting-dot { background: Highlight; }
 }

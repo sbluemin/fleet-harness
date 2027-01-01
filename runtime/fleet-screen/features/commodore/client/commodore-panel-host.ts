@@ -12,11 +12,8 @@ export interface CommodorePanelHost {
   readonly areaWidth: number;
   /** 사람이 조절한 폭을 기억할 기기 키. */
   readonly widthKey: string;
-  /**
-   * 패널이 바로 옆 칸과 자리를 나눈다. 폭은 패널의 선까지 잰 바깥 폭이다.
-   * 사람이 선을 끌면 `onResize`로 알려 옆 칸이 같은 그리기에서 그만큼 바뀌고, `maxWidth`는 옆 칸이 제 최소 폭을 지키는 한도다.
-   */
-  readonly share?: { readonly maxWidth: number; readonly onResize: (width: number) => void } | undefined;
+  /** 패널 안에서 누른 Esc만 패널을 접는다. 옆의 칸이 저마다의 Esc를 가진 화면에서 쓴다. */
+  readonly escapesInside?: true | undefined;
   /** `commodoreId`가 없으면 지금 대화하는 사령관의 목표다. */
   readonly openObjective: (objectiveId: string, commodoreId?: string) => void;
   readonly openCommodore: (commodoreId: string) => void;

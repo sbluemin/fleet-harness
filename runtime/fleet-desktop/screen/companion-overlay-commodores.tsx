@@ -1,6 +1,6 @@
 import { ADMIRAL_TALK_AWAY, readAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { sanitizeAvatarFuzz, type CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { admiralChipsBeside, type CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import {
   computeSafeRoamBounds,
@@ -84,9 +84,8 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   let chatBehind = false;
   let target: CompanionChatTargetChangedPayload | null = null;
   let avatarFuzz: number | undefined;
-  let sidePanel = bootstrap.sidePanel ?? null;
+  let desk = bootstrap.desk ?? null;
   let consoleObstacle: CompanionBounds | null = bootstrap.consoleObstacle ?? null;
-  let flowObstacle: CompanionBounds | null = bootstrap.flowObstacle ?? null;
   let disposed = false;
 
   /** 솜결은 이 기기의 표시 설정이라 제독처럼 늘 집 서버에서 읽는다. */
@@ -129,13 +128,14 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   const isOffline = ({ connectionId }: CompanionCommodoreRef): boolean =>
     connections.length > 0 && !connections.some(({ id }) => connectionId === id || isMachineConnectionOf(connectionId, id));
 
-  /** 켜 둔 옆 패널이 덮는 자리. 그 밑에 선 이는 비켜선다. 몸보다 넓은 칩이 닿지 않을 만큼 틈을 둔다. */
+  /** 오른쪽에 펴 둔 칸이 덮는 자리. 그 밑에 선 이는 비켜선다. 몸보다 넓은 칩이 닿지 않을 만큼 틈을 둔다. */
   const panelZone = (): readonly CompanionKeepOutRect[] =>
-    sidePanel ? [{ left: sidePanel.left - OBSTACLE_GAP_PX, right: shared.workArea.width, top: 0, bottom: shared.workArea.height, firm: true }] : [];
-  /** 같은 모니터의 콘솔 창과 플로우 팝업. 겹친 캐릭터만 비켜 서고, 빈자리가 없으면 임시로 숨긴다. */
+    desk?.right !== undefined ? [{ left: desk.right - OBSTACLE_GAP_PX, right: shared.workArea.width, top: 0, bottom: shared.workArea.height, firm: true }] : [];
+  /** 같은 모니터의 콘솔 창과, 왼쪽과 가운데에 펴 둔 칸. 겹친 캐릭터만 비켜 서고, 빈자리가 없으면 임시로 숨긴다. */
   const obstacles = (): readonly CompanionBounds[] => [
     ...(consoleObstacle ? [consoleObstacle] : []),
-    ...(flowObstacle ? [flowObstacle] : []),
+    ...(desk?.left !== undefined ? [{ x: 0, y: 0, width: desk.left, height: shared.workArea.height }] : []),
+    ...(desk?.center ? [desk.center] : []),
   ];
   const obstacleZones = (): readonly CompanionKeepOutRect[] =>
     obstacles().map((rect) => ({
@@ -147,17 +147,13 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     }));
   const avoidKeyOf = (): string =>
     obstacles().map(({ x, y, width, height }) => `${x},${y},${width},${height}`).join(";");
-  const isCommodoreCovered = (out: CompanionOutCommodore, standing: { readonly x: number; readonly y: number } | null): boolean => {
-    const zones = obstacleZones();
-    if (zones.length === 0) return false;
-    const bounds = computeSafeRoamBounds(shared.workArea.width, shared.workArea.height, shared.behaviorPreferences?.actorSize);
-    const from = standing ?? {
-      x: out.position.xRatio * shared.workArea.width,
-      y: out.position.yRatio * shared.workArea.height,
-    };
-    return !hasClearKeepOutPosition(bounds, zones, from);
+  const isCovered = (from: { readonly x: number; readonly y: number }): boolean => {
+    const zones = [...obstacleZones(), ...panelZone()];
+    return zones.length > 0 && !hasClearKeepOutPosition(computeSafeRoamBounds(shared.workArea.width, shared.workArea.height, shared.behaviorPreferences?.actorSize), zones, from);
   };
-  const panelOf = (key: string | null) => sidePanel && { left: sidePanel.left, own: !sidePanel.closing && (sidePanel.commodore ? keyOf(sidePanel.commodore) : null) === key };
+  const isCommodoreCovered = (out: CompanionOutCommodore, standing: { readonly x: number; readonly y: number } | null): boolean =>
+    isCovered(standing ?? { x: out.position.xRatio * shared.workArea.width, y: out.position.yRatio * shared.workArea.height });
+  const panelOf = (key: string | null) => desk?.right === undefined ? null : { left: desk.right, own: (desk.owner?.commodore ? keyOf(desk.owner.commodore) : null) === key };
 
   const present = (member: Member): void => {
     const { talk, destination, ...quick } = talkOf(keyOf(member.ref));
@@ -195,17 +191,18 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     }
   };
 
-  /** 저를 뺀 제독과 사령관이 선 자리. 발밑의 칩까지 비워 두어 서로의 칩을 가리지 않는다. 제독이 물으면 `null`이다. */
+  /** 저를 뺀 제독과 사령관이 선 자리. 발밑의 칩과 제독 옆의 칩까지 비워 두어 서로의 칩을 가리지 않는다. 제독이 물으면 `null`이다. */
   const othersOf = (key: string | null) => {
-    const own = (key === null ? admiralSpot()?.chip : members.get(key)?.mount.getChipHeight()) ?? 0;
-    const box = (x: number, y: number, r: number, chip: number) => ({ left: x - r, right: x + r, top: y - r - own, bottom: y + r + chip });
-    const admiral = key === null ? null : admiralSpot();
+    const admiral = admiralSpot();
+    const beside = admiral ? admiralChipsBeside(admiral.size / 2) : 0;
+    const own = (key === null ? admiral?.chip : members.get(key)?.mount.getChipHeight()) ?? 0;
+    const box = (x: number, y: number, r: number, chip: number, side: number) => ({ left: x - r - side, right: x + r + side, top: y - r - own, bottom: y + r + chip });
     return [
-      ...(admiral ? [box(admiral.x, admiral.y, admiral.size / 2, admiral.chip)] : []),
+      ...(admiral && key !== null ? [box(admiral.x, admiral.y, admiral.size / 2, admiral.chip, beside)] : []),
       ...[...members].flatMap(([id, { hit, mount }]) => {
         if (id === key || !hit) return [];
         const { x, y } = mount.getStandingPoint() ?? { x: hit.hitX, y: hit.hitY };
-        return [box(x, y, hit.hitRadius, mount.getChipHeight())];
+        return [box(x, y, hit.hitRadius, mount.getChipHeight(), key === null ? beside : 0)];
       }),
     ];
   };
@@ -284,7 +281,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       callbacks: {
         ...callbacks,
         onTalk: (event, { anchor }) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); },
-        onSidePanel: bridge.toggleSidePanel && (() => { void bridge.toggleSidePanel!({ commodore: ref }).catch(() => {}); }),
+        onSidePanel: bridge.toggleDesk && (() => { void bridge.toggleDesk!({ part: "right", commodore: ref }).catch(() => {}); }),
         onOpenLink: bridge.openLink && ((url) => { void bridge.openLink!({ url }).catch(() => {}); }),
         onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
         onPreferencesChange: bridge.setPreferences && ((patch) => { void bridge.setPreferences!(patch).catch(() => {}); }),
@@ -320,18 +317,23 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
 
   return {
     /** 제독이 산책하며 비켜 갈 자리. */
-    spots: () => [...othersOf(null), ...panelZone()],
-    /** 제독이 보는 옆 패널. */
-    admiralPanel: () => panelOf(null),
+    spots: () => [...othersOf(null), ...panelZone(), ...obstacleZones()],
+    /** 제독이 보는 세 칸. 설 자리가 남지 않으면 물러났다가 칸이 접히면 돌아온다. */
+    admiralDesk: (standing: { readonly x: number; readonly y: number } | null) => ({
+      sidePanel: panelOf(null),
+      leftPanel: desk?.left ?? 0,
+      openChips: { list: desk?.left !== undefined, flow: desk?.view === "flow" },
+      avoidKey: avoidKeyOf(),
+      covered: standing !== null && isCovered(standing),
+    }),
     followState(payload: CompanionStateChangedPayload, behind: boolean): void {
       chatBehind = behind;
       homeConnectionId = payload.homeConnectionId;
       if (payload.connections) connections = payload.connections;
       if (typeof payload.paused === "boolean" && payload.paused !== shared.paused) this.update({ paused: payload.paused });
       if (payload.preferences) this.update({ behaviorPreferences: payload.preferences, batteryStillActive: payload.batteryStillActive === true });
-      sidePanel = payload.sidePanel ?? null;
+      desk = payload.desk ?? null;
       consoleObstacle = payload.consoleObstacle ?? null;
-      flowObstacle = payload.flowObstacle ?? null;
       follow(payload.commodores ?? []);
     },
     followTalk(payload: CompanionChatTargetChangedPayload): void {

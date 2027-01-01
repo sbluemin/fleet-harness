@@ -11,6 +11,8 @@ import {
   type CompanionAnchor,
   type DesktopBootstrapData,
   type CompanionChatTarget,
+  type CompanionDeskPerson,
+  type CompanionDeskView,
   type CompanionOverlayBootstrapData,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
@@ -389,7 +391,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
     // While hidden, openFlow / openChat / summonChat open only the window and keep the floating Admiral hidden.
     expect(restarted.openFlow({ connectionId: "home", direct: true })).toEqual({ ok: true });
-    expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false, chatOpen: false, flowPopup: true });
+    expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false, chatOpen: false });
+    expect(restarted.getChatTarget().desk).toMatchObject({ center: true, ask: { to: "flow" } });
     expect(overlays).toHaveLength(1);
     expect(chats).toHaveLength(1);
     restarted.closeFlow();
@@ -1560,7 +1563,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "setPreferences",
       "setSnoozed",
       "talk",
-      "toggleSidePanel",
+      "toggleDesk",
       "wordsShown",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
@@ -3038,7 +3041,7 @@ describe("companion.openMainWindow argument validation", () => {
       controller.reportUnread({ ...room, unread: true });
       expect(waiting()).toEqual([room.commodoreId]);
       controller.talk({ event: { type: "press" }, ...room, anchor });
-      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, sidePanel: room, sideTalk: { seq: 1 } });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, desk: { center: true, ask: { to: "talk", person: room } } });
       controller.reportUnread({ ...room, unread: false });
       expect(waiting()).toEqual([]);
       controller.talk({ event: { type: "console" }, ...room, anchor });
@@ -3062,11 +3065,12 @@ describe("companion.openMainWindow argument validation", () => {
     }
   });
 
-  it("keeps the side panel up while the person works elsewhere, follows its owner's fleet, and closes it only when they do or its owner leaves", async () => {
+  it("keeps the side cards up while the person works elsewhere, folds the center on any press outside, and brings them back after the Console", async () => {
     const chat = createFakeScreen();
     const showMainWindow = vi.fn();
     const emit = vi.fn();
     const restoreFrontmostApp = vi.fn();
+    const liftCharacters = vi.fn();
     let lastApp = 11;
     let focused = false;
     chat.panel.win.isFocused = () => focused;
@@ -3081,7 +3085,7 @@ describe("companion.openMainWindow argument validation", () => {
       initialHomeConnectionId: "home",
       initialConnections: connections,
       displays: displays.source,
-      createOverlayWindow: (area) => createFakeOverlayWindow(area).win,
+      createOverlayWindow: (area) => ({ ...createFakeOverlayWindow(area).win, moveTop: liftCharacters }),
       getScreen: () => chat.win,
       showMainWindow,
       getBridge: () => ({ attach: vi.fn(() => () => undefined), emit }) as unknown as ScreenBridge,
@@ -3090,9 +3094,20 @@ describe("companion.openMainWindow argument validation", () => {
     });
     const near = { connectionId: "home", commodoreId: "near" };
     const far = { connectionId: "away", commodoreId: "far" };
-    const owner = () => {
-      const panel = controller.getState().sidePanel;
-      return panel && !panel.closing ? panel.commodore ?? "admiral" : null;
+    const at = { x: 900, y: 700, actorSize: 45 };
+    const center = { x: 300, y: 60, width: 700, height: 780 };
+    const open = () => {
+      const desk = controller.getChatTarget().desk;
+      return desk ? [desk.left && "left", desk.center && "center", desk.right && "right"].filter(Boolean).join(" ") : null;
+    };
+    const ask = () => controller.getChatTarget().desk?.ask;
+    // 화면이 칸을 다 편 뒤에 알리는 모습.
+    const draw = (view: CompanionDeskView, talking: CompanionDeskPerson | null, owner: CompanionDeskPerson = talking ?? {}) => {
+      const { left, center: middle, right } = controller.getChatTarget().desk!;
+      controller.setDesk({
+        rects: [], left: left ? 290 : 0, right: right ? 418 : 0, center: middle ? center : null,
+        view: middle ? view : null, owner, talking: middle ? talking : null, heard: ask()?.seq ?? 0, settled: true,
+      });
     };
     vi.useFakeTimers();
     try {
@@ -3100,103 +3115,190 @@ describe("companion.openMainWindow argument validation", () => {
       controller.setCommodoreOut({ ...near, out: true });
       controller.setCommodoreOut({ ...far, out: true });
 
-      // 켠 채 뒤 앱을 써도, 퀵 입력을 열고 닫아도 남는다.
-      controller.toggleSidePanel({ commodore: near });
-      controller.setSidePanel({ rects: [{ x: 1032, y: 0, width: 408, height: 900 }], width: 408 });
-      expect(controller.getState().sidePanel).toEqual({ commodore: near, left: 1032 });
-      // 폭이 다른 모니터로 가도 캐릭터가 비켜설 끝을 새로 알린다.
-      const told = () => emit.mock.calls.flat().map((arg) => (arg as { sidePanel?: { left: number } } | null)?.sidePanel?.left).filter((left) => left !== undefined).at(-1);
+      // 목록과 오른쪽 칸은 뒤 앱을 써도, 퀵 입력을 열고 닫아도 남는다.
+      controller.toggleDesk({ part: "left" });
+      controller.toggleDesk({ part: "right", commodore: near });
+      draw("talk", null, { commodore: near });
+      expect(controller.getState().desk).toEqual({ left: 290, right: 1022, owner: { commodore: near } });
       displays.setWorkArea({ ...area, width: 1280 });
-      expect(told()).toBe(872);
+      expect(controller.getState().desk?.right).toBe(862);
       displays.setWorkArea(area);
-      expect(told()).toBe(1032);
-      expect(chat.panel.win.isVisible()).toBe(true);
       chat.panel.emit("blur");
-      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 900, y: 700, actorSize: 45 } });
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: at });
       const { card } = controller.getChatTarget();
-      expect(card.x + card.width).toBeLessThanOrEqual(1032);
+      expect(card.x).toBeGreaterThanOrEqual(290);
+      expect(card.x + card.width).toBeLessThanOrEqual(1022);
       controller.talk({ event: { type: "outside" } });
       vi.advanceTimersByTime(2000);
-      expect(owner()).toEqual(near);
+      expect(open()).toBe("left right");
       expect(chat.panel.win.isVisible()).toBe(true);
 
-      // 화면은 한 함대만 본다. 다른 함대의 주인을 고르면 그리로 가고, 말하는 상대가 있으면 그 상대가 먼저다.
-      expect(controller.getChatTarget().connectionId).toBe("home");
-      controller.toggleSidePanel({ commodore: far });
-      expect(controller.getChatTarget()).toMatchObject({ connectionId: "away", sidePanel: far });
-      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 900, y: 700, actorSize: 45 } });
-      expect(controller.getChatTarget()).toMatchObject({ connectionId: "home", sidePanel: far });
-      controller.talk({ event: { type: "close" } });
-      expect(controller.getChatTarget().connectionId).toBe("away");
-
-      // 같은 칩, 패널의 X, 주인의 귀환이 닫는다.
-      await vi.advanceTimersByTimeAsync(0);
-      restoreFrontmostApp.mockClear();
-      controller.setCommodoreOut({ ...far, out: false });
-      expect(owner()).toBeNull();
-      controller.toggleSidePanel({});
-      expect(owner()).toBe("admiral");
-      controller.toggleSidePanel({});
-      expect(owner()).toBeNull();
-      controller.toggleSidePanel({ commodore: near });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(restoreFrontmostApp).not.toHaveBeenCalled();
-      // 패널을 누른 채 닫으면, 열 때가 아니라 마지막에 쓰던 앱이 초점을 돌려받는다.
-      lastApp = 22;
-      focused = true;
-      controller.setSidePanel({ rects: [], width: 0, close: true });
-      expect(owner()).toBeNull();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);
-      focused = false;
-      controller.setSidePanel({ rects: [], width: 0, gone: true });
-      expect(chat.panel.win.isVisible()).toBe(false);
-
-      // 「채팅」은 콘솔 대신 두 칸을 편다. 거기서 말하는 동안 그 사람을 눌러도 퀵 입력을 또 열지 않고, 온 답을 곁에 다시 띄우지 않는다.
-      const at = { x: 900, y: 700, actorSize: 45 };
-      const spare = { connectionId: "home", commodoreId: "spare" };
+      // 「채팅」은 콘솔 대신 가운데 칸이 받는다. 거기서 읽는 답은 캐릭터 곁에 다시 띄우지 않는다.
       const words = () => controller.getChatTarget().talk.words;
       controller.talk({ event: { type: "press" }, connectionId: "home", anchor: at });
       controller.talk({ event: { type: "sent" } }, true);
       controller.talk({ event: { type: "toggle-chat" }, connectionId: "home", anchor: at });
       vi.advanceTimersByTime(2000);
-      expect(owner()).toBe("admiral");
-      expect(controller.getState()).toMatchObject({ chatOpen: false });
+      expect(open()).toBe("left center right");
+      expect(ask()).toMatchObject({ to: "talk", person: { connectionId: "home" } });
+      expect(controller.getState().chatOpen).toBe(false);
       expect(chat.console.win.isVisible()).toBe(false);
-      const { seq } = controller.getChatTarget().sideTalk!;
-      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: at });
-      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, sideTalk: { seq: seq + 1 } });
+      draw("talk", {});
       controller.talk({ event: { type: "relayed" }, connectionId: "home" });
       expect(words()).toBeNull();
-      // 왼쪽 칸이 접히면 다시 곁에 뜬다. 꺼내지 않은 사령관도 두 칸에는 선다.
-      controller.setSidePanel({ rects: [], width: 0, talking: null });
+
+      // 이미 앞에 있는 창을 눌러도 macOS와 Windows는 그 창을 맨 위로 올린다. 캐릭터의 창을 다시 올리지 않으면 칩이 눌리지 않는다.
+      liftCharacters.mockClear();
+      chat.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+      expect(liftCharacters).toHaveBeenCalled();
+
+      // 다른 앱이나 다른 모니터를 누르면 가운데만 접힌다. 그 뒤의 답은 다시 곁에 뜬다.
+      chat.panel.emit("blur");
+      expect(open()).toBe("left right");
+      draw("talk", null);
       controller.talk({ event: { type: "relayed" }, connectionId: "home" });
       expect(words()).toMatchObject({ phase: "reply" });
-      controller.setSidePanel({ rects: [], width: 0, owner: { commodore: spare } });
-      expect(owner()).toEqual(spare);
 
-      // 플로우 팝업은 두 칸을 그대로 둔 채 뜬다. 그동안 첫 클릭과 다른 앱으로 가는 것은 팝업만 닫는다.
+      // 다른 함대의 사령관도 가운데에 선다. 화면은 그 함대로 간다.
+      controller.talk({ event: { type: "toggle-chat" }, ...far, anchor: at });
+      expect(controller.getChatTarget()).toMatchObject({ connectionId: "away", desk: { ask: { to: "talk", person: far } } });
+
+      // 플로우 칩은 다시 누르면 접힌다.
       controller.talk({ event: { type: "flow" }, connectionId: "home" });
-      expect(controller.getState()).toMatchObject({ flowPopup: true, chatOpen: false });
-      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: at });
-      expect(controller.getState().flowPopup).toBeUndefined();
-      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, flowPopup: { open: false } });
-      controller.setSidePanel({ rects: [], width: 0, flow: "gone" });
-      expect(controller.getChatTarget().flowPopup).toBeUndefined();
-      controller.openFlow({});
-      chat.panel.emit("blur");
-      expect(controller.getState().flowPopup).toBeUndefined();
-      expect(owner()).toEqual(spare);
-      controller.setSidePanel({ rects: [], width: 0, close: true });
+      draw("flow", null);
+      expect(ask()?.to).toBe("flow");
+      controller.talk({ event: { type: "flow" }, connectionId: "home" });
+      expect(open()).toBe("left right");
 
-      // 콘솔과 함께 서지 않는다. 열려 있으면 그 주인의 우측 패널을 콘솔에서 편다.
-      controller.toggleSidePanel({ commodore: near });
+      // 월드가 가운데에 보이는 동안에만 바탕화면의 제독이 없다.
+      controller.setWorldVisible(true);
+      controller.openDesk({ center: true });
+      draw("world", null);
+      expect(controller.getState().worldHidden).toBe(true);
+      controller.openDesk({ center: false });
+      expect(controller.getState().worldHidden).toBe(false);
+      controller.setWorldVisible(false);
+
+      // 콘솔을 열면 세 칸이 콘솔로 옮겨 가고, 닫으면 열기 전 모습이 한 번에 돌아온다.
+      controller.openDesk({ center: true });
+      draw("flow", null);
       controller.revealScreen();
-      expect(owner()).toBeNull();
-      controller.toggleSidePanel({ commodore: near });
-      expect(owner()).toBeNull();
+      expect(controller.getState().desk).toBeUndefined();
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "chat" }, carried: true });
+      controller.toggleDesk({ part: "right", commodore: near });
       expect(showMainWindow).toHaveBeenLastCalledWith("near", undefined, "home");
       expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 1, commodoreId: "near" });
+      emit.mockClear();
+      controller.closeScreen();
+      vi.advanceTimersByTime(4000);
+      expect(open()).toBe("left center right");
+      // 세 칸 없이 물러난 모습을 사이에 알리면 화면이 가운데에 이어 둔 것을 내려놓는다.
+      const told = emit.mock.calls.filter(([topic]) => topic === "companion.chatTargetChanged").map(([, target]) => target as CompanionChatTarget);
+      expect(told.filter((target) => target.talk.form === "away" && !target.desk && !target.chatClosing)).toEqual([]);
+
+      // 마지막 칸까지 접으면 마지막에 쓰던 앱이 초점을 돌려받고 창이 숨는다.
+      await vi.advanceTimersByTimeAsync(0);
+      restoreFrontmostApp.mockClear();
+      lastApp = 22;
+      focused = true;
+      controller.openDesk({ left: false, center: false, right: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);
+      draw("talk", null);
+      expect(controller.getChatTarget().desk).toBeUndefined();
+      expect(chat.panel.win.isVisible()).toBe(false);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the cards leave for good when the Admiral goes to rest, and always puts the clear window away", () => {
+    const chat = createFakeScreen();
+    const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: createFakeDisplays(area).source,
+      createOverlayWindow: (at) => createFakeOverlayWindow(at).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+    const desk = () => controller.getChatTarget().desk;
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      controller.openDesk({ left: true, center: true });
+      controller.setSnoozed(true);
+      // The screen may say once more that the center folded. The cards are told to bring nothing back.
+      controller.openDesk({ center: false });
+      expect(desk()).toMatchObject({ left: false, center: false, right: false, dismissed: true });
+      vi.advanceTimersByTime(4000);
+      expect(desk()).toBeUndefined();
+      expect(chat.panel.win.isVisible()).toBe(false);
+
+      // Rest also forgets the cards that the open Console would have put back.
+      controller.setSnoozed(false);
+      controller.openDesk({ left: true });
+      controller.revealScreen();
+      controller.setSnoozed(true);
+      controller.closeScreen();
+      vi.advanceTimersByTime(4000);
+      expect(desk()).toBeUndefined();
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("folds the center when the person presses the bare desktop of another display, but not when a drag from it ends there", () => {
+    const here = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    const there = { x: -1280, y: 0, width: 1280, height: 800, scaleFactor: 1 };
+    const chat = createFakeScreen();
+    let cursor = { x: 600, y: 400 };
+    let pressed = false;
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: {
+        getPrimaryWorkArea: () => here,
+        getAllDisplays: () => [{ id: 1, label: "Built-in", primary: true, workArea: here }, { id: 2, label: "Studio", primary: false, workArea: there }],
+        getCursorScreenPoint: () => cursor,
+        subscribe: () => () => undefined,
+      },
+      createOverlayWindow: (area) => createFakeOverlayWindow(area).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+      isPointerPressed: () => pressed,
+    });
+    const press = (at: typeof cursor, to = at) => {
+      cursor = at;
+      vi.advanceTimersByTime(200);
+      pressed = true;
+      vi.advanceTimersByTime(200);
+      cursor = to;
+      vi.advanceTimersByTime(200);
+      pressed = false;
+      vi.advanceTimersByTime(200);
+    };
+    const open = () => controller.getChatTarget().desk?.center === true;
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      controller.openDesk({ left: true, center: true });
+      press({ x: 600, y: 400 }, { x: -600, y: 400 });
+      expect(open()).toBe(true);
+      press({ x: -600, y: 400 });
+      expect(open()).toBe(false);
+      expect(controller.getChatTarget().desk?.left).toBe(true);
       controller.dispose();
     } finally {
       vi.useRealTimers();
@@ -3283,7 +3385,7 @@ describe("companion.openMainWindow argument validation", () => {
     }
   });
 
-  it("reports console and flow obstacles for out commodores, picks non-overlapping initial slots, and stays safe after close", () => {
+  it("reports the console as an obstacle for out commodores, picks non-overlapping initial slots, and stays safe after close", () => {
     vi.useFakeTimers();
     const area = { x: 0, y: 0, width: 1600, height: 1200, scaleFactor: 1 };
     const displays: CompanionDisplaySource = {
@@ -3334,15 +3436,8 @@ describe("companion.openMainWindow argument validation", () => {
       controller.setMainWindowMinimized(false);
       expect(controller.getState().consoleObstacle).toEqual({ x: 0, y: 0, width: 1600, height: 1200 });
 
-      // 콘솔을 닫고 플로우 팝업을 열면 flowObstacle이 보고되고, 크기 보고와 닫기가 반영된다.
       controller.closeScreen();
       expect(controller.getState().consoleObstacle).toBeUndefined();
-      controller.openFlow({});
-      expect(controller.getState().flowObstacle).toBeDefined();
-      controller.setSidePanel({ rects: [], width: 0, flowBounds: { x: 100, y: 150, width: 1200, height: 700 } });
-      expect(controller.getState().flowObstacle).toEqual({ x: 100, y: 150, width: 1200, height: 700 });
-      controller.closeFlow();
-      expect(controller.getState().flowObstacle).toBeUndefined();
 
       // 창이 닫혀 파기된 뒤 늦은 창 이벤트가 와도 예외 없이 무시한다(#4410).
       chat.console.emit("closed");

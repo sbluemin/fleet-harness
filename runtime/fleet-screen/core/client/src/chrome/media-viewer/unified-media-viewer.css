@@ -31,6 +31,19 @@
 :root:is([data-titlebar-leading="true"], [data-titlebar-trailing="true"]) .media-viewer {
   padding-top: var(--m-safe-top, 0px);
 }
+/* 바탕화면의 가운데 칸을 채운 모습. 칸 밖을 누르면 접히므로 닫기 대신, 아래에 대화가 있을 때만 돌아가기를 둔다. */
+.media-viewer-back { display: none; }
+.media-viewer.is-page,
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .media-viewer.is-page {
+  --viewer-dark: var(--canvas-abyss);
+  --viewer-ink: var(--text-primary);
+  position: absolute;
+  z-index: 1;
+  background: var(--canvas-abyss);
+  backdrop-filter: none;
+}
+.media-viewer.is-page .media-viewer-close { display: none; }
+:not([data-alone]) > .media-viewer.is-page .media-viewer-back { display: grid; place-items: center; width: 40px; padding: 0; }
 .media-viewer-header, .media-viewer-meta, .media-viewer-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .media-viewer-header {
   grid-area: 1 / 1;
@@ -48,7 +61,7 @@
 .media-viewer-meta strong { font-weight: var(--weight-medium); font-size: var(--t-base); }
 .media-viewer-meta > div > span { font-family: var(--font-code); font-size: var(--t-xs); opacity: .78; }
 .media-viewer-actions { flex: none; gap: 6px; }
-.media-viewer-kind, .media-viewer-actions > *, .media-viewer-step, .media-viewer-footer > span, .media-viewer-footer button {
+.media-viewer-kind, .media-viewer-back, .media-viewer-actions > *, .media-viewer-step, .media-viewer-footer > span, .media-viewer-footer button {
   flex: none;
   display: inline-flex;
   align-items: center;

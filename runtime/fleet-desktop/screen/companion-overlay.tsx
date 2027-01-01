@@ -8,8 +8,8 @@ import {
   showsAdmiral,
   type CompanionCommodoreRef,
   type CompanionOutCommodore,
-  type CompanionSidePanelInput,
-  type CompanionSidePanelState,
+  type CompanionDeskState,
+  type CompanionDeskToggleInput,
   type CompanionPointerInput,
   type CompanionSetCommodoreOutInput,
 } from "../bridge/companion.js";
@@ -79,10 +79,8 @@ export interface CompanionOverlayBootstrapData {
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
-  readonly sidePanel?: CompanionSidePanelState | undefined;
+  readonly desk?: CompanionDeskState | undefined;
   readonly consoleObstacle?: CompanionBounds | undefined;
-  readonly flowObstacle?: CompanionBounds | undefined;
-  readonly flowPopup?: true | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -104,10 +102,8 @@ export interface CompanionStateChangedPayload {
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
-  readonly sidePanel?: CompanionSidePanelState | undefined;
+  readonly desk?: CompanionDeskState | undefined;
   readonly consoleObstacle?: CompanionBounds | undefined;
-  readonly flowObstacle?: CompanionBounds | undefined;
-  readonly flowPopup?: true | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -136,7 +132,7 @@ export interface CompanionOverlayBridgeApi {
     readonly setPointerPassthrough: (args: CompanionPointerInput) => Promise<unknown>;
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly commodoreId?: string; readonly anchor?: CompanionAnchorPoint }) => Promise<unknown>;
     readonly setCommodoreOut?: ((args: CompanionSetCommodoreOutInput) => Promise<unknown>) | undefined;
-    readonly toggleSidePanel?: ((args: CompanionSidePanelInput) => Promise<unknown>) | undefined;
+    readonly toggleDesk?: ((args: CompanionDeskToggleInput) => Promise<unknown>) | undefined;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
     readonly openLink?: ((args: { readonly url: string }) => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
@@ -322,6 +318,8 @@ export function mountCompanionOverlayDocument(
   let lastReportedAnchor: CompanionAnchorPoint | null = null;
   let anchorReportTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAnchorReportAt = 0;
+  /** 물러나기 전에 마지막으로 서 있던 자리. */
+  let admiralStood: { readonly x: number; readonly y: number } | null = null;
 
   const sameReportedAnchor = (a: CompanionAnchorPoint | null, b: CompanionAnchorPoint | null): boolean => {
     if (a === b) return true;
@@ -458,10 +456,11 @@ export function mountCompanionOverlayDocument(
         onTalk(event, { connectionId, anchor }) {
           void bridge.companion.talk({ event, connectionId, anchor }).catch(() => {});
         },
-        onOpenFlow({ connectionId, anchor }) {
-          void bridge.companion.talk({ event: { type: "flow" }, connectionId, anchor }).catch(() => {});
+        onChip(id, { connectionId, anchor }) {
+          if (id === "list") void bridge.companion.toggleDesk?.({ part: "left" }).catch(() => {});
+          else void bridge.companion.talk({ event: { type: id }, connectionId, anchor }).catch(() => {});
         },
-        onSidePanel: bridge.companion.toggleSidePanel && (() => { void bridge.companion.toggleSidePanel!({}).catch(() => {}); }),
+        onSidePanel: bridge.companion.toggleDesk && (() => { void bridge.companion.toggleDesk!({ part: "right" }).catch(() => {}); }),
         onOpenLink: bridge.companion.openLink && ((url) => { void bridge.companion.openLink!({ url }).catch(() => {}); }),
         onWordsShown() {
           void bridge.companion.wordsShown?.().catch(() => {});
@@ -518,16 +517,17 @@ export function mountCompanionOverlayDocument(
         chatBehind = isChatBehind(payload);
         crew.followState(payload, chatBehind);
         flight = payload.avatarFlight ?? null;
+        admiralStood = mount.getStandingPoint() ?? lastDrawnAnchor ?? admiralStood;
+        const { covered, ...deskState } = crew.admiralDesk(admiralStood);
         mount.update({
           visible: showsAdmiral(payload),
-          onDeck: isAdmiralOnDeck(payload) || payload.chatAvatarHeld === true,
+          onDeck: isAdmiralOnDeck(payload) || payload.chatAvatarHeld === true || covered && !flight,
           ...(typeof payload.paused === "boolean" ? { paused: payload.paused } : {}),
           homeConnectionId: payload.homeConnectionId,
           serverConnectionId: payload.serverConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
-          sidePanel: crew.admiralPanel(),
-          flowPopup: payload.flowPopup === true,
+          ...deskState,
           talk: shownTalk(),
           destination: destination(),
           flight,

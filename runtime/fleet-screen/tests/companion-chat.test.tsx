@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expectObjectivePanelReturn } from "./objective-panel.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CommodoreAsk,
   CommodoreStateView,
@@ -25,9 +25,11 @@ import { bindFleetForTest, getFleetLead } from "../core/client/src/runtime/fleet
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation-nav.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/flow/client/command-board-store.js";
+import { openMachines } from "../features/workbench/client/machines/open-machines.js";
+import { getActiveStageViewId } from "../features/workbench/client/conversation/stage-view-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { mountScreen } from "../index.js";
-import type { CompanionChatHandle, CompanionChatTarget, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
+import type { CompanionChatHandle, CompanionChatTarget, CompanionDeskShape, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getServerConsoleState, openObjectiveSearch } from "../core/client/src/integration/store.js";
@@ -310,13 +312,13 @@ describe("mountScreen in a floating window", () => {
       },
     });
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
-    const onSidePanel = vi.fn();
+    const openDesk = vi.fn();
     act(() => {
       target = openTarget("lab", { type: "chat", openAsk: true });
       handle = mountScreen(root, slots, {
         initialTarget: target,
         onTalk: tell,
-        onSidePanel,
+        desk: { open: openDesk, report: vi.fn() },
       });
     });
     await flushUi();
@@ -373,12 +375,12 @@ describe("mountScreen in a floating window", () => {
     expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
     expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeNull();
 
-    // A new selection in quick input opens beside the desktop instead of the Console, even for the same partner.
-    onSidePanel.mockClear();
+    // A new selection in quick input opens in the center of the desktop instead of the Console, even for the same partner.
+    openDesk.mockClear();
     act(() => { openCommodoreConversation(COMMODORE_B); });
     await flushUi();
     expect(target.talk.form).toBe("quick");
-    expect(onSidePanel.mock.calls).toEqual([[expect.objectContaining({ owner: { commodore: { connectionId: "lab", commodoreId: COMMODORE_B } } })]]);
+    expect(openDesk.mock.calls).toEqual([[{ center: true }]]);
 
     // Text typed but not sent survives closing and reopening the chat window.
     const draft = readAdmiralDraft();
@@ -1902,79 +1904,152 @@ describe("mountScreen in a floating window", () => {
     }
   });
 
-  it("gives a file opened from the desktop side panel the whole window until it closes", async () => {
-    // Desktop cuts the picture (Windows) and passes clicks through (macOS) outside the reported places.
-    const box = (width: number, height: number) => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON() {} });
-    // Like a browser, only what is laid out has a size. The portal's `display: contents` wrapper has none.
-    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return this.matches(".desktop-side-root, .media-viewer") ? box(1600, 1000) : box(0, 0);
-    });
-    const laidOut = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.matches("[data-objective-panel-split]") ? 400 : 0;
-    });
-    try {
-      const { connection } = createCompanionFixture({ admiral: true });
-      const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
-      const onSidePanel = vi.fn();
-      act(() => {
-        target = { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, sidePanel: { connectionId: "home" } };
-        handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell, onSidePanel });
+  it("spreads the Console into three desktop cards that take clicks only where they stand, and folds the center on a press outside", async () => {
+    const { connection } = createCompanionFixture({ admiral: true });
+    const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
+    const shapes: CompanionDeskShape[] = [];
+    const desk = { left: true, center: false, right: false };
+    const away = (patch: Partial<typeof desk>) => {
+      Object.assign(desk, patch);
+      return target = { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, ...(target?.desk?.ask ? { ask: target.desk.ask } : {}) } };
+    };
+    act(() => {
+      handle = mountScreen(root, slots, {
+        initialTarget: away({}),
+        onTalk: tell,
+        desk: { open: (patch) => handle!.setTarget(away(patch)), report: (shape) => shapes.push(shape) },
       });
-      const panel = { x: 1200, y: 0, width: 400, height: 1000 };
-      const places = () => onSidePanel.mock.lastCall?.[0].rects;
-      await vi.waitFor(async () => {
-        await flushUi(20);
-        expect(root.querySelector<HTMLElement>(".desktop-side-panel")?.style.opacity).toBe("1");
-      }, { timeout: 4_000 });
-      expect(places()).toEqual([panel]);
+    });
+    // Wide enough for the list beside a wide page.
+    act(() => { Object.assign(window, { innerWidth: 1600 }); window.dispatchEvent(new Event("resize")); });
+    onTestFinished(() => { Object.assign(window, { innerWidth: 1024 }); });
+    const settled = async (rects: number) => await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(shapes.at(-1)).toMatchObject({ settled: true });
+      expect(shapes.at(-1)!.rects).toHaveLength(rects);
+    }, { timeout: 4_000 });
+    await settled(1);
+    const list = shapes.at(-1)!.rects[0]!;
+    expect(list).toMatchObject({ x: 10, y: 10 });
 
-      const open = () => act(() => {
-        openUnifiedViewer({
-          context: "shared-folder",
-          opener: root.querySelector<HTMLElement>(".desktop-side-owner button"),
-          items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }],
-        });
-      });
-      open();
-      await flushUi();
-      expect(root.querySelector(".desktop-side-root .media-viewer")?.textContent).toContain("Shared notes");
-      expect(places()).toEqual([panel, { x: 0, y: 0, width: 1600, height: 1000 }]);
+    // Any Console navigation raises the center, and a file opens over the conversation there.
+    act(() => { openCommodoreConversation(COMMODORE_A); });
+    await settled(2);
+    expect(shapes.at(-1)).toMatchObject({ view: "talk", talking: { commodore: { commodoreId: COMMODORE_A } } });
+    const center = shapes.at(-1)!.center!;
+    expect(center.x).toBeGreaterThanOrEqual(list.x + list.width);
+    act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
+    await flushUi();
+    expect(root.querySelector('[data-testid="desk-center"] .media-viewer')?.textContent).toContain("Shared notes");
+    expect(shapes.at(-1)).toMatchObject({ view: "page", center });
 
-      act(() => { resetUnifiedViewer(); });
-      await flushUi();
-      expect(places()).toEqual([panel]);
+    // The center leaves with everything it held. The list stays.
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await settled(1);
+    expect(desk).toEqual({ left: true, center: false, right: false });
+    expect(root.querySelector(".media-viewer")).toBeNull();
 
-      // A panel closed from its character takes the file with it, so the next one does not open under it.
-      open();
-      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY }); });
-      await flushUi();
-      expect(root.querySelector(".media-viewer")).toBeNull();
-    } finally {
-      measured.mockRestore();
-      laidOut.mockRestore();
-    }
+    // A file opened with nothing under it takes the center away when it closes.
+    act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
+    await settled(2);
+    act(() => { resetUnifiedViewer(); });
+    await settled(1);
+    expect(desk.center).toBe(false);
+
+    // Flow asked for once from its chip does not come back under whatever the center shows next.
+    act(() => { handle!.setTarget(target = { ...away({ center: true }), desk: { ...desk, from: null, ask: { seq: 1, to: "flow", person: { connectionId: "home" } } } }); });
+    await settled(2);
+    expect(isCommandBoardOpen()).toBe(true);
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await settled(1);
+    act(() => { openCommodoreConversation(COMMODORE_A); });
+    await settled(2);
+    expect(isCommandBoardOpen()).toBe(false);
   });
 
-  it("leaves the Console top row draggable under the closed desktop side panel", async () => {
+  it("brings back the card a wide page pushed out when that page closes, but not when the Admiral goes to rest", async () => {
+    const { connection } = createCompanionFixture({ admiral: true });
+    const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
+    let desk = { left: false, center: false, right: true };
+    const show = (patch: Partial<typeof desk>, dismissed = false) => {
+      desk = { ...desk, ...patch };
+      return { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, ...(dismissed ? { dismissed } : {}) } };
+    };
+    act(() => {
+      handle = mountScreen(root, slots, {
+        initialTarget: show({}),
+        onTalk: vi.fn(),
+        desk: { open: (patch) => handle!.setTarget(show(patch)), report: vi.fn() },
+      });
+    });
+    const press = () => act(() => { root.click(); openMachines(); });
+    await flushUi();
+    // A card folded before it came out is let go at once. The right card has no width here, so it never starts out.
+    expect(root.querySelector('[data-testid="desk-right"]')).toBeTruthy();
+    act(() => { handle!.setTarget(show({ right: false })); });
+    expect(root.querySelector('[data-testid="desk-right"]')).toBeNull();
+    act(() => { handle!.setTarget(show({ right: true })); });
+    await flushUi();
+    // The center lets go of its page as well, so the same page opens again. Nothing waits between the two presses.
+    press();
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    expect(getActiveStageViewId()).toBeNull();
+    press();
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: true, right: false });
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: false, right: true });
+
+    press();
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: true, right: false });
+    act(() => { handle!.setTarget(show({ center: false }, true)); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: false, right: false });
+
+    // On a display too narrow for the list and a wide page, the list makes room as well and comes back after it.
+    act(() => { handle!.setTarget(show({ left: true })); });
+    await flushUi();
+    press();
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: true, right: false });
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await flushUi();
+    expect(desk).toEqual({ left: true, center: false, right: false });
+
+    // A result being read in the center goes on in the Console window.
+    act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
+    await flushUi();
+    act(() => { handle!.setTarget({ ...openTarget("home"), carried: true }); });
+    await flushUi();
+    expect(root.querySelector(".media-viewer")?.textContent).toContain("Shared notes");
+    act(() => { resetUnifiedViewer(); });
+  });
+
+  it("leaves the Console top row draggable and keeps every desktop card clickable", async () => {
     // Electron joins drag and no-drag boxes in document order, even where clicks pass through. A later no-drag box
     // over the whole window takes every drag strip before it away. jsdom drops the property, so read it as a variable.
     const style = document.createElement("style");
-    style.textContent = readFileSync(`${import.meta.dirname}/../core/client/src/app/desktop-side-panel.css`, "utf8").replaceAll("-webkit-app-region", "--app-region");
+    style.textContent = readFileSync(`${import.meta.dirname}/../core/client/src/app/console-desk.css`, "utf8").replaceAll("-webkit-app-region", "--app-region");
     document.head.append(style);
     try {
       const { connection } = createCompanionFixture({ admiral: true });
       const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
-      act(() => { handle = mountScreen(root, slots, { initialTarget: openTarget("home"), onTalk: tell, onSidePanel: vi.fn() }); });
+      const desk = { open: vi.fn(), report: vi.fn() };
+      act(() => { handle = mountScreen(root, slots, { initialTarget: openTarget("home"), onTalk: tell, desk }); });
       await flushUi();
       const region = (element: Element) => realComputedStyle(element).getPropertyValue("--app-region").trim();
-      const side = root.querySelector(".desktop-side-root")!;
-      expect([side, ...side.querySelectorAll("*")].filter((element) => region(element) === "no-drag")).toEqual([]);
+      for (const selector of [".companion-chat-shell", ".console-left", ".console-center", ".console-area-popup-root"]) {
+        expect(region(root.querySelector(selector)!)).not.toBe("no-drag");
+      }
 
-      // The panel itself still takes clicks where the Console would drag.
-      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, sidePanel: { connectionId: "home" } }); });
+      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { left: true, center: true, right: false, from: null } }); });
       await flushUi();
-      const panel = side.querySelector(".desktop-side-panel")!;
-      expect([panel, ...panel.querySelectorAll("*")].every((element) => region(element) === "no-drag")).toBe(true);
+      for (const name of ["desk-left", "desk-center"]) {
+        const card = root.querySelector(`[data-testid="${name}"]`)!;
+        expect([card, card.querySelector("button")!].map(region)).toEqual(["no-drag", "no-drag"]);
+      }
     } finally {
       style.remove();
     }
@@ -2054,7 +2129,7 @@ describe("mountScreen in a floating window", () => {
       handle?.setTarget(nextTarget(openTarget("home", { type: "press" }), { type: "close" }));
     });
     await flushUi(40);
-    expect(root.querySelector("[data-companion-chat-root]")?.getAttribute("data-open")).toBe("false");
+    expect(root.querySelector(".companion-admiral")).toBeNull();
     expect(root.contains(document.activeElement)).toBe(false);
   });
 });

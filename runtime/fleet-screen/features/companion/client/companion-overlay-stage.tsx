@@ -1,6 +1,6 @@
 import { admiralAccent } from "../../admiral/client/admiral-accent.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
-import { CompanionFlowChip } from "./companion-flow-chip.js";
+import { CompanionAdmiralChips } from "./companion-admiral-chips.js";
 import { CompanionWorkChip, placeWorkChip, WORK_CHIP_HEIGHT } from "./companion-work-chip.js";
 import type { CompanionWorkKind } from "./companion-work.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -15,7 +15,7 @@ import {
   type AdmiralTalkEvent,
   type AdmiralTalkForm,
 } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
-import { computeAdmiralFlowChip } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { computeAdmiralChips, type AdmiralChipId } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./companion-overlay.css";
@@ -364,8 +364,10 @@ export interface CompanionOverlayMountState {
   readonly sidePanel?: { readonly own: boolean; readonly left: number } | null | undefined;
   /** 콘솔·플로우처럼 비켜 서야 할 영역이 바뀔 때마다 달라지는 열쇠. */
   readonly avoidKey?: string | undefined;
-  /** 가운데에 플로우가 떠 있다. 제독 곁의 칩이 활성 색이 된다. */
-  readonly flowPopup?: boolean | undefined;
+  /** 왼쪽에 펴 둔 칸의 오른쪽 끝. 작업 영역 왼쪽 위에서 재고, 접혀 있으면 0이다. */
+  readonly leftPanel?: number | undefined;
+  /** 펴 둔 목록과 플로우. 제독 곁의 그 칩이 활성 색이 된다. */
+  readonly openChips?: Readonly<Partial<Record<AdmiralChipId, boolean>>> | undefined;
 }
 
 /** 이 무대에 제독 대신 서는 사령관. 처음 띄울 때 정하고 바꾸지 않는다. */
@@ -385,6 +387,8 @@ export interface CompanionSeatFlight {
   /** 작업 영역에서 잰 발 중앙과 크기. */
   readonly seat: AvatarHopSpot;
 }
+
+const NO_CHIPS: Readonly<Partial<Record<AdmiralChipId, boolean>>> = {};
 
 /** 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. */
 const FLIGHT_STAND_LIMIT_MS = 300;
@@ -1515,6 +1519,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setBadgeHovering(false);
     run();
   };
+  /** 칩은 펴 둔 왼쪽과 오른쪽 칸 사이에서 바깥쪽을 고른다. */
+  const chipsAt = (from: CompanionPlacementAnchor) => {
+    const left = props.leftPanel ?? 0;
+    const { list, flow, console } = computeAdmiralChips({ width: bubbleArea.width - left, height: workArea.height }, { ...from, x: from.x - left });
+    const at = ({ x, y }: { readonly x: number; readonly y: number }) => scaled({ x: x + left, y }, toCss);
+    return { list: at(list), flow: at(flow), console: at(console) };
+  };
   // 머리 위의 배지와 이름표가 발밑으로 내려오는 자리에서는 칩이 옆으로 비킨다.
   const chipSpot = anchor && placeWorkChip(anchor, workArea, work.length, (markerLayout?.edgeY ?? "above") === "below" || anchor.y < OVERLAY_MARKER_TALL_TOP_FLIP_ZONE_PX);
   const noticeHover = {
@@ -1628,19 +1639,21 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
         />
       )}
-      {!commodore && callbacks?.onOpenFlow && anchor && (
-        <CompanionFlowChip
+      {!commodore && callbacks?.onChip && anchor && (
+        <CompanionAdmiralChips
           shown={visible && !flying}
-          open={props.flowPopup === true}
+          open={props.openChips ?? NO_CHIPS}
           near={isHoveringActor || waysOpen}
-          at={scaled(computeAdmiralFlowChip(bubbleArea, anchor), toCss)}
+          at={chipsAt(anchor)}
+          actorX={anchor.x * toCss}
+          areaWidth={bubbleArea.width * toCss}
           accent={admiralAccent}
-          label={t("companion.ways.openFlow")}
-          onPress={() => {
+          labels={{ list: t("companion.chips.list"), flow: t("companion.ways.openFlow"), console: t("companion.ways.openConsole") }}
+          onPress={(id) => {
             runtimeRef.current?.setBadgeHovering(false);
             waysRef.current?.close();
             const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
-            if (connectionId) callbacks.onOpenFlow?.({ connectionId, anchor });
+            if (connectionId) callbacks.onChip?.(id, { connectionId, anchor });
           }}
           onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
         />
@@ -1693,7 +1706,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           t={t}
           boxRef={waysBoxRef}
           onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
-          onConsole={() => chooseWay(() => tell({ type: "console" }))}
           onLeave={leaveWays}
         />
       </div>

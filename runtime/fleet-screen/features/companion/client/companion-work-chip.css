@@ -52,16 +52,38 @@
   pointer-events: auto;
 }
 
-/* 제독 곁의 플로우 칩. 일이 없어도 늘 있어서 조금 옅게 서고, 커서가 가까이 오거나 열려 있으면 또렷해진다. */
-.companion-flow-chip {
+/* 제독 곁의 세 칩. 일이 없어도 늘 있어서 조금 옅게 서고, 커서가 가까이 오거나 열려 있으면 또렷해진다. */
+.companion-admiral-chip {
   z-index: 2;
   justify-content: center;
   width: 26px;
   padding: 0;
 }
-.companion-flow-chip[data-on] { opacity: 0.84; }
-.companion-flow-chip[data-on]:is([data-near], :hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
-.companion-flow-chip svg { display: block; }
+.companion-admiral-chip[data-on] { opacity: 0.84; }
+.companion-admiral-chip[data-on]:is([data-near], :hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.companion-admiral-chip svg { display: block; }
+
+/* 커서가 가까이 오면 이름이 바깥쪽에 선다. */
+.companion-admiral-chip-label {
+  position: absolute;
+  top: 50%;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  white-space: nowrap;
+  translate: 0 -50%;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.companion-admiral-chip[data-side="right"] .companion-admiral-chip-label { left: calc(100% + 7px); }
+.companion-admiral-chip[data-side="left"] .companion-admiral-chip-label { right: calc(100% + 7px); }
+.companion-admiral-chip[data-named] .companion-admiral-chip-label { opacity: 1; visibility: visible; }
 
 /* 작은 칩을 조금 빗나가도 눌린다. */
 .companion-work-chip::before {
@@ -110,12 +132,14 @@
   .companion-overlay-stage:not([data-companion-reduced]) .companion-work-chip {
     transition: opacity 200ms ease-out, scale 340ms var(--ease-spring), transform 340ms var(--ease-spring), background 200ms, border-color 200ms, color 200ms;
   }
+  .companion-overlay-stage:not([data-companion-reduced]) .companion-admiral-chip-label { transition: opacity 140ms ease-out; }
   .companion-overlay-stage:not([data-companion-reduced]) .companion-work-glyph {
     transition: width 340ms var(--ease-spring), opacity 200ms, scale 340ms var(--ease-spring);
   }
 }
 
 @media (forced-colors: active) {
+  .companion-admiral-chip-label { border: 1px solid CanvasText; }
   .companion-work-chip { border-color: CanvasText; }
   .companion-work-chip[aria-expanded="true"] { border-color: Highlight; color: Highlight; }
   .companion-work-chip:focus-visible { outline: 2px solid Highlight; }

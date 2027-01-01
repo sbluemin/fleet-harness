@@ -38,8 +38,8 @@
   border-radius: 0;
 }
 
-/* 퀵 입력과 갑판이 카드에 직접 서는 동안 같은 앱과 연결은 유지한다. */
-.companion-chat-card:not([data-form="chat"]) > .screen-root-frame {
+/* 콘솔도 세 칸도 물러나 있는 동안 같은 앱과 연결은 유지한다. */
+.companion-chat-card:not([data-form="chat"], [data-form="desk"]) > .screen-root-frame {
   display: none;
 }
 
@@ -472,6 +472,9 @@
   position: absolute;
   border-radius: 14px;
 }
+
+/* 비어 있는 면은 창에 아무것도 남기지 않는다. 콘솔 화면의 면과 퀵 입력의 면은 저마다 쓰일 때만 선다. */
+.companion-chat-shell.companion-chat-card[data-form="away"] { visibility: hidden; pointer-events: none; }
 
 /* 콘솔은 창을 가득 채우고, 테두리와 그림자는 OS가 그린다.
    `contain: layout`으로 콘솔 영역(`.console-area`)과 같은 고정 위치 기준을 맞춰, 포털 팝오버가 창 안에 선다. */
