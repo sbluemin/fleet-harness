@@ -495,6 +495,33 @@ describe("fleet-chrome MCP host", () => {
     await host.dispose();
   });
 
+  it("maps javascript_tool timeouts to actionable refusals for background and foreground tabs", async () => {
+    let replyError = "chrome_eval_timeout_background: timed out";
+    const { host } = makeFixture({ runImpl: async () => ({ error: replyError }) });
+    const p = host.connectPlugin({ pluginId: "task", scopeId: "s-eval-timeout", enabled: () => true });
+    const js = p.tools.find((t) => t.name === "javascript_tool")!;
+
+    const bgRes = await execTool(js, { code: "await new Promise(requestAnimationFrame)" });
+    expect(bgRes.isError).toBe(true);
+    expect(JSON.parse(String(bgRes.content[0]?.text))).toMatchObject({
+      error: "chrome_eval_timeout_background",
+      reason: "chrome_eval_timeout_background",
+      retryable: false,
+      agentInstruction: expect.stringMatching(/still usable.*not cancelled.*requestAnimationFrame/i),
+    });
+
+    replyError = "chrome_eval_timeout";
+    const fgRes = await execTool(js, { code: "await new Promise(() => {})" });
+    expect(fgRes.isError).toBe(true);
+    expect(JSON.parse(String(fgRes.content[0]?.text))).toMatchObject({
+      error: "chrome_eval_timeout",
+      reason: "chrome_eval_timeout",
+      retryable: false,
+      agentInstruction: expect.stringMatching(/still usable.*not cancelled/i),
+    });
+    await host.dispose();
+  });
+
   it("enforces upload root, symlink, and WSL checks directly and inside browser_batch", async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-chrome-upload-"));
     const allowedDir = path.join(tmp, "allowed");

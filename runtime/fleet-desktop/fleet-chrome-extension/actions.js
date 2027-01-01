@@ -10,6 +10,7 @@ const MAX_PAGE_TEXT_CHARS = 50000;
 const MAX_BUFFER_ENTRIES = 200;
 const MAX_NETWORK_BODY_BYTES = 64 * 1024;
 const MAX_OBSERVATIONS_PER_TAB = 8;
+const JS_EVAL_TIMEOUT_MS = 25_000;
 const DEBUGGER_VERSION = "1.3";
 
 const RESTRICTED_URL_RE = /^(?:chrome|chrome-extension|chrome-search|edge|devtools|view-source|about|data|blob|javascript):/i;
@@ -2212,53 +2213,119 @@ function isParseTimeIllegalReturn(details) {
   return true;
 }
 
-async function handleJavaScript(tabId, input) {
+async function isJavaScriptTabHidden(tabId, tab) {
+  let hiddenTimer;
+  try {
+    return await Promise.race([
+      runScript(tabId, () => document.hidden).catch(() => !tab?.active),
+      new Promise((resolve) => {
+        hiddenTimer = setTimeout(() => resolve(!tab?.active), 300);
+      }),
+    ]);
+  } finally {
+    clearTimeout(hiddenTimer);
+  }
+}
+
+async function handleJavaScript(tabId, input, tab) {
   const code = String(input.code ?? "");
   if (!code.trim() || code.length > 20000) throw new Error("chrome_arguments_invalid");
-  await ensureDebugger(tabId);
-  const res = await cdpSend(tabId, "Runtime.evaluate", {
-    expression: code,
-    awaitPromise: true,
-    returnByValue: false,
-    replMode: true,
-    userGesture: true,
+  const state = await ensureDebugger(tabId);
+  if (state.dialog) return pendingDialog(tabId);
+
+  let timedOut = false;
+  let dialogOpened = false;
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error("chrome_eval_timeout"));
+    }, JS_EVAL_TIMEOUT_MS);
   });
-  if (res?.exceptionDetails) {
-    if (isParseTimeIllegalReturn(res.exceptionDetails)) {
-      const wrapped = await cdpSend(tabId, "Runtime.evaluate", {
-        expression: `(async () => {\n${code}\n})()`,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      });
-      if (wrapped?.exceptionDetails) {
-        throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(wrapped.exceptionDetails)}`);
+  deadline.catch(() => {});
+  const dialog = new Promise((resolve) => {
+    state.onDialog = () => {
+      dialogOpened = true;
+      resolve(pendingDialog(tabId));
+    };
+  });
+
+  const evalStep = (method, params) => {
+    const pending = cdpSend(tabId, method, params);
+    pending.then(
+      (res) => {
+        if ((timedOut || dialogOpened) && res?.result?.objectId) {
+          void cdpSend(tabId, "Runtime.releaseObject", { objectId: res.result.objectId }).catch(() => {});
+        }
+      },
+      () => {},
+    );
+    return Promise.race([pending, deadline, dialog]);
+  };
+
+  try {
+    const res = await evalStep("Runtime.evaluate", {
+      expression: code,
+      awaitPromise: true,
+      returnByValue: false,
+      replMode: true,
+      userGesture: true,
+    });
+    if (dialogOpened) return res;
+    if (res?.exceptionDetails) {
+      if (isParseTimeIllegalReturn(res.exceptionDetails)) {
+        const wrapped = await evalStep("Runtime.evaluate", {
+          expression: `(async () => {\n${code}\n})()`,
+          awaitPromise: true,
+          returnByValue: true,
+          userGesture: true,
+        });
+        if (dialogOpened) return wrapped;
+        if (wrapped?.exceptionDetails) {
+          throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(wrapped.exceptionDetails)}`);
+        }
+        const wrappedVal = extractCdpRemoteValue(wrapped?.result);
+        return { value: wrappedVal === undefined ? null : wrappedVal };
       }
-      const wrappedVal = extractCdpRemoteValue(wrapped?.result);
-      return { value: wrappedVal === undefined ? null : wrappedVal };
+      throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(res.exceptionDetails)}`);
     }
-    throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(res.exceptionDetails)}`);
-  }
-  const obj = res?.result;
-  if (obj?.objectId) {
-    try {
-      const byValue = await cdpSend(tabId, "Runtime.callFunctionOn", {
-        objectId: obj.objectId,
-        functionDeclaration: "async function() { return this; }",
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (byValue?.exceptionDetails) {
-        throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(byValue.exceptionDetails)}`);
+    const obj = res?.result;
+    if (obj?.objectId) {
+      try {
+        const byValue = await evalStep("Runtime.callFunctionOn", {
+          objectId: obj.objectId,
+          functionDeclaration: "async function() { return this; }",
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        if (dialogOpened) return byValue;
+        if (byValue?.exceptionDetails) {
+          throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(byValue.exceptionDetails)}`);
+        }
+        const val = extractCdpRemoteValue(byValue?.result);
+        return { value: val === undefined ? null : val };
+      } finally {
+        const release = cdpSend(tabId, "Runtime.releaseObject", { objectId: obj.objectId }).catch(() => {});
+        if (!timedOut && !dialogOpened) await release;
       }
-      const val = extractCdpRemoteValue(byValue?.result);
-      return { value: val === undefined ? null : val };
-    } finally {
-      await cdpSend(tabId, "Runtime.releaseObject", { objectId: obj.objectId }).catch(() => {});
     }
+    const value = extractCdpRemoteValue(obj);
+    return { value: value === undefined ? null : value };
+  } catch (err) {
+    if (!timedOut) throw err;
+    const hidden = await isJavaScriptTabHidden(tabId, tab);
+    if (hidden) {
+      throw new Error(
+        "chrome_eval_timeout_background: JavaScript evaluation timed out in a background tab. The tab is still usable, but the timed-out script was not cancelled in the page and may still finish later and overlap with subsequent calls. Background tabs pause requestAnimationFrame and throttle timers; do not await requestAnimationFrame or paint ticks in javascript_tool. Use observe, wait_for, or capture with render:true instead, or bound async waits with a timeout. Check current page state before retrying so side effects are not repeated.",
+      );
+    }
+    throw new Error(
+      "chrome_eval_timeout: JavaScript evaluation timed out before its promise settled. The tab is still usable, but the timed-out script was not cancelled in the page and may still finish later and overlap with subsequent calls. Check current page state before retrying so side effects are not repeated, and avoid awaiting unbounded promises (add a timeout or wait with wait_for instead).",
+    );
+  } finally {
+    clearTimeout(timer);
+    delete state.onDialog;
   }
-  const value = extractCdpRemoteValue(obj);
-  return { value: value === undefined ? null : value };
 }
 
 export async function applyViewport(tabId, input, isCurrent) {
@@ -2349,7 +2416,7 @@ export async function runAction(tabId, action, input = {}, hooks = {}) {
     case "capture": return handleCapture(tabId, input);
     case "read_console_messages": return handleConsoleMessages(tabId, input);
     case "read_network_requests": return handleNetworkRequests(tabId, input);
-    case "javascript_tool": return handleJavaScript(tabId, input);
+    case "javascript_tool": return handleJavaScript(tabId, input, current);
     case "resize_window": return handleResizeWindow(tabId, input, hooks.isCurrent ?? (() => true));
     case "page_dimensions": return handlePageDimensions(tabId);
     default: throw new Error("chrome_action_invalid");
