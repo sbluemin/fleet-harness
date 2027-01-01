@@ -59,6 +59,9 @@ export interface NativeMenuLabels {
   readonly companionStillOnBattery: string;
   readonly companionDisplay: string;
   readonly diagnostics: string;
+  readonly hideApp: string;
+  readonly hideOthers: string;
+  readonly unhide: string;
   readonly quit: string;
   readonly quitApp: string;
   readonly edit: string;
@@ -70,6 +73,7 @@ export interface NativeMenuLabels {
   readonly selectAll: string;
   readonly view: string;
   readonly window: string;
+  readonly minimize: string;
   readonly closeWindow: string;
   readonly reloadConsole: string;
   readonly zoomIn: string;
@@ -108,6 +112,9 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionStillOnBattery: "배터리 사용 시 멈춤",
       companionDisplay: "모니터 전환",
       diagnostics: "진단 로그",
+      hideApp: "Fleet Console 가리기",
+      hideOthers: "기타 가리기",
+      unhide: "모두 보기",
       quit: "종료",
       quitApp: "Fleet Console 종료",
       edit: "편집",
@@ -119,6 +126,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       selectAll: "전체 선택",
       view: "보기",
       window: "창",
+      minimize: "최소화",
       closeWindow: "창 닫기",
       reloadConsole: "콘솔 새로고침",
       zoomIn: "확대",
@@ -151,6 +159,9 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionStillOnBattery: "Stop on Battery",
     companionDisplay: "Switch Display",
     diagnostics: "Diagnostics",
+    hideApp: "Hide Fleet Console",
+    hideOthers: "Hide Others",
+    unhide: "Show All",
     quit: "Quit",
     quitApp: "Quit Fleet Console",
     edit: "Edit",
@@ -162,6 +173,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     selectAll: "Select All",
     view: "View",
     window: "Window",
+    minimize: "Minimize",
     closeWindow: "Close Window",
     reloadConsole: "Reload Console",
     zoomIn: "Zoom In",
@@ -301,6 +313,11 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
         ...buildUpdateMenuItems(actions),
         { type: "separator" },
         { label: labels.diagnostics, click: actions.diagnostics },
+        { type: "separator" },
+        { label: labels.hideApp, role: "hide" },
+        { label: labels.hideOthers, role: "hideOthers" },
+        { label: labels.unhide, role: "unhide" },
+        { type: "separator" },
         { label: labels.quitApp, role: "quit", click: actions.quit },
       ],
     },
@@ -321,6 +338,7 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
       label: labels.window,
       role: "windowMenu",
       submenu: [
+        { label: labels.minimize, role: "minimize" },
         { label: labels.closeWindow, role: "close" },
       ],
     },

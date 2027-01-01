@@ -48,7 +48,15 @@ describe("desktop state", () => {
     expect(state.companion.load()).toEqual({ enabled: true });
 
     state.zoom.save(1);
-    const prefs = { enabled: true, snoozed: true, chatSize: { width: 576, height: 480 }, consolePlaces: [{ displayId: 7, label: "External", x: -20, y: 30, width: 700, height: 500 }] };
+    const prefs = {
+      enabled: true,
+      snoozed: true,
+      chatSize: { width: 576, height: 480 },
+      displayId: 7,
+      displayLabel: "External",
+      consoleDisplay: { displayId: 7, label: "External" },
+      consolePlaces: [{ displayId: 7, label: "External", x: -20, y: 30, width: 700, height: 500 }],
+    };
     state.companion.save(prefs);
     expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);

@@ -497,7 +497,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (uiStore.get().form === "chat" && !shellRef.current?.querySelector(".conversation-chat:not([hidden]) .companion-admiral-stage:not([inert])")) return;
+      // 보통 콘솔 창(전체 화면 포함)에서는 Esc로 창을 닫지 않는다. 퀵 입력·갑판과 창 안의 팝업·모달·플로우 Esc만 유지한다.
+      if (uiStore.get().form === "chat") return;
       if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
       // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
       handleAdmiralChatEscape(event, shellRef.current, popupRootRef.current, () => uiStore.send({ type: "close" }));
