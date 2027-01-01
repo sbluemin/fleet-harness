@@ -533,9 +533,10 @@
 /*
  * 손가락이 닿는 최소 치수. 데스크톱 값은 포인터를 기준으로 정해져 있어 폰에서는 21~38px까지
  * 내려가므로(실측), 이 화면 안에서만 44px 바닥을 깐다. 라디오·체크박스는 자기 라벨 전체가
- * 타깃이라 여기서 늘리면 상자만 커지고 정렬이 깨진다.
+ * 타깃이라 여기서 늘리면 상자만 커지고 정렬이 깨진다. 지능 분포 점(.commodore-pool-intel-dot)은
+ * 보이는 9px 원과 안쪽 히트 영역(<span>)이 분리돼 있어 버튼 자체를 44px로 늘리지 않는다.
  */
-.mobile-settings-detail button,
+.mobile-settings-detail button:not(.commodore-pool-intel-dot),
 .mobile-settings-detail select,
 .mobile-settings-detail input:not([type="radio"]):not([type="checkbox"]) {
   min-height: 44px;
