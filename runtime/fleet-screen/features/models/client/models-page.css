@@ -388,6 +388,85 @@
 :root[data-view-mode="mobile"] .models-recommendations,
 :root[data-view-mode="mobile"] .models-recommendations.is-three-col {
   grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+:root[data-view-mode="mobile"] .models-recommendations > section + section {
+  padding-top: 14px;
+  border-top: 1px solid var(--m-hairline);
+}
+
+:root[data-view-mode="mobile"] .models-recommendations h3 {
+  margin-bottom: 10px;
+  color: var(--m-text);
+  font-size: var(--m-fs-meta);
+}
+
+:root[data-view-mode="mobile"] .models-recommendations ul {
+  gap: 8px;
+}
+
+:root[data-view-mode="mobile"] .models-recommendations li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+:root[data-view-mode="mobile"] .models-recommendations b {
+  flex: 0 1 auto;
+  color: var(--m-text);
+  font-size: var(--m-fs-meta);
+  overflow-wrap: anywhere;
+}
+
+:root[data-view-mode="mobile"] .models-recommendations li > span {
+  margin-left: auto;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  text-align: right;
+}
+
+:root[data-view-mode="mobile"] .models-recommendations > p {
+  padding-top: 4px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+}
+
+:root[data-view-mode="mobile"] .models-intel {
+  border-top-color: var(--m-hairline);
+}
+
+:root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-dot.is-interactive {
+  min-height: 0;
+}
+
+:root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-dot.is-interactive > span {
+  top: -8px;
+  bottom: -8px;
+}
+
+@container models (min-width: 580px) {
+  :root[data-view-mode="mobile"] .models-recommendations {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 20px;
+  }
+  :root[data-view-mode="mobile"] .models-recommendations.is-three-col {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  :root[data-view-mode="mobile"] .models-recommendations > section + section {
+    padding-top: 0;
+    border-top: 0;
+  }
+  :root[data-view-mode="mobile"] .models-recommendations li {
+    display: block;
+  }
+  :root[data-view-mode="mobile"] .models-recommendations li > span {
+    display: block;
+    margin-left: 0;
+    text-align: left;
+  }
 }
 
 /* 모델 담기 — 폰에는 끌기가 없어 손잡이를 두지 않는다. 접힌 폭에서는 추천 글을 이름 아래 줄로 내려 끝까지 보인다. */
@@ -395,6 +474,36 @@
 :root[data-view-mode="mobile"] .models-add-row.is-in::before { display: none; }
 :root[data-view-mode="mobile"] .models-add-row { cursor: pointer; }
 @container models (max-width: 490px) {
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-grid {
+    gap: 10px;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+    column-gap: 8px;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-row.is-axis {
+    row-gap: 4px;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-zone-lbl {
+    grid-column: 1 / -1;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-axis {
+    grid-column: 1 / -1;
+    margin-inline: 8px;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-nm {
+    grid-column: 1;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-val {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  :root[data-view-mode="mobile"] .models-intel .commodore-pool-intel-track {
+    grid-column: 1 / -1;
+    margin-inline: 8px;
+    height: 24px;
+  }
   :root[data-view-mode="mobile"] .models-add-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

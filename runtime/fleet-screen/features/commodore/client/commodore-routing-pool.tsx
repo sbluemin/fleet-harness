@@ -542,11 +542,18 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setActiveKey(null);
     };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && (activeView.anchor.contains(target) || popoverRef.current?.contains(target))) return;
+      setActiveKey(null);
+    };
     win.addEventListener("keydown", onKeyDown);
+    win.addEventListener("pointerdown", onPointerDown, true);
     win.addEventListener("scroll", close, true);
     win.addEventListener("resize", close);
     return () => {
       win.removeEventListener("keydown", onKeyDown);
+      win.removeEventListener("pointerdown", onPointerDown, true);
       win.removeEventListener("scroll", close, true);
       win.removeEventListener("resize", close);
     };
@@ -629,10 +636,22 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
                           style={{ left: `${spreadAt(group.coord)}%` }}
                           aria-label={ariaText}
                           aria-describedby={isActive ? popoverId : undefined}
-                          onPointerEnter={(event) => open(event.currentTarget)}
-                          onPointerLeave={closeIfSelf}
-                          onFocus={(event) => open(event.currentTarget)}
+                          onPointerEnter={(event) => {
+                            if (event.pointerType !== "touch") open(event.currentTarget);
+                          }}
+                          onPointerLeave={(event) => {
+                            if (event.pointerType !== "touch") closeIfSelf();
+                          }}
+                          onFocus={(event) => {
+                            if (event.currentTarget.matches(":focus-visible")) open(event.currentTarget);
+                          }}
                           onBlur={closeIfSelf}
+                          onClick={(event) => {
+                            const anchor = event.currentTarget;
+                            setActiveKey((current) => (current?.rowId === item.entry.id && current.coord === group.coord
+                              ? null
+                              : { rowId: item.entry.id, coord: group.coord, anchor }));
+                          }}
                         >
                           <span aria-hidden="true" style={{ left: halfGap(groups[index - 1]), right: halfGap(groups[index + 1]) }} />
                         </button>
