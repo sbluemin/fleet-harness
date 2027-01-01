@@ -1,3 +1,4 @@
+import type { WorldExpedition } from "../../shared/world-types.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { computeVillageTrophyStatuePos, computeVillageWindmillPos, type WorldVillageSpec } from "../../shared/world-types.js";
 import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
@@ -13,7 +14,8 @@ import type { WorldIconName, WorldIconTone } from "./world-icons.js";
 type Facility = "notice-board" | "guild-hall" | "roundtable" | "campfire-bench" | "mailbox" | "bell" | "supply" | "pond" | "fishing";
 export interface WorldPlace {
   key: string;
-  kind: Facility | "district" | "windmill" | "monument" | "activity";
+  expedition?: WorldExpedition;
+  kind: "expedition" | Facility | "district" | "windmill" | "monument" | "activity";
   anchor: PlaceAnchor;
   title: string;
   icon: WorldIconName;
@@ -31,6 +33,7 @@ export interface WorldPlace {
 export function buildWorldPlaces(
   locale: ConsoleLocale | undefined, villages: readonly WorldVillageSpec[],
   boxes: number, urgent: number, unread: number, crews: number,
+  expeditions: readonly WorldExpedition[] = [],
 ): WorldPlace[] {
   const t = getWorldT(locale);
   const en = locale === "en";
@@ -58,6 +61,15 @@ export function buildWorldPlaces(
   if (boxes > 0) facility("supply", NAVAL_BASE_ENABLED ? NAVAL_BASE_LAYOUT.supplyCrate : { x: 2.45, z: -1.45 },
     1.44, 15, t("theWorld.supply.title"), "crate", "amber", boxes);
 
+  for (const expedition of expeditions) {
+    const { id, completed, total, title, doneAt } = expedition;
+    const progress = doneAt ? (en ? "Home" : "귀항") : total ? `${completed}/${total}` : "";
+    places.push({ key: "voyage:" + id, kind: "expedition", expedition,
+      anchor: { x: NAVAL_BASE_LAYOUT.pier.x, z: NAVAL_BASE_LAYOUT.pier.z, height: 4.8, expeditionId: id },
+      title: progress ? title + " · " + progress : title,
+      icon: doneAt ? "crate" : "flag", tone: doneAt ? "amber" : "cerulean", near: 36, range: 82, flight: true,
+    });
+  }
   for (const village of villages) {
     for (const d of village.districts) {
       places.push({ key: d.id, kind: "district", title: d.label, icon: "warRoom", tone: "cerulean",

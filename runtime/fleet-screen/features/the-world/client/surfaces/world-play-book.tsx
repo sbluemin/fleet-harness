@@ -15,10 +15,11 @@ import { WorldIcon } from "./world-icons.js";
 export interface PlayBookProps {
   readonly locale: ConsoleLocale | undefined;
   readonly storage: WorldActivityStorage;
+  readonly onFleet?: (() => void) | undefined;
   readonly onVisit: (activity: NotebookActivity, label: string, sailingDay?: number) => void;
 }
 
-export function WorldPlayBook({ locale, storage, onVisit }: PlayBookProps) {
+export function WorldPlayBook({ locale, storage, onVisit, onFleet }: PlayBookProps) {
   const en = locale === "en";
   const [day, setDay] = useState(() => worldDay());
   useEffect(() => {
@@ -54,6 +55,11 @@ export function WorldPlayBook({ locale, storage, onVisit }: PlayBookProps) {
         </div>
       </section>
       <div className="the-world-play-list">
+        {onFleet && <button type="button" onClick={onFleet}>
+          <WorldIcon name="compass" size={18} tone="cerulean" />
+          <strong>{en ? "Expeditions" : "목표 원정대"}</strong>
+          <span>{en ? "Pier" : "부두로"}</span>
+        </button>}
         {WORLD_ACTIVITY_REGISTRY.notebook.map(activity => {
           const { id, entry, challenge, destination } = activity;
           if (entry.requires && !storage.getRecord(entry.requires)) return null;

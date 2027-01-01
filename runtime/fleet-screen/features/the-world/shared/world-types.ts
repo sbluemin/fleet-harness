@@ -945,7 +945,20 @@ export type WorldDisplayScale = "default" | "large";
 /** 더 월드 HUD · 미니맵 · 패널 바탕 대비 모드 (`default` 기본 / `high` 높음). */
 export type WorldDisplayContrast = "default" | "high";
 
+export const EXPEDITION_MOORING_MS = 180_000;
+
+export interface WorldExpedition {
+  readonly id: string;
+  readonly owner: string;
+  readonly title: string;
+  readonly started: number;
+  readonly completed: number;
+  readonly total: number;
+  readonly doneAt?: number | undefined;
+}
+
 export interface WorldSnapshot {
+  readonly expeditions?: readonly WorldExpedition[];
   /** 지휘관 또는 구성원이 작업 중인 목표 수. */
   readonly navalObjectiveCount?: number;
   readonly zones: readonly WorldZoneSpec[];
