@@ -74,7 +74,6 @@ import {
   useCompanionReviews,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
-import { WelcomeWaysSeat, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { useReviewFold } from "./companion-review-fold.js";
 import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
@@ -395,14 +394,12 @@ function CompanionAdmiralStageContent({
 
   // 첫 줄을 보내거나 하던 입안을 고르면 채팅으로 넘어가지 않고 제독이 선 자리에서 잇는다.
   const admiralName = t("admiral.name");
-  const chatWays = useMemo<ChatAdmiralWays>(() => ({ onFlow: () => openWholeCommandBoard() }), []);
   const planNavigation = useMemo<AdmiralNavigationOverrides>(() => {
     return {
       ...links,
       openPlanning: () => onTalk({ type: "planning", on: true }),
-      welcomeSeat: (avatar) => <WelcomeWaysSeat ways={chatWays} language={language} name={admiralName}>{avatar}</WelcomeWaysSeat>,
     };
-  }, [admiralName, chatWays, language, links, onTalk]);
+  }, [links, onTalk]);
 
   const planned = useRef(0);
   const ready = visible && enabled && snap.installed;
@@ -596,7 +593,6 @@ function CompanionAdmiralStageContent({
                 memberSessions={taskforceId === null || commander ? undefined : memberSessions}
                 admiralFace={admiralFace}
                 admiralWaiting={admiralWaiting}
-                ways={chatWays}
                 onPick={pickPartner}
                 onBack={goBack}
               /></FleetAvatarScope>

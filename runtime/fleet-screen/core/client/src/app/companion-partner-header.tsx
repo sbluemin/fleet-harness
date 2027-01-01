@@ -14,7 +14,6 @@ import type { ContextRailSession } from "../../../../features/workbench/shared/c
 import { MachineChip } from "../chrome/components/machine-chip.js";
 import { MachineScope } from "../runtime/machine-scope.js";
 import { CommanderFace, type CompanionCommander } from "./companion-commander.js";
-import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { matchesPartnerText, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
 
@@ -437,7 +436,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, flightRef, session, memberSessions, admiralFace, admiralWaiting, ways, onPick, onBack }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, flightRef, session, memberSessions, admiralFace, admiralWaiting, onPick, onBack }: {
   readonly language: AdmiralLanguage;
   /** 지금 상대. 제독이면 `null`이고, 지휘관이면 `commanderKey`다. */
   readonly partnerId: string | null;
@@ -452,8 +451,6 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   readonly admiralFace: AdmiralAvatarProps;
   /** 제독 쪽에 사람이 볼 일이 있다. 사령관과 말하는 동안에도 놓치지 않게 한다. */
   readonly admiralWaiting: boolean;
-  /** 제독에게 커서를 올리면 펴지는 갈래. 제독과 말할 때는 아바타에서, 다른 상대일 때는 돌아가는 별에서 펴진다. */
-  readonly ways: ChatAdmiralWays;
   readonly onPick: (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean) => void;
   readonly onBack: (byKey: boolean, apply: () => void) => void;
 }) {
@@ -465,8 +462,6 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   /** `closing`은 줄어드는 동안만 남는다. */
   const [list, setList] = useState<"open" | "closing" | null>(null);
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
-  const avatarWays = useChatWays(avatarRef, partnerId === null ? ways : null, language);
-  const backWays = useChatWays(backRef, partnerId === null || backToFlow ? null : ways, language);
   useRiseFromWelcome(rowRef, avatarRef);
   const partner = partners.find(({ id }) => id === partnerId);
   // 목록에 아직 없는 상대(머신이 늦게 붙을 때)를 제독이라 부르지 않는다.
@@ -535,14 +530,12 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
                 close(false);
               });
             }}
-            {...backWays.seatProps}
           >
             <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />
             {backToFlow ? <span className="companion-partner-flow" aria-hidden="true"><FlowGlyph /></span> : null}
             {admiralWaiting && !backToFlow ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}
-        {backWays.box}
         <button
           ref={avatarRef}
           type="button"
@@ -558,7 +551,6 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
             event.preventDefault();
             setList("open");
           }}
-          {...avatarWays.seatProps}
         >
           <span key={partnerId ?? "admiral"} className="companion-partner-face">
             {partnerId === null
@@ -567,7 +559,6 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
               : partner ? <PartnerFace partner={partner} size={AVATAR_PX} /> : null}
           </span>
         </button>
-        {avatarWays.box}
         <AvatarContextPill
           key={partnerId ?? "admiral"}
           session={session}
