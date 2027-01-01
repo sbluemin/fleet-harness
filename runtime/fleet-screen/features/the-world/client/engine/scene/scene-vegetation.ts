@@ -10,6 +10,8 @@ import {
   type Vector4,
 } from "three";
 
+import { keepLeafNormals } from "../regions/naval-base/garden/leaf-normals.js";
+import { applySpraysAtlas } from "../storybook.js";
 import { rimLeafPalette } from "../horizon/rim-hills.js";
 import { createRimTreeGeometry } from "../horizon/rim-trees.js";
 import { createTreeLevels, type PlantedTrees, type TreeLevels } from "../horizon/tree-levels.js";
@@ -504,9 +506,19 @@ export function plantHorizonForest(ctx: SceneContext): void {
     );
     trees.colors.push(horizonColorScratch.r, horizonColorScratch.g, horizonColorScratch.b);
   }
+  // 줄기와 잎을 한 번에 그리고, 가까운 나무만 잎 사이를 오려 낸다.
+  const nearCanopy = ownMat(ctx, horizonCanopyMat.clone());
+  nearCanopy.color = horizonCanopyMat.color;
+  nearCanopy.customProgramCacheKey = () => "the-world-horizon-sprays";
+  nearCanopy.onBeforeCompile = (shader, renderer) => {
+    horizonCanopyMat.onBeforeCompile(shader, renderer);
+    keepLeafNormals(shader);
+  };
+  if (typeof Image !== "undefined") applySpraysAtlas(nearCanopy);
   ctx.vegetation.horizonForest = ([["broad", broad], ["conifer", conifer]] as const).map(([kind, trees]) => {
     const geometry = { near: createRimTreeGeometry(kind, "Near"), far: createRimTreeGeometry(kind, "Far") };
     const levels = createTreeLevels(geometry, horizonCanopyMat, [trees], HORIZON_NEAR_DISTANCE);
+    levels.near.material = nearCanopy;
     root.add(...levels.far, levels.near);
     return levels;
   });

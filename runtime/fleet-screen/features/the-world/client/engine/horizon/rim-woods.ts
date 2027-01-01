@@ -15,8 +15,8 @@ const SECTORS = 10;
 const SPACING = 13;
 const INNER = WORLD_PLAY_RADIUS + 14;
 const OUTER = WORLD_PLAY_RADIUS + 210;
-/** 자세한 무리를 그리는 거리. 걸어서 다가갈 수 있는 안쪽 무리만 든다. */
-const NEAR_DISTANCE = 85;
+/** 정자 뒤 첫 줄까지는 여러 잎 무리로 나누고 더 먼 능선에는 단순한 수관을 그린다. */
+const NEAR_DISTANCE = 106;
 
 // 장면 조명을 읽지 않으므로 낮밤에 등불 수가 달라져도 셰이더를 다시 만들지 않는다.
 const VERTEX = /* glsl */ `

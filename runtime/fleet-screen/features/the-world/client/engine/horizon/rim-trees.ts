@@ -14,6 +14,8 @@ export function createRimTreeGeometry(kind: "broad" | "conifer", level: "Near" |
   geo.setAttribute("position", attribute(shape.position, 1000, 3));
   geo.setAttribute("normal", attribute(shape.normal, 100, 3));
   geo.setAttribute("color", attribute(shape.color, 100, 4));
+  // 가까운 나무의 잎가지만 공용 그림의 윤곽을 읽는다.
+  if ("uv" in shape) geo.setAttribute("uv", attribute(shape.uv, 1024, 2));
   geo.setIndex(shape.index);
   geo.computeBoundingSphere();
   return geo;
