@@ -80,7 +80,9 @@ export function createExpeditions(scene: Scene) {
         const hull = new Group();
         const islands = new Group();
         const treasure = models.getObjectByName("Treasure")!.clone();
-        treasure.position.set(1.23, .8, 0);
+        treasure.position.set(1.42, .87, -.14);
+        treasure.scale.setScalar(1.78);
+        treasure.rotation.y = -.76;
         hull.add(models.getObjectByName("Cutter")!.clone(), treasure);
         fleet.add(hull, islands);
         // 다시 들어왔을 때 이미 돌아온 배의 귀환을 재생하지 않는다.
