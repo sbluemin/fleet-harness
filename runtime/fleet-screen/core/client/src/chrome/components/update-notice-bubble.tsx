@@ -81,7 +81,7 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
 }
 
 interface NoticeProps { onDismiss: () => void; onEscape: () => void }
-function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & { title: string; detail: React.ReactNode; children: React.ReactNode }) {
+function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & { title: string; detail?: React.ReactNode; children: React.ReactNode }) {
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -100,7 +100,7 @@ function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & 
       <span className="command-band-update-bubble-title">{title}</span>
       <button type="button" className="command-band-update-bubble-close" onClick={onDismiss} aria-label={t("chrome.toast.dismissNotification")}>×</button>
     </div>
-    <p className="command-band-update-bubble-detail">{detail}</p>
+    {detail ? <p className="command-band-update-bubble-detail">{detail}</p> : null}
     <div className="command-band-update-bubble-row">{children}</div>
   </div>;
 }
@@ -129,9 +129,9 @@ export function UpdateNoticeBubble({ store, others = [], onRetry, ...props }: No
         contract, offerId, targetVersion, requestId: crypto.randomUUID(), remoteAck: false,
       });
     };
-    return <Notice {...props} title={action.profile.title} detail={<>
-      Console {action.versions}
-      <span className="wsl-update-warning">{t("chrome.updateNotice.wslImpact")}</span>
+    return <Notice {...props} title={action.title} detail={<>
+      {action.machine}
+      <span className="wsl-update-warning">{t("chrome.target.confirm")} {t("chrome.target.wslConfirm")}</span>
       {also}
     </>}>
       <div className="wsl-update-actions">
@@ -140,7 +140,8 @@ export function UpdateNoticeBubble({ store, others = [], onRetry, ...props }: No
       </div>
     </Notice>;
   }
-  return <Notice {...props} title={action.profile.title} detail={<>{action.versions} · {action.detail}{also}</>}>
+  const detail = [action.machine, action.detail].filter(Boolean).join(" · ");
+  return <Notice {...props} title={action.title} detail={detail || also ? <>{detail}{also}</> : null}>
     <button type="button" className="command-band-update-bubble-link" onClick={action.armed ? action.cancel : () => openWhatsNew()}>
       {t(action.armed ? "common.cancel" : "chrome.updateNotice.releaseNotes")}
     </button>
@@ -160,7 +161,7 @@ function DesktopNotice({ update, ...props }: NoticeProps & { update: DesktopShel
   const [failed, setFailed] = useState(false);
   const title = stage === "error" ? t("chrome.updateNotice.desktopFailed") : t(stage === "downloading" ? "chrome.updateNotice.desktopDownloading"
     : stage === "ready" ? "chrome.updateNotice.desktopReady" : "chrome.updateNotice.desktopAvailable", { version: version ?? "" });
-  const detail = t(failed || stage === "error" ? "chrome.updateNotice.desktopFailedDetail" : stage === "downloading" ? "chrome.updateNotice.keepWorking" : "chrome.updateNotice.desktopOnlyThisMachine");
+  const detail = failed && (stage === "available" || stage === "ready") ? t("chrome.system.update.retryTitle") : null;
   return <Notice {...props} title={title} detail={detail}>
     {stage === "downloading" ? <span className="command-band-update-bubble-progress" aria-hidden="true"><span style={{ transform: `scaleX(${(update.percent ?? 0) / 100})` }} /></span>
       : <button type="button" className="command-band-update-bubble-action" onClick={() => void requestDesktopShellUpdate(stage === "ready" ? "restart" : "download").then(ok => setFailed(!ok))}>
@@ -172,8 +173,7 @@ function DesktopNotice({ update, ...props }: NoticeProps & { update: DesktopShel
 function FleetChromeNotice({ notice, ...props }: NoticeProps & { notice: FleetChromeUpdateNotice }) {
   const t = useT();
   const failed = notice.stage === "failed";
-  return <Notice {...props} title={failed ? t("chrome.updateNotice.fleetChromeFailed") : t("chrome.updateNotice.fleetChromeAvailable", { version: notice.availableVersion })}
-    detail={`v${notice.version} → v${notice.availableVersion}`}>
+  return <Notice {...props} title={failed ? t("chrome.updateNotice.fleetChromeFailed") : t("chrome.updateNotice.fleetChromeAvailable", { version: notice.availableVersion })}>
     <button type="button" className="command-band-update-bubble-action" disabled={notice.stage === "updating"}
       onClick={failed ? () => openFleetChromeSettings(null) : notice.apply}>
       {t(failed ? "chrome.updateNotice.openSettings" : notice.stage === "updating" ? "chrome.updateNotice.updating" : "chrome.updateNotice.update")}

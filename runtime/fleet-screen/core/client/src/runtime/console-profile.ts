@@ -3,7 +3,7 @@ import { useT } from "../i18n/index.js";
 import { updateContract } from "../integration/console-version.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "../integration/store.js";
 import { useManagedServer } from "./managed-server.js";
-import { useOptionalScreenRuntime, useOptionalScreenSlots, useSlotValue } from "./screen-context.js";
+import { useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalServerStores, useSlotValue } from "./screen-context.js";
 import { useServerBootState } from "./server-boot.js";
 import type { ServerStore } from "./server-store.js";
 import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
@@ -12,6 +12,8 @@ export function useConsoleProfile(store: ServerStore) {
   const t = useT();
   const { connection } = store;
   const label = useSlotValue(connection.label).trim() || "Fleet Console";
+  /** 이 화면이 아는 머신이 둘 이상일 때만 이름을 적는다. 다른 함대의 머신도 센다 — 어느 머신의 세션이 종료되는지 헷갈리면 안 된다. */
+  const machine = useOptionalServerStores().length > 1 ? label : null;
   const status = useSlotValue(connection.status);
   const access = useSlotValue(connection.access);
   const contract = useSlotValue(connection.contract);
@@ -33,8 +35,7 @@ export function useConsoleProfile(store: ServerStore) {
     : mode === "legacy" && path === "wsl" && managed.isManaged ? "migrate_legacy"
     : state.shellUpdateRequired ? "shell_update_required"
     : mode === "current" && !policy ? "invalid_update_response" : policy?.block ?? (!state.updateAvailable ? "update_not_available" : null);
-  return { store, label, status, access, location, contract, mode, managed, policy, ready, version, targetVersion, update, block,
-    title: `${label} · ${location}` };
+  return { store, label, machine, status, access, location, contract, mode, managed, policy, ready, version, targetVersion, update, block };
 }
 
 /** 저장된 연결과 OS 관리 권한은 별개다. full 세션은 로컬 관리 대상이 아니다. */

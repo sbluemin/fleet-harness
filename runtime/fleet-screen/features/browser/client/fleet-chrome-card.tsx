@@ -238,7 +238,6 @@ export function useFleetChromeStatus(): FleetChromeStoreState {
 
 export interface FleetChromeUpdateNotice {
   readonly visible: boolean;
-  readonly version: string;
   readonly availableVersion: string;
   readonly stage: "ready" | "updating" | "failed";
   readonly apply: () => void;
@@ -296,7 +295,6 @@ export function useFleetChromeUpdateNotice(store: ServerStore | null): FleetChro
 
   return {
     visible: local && (updating || failed || (outdated && status.connected)),
-    version: updating ? mine.from : status?.version ?? "",
     availableVersion: updating ? mine.to : status?.availableVersion ?? "",
     stage: updating ? "updating" : failed ? "failed" : "ready",
     apply,
