@@ -177,6 +177,10 @@ export function computeAdmiralChips(
   return { list: at(list), flow: at(flow), console: at(console) };
 }
 
+/** 세 칩이 몸의 옆으로 나가는 폭. 안쪽에 설 때도 있어 양쪽을 같게 본다. */
+export const admiralChipsBeside = (actorRadius: number): number =>
+  Math.ceil((actorRadius + 12) * ADMIRAL_CHIP_SPOTS.flow.x + ADMIRAL_CHIP / 2 - actorRadius);
+
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */
 export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds {
   const margin = COMPANION_CHAT_EDGE_MARGIN;

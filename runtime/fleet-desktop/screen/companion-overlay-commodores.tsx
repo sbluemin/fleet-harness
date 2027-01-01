@@ -1,6 +1,6 @@
 import { ADMIRAL_TALK_AWAY, readAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { sanitizeAvatarFuzz, type CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { admiralChipsBeside, type CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import {
   computeSafeRoamBounds,
@@ -191,17 +191,18 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     }
   };
 
-  /** 저를 뺀 제독과 사령관이 선 자리. 발밑의 칩까지 비워 두어 서로의 칩을 가리지 않는다. 제독이 물으면 `null`이다. */
+  /** 저를 뺀 제독과 사령관이 선 자리. 발밑의 칩과 제독 옆의 칩까지 비워 두어 서로의 칩을 가리지 않는다. 제독이 물으면 `null`이다. */
   const othersOf = (key: string | null) => {
-    const own = (key === null ? admiralSpot()?.chip : members.get(key)?.mount.getChipHeight()) ?? 0;
-    const box = (x: number, y: number, r: number, chip: number) => ({ left: x - r, right: x + r, top: y - r - own, bottom: y + r + chip });
-    const admiral = key === null ? null : admiralSpot();
+    const admiral = admiralSpot();
+    const beside = admiral ? admiralChipsBeside(admiral.size / 2) : 0;
+    const own = (key === null ? admiral?.chip : members.get(key)?.mount.getChipHeight()) ?? 0;
+    const box = (x: number, y: number, r: number, chip: number, side: number) => ({ left: x - r - side, right: x + r + side, top: y - r - own, bottom: y + r + chip });
     return [
-      ...(admiral ? [box(admiral.x, admiral.y, admiral.size / 2, admiral.chip)] : []),
+      ...(admiral && key !== null ? [box(admiral.x, admiral.y, admiral.size / 2, admiral.chip, beside)] : []),
       ...[...members].flatMap(([id, { hit, mount }]) => {
         if (id === key || !hit) return [];
         const { x, y } = mount.getStandingPoint() ?? { x: hit.hitX, y: hit.hitY };
-        return [box(x, y, hit.hitRadius, mount.getChipHeight())];
+        return [box(x, y, hit.hitRadius, mount.getChipHeight(), key === null ? beside : 0)];
       }),
     ];
   };
