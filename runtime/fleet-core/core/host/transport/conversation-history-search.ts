@@ -106,13 +106,14 @@ interface RoomCursor {
 
 /**
  * Search person-facing lines across Commodore, Admiral, and TaskForce ledgers without resuming sessions.
- * Visits recent pages in every room before walking older pages so one long room does not crowd out others.
+ * Visits recent pages in every room before walking older pages so one long room does not crowd out others,
+ * yielding between pages so active HTTP/WebSocket traffic and client disconnects are processed promptly.
  */
-export function searchConversationHistory(
+export async function searchConversationHistory(
   input: ConversationHistorySearchInput,
   deps: ConversationHistorySearchDeps,
   isAborted: () => boolean = () => false,
-): ConversationHistoryHit[] {
+): Promise<ConversationHistoryHit[]> {
   const limit = input.limit ?? DEFAULT_LIMIT;
   const needle = input.query.toLowerCase();
   const queue: RoomCursor[] = [];
@@ -130,13 +131,20 @@ export function searchConversationHistory(
   const hitsByRoom = new Map<string, number>();
   const pagesByRoom = new Map<string, number>();
 
+  let pagesScanned = 0;
+
   while (queue.length > 0 && hits.length < limit && !isAborted()) {
+    if (pagesScanned > 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (isAborted()) break;
+    }
     const room = queue.shift()!;
     const roomKey = `${room.kind}:${room.id}`;
     const roomHits = hitsByRoom.get(roomKey) ?? 0;
     const pagesRead = pagesByRoom.get(roomKey) ?? 0;
     if (roomHits >= MAX_HITS_PER_ROOM || pagesRead >= MAX_PAGES_PER_ROOM) continue;
     pagesByRoom.set(roomKey, pagesRead + 1);
+    pagesScanned += 1;
 
     const opts = room.before === undefined ? { limit: room.pageSize } : { limit: room.pageSize, before: room.before };
     let page: ConversationSearchPage | null = null;
@@ -207,9 +215,20 @@ export function createConversationHistorySearchHandler(
       host.http.writeJson(res, 400, { error: "invalid_search" });
       return true;
     }
-    const hits = searchConversationHistory(parsed.data, deps, () => res.destroyed || res.writableEnded);
-    if (!res.destroyed && !res.writableEnded) {
-      host.http.writeJson(res, 200, { hits });
+    let disconnected = false;
+    const onClose = () => { disconnected = true; };
+    res.once?.("close", onClose);
+    try {
+      const hits = await searchConversationHistory(
+        parsed.data,
+        deps,
+        () => disconnected || res.destroyed || res.writableEnded,
+      );
+      if (!disconnected && !res.destroyed && !res.writableEnded) {
+        host.http.writeJson(res, 200, { hits });
+      }
+    } finally {
+      res.off?.("close", onClose);
     }
     return true;
   };

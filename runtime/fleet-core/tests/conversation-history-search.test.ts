@@ -7,7 +7,7 @@ import {
 } from "../core/host/transport/conversation-history-search.js";
 
 describe("conversation history search", () => {
-  it("searches person-facing lines across commodore, admiral, and taskforce while excluding thinking/tool lines", () => {
+  it("searches person-facing lines across commodore, admiral, and taskforce while excluding thinking/tool lines", async () => {
     const commodorePages: Record<string, ConversationSearchPage[]> = {
       c1: [
         {
@@ -31,7 +31,7 @@ describe("conversation history search", () => {
     const c1Read = (before?: number): ConversationSearchPage =>
       before === undefined ? commodorePages.c1![0]! : commodorePages.c1![1]!;
 
-    const hits = searchConversationHistory(
+    const hits = await searchConversationHistory(
       { query: "항구", commodoreIds: ["c1", "missing"], taskforceIds: ["tf1"], includeAdmiral: true, limit: 16 },
       {
         readCommodorePage: (id, { before }) => (id === "c1" ? c1Read(before) : null),
