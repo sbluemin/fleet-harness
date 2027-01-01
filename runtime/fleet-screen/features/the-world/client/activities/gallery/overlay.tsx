@@ -32,11 +32,12 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
   const { wardrobe: { owned }, collection } = useWorldStore();
   const [draft, setDraft] = useState<readonly string[]>();
   const [page, setPage] = useState(() => firstPage(owned));
-  const [wall, setWall] = useState(false);
-  const [photo, setPhoto] = useState(false);
+  const [view, setView] = useState<"exhibits" | "wall" | "photo" | "tank">("exhibits");
+  const wall = view === "wall";
+  const photo = view === "photo";
+  const tank = view === "tank";
   const [hasPhoto, setHasPhoto] = useState(false);
   const server = useFleetLead();
-  const [tank, setTank] = useState(false);
   const fish = largestFish(ctx.storage.records);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -96,7 +97,7 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
     if (!selected && exhibits.length === CAPACITY) return;
     setDraft(selected ? exhibits.filter(item => item !== id) : [...exhibits, id]);
     setMessage("");
-    setWall(false);
+    setView("exhibits");
   }
 
   async function save() {
@@ -131,10 +132,10 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
           <button onClick={onClose} aria-label={en ? "Close" : "닫기"}>×</button>
         </header>
         <nav>
-          <button aria-pressed={tank} onClick={() => { setPhoto(false); setTank(true); }}>{en ? "Aquarium" : "수조"}</button>
-          <button aria-pressed={!wall && !tank && !photo} onClick={() => { setPhoto(false); setTank(false); setWall(false); }}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
-          <button aria-pressed={wall && !tank && !photo} onClick={() => { setPhoto(false); setTank(false); setWall(true); }}>{en ? "Set wall" : "세트 벽"}</button>
-          {hasPhoto && <button aria-pressed={photo} onClick={() => { setTank(false); setPhoto(true); }}>{en ? "Photo" : "사진 벽"}</button>}
+          <button aria-pressed={tank} onClick={() => setView("tank")}>{en ? "Aquarium" : "수조"}</button>
+          <button aria-pressed={view === "exhibits"} onClick={() => setView("exhibits")}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
+          <button aria-pressed={wall} onClick={() => setView("wall")}>{en ? "Set wall" : "세트 벽"}</button>
+          {hasPhoto && <button aria-pressed={photo} onClick={() => setView("photo")}>{en ? "Photo" : "사진 벽"}</button>}
         </nav>
         {tank ? (
           <p>{fish
