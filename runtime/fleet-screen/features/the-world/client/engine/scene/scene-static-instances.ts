@@ -11,11 +11,12 @@ export class StaticInstanceView extends InstancedMesh {
   private total = 0;
 
   constructor(readonly source: InstancedMesh) {
-    super(source.geometry, source.material, source.count);
-    this.indices = new Int32Array(source.count).fill(-1);
+    // 구획이 바뀌면 현재 표시 수보다 더 많이 담길 수 있다.
+    super(source.geometry, source.material, source.instanceMatrix.count);
+    this.indices = new Int32Array(source.instanceMatrix.count).fill(-1);
     this.instanceMatrix.setUsage(DynamicDrawUsage);
     if (source.instanceColor) {
-      this.instanceColor = new InstancedBufferAttribute(new Float32Array(source.count * 3), 3).setUsage(DynamicDrawUsage);
+      this.instanceColor = new InstancedBufferAttribute(new Float32Array(source.instanceMatrix.count * 3), 3).setUsage(DynamicDrawUsage);
     }
     this.frustumCulled = false;
     this.matrixAutoUpdate = false;
@@ -67,8 +68,15 @@ export class StaticInstanceView extends InstancedMesh {
     this.visible = count > 0;
     this.castShadow = casts;
     if (dirty) {
-      this.instanceMatrix.needsUpdate = true;
-      if (this.instanceColor) this.instanceColor.needsUpdate = true;
+      // 그리기 전에 다시 고르면 아직 GPU에 보내지 못한 앞부분까지 한 범위로 남긴다.
+      for (const attribute of [this.instanceMatrix, this.instanceColor]) {
+        if (!attribute) continue;
+        const length = count * attribute.itemSize;
+        const pending = attribute.updateRanges[0];
+        if (pending) pending.count = Math.max(pending.count, length);
+        else attribute.addUpdateRange(0, length);
+        attribute.needsUpdate = true;
+      }
     }
   }
 }

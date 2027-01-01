@@ -1,4 +1,4 @@
-import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene, Vector3 } from "three";
+import { BoxGeometry, Color, DirectionalLight, DynamicDrawUsage, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bindConsoleAreaElement } from "@fleet-console/ui/console-area";
@@ -14,6 +14,8 @@ import { createFishingController } from "./fishing-controller.js";
 import { createProceduralLanternArch } from "./lantern-arch-prop.js";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
 import { createPlayerAndCameraController } from "./player-controller.js";
+import { createSight } from "./scene/scene-sight.js";
+import { StaticInstanceView } from "./scene/scene-static-instances.js";
 import { createSkyAndLighting } from "./sky-and-lighting.js";
 import {
   createTrophyMonumentOrnament,
@@ -902,6 +904,34 @@ describe("the-world engine resource cleanup", () => {
     expect(scene.children).not.toContain(decor.group);
     for (const spy of instSpies) expect(spy).toHaveBeenCalledTimes(1);
     for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains pending matrix and color uploads when a hidden batch shrinks and grows before drawing", () => {
+    const source = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 15);
+    for (let i = 0; i < source.count; i++) {
+      source.setMatrixAt(i, new Matrix4().makeTranslation(i, 0, 0));
+      source.setColorAt(i, new Color(i / source.count, 0, 0));
+    }
+    const batch = new StaticInstanceView(source);
+    const sight = createSight();
+    sight.view.setFromProjectionMatrix(new Matrix4());
+    const spheres = new Float32Array(source.count * 4);
+    const select = (visible: (index: number) => boolean) => {
+      for (let i = 0; i < source.count; i++) spheres[i * 4] = visible(i) ? 0 : 2;
+      batch.select(sight, spheres);
+      return batch.count;
+    };
+
+    // No draw between selections. The last five slots are reused without another copy.
+    expect(select(i => i >= 5)).toBe(10);
+    expect(select(i => i < 5)).toBe(5);
+    expect(select(i => i < 5 || i >= 10)).toBe(10);
+    expect(batch.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 10 * 16 }]);
+    expect(batch.instanceColor!.updateRanges).toEqual([{ start: 0, count: 10 * 3 }]);
+    batch.dispose();
+    source.dispose();
+    source.geometry.dispose();
+    source.material.dispose();
   });
 
   it("gates cold entry until nearby buildings and first frame finish, and resumes suspended entry directly into reveal", async () => {
