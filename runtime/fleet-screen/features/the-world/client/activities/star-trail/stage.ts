@@ -20,7 +20,8 @@ export function starStage(ctx: WorldActivityEngineContext): WorldActivityEngineS
   const sky = new Group();
   const stars: Object3D[] = [];
   const thread = new Line(new BufferGeometry(), new LineBasicMaterial({ color: 0xffdf8d, transparent: true, opacity: 0.86 }));
-  const positions = ([[-14, 19], [-9, 22], [-6, 20], [-3, 24], [3, 24], [6, 20], [9, 22], [14, 19]] as const).map(([u, y]) => {
+  // 화면 왼쪽의 사령관 명단을 피해 여덟 별을 천문대 오른편까지 펼친다.
+  const positions = ([[-10, 19], [-6, 22], [-3, 20], [0, 24], [5, 24], [8, 20], [11, 22], [15, 19]] as const).map(([u, y]) => {
     const p = hill(u, 1);
     return new Vector3(maple.x + p.x, crest + y, maple.z + p.z);
   });
