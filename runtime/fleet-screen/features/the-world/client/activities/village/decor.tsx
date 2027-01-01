@@ -11,11 +11,11 @@ export const villageDecor: WorldActivityDefinition = {
   Overlay: Decor,
 };
 
-function Decor({ ctx, onClose }: WorldActivityOverlayProps) {
+function Decor({ ctx, session, onClose }: WorldActivityOverlayProps) {
   const { village, storage, setCameraOverride } = ctx;
   const en = ctx.locale === "en";
   const areas = lots(village?.field.villages ?? [], en);
-  const [lotId, setLotId] = useState(() => areas.reduce((a, b) =>
+  const [lotId, setLotId] = useState(() => areas.find(a => a.id === session.spotId)?.id ?? areas.reduce((a, b) =>
     Math.hypot(ctx.playerX - a.x, ctx.playerZ - a.z) < Math.hypot(ctx.playerX - b.x, ctx.playerZ - b.z) ? a : b).id);
   const lot = areas.find(a => a.id === lotId) ?? areas[0]!;
   const [kind, setKind] = useState(0);
@@ -24,7 +24,12 @@ function Decor({ ctx, onClose }: WorldActivityOverlayProps) {
   const [menu, setMenu] = useState<"lot" | "take" | null>(null);
   const busy = useRef(false);
   const items = placed(lot, storage);
-  const [origin] = useState({ x: ctx.playerX, z: ctx.playerZ });
+  const [origin] = useState(() => {
+    // 즉시 이동에서는 다음 프레임까지 플레이어 위치가 출발지다.
+    const p = session.payload;
+    return p && typeof p === "object" && "x" in p && "z" in p && typeof p.x === "number" && typeof p.z === "number"
+      ? { x: p.x, z: p.z } : { x: ctx.playerX, z: ctx.playerZ };
+  });
   const distance = Math.hypot(lot.x - origin.x, lot.z - origin.z);
   const here = distance < lot.radius + 8;
   const x = lot.id === "village:plaza" && here ? origin.x : lot.x;
@@ -106,7 +111,7 @@ function Decor({ ctx, onClose }: WorldActivityOverlayProps) {
         ) : !here ? (
           <button type="button" onClick={() => {
             const p = village?.field.approach(lot, lot.radius - 1.4);
-            if (p) village?.visit(p, lot.label, lot);
+            if (p) village?.visit(p, lot.label, lot, lot.id);
             else setNote(en ? "No landing spot." : "착지할 곳을 찾지 못했어요.");
           }}>{en ? "Visit village" : "마을로 이동"}</button>
         ) : (

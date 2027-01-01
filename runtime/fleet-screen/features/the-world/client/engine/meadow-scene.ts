@@ -196,6 +196,8 @@ export function createMeadowScene(
         const { x, y, z } = options.initialView();
         ctx.terrain.terrainTiles.update(x, y, z);
       }
+      // 같은 지형에 구역 측정값만 뒤늦게 도착해도 가구 검사에는 최신 명단을 쓴다.
+      ctx.fauna.villages = villages ?? [];
       return syncZones(ctx, zones, villages);
     },
     setDistrictHighlight: (hovered, selected) => setDistrictHighlight(ctx, hovered, selected),
