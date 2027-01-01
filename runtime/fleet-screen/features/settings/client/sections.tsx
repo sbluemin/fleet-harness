@@ -984,6 +984,9 @@ function ConsolePortSettings({
   const machine = useMachine();
   const portModes = buildPortModes(t);
   const [draftPort, setDraftPort] = useState(state.consoleStaticPort?.toString() ?? "");
+  const isFocusedRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPortRef = useRef<number | null>(null);
   const effectivePort = consoleState.effectivePort;
   const fallbackActive = consoleState.portMode === "static" && !consoleState.portHonored;
   // runtimeRequestedPort는 마지막 기동에서 실제로 시도한 포트(런타임 사실)이고,
@@ -994,11 +997,58 @@ function ConsolePortSettings({
   const parsedPort = Number(trimmedDraftPort);
   const draftHasValue = trimmedDraftPort.length > 0;
   const draftIsValid = draftHasValue && isValidConsoleStaticPort(parsedPort);
-  const draftIsInvalid = state.consolePortMode === "static" && draftHasValue && !draftIsValid;
+  const draftIsInvalid = state.consolePortMode === "static" && !draftIsValid && (draftHasValue || state.consoleStaticPort !== null);
+
+  const savePort = useCallback((nextPort: number) => {
+    if (nextPort === state.consoleStaticPort) {
+      pendingPortRef.current = null;
+      return;
+    }
+    if (saving) {
+      pendingPortRef.current = nextPort;
+      return;
+    }
+    pendingPortRef.current = null;
+    void setGlobalSettingsField("consoleStaticPort", nextPort, machine).then((accepted) => {
+      if (!accepted) pendingPortRef.current = nextPort;
+    });
+  }, [machine, saving, state.consoleStaticPort]);
+
+  const commitPort = useCallback((raw: string) => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const trimmed = raw.trim();
+    const nextPort = Number(trimmed);
+    if (trimmed.length > 0 && isValidConsoleStaticPort(nextPort)) {
+      savePort(nextPort);
+    } else {
+      pendingPortRef.current = null;
+    }
+  }, [savePort]);
 
   useEffect(() => {
-    setDraftPort(state.consoleStaticPort?.toString() ?? "");
+    if (!saving && pendingPortRef.current !== null) {
+      const queued = pendingPortRef.current;
+      pendingPortRef.current = null;
+      if (queued !== state.consoleStaticPort) {
+        void setGlobalSettingsField("consoleStaticPort", queued, machine).then((accepted) => {
+          if (!accepted) pendingPortRef.current = queued;
+        });
+      }
+    }
+  }, [saving, state.consoleStaticPort, machine]);
+
+  useEffect(() => {
+    if (!isFocusedRef.current && pendingPortRef.current === null) {
+      setDraftPort(state.consoleStaticPort?.toString() ?? "");
+    }
   }, [state.consoleStaticPort]);
+
+  useEffect(() => () => {
+    if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
+  }, []);
 
   return (
     <div className="global-settings-row is-stack console-port-row" data-settings-item="connectivity-console-port">
@@ -1037,18 +1087,39 @@ function ConsolePortSettings({
               inputMode="numeric"
               placeholder="8080"
               value={draftPort}
-              disabled={saving}
               aria-invalid={draftIsInvalid}
               aria-describedby="console-static-port-hint"
+              onFocus={() => { isFocusedRef.current = true; }}
+              onBlur={(event) => {
+                isFocusedRef.current = false;
+                commitPort(event.currentTarget.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") commitPort(event.currentTarget.value);
+              }}
               onChange={(event) => {
                 const next = event.target.value;
                 setDraftPort(next);
-                const nextPort = Number(next.trim());
-                if (isValidConsoleStaticPort(nextPort)) void setGlobalSettingsField("consoleStaticPort", nextPort, machine);
+                if (saveTimerRef.current !== null) {
+                  clearTimeout(saveTimerRef.current);
+                  saveTimerRef.current = null;
+                }
+                const trimmed = next.trim();
+                const nextPort = Number(trimmed);
+                if (trimmed.length > 0 && isValidConsoleStaticPort(nextPort)) {
+                  saveTimerRef.current = setTimeout(() => {
+                    saveTimerRef.current = null;
+                    savePort(nextPort);
+                  }, 400);
+                } else {
+                  pendingPortRef.current = null;
+                }
               }}
             />
             <span id="console-static-port-hint" className={`console-port-hint ${draftIsInvalid ? "is-invalid" : ""}`}>
-              {t("settings.port.hint")}
+              {draftIsInvalid && state.consoleStaticPort !== null
+                ? t("settings.port.hintKept", { port: state.consoleStaticPort })
+                : t("settings.port.hint")}
             </span>
           </div>
         </div>

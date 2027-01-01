@@ -1192,7 +1192,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
         range.selectNodeContents(element);
         return range.getBoundingClientRect().width;
       };
-      for (const sub of pill?.querySelectorAll<HTMLElement>(".conversation-pill-sub") ?? []) {
+      for (const sub of pill?.querySelectorAll<HTMLElement>(".conversation-pill-sub:not(.avatar-context-count)") ?? []) {
         sub.style.minWidth = `${Math.min(SUB_FLOOR, Math.ceil(textWidth(sub)))}px`;
       }
       // 묶는 폭은 pill 상한(620px) 안이다 — 상한보다 긴 이름은 상한 때문에 말줄임되는 것이 맞다.

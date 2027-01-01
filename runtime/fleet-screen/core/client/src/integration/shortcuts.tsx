@@ -35,6 +35,7 @@ export function buildShortcutGroups(t: T): readonly ShortcutGroup[] {
     {
       title: t("shortcuts.group.console"),
       entries: [
+        { combos: bound("console.command-board"), description: t("shortcuts.console.commandBoard") },
         { combos: bound("console.search-objectiveRecords"), description: t("shortcuts.console.searchOps") },
         { combos: bound("console.command-palette"), description: t("shortcuts.console.commandPalette") },
         { combos: bound("console.new-taskforce"), description: t("shortcuts.console.newTaskforce") },

@@ -466,8 +466,8 @@ function DirectoryBrowserDialog({ server, onCancel, onConfirm }: Omit<DirectoryB
               <button
                 type="button"
                 className="directory-browser-button is-primary"
-                disabled={currentPath === null || loadingPath !== null}
-                onClick={() => currentPath && onConfirm(currentPath)}
+                disabled={currentPath === null || loadingPath !== null || failureCode !== null}
+                onClick={() => currentPath && failureCode === null && onConfirm(currentPath)}
               >
                 {t("chrome.directoryBrowser.addTheater")}
               </button>

@@ -511,7 +511,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           ...(commanders.length > 0 ? { commanders } : {}),
           ...(moreCommanders > 0 ? { moreCommanders } : {}),
           ...(listed ? { board: { face: consoleRosterFace(status?.phase, decisions), ...(status?.phase === "turn" && status.step ? { step: status.step } : {}), decisions,
-            replies: store.transcriptReplies(id), ...(status?.failedMessage ? { needsRetry: true as const } : {}), ...(listed.handoff ? { handoff: listed.handoff } : {}),
+            replies: store.transcriptReplies(id), ...(status?.phase === "error" && status?.failedMessage ? { needsRetry: true as const } : {}), ...(listed.handoff ? { handoff: listed.handoff } : {}),
             rows: listed.rows, ...(listed.moreRows > 0 ? { more: listed.moreRows } : {}) } } : {}) };
       });
     },

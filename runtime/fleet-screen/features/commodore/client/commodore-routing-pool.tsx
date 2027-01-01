@@ -49,6 +49,9 @@ const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   "gemini-4-carbon": "commodore.pool.sub.gemini-4-carbon",
   "gemini-4-hydrogen": "commodore.pool.sub.gemini-4-hydrogen",
   "gemini-4-neon": "commodore.pool.sub.gemini-4-neon",
+  "gemini-helium": "commodore.pool.sub.gemini-helium",
+  "gemini-pro-orchestrator-neon": "commodore.pool.sub.gemini-pro-orchestrator-neon",
+  "gemini-pro-orchestrator": "commodore.pool.sub.gemini-pro-orchestrator",
 };
 
 export function shortModelSubtitle(modelId: string, t: T, fallback: string | null): string | null {

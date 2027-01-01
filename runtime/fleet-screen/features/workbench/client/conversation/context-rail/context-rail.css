@@ -544,6 +544,9 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-extra-val {
   font-family: var(--font-ui);
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   line-height: 1;

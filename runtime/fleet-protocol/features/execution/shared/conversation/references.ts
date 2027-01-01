@@ -59,3 +59,82 @@ export function splitReferenceText(text: string, references: readonly Conversati
 export function referencePlainText(text: string, references: readonly ConversationReference[] | undefined): string {
   return splitReferenceText(text, references).map((part) => (typeof part === "string" ? part : `@${part.label}`)).join("");
 }
+
+const OPENUI_FENCE_LANGS = new Set(["openui-lang", "openui"]);
+const TABLE_SEPARATOR_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
+
+function splitTableRow(line: string): string | null {
+  if (!line.includes("|")) return null;
+  const cells = line
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim())
+    .filter(Boolean);
+  return cells.length > 0 ? cells.join(" · ") : null;
+}
+
+function formatProseSegment(segment: string, out: string[]): void {
+  const rawLines = segment.split(/\r?\n/);
+  let i = 0;
+  while (i < rawLines.length) {
+    const trimmed = rawLines[i]!.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    const nextTrimmed = rawLines[i + 1]?.trim() ?? "";
+    // 실제 마크다운 표(헤더 줄 바로 뒤에 구분선 `| --- |`이 오는 경우)만 표로 변환한다.
+    if (trimmed.includes("|") && TABLE_SEPARATOR_RE.test(nextTrimmed)) {
+      const header = splitTableRow(trimmed);
+      if (header) out.push(header);
+      i += 2;
+      while (i < rawLines.length) {
+        const bodyTrimmed = rawLines[i]!.trim();
+        if (!bodyTrimmed || !bodyTrimmed.includes("|")) break;
+        const row = splitTableRow(bodyTrimmed);
+        if (row) out.push(row);
+        i += 1;
+      }
+      continue;
+    }
+    const cleaned = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s?/, "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1");
+    if (cleaned) out.push(cleaned);
+    i += 1;
+  }
+}
+
+/**
+ * 대화 본문(마크다운·표·OpenUI 블록)을 검색·미리보기용 읽기 문장으로 정리한다.
+ * OpenUI 블록은 제목·값만 남기고, 구분선(`| --- |`)이 있는 실제 마크다운 표만 셀을 이어 표시한다.
+ * 일반 코드 블록과 표가 아닌 본문의 `|`(예: `ps | grep a | wc`)는 원문 그대로 둔다.
+ */
+export function conversationSearchPlainText(raw: string, formatOpenUI?: (source: string) => string): string {
+  const out: string[] = [];
+  const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
+  let cursor = 0;
+  for (const match of raw.matchAll(fenceRe)) {
+    const start = match.index ?? 0;
+    if (start > cursor) formatProseSegment(raw.slice(cursor, start), out);
+    const lang = (match[1] ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    const body = match[2] ?? "";
+    if (OPENUI_FENCE_LANGS.has(lang)) {
+      const plain = formatOpenUI ? formatOpenUI(body) : "";
+      if (plain) out.push(plain);
+    } else {
+      for (const codeLine of body.split(/\r?\n/)) {
+        const trimmed = codeLine.trim();
+        if (trimmed) out.push(trimmed);
+      }
+    }
+    cursor = start + match[0].length;
+  }
+  if (cursor < raw.length) formatProseSegment(raw.slice(cursor), out);
+  return out.join("\n").trim();
+}

@@ -868,7 +868,7 @@ function RemoteShareFlow({
                           {isTailscale && index === firstTailscaleIndex ? (
                             <span className="remote-choice-desc">{t("settings.remote.step1.tailscaleDesc")}</span>
                           ) : null}
-                          <code>{`${entry.label} · ${entry.address}`}</code>
+                          <code>{`${entry.kind === "local" ? entry.label.replace(/^Local network\b/, t("settings.remote.step1.localNetwork")) : entry.label} · ${entry.address}`}</code>
                         </button>
                       );
                     });

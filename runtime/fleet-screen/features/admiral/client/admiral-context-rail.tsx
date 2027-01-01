@@ -240,7 +240,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     },
     {
       id: "routines",
-      label: ct("commodore.edge.routinesAria", { summary: routinesBubbleTitle }),
+      label: ct("commodore.edge.routinesAria", { summary: routines.length > 0 ? routinesBubbleTitle : routinesBubbleDetail }),
       icon: <RoutinesChipGlyph />,
       value: ct("commodore.tasks.routines"),
       dot: enabledRoutines > 0,
