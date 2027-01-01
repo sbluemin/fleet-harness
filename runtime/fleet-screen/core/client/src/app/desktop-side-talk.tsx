@@ -13,6 +13,7 @@ import { useCommodoreChatWidth } from "../../../../features/commodore/client/com
 import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { CommodoreConversationBody } from "../../../../features/commodore/client/commodore-conversation.js";
 import { COMMODORE_SURFACE_ID, revealCommodoreTurn } from "../../../../features/commodore/client/commodore-conversation-nav.js";
+import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { useCommodore, useCommodoreName, useCommodoreView } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { PanelFadeSwitch } from "../../../../features/commodore/client/panel-fade.js";
@@ -20,6 +21,7 @@ import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/task
 import { TaskforceBody } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { CommodoreChatLinks } from "../../../../features/execution/client/agent/link-open.js";
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
+import { ContextRailZone, useContextFlyout } from "../../../../features/workbench/client/conversation/context-rail/store.js";
 import { ConversationDockHost } from "../../../../features/workbench/client/conversation/conversation-dock-height.js";
 import { ObjectiveContent } from "../../../../features/workbench/client/conversation/conversation-shell.js";
 import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
@@ -61,8 +63,12 @@ const viewKey = (view: DesktopLeftView, commodoreId: string | null): string =>
  */
 export function DesktopSideTalk(props: {
   readonly view: DesktopLeftView;
-  /** 오른쪽 칸의 주인인 사령관. 제독이면 `null`이다. */
+  /** 오른쪽 칸의 주인인 사령관. 제독이나 단체방이면 `null`이다. */
   readonly commodoreId: string | null;
+  /** 오른쪽 칸의 주인인 단체방. 사령관이나 제독이면 `null`이다. */
+  readonly ownerRoomId: string | null;
+  /** 좁은 화면이라 왼쪽 칸이 오른쪽 칸을 덮고 있다. */
+  readonly covers: boolean;
   readonly request: DesktopTalkRequest;
   readonly language: Language;
   /** 펴져 있고 결과에 가려지지 않았다. */
@@ -76,10 +82,14 @@ export function DesktopSideTalk(props: {
   const partner = partners.find(({ id }) => id === partnerId);
   const commander = useCompanionCommander(view.kind === "commander" ? view.objectiveId : null, language);
   const machine = view.kind === "commander" ? commander?.server ?? findFleetObjective(view.objectiveId)?.server ?? lead : partner?.server ?? lead;
-  return <MachineScope machine={machine}><SideTalk {...props} partners={partners} commander={commander} machine={machine} /></MachineScope>;
+  return (
+    <ContextRailZone.Provider value="desktop-side">
+      <MachineScope machine={machine}><SideTalk {...props} partners={partners} commander={commander} machine={machine} /></MachineScope>
+    </ContextRailZone.Provider>
+  );
 }
 
-function SideTalk({ view, commodoreId, request, language, visible, navigation, partners, commander, machine }: Parameters<typeof DesktopSideTalk>[0] & {
+function SideTalk({ view, commodoreId, ownerRoomId, covers, request, language, visible, navigation, partners, commander, machine }: Parameters<typeof DesktopSideTalk>[0] & {
   readonly partners: ReturnType<typeof useCompanionPartners>;
   readonly commander: ReturnType<typeof useCompanionCommander>;
   readonly machine: Parameters<typeof MachineScope>[0]["machine"];
@@ -152,9 +162,23 @@ function SideTalk({ view, commodoreId, request, language, visible, navigation, p
       : admiralContextSession(t("admiral.name"), state?.run.context, language));
   const rail = useMemo<ContextRailScope>(() => objectiveId !== null
     ? { kind: "objective", objectiveId, bodyObjectiveId: objectiveId }
-    : roomId !== null ? { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId: roomId } }
+    : roomId !== null ? {
+      kind: "surface",
+      surfaceId: TASKFORCE_SURFACE_ID,
+      params: roomId === ownerRoomId
+        ? { taskforceId: roomId }
+        : { taskforceId: roomId, onOpenCommodore: navigation.openPerson },
+    }
     : talkId !== null ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: talkId } }
-    : { kind: "surface", surfaceId: ADMIRAL_SURFACE_ID, params: {} }, [objectiveId, roomId, talkId]);
+    : { kind: "surface", surfaceId: ADMIRAL_SURFACE_ID, params: {} }, [navigation.openPerson, objectiveId, ownerRoomId, roomId, talkId]);
+
+  const { set: setFlyout } = useContextFlyout();
+  useEffect(() => {
+    if (!visible) setFlyout(null);
+  }, [setFlyout, visible]);
+  useEffect(() => {
+    setFlyout(null);
+  }, [key, setFlyout]);
 
   // 대화에서 고른 목표는 읽던 대화를 두고 오른쪽 칸에 펼친다.
   const here = useMemo<InPlaceNavigation>(() => ({
@@ -163,8 +187,27 @@ function SideTalk({ view, commodoreId, request, language, visible, navigation, p
     openCommodore: navigation.openPerson,
     openTaskforce: navigation.openRoom,
   }), [navigation]);
+  const outerPanelHost = useContext(CommodorePanelHostContext);
+  // 오른쪽 칸은 옆 패널의 본체라 레일의 활동·목표 카드로 닫지 않는다. 좁은 화면에서 덮여 있을 때만 눌러 드러낸다.
+  const talkPanelHost = useMemo<CommodorePanelHost | null>(() => outerPanelHost ? {
+    ...outerPanelHost,
+    open: !covers,
+    setOpen: (next) => {
+      if (!next) return;
+      if (covers) navigation.closeLeft();
+      else if (objectiveId !== null) navigation.openDetail(objectiveId);
+    },
+  } : null, [covers, navigation, objectiveId, outerPanelHost]);
   const outer = useContext(AdmiralNavigationContext);
-  const links = useMemo<AdmiralNavigationOverrides>(() => ({ ...outer, openObjective: (id) => navigation.openDetail(id) }), [navigation, outer]);
+  const links = useMemo<AdmiralNavigationOverrides>(() => ({
+    ...outer,
+    openObjective: (id) => navigation.openDetail(id),
+    activityPanel: {
+      open: !covers,
+      toggle: () => { if (covers) navigation.closeLeft(); },
+      setOpen: (next) => { if (next && covers) navigation.closeLeft(); },
+    },
+  }), [covers, navigation, outer]);
 
   const afterComposition = useAfterComposition(column);
   const flight = useRef<((source: Element | null) => void) | null>(null);
@@ -177,54 +220,56 @@ function SideTalk({ view, commodoreId, request, language, visible, navigation, p
   return (
     <InPlaceNavigationContext.Provider value={here}>
       <AdmiralNavigationContext.Provider value={links}>
-        <div ref={setColumn} className="desktop-side-talk companion-chat-body conversation-column companion-admiral has-partner has-avatar-header" style={accent ?? undefined}>
-          <FleetAvatarScope>
-            <CompanionPartnerHeader
-              language={language}
-              partnerId={partnerId}
-              partners={partners}
-              commander={commander}
-              backToFlow={false}
-              flightRef={flight}
-              session={session}
-              memberSessions={roomId === null ? undefined : memberSessions}
-              admiralFace={readAdmiralFace(snap)}
-              admiralWaiting={admiralWaiting}
-              onPick={pick}
-              onBack={ignore}
-            />
-          </FleetAvatarScope>
-          <ContextRailHost scope={rail} headerSessionId={session.id} hidden>
-            <ConversationDockHost.Provider value={column}>
-              <PanelFadeSwitch>
-                <MachineScope key={key} machine={machine}>
-                  {objectiveId !== null ? (
-                    <CommanderBody objectiveId={objectiveId} commodoreId={commander?.commodoreId ?? null} language={language} onGone={navigation.closeLeft} />
-                  ) : (
-                    <div className="conversation-body is-surface">
-                      {talking ? (
-                        <CompanionNoticeCards
-                          approvals={admiral ? approvals.items : ownApprovals}
-                          onApprovalAnswered={answered}
-                          launches={admiral ? launches.length : 0}
-                          reviews={admiral ? reviews.items : []}
-                          onReviewFold={admiral ? reviewFold.setFolded : undefined}
-                          focus={noticeFocus}
-                          folded={admiral && reviewFold.folded}
-                          language={language}
-                          openObjective={(objective) => navigation.openDetail(objective.id)}
-                        />
-                      ) : null}
-                      {admiral ? <AdmiralConversationBody language={language} directAsks={directAsks} />
-                        : view.kind === "room" ? <RoomBody id={view.id} seq={view.seq} language={language} navigation={navigation} />
-                        : talkId !== null ? <CommodoreBody commodoreId={talkId} request={request} language={language} navigation={navigation} /> : null}
-                    </div>
-                  )}
-                </MachineScope>
-              </PanelFadeSwitch>
-            </ConversationDockHost.Provider>
-          </ContextRailHost>
-        </div>
+        <CommodorePanelHostContext.Provider value={talkPanelHost}>
+          <div ref={setColumn} className="desktop-side-talk companion-chat-body conversation-column companion-admiral has-partner has-avatar-header" style={accent ?? undefined}>
+            <FleetAvatarScope>
+              <CompanionPartnerHeader
+                language={language}
+                partnerId={partnerId}
+                partners={partners}
+                commander={commander}
+                backToFlow={false}
+                flightRef={flight}
+                session={session}
+                memberSessions={roomId === null ? undefined : memberSessions}
+                admiralFace={readAdmiralFace(snap)}
+                admiralWaiting={admiralWaiting}
+                onPick={pick}
+                onBack={ignore}
+              />
+            </FleetAvatarScope>
+            <ContextRailHost scope={rail} headerSessionId={objectiveId === null ? session.id : undefined}>
+              <ConversationDockHost.Provider value={column}>
+                <PanelFadeSwitch>
+                  <MachineScope key={key} machine={machine}>
+                    {objectiveId !== null ? (
+                      <CommanderBody objectiveId={objectiveId} commodoreId={commander?.commodoreId ?? null} language={language} onGone={navigation.closeLeft} />
+                    ) : (
+                      <div className="conversation-body is-surface">
+                        {talking ? (
+                          <CompanionNoticeCards
+                            approvals={admiral ? approvals.items : ownApprovals}
+                            onApprovalAnswered={answered}
+                            launches={admiral ? launches.length : 0}
+                            reviews={admiral ? reviews.items : []}
+                            onReviewFold={admiral ? reviewFold.setFolded : undefined}
+                            focus={noticeFocus}
+                            folded={admiral && reviewFold.folded}
+                            language={language}
+                            openObjective={(objective) => navigation.openDetail(objective.id)}
+                          />
+                        ) : null}
+                        {admiral ? <AdmiralConversationBody language={language} directAsks={directAsks} />
+                          : view.kind === "room" ? <RoomBody id={view.id} seq={view.seq} language={language} navigation={navigation} />
+                          : talkId !== null ? <CommodoreBody commodoreId={talkId} request={request} language={language} navigation={navigation} /> : null}
+                      </div>
+                    )}
+                  </MachineScope>
+                </PanelFadeSwitch>
+              </ConversationDockHost.Provider>
+            </ContextRailHost>
+          </div>
+        </CommodorePanelHostContext.Provider>
       </AdmiralNavigationContext.Provider>
     </InPlaceNavigationContext.Provider>
   );
@@ -302,7 +347,6 @@ function CommanderBody({ objectiveId, commodoreId, language, onGone }: {
       objectiveRecordKinds={objectiveRecordKinds}
       onClose={onGone}
       browserSurfaceOpen={false}
-      suppressContextRail
       tools={noTools}
     />
   ) : (

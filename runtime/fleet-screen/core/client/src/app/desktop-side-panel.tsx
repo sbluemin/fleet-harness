@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createPortal } from "react-dom";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { plainRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
-import { popupSurfaces } from "@fleet-console/ui/popup-layer";
+import { popupSurfaces, usePopupLayer } from "@fleet-console/ui/popup-layer";
 import type { CompanionSidePanelOwner, CompanionSideTalkTarget, ScreenWindowHost } from "../../../../slots/index.js";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
@@ -46,7 +46,7 @@ const LEFT_WIDTH_SPEC: ColumnSplitWidthSpec = {
 /** 숨어 있던 창이 화면에 오르기를 기다리는 한도. 먼저 움직이면 나오는 앞부분이 보이지 않는다. */
 const SHOW_LIMIT_MS = 400;
 /** 입력창에서 펼친 목록과 메뉴, 떠 있는 상세. 열려 있으면 Esc는 그것들의 몫이다. */
-const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], [data-modal-open=\"true\"]";
+const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly:not([inert]), .avatar-context-surface:not([inert]), .companion-partner-list[data-open], [data-modal-open=\"true\"]";
 const NO_TALK: DesktopTalkRequest = { seq: 0 };
 
 /** 주인과 말하는 자리. 꺼낸 단체방이 주인이면 그 방이다. */
@@ -205,7 +205,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
       panel: createGlide([{
         element: () => boxRef.current,
         at: (value) => ({
-          transform: value === 1 ? "none" : `translate3d(${(1 - value) * (geometry.current.panelWidth + 24)}px, 0, 0)`,
+          transform: value === 1 ? "none" : `translate3d(${(1 - value) * (geometry.current.panelWidth + 40)}px, 0, 0)`,
           opacity: clampUnit(value * 3.3),
         }),
       }], { surface: () => boxRef.current, onSettled: settled }),
@@ -213,7 +213,9 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
       left: createGlide([
         { element: () => leftRef.current, at: (value) => ({ transform: `translate3d(${(1 - value) * geometry.current.leftWidth}px, 0, 0)`, opacity: 1 }) },
         { element: () => curtainRef.current, at: (value) => ({ transform: `translate3d(${(value - 1) * geometry.current.leftWidth}px, 0, 0)` }) },
-        { element: () => edgeRef.current, at: (value) => ({ transform: `translate3d(${-value * geometry.current.leftWidth}px, 0, 0)` }) },
+        { element: () => edgeRef.current, at: (value) => ({
+          transform: `translate3d(${geometry.current.covers ? Math.min(0, geometry.current.panelWidth - value * geometry.current.leftWidth) : -value * geometry.current.leftWidth}px, 0, 0)`,
+        }) },
       ], { surface: () => leftRef.current, onSettled: settled }),
     };
   });
@@ -243,6 +245,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     const rects = gone ? [] : [
       ...reach > 0 ? dip(area.width - reach, 0, area.width, area.height) : [],
       ...popupSurfaces(popupRoot).flatMap((element) => {
+        if (element instanceof HTMLElement && element.style.visibility === "hidden") return [];
         const { left: x, top, right, bottom } = element.getBoundingClientRect();
         return dip(x, top, Math.min(right, area.width), Math.min(bottom, area.height));
       }),
@@ -346,15 +349,33 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
     glides.left.refresh();
     if (glides.panel.target() === 1) tell();
   }, [areaWidth, covers, glides, leftWidth, panelWidth, resizing, tell]);
+  const popupLayer = usePopupLayer();
+  const wasLeftOpen = useRef(leftOpen);
+  useEffect(() => {
+    const closedLeft = wasLeftOpen.current && !leftOpen;
+    wasLeftOpen.current = leftOpen;
+    if (!open || closedLeft) popupLayer?.dismissAllLayers();
+  }, [leftOpen, open, popupLayer]);
+
   useEffect(() => {
     if (!open) return undefined;
     let frame = 0;
     const later = (): void => { frame ||= requestAnimationFrame(() => { frame = 0; if (glides.panel.target() === 1) tell(); }); };
-    const popups = new MutationObserver(later);
-    if (popupRoot) popups.observe(popupRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
+    const watchPopups = (): void => {
+      sizes?.disconnect();
+      for (const surface of popupSurfaces(popupRoot)) sizes?.observe(surface);
+      later();
+    };
+    const popups = new MutationObserver(watchPopups);
+    if (popupRoot) {
+      popups.observe(popupRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+      watchPopups();
+    }
     globalThis.addEventListener("resize", later);
     return () => {
       popups.disconnect();
+      sizes?.disconnect();
       globalThis.removeEventListener("resize", later);
       cancelAnimationFrame(frame);
     };
@@ -508,6 +529,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               data-testid="desktop-side-panel"
               data-owner={key}
               data-left={view?.kind}
+              data-left-shown={heldView !== null || undefined}
               data-covers={covers || undefined}
               style={{ visibility: "hidden", width: panelWidth || undefined, "--desktop-left-width": `${leftWidth}px` } as React.CSSProperties}
               onPointerDownCapture={(event) => { if (event.button === 0 && event.target instanceof Element && event.target.closest(".column-split-divider")) setResizing(true); }}
@@ -516,7 +538,7 @@ function SidePanel({ owner, shown, talk, open, veiled, root, popupRoot, host, on
               <div ref={leftRef} className="desktop-side-left" inert={!leftOpen || undefined} style={{ visibility: "hidden" }}>
                 <div ref={curtainRef} className="desktop-side-curtain">
                   <div className="desktop-side-chat">
-                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={ownerId ?? null} request={request} language={language} visible={open && view !== null} navigation={talkNavigation} /> : null}
+                    {heldView ? <DesktopSideTalk view={heldView} commodoreId={ownerId ?? null} ownerRoomId={roomId} covers={covers} request={request} language={language} visible={open && view !== null} navigation={talkNavigation} /> : null}
                     <button type="button" className="commodore-objective-panel-close-btn desktop-side-close" aria-label={closeLabel} title={closeLabel} data-testid="desktop-side-left-close" onClick={closeLeft}>
                       <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
                     </button>

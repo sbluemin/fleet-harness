@@ -364,7 +364,11 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
           id={taskforceId}
           language={language}
           onOpenCommodore={(member) => { close(); onOpenCommodore(member); }}
-          onOpenObjective={(member, objectiveId) => { close(); openCommanderConversation(member, objectiveId); }}
+          onOpenObjective={(member, objectiveId) => {
+            close();
+            if (panelHost) panelHost.openObjective(objectiveId, member);
+            else openCommanderConversation(member, objectiveId);
+          }}
         />
       ),
     };

@@ -30,10 +30,44 @@
 .desktop-side-owner {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 2;
   display: flex;
+  overflow: hidden;
   background: var(--canvas-abyss);
   border-left: 1px solid var(--hairline);
+}
+
+.desktop-side-panel:not([data-left-shown]) > .desktop-side-owner {
+  border-left: 0;
+  border-radius: 18px 0 0 18px;
+}
+
+.desktop-side-owner::after,
+.desktop-side-left::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-right: 0;
+  border-radius: inherit;
+  box-shadow: inset 1px 0 0 rgb(255 255 255 / 6%), inset 0 1px 0 rgb(255 255 255 / 8%);
+  pointer-events: none;
+}
+
+.desktop-side-panel[data-left-shown] > .desktop-side-owner::after {
+  border-left: 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+
+:root[data-theme="light"] .desktop-side-owner::after,
+:root[data-theme="light"] .desktop-side-left::after {
+  border-color: rgb(0 0 0 / 12%);
+  box-shadow: inset 1px 0 0 rgb(255 255 255 / 72%), inset 0 1px 0 rgb(255 255 255 / 75%);
+}
+
+:root[data-theme="light"] .desktop-side-panel[data-left-shown] > .desktop-side-owner::after {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 75%);
 }
 
 /* 폭은 콘솔 패널이 정한다. 두 주인이 겹쳐 바뀌는 동안에도 저마다의 폭을 오른쪽 끝에 맞춘다. */
@@ -53,26 +87,33 @@
 .desktop-side-edge {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 16px;
-  box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 42%);
+  z-index: 0;
+  width: 48px;
+  border-radius: 18px 0 0 18px;
+  box-shadow: -2px 0 8px rgb(0 0 0 / 32%), -12px 0 28px -4px rgb(0 0 0 / 48%);
+  pointer-events: none;
   will-change: transform;
 }
 
-:root[data-theme="light"] .desktop-side-edge { box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 16%); }
+:root[data-theme="light"] .desktop-side-edge {
+  box-shadow: -2px 0 8px rgb(0 0 0 / 10%), -10px 0 24px -4px rgb(0 0 0 / 20%);
+}
 
 /* 왼쪽 칸. 오른쪽 칸 뒤에서 드러나며, 드러나는 동안 글줄이 다시 나뉘지 않게 폭을 지킨다. */
 .desktop-side-left {
   position: absolute;
   inset: 0 100% 0 auto;
+  z-index: 1;
   width: var(--desktop-left-width, 560px);
   overflow: hidden;
+  border-radius: 18px 0 0 18px;
   background: var(--canvas-abyss);
   will-change: transform;
 }
 
 /* 화면이 좁으면 오른쪽 칸을 덮는다. */
-.desktop-side-panel[data-covers] > .desktop-side-left { right: 0; z-index: 2; }
-.desktop-side-panel[data-covers] > .desktop-side-edge { left: 100%; z-index: 2; }
+.desktop-side-panel[data-covers] > .desktop-side-left { right: 0; z-index: 3; }
+.desktop-side-panel[data-covers] > .desktop-side-edge { z-index: 2; }
 
 .desktop-side-curtain {
   position: absolute;
@@ -88,13 +129,14 @@
   display: flex;
   width: 100%;
   container: console-area companion-chat / size;
+  --console-vw: 1cqi;
   --admiral-chat-vh: 1cqh;
 }
 
 /* 맨 왼쪽 끝. 평소에는 보이지 않고, 올리거나 끌 때 콘솔의 구분선처럼 드러난다. */
 .desktop-side-left > .desktop-side-left-divider {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 18px auto 18px 0;
   z-index: 9;
   background: transparent;
 }

@@ -161,7 +161,7 @@ const SIDE_PANEL_POLL_MS = 32;
 const SIDE_PANEL_IDLE_POLL_MS = 120;
 const SIDE_PANEL_IDLE_AFTER_MS = 1_500;
 /** Windows는 창 모양 밖의 그림도 자른다. 옆 패널의 그림자가 번지는 폭이다. */
-const SIDE_PANEL_SHADOW = 16;
+const SIDE_PANEL_SHADOW = 32;
 /** Windows에서 배율이 바뀐 뒤 WM_DPICHANGED가 창 크기를 덮어쓰는지 다시 확인하는 시점(ms). */
 const WINDOWS_DISPLAY_SETTLE_DELAYS_MS = [150, 450] as const;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
@@ -1105,8 +1105,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 퀵 입력과 갑판이 물러나도 투명한 창을 남길 까닭. */
   const panelStays = (): boolean => sidePanelUp() || flowPopupUp();
 
-  /** Windows에서 말풍선 사이의 빈 곳 클릭을 아래 앱으로 넘기려고 커서를 살핀다. */
-  const winNeedsHitPoll = (): boolean => !flowPopup && talk.form === "quick" && quickBubbles.length > 0;
+  /** Windows에서 말풍선 사이 빈 곳과 옆 패널 그림자 자리의 클릭을 아래 앱·캐릭터로 넘기려고 커서를 살핀다. */
+  const winNeedsHitPoll = (): boolean => !flowPopup && ((talk.form === "quick" && quickBubbles.length > 0) || sidePanel !== null);
 
   /** 패널에서는 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
   const applyChatHits = (reason: "layout" | "poll" = "layout"): void => {
@@ -1116,6 +1116,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const pollHits = winNeedsHitPoll();
       const cursor = pollHits ? deps.displays.getCursorScreenPoint?.() : undefined;
       if (pollHits && cursor) {
+        if (cursor.x !== sidePanelCursor.x || cursor.y !== sidePanelCursor.y) sidePanelCursor = { x: cursor.x, y: cursor.y, movedAt: now() };
         const passes = !isPointInChatHit(cursor.x, cursor.y);
         if (passes !== chatPassthrough) {
           chatPassthrough = passes;
@@ -2260,7 +2261,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 하나가 다 물러났다. 남은 것이 없으면 창을 거두고, 있으면 누를 수 있는 자리만 줄인다. */
   const settlePanel = (): void => {
     if (!chatOpen && !panelStays() && deckFoldTimer === null && foldTimer === null && quickFoldTimer === null) hideChatWindow();
-    else applyChatHits();
+    else startChatHits();
   };
 
   /** 옆 패널은 오래 켜 두고 여러 앱을 오간다. 열 때의 앱을 기억하지 않고, 닫는 지금 마지막에 쓰던 앱을 물어 돌아간다. */
