@@ -13,6 +13,7 @@ import { WorldIcon } from "./world-icons.js";
 import { WorldMaterialArt } from "./world-material-art.js";
 import { useWorldPanelDismiss } from "./world-panel-controls.js";
 import { PropArt } from "./world-prop-art.js";
+import { useSupplyOpening } from "./world-supply-opening.js";
 import "./world-supply-box.css";
 
 interface Props {
@@ -50,14 +51,17 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   const [receipt, setReceipt] = useState<WorldBoxReceipt | null>(null);
   // A committed opening may reach us through the state refresh or live event after a lost response.
   const [unconfirmed, setUnconfirmed] = useState<{ opened: number; count: number } | null>(null);
-  const result = receipt ?? (unconfirmed && savedReceipt(collection, unconfirmed));
+  const opening = useSupplyOpening(panel, !!receipt, reducedMotion);
+  const busy = pending || !!opening.phase;
+  const result = opening.phase === "rattle" ? null : receipt ?? (unconfirmed && savedReceipt(collection, unconfirmed));
   const batch = Math.min(count, WORLD_BOX_BATCH);
   const canOpenAll = count > 1 && (count <= WORLD_BOX_BATCH || collection.lastBulkReceipt !== undefined);
   const pool = getWorldBlueprintPool(owned);
   useWorldPanelDismiss(true, panel, backdrop, () => { if (!pending) onClose(); });
 
   async function open(amount: number) {
-    if (pending || amount > count) return;
+    if (busy || result || amount > count) return;
+    opening.start(count);
     setPending(true);
     setError("");
     const action = { count: amount, opened: collection.opened };
@@ -67,10 +71,12 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
         setReceipt(response.receipt ?? summarizeWorldBoxes(response.drops!));
         return;
       }
+      opening.stop();
       const stale = !response.applied && (response.reason === "stale_collection" || response.reason === "insufficient_items");
       if (!stale) setUnconfirmed(action);
       setError(t(stale ? "theWorld.supply.changed" : "theWorld.supply.failed"));
     } catch {
+      opening.stop();
       setUnconfirmed(action);
       setError(t("theWorld.supply.failed"));
     } finally {
@@ -111,15 +117,23 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
     );
   }
 
-  const dustLine = (entries: Readonly<Record<string, number>>) =>
+  const itemLine = (entries: Readonly<Record<string, number>>) =>
     Object.entries(entries).map(([id, quantity]) => `${name(id)} ×${quantity}`).join(" · ");
+
+  const announcement = result && !busy ? [
+    t("theWorld.supply.opened", { count: result.count }),
+    itemLine(result.materials), itemLine(result.fragments),
+    result.dust && t("theWorld.supply.dust", { count: result.dust }),
+  ].filter(Boolean).join(" · ") : "";
 
   return (
     <div className="the-world-panel-backdrop" ref={backdrop}
       onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
       <section className="the-world-panel the-world-supply" ref={panel} role="dialog" data-compact={!result && !oddsOpen}
-        aria-modal="true" aria-label={t("theWorld.supply.title")} data-reduced={reducedMotion}>
+        onClick={opening.phase ? opening.stop : undefined}
+        aria-modal="true" aria-label={t("theWorld.supply.title")} data-reduced={reducedMotion} data-opening={opening.phase}>
         <div className="the-world-crest" aria-hidden="true" />
+        <span className="the-world-supply-summary" role="status" aria-atomic="true">{announcement}</span>
         <header>
           <WorldIcon name="crate" size={22} tone="amber" />
           <h2>{t("theWorld.supply.title")}</h2>
@@ -127,12 +141,18 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
             <WorldIcon name="close" size={18} />
           </button>
         </header>
-        <div className="the-world-supply-body" key={result ? "receipt" : "odds"}>
+        <div className="the-world-supply-body" inert={busy} key={result ? "receipt" : "odds"}>
           <div className="the-world-supply-hero">
-            <div className="the-world-supply-art" data-open={!!result} aria-hidden="true" />
-            <strong aria-live="polite">{result
+            <div className="the-world-supply-art" data-open={!!result} aria-hidden="true">
+              {opening.phase === "reveal" && <div className="the-world-supply-burst">
+                {Array.from({ length: 16 }, (_, i) => <i key={i} style={{
+                  rotate: `${i * 22.5}deg`, animationDelay: `${140 + i % 3 * 40}ms`,
+                }} />)}
+              </div>}
+            </div>
+            <strong>{result
               ? t("theWorld.supply.opened", { count: result.count })
-              : t("theWorld.supply.waiting", { count })}</strong>
+              : t("theWorld.supply.waiting", { count: opening.initialCount ?? count })}</strong>
             {!result && (
               <button type="button" aria-expanded={oddsOpen} onClick={() => setOddsOpen(visible => !visible)}>
                 {t(oddsOpen ? "theWorld.supply.hideOdds" : "theWorld.supply.showOdds")}
@@ -149,14 +169,14 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
             </>}
           </div>
           {result ? (
-            <div className="the-world-supply-list" role="status">
+            <div className="the-world-supply-list">
               {Object.keys(result.materials).length > 0 && <><h3>{t("theWorld.supply.materials")}</h3>{items(result.materials)}</>}
               {Object.keys(result.fragments).length > 0 && <><h3>{t("theWorld.supply.fragments")}</h3>{items(result.fragments)}</>}
               {result.dust > 0 && (
                 <div className="the-world-supply-dust">
                   <h3><WorldIcon name="sparkle" size={19} tone="amber" />{t("theWorld.supply.dust", { count: result.dust })}</h3>
-                  {Object.keys(result.duplicates).length > 0 && <p><b>{t("theWorld.supply.duplicates")}</b> {dustLine(result.duplicates)}</p>}
-                  {Object.keys(result.overflow).length > 0 && <p><b>{t("theWorld.supply.overflow")}</b> {dustLine(result.overflow)}</p>}
+                  {Object.keys(result.duplicates).length > 0 && <p><b>{t("theWorld.supply.duplicates")}</b> {itemLine(result.duplicates)}</p>}
+                  {Object.keys(result.overflow).length > 0 && <p><b>{t("theWorld.supply.overflow")}</b> {itemLine(result.overflow)}</p>}
                 </div>
               )}
             </div>
@@ -178,8 +198,8 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
         </div>
         {error && !result && <p role="alert">{error}</p>}
         <footer>
-          {result && count > 0 && <button type="button" disabled={pending} onClick={showOdds}>{t("theWorld.supply.odds")}</button>}
-          {count > 0 && !result && !pending && <>
+          {result && !busy && count > 0 && <button type="button" onClick={showOdds}>{t("theWorld.supply.odds")}</button>}
+          {count > 0 && !result && !busy && <>
             {batch > 1 && <button type="button" onClick={() => void open(1)}>{t("theWorld.supply.open", { count: 1 })}</button>}
             {canOpenAll && count > batch && (
               <button type="button" onClick={() => void open(batch)}>{t("theWorld.supply.open", { count: batch })}</button>
@@ -188,9 +208,11 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
               {canOpenAll ? t("theWorld.supply.openAll", { count }) : t("theWorld.supply.open", { count: batch })}
             </button>
           </>}
-          {pending && <span role="status">{t("theWorld.supply.busy")}</span>}
-          {count === 0 && !result && !pending && <span>{t("theWorld.supply.empty")}</span>}
-          {(result || count === 0) && !pending && <button type="button" className="is-primary" onClick={onClose}>{t("theWorld.supply.done")}</button>}
+          {opening.phase ? (
+            <button type="button" autoFocus>{t("theWorld.supply.skip")}</button>
+          ) : pending && <span>{t("theWorld.supply.busy")}</span>}
+          {count === 0 && !result && !busy && <span>{t("theWorld.supply.empty")}</span>}
+          {(result || count === 0) && !busy && <button type="button" className="is-primary" autoFocus onClick={onClose}>{t("theWorld.supply.done")}</button>}
         </footer>
       </section>
     </div>
