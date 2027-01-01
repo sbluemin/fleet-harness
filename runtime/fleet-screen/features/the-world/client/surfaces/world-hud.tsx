@@ -190,6 +190,7 @@ export interface WorldHudProps {
   readonly onSelectWeather?: ((mode: WorldWeatherMode) => void) | undefined;
   readonly timeMode?: WorldTimeMode | undefined;
   readonly onSelectTimeMode?: ((mode: WorldTimeMode) => void) | undefined;
+  readonly onOpenVillageTool?: ((id: "animal-friends" | "village-decor") => void) | undefined;
   readonly onOpenCustomizer?: (() => void) | undefined;
   readonly onTriggerEmote?: ((emote: WorldPlayerEmote) => void) | undefined;
   readonly onToggleControlsGuide?: (() => void) | undefined;
@@ -262,6 +263,7 @@ export const WorldHud = memo(function WorldHud({
   timeMode: timeModeProp,
   onSelectTimeMode,
   onOpenCustomizer,
+  onOpenVillageTool,
   onTriggerEmote: _onTriggerEmote,
   onToggleControlsGuide,
   controlsGuideOpen = false,
@@ -910,6 +912,19 @@ export const WorldHud = memo(function WorldHud({
                     <WorldIcon name="hat" size={14} tone="amber" />
                     <span className="the-world-tools-item-label">{t("theWorld.hud.lookLabel")}</span>
                   </button>
+                  {onOpenVillageTool && (["village-decor", "animal-friends"] as const).map(id => (
+                    <button type="button" key={id} className="the-world-tools-item" onClick={() => {
+                      if (!guardDrawerDraftBeforeSwitch()) return;
+                      closeAllPopovers();
+                      playDistrictSelect();
+                      onOpenVillageTool(id);
+                    }}>
+                      <WorldIcon name={id === "village-decor" ? "tool" : "leaf"} size={14} tone="teal" />
+                      <span className="the-world-tools-item-label">{id === "village-decor"
+                        ? locale === "en" ? "Village decor" : "마을 꾸미기"
+                        : locale === "en" ? "Animal friends" : "동물 친구"}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
 

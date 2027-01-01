@@ -171,7 +171,7 @@ export interface WorldRidePose {
   readonly speed: number;
   readonly roll?: number | undefined;
   readonly pitch?: number | undefined;
-  readonly playerPose?: "sit" | "idle" | "fly" | undefined;
+  readonly playerPose?: "sit" | "idle" | "fly" | "walk" | undefined;
   /** 하늘을 나는 탈것. 제독 발밑의 빛과 그림자를 끄고, 실제 땅에서 떨어진 높이로 그린다. */
   readonly airborne?: boolean | undefined;
   readonly camera?: WorldRideCameraSpec | undefined;
@@ -288,6 +288,7 @@ export function resolveActivitySpotWorldPos(
 }
 
 export interface WorldActivityQueryContext {
+  readonly nearbyAnimal?: import("../engine/scene/scene-fauna-models.js").Animal | null | undefined;
   readonly playerX: number;
   readonly playerZ: number;
   readonly currentRegionId: WorldRegionId | null;
@@ -352,7 +353,7 @@ export interface WorldMonggleSeatPose {
   readonly roll?: number | undefined;
   readonly pitch?: number | undefined;
   /** 이모트를 재생하지 않을 때의 자세. 기본 `sit`. */
-  readonly pose?: "sit" | "idle" | "cheer" | undefined;
+  readonly pose?: "sit" | "idle" | "cheer" | "walk" | undefined;
 }
 
 export interface WorldMonggleLease {
@@ -482,6 +483,7 @@ export interface WorldChallengeControls {
 }
 
 export interface WorldActivityActionContext extends WorldActivityQueryContext {
+  readonly village?: import("../engine/scene/village-field.js").VillageActions | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly storage: WorldActivityStorage;
   readonly activeSeat: WorldSeatSpec | null;
@@ -516,6 +518,7 @@ export interface WorldActivityOverlayProps {
 }
 
 export interface WorldActivityEngineContext {
+  readonly village?: import("../engine/scene/village-field.js").VillageField | undefined;
   readonly activityId: string;
   readonly challenge: WorldChallengeControls;
   readonly assets: WorldAssetRegistry;

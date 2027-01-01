@@ -1264,6 +1264,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     const snapNow = getWorldStoreSnapshot();
     const activityQueryCtx: WorldActivityQueryContext = {
+      nearbyAnimal: runtimeRef.current?.village?.nearby,
       playerX: px,
       playerZ: pz,
       currentRegionId: runtimeRef.current?.getCurrentRegionId() ?? null,
@@ -2526,7 +2527,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.debugPopoverOpen
     || store.selectedDistrictId !== null
     || pondViewOpen
-    || activeActivitySession !== null;
+    || (activeActivitySession !== null && activeActivityRideId !== "village-relay");
 
   const standupChatActive = store.standupOpen && store.interactionMode !== "closed";
   useEffect(() => {
@@ -4114,6 +4115,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return {
         playerX: curPos.x,
         playerZ: curPos.z,
+        village: rt?.village ? {
+          field: rt.village,
+          pick: rt.pickVillageGround,
+          visit: (point, label, target) => {
+            handleCloseActivityOverlay();
+            handleWarpTo(point.x, point.z, label, { exactLanding: true, lookAtX: target.x, lookAtZ: target.z });
+          },
+        } : undefined,
         currentRegionId: rt?.getCurrentRegionId() ?? null,
         timeMode: snapNow.timeMode,
         nightFactor: rt?.getNightFactor() ?? 0,
@@ -4156,6 +4165,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       activeAmbientSoundId,
       deps,
       handleCloseActivityOverlay,
+      handleWarpTo,
       handleSelectActivityAmbientSound,
       handleSetActivityCameraOverride,
       handleSetActivitySeat,
@@ -7317,6 +7327,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   </span>
                 </button>
               ) : activeInteractTarget === "paradeBell" ? (
+                <>
                 <button
                   type="button"
                   className="the-world-field-review-chip is-ask"
@@ -7326,6 +7337,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <WorldIcon name="bell" size={12} tone="amber" />
                   <span className="the-world-field-review-chip-label">{t("theWorld.bell.prompt")}</span>
                 </button>
+                <button type="button" className="the-world-field-review-chip is-review"
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={() => buildActivityActionContext("village-relay", "bell").openOverlay()}>
+                  <WorldIcon name="baton" size={13} tone="cerulean" />
+                  <span>{locale === "en" ? "Relay" : "이어달리기"}</span>
+                </button>
+                </>
               ) : activeInteractTarget === "guildHall" ? (
                 <button
                   type="button"
@@ -7798,6 +7816,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onChatCinemaSpotlight={handleChatCinemaSpotlight}
             onToggleBgm={handleToggleBgm}
             onOpenAdmiralCustomizer={handleOpenAdmiralCustomizer}
+            onOpenVillageTool={id => {
+              if (store.overviewMode || activeActivityRideId || activeActivitySession || effectiveSeat) {
+                pushToast(locale === "en" ? "Return to the ground first." : "먼저 땅에 내려와 주세요.");
+                return;
+              }
+              buildActivityActionContext(id, "tools").openOverlay();
+            }}
             onOpenCustomizer={handleOpenAdmiralCustomizer}
             onTriggerEmote={handleTriggerEmote}
             onToggleControlsGuide={handleToggleControlsGuide}

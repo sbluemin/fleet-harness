@@ -1,0 +1,98 @@
+.the-world-fair {
+  position: absolute;
+  z-index: 22;
+  inset: 0 0 0 var(--world-sidebar-inset, 0px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: auto;
+  padding: 18px 18px 74px;
+}
+.the-world-fair .the-world-fair-sheet {
+  position: relative;
+  width: min(100%, 430px);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--space-4);
+  font: var(--weight-medium) var(--t-md)/1.45 var(--font-ui);
+  gap: var(--space-3);
+  word-break: keep-all;
+}
+.the-world-fair.is-decor,
+.the-world-fair.is-friends {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding-top: 72px;
+}
+.the-world-fair.is-decor .the-world-fair-sheet,
+.the-world-fair.is-friends .the-world-fair-sheet {
+  width: min(100%, 332px);
+}
+.the-world-fair .the-world-decor-ground {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: copy;
+}
+.the-world-fair-sheet :is(header, .the-world-fair-row) {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.the-world-fair-sheet header button:last-child { margin-inline-start: auto; }
+.the-world-fair-sheet header strong { font-size: var(--t-lg); }
+.the-world-fair-sheet header button:first-child { min-width: 0; max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.the-world-fair-sheet :is(button, input) {
+  min-height: 34px;
+  font: inherit;
+  color: inherit;
+  background: var(--world-read-chip, var(--surface-glass));
+  border: 1px solid var(--world-read-border, var(--surface-rim));
+  border-radius: var(--radius-md);
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.the-world-fair-sheet input { min-width: 0; flex: 1; cursor: text; }
+.the-world-fair-sheet button:disabled { opacity: .6; cursor: default; }
+.the-world-fair-sheet button:is(:hover, :focus-visible):enabled,
+.the-world-fair-sheet input:focus-visible {
+  background: var(--world-read-chip-hover, var(--wash-hover));
+}
+.the-world-fair-sheet button[aria-pressed=true] {
+  box-shadow: var(--world-modal-pill-active-shadow, var(--shadow-soft));
+  background: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 22%, var(--world-read-card, var(--surface-glass)));
+  font-weight: var(--weight-bold);
+}
+.the-world-fair-row button { flex: 1 0 auto; }
+.the-world-fair-sheet .the-world-fair-row button { font-size: var(--t-sm); }
+.the-world-fair-options {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.the-world-fair-options button { display: grid; text-align: start; gap: 2px; }
+.the-world-fair-sheet p, .the-world-fair-sheet small {
+  margin: 0;
+  color: var(--world-hud-ink-muted, var(--text-secondary));
+  font-size: var(--t-sm);
+}
+.the-world-fair-hearts {
+  color: var(--world-ink-rose, var(--coral));
+  font-size: var(--t-lg);
+  letter-spacing: 2px;
+}
+.the-world-fair-lane {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--t-sm);
+  --lane: var(--world-ink-cerulean, var(--aurora));
+}
+.the-world-fair-lane + .the-world-fair-lane { --lane: var(--world-ink-rose, var(--coral)); }
+.the-world-fair-lane progress { grid-column: 1 / -1; width: 100%; height: 8px; accent-color: var(--lane); }
+.the-world-fair-lane .is-running { color: var(--lane); font-weight: var(--weight-bold); }
+.the-world-fair-beat span { display: inline-block; margin-inline-end: 10px; }
+.the-world-fair-beat[aria-pressed=true] span { color: var(--world-ink-cerulean, var(--aurora)); }

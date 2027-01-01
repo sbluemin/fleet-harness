@@ -17,6 +17,7 @@ import { createSceneContext, initCoreState, mountSceneRoot, setupSceneRoot } fro
 import { initCustomizerState, setCustomizerFoliageClearance } from "./scene/scene-customizer-clearance.js";
 import { disposeScene } from "./scene/scene-dispose.js";
 import { initDynamicLayersState } from "./scene/scene-dynamic-layers.js";
+import { createVillageField } from "./scene/village-field.js";
 import { initFaunaState, setupFauna } from "./scene/scene-fauna.js";
 import { createFarTreeModels } from "./scene/scene-far-trees.js";
 import { initFlowerbedsState, setupFlowerbeds } from "./scene/scene-flowerbeds.js";
@@ -181,6 +182,7 @@ export function createMeadowScene(
   if (rangeSpanFor() !== undefined) ctx.range.farTreeModels = createFarTreeModels(ctx);
 
   return {
+    village: createVillageField(ctx),
     group: ctx.core.root,
     nightEffects: [ctx.ambient.fireflyInstanced, ctx.landmarks.lighthouseBeamPivot, ctx.core.dynamicTrophyGroup],
     streetlampAnchors: ctx.architecture.streetlampAnchors,
