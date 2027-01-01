@@ -98,6 +98,11 @@ export function addFramedWindow(ctx: SceneContext, b: InstancedBucketBuilder, wx
 export function addPicket(ctx: SceneContext, b: InstancedBucketBuilder, x: number, y: number, z: number, yaw: number): void {
   const { matWood, matWoodLight } = ctx.materials;
   b.addBox(matWood, [x, y + 0.33, z], [0.137, 0.728, 0.137], [0, yaw, 0]);
+  // 가로대 장부와 덮개 밑동은 같은 목재 상자 묶음에 넣는다.
+  for (const h of [0.28, 0.54]) {
+    b.addBox(matWood, [x, y + h, z], [0.154, 0.046, 0.046], [0, yaw, 0], { color: 0xab8566 });
+  }
+  b.addBox(matWoodLight, [x, y + 0.652, z], [0.157, 0.039, 0.158], [0, yaw, 0], { color: 0xffe5ab });
   // 덮개 아래쪽은 기둥 안에 묻혀 작은 박공만 보인다.
   b.addBox(matWoodLight, [x, y + 0.69, z], [0.119, 0.119, 0.165], [0, yaw, Math.PI / 4], { color: 0xdac4ad });
 }
@@ -111,8 +116,17 @@ export function addFenceRails(ctx: SceneContext, b: InstancedBucketBuilder, ax: 
   const pitch = Math.atan2(ay - by, span);
   const length = Math.hypot(span, by - ay);
   b.withFrame((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, yaw, 1, () => {
+    // 판자의 윗모서리를 한 단 깎고, 나뭇결을 따라 짙은 줄이 장부 사이에서 비스듬히 흐르게 한다.
+    const grain = hash2(ax, az);
     b.addBox(matWoodLight, [0, 0.28, 0], [0.075, 0.083, length], [pitch, 0, 0], { color: 0xe7d7c2 });
-    b.addBox(matWoodLight, [0, 0.54, 0], [0.082, 0.108, length], [pitch, 0, 0]);
+    b.addBox(matWoodLight, [0, 0.53, 0], [0.077, 0.088, length], [pitch, 0, 0]);
+    b.addBox(matWoodLight, [0, 0.577, 0], [0.068, 0.034, length], [pitch, 0, 0], { color: 0xffebb9 });
+    const offset = (grain - 0.5) * length * 0.35;
+    b.addBox(matWoodLight,
+      [0, 0.52 - offset * Math.sin(pitch), offset * Math.cos(pitch)],
+      [0.082, 0.011, length * (0.41 + grain * 0.23)],
+      [pitch + Math.atan2(0.014, length), 0, 0], { color: 0xb99376 },
+    );
   });
 }
 
