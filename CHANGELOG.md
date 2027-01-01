@@ -5,6 +5,26 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.397.0] - 2027-01-01
+
+### fleet-console
+
+#### Fixed
+- Fixed the large empty space in the Add machine and Connect to fleet windows.
+
+### fleet-desktop
+
+#### Changed
+- The Admiral now stays out on the desktop like Commodores even while Console or The World is open, and can be brought out or returned from the top avatar hover picker, avatar right-click menu, desktop right-click menu, or app menu/tray; existing users start with the Admiral out on the desktop unless previously hidden. Clicking a taken-out Admiral or Commodore on the desktop now opens Quick Input beside that avatar even while Console or a desktop center card is open, without closing or switching the open chat.
+- Unify desktop character hover chat controls into icon-only chips without text labels for the Admiral, Commodores, and rooms.
+- Allow dragging the left desktop pane down to the same avatar-only compact column as the Console window.
+- Dock the left and right desktop panes flush against their outer screen edges with squared outer corners, keeping rounded inner corners and the 10px top/bottom margin.
+
+#### Fixed
+- In your connected Chrome, a page script that waits forever in a background tab no longer leaves that tab stuck for later actions. Update Fleet Chrome in **Settings > Browser** to get this fix.
+- Commodores brought out to the Desktop now update immediately when their avatar changes, and show the updated look when recalled and brought back out.
+- Keep the Help submenu and app menu unclipped and clickable when opened from the left desktop pane, including when dragged to its avatar-only compact width.
+
 ## [1.396.1] - 2027-01-01
 
 ### fleet-desktop
