@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { MobileGlobalPluginsRow } from "../../../../../features/commodore/client/commodore-plugins.js";
 import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/models/client/models-page-nav.js";
 import { SettingsRow, SettingsToggle } from "../../../../../features/settings/client/preferences-context.js";
@@ -61,7 +62,7 @@ import "./mobile-settings-page.css";
 type MobileSectionId = SettingsSectionId;
 
 /** 상세 화면이 없는 목록 행의 id(팝업·시트·토글·정보). */
-type PopupRowId = "color-mode" | "font-scale" | "whatsnew" | "version" | "reduce-motion";
+type PopupRowId = "color-mode" | "font-scale" | "whatsnew" | "version" | "motion";
 
 interface MobileSettingsRow {
   readonly id: MobileSectionId | PopupRowId;
@@ -537,10 +538,19 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
     else if (where === "agent") agent.push(sectionRow(section, iconFor(section.sectionTitle)));
     else if (where === "use") use.push(sectionRow(section, iconFor(section.sectionTitle)));
   }
-  // 「가벼운 모션」은 겉모습 섹션을 숨겨도 폰에서 뜻이 있다 — 화면 묶음 끝의 토글 행(D42).
+  // 「움직임」은 겉모습 섹션을 숨겨도 폰에서 뜻이 있다 — 화면 묶음 끝에서 「언어」처럼 팝업으로 세 단계를 고른다.
   display.push({
-    id: "reduce-motion", title: t("settings.motion.light" as CoreMessageKey), value: null, icon: <MobileIcon name="spark" />,
-    toggle: { checked: displayState?.lightMotion === true, busy: displaySavingFields.has("lightMotion"), disabled: displayState === null, hint: t("settings.motion.lightHelp" as CoreMessageKey), onChange: (next) => { void setGlobalSettingsField("lightMotion", next); } },
+    id: "motion",
+    title: t("settings.motion.title" as CoreMessageKey),
+    value: displayState === null ? null : t(`settings.motion.${displayState.motion}` as CoreMessageKey),
+    valueInline: true,
+    icon: <MobileIcon name="spark" />,
+    keywords: ["motion", "smooth", "light", "default", "fps", "frame", "움직임", "부드럽게", "기본", "절약", "모션", "가벼운 모션", "프레임"],
+    act: displayState === null ? () => undefined : choose(t("settings.motion.title" as CoreMessageKey), displayState.motion, [
+      { value: "light", label: t("settings.motion.light" as CoreMessageKey), description: t("settings.motion.lightDesc" as CoreMessageKey) },
+      { value: "default", label: t("settings.motion.default" as CoreMessageKey), description: t("settings.motion.defaultDesc" as CoreMessageKey) },
+      { value: "smooth", label: t("settings.motion.smooth" as CoreMessageKey), description: t("settings.motion.smoothDesc" as CoreMessageKey) },
+    ], (next) => { void setGlobalSettingsField("motion", next as ConsoleMotionLevel); }),
   });
   agent.push({ id: "advanced", title: t("settings.core.advanced.label"), value: null, icon: <MobileIcon name="gate" /> });
   use.push(

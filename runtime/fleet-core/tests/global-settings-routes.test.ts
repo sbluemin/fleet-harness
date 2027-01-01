@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createGlobalSettingsRouter, createSettingsDocumentRouter, readExperimentSettings, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { migrateLegacyMotionLevel, type MotionSettingsEventPayload } from "@fleet-console/protocol/features/settings/shared/motion";
 import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
@@ -33,7 +34,7 @@ interface RouterHarnessOptions {
   readonly bodyNull?: boolean;
   readonly general?: ConsoleGeneralSettings;
   readonly quota?: ConsoleSettingsData["quota"];
-  readonly onMotionChanged?: (motion: { readonly lightMotion: boolean; readonly lowerUnfocusedFrameRate: boolean }) => void;
+  readonly onMotionChanged?: (motion: MotionSettingsEventPayload) => void;
   readonly onRemoteAccessChanged?: (change: { readonly previous: ConsoleGeneralSettings["remoteAccess"] & {}; readonly next: ConsoleGeneralSettings["remoteAccess"] & {} }) => void;
 }
 
@@ -430,21 +431,55 @@ describe("global settings routes", () => {
     expect(harness.writes[0]?.body).toMatchObject({ state: { avatarFuzz: 0.35 } });
   });
 
-  it("saves lightMotion and announces the change", async () => {
-    const rejected = createRouterHarness({ general: { lightMotion: true }, body: { lightMotion: "yes" } });
+  it("saves motion and announces the change (including legacy client compatibility)", async () => {
+    const rejected = createRouterHarness({ general: { motion: "light" }, body: { motion: "turbo" } });
     await rejected.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_light_motion" } });
+    expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_motion" } });
 
-    const motionEvents: Array<{ lightMotion: boolean; lowerUnfocusedFrameRate: boolean }> = [];
+    const rejectedLegacy = createRouterHarness({ general: { motion: "light" }, body: { lightMotion: "yes" } });
+    await rejectedLegacy.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(rejectedLegacy.writes[0]).toEqual({ status: 400, body: { error: "invalid_light_motion" } });
+
+    const motionEvents: Array<{ motion: string; lightMotion: boolean; lowerUnfocusedFrameRate: boolean }> = [];
     const harness = createRouterHarness({
-      general: { lightMotion: true, lowerUnfocusedFrameRate: false },
-      body: { lightMotion: false },
+      general: { motion: "light" },
+      body: { motion: "smooth" },
       onMotionChanged: (motion) => { motionEvents.push(motion); },
     });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(harness.currentGeneral()?.lightMotion).toBe(false);
-    expect(harness.writes[0]?.body).toMatchObject({ state: { lightMotion: false } });
-    expect(motionEvents).toEqual([{ lightMotion: false, lowerUnfocusedFrameRate: false }]);
+    expect(harness.currentGeneral()?.motion).toBe("smooth");
+    expect(harness.writes[0]?.body).toMatchObject({
+      state: { motion: "smooth", lightMotion: false, lowerUnfocusedFrameRate: false },
+    });
+    expect(motionEvents).toEqual([{ motion: "smooth", lightMotion: false, lowerUnfocusedFrameRate: false }]);
+
+    // 구앱이 lightMotion/lowerUnfocusedFrameRate만 보내도 motion 단일 필드로 변환해 저장한다.
+    const legacyHarness = createRouterHarness({
+      general: { motion: "smooth" },
+      body: { lowerUnfocusedFrameRate: true },
+      onMotionChanged: (motion) => { motionEvents.push(motion); },
+    });
+    await legacyHarness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(legacyHarness.currentGeneral()?.motion).toBe("default");
+    expect(legacyHarness.writes[0]?.body).toMatchObject({
+      state: { motion: "default", lightMotion: false, lowerUnfocusedFrameRate: true },
+    });
+    expect(motionEvents.at(-1)).toEqual({ motion: "default", lightMotion: false, lowerUnfocusedFrameRate: true });
+
+    // 이전 세 옵션(smoothMotion, lightMotion, lowerUnfocusedFrameRate)의 모든 8가지 조합이 의도된 단계로 이전된다.
+    const cases: readonly [boolean, boolean, boolean, "light" | "default" | "smooth"][] = [
+      [false, false, true, "default"],
+      [false, true, true, "light"],
+      [false, true, false, "light"],
+      [false, false, false, "smooth"],
+      [true, false, true, "smooth"],
+      [true, false, false, "smooth"],
+      [true, true, true, "smooth"],
+      [true, true, false, "smooth"],
+    ];
+    for (const [smoothMotion, lightMotion, lowerUnfocusedFrameRate, expected] of cases) {
+      expect(migrateLegacyMotionLevel({ smoothMotion, lightMotion, lowerUnfocusedFrameRate })).toBe(expected);
+    }
   });
 
   it("PUT /global-settings rejects unauthorized requests with 401", async () => {

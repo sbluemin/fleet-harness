@@ -23,6 +23,11 @@ import {
   type CompanionBounds,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import {
+  DEFAULT_CONSOLE_MOTION_LEVEL,
+  isConsoleMotionLevel,
+  type ConsoleMotionLevel,
+} from "@fleet-console/protocol/features/settings/shared/motion";
+import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   isValidCompanionShortcutAccelerator,
@@ -330,6 +335,8 @@ export interface CompanionControllerDeps {
   readonly getBridge: () => ScreenBridge | null;
   readonly onCloseSenderSockets?: (contents: BridgeWebContents) => void;
   readonly onStateChanged?: () => void;
+  readonly initialMotion?: ConsoleMotionLevel;
+  readonly persistMotion?: (motion: ConsoleMotionLevel) => void;
   readonly pointerPollIntervalMs?: number;
   readonly now?: () => number;
   readonly log?: (message: string) => void;
@@ -345,6 +352,10 @@ export interface CompanionController {
   getShortcut(): CompanionShortcutState;
   getPreferences(): CompanionBehaviorPreferences;
   setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot;
+  getMotion(): ConsoleMotionLevel;
+  setMotion(next: ConsoleMotionLevel, options?: { readonly persist?: boolean }): CompanionStateSnapshot;
+  hasLegacySmoothMotion(): boolean;
+  clearLegacySmoothMotion(): void;
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatTarget(): CompanionChatTarget;
   getInitialBounds(): CompanionBounds;
@@ -542,6 +553,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     prefs.preferences,
     DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   );
+  let legacySmoothMotion = prefs.legacySmoothMotion === true;
+  let motion: ConsoleMotionLevel = deps.initialMotion ?? (legacySmoothMotion ? "smooth" : DEFAULT_CONSOLE_MOTION_LEVEL);
   const outCommodores = new Map<string, OutCommodore>();
   for (const { connectionId, commodoreId, position } of prefs.commodores ?? []) {
     const out: OutCommodore = { connectionId, commodoreId, position, words: null, flight: null, away: true, reached: false, timer: null };
@@ -564,6 +577,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(prefs.chatSize ? { chatSize: prefs.chatSize } : {}),
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
+      ...(legacySmoothMotion ? { legacySmoothMotion: true } : {}),
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
       ...(pinnedDisplayId !== undefined && pinnedDisplayLabel ? { displayLabel: pinnedDisplayLabel } : {}),
       ...(position ? { position } : {}),
@@ -1262,6 +1276,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       worldHidden: hiddenByWorld,
       shortcut: currentShortcutState(),
       preferences: effectivePreferences(),
+      motion,
       batteryStillActive: isBatteryStillActive(),
     };
   };
@@ -3331,8 +3346,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         next.actorSize !== behaviorPreferences.actorSize
         || next.motionMode !== behaviorPreferences.motionMode
         || next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen
-        || next.stillOnBattery !== behaviorPreferences.stillOnBattery
-        || next.smoothMotion !== behaviorPreferences.smoothMotion;
+        || next.stillOnBattery !== behaviorPreferences.stillOnBattery;
 
       // P2: 배터리 절전 강제 중 사용자가 직접 차분하게/활발하게를 선택하면 일시 예외를 활성화하고,
       // 가만히를 직접 선택하거나 stillOnBattery 옵션을 변경하면 일시 예외를 해제한다.
@@ -3371,6 +3385,40 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return currentState();
     },
 
+    getMotion(): ConsoleMotionLevel {
+      return motion;
+    },
+
+    setMotion(next: ConsoleMotionLevel, options?: { readonly persist?: boolean }): CompanionStateSnapshot {
+      if (!isConsoleMotionLevel(next)) return currentState();
+      // 구버전 smoothMotion=true 이전이 끝나기 전에는 화면 초기 로드가 smooth를 되돌리지 않게 막는다.
+      if (!options?.persist && legacySmoothMotion && next !== "smooth") return currentState();
+      const changed = next !== motion;
+      if (changed) {
+        motion = next;
+        deps.getBridge()?.emit("companion.motionChanged", { motion });
+        emitStateChanged();
+      }
+      if (options?.persist) {
+        if (legacySmoothMotion) {
+          legacySmoothMotion = false;
+          savePrefs();
+        }
+        deps.persistMotion?.(next);
+      }
+      return currentState();
+    },
+
+    hasLegacySmoothMotion(): boolean {
+      return legacySmoothMotion;
+    },
+
+    clearLegacySmoothMotion(): void {
+      if (!legacySmoothMotion) return;
+      legacySmoothMotion = false;
+      savePrefs();
+    },
+
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
       const commodores = commodoreStates();
       const consoleObstacle = currentConsoleObstacle();
@@ -3400,6 +3448,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         talk,
         ...(position ? { position } : {}),
         preferences: effectivePreferences(),
+        motion,
         batteryStillActive: isBatteryStillActive(),
         shortcut: currentShortcutState(),
         ...(commodores.length > 0 ? { commodores } : {}),

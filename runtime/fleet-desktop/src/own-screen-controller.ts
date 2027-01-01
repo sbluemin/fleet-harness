@@ -251,6 +251,7 @@ export type OwnScreenCompanionPort = Pick<
   | "setSnoozed"
   | "resetPosition"
   | "setPreferences"
+  | "setMotion"
   | "selectDisplay"
   | "dragToDisplay"
   | "displayDrawn"
@@ -441,6 +442,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       deps.onLocaleChanged?.(nextLocale);
       deps.companion?.setLocale(nextLocale);
       activeBridge?.emitTopic("detached.localeChanged", { locale: nextLocale });
+      return { ok: true as const };
+    },
+
+    "shell.setMotion": ({ motion }) => {
+      deps.companion?.setMotion(motion, { persist: false });
       return { ok: true as const };
     },
 
@@ -916,6 +922,21 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.setPreferences": (patch): CompanionStateSnapshot => {
       if (deps.companion) return deps.companion.setPreferences(patch);
+      return {
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        serverConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
+      };
+    },
+
+    "companion.setMotion": ({ motion }): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.setMotion(motion, { persist: true });
       return {
         enabled: false,
         overlayVisible: false,

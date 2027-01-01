@@ -14,6 +14,15 @@ import {
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import {
+  DEFAULT_CONSOLE_MOTION_LEVEL,
+  isConsoleMotionLevel,
+  legacyMotionFields,
+  migrateLegacyMotionLevel,
+  motionEventPayload,
+  type ConsoleMotionLevel,
+  type MotionSettingsEventPayload,
+} from "@fleet-console/protocol/features/settings/shared/motion";
 import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER, DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { PERSON_ONLY_ERROR } from "@fleet-console/protocol/features/console-use/shared/contract";
@@ -82,8 +91,8 @@ export interface ConsoleGeneralSettings {
   readonly remoteAccess?: ConsoleRemoteAccessSettings;
   readonly seenFeatureTours?: readonly string[];
   readonly theme?: ConsoleThemeId;
-  /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 기본은 꺼짐이며 OS 감속 모션의 정지와는 별개다. */
-  readonly lightMotion?: boolean;
+  /** 움직임 단계(절약·기본·부드럽게). 부재는 기본(`default`)이다. */
+  readonly motion?: ConsoleMotionLevel;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 부재는 기본값(1.05)이다. */
   readonly avatarFuzz?: number;
   /** 좌측 사이드바 지휘관 3D 아바타 표시 여부. 부재는 기본 켜짐이다. */
@@ -95,8 +104,6 @@ export interface ConsoleGeneralSettings {
    * 기기마다 따로 기억하고 모든 사령관 대화에 같이 쓴다. 더 월드 서랍·컴패니언·폰은 이 값을 읽지 않는다.
    */
   readonly commodoreChatWidth?: CommodoreChatWidth;
-  /** 창이 비포커스일 때만 같은 저프레임 모드를 쓴다. 부재는 기본 켜짐이다. */
-  readonly lowerUnfocusedFrameRate?: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지. 부재는 기본 꺼짐(중립 테두리)이다. */
   readonly taskforceBubbleColor?: boolean;
   readonly fonts?: ConsoleFontSettings;
@@ -328,12 +335,16 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const seenFeatureTours = sanitizeSeenFeatureTours(value.seenFeatureTours);
   const theme = normalizeConsoleThemeId(value.theme);
   const fonts = readFontSettings(value.fonts);
-  const lightMotion = typeof value.lightMotion === "boolean" ? value.lightMotion : undefined;
+  const hasLegacyMotion = typeof value.lightMotion === "boolean" || typeof value.lowerUnfocusedFrameRate === "boolean";
+  const motion = isConsoleMotionLevel(value.motion)
+    ? value.motion
+    : hasLegacyMotion
+      ? migrateLegacyMotionLevel({ lightMotion: value.lightMotion, lowerUnfocusedFrameRate: value.lowerUnfocusedFrameRate })
+      : undefined;
   const avatarFuzz = sanitizeAvatarFuzz(value.avatarFuzz);
   const sidebarCommanderAvatar = typeof value.sidebarCommanderAvatar === "boolean" ? value.sidebarCommanderAvatar : undefined;
   const sidebarHideCommanders = typeof value.sidebarHideCommanders === "boolean" ? value.sidebarHideCommanders : undefined;
   const commodoreChatWidth = sanitizeCommodoreChatWidth(value.commodoreChatWidth);
-  const lowerUnfocusedFrameRate = typeof value.lowerUnfocusedFrameRate === "boolean" ? value.lowerUnfocusedFrameRate : undefined;
   const taskforceBubbleColor = typeof value.taskforceBubbleColor === "boolean" ? value.taskforceBubbleColor : undefined;
   const experiments = value.experiments !== undefined ? storedExperiments(resolveExperimentSettings(value.experiments)) : undefined;
   const shortcuts = sanitizeShortcutBindings(value.shortcuts);
@@ -347,12 +358,11 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(remoteAccess !== undefined ? { remoteAccess } : {}),
     ...(seenFeatureTours !== undefined ? { seenFeatureTours } : {}),
     ...(theme !== undefined ? { theme } : {}),
-    ...(lightMotion !== undefined ? { lightMotion } : {}),
+    ...(motion !== undefined ? { motion } : {}),
     ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
     ...(sidebarCommanderAvatar !== undefined ? { sidebarCommanderAvatar } : {}),
     ...(sidebarHideCommanders !== undefined ? { sidebarHideCommanders } : {}),
     ...(commodoreChatWidth !== undefined ? { commodoreChatWidth } : {}),
-    ...(lowerUnfocusedFrameRate !== undefined ? { lowerUnfocusedFrameRate } : {}),
     ...(taskforceBubbleColor !== undefined ? { taskforceBubbleColor } : {}),
     ...(fonts ? { fonts } : {}),
     ...(experiments !== undefined ? { experiments } : {}),
@@ -451,7 +461,7 @@ interface GlobalSettingsRouteDeps {
   /** 표시 언어가 저장된 직후 — 숨긴 데스크톱 메인 창·네이티브 메뉴·컴패니언이 즉시 따라가게 한다. */
   readonly onLanguageChanged?: (language: "auto" | "en" | "ko") => void | Promise<void>;
   /** 모션 표시 설정이 저장된 직후 — 이미 열린 다른 창(컴패니언 채팅·다른 탭)이 즉시 따라가게 한다. */
-  readonly onMotionChanged?: (motion: { readonly lightMotion: boolean; readonly lowerUnfocusedFrameRate: boolean }) => void | Promise<void>;
+  readonly onMotionChanged?: (motion: MotionSettingsEventPayload) => void | Promise<void>;
 }
 
 interface GlobalSettingsRouteContext {
@@ -460,9 +470,9 @@ interface GlobalSettingsRouteContext {
   readonly pathname: string;
 }
 
-/** `sideBarDoubleClickOpen`·`uiFont`는 옛 화면이 보낼 수 있다. 모양만 보고 저장하지 않는다. */
+/** `sideBarDoubleClickOpen`·`uiFont`·`lightMotion`·`lowerUnfocusedFrameRate`는 옛 화면이 보낼 수 있다. */
 type GlobalSettingsBody = {
-  readonly [K in keyof ConsoleGeneralSettings | "sideBarDoubleClickOpen" | "uiFont"]?: unknown;
+  readonly [K in keyof ConsoleGeneralSettings | "sideBarDoubleClickOpen" | "uiFont" | "lightMotion" | "lowerUnfocusedFrameRate"]?: unknown;
 };
 
 const GLOBAL_SETTINGS_MIN_STATIC_PORT = 1024;
@@ -555,6 +565,9 @@ async function mutateGlobalSettings(
   if (body.sideBarDoubleClickOpen !== undefined && typeof body.sideBarDoubleClickOpen !== "boolean") {
     return reject(400, "invalid_side_bar_double_click_open");
   }
+  if (body.motion !== undefined && !isConsoleMotionLevel(body.motion)) {
+    return reject(400, "invalid_motion");
+  }
   if (body.lightMotion !== undefined && typeof body.lightMotion !== "boolean") {
     return reject(400, "invalid_light_motion");
   }
@@ -627,6 +640,18 @@ async function mutateGlobalSettings(
   const updated = deps.consoleSettingsStore.update((current) => {
     const previousAvatarFuzz = sanitizeAvatarFuzz(current.general?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ;
     avatarFuzzChanged = avatarFuzz !== undefined && avatarFuzz !== previousAvatarFuzz;
+    const currentMotion = current.general?.motion ?? DEFAULT_CONSOLE_MOTION_LEVEL;
+    const currentLegacyMotion = legacyMotionFields(currentMotion);
+    const nextMotion = isConsoleMotionLevel(body.motion)
+      ? body.motion
+      : typeof body.lightMotion === "boolean" || typeof body.lowerUnfocusedFrameRate === "boolean"
+        ? migrateLegacyMotionLevel({
+            lightMotion: typeof body.lightMotion === "boolean" ? body.lightMotion : currentLegacyMotion.lightMotion,
+            lowerUnfocusedFrameRate: typeof body.lowerUnfocusedFrameRate === "boolean"
+              ? body.lowerUnfocusedFrameRate
+              : currentLegacyMotion.lowerUnfocusedFrameRate,
+          })
+        : undefined;
     return {
       ...current,
       version: 1,
@@ -638,12 +663,11 @@ async function mutateGlobalSettings(
         ...(body.remoteAccess !== undefined ? { remoteAccess: nextRemoteAccess } : {}),
         ...(body.seenFeatureTours !== undefined ? { seenFeatureTours: sanitizeSeenFeatureTours(body.seenFeatureTours) ?? [] } : {}),
         ...(theme !== undefined ? { theme } : {}),
-        ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
+        ...(nextMotion !== undefined ? { motion: nextMotion } : {}),
         ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
         ...(typeof body.sidebarCommanderAvatar === "boolean" ? { sidebarCommanderAvatar: body.sidebarCommanderAvatar } : {}),
         ...(typeof body.sidebarHideCommanders === "boolean" ? { sidebarHideCommanders: body.sidebarHideCommanders } : {}),
         ...(commodoreChatWidth !== undefined ? { commodoreChatWidth } : {}),
-        ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
         ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
         ...(body.fonts !== undefined ? { fonts: readFontSettings(body.fonts)! } : {}),
         ...(body.experiments !== undefined ? { experiments: storedExperiments(nextExperiments) } : {}),
@@ -654,11 +678,8 @@ async function mutateGlobalSettings(
   });
   if (body.experiments !== undefined) await deps.onExperimentsChanged?.(readExperimentSettings(deps.consoleSettingsStore));
   if (body.language !== undefined) await deps.onLanguageChanged?.(updated.general?.language ?? "auto");
-  if (body.lightMotion !== undefined || body.lowerUnfocusedFrameRate !== undefined) {
-    await deps.onMotionChanged?.({
-      lightMotion: updated.general?.lightMotion ?? false,
-      lowerUnfocusedFrameRate: updated.general?.lowerUnfocusedFrameRate ?? true,
-    });
+  if (body.motion !== undefined || body.lightMotion !== undefined || body.lowerUnfocusedFrameRate !== undefined) {
+    await deps.onMotionChanged?.(motionEventPayload(updated.general?.motion ?? DEFAULT_CONSOLE_MOTION_LEVEL));
   }
   if (body.remoteAccess !== undefined) await deps.onRemoteAccessChanged?.({ previous: previousRemoteAccess, next: nextRemoteAccess });
   /**
@@ -716,6 +737,8 @@ function withRemoteAccessVisibility(state: GlobalSettingsState, req: http.Incomi
 
 function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
   const general = data.general ?? {};
+  const motion = general.motion ?? DEFAULT_CONSOLE_MOTION_LEVEL;
+  const legacyMotion = legacyMotionFields(motion);
   return {
     consolePortMode: general.consolePortMode ?? "dynamic",
     consoleStaticPort: general.consoleStaticPort ?? null,
@@ -725,14 +748,14 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     theme: general.theme ?? "dark",
     // 옛 화면이 읽는 필드. 설정은 없어졌다.
     sideBarDoubleClickOpen: false,
-    lightMotion: general.lightMotion ?? false,
+    motion,
+    lightMotion: legacyMotion.lightMotion,
     avatarFuzz: sanitizeAvatarFuzz(general.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
     sidebarCommanderAvatar: general.sidebarCommanderAvatar ?? true,
     sidebarHideCommanders: general.sidebarHideCommanders ?? false,
     // 키 없음·구 저장값(`adaptive`)·손상 값은 기본 폭이다 — 이 선호를 저장한 적 없는 화면은 지금처럼 가운데 칸을 채운다.
     commodoreChatWidth: sanitizeCommodoreChatWidth(general.commodoreChatWidth) ?? "full",
-    // 키 없음·손상 값은 null이다 — 화면은 그룹채팅으로 읽는다.
-    lowerUnfocusedFrameRate: general.lowerUnfocusedFrameRate ?? true,
+    lowerUnfocusedFrameRate: legacyMotion.lowerUnfocusedFrameRate,
     taskforceBubbleColor: general.taskforceBubbleColor ?? false,
     uiFont: legacyUiFont(resolveConsoleFonts(data)),
     fonts: resolveConsoleFonts(data),

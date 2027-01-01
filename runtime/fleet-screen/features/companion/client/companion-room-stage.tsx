@@ -52,7 +52,7 @@ export interface CompanionRoomHit {
 }
 
 export type CompanionRoomMountState = Pick<CompanionOverlayMountState,
-  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition"> & {
+  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "motion" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition"> & {
   /** 같은 모니터에서 가리면 안 되는 콘솔·플로우 영역(작업 영역 기준 DIP). */
   readonly obstacles?: readonly CompanionBounds[] | undefined;
 };
@@ -461,8 +461,8 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
 
   const faces = useMemo(() => new Map(look?.faces.map((face) => [face.id, { ...face, outfit: face.outfit && portraitOutfit(face.outfit) }])), [look]);
   if (!look || hidden) return null;
-  // 「가만히」와 배터리 멈춤은 걷기만 멈춘다. 얼굴은 꺼낸 사령관처럼 계속 숨 쉬고 눈을 깜빡인다.
-  const resting = still || state.paused === true;
+  // 「가만히」와 배터리 멈춤은 걷기만 멈춘다. 부드럽게 단계에서는 움직임 줄이기 예외도 두지 않는다.
+  const resting = (state.motion !== "smooth" && still) || state.paused === true;
   const mark = computeOverlayMarkerLayout({
     xRatio: at.x / workArea.width, yRatio: (at.y + foot - size) / workArea.height, footYRatio: (at.y + foot) / workArea.height,
   }, workArea);

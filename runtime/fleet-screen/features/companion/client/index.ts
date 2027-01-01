@@ -39,6 +39,8 @@ export { mountCompanionRoom, type CompanionRoomMountState } from "./companion-ro
 
 export { createCommodoreFeeds, type CommodoreFeeds } from "./companion-commodore-source.js";
 
+export { observeStateMotion } from "../../../core/client/src/integration/state-motion.js";
+
 export {
   QuickAdmiralBubbleStack,
   type QuickAdmiralBubbleStackProps,

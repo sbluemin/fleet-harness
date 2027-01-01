@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { sanitizeAgentOptionsData } from "@fleet-console/infra";
 import { migrateFontSettings, readFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { isConsoleMotionLevel, migrateLegacyMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { SEEN_GUIDE_KEYS } from "@fleet-console/protocol/features/settings/shared/seen-guides";
 
 import {
@@ -39,7 +40,8 @@ export function upgradeConsoleSettings(raw: Fields | undefined, sources: {
   if (!raw && !adoptedFleetAgent) return { settings: undefined, adoptedFleetAgent };
 
   const { plugins, ...rest } = raw ?? {};
-  const { reduceMotion, calmAvatars, uiFont, ...general } = object(rest.general) ?? {};
+  const { reduceMotion, calmAvatars, lightMotion, lowerUnfocusedFrameRate, uiFont, ...general } = object(rest.general) ?? {};
+  const hasLegacyMotion = lightMotion !== undefined || lowerUnfocusedFrameRate !== undefined || reduceMotion !== undefined || calmAvatars !== undefined;
   const experiments = object(general.experiments);
   const upgraded = sanitizeConsoleSettingsData({
     ...rest,
@@ -49,7 +51,9 @@ export function upgradeConsoleSettings(raw: Fields | undefined, sources: {
     ...(experiments?.admiral === false ? { admiralPausePending: true } : {}),
     general: {
       ...general,
-      ...(general.lightMotion === undefined && (reduceMotion !== undefined || calmAvatars !== undefined) ? { lightMotion: reduceMotion === true || calmAvatars === true } : {}),
+      ...(!isConsoleMotionLevel(general.motion) && hasLegacyMotion
+        ? { motion: migrateLegacyMotionLevel({ lightMotion, lowerUnfocusedFrameRate, reduceMotion, calmAvatars }) }
+        : {}),
       ...(uiFont !== undefined && !readFontSettings(general.fonts) ? { fonts: migrateFontSettings(uiFont) } : {}),
       ...upgradeRemoteAccess(object(general.remoteAccess), sources.remoteListener),
     },

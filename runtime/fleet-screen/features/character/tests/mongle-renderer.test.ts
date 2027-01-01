@@ -5,6 +5,7 @@ import type { Mongle3DSpec } from "../portrait/mongle-renderer.js";
 type Renderer = typeof import("../portrait/mongle-renderer.js");
 interface SetupOptions {
   readonly parallelCompile?: boolean;
+  readonly reducedMotion?: boolean;
   readonly onLinkStatus?: () => boolean;
   readonly isContextLost?: () => boolean;
 }
@@ -60,7 +61,10 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
   const dataset: Record<string, string> = {};
   const rafQueue: FrameRequestCallback[] = [];
   const docListeners = new Map<string, ((event: Event) => void)[]>();
-  const fakeWindow = { devicePixelRatio: 1 };
+  const fakeWindow = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: options.reducedMotion === true, addEventListener() {} }),
+  };
   const fakeDocument = {
     hidden: false,
     documentElement: { dataset },
@@ -240,6 +244,23 @@ describe("mongle 3D renderer engine", () => {
       expect(perSec("timerWakes")).toBeLessThanOrEqual(hz === 60 ? 1 : perSec("snapshots"));
     });
   }
+
+  it("부드럽게 단계에서는 작은 대기 아바타와 감속·비포커스 상태에서도 60·75·120·144·165Hz 모두 초당 60장으로 그린다", async () => {
+    for (const hz of [60, 75, 120, 144, 165]) {
+      const h = await setup({ reducedMotion: true });
+      h.dataset.motionLevel = "smooth";
+      h.dataset.stateMotion = "stepped";
+      const target = h.canvas();
+      const unmount = h.renderer.mountMongle3DCanvas(target.canvas, spec({ baseId: 1, state: "idle", size: 24 }));
+      runVsync(h, hz, 500);
+      const before = target.draws.length;
+      runVsync(h, hz, 1000);
+      const fps = target.draws.length - before;
+      expect(fps, `${hz}Hz`).toBeGreaterThanOrEqual(58);
+      expect(fps, `${hz}Hz`).toBeLessThanOrEqual(62);
+      unmount();
+    }
+  });
 
   it("비동기 셰이더 링크 완료 전에는 정지 아바타를 건너뛰고 완료 후 정확히 한 번 그린다", async () => {
     const h = await setup({ parallelCompile: true });

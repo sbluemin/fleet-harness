@@ -1,4 +1,5 @@
 import type { Menu, MenuItemConstructorOptions } from "electron";
+import { DEFAULT_CONSOLE_MOTION_LEVEL, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 
 import {
   COMPANION_MAX_ACTOR_SIZE,
@@ -18,6 +19,8 @@ export interface NativeCompanionMenuActions {
   readonly openPlanning?: () => void;
   readonly getPreferences?: () => CompanionBehaviorPreferences;
   readonly setPreferences?: (patch: CompanionBehaviorPreferencesPatch) => void;
+  readonly getMotion?: () => ConsoleMotionLevel;
+  readonly setMotion?: (motion: ConsoleMotionLevel) => void;
   readonly getShortcutAccelerator?: () => string | null;
   readonly listDisplays?: () => readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   readonly selectDisplay?: (displayId: number) => void;
@@ -50,11 +53,14 @@ export interface NativeMenuLabels {
   readonly companionSizeSmall: string;
   readonly companionSizeMedium: string;
   readonly companionSizeLarge: string;
+  readonly companionRoam: string;
   readonly companionMotion: string;
   readonly companionMotionCalm: string;
   readonly companionMotionLively: string;
   readonly companionMotionStill: string;
-  readonly companionSmoothMotion: string;
+  readonly companionMotionLight: string;
+  readonly companionMotionDefault: string;
+  readonly companionMotionSmooth: string;
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
   readonly companionDisplay: string;
@@ -104,11 +110,14 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionSizeSmall: "작게",
       companionSizeMedium: "보통",
       companionSizeLarge: "크게",
+      companionRoam: "돌아다니기",
       companionMotion: "움직임",
       companionMotionCalm: "차분하게",
       companionMotionLively: "활발하게",
       companionMotionStill: "가만히",
-      companionSmoothMotion: "부드럽게 움직이기",
+      companionMotionLight: "절약",
+      companionMotionDefault: "기본",
+      companionMotionSmooth: "부드럽게",
       companionHideOnFullScreen: "전체 화면에서 숨기기",
       companionStillOnBattery: "배터리 사용 시 멈춤",
       companionDisplay: "모니터 전환",
@@ -152,11 +161,14 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionSizeSmall: "Small",
     companionSizeMedium: "Medium",
     companionSizeLarge: "Large",
+    companionRoam: "Roaming",
     companionMotion: "Motion",
     companionMotionCalm: "Calm",
     companionMotionLively: "Lively",
     companionMotionStill: "Still",
-    companionSmoothMotion: "Smooth Motion",
+    companionMotionLight: "Light",
+    companionMotionDefault: "Default",
+    companionMotionSmooth: "Smooth",
     companionHideOnFullScreen: "Hide in Full Screen",
     companionStillOnBattery: "Stop on Battery",
     companionDisplay: "Switch Display",
@@ -216,11 +228,17 @@ export function buildCompanionMenuItems(
       [45, labels.companionSizeMedium],
       [COMPANION_MAX_ACTOR_SIZE, labels.companionSizeLarge],
     ];
-    const motions: readonly (readonly [CompanionMotionMode, string])[] = [
+    const roams: readonly (readonly [CompanionMotionMode, string])[] = [
       ["still", labels.companionMotionStill],
       ["calm", labels.companionMotionCalm],
       ["lively", labels.companionMotionLively],
     ];
+    const motionLevels: readonly (readonly [ConsoleMotionLevel, string])[] = [
+      ["light", labels.companionMotionLight],
+      ["default", labels.companionMotionDefault],
+      ["smooth", labels.companionMotionSmooth],
+    ];
+    const currentMotion = companion.getMotion?.() ?? DEFAULT_CONSOLE_MOTION_LEVEL;
     const custom = !sizes.some(([size]) => size === prefs.actorSize);
     items.push(
       separator,
@@ -235,21 +253,26 @@ export function buildCompanionMenuItems(
         })),
       },
       {
-        label: labels.companionMotion,
-        submenu: motions.map(([motionMode, label]) => ({
+        label: labels.companionRoam,
+        submenu: roams.map(([motionMode, label]) => ({
           label,
           type: "radio" as const,
           checked: prefs.motionMode === motionMode,
           click: () => setPreferences({ motionMode }),
         })),
       },
+      ...(companion.setMotion
+        ? [{
+            label: labels.companionMotion,
+            submenu: motionLevels.map(([level, label]) => ({
+              label,
+              type: "radio" as const,
+              checked: currentMotion === level,
+              click: () => companion.setMotion?.(level),
+            })),
+          }]
+        : []),
       separator,
-      {
-        label: labels.companionSmoothMotion,
-        type: "checkbox",
-        checked: prefs.smoothMotion,
-        click: () => setPreferences({ smoothMotion: !prefs.smoothMotion }),
-      },
       {
         label: labels.companionStillOnBattery,
         type: "checkbox",

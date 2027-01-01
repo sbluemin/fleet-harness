@@ -15,6 +15,12 @@ import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
 import { CONSOLE_PACKAGE_NAME, FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSETS, readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
+import {
+  DEFAULT_CONSOLE_MOTION_LEVEL,
+  motionEventPayload,
+  readConsoleMotionLevel,
+  type ConsoleMotionLevel,
+} from "@fleet-console/protocol/features/settings/shared/motion";
 
 import { autoUpdater } from "electron-updater";
 
@@ -2413,6 +2419,26 @@ async function boot(): Promise<void> {
       onStateChanged: () => {
         refreshNativeUpdateActions?.();
       },
+      persistMotion: (nextMotion) => {
+        const homeId = ownScreenRegistry.homeId();
+        const origin = (homeId ? ownScreenRegistry.get(homeId)?.origin : null) ?? localConsoleOrigin;
+        if (!origin) return;
+        void (async () => {
+          try {
+            const managed = !isRemoteConsoleOrigin(origin) ? await managedConnectionFor(origin) : null;
+            const response = await consoleFetch(`${origin}/api/v1/settings/global`, {
+              method: "PUT",
+              headers: { ...shellPublishHeaders(origin, managed), Accept: "application/json" },
+              body: JSON.stringify(motionEventPayload(nextMotion)),
+            });
+            if (!response.ok) {
+              logger.warn?.(`persistMotion PUT /api/v1/settings/global failed status=${response.status}`);
+            }
+          } catch (error) {
+            logger.warn?.(`persistMotion PUT /api/v1/settings/global threw: ${describeError(error)}`);
+          }
+        })();
+      },
       log: (message) => logger.info(message),
     });
     companionControllerRef = companionController;
@@ -2508,8 +2534,40 @@ async function boot(): Promise<void> {
         placeWindowButtons();
       },
       publishShellHome: (origin) => ownScreenHomeRepublisher.noteActiveOrigin(origin),
-      onHomeServerRegistered: () => {
+      onHomeServerRegistered: (home) => {
         logger.info("own-screen registered home server connection seam");
+        const origin = home.origin;
+        if (!origin) return;
+        void (async () => {
+          try {
+            const managed = !isRemoteConsoleOrigin(origin) ? await managedConnectionFor(origin) : null;
+            const headers = { ...shellPublishHeaders(origin, managed), Accept: "application/json" };
+            if (companionController.hasLegacySmoothMotion()) {
+              const response = await consoleFetch(`${origin}/api/v1/settings/global`, {
+                method: "PUT",
+                headers,
+                body: JSON.stringify(motionEventPayload("smooth")),
+              });
+              if (response.ok) {
+                companionController.clearLegacySmoothMotion();
+                companionController.setMotion("smooth", { persist: false });
+                logger.info("migrated legacy desktop smoothMotion to home console motion=smooth");
+              } else {
+                logger.warn?.(`legacy smoothMotion migration PUT failed status=${response.status}`);
+              }
+              return;
+            }
+            const response = await consoleFetch(`${origin}/api/v1/settings/global`, {
+              method: "GET",
+              headers,
+            });
+            if (!response.ok) return;
+            const payload = await response.json() as Record<string, unknown>;
+            companionController.setMotion(readConsoleMotionLevel(payload), { persist: false });
+          } catch (error) {
+            logger.warn?.(`home console motion sync failed: ${describeError(error)}`);
+          }
+        })();
       },
       updatesEnabled: isPackaged || Boolean(process.env.FLEET_DESKTOP_DEV_UPDATE_FEED),
       log: (message) => logger.info(message),
@@ -3065,6 +3123,11 @@ async function boot(): Promise<void> {
         ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       setPreferences: (patch: Parameters<CompanionController["setPreferences"]>[0]) => {
         companionControllerRef?.setPreferences(patch);
+        refreshNativeUpdateActions?.();
+      },
+      getMotion: () => companionControllerRef?.getMotion() ?? DEFAULT_CONSOLE_MOTION_LEVEL,
+      setMotion: (motion: ConsoleMotionLevel) => {
+        companionControllerRef?.setMotion(motion, { persist: true });
         refreshNativeUpdateActions?.();
       },
       getShortcutAccelerator: () => {

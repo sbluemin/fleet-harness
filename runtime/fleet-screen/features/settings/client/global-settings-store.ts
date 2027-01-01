@@ -1,6 +1,12 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import {
+  isConsoleMotionLevel,
+  legacyMotionFields,
+  migrateLegacyMotionLevel,
+  type ConsoleMotionLevel,
+} from "@fleet-console/protocol/features/settings/shared/motion";
 
 import { fetchGlobalSettingsState, readServerExperiments, updateGlobalSettings } from "./global-settings-api.js";
 import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client/src/integration/shortcut-bindings.js";
@@ -24,6 +30,7 @@ export const DEVICE_DISPLAY_SETTINGS_FIELDS = [
   "uiFont",
   "language",
   "shortcuts",
+  "motion",
   "lightMotion",
   "lowerUnfocusedFrameRate",
   "avatarFuzz",
@@ -275,28 +282,35 @@ export function applyExternalMotion(
 ): void {
   if (!rawMotion || typeof rawMotion !== "object") return;
   const record = rawMotion as Record<string, unknown>;
+  const hasMotion = isConsoleMotionLevel(record.motion);
   const hasLightMotion = typeof record.lightMotion === "boolean";
   const hasLowerUnfocused = typeof record.lowerUnfocusedFrameRate === "boolean";
-  if (!hasLightMotion && !hasLowerUnfocused) return;
+  if (!hasMotion && !hasLightMotion && !hasLowerUnfocused) return;
   const bucket = buckets.of(server);
   if (bucket.disposed) return;
   bucket.loadGeneration += 1;
   const current = bucket.snapshot.state;
-  if (!current) return;
-  const nextLightMotion = hasLightMotion && !bucket.savingFields.has("lightMotion")
-    ? (record.lightMotion as boolean)
-    : current.lightMotion;
-  const nextLowerUnfocused = hasLowerUnfocused && !bucket.savingFields.has("lowerUnfocusedFrameRate")
-    ? (record.lowerUnfocusedFrameRate as boolean)
-    : current.lowerUnfocusedFrameRate;
-  if (nextLightMotion === current.lightMotion && nextLowerUnfocused === current.lowerUnfocusedFrameRate) {
+  if (!current || bucket.savingFields.has("motion")) return;
+  const nextMotion: ConsoleMotionLevel = hasMotion
+    ? (record.motion as ConsoleMotionLevel)
+    : migrateLegacyMotionLevel({
+        lightMotion: hasLightMotion ? record.lightMotion : current.lightMotion,
+        lowerUnfocusedFrameRate: hasLowerUnfocused ? record.lowerUnfocusedFrameRate : current.lowerUnfocusedFrameRate,
+      });
+  const derived = legacyMotionFields(nextMotion);
+  if (
+    nextMotion === current.motion
+    && derived.lightMotion === current.lightMotion
+    && derived.lowerUnfocusedFrameRate === current.lowerUnfocusedFrameRate
+  ) {
     return;
   }
   setBucketSnapshot(bucket, server, {
     state: {
       ...current,
-      lightMotion: nextLightMotion,
-      lowerUnfocusedFrameRate: nextLowerUnfocused,
+      motion: nextMotion,
+      lightMotion: derived.lightMotion,
+      lowerUnfocusedFrameRate: derived.lowerUnfocusedFrameRate,
     },
   });
 }
@@ -340,8 +354,15 @@ export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
   // 그 사이 눌린 설정이 아무 말 없이 버려진다.
   if (bucket.disposed || bucket.savingFields.has(field)) return false;
   bucket.loadGeneration += 1;
-  const previousValue = bucket.snapshot.state ? bucket.snapshot.state[field] : undefined;
-  const optimisticState = bucket.snapshot.state ? { ...bucket.snapshot.state, [field]: value } as GlobalSettingsState : null;
+  const previousState = bucket.snapshot.state;
+  const applyField = (base: GlobalSettingsState, nextValue: GlobalSettingsState[Field]): GlobalSettingsState => {
+    if (field === "motion") {
+      const nextMotion = nextValue as ConsoleMotionLevel;
+      return { ...base, motion: nextMotion, ...legacyMotionFields(nextMotion) };
+    }
+    return { ...base, [field]: nextValue };
+  };
+  const optimisticState = previousState ? applyField(previousState, value) : null;
   bucket.savingFields.add(field);
   // 이 필드를 다시 시도하는 것이므로 이 필드의 지난 실패만 거둔다.
   bucket.failedFields.delete(field);
@@ -353,7 +374,7 @@ export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
     // 서버 응답을 통째로 덮으면 그 사이 낙관적으로 반영된 다른 필드가 되감긴다. 이 요청이
     // 실제로 바꾼 필드만 서버 값으로 확정하고 나머지는 현재 스냅샷을 남긴다.
     const merged = bucket.snapshot.state
-      ? { ...bucket.snapshot.state, [field]: result.state[field] } as GlobalSettingsState
+      ? applyField(bucket.snapshot.state, result.state[field])
       : result.state;
     bucket.failedFields.delete(field);
     setBucketSnapshot(bucket, server, { state: merged, error: currentError(bucket) });
@@ -362,8 +383,8 @@ export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
     if (bucket.disposed) return false;
     bucket.savingFields.delete(field);
     // 이 필드만 되돌린다. 스냅샷 전체를 되돌리면 그동안 성공한 다른 필드의 저장까지 사라진다.
-    const reverted = bucket.snapshot.state && previousValue !== undefined
-      ? { ...bucket.snapshot.state, [field]: previousValue } as GlobalSettingsState
+    const reverted = bucket.snapshot.state && previousState !== null
+      ? applyField(bucket.snapshot.state, previousState[field])
       : bucket.snapshot.state;
     bucket.failedFields.set(field, toErrorMessage(error));
     setBucketSnapshot(bucket, server, { state: reverted, error: currentError(bucket) });

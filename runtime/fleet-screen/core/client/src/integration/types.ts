@@ -2,6 +2,7 @@ import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/
 import type { ConsoleUpdatePolicy, ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 export type { ConsoleUpdateProgressResponse as ConsoleUpdateProgress } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
@@ -106,8 +107,9 @@ export interface GlobalSettingsState {
   readonly remoteAccess?: RemoteAccessState;
   readonly seenFeatureTours: readonly string[];
   readonly theme: ThemeId;
-  /** 사이드바에서 Objective 을 더블클릭해야 여는지 — 켜면 한 번 클릭은 선택만 한다. 기본은 꺼짐. */
-  /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 구서버 응답에는 이전 두 옵션만 있어 둘 중 하나라도 켜졌으면 켠다. */
+  /** 움직임 단계(절약·기본·부드럽게). 구서버 응답에는 이전 두 옵션만 있어 우선순위에 따라 변환한다. */
+  readonly motion: ConsoleMotionLevel;
+  /** 구호환 파생 필드 — `motion === "light"`. */
   readonly lightMotion: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 구서버 응답에는 없고, 그때는 기본값(1.05)이다. */
   readonly avatarFuzz: number;
@@ -117,6 +119,7 @@ export interface GlobalSettingsState {
   readonly sidebarHideCommanders: boolean;
   /** 데스크톱 사령관 대화의 폭(기본·적응형·760). 구서버 응답에는 없고, 그때는 기본(`full`)이다. */
   readonly commodoreChatWidth: CommodoreChatWidth;
+  /** 구호환 파생 필드 — `motion !== "smooth"`. */
   readonly lowerUnfocusedFrameRate: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지 — 구서버 응답에는 없고, 그때는 꺼짐이다. */
   readonly taskforceBubbleColor: boolean;

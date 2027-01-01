@@ -1,3 +1,4 @@
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { ADMIRAL_TALK_AWAY, stepAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
@@ -72,6 +73,7 @@ export function createHarnessBridge(options: {
   const summonRequested = createTopic<{ readonly openMode?: "plan" } | undefined>();
   const positionReset = createTopic<void>();
   const preferencesChanged = createTopic<{ readonly preferences: CompanionBehaviorPreferences }>();
+  const motionChanged = createTopic<{ readonly motion: ConsoleMotionLevel }>();
   const powerPaused = createTopic<{ readonly paused: boolean }>();
   const snapshotChanged = createTopic<HarnessBridgeSnapshot>();
 
@@ -153,6 +155,9 @@ export function createHarnessBridge(options: {
           update({ preferences: { ...snapshot.preferences, ...patch } });
           preferencesChanged.emit({ preferences: snapshot.preferences });
         },
+        async setMotion({ motion }) {
+          motionChanged.emit({ motion });
+        },
         async selectDisplay({ displayId }) {
           displays = displays.map((display) => ({ ...display, active: display.id === displayId }));
           displayChanged.emit({ workArea, displays });
@@ -167,6 +172,7 @@ export function createHarnessBridge(options: {
         companionLocaleChanged: localeChanged.subscribe,
         companionPointerChanged: pointerChanged.subscribe,
         companionPreferencesChanged: preferencesChanged.subscribe,
+        companionMotionChanged: motionChanged.subscribe,
         companionPowerPaused: powerPaused.subscribe,
       },
     },

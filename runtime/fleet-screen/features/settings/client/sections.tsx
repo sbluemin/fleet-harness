@@ -35,7 +35,8 @@ import {
   usePageVisible,
 } from "./device-fonts.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
-import { useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
+import { useOptionalScreenSlots, useOptionalScreenStorage, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
@@ -233,7 +234,7 @@ export function buildCoreSettingsSections(
       id: "appearance",
       group: "setup",
       label: t("settings.core.appearance.label"),
-      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.sidebar.title"), t("settings.sidebar.hideCommanders"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.avatar.sidebarCommander"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.light"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
+      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.sidebar.title"), t("settings.sidebar.hideCommanders"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.avatar.sidebarCommander"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.title"), t("settings.motion.stillOnBattery"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
     },
     {
       id: "language",
@@ -467,7 +468,15 @@ export function ThemeCard({
 }) {
   const t = useT();
   const desktop = useViewMode().effective === "desktop";
+  const slots = useOptionalScreenSlots();
+  const companionBehavior = useOptionalSlotValue(slots?.shell.companion?.behavior ?? null, null);
   const activeTheme = state?.theme ?? "dark";
+  const activeMotion: ConsoleMotionLevel = state?.motion ?? "default";
+  const motionOptions: readonly { readonly value: ConsoleMotionLevel; readonly label: string }[] = [
+    { value: "light", label: t("settings.motion.light") },
+    { value: "default", label: t("settings.motion.default") },
+    { value: "smooth", label: t("settings.motion.smooth") },
+  ];
   const themes = buildThemeOptions(t, desktop);
   const selectTheme = (theme: ThemeId) => selectConsoleTheme(theme, activeTheme);
   return (
@@ -504,24 +513,36 @@ export function ThemeCard({
             </div>
           </div>
 
-          <div className="global-settings-row" data-settings-item="appearance-motion-light">
+          <div className="global-settings-row" data-settings-item="appearance-motion">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">
-                {t("settings.motion.light")}
-                <SettingsHelp title={t("settings.motion.light")}>{t("settings.motion.lightHelp")}</SettingsHelp>
+                {t("settings.motion.title")}
+                <SettingsHelp title={t("settings.motion.title")}>{t("settings.motion.help")}</SettingsHelp>
               </p>
             </div>
-            <SettingsToggle checked={state?.lightMotion === true} disabled={state === null} busy={saving.has("lightMotion")} ariaLabel={t("settings.motion.light")} onChange={(value) => { void setGlobalSettingsField("lightMotion", value); }} />
+            <SettingsSegments
+              value={activeMotion}
+              options={motionOptions}
+              disabled={state === null || saving.has("motion")}
+              ariaLabel={t("settings.motion.title")}
+              onChange={(value) => { void setGlobalSettingsField("motion", value); }}
+            />
           </div>
-          <div className="global-settings-row" data-settings-item="appearance-motion-unfocused">
-            <div className="global-settings-row-text">
-              <p className="global-settings-resp-title">
-                {t("settings.motion.unfocused")}
-                <SettingsHelp title={t("settings.motion.unfocused")}>{t("settings.motion.unfocusedHelp")}</SettingsHelp>
-              </p>
+          {companionBehavior !== null ? (
+            <div className="global-settings-row" data-settings-item="appearance-motion-battery">
+              <div className="global-settings-row-text">
+                <p className="global-settings-resp-title">
+                  {t("settings.motion.stillOnBattery")}
+                  <SettingsHelp title={t("settings.motion.stillOnBattery")}>{t("settings.motion.stillOnBatteryHelp")}</SettingsHelp>
+                </p>
+              </div>
+              <SettingsToggle
+                checked={companionBehavior.preferences.stillOnBattery}
+                ariaLabel={t("settings.motion.stillOnBattery")}
+                onChange={(value) => { slots?.shell.companion?.setPreferences?.({ stillOnBattery: value }); }}
+              />
             </div>
-            <SettingsToggle checked={state?.lowerUnfocusedFrameRate !== false} disabled={state === null} busy={saving.has("lowerUnfocusedFrameRate")} ariaLabel={t("settings.motion.unfocused")} onChange={(value) => { void setGlobalSettingsField("lowerUnfocusedFrameRate", value); }} />
-          </div>
+          ) : null}
           <div className="global-settings-row" data-settings-item="appearance-bubble-color">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">

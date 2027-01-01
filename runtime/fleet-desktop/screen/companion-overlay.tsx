@@ -20,7 +20,13 @@ import {
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
+  DEFAULT_CONSOLE_MOTION_LEVEL,
+  isConsoleMotionLevel,
+  type ConsoleMotionLevel,
+} from "@fleet-console/protocol/features/settings/shared/motion";
+import {
   mountCompanionOverlay,
+  observeStateMotion,
   type Companion3dRuntimeHandle,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
@@ -76,6 +82,7 @@ export interface CompanionOverlayBootstrapData {
   readonly overlayVisible?: boolean | undefined;
   readonly position?: CompanionSavedPosition | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
+  readonly motion?: ConsoleMotionLevel | undefined;
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
@@ -99,6 +106,7 @@ export interface CompanionStateChangedPayload {
   readonly chatInFront?: boolean | undefined;
   readonly avatarFlight?: CompanionSeatFlight | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
+  readonly motion?: ConsoleMotionLevel | undefined;
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
@@ -140,6 +148,7 @@ export interface CompanionOverlayBridgeApi {
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly resetPosition?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
+    readonly setMotion?: ((args: { readonly motion: ConsoleMotionLevel }) => Promise<unknown>) | undefined;
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly dragToDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly avatarFlight?: ((args: { readonly seq: number; readonly phase: "drawn" | "landed"; readonly commodore?: CompanionCommodoreRef }) => Promise<unknown>) | undefined;
@@ -166,6 +175,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionSummonRequested?: ((listener: (request?: { readonly openMode?: "plan" }) => void) => () => void) | undefined;
     readonly companionPositionReset?: ((listener: () => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
+    readonly companionMotionChanged?: ((listener: (payload: { readonly motion: ConsoleMotionLevel }) => void) => () => void) | undefined;
     readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
     readonly connectionsSocketMessage?: ((listener: (payload: BridgeSocketMessageEvent) => void) => () => void) | undefined;
     readonly connectionsSocketClosed?: ((listener: (payload: BridgeSocketClosedEvent) => void) => () => void) | undefined;
@@ -305,8 +315,19 @@ export function mountCompanionOverlayDocument(
   const transport = options.transport ?? createDesktopHomeRelayTransport(bridge);
   const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
+  let currentMotion: ConsoleMotionLevel = isConsoleMotionLevel(bootstrap.motion) ? bootstrap.motion : DEFAULT_CONSOLE_MOTION_LEVEL;
   const initialVisible = showsAdmiral({ ...bootstrap, overlayVisible: bootstrap.overlayVisible !== false });
   applyDocumentMeta(initialTheme, initialLocale);
+  let stopMotionObserver: (() => void) | null = null;
+  const syncDocumentMotion = (nextMotion: ConsoleMotionLevel): void => {
+    stopMotionObserver?.();
+    if (typeof document !== "undefined") {
+      if (nextMotion === "light") document.documentElement.dataset.reduceMotion = "on";
+      else delete document.documentElement.dataset.reduceMotion;
+      stopMotionObserver = observeStateMotion({ motion: nextMotion });
+    }
+  };
+  syncDocumentMotion(currentMotion);
 
   // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
   void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
@@ -393,7 +414,7 @@ export function mountCompanionOverlayDocument(
   };
 
   let workArea = normalizeWorkArea(bootstrap.workArea);
-  const { setSnoozed, setPreferences, selectDisplay, dragToDisplay } = bridge.companion;
+  const { setSnoozed, setPreferences, setMotion, selectDisplay, dragToDisplay } = bridge.companion;
   let passes = true;
   /** 제독이나 꺼낸 사령관 가운데 하나라도 커서를 받으면 창이 받는다. */
   const holders = new Set<string>();
@@ -426,12 +447,14 @@ export function mountCompanionOverlayDocument(
       destination: destination(),
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
+      motion: currentMotion,
       batteryStillActive: bootstrap.batteryStillActive === true,
     },
     {
       transport,
       initialRoamDelayMs: options.initialRoamDelayMs,
       roamConfig: { keepOut: () => crewRef?.spots() ?? [], keepOutWalksOnly: true, glideFromFirm: true, ...options.roamConfig },
+      onServerMotionChanged: (nextMotion) => applyMotion(nextMotion),
       onActorHitChange: (hit) => {
         shape?.onActorHitChange(hit);
         if (!hit) {
@@ -485,6 +508,10 @@ export function mountCompanionOverlayDocument(
         onPreferencesChange: setPreferences && ((patch) => {
           void setPreferences(patch).catch(() => {});
         }),
+        onMotionChange: setMotion && ((nextMotion) => {
+          applyMotion(nextMotion);
+          void setMotion({ motion: nextMotion }).catch(() => {});
+        }),
         onSelectDisplay: selectDisplay && ((displayId) => {
           void selectDisplay({ displayId }).catch(() => {});
         }),
@@ -499,6 +526,11 @@ export function mountCompanionOverlayDocument(
     bootstrap,
     theme: initialTheme,
     locale: initialLocale,
+    motion: currentMotion,
+    onMotionChange: (nextMotion) => {
+      applyMotion(nextMotion);
+      void setMotion?.({ motion: nextMotion }).catch(() => {});
+    },
     setPassthrough,
     onActorHitChange: (who, hit) => shape?.onActorHitChange(hit, who),
     admiralSpot: () => lastDrawnAnchor && {
@@ -508,6 +540,14 @@ export function mountCompanionOverlayDocument(
     },
   });
   crewRef = crew;
+
+  const applyMotion = (nextMotion: ConsoleMotionLevel): void => {
+    if (nextMotion === currentMotion) return;
+    currentMotion = nextMotion;
+    syncDocumentMotion(nextMotion);
+    crew.update({ motion: nextMotion });
+    mount.update({ motion: nextMotion });
+  };
 
   const cleanups: Array<() => void> = [];
 
@@ -532,8 +572,10 @@ export function mountCompanionOverlayDocument(
           destination: destination(),
           flight,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
+          ...(isConsoleMotionLevel(payload.motion) ? { motion: payload.motion } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
         });
+        if (isConsoleMotionLevel(payload.motion)) applyMotion(payload.motion);
       }),
     );
   }
@@ -662,6 +704,14 @@ export function mountCompanionOverlayDocument(
     );
   }
 
+  if (typeof bridge.on.companionMotionChanged === "function") {
+    cleanups.push(
+      bridge.on.companionMotionChanged((payload) => {
+        if (isRecord(payload) && isConsoleMotionLevel(payload.motion)) applyMotion(payload.motion);
+      }),
+    );
+  }
+
   let disposed = false;
 
   return {
@@ -669,6 +719,9 @@ export function mountCompanionOverlayDocument(
     dispose() {
       if (disposed) return;
       disposed = true;
+      stopMotionObserver?.();
+      stopMotionObserver = null;
+      if (typeof document !== "undefined") delete document.documentElement.dataset.reduceMotion;
       if (summonRetryTimer !== null) {
         clearTimeout(summonRetryTimer);
         summonRetryTimer = null;

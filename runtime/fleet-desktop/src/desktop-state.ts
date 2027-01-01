@@ -99,6 +99,8 @@ export interface CompanionPrefs {
   readonly position?: CompanionSavedPosition;
   readonly shortcut?: CompanionShortcutPrefs;
   readonly preferences?: CompanionBehaviorPreferences;
+  /** 구버전 `preferences.smoothMotion === true`를 `settings.json`으로 옮기기 전까지 보존하는 일회성 표시. */
+  readonly legacySmoothMotion?: true;
   /** 사람이 제독을 숨겨 두었다. 앱을 다시 켜거나 업데이트로 재시작해도 유지한다. */
   readonly snoozed?: boolean;
   /** 바탕화면에 꺼내 둔 사령관과 단체방, 그 자리. */
@@ -213,9 +215,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function serializeCompanionPrefs({ position, ...prefs }: CompanionPrefs): Record<string, unknown> {
+function serializeCompanionPrefs({ position, legacySmoothMotion, preferences, ...prefs }: CompanionPrefs): Record<string, unknown> {
   return {
     ...prefs,
+    ...(preferences !== undefined
+      ? { preferences: legacySmoothMotion ? { ...preferences, smoothMotion: true } : preferences }
+      : legacySmoothMotion
+        ? { preferences: { smoothMotion: true } }
+        : {}),
     // snappedEdge가 없으면 이전 버전이 이 자리를 통째로 버린다.
     ...(position ? { actorPositions: { [ADMIRAL_POSITION_KEY]: { ...position, snappedEdge: null } } } : {}),
   };
@@ -260,8 +267,10 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     }
   }
   let preferences: CompanionBehaviorPreferences | undefined;
+  let legacySmoothMotion: true | undefined;
   if (isRecord(record.preferences)) {
     preferences = normalizeCompanionBehaviorPreferences(record.preferences);
+    if (record.preferences.smoothMotion === true) legacySmoothMotion = true;
     // 없어진 '현재 자리 고정'은 제독에게 '가만히'와 같았다.
     if (record.preferences.roamRange === "pinned" || (isRecord(saved) && saved.pinned === true)) {
       preferences = { ...preferences, motionMode: "still" };
@@ -279,6 +288,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),
     ...(preferences ? { preferences } : {}),
+    ...(legacySmoothMotion ? { legacySmoothMotion } : {}),
     ...(commodores.length > 0 ? { commodores } : {}),
   };
 }

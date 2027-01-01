@@ -9,6 +9,7 @@
  * - Zero Node or Electron imports (Contract R4).
  */
 import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { isConsoleMotionLevel, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { JoinCause } from "@fleet-console/screen/connection";
 import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
@@ -197,6 +198,7 @@ export interface DesktopBridgeClient {
   readonly shell: {
     signalReady(): Promise<{ readonly ok: true }>;
     setLocale(input: { readonly locale: string }): Promise<{ readonly ok: true }>;
+    setMotion(input: { readonly motion: ConsoleMotionLevel }): Promise<{ readonly ok: true }>;
     setAppearance(input: BridgeAppearanceInput): Promise<{ readonly ok: true }>;
     storageSet(input: BridgeStorageSetInput): Promise<BridgeStorageSetResult>;
     openLocalPath(input: { readonly path: string }): Promise<BridgeOpenExternalResult>;
@@ -401,6 +403,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
   shell: Object.freeze([
     "signalReady",
     "setLocale",
+    "setMotion",
     "setAppearance",
     "storageSet",
     "openLocalPath",
@@ -1301,6 +1304,13 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async setLocale(input) {
         record("shell.setLocale", input);
         if (typeof input?.locale !== "string" || !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u.test(input.locale)) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async setMotion(input) {
+        record("shell.setMotion", input);
+        if (!isConsoleMotionLevel(input?.motion)) {
           throw createBridgeRejectionError("invalid_args");
         }
         return { ok: true };

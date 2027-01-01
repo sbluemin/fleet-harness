@@ -159,15 +159,15 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         directAliases: [t("settings.theme.label"), "다크", "라이트", "테마", "theme", "dark", "light"],
         keywords: ["color scheme 색 구성 배색 화면 모드"],
       }),
-      appearanceItem("appearance-motion-light", themeTitle, {
-        label: t("settings.motion.light"),
-        directAliases: ["가벼운 모션", "light motion"],
-        keywords: ["motion gpu animation 모션 애니메이션 절약"],
+      appearanceItem("appearance-motion", themeTitle, {
+        label: t("settings.motion.title"),
+        directAliases: ["움직임", "부드럽게", "절약", "가벼운 모션", "비포커스 프레임", "motion", "smooth motion", "light motion", "unfocused frame rate"],
+        keywords: ["motion gpu animation fps frame rate smooth light default unfocused background 모션 애니메이션 절약 기본 부드럽게 60 프레임 비포커스"],
       }),
-      appearanceItem("appearance-motion-unfocused", themeTitle, {
-        label: t("settings.motion.unfocused"),
-        directAliases: ["비포커스 프레임", "unfocused frame rate"],
-        keywords: ["fps frame rate unfocused background 프레임 비포커스 백그라운드 모션"],
+      appearanceItem("appearance-motion-battery", themeTitle, {
+        label: t("settings.motion.stillOnBattery"),
+        directAliases: ["배터리 사용 시 멈춤", "stop on battery"],
+        keywords: ["battery companion roam still 배터리 절전 멈춤 돌아다니기"],
       }),
       appearanceItem("appearance-bubble-color", themeTitle, {
         label: t("settings.motion.taskforceBubbleColor"),
