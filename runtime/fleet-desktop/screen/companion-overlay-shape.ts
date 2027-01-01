@@ -14,6 +14,16 @@ interface ActorHit {
 /** 미끄러지는 이의 머리 위 배지와 접히는 말, 발밑 칩까지 드는 둘레. */
 const GLIDE_REACH_PX = 150;
 
+const CONTROL_SELECTOR = ".companion-overlay-marker, [data-companion-hit], .companion-admiral-ways, .companion-admiral-words, .md-link-tooltip, [role=menu]";
+
+/** 이미 열어 둔 길 안에서 몸과 소품, 칩이 움직여도 창 모양은 그대로다. */
+function removeCoveredRects(shape: CompanionBounds[]): CompanionBounds[] {
+  return shape.filter((a, i) => !shape.some((b, j) =>
+    a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
+    && (a.width < b.width || a.height < b.height || j < i),
+  ));
+}
+
 /**
  * Windows는 창 모양 밖의 그림도 자른다. 제독은 지금 재생한 프레임의 투영을 쓰고,
  * 이름표와 배지, 목록, 펴고 접는 중인 말과 팝오버, 메뉴는 실제 배치된 자리를 잰다.
@@ -34,8 +44,13 @@ export function watchOverlayShape(
   const schedule = (): void => {
     if (!frame && !disposed) frame = requestAnimationFrame(update);
   };
+  let controls: { width: number; height: number; rects: CompanionBounds[] } | undefined;
+  const invalidate = (): void => {
+    controls = undefined;
+    schedule();
+  };
   // 본문이 뒤늦게 길어지거나 글꼴이 바뀌어도 실제 스크롤 상자의 끝까지 받는다.
-  const sizes = new ResizeObserver(schedule);
+  const sizes = new ResizeObserver(invalidate);
   let observed = new Set<Element>();
   const update = (): void => {
     frame = 0;
@@ -48,7 +63,6 @@ export function watchOverlayShape(
       const h = Math.min(height, Math.ceil(bottom)) - y;
       if (w > 0 && h > 0) shape.push({ x, y, width: w, height: h });
     };
-    const targets = new Set<Element>();
     const dragging = actors.size > 0 && root.querySelector('[data-companion-dragging="true"]') !== null;
     if (actors.size > 0 && !dragging) {
       for (const [who, { hitX: x, hitY: y, hitRadius: r, topY, propRects, bound }] of actors) {
@@ -63,35 +77,62 @@ export function watchOverlayShape(
         add(x - edge, Math.min(y - edge, topY ?? y), x + edge, y + edge);
         for (const rect of propRects ?? []) add(rect.left, rect.top, rect.right, rect.bottom);
       }
-      const sx = width / window.innerWidth;
-      const sy = height / window.innerHeight;
-      for (const el of root.querySelectorAll(
-        ".companion-overlay-marker, [data-companion-hit], .companion-admiral-ways, .companion-admiral-words, .md-link-tooltip, [role=menu]",
-      )) {
-        targets.add(el);
-        if (!observed.has(el)) sizes.observe(el);
-        if (el.getAnimations().some((a) => a.playState === "running")) schedule();
-        if (getComputedStyle(el).visibility === "hidden") continue;
-        const rect = el.getBoundingClientRect();
-        if (!rect.width || !rect.height) continue;
-        const shadow = el.matches(".companion-overlay-marker, .companion-notice-badge") ? 4 : 12;
-        add((rect.left - shadow) * sx, (rect.top - shadow) * sy, (rect.right + shadow) * sx, (rect.bottom + shadow) * sy);
+      if (controls && controls.width === width && controls.height === height) {
+        shape.push(...controls.rects);
+      } else {
+        const start = shape.length;
+        const sx = width / window.innerWidth;
+        const sy = height / window.innerHeight;
+        const targets = new Set(root.querySelectorAll(CONTROL_SELECTOR));
+        for (const el of targets) {
+          if (!observed.has(el)) sizes.observe(el);
+          if (!frame && el.getAnimations().some((a) => a.playState === "running")) schedule();
+          if (getComputedStyle(el).visibility === "hidden") continue;
+          const rect = el.getBoundingClientRect();
+          if (!rect.width || !rect.height) continue;
+          const shadow = el.matches(".companion-overlay-marker, .companion-notice-badge") ? 4 : 12;
+          add((rect.left - shadow) * sx, (rect.top - shadow) * sy, (rect.right + shadow) * sx, (rect.bottom + shadow) * sy);
+        }
+        for (const el of observed) if (!targets.has(el)) sizes.unobserve(el);
+        observed = targets;
+        // 전환이 끝나는 장까지는 매번 잰다. 몸만 움직일 때는 배치를 다시 계산하지 않는다.
+        controls = frame ? undefined : { width, height, rects: shape.slice(start) };
       }
+    } else {
+      controls = undefined;
+      for (const el of observed) sizes.unobserve(el);
+      observed.clear();
     }
-    for (const el of observed) if (!targets.has(el)) sizes.unobserve(el);
-    observed = targets;
-    const key = dragging ? "drag" : JSON.stringify(shape);
+    const next = dragging ? "drag" : glides.size ? removeCoveredRects(shape) : shape;
+    const key = JSON.stringify(next);
     if (key === last) return;
     window.clearTimeout(retry);
     last = key;
-    void send(dragging ? "drag" : shape).catch(() => {
+    void send(next).catch(() => {
       if (key !== last || disposed) return;
       retry = window.setTimeout(() => { last = ""; schedule(); }, 100);
     });
   };
-  const observer = new MutationObserver(schedule);
-  observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "data-open", "data-companion-hit", "data-companion-dragging"] });
-  window.addEventListener("resize", schedule);
+  const observer = new MutationObserver((records) => {
+    // 몸은 투영으로 이미 반영했다. 발밑에 누를 칩이 있을 때만 칩 자리의 이동이 배치를 바꾼다.
+    for (const { attributeName, target } of records) {
+      if (attributeName === "style" && target instanceof Element) {
+        if (target.matches(".companion-overlay-canvas, .companion-overlay-hit")) continue;
+        if (target.matches(".companion-work-chip-seat") && !target.querySelector(CONTROL_SELECTOR)) continue;
+      }
+      invalidate();
+      break;
+    }
+  });
+  observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  // 호버처럼 DOM 변경 없이 시작되는 전환도 첫 장부터 따라간다.
+  const onMotion = (event: Event): void => {
+    if (event.target instanceof Element && event.target.matches(CONTROL_SELECTOR)) invalidate();
+  };
+  root.addEventListener("transitionrun", onMotion);
+  root.addEventListener("animationstart", onMotion);
+  root.addEventListener("scroll", invalidate, true);
+  window.addEventListener("resize", invalidate);
   return {
     onActorHitChange(hit: ActorHit | null, who = "admiral") {
       if (hit) actors.set(who, hit);
@@ -106,7 +147,10 @@ export function watchOverlayShape(
       cancelAnimationFrame(frame);
       observer.disconnect();
       sizes.disconnect();
-      window.removeEventListener("resize", schedule);
+      root.removeEventListener("transitionrun", onMotion);
+      root.removeEventListener("animationstart", onMotion);
+      root.removeEventListener("scroll", invalidate, true);
+      window.removeEventListener("resize", invalidate);
     },
   };
 }

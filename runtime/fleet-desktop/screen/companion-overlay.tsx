@@ -329,8 +329,8 @@ export function mountCompanionOverlayDocument(
   };
   syncDocumentMotion(currentMotion);
 
-  // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
-  void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
+  // Windows는 처음부터 빈 창을 통과시키고 모양이 올 때만 입력을 바꾼다.
+  if (bootstrap.platform !== "win32") void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
 
   let runtimeRef: Companion3dRuntimeHandle | null = null;
   let chatBehind = isChatBehind(bootstrap);
@@ -424,7 +424,7 @@ export function mountCompanionOverlayDocument(
     const next = holders.size === 0;
     if (next === passes) return;
     passes = next;
-    void bridge.companion.setPointerPassthrough({ passthrough: next }).catch(() => {});
+    if (!shape) void bridge.companion.setPointerPassthrough({ passthrough: next }).catch(() => {});
   };
   let crewRef: ReturnType<typeof createCommodoreCrew> | null = null;
   const shape = bootstrap.platform === "win32"
