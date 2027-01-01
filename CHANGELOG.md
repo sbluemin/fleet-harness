@@ -5,6 +5,31 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.396.0] - 2027-01-01
+
+### fleet-console
+
+#### Added
+- In The World, put on the pieces you own from a set, try a random outfit, or undo your last change.
+
+#### Changed
+- Keep the mobile chat composer translucent over scrolling messages while the keyboard is hidden, turning opaque when the soft keyboard opens.
+- Combine Light motion, Lower frame rate when unfocused, and Smooth motion into a single three-level Motion setting (Light, Default, Smooth) synced across Settings, mobile, and desktop menus. Existing preferences migrate automatically.
+- Keep avatars in TaskForce rooms, sidebars, and desktop companions running at 60 fps in Smooth mode even while using other apps.
+
+### fleet-desktop
+
+#### Changed
+- Close, pin and resize each desktop card from a slim handle just outside it. Click anywhere else to close the cards you have not pinned.
+- Keep the center's proportions whichever edge you drag.
+- Hide the three buttons beside the Admiral until you hover over it.
+- Watch Commodores jump out of the desktop list and back into it.
+- Show Stop on battery alongside the unified Motion setting in Settings as well as the character context menu and app menu.
+
+#### Fixed
+- Keep walking with the keyboard after clicking inside The World on the desktop.
+- Close the center without the list and the goal panel flickering on Mac.
+
 ## [1.395.0] - 2027-01-01
 
 ### fleet-console
