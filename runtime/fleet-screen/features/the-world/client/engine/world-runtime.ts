@@ -1,6 +1,7 @@
 import { createPlaceOcclusionTest, type PlaceAnchor, type PlaceProjection } from "./place-projection.js";
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
 import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, ROUNDTABLE_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
+import { outfitHat } from "../../../character/props/prop-outfit.js";
 import type { WorldWardrobe } from "../props/contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
@@ -2433,7 +2434,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   let outfits: WorldWardrobe["outfits"] = {};
   const applyOutfit = (spec: WorldActorSpec, rig: MongleActorRig) => {
-    if (spec.role === "commodore") rig.setOutfit(outfits[`commodore:${spec.commodoreId ?? spec.id}`]);
+    if (spec.role === "commodore") {
+      const outfit = outfits[`commodore:${spec.commodoreId ?? spec.id}`];
+      if (outfit?.full) rig.setHat(outfitHat(outfit, null));
+      rig.setOutfit(outfit);
+    }
     if (spec.role === "commander") rig.setOutfit(outfits[`commanders:${spec.commodoreId}`]);
   };
 
@@ -6307,11 +6312,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
         if (trail !== undefined) savedAdmiralTrail = trail;
       }
-      currentAdmiralTrail = outfits.admiral?.trail ? "none" : savedAdmiralTrail;
+      currentAdmiralTrail = outfits.admiral?.trail && !outfits.admiral.full ? "none" : savedAdmiralTrail;
     },
     setOutfits(next) {
       outfits = next;
-      currentAdmiralTrail = outfits.admiral?.trail ? "none" : savedAdmiralTrail;
+      currentAdmiralTrail = outfits.admiral?.trail && !outfits.admiral.full ? "none" : savedAdmiralTrail;
       playerRig.setOutfit(outfits.admiral);
       for (const { spec } of director.motions.values()) {
         const actor = actorRigs.get(spec.id);
@@ -6326,6 +6331,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         const entry = actorRigs.get(m.spec.id);
         if (!entry) continue;
         const key = m.spec.commodoreId ?? m.spec.id;
+        if (outfits[`commodore:${key}`]?.full) continue;
         const prevHat = resolveWorldCommodoreGiftHat(prevGifts, key);
         const nextHat = resolveWorldCommodoreGiftHat(currentCommodoreGifts, key);
         entry.rig.setHat(nextHat);

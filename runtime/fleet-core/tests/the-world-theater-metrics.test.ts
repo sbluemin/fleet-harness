@@ -775,6 +775,20 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect(finalDisk.activityNotes).toEqual({});
     expect(finalDisk.futureTopLevel).toEqual({ preserved: true });
     expect(finalDisk.wardrobe).toEqual({ owned: ["orb-lantern"], outfits: { admiral: { hand: "orb-lantern" } } });
+
+    // One locked slot must reject the whole replacement, including the pending gift.
+    const target = "commodore:one";
+    const replace = { head: "basic-hat-crown", hand: "orb-lantern" };
+    nextBody = { activityMutation: { wardrobe: { target, replace: { ...replace, back: "basic-cape-aurora" } } } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({ applied: false, reason: "collection_locked" });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual(finalDisk.wardrobe);
+    nextBody = { activityMutation: { wardrobe: { target, replace } } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8"))).toMatchObject({
+      wardrobe: { outfits: { [target]: { full: true, ...replace } } },
+      collection: { reactions: { one: "orb-lantern" } },
+    });
     nextBody = { clearActivityState: true, clearWardrobe: true };
     await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual({ owned: [], outfits: {} });

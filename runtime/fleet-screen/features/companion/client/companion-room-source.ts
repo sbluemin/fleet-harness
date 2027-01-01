@@ -1,7 +1,7 @@
 import { commodoreAvatarKey, isWorldAdmiralHat, type AvatarBook } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
-import type { RenderOutfit } from "../../character/props/prop-outfit.js";
+import { outfitHat, type RenderOutfit } from "../../character/props/prop-outfit.js";
 import { resolveWorldActorAppearance, type WorldAdmiralHat } from "../../the-world/shared/world-actor-identity.js";
 import type { CommodoreFeed, CommodoreFeeds } from "./companion-commodore-source.js";
 
@@ -66,8 +66,9 @@ export function createCompanionRoomSource({ feeds, connectionId, taskforceId, on
       name: room.name,
       faces: members.map((id) => {
         const gift = books.map((entry) => entry.row(id)).find((row) => row)?.world?.giftHat;
-        const { baseId, tone, hat } = resolveWorldActorAppearance(bookOf(id), commodoreAvatarKey(id), isWorldAdmiralHat(gift) ? gift : null);
         const outfit = world.outfit(id);
+        const hat = outfitHat(outfit, isWorldAdmiralHat(gift) ? gift : null);
+        const { baseId, tone } = resolveWorldActorAppearance(bookOf(id), commodoreAvatarKey(id), hat);
         return { id, base: baseId, tone, hat, ...(outfit ? { outfit } : {}) };
       }),
     };

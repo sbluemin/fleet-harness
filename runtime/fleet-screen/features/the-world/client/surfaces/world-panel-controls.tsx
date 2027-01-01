@@ -42,7 +42,7 @@ type WorldSelectProps = {
   readonly ariaLabel: string;
   readonly onChange: (value: string) => void;
 } & (
-  | { readonly kind: "outfit"; readonly disabled: boolean; readonly icon?: ReactNode }
+  | { readonly kind: "outfit"; readonly disabled: boolean; readonly icon?: ReactNode; readonly triggerLabel?: string }
   | { readonly kind: "quest"; readonly testId: string; readonly triggerLabel?: string | undefined }
   | { readonly kind: "trophy"; readonly dataAttr: "commodore" | "theater" }
   | {
@@ -74,7 +74,7 @@ export function WorldPanelSelect(props: WorldSelectProps) {
     ...(disabled !== undefined ? { disabled } : {}),
     onChange,
   });
-  const triggerLabel = kind === "quest" ? props.triggerLabel : undefined;
+  const triggerLabel = kind === "quest" || kind === "outfit" ? props.triggerLabel : undefined;
   const currentLabel = triggerLabel ?? options.find((opt) => opt.value === value)?.label ?? "";
   return (
     <div

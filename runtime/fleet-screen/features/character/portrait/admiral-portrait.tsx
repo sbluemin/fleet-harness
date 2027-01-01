@@ -4,7 +4,7 @@ import type { WorldCollection } from "@fleet-console/protocol/features/the-world
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type { AdmiralAttentionTone, AdmiralAvatarCape, AdmiralAvatarHat } from "../look/admiral-glsl.js";
-import { renderOutfit } from "../props/prop-outfit.js";
+import { outfitAdmiralStyle, renderOutfit } from "../props/prop-outfit.js";
 import { mountAdmiral3DCanvas, updateAdmiral3DCanvas, type Admiral3DSpec } from "./admiral-renderer.js";
 import { portraitClearance } from "./portrait-outfit.js";
 import "./admiral-portrait.css";
@@ -62,9 +62,10 @@ export function AdmiralPortrait({
   readonly collection: WorldCollection | undefined;
 }) {
   const outfit = useMemo(() => worn && renderOutfit(worn, collection), [worn, collection]);
-  const resolvedHat = hat ?? sharedStyle.hat;
+  const dressed = outfitAdmiralStyle(sharedStyle, worn);
+  const resolvedHat = hat ?? dressed.hat;
   const resolvedTone = tone ?? sharedStyle.tone;
-  const resolvedCape = cape ?? sharedStyle.cape;
+  const resolvedCape = cape ?? dressed.cape;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const spec = useMemo<Admiral3DSpec>(() => ({

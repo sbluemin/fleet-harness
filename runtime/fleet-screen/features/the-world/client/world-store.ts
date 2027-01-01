@@ -19,6 +19,7 @@ import {
   COSMETIC_UNLOCK_THRESHOLDS,
   requiredWorldStamps,
   worldBasicProp,
+  type WorldOutfitSlots,
   DEFAULT_WORLD_AURORA_ENABLED,
   DEFAULT_WORLD_WEATHER_MODE,
   MAX_DISTRICT_NOTE_LEN,
@@ -80,7 +81,7 @@ import {
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { portraitOutfit, type PortraitOutfit } from "../../character/portrait/portrait-outfit.js";
-import { renderOutfit, type RenderOutfit } from "../../character/props/prop-outfit.js";
+import { outfitAdmiralStyle, outfitHat, renderOutfit, type RenderOutfit } from "../../character/props/prop-outfit.js";
 import type { PropSlot, PropTarget, WorldCollection, WorldCollectionAction, WorldWardrobe } from "./props/contract.js";
 import { type IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import {
@@ -2794,6 +2795,14 @@ export async function craftWorldProp(id: string): Promise<boolean> {
   return (await craftWorldPropResult(id)) === "crafted";
 }
 
+// 세트와 랜덤은 기존 기본 소품까지 덮어쓰므로 한 차림 전체가 한 번에 저장되어야 한다.
+export async function equipWorldOutfit(target: PropTarget, replace: WorldOutfitSlots, undo: boolean): Promise<boolean> {
+  const { server, bucket } = resolveBucket();
+  const generation = bucket.activityClearGen;
+  const result = await mutateWorldActivityState({ wardrobe: { target, replace, ...(undo && { undo: true }) } }, server);
+  return result.applied && !bucket.disposed && bucket.activityClearGen === generation && resolveBucket().bucket === bucket;
+}
+
 // 수집품은 로딩 중에도 이전 외형이 보이도록 그 위에 입힌다. 벗길 때는 아래쪽 저장이
 // 확인된 뒤에만 덮개를 지워, 어느 요청이 실패해도 빈칸이나 중복 착용이 보이지 않게 한다.
 export async function equipWorldProp(target: PropTarget, slot: PropSlot, id: string | null): Promise<boolean> {
@@ -2808,6 +2817,7 @@ export async function equipWorldProp(target: PropTarget, slot: PropSlot, id: str
     return active() && getWorldProp(id)?.slot === slot && (await saveSlot(id)).applied;
   }
   if (basic && (basic.slot !== slot || requiredWorldStamps(basic.value) > bucket.state.unlockedStamps.length)) return false;
+  if (bucket.state.wardrobe.outfits[target]?.full) return (await saveSlot(id)).applied;
   const covered = bucket.state.wardrobe.outfits[target]?.[slot];
   if (target === "admiral" && (slot === "head" || slot === "back" || slot === "trail")) {
     const field = slot === "head" ? "hat" : slot === "back" ? "cape" : "trail";
@@ -2924,7 +2934,10 @@ export function useWorldCollection() {
 }
 
 export function useWorldStore(): WorldStoreSnapshot {
-  return useWorldSelector(selectSnapshot);
+  const state = useWorldSelector(selectSnapshot);
+  const worn = state.wardrobe.outfits.admiral;
+  const admiralStyle = useMemo(() => outfitAdmiralStyle(state.admiralStyle, worn), [state.admiralStyle, worn]);
+  return useMemo(() => admiralStyle === state.admiralStyle ? state : { ...state, admiralStyle }, [state, admiralStyle]);
 }
 
 /** 함대에 월드는 하나다. 어느 머신의 사령관이든 대표의 날씨를 따른다. */
@@ -2975,14 +2988,15 @@ function useListedOn(targetServer: ServerStore | null | undefined) {
 
 /**
  * 여러 사령관의 방향 1 실효 모자(`선물 모자 > 눈 날씨 산타 > 기본 외형`)를 한 번에 구독한다.
- * 목록의 `commodore.world?.giftHat`을 먼저 보고, 없으면 더 월드 선물 맵(`commodoreGifts`)으로 폴백한다.
+ * 전체 차림을 우선하고, 이전 차림은 목록의 `commodore.world?.giftHat`이나 더 월드 선물 맵을 쓴다.
  */
 export function useCommodoreEffectiveHats(
   commodoreIds: readonly string[],
   targetServer?: ServerStore | null,
 ): Readonly<Record<string, EffectiveCommodoreHat>> {
   const weatherMode = useWorldWeatherMode();
-  const gifts = useCommodoreGifts();
+  const gifts = useWorldSelector(selectCommodoreGifts);
+  const outfits = useWorldSelector(snap => snap.wardrobe.outfits);
   const readRows = useListedOn(targetServer);
   const rows = useSyncExternalStore(readRows.subscribe, readRows.get, readRows.get);
   const prevRef = useRef<Readonly<Record<string, EffectiveCommodoreHat>>>({});
@@ -3000,7 +3014,7 @@ export function useCommodoreEffectiveHats(
     const giftHat = giftById.has(commodoreId)
       ? (giftById.get(commodoreId) ?? null)
       : (gifts[commodoreId] ?? null);
-    next[commodoreId] = resolveEffectiveCommodoreHat(giftHat, weatherMode);
+    next[commodoreId] = resolveEffectiveCommodoreHat(outfitHat(outfits[`commodore:${commodoreId}`], giftHat), weatherMode);
   }
 
   const prev = prevRef.current;
@@ -3017,7 +3031,7 @@ export function useCommodoreEffectiveHats(
 
 /**
  * 콘솔 사령관 아바타용 방향 1 실효 모자(`선물 모자 > 날씨 산타 > 기본 외형`) 구독 훅.
- * 그 머신의 `commodore.world?.giftHat` + 공유 `weatherMode`를 읽어 실시간 반영한다.
+ * 공유 차림이 없을 때는 그 머신의 `commodore.world?.giftHat`과 공유 날씨를 따른다.
  */
 export function useCommodoreEffectiveHat(
   commodoreId: string | null | undefined,
@@ -3029,8 +3043,9 @@ export function useCommodoreEffectiveHat(
   const rows = useListedOn(targetServer);
   const readHat = () => rows.get().find((row) => row.commodoreId === commodoreId)?.world?.giftHat;
   const listedHat = useSyncExternalStore(rows.subscribe, readHat, readHat);
+  const worn = useWorldSelector(snap => commodoreId ? snap.wardrobe.outfits[`commodore:${commodoreId}`] : undefined);
   if (!commodoreId) return null;
-  const giftHat = listedHat !== undefined ? listedHat : storedHat;
+  const giftHat = outfitHat(worn, listedHat !== undefined ? listedHat : storedHat);
   return resolveEffectiveCommodoreHat(giftHat, weatherMode);
 }
 
@@ -3097,7 +3112,19 @@ export function useDistrictStyles(): Readonly<Record<string, 0 | 1 | 2>> {
 }
 
 export function useCommodoreGifts(): Readonly<Record<string, WorldAdmiralHat>> {
-  return useWorldSelector(selectCommodoreGifts);
+  const gifts = useWorldSelector(selectCommodoreGifts);
+  const outfits = useWorldSelector(snap => snap.wardrobe.outfits);
+  return useMemo(() => {
+    const next = { ...gifts };
+    for (const [target, worn] of Object.entries(outfits)) {
+      if (!worn.full || !target.startsWith("commodore:")) continue;
+      const id = target.slice("commodore:".length);
+      const hat = outfitHat(worn, null);
+      if (hat) next[id] = hat;
+      else delete next[id];
+    }
+    return next;
+  }, [gifts, outfits]);
 }
 
 export function useReleasedFishIds(): readonly string[] {
