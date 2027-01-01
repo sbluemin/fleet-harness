@@ -168,7 +168,7 @@ export function AdmiralWelcomeHero({
         <div className="admiral-welcome-avatar-slot">
           <span className="admiral-welcome-aura" aria-hidden="true" />
           <div className="admiral-welcome-avatar-float" ref={avatarRef}>
-            {navigation?.welcomeSeat ? navigation.welcomeSeat(avatar) : avatar}
+            {avatar}
           </div>
         </div>
       </div>

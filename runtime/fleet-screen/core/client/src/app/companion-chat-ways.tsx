@@ -5,48 +5,28 @@ import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../../features/comp
 import { getCompanionT } from "../../../../features/companion/client/i18n.js";
 import "./companion-chat-ways.css";
 
-/** 채팅창 안의 제독에서 갈 수 있는 곳. 채팅 닫기는 닫기 단추와 같아 두지 않는다. */
-export interface ChatAdmiralWays {
-  /** 플로우에서 대화로 돌아간다. */
-  readonly onTalk?: (() => void) | undefined;
-  readonly onFlow?: (() => void) | undefined;
-}
-
-/** 460px 창의 왼쪽에 둘이 나란히 서야 이름표와 창 버튼을 덮지 않는다. */
-const PAIR_WIDTH = 122;
-const widthOf = (count: number): number => count === 2 ? PAIR_WIDTH : admiralWaysWidth(count);
+const WIDTH = admiralWaysWidth(1);
 const GAP = 6;
 const EDGE = 8;
-/** 낮은 창에서는 이름표가 옆에 서므로 갈래는 아래로 간다. `companion-partner.css`의 낮은 창과 같다. */
-const LOW_HEIGHT = 560;
 /** 제독이 오가거나 이름표가 펴져 있다. */
 const BUSY_SHELL = "[data-admiral-out], [data-chat-closing], [data-flow-seat]";
 const BUSY_INSIDE = '.companion-partner-list, .companion-partner-flight, .companion-partner > .avatar-context-trigger[aria-expanded="true"]';
 
-interface Placement { readonly side: "left" | "below" | "above"; readonly x: number; readonly y: number; readonly area: { readonly width: number; readonly height: number } }
+interface Placement { readonly side: "above"; readonly x: number; readonly y: number; readonly area: { readonly width: number; readonly height: number } }
 
-/** 창 밖은 잘리고 바탕화면에서는 눌리지도 않는다. 왼쪽에 자리가 없거나 창 버튼을 덮으면 아래에 선다. */
-function placeWays(seat: HTMLElement, box: HTMLElement, width: number, above: boolean): Placement | null {
+/** 창 밖은 잘리고 바탕화면에서는 눌리지도 않는다. 제독의 머리 위, 창 안에 선다. */
+function placeWays(seat: HTMLElement, box: HTMLElement): Placement | null {
   const shell = seat.closest<HTMLElement>(".companion-chat-shell");
   const parent = box.offsetParent;
   if (!shell || !(parent instanceof HTMLElement)) return null;
   const card = shell.getBoundingClientRect();
   const origin = parent.getBoundingClientRect();
   const actor = seat.getBoundingClientRect();
-  const { height } = ADMIRAL_WAYS_SIZE;
-  const buttons = getComputedStyle(shell.ownerDocument.documentElement);
-  const reserved = (name: string): number => Number.parseFloat(buttons.getPropertyValue(name)) || 0;
-  const left = actor.left - GAP - width;
-  // 몸은 캔버스의 가운데보다 조금 아래에 있다.
-  const top = actor.top + actor.height * 0.66 - height / 2;
-  const blocked = left < reserved("--titlebar-leading-width") + 2 && top < reserved("--titlebar-leading-height");
-  const beside = !above && card.height > LOW_HEIGHT && left >= card.left + EDGE && !blocked;
-  const x = beside ? left : Math.max(card.left + EDGE, Math.min(actor.left, card.right - EDGE - width));
-  const y = above ? actor.top - height - GAP : beside ? top : actor.bottom + 4;
+  const x = Math.max(card.left + EDGE, Math.min(actor.left, card.right - EDGE - WIDTH));
   return {
-    side: above ? "above" : beside ? "left" : "below",
+    side: "above",
     x: Math.round(x - origin.left),
-    y: Math.round(y - origin.top),
+    y: Math.round(actor.top - ADMIRAL_WAYS_SIZE.height - GAP - origin.top),
     area: { width: origin.width, height: origin.height },
   };
 }
@@ -58,10 +38,10 @@ if (typeof window !== "undefined") {
 }
 
 /**
- * 채팅창 안의 제독에 갈래를 단다. 언제 펴고 접을지는 바탕화면과 콘솔의 제독과 같은 추적기가 정한다.
- * 누르면 지금 하던 일(상대 목록, 제독에게 돌아가기)이 그대로 되고 갈래는 접힌다.
+ * 플로우에 선 제독에 대화로 돌아가는 갈래를 단다. 언제 펴고 접을지는 바탕화면의 제독과 같은 추적기가 정한다.
+ * 제독을 누르면 하던 대로 대화로 돌아가고 갈래는 접힌다.
  */
-export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAdmiralWays | null, language: string, above = false): {
+export function useChatWays(seatRef: RefObject<HTMLElement | null>, onTalk: () => void, language: string): {
   readonly seatProps: {
     readonly onPointerDown: (event: PointerEvent<HTMLElement>) => void;
     readonly onPointerCancel: () => void;
@@ -71,8 +51,6 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
     readonly onBlur: (event: FocusEvent<HTMLElement>) => void;
   };
   readonly box: ReactNode;
-  /** 누를 것이 따로 없는 자리에서 바로 편다. */
-  readonly show: () => void;
 } {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -80,18 +58,17 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
   const composing = useRef(false);
   const held = useRef(false);
   const touched = useRef(false);
-  const count = [ways?.onTalk, ways?.onFlow].filter(Boolean).length;
   const mayOpen = useCallback((): boolean => {
     const seat = seatRef.current;
     const shell = seat?.closest(".companion-chat-shell");
-    return count > 0 && !!seat && !!shell && !composing.current
+    return !!seat && !!shell && !composing.current
       && !seat.closest("[inert]") && !shell.matches(BUSY_SHELL) && !shell.querySelector(BUSY_INSIDE);
-  }, [count, seatRef]);
+  }, [seatRef]);
   const tracker = useAdmiralWaysTracker(seatRef, boxRef, setOpen, mayOpen);
 
   useLayoutEffect(() => {
-    if (open && seatRef.current && boxRef.current) setPlacement(placeWays(seatRef.current, boxRef.current, widthOf(count), above));
-  }, [above, count, open, seatRef]);
+    if (open && seatRef.current && boxRef.current) setPlacement(placeWays(seatRef.current, boxRef.current));
+  }, [open, seatRef]);
 
   useEffect(() => {
     const start = (): void => {
@@ -128,16 +105,11 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
     };
   }, [open, seatRef, tracker]);
 
-  const choose = (run: (() => void) | undefined) => run && ((): void => {
-    tracker.current?.close(true);
-    run();
-  });
   const inside = (target: EventTarget | null): boolean => target instanceof Node && (seatRef.current?.contains(target) === true || boxRef.current?.contains(target) === true);
   const onBlur = (event: FocusEvent<HTMLElement>): void => {
     if (tracker.current?.isPinned() && !touched.current && !inside(event.relatedTarget)) tracker.current.close();
   };
   return {
-    show: () => tracker.current?.pin(),
     seatProps: {
       onPointerDown(event) {
         const touch = event.pointerType === "touch";
@@ -167,41 +139,26 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
       },
       onBlur,
     },
-    box: ways && count > 0 ? (
+    box: (
       <span className="companion-chat-ways" onBlur={onBlur}>
         <AdmiralWaysBox
           open={open}
-          placement={placement ?? { side: above ? "above" : "left", x: 0, y: 0 }}
+          placement={placement ?? { side: "above", x: 0, y: 0 }}
           area={placement?.area ?? { width: 1, height: 1 }}
           chatOpen
           t={getCompanionT(language)}
           boxRef={boxRef}
-          width={widthOf(count)}
-          onTalk={choose(ways.onTalk)}
-          onFlow={choose(ways.onFlow)}
+          width={WIDTH}
+          onTalk={() => {
+            tracker.current?.close(true);
+            onTalk();
+          }}
           onLeave={() => {
             tracker.current?.close(true);
             seatRef.current?.focus({ preventScroll: true });
           }}
         />
       </span>
-    ) : null,
+    ),
   };
-}
-
-/** 아직 나눈 말이 없는 첫 화면의 가운데 제독. 누를 것이 따로 없으니 누르면 갈래가 펴진다. */
-export function WelcomeWaysSeat({ ways, language, name, children }: {
-  readonly ways: ChatAdmiralWays;
-  readonly language: string;
-  readonly name: string;
-  readonly children: ReactNode;
-}) {
-  const seatRef = useRef<HTMLButtonElement | null>(null);
-  const { seatProps, box, show } = useChatWays(seatRef, ways, language);
-  return (
-    <>
-      <button ref={seatRef} type="button" className="companion-welcome-seat" aria-label={name} data-testid="companion-welcome-seat" onClick={show} {...seatProps}>{children}</button>
-      {box}
-    </>
-  );
 }

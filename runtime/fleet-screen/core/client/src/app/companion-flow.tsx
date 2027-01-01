@@ -1,5 +1,5 @@
 import { getChromeState } from "../integration/store.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
@@ -8,7 +8,7 @@ import { CommandBoardStage } from "../../../../features/flow/client/command-boar
 import type { FlowNavigation } from "../../../../features/flow/client/flow-navigation.js";
 
 import { flowMotionReduced, gatherFlowScene, openFlowMotion, startFlowMotion, type FlowGathered, type FlowMotion, type FlowMotionParts, type FlowScene } from "./companion-flow-motion.js";
-import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
+import { useChatWays } from "./companion-chat-ways.js";
 import { useAfterComposition } from "./companion-partners.js";
 import "./companion-flow.css";
 
@@ -132,8 +132,7 @@ export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown
 }) {
   const label = TEXT[language === "ko" ? "ko" : "en"].back(partnerName);
   const seatRef = useRef<HTMLButtonElement | null>(null);
-  const ways = useMemo<ChatAdmiralWays>(() => ({ onTalk: onBack }), [onBack]);
-  const { seatProps, box } = useChatWays(seatRef, ways, language, true);
+  const { seatProps, box } = useChatWays(seatRef, onBack, language);
   return (
     <>
       <div className="companion-flow-air" aria-hidden="true" />

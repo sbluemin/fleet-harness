@@ -33,7 +33,6 @@ import { MachineScope } from "../runtime/machine-scope.js";
 import { focusPartnerComposer, readAdmiralFace } from "./companion-admiral.js";
 import { useAdmiralNotices } from "./admiral-notices.js";
 import { FreshCommanderBody, useCommanderSession, useCompanionCommander } from "./companion-commander.js";
-import type { ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionNoticeCards, useApprovalOwners } from "./companion-notice-cards.js";
 import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
@@ -52,7 +51,6 @@ export interface DesktopTalkNavigation {
   readonly closeLeft: () => void;
 }
 
-const NO_WAYS: ChatAdmiralWays = {};
 const noTools = () => null;
 const viewKey = (view: DesktopLeftView, commodoreId: string | null): string =>
   view.kind === "talk" ? `talk:${commodoreId ?? "admiral"}` : view.kind === "room" ? `room:${view.id}` : `commander:${view.objectiveId}`;
@@ -192,7 +190,6 @@ function SideTalk({ view, commodoreId, request, language, visible, navigation, p
               memberSessions={roomId === null ? undefined : memberSessions}
               admiralFace={readAdmiralFace(snap)}
               admiralWaiting={admiralWaiting}
-              ways={NO_WAYS}
               onPick={pick}
               onBack={ignore}
             />
