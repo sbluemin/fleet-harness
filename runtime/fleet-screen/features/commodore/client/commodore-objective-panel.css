@@ -667,6 +667,13 @@ a.commodore-objective-panel-errand:focus-visible {
   gap: 5px;
 }
 
+.commodore-objective-panel-row-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
 .commodore-objective-panel-chevron {
   flex: none;
   width: 14px;
