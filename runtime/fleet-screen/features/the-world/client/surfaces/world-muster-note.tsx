@@ -373,8 +373,6 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     });
   };
 
-  const unselectedCount = Math.max(0, recipients.length - (frozenBatch?.entries.length ?? 0));
-
   return (
     <div
       ref={containerRef}
@@ -523,12 +521,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
             <div className="the-world-muster-note-confirm-banner">
               <strong className="the-world-muster-note-confirm-title">{t("confirmHeading")}</strong>
               <p className="the-world-muster-note-confirm-desc">
-                {unselectedCount > 0
-                  ? t("confirmNotice", {
-                    count: frozenBatch.entries.length,
-                    unselected: unselectedCount,
-                  })
-                  : t("confirmNoticeAll", { count: frozenBatch.entries.length })}
+                {t("confirmNotice", { count: frozenBatch.entries.length })}
               </p>
             </div>
 
@@ -603,13 +596,11 @@ export const WorldMusterNote = memo(function WorldMusterNote({
               <strong className="the-world-muster-note-confirm-title" data-testid="world-muster-note-result-title">
                 {renderResultHeading()}
               </strong>
-              <p className="the-world-muster-note-confirm-desc">
-                {phase === "sending"
-                  ? t("sendingNotice")
-                  : summary.hasUncertain
-                    ? t("resultUncertainHint")
-                    : t("resultFollowupHint")}
-              </p>
+              {phase === "result" ? (
+                <p className="the-world-muster-note-confirm-desc">
+                  {summary.hasUncertain ? t("resultUncertainHint") : t("resultFollowupHint")}
+                </p>
+              ) : null}
             </div>
 
             <div className="the-world-muster-note-section">

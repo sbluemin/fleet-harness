@@ -781,23 +781,6 @@
   text-align: center;
 }
 
-.the-world-th-evidence-ext {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--th-border);
-  background: var(--th-chip);
-  font-family: var(--font-code);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  color: var(--th-ink-strong);
-}
-
-.the-world-th-evidence-size {
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  color: var(--th-ink-muted);
-}
-
 .the-world-th-evidence-body {
   display: flex;
   flex-direction: column;

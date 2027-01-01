@@ -7029,7 +7029,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                     <WorldIcon name="sparkle" size={14} tone="amber" />
                     <span className="the-world-overview-banner-status">{statusText}</span>
                     <span className="the-world-overview-banner-sep" aria-hidden="true" />
-                    <span className="the-world-overview-banner-controls">{t("theWorld.flight.controlsFlight")}</span>
+                    <span className="the-world-overview-banner-controls">
+                      <kbd className="the-world-keycap">Q</kbd> {t("theWorld.flight.holdLand")}
+                      {" · "}<kbd className="the-world-keycap">E</kbd> {t("theWorld.flight.ascend")}
+                      {" · "}<kbd className="the-world-keycap">F</kbd> {t("theWorld.flight.dive")}
+                    </span>
                   </button>
                 </>
               );

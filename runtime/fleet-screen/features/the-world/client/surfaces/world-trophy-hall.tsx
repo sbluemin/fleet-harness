@@ -469,7 +469,7 @@ const TrophyPrCard = memo(function TrophyPrCard({
             >
               {getPrDisplayStateLabel(displayState, t)}
             </span>
-            {reasonLabel ? (
+            {reasonLabel && pr.errorCode !== "gh_unavailable" ? (
               <span className="the-world-th-pr-reason">{reasonLabel}</span>
             ) : null}
             <span className="the-world-th-code">{`${repoSlug} #${pr.number}`}</span>
@@ -544,8 +544,6 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
 }) {
   const badge = deriveFileBadge(ev, t);
   const displayName = ev.label || ev.name;
-  const sizeText = formatBytes(ev.bytes);
-  const dimText = ev.isImage && ev.width && ev.height ? `${ev.width}×${ev.height}` : null;
 
   return (
     <article className="the-world-th-evidence-card">
@@ -570,8 +568,6 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
         ) : (
           <div className="the-world-th-evidence-doc">
             <WorldIcon name="scroll" size={24} tone="cerulean" />
-            <span className="the-world-th-evidence-ext">{badge}</span>
-            <span className="the-world-th-evidence-size">{sizeText}</span>
           </div>
         )}
       </button>
@@ -579,7 +575,9 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
       <div className="the-world-th-evidence-body">
         <div className="the-world-th-card-title-row">
           <span className="the-world-th-card-title">{displayName}</span>
-          <span className="the-world-th-badge">{badge}</span>
+          {!displayName.toLowerCase().endsWith(badge.toLowerCase()) ? (
+            <span className="the-world-th-badge">{badge}</span>
+          ) : null}
         </div>
         {ev.note ? <p className="the-world-th-note">{ev.note}</p> : null}
         <div className="the-world-th-card-meta">
@@ -590,8 +588,6 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
         </div>
         <div className="the-world-th-card-meta">
           <span className="the-world-th-meta-sep"><SwarmGlyph mode={ev.executionMode} />{ev.objectiveTitle}</span>
-          {dimText ? <span className="the-world-th-code">{dimText}</span> : null}
-          {ev.isImage ? <span className="the-world-th-code">{sizeText}</span> : null}
         </div>
         <div className="the-world-th-evidence-foot">
           <button
@@ -2247,7 +2243,10 @@ function WorldTrophyHallInner({
                 <div className="the-world-th-preview-sub">
                   {previewItem.commodoreName}
                   {previewItem.theaterLabel ? ` · ${previewItem.theaterLabel}` : ""}
-                   · <SwarmGlyph mode={previewItem.executionMode} />{previewItem.objectiveTitle} · {formatBytes(previewItem.bytes)}
+                   · <SwarmGlyph mode={previewItem.executionMode} />{previewItem.objectiveTitle}
+                  {previewItem.label && previewItem.label !== previewItem.name ? <> · {previewItem.name}</> : null}
+                  {previewItem.width && previewItem.height ? <> · {previewItem.width}×{previewItem.height}</> : null}
+                  {" · "}{formatBytes(previewItem.bytes)}
                 </div>
               </div>
 

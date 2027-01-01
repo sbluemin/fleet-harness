@@ -36,6 +36,7 @@ const GUIDE_GROUPS: readonly {
       { keys: "Shift", descKey: "theWorld.guide.sprintDesc", icon: "approach", tone: "teal" },
       { keys: "Space", descKey: "theWorld.guide.jumpDesc", icon: "sparkle", tone: "amber" },
       { keys: "F", descKey: "theWorld.guide.overviewDesc", icon: "mapOverview", tone: "moss" },
+      { keys: "F / Esc", descKey: "theWorld.controls.diveDesc", icon: "mapOverview", tone: "moss" },
       { keysKey: "theWorld.controls.flightAltKeys", descKey: "theWorld.controls.flightAltDesc", icon: "compass", tone: "teal" },
       { keysKey: "theWorld.controls.barrelRollKeys", descKey: "theWorld.controls.barrelRollDesc", icon: "spin", tone: "amber" },
       { keysKey: "theWorld.controls.skyDiveKeys", descKey: "theWorld.controls.skyDiveDesc", icon: "sparkle", tone: "cerulean" },
@@ -47,6 +48,8 @@ const GUIDE_GROUPS: readonly {
     items: [
       { keys: "E", descKey: "theWorld.guide.interactDesc", icon: "greet", tone: "amber" },
       { keysKey: "theWorld.controls.admiralCommandRoomKeys", descKey: "theWorld.controls.admiralCommandRoomDesc", icon: "sparkle", tone: "amber", admiralOnly: true },
+      { keysKey: "theWorld.controls.radialKeys", descKey: "theWorld.controls.radialDesc", icon: "greet", tone: "amber" },
+      { keysKey: "theWorld.controls.campfireKeys", descKey: "theWorld.controls.campfireDesc", icon: "fire", tone: "amber" },
       { keysKey: "theWorld.controls.companionKeys", descKey: "theWorld.controls.companionDesc", icon: "crew", tone: "teal" },
       { keys: "Tab", descKey: "theWorld.guide.urgentDesc", icon: "bell", tone: "amber" },
       { keys: "B", descKey: "theWorld.controls.emoteWheelDesc", icon: "cheer", tone: "rose" },

@@ -86,8 +86,8 @@ export const BUBBLE_PLAY_COPY = {
     en: "Not enough bubble solution left.",
   },
   saveRejected: {
-    ko: "기록 칸이 가득 차 최고 기록을 저장하지 못했어요.",
-    en: "Record slots are full; couldn't save best.",
+    ko: "최고 기록을 저장하지 못했어요.",
+    en: "Couldn’t save your new best.",
   },
 } as const;
 

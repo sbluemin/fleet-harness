@@ -6,6 +6,14 @@
   overflow-wrap: anywhere;
   container: supply / inline-size;
 }
+.the-world-root .the-world-panel.the-world-supply[data-compact=true] { width: 360px; }
+.the-world-supply[data-compact=true] .the-world-supply-hero {
+  flex-flow: column;
+  gap: 6px;
+  padding: 10px 16px 16px;
+}
+.the-world-supply[data-compact=true] .the-world-supply-art { width: min(100%, 156px); }
+.the-world-supply[data-compact=true] footer { justify-content: center; }
 .the-world-supply :is(h2, h3, ul, p) { margin: 0; }
 .the-world-supply :is(header, footer, button, h3, li) {
   display: flex;

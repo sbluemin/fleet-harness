@@ -174,8 +174,7 @@ const TIER_NAME_KEYS: Readonly<Record<WorldDevelopmentTier, TheWorldMessageKey>>
   5: "theWorld.tier.5.name",
 };
 
-const STATUS_KEYS: Readonly<Record<WorldTheaterStatus, TheWorldMessageKey>> = {
-  available: "theWorld.district.statusAvailable",
+const STATUS_KEYS: Readonly<Record<Exclude<WorldTheaterStatus, "available">, TheWorldMessageKey>> = {
   missing: "theWorld.district.statusMissing",
   unreadable: "theWorld.district.statusUnreadable",
 };
@@ -280,8 +279,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   const tierName = t(TIER_NAME_KEYS[district.tier]);
   const nextTier = district.tier < 5 ? ((district.tier + 1) as WorldDevelopmentTier) : null;
   const nextTierName = nextTier !== null ? t(TIER_NAME_KEYS[nextTier]) : "";
-  const statusLabel = t(STATUS_KEYS[district.status]);
-  const shortTheaterId = district.theaterId.slice(0, 8);
   const progressPct = Math.round(Math.max(0, Math.min(1, district.progress01)) * 100);
   const isScanning = refreshing || (!district.metricsLoaded && district.status === "available");
   const activeBiome: WorldVillageBiome = village?.biome ?? "meadow";
@@ -657,11 +654,12 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             </span>
           </div>
           <div className="the-world-district-subrow">
-            <span className="the-world-district-id-chip">#{shortTheaterId}</span>
-            <span className={`the-world-district-status is-${district.status}`}>
-              {district.status !== "available" ? <WorldIcon name="warning" size={11} tone="warn" /> : null}
-              <span>{statusLabel}</span>
-            </span>
+            {district.status !== "available" ? (
+              <span className={`the-world-district-status is-${district.status}`}>
+                <WorldIcon name="warning" size={11} tone="warn" />
+                <span>{t(STATUS_KEYS[district.status])}</span>
+              </span>
+            ) : null}
             <span className="the-world-district-tier-name">{tierName}</span>
             {hasFlagHere ? (
               <span className="the-world-district-flag-chip">
@@ -1125,109 +1123,100 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
         </div>
 
         {/* 1.5) 저장소 현황 (Bounded Git 펄스 요약 — 원시 절대경로 미노출) */}
-        <section
-          className="the-world-district-git-card"
-          data-district-git-card={gitCardState}
-          aria-label={t("theWorld.district.gitHeading")}
-        >
-          <div className="the-world-district-git-head">
-            <span className="the-world-district-git-title">
-              <WorldIcon name="compass" size={11} tone={gitPulse?.state === "git" && gitPulse.dirtyCount > 0 ? "amber" : "cerulean"} />
-              <span className="the-world-district-section-label">{t("theWorld.district.gitHeading")}</span>
-            </span>
-            {gitPulse?.state === "git" ? (
-              <span className="the-world-district-git-badges">
-                {gitPulse.dirtyCount > 0 ? (
-                  <span
-                    className="the-world-district-git-badge is-dirty"
-                    data-district-git-dirty={gitPulse.dirtyCount}
-                  >
-                    {t("theWorld.district.gitDirtyBadge", { count: gitPulse.dirtyCount })}
-                  </span>
-                ) : (
-                  <span
-                    className="the-world-district-git-badge is-clean"
-                    data-district-git-dirty="0"
-                  >
-                    {t("theWorld.district.gitCleanBadge")}
-                  </span>
-                )}
-                {gitPulse.worktreeCount > 0 ? (
-                  <span
-                    className="the-world-district-git-badge is-worktree"
-                    data-district-git-worktrees={gitPulse.worktreeCount}
-                  >
-                    {t("theWorld.district.gitWorktreeBadge", { count: gitPulse.worktreeCount })}
-                  </span>
-                ) : null}
+        {gitCardState !== "not_git" ? (
+          <section
+            className="the-world-district-git-card"
+            data-district-git-card={gitCardState}
+            aria-label={t("theWorld.district.gitHeading")}
+          >
+            <div className="the-world-district-git-head">
+              <span className="the-world-district-git-title">
+                <WorldIcon name="compass" size={11} tone={gitPulse?.state === "git" && gitPulse.dirtyCount > 0 ? "amber" : "cerulean"} />
+                <span className="the-world-district-section-label">{t("theWorld.district.gitHeading")}</span>
               </span>
-            ) : null}
-          </div>
-
-          {gitPulse?.state === "git" ? (
-            <>
-              <div className="the-world-district-git-branch-row">
-                <span
-                  className={`the-world-district-git-branch${gitPulse.detached ? " is-detached" : ""}`}
-                  data-district-git-branch={gitBranchDisplay ?? ""}
-                  title={gitBranchDisplay ?? undefined}
-                >
-                  {gitBranchDisplay}
-                </span>
-                {gitPulse.detached ? (
-                  <span className="the-world-district-git-detached-tag">
-                    {t("theWorld.district.gitDetachedTag")}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="the-world-district-git-commit-row">
-                {gitPulse.lastCommitSubject ? (
-                  <>
+              {gitPulse?.state === "git" && (gitPulse.dirtyCount > 0 || gitPulse.worktreeCount > 0) ? (
+                <span className="the-world-district-git-badges">
+                  {gitPulse.dirtyCount > 0 ? (
                     <span
-                      className="the-world-district-git-commit-subject"
-                      title={gitPulse.lastCommitSubject}
+                      className="the-world-district-git-badge is-dirty"
+                      data-district-git-dirty={gitPulse.dirtyCount}
                     >
-                      {gitPulse.lastCommitSubject}
+                      {t("theWorld.district.gitDirtyBadge", { count: gitPulse.dirtyCount })}
                     </span>
-                    {gitPulse.lastCommitAt !== null ? (
-                      <span className="the-world-district-git-commit-time">
-                        {formatRelativeCommitTime(gitPulse.lastCommitAt, locale, t)}
-                      </span>
-                    ) : null}
-                  </>
-                ) : (
-                  <span className="the-world-district-git-fallback">
-                    {t("theWorld.district.gitNoCommits")}
-                  </span>
-                )}
-              </div>
+                  ) : null}
+                  {gitPulse.worktreeCount > 0 ? (
+                    <span
+                      className="the-world-district-git-badge is-worktree"
+                      data-district-git-worktrees={gitPulse.worktreeCount}
+                    >
+                      {t("theWorld.district.gitWorktreeBadge", { count: gitPulse.worktreeCount })}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
 
-              <button
-                type="button"
-                className="the-world-district-git-inspect-btn"
-                data-district-git-inspect-btn="true"
-                aria-label={t("theWorld.district.gitInspectAria", { name: district.label })}
-                onClick={handleInspectGitClick}
-              >
-                <WorldIcon name="inspect" size={12} tone="amber" />
-                <span>{t("theWorld.district.gitInspectBtn")}</span>
-              </button>
-            </>
-          ) : gitCardState === "not_git" ? (
-            <div className="the-world-district-git-fallback">
-              {t("theWorld.district.gitNotRepo")}
-            </div>
-          ) : gitCardState === "loading" ? (
-            <div className="the-world-district-git-fallback">
-              {t("theWorld.district.gitLoading")}
-            </div>
-          ) : (
-            <div className="the-world-district-git-fallback">
-              {t("theWorld.district.gitUnavailable")}
-            </div>
-          )}
-        </section>
+            {gitPulse?.state === "git" ? (
+              <>
+                <div className="the-world-district-git-branch-row">
+                  <span
+                    className={`the-world-district-git-branch${gitPulse.detached ? " is-detached" : ""}`}
+                    data-district-git-branch={gitBranchDisplay ?? ""}
+                    title={gitBranchDisplay ?? undefined}
+                  >
+                    {gitBranchDisplay}
+                  </span>
+                  {gitPulse.detached ? (
+                    <span className="the-world-district-git-detached-tag">
+                      {t("theWorld.district.gitDetachedTag")}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="the-world-district-git-commit-row">
+                  {gitPulse.lastCommitSubject ? (
+                    <>
+                      <span
+                        className="the-world-district-git-commit-subject"
+                        title={gitPulse.lastCommitSubject}
+                      >
+                        {gitPulse.lastCommitSubject}
+                      </span>
+                      {gitPulse.lastCommitAt !== null ? (
+                        <span className="the-world-district-git-commit-time">
+                          {formatRelativeCommitTime(gitPulse.lastCommitAt, locale, t)}
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="the-world-district-git-fallback">
+                      {t("theWorld.district.gitNoCommits")}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="the-world-district-git-inspect-btn"
+                  data-district-git-inspect-btn="true"
+                  aria-label={t("theWorld.district.gitInspectAria", { name: district.label })}
+                  onClick={handleInspectGitClick}
+                >
+                  <WorldIcon name="inspect" size={12} tone="amber" />
+                  <span>{t("theWorld.district.gitInspectBtn")}</span>
+                </button>
+              </>
+            ) : gitCardState === "loading" ? (
+              <div className="the-world-district-git-fallback">
+                {t("theWorld.district.gitLoading")}
+              </div>
+            ) : (
+              <div className="the-world-district-git-fallback">
+                {t("theWorld.district.gitUnavailable")}
+              </div>
+            )}
+          </section>
+        ) : null}
 
         {/* 2) Tier 발전도 5단계 게이지 */}
         <div className="the-world-district-progress-block">
@@ -1266,11 +1255,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                 })
                 : t("theWorld.district.maxTierReached")}
           </div>
-          {district.truncated ? (
-            <div className="the-world-district-truncated-note">
-              {t("theWorld.district.truncatedNote")}
-            </div>
-          ) : null}
           {district.tier >= 1 ? (() => {
             const variantIdx = district.styleVariant ?? 0;
             const styleKey = DISTRICT_STYLE_KEYS[district.tier as 1 | 2 | 3 | 4 | 5][variantIdx];
@@ -1336,7 +1320,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
               >
                 <WorldIcon name="sparkle" size={13} tone="amber" />
                 <span>{t("theWorld.district.orderTrigger")}</span>
-                <span className="the-world-district-order-theater-tag">#{shortTheaterId}</span>
               </button>
             ) : (
               <form
@@ -1347,9 +1330,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
               >
                 <div className="the-world-district-order-head">
                   <span className="the-world-district-section-label">{t("theWorld.district.orderHeading")}</span>
-                  <span className="the-world-district-order-theater-tag">
-                    {district.label} · #{shortTheaterId}
-                  </span>
+                  <span className="the-world-district-order-theater-tag">{district.label}</span>
                 </div>
                 {isSharedTheater && sharedTheater && sharedTheater.owners.length >= 2 ? (
                   <div className="the-world-district-order-owners" role="radiogroup" aria-label={t("theWorld.district.orderOwnerLabel")}>

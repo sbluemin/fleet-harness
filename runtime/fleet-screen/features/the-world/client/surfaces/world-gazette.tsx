@@ -237,9 +237,6 @@ export const WorldGazette = memo(function WorldGazette({
       completedOps,
       villageCount: villages.length,
       totalEntries,
-      uniqueDistrictCount: theaterSummary.uniqueDistrictCount,
-      assignedDistrictCount: theaterSummary.assignedDistrictCount,
-      hasSharedTheaters: theaterSummary.hasSharedTheaters,
       mvpEntry,
     };
   }, [questData?.completedMissions.length, rankedVillages, snapshot.villages]);
@@ -267,12 +264,7 @@ export const WorldGazette = memo(function WorldGazette({
     return map;
   }, [snapshot.villages]);
 
-  const highlightStats = useMemo(() => {
-    const stampsCount = store.unlockedStamps.length;
-    const caughtSpecies = Object.values(store.caughtFishCounts).filter((n) => n > 0).length;
-    const totalCatches = Object.values(store.caughtFishCounts).reduce((sum, n) => sum + n, 0);
-    return { stampsCount, caughtSpecies, totalCatches };
-  }, [store.caughtFishCounts, store.unlockedStamps.length]);
+  const stampsCount = store.unlockedStamps.length;
 
   const articles = useMemo(
     () =>
@@ -281,14 +273,14 @@ export const WorldGazette = memo(function WorldGazette({
         questData,
         reportItems,
         focusTodaySessions: effectiveFocusSessions,
-        unlockedStampsCount: highlightStats.stampsCount,
+        unlockedStampsCount: stampsCount,
         totalStampsCount: 8,
         caughtFishCounts: store.caughtFishCounts,
         t,
       }),
     [
       effectiveFocusSessions,
-      highlightStats.stampsCount,
+      stampsCount,
       questData,
       reportItems,
       snapshot,
@@ -423,7 +415,6 @@ export const WorldGazette = memo(function WorldGazette({
                 <h2 className="the-world-dialogue-name">{t("theWorld.gazette.title")}</h2>
                 <span className="the-world-gazette-date-pill">{dateLabel}</span>
               </div>
-              <p className="the-world-dialogue-role">{t("theWorld.gazette.subtitle")}</p>
             </div>
           </div>
 
@@ -462,22 +453,6 @@ export const WorldGazette = memo(function WorldGazette({
                   <span>{t("theWorld.gazette.kpiVillages")}</span>
                   <strong>{metrics.villageCount}</strong>
                 </span>
-                <span
-                  className="the-world-gazette-highlight-chip"
-                  data-gazette-kpi="entries"
-                  title={
-                    metrics.hasSharedTheaters
-                      ? t("theWorld.gazette.kpiEntriesSharedHint", {
-                        unique: metrics.uniqueDistrictCount,
-                        assigned: metrics.assignedDistrictCount,
-                      })
-                      : undefined
-                  }
-                >
-                  <WorldIcon name="scroll" size={11} tone="cerulean" />
-                  <span>{t("theWorld.gazette.kpiEntries")}</span>
-                  <strong>{metrics.totalEntries.toLocaleString()}</strong>
-                </span>
                 {metrics.mvpEntry ? (
                   <button
                     type="button"
@@ -488,49 +463,13 @@ export const WorldGazette = memo(function WorldGazette({
                     onClick={() => handleWarpVillage(metrics.mvpEntry!.village)}
                   >
                     <WorldIcon name="crown" size={11} tone="amber" />
-                    <span>
-                      {t("theWorld.gazette.highlightMvp", {
-                        name: metrics.mvpEntry.village.label,
-                        level: metrics.mvpEntry.activityRank.level,
-                        tier: metrics.mvpEntry.village.overallTier,
-                      })}
-                    </span>
+                    <span>{t("theWorld.gazette.highlightMvp", { name: metrics.mvpEntry.village.label })}</span>
                   </button>
                 ) : null}
                 {(questData?.trophyHall?.totalMergedPrCount ?? 0) > 0 ? (
-                  <span className="the-world-gazette-highlight-chip is-deliverable-merged" data-gazette-merged-pr-chip="true">
+                  <span className="the-world-gazette-highlight-chip is-deliverable-merged" data-gazette-merged-pr-chip="true" title={t("theWorld.gazette.mergedPrTitle")}>
                     <WorldIcon name="trophy" size={11} tone="moss" />
                     <span>{t("theWorld.gazette.mergedPrChip", { count: questData?.trophyHall?.totalMergedPrCount ?? 0 })}</span>
-                  </span>
-                ) : null}
-                {(questData?.trophyHall?.totalEvidenceCount ?? 0) > 0 ? (
-                  <span className="the-world-gazette-highlight-chip is-deliverable-evidence" data-gazette-evidence-chip="true">
-                    <WorldIcon name="scroll" size={11} tone="cerulean" />
-                    <span>{t("theWorld.gazette.sealedReportChip", { count: questData?.trophyHall?.totalEvidenceCount ?? 0 })}</span>
-                  </span>
-                ) : null}
-                {(questData?.trophyHall?.totalOpenFollowupCount ?? 0) > 0 ? (
-                  <span className="the-world-gazette-highlight-chip is-deliverable-followup" data-gazette-followup-chip="true">
-                    <WorldIcon name="sparkle" size={11} tone="amber" />
-                    <span>{t("theWorld.gazette.openFollowupChip", { count: questData?.trophyHall?.totalOpenFollowupCount ?? 0 })}</span>
-                  </span>
-                ) : null}
-                {highlightStats.stampsCount > 0 ? (
-                  <span className="the-world-gazette-highlight-chip">
-                    <WorldIcon name="trophy" size={11} tone="amber" />
-                    <span>{t("theWorld.gazette.highlightStamps", { count: highlightStats.stampsCount, total: 8 })}</span>
-                  </span>
-                ) : null}
-                {highlightStats.caughtSpecies > 0 || highlightStats.totalCatches > 0 ? (
-                  <span className="the-world-gazette-highlight-chip">
-                    <WorldIcon name="sparkle" size={11} tone="teal" />
-                    <span>{t("theWorld.gazette.highlightFish", { species: highlightStats.caughtSpecies, total: highlightStats.totalCatches })}</span>
-                  </span>
-                ) : null}
-                {effectiveFocusSessions > 0 ? (
-                  <span className="the-world-gazette-highlight-chip">
-                    <WorldIcon name="clock" size={11} tone="teal" />
-                    <span>{t("theWorld.gazette.highlightFocus", { count: effectiveFocusSessions })}</span>
                   </span>
                 ) : null}
               </div>

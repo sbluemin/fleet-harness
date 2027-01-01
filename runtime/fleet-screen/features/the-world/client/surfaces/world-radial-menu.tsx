@@ -325,13 +325,12 @@ export function WorldRadialMenu({
     Math.round(ry - 34),
     Math.max(Math.round(apertureRadius + 14), Math.round(charRadius * 1.12) + 10),
   );
-  const footnoteTop = Math.round(ry + 32);
 
   const petalHalfW = 94;
   const minX = Math.min(vw * 0.5, rx + petalHalfW);
   const maxX = Math.max(vw * 0.5, vw - rx - petalHalfW);
   const minY = Math.min(vh * 0.5, ry + 72);
-  const maxY = Math.max(vh * 0.5, vh - footnoteTop - 56);
+  const maxY = Math.max(vh * 0.5, vh - ry - 72);
 
   const rawX = anchorLabel ? anchorLabel.hitX : vw * 0.5;
   const rawY = anchorLabel ? anchorLabel.hitY : vh * 0.5;
@@ -442,10 +441,6 @@ export function WorldRadialMenu({
             </button>
           );
         })}
-
-        <div className="the-world-radial-footnote" style={{ top: `${footnoteTop}px` }} aria-hidden="true">
-          {t("theWorld.radial.footnote", { count: actions.length })}
-        </div>
       </div>
     </div>
   );
