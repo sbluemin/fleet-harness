@@ -1491,7 +1491,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 
 /* 업데이트 시트 본문 */
 .mobile-update-sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 4px 4px 12px; }
-.mobile-update-sheet strong { font-size: var(--t-lg); font-weight: var(--weight-bold); }
 .mobile-update-sheet p { margin: 0; color: var(--m-text-muted); font-size: var(--t-md); line-height: 22px; }
 .mobile-update-sheet p.is-warn { color: var(--m-text); }
 .mobile-update-sheet-link { padding: 6px 0; color: var(--m-text-muted); font-size: var(--t-md); text-decoration: underline; background: none; border: 0; }

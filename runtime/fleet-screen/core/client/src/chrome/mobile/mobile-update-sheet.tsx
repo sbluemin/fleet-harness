@@ -17,12 +17,12 @@ export function openMobileUpdateSheet(store: ServerStore): void {
 function MobileUpdateSheet({ store }: { store: ServerStore }) {
   const t = useT();
   const action = useConsoleUpdateAction(store);
-  return <MobileSheet title={action.profile.title} onClose={popMobileSheet} footer={
+  const detail = [action.machine, action.detail].filter(Boolean).join(" · ");
+  return <MobileSheet title={action.title} onClose={popMobileSheet} footer={
     <button type="button" className="mobile-pill-secondary is-inverse" disabled={action.disabled} onClick={action.apply}>{action.label}</button>
   }>
     <div className="mobile-update-sheet" role="status">
-      <strong>Console {action.versions}</strong>
-      <p className={action.armed ? "is-warn" : undefined}>{action.detail}</p>
+      {detail ? <p className={action.armed ? "is-warn" : undefined}>{detail}</p> : null}
       <button type="button" className="mobile-update-sheet-link" onClick={action.armed ? action.cancel : () => { closeMobileSheets(); openWhatsNew(); }}>
         {t(action.armed ? "common.cancel" : "chrome.updateNotice.releaseNotes")}
       </button>

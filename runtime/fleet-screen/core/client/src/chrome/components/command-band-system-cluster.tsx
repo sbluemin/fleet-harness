@@ -122,7 +122,7 @@ function ConsoleVersionRow({ store }: { store: ServerStore }) {
       <TerminalGlyph /><span className="command-band-version-row-name">Console</span>
       <span className="command-band-version-row-chip">{action.label}</span>
     </button>
-    <div className="console-version-detail" role="status">{action.profile.title}<br />{action.versions} · {action.detail}</div>
+    <div className="console-version-detail" role="status">{[action.machine, action.versions, action.detail].filter(Boolean).join(" · ")}</div>
   </>;
 }
 

@@ -28,13 +28,13 @@ const messages = new Map<string, CoreMessageKey>([
   ["install-failed", "chrome.target.installFailed"],
 ]);
 
+/** 제목의 판 번호와 버튼이 이미 말하는 상태에는 빈 글을 돌려준다. */
 export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): string {
   const { update, mode, block, policy } = profile;
   const { progress, outcome, error } = update;
   const op = progress?.operation;
-  if (update.checking) return t("chrome.system.version.checking");
-  if (update.preparing) return t("chrome.system.update.requestingTitle");
-  if (outcome === "completed" || outcome === "connected") return t(outcome === "completed" ? "chrome.target.complete" : "chrome.target.connected", { version: update.targetVersion ?? "" });
+  if (update.checking || update.preparing) return "";
+  if (outcome === "completed" || outcome === "connected") return t(outcome === "completed" ? "chrome.target.complete" : "chrome.target.connected");
   // 설치 중에는 Console이 응답하지 않아도 관리 중인 Desktop에서 진행 단계를 알 수 있다.
   if (update.watching && (profile.store.connection.accessPath === "wsl" || profile.store.connection.accessPath === "ssh") && profile.managed.isManaged) {
     const { phase, state } = profile.managed;
@@ -42,18 +42,18 @@ export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): stri
     if (update.reconnecting && state?.management === "this-desktop" && !state.unverified
       && state.lifecycle === "running" && state.version && state.version === update.targetVersion) return t("chrome.target.verifying");
   }
-  if (update.silentPastReturn) return `${t("chrome.target.silent")} ${t(op?.executor === "worker" || policy?.installation === "standalone" ? "chrome.target.workerRecovery" : "chrome.target.managerRecovery")}`;
+  if (update.silentPastReturn) return `${t("chrome.target.silent")} · ${t(op?.executor === "worker" || policy?.installation === "standalone" ? "chrome.target.workerRecovery" : "chrome.target.managerRecovery")}`;
   if (update.reconnecting) return t("chrome.target.wait");
   if (error || outcome === "failed" || outcome === "unconfirmed") {
     const reason = outcome === "unconfirmed" ? error ?? "result_unconfirmed" : progress?.reason ?? op?.reason ?? error ?? "unknown";
     if (mode === "legacy" && profile.store.connection.accessPath === "remote" && reason === "preflight-failed" && progress?.failureStage === "preflight") {
-      return `${t("chrome.target.preflight")} ${t("chrome.target.legacyHelp")}`;
+      return `${t("chrome.target.preflight")} · ${t("chrome.target.legacyHelp")}`;
     }
     const message = messages.get(reason);
     const detail = reason === "lifecycle-runtime-mismatch" && progress?.failureStage === "preflight" ? t("chrome.target.preflight")
       : t(message ?? (outcome === "failed" ? "chrome.update.outcomeFailedTitle" : "chrome.target.unknown"));
     return [detail, progress?.oldConsoleOutcome && t(`chrome.target.ending.${progress.oldConsoleOutcome}`),
-      progress?.endpointChanged && t("chrome.update.addressMoved")].filter(Boolean).join(" ");
+      progress?.endpointChanged && t("chrome.update.addressMoved")].filter(Boolean).join(" · ");
   }
   if (update.watching) {
     switch (op?.step) {
@@ -65,8 +65,10 @@ export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): stri
       default: return t(op?.executor === "manager" ? "chrome.target.managerProgress" : "chrome.target.progress");
     }
   }
-  return block ? t(messages.get(block) ?? "chrome.target.unknown") : t("chrome.system.update.available");
+  return block ? t(messages.get(block) ?? "chrome.target.unknown") : "";
 }
+
+export const updateTitle = ({ targetVersion, version }: Profile): string => ["Console", (targetVersion ?? version) && `v${targetVersion ?? version}`].filter(Boolean).join(" ");
 
 /** 요청은 연결별, 동의는 이 표면의 이 후보에만 유효하다. */
 export function useConsoleUpdateAction(store: ServerStore) {
@@ -101,5 +103,5 @@ export function useConsoleUpdateAction(store: ServerStore) {
     if (current === sequence.current) setChallenge(next);
   };
   const versions = [profile.version, targetVersion !== profile.version && targetVersion].filter(Boolean).map((v) => `v${v}`).join(" → ");
-  return { profile, versions, offer: canApply ? targetVersion : null, armed, label, detail, disabled, busy, apply, cancel: () => setChallenge(null) };
+  return { profile, title: updateTitle(profile), machine: profile.machine, versions, offer: canApply ? targetVersion : null, armed, label, detail, disabled, busy, apply, cancel: () => setChallenge(null) };
 }

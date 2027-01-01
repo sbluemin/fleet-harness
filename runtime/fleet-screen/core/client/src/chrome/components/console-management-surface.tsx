@@ -97,7 +97,7 @@ function ConsoleManagement({ store, onClose, onPair, onBack }: Props) {
         <button type="button" className="is-primary" onClick={action.apply} disabled={action.disabled || busy}>{action.offer && !action.armed ? t("chrome.machines.updateTo", { version: action.offer }) : action.label}</button>
       </div>}
     </div>}
-    {showDetail && <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>}
+    {showDetail && action.detail && <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>}
     {failure && <p role="alert">{t(failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}`)}</p>}
     {failure === "install" && update.targetVersion && <p>{t("chrome.updateNotice.wslRecover")}</p>}
     {failed && <p role="alert">{t("chrome.consoles.editFailed")}</p>}
