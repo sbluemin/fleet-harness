@@ -296,20 +296,22 @@ function renderHighlightedText(text: string, query: string): ReactNode {
 /** 입력창 위와 아래에 남은 높이. */
 function readDeckRoom(deckEl: HTMLElement): { readonly above: number; readonly below: number } | null {
   const anchor = deckEl.offsetParent;
-  if (!(anchor instanceof HTMLElement)) return null;
+  if (!anchor || anchor.nodeType !== Node.ELEMENT_NODE) return null;
+  const anchorEl = anchor as HTMLElement;
+  const win = deckEl.ownerDocument.defaultView ?? window;
   let top = 0;
-  let bottom = window.innerHeight;
-  for (let node = anchor.parentElement; node; node = node.parentElement) {
-    const style = window.getComputedStyle(node);
+  let bottom = win.innerHeight;
+  for (let node = anchorEl.parentElement; node; node = node.parentElement) {
+    const style = win.getComputedStyle(node);
     // 자리를 내어 준 상자는 아무것도 자르지 않는다. 크기도 0으로 재인다.
     if (style.overflowY === "visible" || style.display === "contents") continue;
     const rect = node.getBoundingClientRect();
     top = Math.max(top, rect.top);
     bottom = Math.min(bottom, rect.bottom);
   }
-  const box = anchor.getBoundingClientRect();
+  const box = anchorEl.getBoundingClientRect();
   // 사각형은 화면 px이고 목록의 높이는 CSS px다.
-  const scale = anchor.offsetHeight > 0 && box.height > 0 ? box.height / anchor.offsetHeight : 1;
+  const scale = anchorEl.offsetHeight > 0 && box.height > 0 ? box.height / anchorEl.offsetHeight : 1;
   return { above: (box.top - top) / scale - 8, below: (bottom - box.bottom) / scale - 8 };
 }
 

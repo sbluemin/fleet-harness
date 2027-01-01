@@ -499,6 +499,7 @@
    사이의 상자는 자리를 내어 주고, 말과 접은 소식과 입력창만 차례로 쌓여 담긴 만큼 자란다.
    바탕화면 묶음은 스타일이 실리는 순서가 다르다. 카드 이름까지 붙여 순서로 지지 않게 한다. */
 .companion-chat-shell.companion-chat-card[data-form="quick"] {
+  pointer-events: auto;
   border-radius: 22px;
   overflow: visible;
   background: var(--popover-face);

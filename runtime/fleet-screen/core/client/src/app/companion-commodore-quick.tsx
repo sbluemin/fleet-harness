@@ -114,21 +114,23 @@ function CommodoreQuick({ commodoreId, root, talk, onTalk, onQuickHeight, langua
   const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, compactOpen: true, requestedAsk: ask, onEnded: fail });
 
   // 창이 뜨는 동안 입력칸이 늦게 설 수 있다.
-  const focused = useRef(0);
+  const focused = useRef<{ readonly stage: HTMLDivElement; readonly nonce: number } | null>(null);
   const usable = view?.boardReady === true && view.enabled;
   useLayoutEffect(() => {
-    if (!stage || !usable || !openComposer || focused.current === selectionNonce) return undefined;
+    if (!stage || !usable || !openComposer) return undefined;
+    if (focused.current?.stage === stage && focused.current.nonce === selectionNonce) return undefined;
+    const quickWin = stage.ownerDocument.defaultView ?? window;
     let frame = 0;
     let left = 30;
     const look = (): void => {
       const field = stage.querySelector<HTMLElement>('.objectives-commodore-foot :is([contenteditable="true"], textarea)');
       if (field) {
-        focused.current = selectionNonce;
+        focused.current = { stage, nonce: selectionNonce };
         field.focus({ preventScroll: true });
-      } else if ((left -= 1) > 0) frame = requestAnimationFrame(look);
+      } else if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
     };
     look();
-    return () => cancelAnimationFrame(frame);
+    return () => quickWin.cancelAnimationFrame(frame);
   }, [openComposer, selectionNonce, stage, usable]);
 
   const index = useCommodoreObjectiveIndex(commodoreId);

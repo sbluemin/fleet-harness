@@ -44,7 +44,8 @@ export interface ApplicationMenuActions {
 export interface NativeMenuLabels {
   readonly show: string;
   readonly showFleetConsole: string;
-  readonly snoozeCompanion: string;
+  readonly takeAdmiralOut: string;
+  readonly putAdmiralBack: string;
   readonly resetCompanionPosition: string;
   readonly summonCompanionChat: string;
   readonly companionPlan: string;
@@ -101,7 +102,8 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     return {
       show: "열기",
       showFleetConsole: "Fleet Console 열기",
-      snoozeCompanion: "제독 숨기기",
+      takeAdmiralOut: "제독 바탕화면에 꺼내기",
+      putAdmiralBack: "제독 바탕화면에서 넣기",
       resetCompanionPosition: "위치 초기화",
       summonCompanionChat: "제독 채팅 열기/닫기",
       companionPlan: "작전 입안",
@@ -152,7 +154,8 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
   return {
     show: "Show",
     showFleetConsole: "Show Fleet Console",
-    snoozeCompanion: "Hide Admiral",
+    takeAdmiralOut: "Bring Admiral to desktop",
+    putAdmiralBack: "Return Admiral to console",
     resetCompanionPosition: "Reset Position",
     summonCompanionChat: "Toggle Admiral Chat",
     companionPlan: "Plan an Operation",
@@ -301,7 +304,10 @@ export function buildCompanionMenuItems(
   }
   if (companion.resetPosition) items.push({ label: labels.resetCompanionPosition, click: companion.resetPosition });
   if (companion.toggleSnoozed) {
-    items.push(separator, { label: labels.snoozeCompanion, type: "checkbox", checked: snoozed, click: companion.toggleSnoozed });
+    items.push(separator, {
+      label: snoozed ? labels.takeAdmiralOut : labels.putAdmiralBack,
+      click: companion.toggleSnoozed,
+    });
   }
   return items;
 }

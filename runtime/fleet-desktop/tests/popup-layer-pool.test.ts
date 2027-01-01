@@ -8,7 +8,8 @@ import {
   buildPopupSlotUrl,
   createBridgeActionRegistry,
 } from "../bridge/index.js";
-import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
+import { DESKTOP_APP_ORIGIN, DESKTOP_COMPANION_QUICK_URL } from "../src/app-scheme.js";
+import { createCompanionQuickSlot } from "../src/companion-quick-slot.js";
 import {
   createElectronPopupSlotView,
   createPopupLayerPool,
@@ -954,5 +955,84 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     fx.opener.focus.mockClear();
     fx.pool.dispose();
     expect(fx.opener.focus).not.toHaveBeenCalled();
+  });
+
+  it("createCompanionQuickSlot enforces single-URL popup-slot security fence and panel attach/detach lifecycle", () => {
+    const opener = new FakeOpenerWebContents();
+    const attachedViews: unknown[] = [];
+    const panelEmitter = new FakeEventEmitter();
+    const panel = {
+      isDestroyed: () => false,
+      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      contentView: {
+        addChildView: vi.fn((view: unknown) => { attachedViews.push(view); }),
+        removeChildView: vi.fn((view: unknown) => {
+          const idx = attachedViews.indexOf(view);
+          if (idx >= 0) attachedViews.splice(idx, 1);
+        }),
+      },
+      on: panelEmitter.on.bind(panelEmitter),
+      removeListener: panelEmitter.removeListener.bind(panelEmitter),
+    };
+    const createdViews: Array<{ view: object; webContents: FakeSlotWebContents; bounds: Rectangle | null }> = [];
+    const quickSlot = createCompanionQuickSlot({
+      openerContents: opener,
+      panel: panel as never,
+      getZoomFactor: () => 1.25,
+      createView: (options, sanitized) => {
+        expect(sanitized.nodeIntegration).toBe(false);
+        expect(sanitized.contextIsolation).toBe(true);
+        expect(sanitized.sandbox).toBe(true);
+        expect("preload" in sanitized).toBe(false);
+        const wc = options.webContents as FakeSlotWebContents;
+        const entry = { view: { kind: "quick-slot-view" }, webContents: wc, bounds: null as Rectangle | null };
+        createdViews.push(entry);
+        return {
+          view: entry.view as never,
+          webContents: wc,
+          setBounds: (rect) => { entry.bounds = rect; },
+          setVisible: vi.fn(),
+        };
+      },
+    });
+
+    // Ignores non-quick URLs and denies subframes.
+    expect(quickSlot.handleWindowOpen(makeDetails(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`, { frame: opener.mainFrame }))).toBeNull();
+    expect(quickSlot.handleWindowOpen(makeDetails(DESKTOP_COMPANION_QUICK_URL, { frame: { url: "https://evil.example" } }))).toEqual({ action: "deny" });
+
+    // Allows exactly one main-frame quick slot and enforces navigation/redirect/webview/nested-open blocks.
+    const guest = new FakeSlotWebContents(DESKTOP_COMPANION_QUICK_URL, opener.mainFrame);
+    const resp = quickSlot.handleWindowOpen(makeDetails(DESKTOP_COMPANION_QUICK_URL, { frame: opener.mainFrame }));
+    expect(resp?.action).toBe("allow");
+    if (resp?.action === "allow") {
+      resp.createWindow?.({ webContents: guest, webPreferences: { preload: "/evil.js", nodeIntegration: true } } as never);
+    }
+    expect(attachedViews).toHaveLength(1);
+    expect(createdViews[0]!.bounds).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+    expect(guest.zoomFactor).toBe(1.25);
+    expect(guest.windowOpenHandler?.(makeDetails("https://evil.example"))).toEqual({ action: "deny" });
+
+    const navEvent = { preventDefault: vi.fn() };
+    guest.emit("will-navigate", navEvent, "https://evil.example");
+    expect(navEvent.preventDefault).toHaveBeenCalledTimes(1);
+    const redirEvent = { preventDefault: vi.fn() };
+    guest.emit("will-redirect", redirEvent);
+    expect(redirEvent.preventDefault).toHaveBeenCalledTimes(1);
+    const webviewEvent = { preventDefault: vi.fn() };
+    guest.emit("will-attach-webview", webviewEvent);
+    expect(webviewEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    // Denies duplicate open while live.
+    expect(quickSlot.handleWindowOpen(makeDetails(DESKTOP_COMPANION_QUICK_URL, { frame: opener.mainFrame }))).toEqual({ action: "deny" });
+
+    // Detaches from panel when panel hosts main console document, reattaches when returning to console window.
+    quickSlot.setHostedInPanel(false);
+    expect(attachedViews).toHaveLength(0);
+    quickSlot.setHostedInPanel(true);
+    expect(attachedViews).toHaveLength(1);
+
+    quickSlot.dispose();
+    expect(attachedViews).toHaveLength(0);
+    expect(guest.closeCalls).toBe(1);
   });
 });

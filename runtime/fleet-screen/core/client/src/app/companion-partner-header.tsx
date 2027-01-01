@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
+import {
+  AdmiralDesktopHoverPicker,
+  AdmiralDesktopMenu,
+  useAdmiralDesktop,
+  useAdmiralDesktopHover,
+} from "../../../../features/admiral/client/admiral-desktop.js";
 import { takeAdmiralWelcomeAvatarRect } from "../../../../features/admiral/client/admiral-welcome.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
@@ -461,6 +467,17 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const backRef = useRef<HTMLButtonElement | null>(null);
   /** `closing`은 줄어드는 동안만 남는다. */
   const [list, setList] = useState<"open" | "closing" | null>(null);
+  const admiralDesktop = useAdmiralDesktop();
+  const [desktopMenu, setDesktopMenu] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement | null } | null>(null);
+  const isAdmiralHead = partnerId === null;
+  const desktopHover = useAdmiralDesktopHover(admiralDesktop.available && isAdmiralHead, list !== null || desktopMenu !== null);
+  const openDesktopMenu = (event: MouseEvent<HTMLElement>): void => {
+    if (!admiralDesktop.available) return;
+    event.preventDefault();
+    event.stopPropagation();
+    desktopHover.close();
+    setDesktopMenu({ anchor: new DOMRect(event.clientX, event.clientY, 0, 0), opener: event.currentTarget });
+  };
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
   useRiseFromWelcome(rowRef, avatarRef);
   const partner = partners.find(({ id }) => id === partnerId);
@@ -523,6 +540,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
             title={backLabel}
             data-testid="companion-partner-back"
             data-back-to={backToFlow ? "flow" : "admiral"}
+            data-out-away={admiralDesktop.away ? "" : undefined}
+            onContextMenu={openDesktopMenu}
             onClick={(event) => {
               if (!backToFlow) { pick(null, event.currentTarget, event.detail === 0); return; }
               onBack(event.detail === 0, () => {
@@ -536,6 +555,18 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
             {admiralWaiting && !backToFlow ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}
+        {admiralDesktop.available && isAdmiralHead ? (
+          <AdmiralDesktopHoverPicker
+            open={desktopHover.open}
+            isOut={admiralDesktop.isOut}
+            language={language}
+            pickerProps={desktopHover.pickerProps}
+            onAction={() => {
+              desktopHover.close();
+              admiralDesktop.toggle(avatarRef.current);
+            }}
+          />
+        ) : null}
         <button
           ref={avatarRef}
           type="button"
@@ -545,10 +576,18 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           aria-label={changeLabel}
           title={changeLabel}
           data-testid="companion-partner-avatar"
-          onClick={() => { if (list === "open") close(true); else setList("open"); }}
+          data-out-away={isAdmiralHead && admiralDesktop.away ? "" : undefined}
+          {...(isAdmiralHead ? desktopHover.triggerProps : {})}
+          onContextMenu={isAdmiralHead ? openDesktopMenu : undefined}
+          onClick={() => {
+            desktopHover.close();
+            if (list === "open") close(true);
+            else setList("open");
+          }}
           onKeyDown={(event) => {
             if (event.key !== "ArrowDown" || list === "open") return;
             event.preventDefault();
+            desktopHover.close();
             setList("open");
           }}
         >
@@ -604,6 +643,16 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           seedRef={avatarRef}
           onPick={pick}
           onClose={close}
+        />
+      ) : null}
+      {desktopMenu && admiralDesktop.available ? (
+        <AdmiralDesktopMenu
+          anchor={desktopMenu.anchor}
+          opener={desktopMenu.opener}
+          isOut={admiralDesktop.isOut}
+          language={language}
+          onToggle={() => admiralDesktop.toggle(desktopMenu.opener ?? avatarRef.current)}
+          onClose={() => setDesktopMenu(null)}
         />
       ) : null}
       <span className="companion-partner-status" role="status">{commander ? text.nowCommander(name) : partner ? partner.members ? text.nowRoom(name, partner.members.length) : text.now(name) : ""}</span>

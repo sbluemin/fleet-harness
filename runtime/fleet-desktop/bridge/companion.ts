@@ -125,6 +125,12 @@ export interface CompanionUnreadInput extends CompanionCommodoreRef {
   readonly unread: boolean;
 }
 
+/** `seat`은 화면 문서 왼쪽 위에서 잰 상단 제독 아바타의 자리다. 보이지 않으면 뛰지 않고 바로 나오거나 들어간다. */
+export interface CompanionSetSnoozedInput {
+  readonly snoozed: boolean;
+  readonly seat?: CompanionAvatarSpot;
+}
+
 /** `seat`은 화면 문서 왼쪽 위에서 잰 사이드바 아바타의 자리다. 보이지 않으면 뛰지 않고 바로 나오거나 들어간다. */
 export interface CompanionSetCommodoreOutInput extends CompanionCommodoreRef {
   readonly out: boolean;
@@ -172,6 +178,8 @@ export interface CompanionStateSnapshot {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
   readonly snoozed?: boolean;
+  /** 제독이 바탕화면에 나가 있어 콘솔의 상단 아바타를 흐리게 남긴다. */
+  readonly admiralAway?: boolean;
   readonly paused?: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
@@ -321,7 +329,9 @@ export interface CompanionFlowRequest extends CompanionOpenFlowInput {
 /** 제독과 말하는 자리의 지금 상태. 규칙은 메인 프로세스가 콘솔과 같은 `stepAdmiralTalk`으로 돌린다. */
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
-  /** 퀵 입력이 꺼낸 사령관의 것이면 그 사령관. `talk`도 그 사령관과의 상태다. */
+  /** 콘솔 창(`talk.form === "chat"`)이 열려 있는 동안 투명 패널에 함께 띄운 퀵 입력의 상태. */
+  readonly quickTalk?: AdmiralTalk;
+  /** 퀵 입력이 꺼낸 사령관의 것이면 그 사령관. 콘솔이 닫혀 있으면 `talk`가, 열려 있으면 `quickTalk`가 그 사령관과의 상태다. */
   readonly commodore?: CompanionCommodoreRef;
   /** 퀵 입력이 사령관의 것인 동안 제독 곁에 남은 말. */
   readonly admiralWords?: AdmiralTalk["words"];
@@ -457,6 +467,8 @@ export interface CompanionTalkInput {
   readonly commodoreId?: string;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
+  /** 콘솔 창과 동시에 띄운 퀵 입력에서 일어난 일이다. */
+  readonly surface?: "quick";
 }
 
 /**
@@ -490,13 +502,14 @@ export interface CompanionFocusTarget {
   readonly taskforceId?: string;
 }
 
-/** 바탕화면에 제독이 나와 있는가. */
+/** 바탕화면에 제독이 나와 있는가. 콘솔로 돌아가는 비행 중에는 도착할 때까지 남는다. */
 export function showsAdmiral(state: {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
   readonly snoozed?: boolean | undefined;
+  readonly avatarFlight?: CompanionAvatarFlight | undefined;
 }): boolean {
-  return state.enabled && state.overlayVisible && state.snoozed !== true;
+  return state.enabled && state.overlayVisible && (state.snoozed !== true || state.avatarFlight?.way === "in");
 }
 
 /** 제독이 입안의 갑판에 서 있는가. 갑판이 그려진 뒤부터 다 내려갈 때까지 바탕화면의 몸을 내려 둘로 보이지 않게 한다. */
@@ -518,6 +531,8 @@ export interface CompanionOverlayBootstrapData {
   readonly enabled: boolean;
   readonly overlayVisible: boolean;
   readonly snoozed?: boolean;
+  /** 제독이 바탕화면에 나가 있어 콘솔의 상단 아바타를 흐리게 남긴다. */
+  readonly admiralAway?: boolean;
   readonly paused?: boolean;
   readonly mainWindowVisible: boolean;
   readonly homeConnectionId: string | null;
@@ -531,6 +546,7 @@ export interface CompanionOverlayBootstrapData {
   readonly chatPlanning: boolean;
   readonly chatAvatarHeld?: boolean;
   readonly chatInFront: boolean;
+  readonly avatarFlight?: CompanionAvatarFlight;
   readonly talk: AdmiralTalk;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
@@ -623,9 +639,11 @@ function validateSetEnabledArgs(raw: unknown): { readonly enabled: boolean } | n
   return { enabled: raw.enabled };
 }
 
-function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | null {
+function validateSetSnoozedArgs(raw: unknown): CompanionSetSnoozedInput | null {
   if (!isPlainRecord(raw) || typeof raw.snoozed !== "boolean") return null;
-  return { snoozed: raw.snoozed };
+  if (raw.seat === undefined) return { snoozed: raw.snoozed };
+  const seat = readSpot(raw.seat);
+  return seat && { snoozed: raw.snoozed, seat };
 }
 
 export function readCompanionCommodoreRef(raw: unknown): CompanionCommodoreRef | null {
@@ -822,9 +840,10 @@ function validateReportAnchorArgs(raw: unknown): CompanionReportAnchorInput | nu
 
 function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { connectionId, commodoreId } = raw;
+  const { connectionId, commodoreId, surface } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
   if (commodoreId !== undefined && (connectionId === undefined || !isValidCompanionOutId(commodoreId))) return null;
+  if (surface !== undefined && surface !== "quick") return null;
   const event = readAdmiralTalkEvent(raw.event);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (event === null || anchor === null) return null;
@@ -833,6 +852,7 @@ function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(commodoreId !== undefined ? { commodoreId } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
+    ...(surface !== undefined ? { surface } : {}),
   };
 }
 
@@ -1286,11 +1306,11 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateReportFlowOpenArgs,
   }),
-  setSnoozed: defineCompanionAction<"companion.setSnoozed", { readonly snoozed: boolean }, CompanionStateSnapshot>({
+  setSnoozed: defineCompanionAction<"companion.setSnoozed", CompanionSetSnoozedInput, CompanionStateSnapshot>({
     name: "companion.setSnoozed",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
-    allowedRoles: ["companion-overlay"],
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateSetSnoozedArgs,
   }),
   resetPosition: defineCompanionAction<"companion.resetPosition", Record<string, never>, { readonly ok: true }>({

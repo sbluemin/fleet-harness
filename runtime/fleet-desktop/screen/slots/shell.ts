@@ -320,7 +320,17 @@ export function createShellSlot(
     bootstrap.companion?.flowOpen === true ? (bootstrap.companion.flowConnectionId ?? null) : null,
   );
   const companionBehavior = createSlotValue<DesktopCompanionBehavior | null>(null);
+  const initialAdmiralOut = bootstrap.companion?.snoozed !== true;
+  const admiralOut = createSlotValue<{ readonly out: boolean; readonly away: boolean }>({
+    out: initialAdmiralOut,
+    away: initialAdmiralOut,
+  });
   const outCommodores = createSlotValue<readonly DesktopOutCommodore[]>([]);
+  const applyAdmiralOut = ({ snoozed, admiralAway }: CompanionStateSnapshot): void => {
+    const next = { out: snoozed !== true, away: admiralAway ?? snoozed !== true };
+    const current = admiralOut.get();
+    if (current.out !== next.out || current.away !== next.away) admiralOut.set(next);
+  };
   const applyOutCommodores = ({ commodores = [] }: CompanionStateSnapshot): void => {
     const next = commodores.map(({ connectionId, commodoreId, away }) => ({ connectionId, commodoreId, away: away === true }));
     if (JSON.stringify(next) !== JSON.stringify(outCommodores.get())) outCommodores.set(next);
@@ -330,6 +340,7 @@ export function createShellSlot(
   };
   void bridge.companion.getState().then((state) => {
     applyCompanionBehavior(state);
+    applyAdmiralOut(state);
     applyOutCommodores(state);
   }, () => undefined);
   const companionEnterListeners = new Set<() => void>();
@@ -341,6 +352,7 @@ export function createShellSlot(
     companionFlowOpen.set(next.flowOpen === true);
     companionFlowConnectionId.set(next.flowOpen === true ? (next.chatConnectionId ?? null) : null);
     applyCompanionBehavior(next);
+    applyAdmiralOut(next);
     applyOutCommodores(next);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
@@ -406,6 +418,14 @@ export function createShellSlot(
     },
     outCommodores,
     outCommodoreLimit: MAX_OUT_COMMODORES,
+    admiralOut,
+    setAdmiralOut({ out, seat }) {
+      const zoom = bridge.getZoomFactor?.() ?? 1;
+      void bridge.companion.setSnoozed({
+        snoozed: !out,
+        ...(seat ? { seat: { x: seat.x * zoom, y: seat.y * zoom, size: seat.size * zoom } } : {}),
+      }).then(applyAdmiralOut, () => undefined);
+    },
     setCommodoreOut({ seat, ...input }) {
       // 화면은 CSS px로 재고, 창은 DIP로 잰다.
       const zoom = bridge.getZoomFactor?.() ?? 1;

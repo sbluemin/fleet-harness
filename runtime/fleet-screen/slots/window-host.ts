@@ -1,6 +1,6 @@
 import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
-import type { MountScreen, ScreenHandle, ScreenSlots } from "./index.js";
+import type { MountScreen, ScreenHandle, ScreenSlots, SlotValue } from "./index.js";
 
 /** Pages fill their root. A floating window also supplies placement and talk events. */
 export interface MountConsoleScreen extends MountScreen {
@@ -39,6 +39,8 @@ export interface CompanionFlowRequestTarget {
 /** 창을 가진 쪽이 정한 상태. */
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
+  /** 콘솔 창(`talk.form === "chat"`)이 열려 있는 동안 투명 패널에 함께 띄운 퀵 입력의 상태. */
+  readonly quickTalk?: AdmiralTalk | null;
   readonly connectionId: string | null;
   /** 퀵 입력이 바탕화면에 꺼낸 사령관의 것이면 그 사령관. */
   readonly commodoreId?: string | null;
@@ -181,6 +183,10 @@ export interface ScreenWindowHost {
   readonly initialLocale?: string;
   /** 이 창에서 일어난 일. 창을 가진 쪽이 공용 규칙을 돌려 `setTarget`으로 돌려준다. */
   readonly onTalk: (event: AdmiralTalkEvent) => void;
+  /** 콘솔 창과 동시에 띄운 퀵 입력에서 일어난 일. 없으면 `onTalk`를 쓴다. */
+  readonly onQuickTalk?: (event: AdmiralTalkEvent) => void;
+  /** 콘솔 창이 열려 있는 동안 퀵 입력을 포털할 같은 렌더러 자식 문서의 뿌리. */
+  readonly quickPortalRoot?: SlotValue<HTMLElement | null> | null;
   /** 퀵 입력의 높이나, 카드 밖으로 편 목록이 넘친 만큼이 바뀌었다. */
   readonly onQuickSize?: (size: CompanionQuickSize) => void;
   /** 갑판의 모양이 바뀌었거나, 갑판째 옮겼거나, 다 내려갔다. */

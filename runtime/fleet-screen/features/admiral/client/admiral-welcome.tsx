@@ -1,8 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { AdmiralAvatar, type AdmiralAttentionTone } from "./admiral-avatar.js";
+import {
+  AdmiralDesktopHoverPicker,
+  AdmiralDesktopMenu,
+  useAdmiralDesktop,
+  useAdmiralDesktopHover,
+} from "./admiral-desktop.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
 /** 첫 화면이 걷힌 뒤 이 안에 선 위 아바타만 그 자리에서 올라간다. 다른 길로 늦게 선 아바타가 낡은 자리에서 날아오지 않게 한다. */
@@ -58,6 +64,16 @@ export function AdmiralWelcomeHero({
   const create = navigation?.createFirstCommodore;
   const reducedMotion = useReducedMotionPreference();
   const avatarRef = useRef<HTMLDivElement | null>(null);
+  const admiralDesktop = useAdmiralDesktop();
+  const [desktopMenu, setDesktopMenu] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement | null } | null>(null);
+  const desktopHover = useAdmiralDesktopHover(admiralDesktop.available, desktopMenu !== null);
+  const openDesktopMenu = (event: MouseEvent<HTMLElement>): void => {
+    if (!admiralDesktop.available) return;
+    event.preventDefault();
+    event.stopPropagation();
+    desktopHover.close();
+    setDesktopMenu({ anchor: new DOMRect(event.clientX, event.clientY, 0, 0), opener: event.currentTarget });
+  };
 
   // 걷히는 순간의 실제 자리(떠 있는 높이 포함)를 잰다. 레이아웃 효과 정리는 노드가 문서에서 빠지기 전에 돈다.
   useLayoutEffect(() => {
@@ -87,13 +103,44 @@ export function AdmiralWelcomeHero({
       aria-labelledby="admiral-welcome-title"
     >
       <div className="admiral-welcome-stage">
-        <div className="admiral-welcome-avatar-slot">
+        <div
+          className="admiral-welcome-avatar-slot"
+          {...desktopHover.triggerProps}
+          onContextMenu={admiralDesktop.available ? openDesktopMenu : undefined}
+        >
+          {admiralDesktop.available ? (
+            <AdmiralDesktopHoverPicker
+              open={desktopHover.open}
+              isOut={admiralDesktop.isOut}
+              language={language}
+              placement="welcome"
+              pickerProps={desktopHover.pickerProps}
+              onAction={() => {
+                desktopHover.close();
+                admiralDesktop.toggle(avatarRef.current);
+              }}
+            />
+          ) : null}
           <span className="admiral-welcome-aura" aria-hidden="true" />
-          <div className="admiral-welcome-avatar-float" ref={avatarRef}>
+          <div
+            className="admiral-welcome-avatar-float"
+            ref={avatarRef}
+            data-out-away={admiralDesktop.away ? "" : undefined}
+          >
             {avatar}
           </div>
         </div>
       </div>
+      {desktopMenu && admiralDesktop.available ? (
+        <AdmiralDesktopMenu
+          anchor={desktopMenu.anchor}
+          opener={desktopMenu.opener}
+          isOut={admiralDesktop.isOut}
+          language={language}
+          onToggle={() => admiralDesktop.toggle(avatarRef.current)}
+          onClose={() => setDesktopMenu(null)}
+        />
+      ) : null}
 
       <h2 id="admiral-welcome-title" className="admiral-welcome-title">
         {t("admiral.welcome.title")}

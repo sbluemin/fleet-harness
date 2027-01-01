@@ -26,15 +26,20 @@ interface DeckPlacement {
   readonly maxHeight: number;
 }
 
+function isHtmlElement(node: unknown): node is HTMLElement {
+  return typeof node === "object" && node !== null && (node as Node).nodeType === Node.ELEMENT_NODE;
+}
+
 /**
  * 가장 가까운 조상에서 멈추지 않는다 — 줌인한 패널이 화면 위로 나가면 패널 자신의 경계는 화면 밖이고, 실제로 덱을 자르는 것은
  * 그 바깥의 캔버스 뷰포트다. 모든 overflow 조상의 교집합이 잘림 경계다.
  */
 function findClipRect(from: HTMLElement): { readonly top: number; readonly bottom: number } {
+  const win = from.ownerDocument.defaultView ?? window;
   let top = 0;
-  let bottom = window.innerHeight;
+  let bottom = win.innerHeight;
   for (let node = from.parentElement; node; node = node.parentElement) {
-    if (window.getComputedStyle(node).overflowY === "visible") continue;
+    if (win.getComputedStyle(node).overflowY === "visible") continue;
     const rect = node.getBoundingClientRect();
     top = Math.max(top, rect.top);
     bottom = Math.min(bottom, rect.bottom);
@@ -44,7 +49,7 @@ function findClipRect(from: HTMLElement): { readonly top: number; readonly botto
 
 function readDeckPlacement(deck: HTMLElement): DeckPlacement | null {
   const field = deck.offsetParent;
-  if (!(field instanceof HTMLElement)) return null;
+  if (!isHtmlElement(field)) return null;
   const clip = findClipRect(field);
   const box = field.getBoundingClientRect();
   // 사각형은 화면 px 이고 max-height 는 CSS px 다. 캔버스 줌(scale) 아래에서 둘을 섞으면 배율이 두 번 곱해진다.
@@ -73,18 +78,20 @@ function useComposerDeckPlacement(deckRef: { readonly current: HTMLDivElement | 
       setPlacement((previous) => (previous?.below === next?.below && previous?.maxHeight === next?.maxHeight ? previous : next));
     };
     place();
+    const doc = deck.ownerDocument;
+    const win = doc.defaultView ?? window;
     const field = deck.offsetParent;
-    if (!(field instanceof HTMLElement)) return;
+    if (!isHtmlElement(field)) return;
     let frame = 0;
     const schedule = () => {
       if (frame !== 0) return;
-      frame = window.requestAnimationFrame(() => {
+      frame = win.requestAnimationFrame(() => {
         frame = 0;
         place();
       });
     };
     const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
-    for (let node = field.parentElement; node && node !== document.body; node = node.parentElement) {
+    for (let node = field.parentElement; node && node !== doc.body; node = node.parentElement) {
       mutations?.observe(node, { attributes: true, attributeFilter: ["style", "class"] });
     }
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
@@ -92,7 +99,7 @@ function useComposerDeckPlacement(deckRef: { readonly current: HTMLDivElement | 
     if (field.parentElement) resizes?.observe(field.parentElement);
     const unsubResize = subscribeConsoleAreaResize(schedule);
     return () => {
-      if (frame !== 0) window.cancelAnimationFrame(frame);
+      if (frame !== 0) win.cancelAnimationFrame(frame);
       mutations?.disconnect();
       resizes?.disconnect();
       unsubResize();

@@ -2,6 +2,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ComponentProps, type CSSProperties, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionChatLocale, CompanionChatTheme, CompanionDeckPlace, CompanionDeckShape, CompanionQuickSize } from "../../../../slots/index.js";
@@ -30,9 +31,9 @@ import type { WindowState } from "./window-state.js";
 import "./companion-chat.css";
 
 function blurFocusedElement(container: HTMLElement | null): void {
-  if (typeof document === "undefined") return;
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement)) return;
+  const doc = container?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const active = doc?.activeElement as HTMLElement | null | undefined;
+  if (!active || typeof active.blur !== "function") return;
   if (container === null || container.contains(active)) {
     active.blur();
   }
@@ -82,10 +83,12 @@ function useQuickOverflow(
   zoom: number,
   placed: boolean,
   onSize: ((size: CompanionQuickSize) => void) | undefined,
+  portalHost?: HTMLElement | null,
 ): void {
   useEffect(() => {
     const shell = shellRef.current;
     if (!active || !shell || !onSize) return undefined;
+    const quickWin = shell.ownerDocument.defaultView ?? window;
     let told = "";
     let frame = 0;
     let drawn = false;
@@ -117,7 +120,7 @@ function useQuickOverflow(
         };
       };
       const readTranslateY = (el: HTMLElement): number => {
-        const raw = window.getComputedStyle(el).transform;
+        const raw = quickWin.getComputedStyle(el).transform;
         if (!raw || raw === "none") return 0;
         if (typeof DOMMatrixReadOnly === "function") {
           try {
@@ -215,10 +218,10 @@ function useQuickOverflow(
       told = key;
       onSize(size);
     };
-    const later = (): void => { frame ||= requestAnimationFrame(measure); };
+    const later = (): void => { frame ||= quickWin.requestAnimationFrame(measure); };
     // 두 번째 그리기에 왔으면 제자리에 선 카드가 화면에 올랐다.
-    let drawing = placed ? requestAnimationFrame(() => {
-      drawing = requestAnimationFrame(() => {
+    let drawing = placed ? quickWin.requestAnimationFrame(() => {
+      drawing = quickWin.requestAnimationFrame(() => {
         drawn = true;
         measure();
       });
@@ -245,10 +248,10 @@ function useQuickOverflow(
       shell.removeEventListener("animationend", later, true);
       shell.removeEventListener("transitionend", later, true);
       shell.removeEventListener("fleet-quick-bubbles-settled", later, true);
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(drawing);
+      quickWin.cancelAnimationFrame(frame);
+      quickWin.cancelAnimationFrame(drawing);
     };
-  }, [active, height, zoom, onSize, placed, shellRef]);
+  }, [active, height, zoom, onSize, placed, portalHost, shellRef]);
 }
 
 const scaled = <T extends { readonly x: number; readonly y: number }>(box: T, zoom: number): T =>
@@ -383,11 +386,12 @@ interface MainSelection {
 /** 창 모양과 입력만 맡는다. 내부에는 페이지와 같은 서버·기능·라우터가 선다. */
 export default function ScreenWindowFrame({ state, children }: { readonly state: WindowState; readonly children: ReactNode }) {
   const { host, store: uiStore } = state;
-  const { getZoomFactor = actualSize, onQuickSize, onDeck, onChatSeat, onDrawn, onFlowOpenChange } = host;
+  const { getZoomFactor = actualSize, onQuickSize, onDeck, onChatSeat, onDrawn, onFlowOpenChange, onQuickTalk, quickPortalRoot } = host;
   const { shell } = useScreenSlots();
   const theme = useChromeState().activeTheme;
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
   const [quickRoot, setQuickRoot] = useState<HTMLElement | null>(null);
+  const portalQuickHost = useOptionalSlotValue(quickPortalRoot ?? null, null);
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const open = ui.form !== "away";
   const { form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce } = ui;
@@ -395,6 +399,11 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     () => ({ form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce }),
     [form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce],
   );
+  const concurrentQuick = ui.form === "chat" && ui.quickTalk !== null && ui.quickTalk.form === "quick";
+  const sendQuick = useCallback((event: AdmiralTalkEvent) => {
+    if (uiStore.get().form === "chat" && onQuickTalk) onQuickTalk(event);
+    else uiStore.send(event);
+  }, [onQuickTalk, uiStore]);
   const admiralSnap = useAdmiralSettled();
   const lastAdmiralFaceRef = useRef<ComponentProps<typeof CompanionChatSeats>["admiralFace"]>({ state: "idle", activity: null, attentionTone: "warn" });
   if (admiralSnap.state) {
@@ -417,12 +426,13 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   const { desk } = ui;
   const onDesk = desk !== null;
-  /** 퀵 입력과 갑판에서는 메뉴와 좌표가 그 카드를, 그 밖에는 콘솔 화면을 기준으로 선다. */
-  const onCard = ui.form === "quick" || ui.form === "deck" || !onDesk && ui.form === "away";
+  /** 퀵 입력과 갑판에서는 메뉴와 좌표가 그 카드를, 그 밖에는 콘솔 화면(또는 열린 가운데 칸)을 기준으로 선다. */
+  const onCard = !desk?.center && (ui.form === "quick" || ui.form === "deck" || (!onDesk && ui.form === "away"));
   useLayoutEffect(() => bindConsoleAreaPopupRoot(onCard ? popupRootRef.current : consolePopupRoot), [consolePopupRoot, onCard]);
   // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
   useLayoutEffect(() => bindConsoleAreaElement(onCard ? shellRef.current : consoleRef.current), [onCard, ui.form]);
-  const quick = ui.form === "quick";
+  const quick = ui.form === "quick" || concurrentQuick;
+  const activeQuickLiveTalk = concurrentQuick ? ui.quickTalk! : liveTalk;
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
   const decking = ui.form === "deck";
   const [deckPlace, setDeckPlace] = useState<{ readonly server: ServerStore; readonly place: CompanionDeckPlace } | null>(null);
@@ -447,19 +457,19 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     readonly card: CompanionBounds;
     readonly side: "left" | "right" | "center";
   } | null>(null);
-  const closingQuick = !open && ui.quickClosing && heldQuick !== null;
-  const foldingQuick = !open && ui.folding && heldQuick !== null;
-  if (open && ui.form === "quick" && isTargetActive && lead) {
+  const closingQuick = !quick && ui.quickClosing && heldQuick !== null;
+  const foldingQuick = !quick && ui.folding && heldQuick !== null;
+  if (quick && isTargetActive && lead) {
     if (
       !heldQuick
       || heldQuick.server !== lead
-      || heldQuick.talk !== liveTalk
+      || heldQuick.talk !== activeQuickLiveTalk
       || heldQuick.card !== ui.card
       || heldQuick.side !== ui.quickSide
     ) {
-      setHeldQuick({ server: lead, talk: liveTalk, card: ui.card, side: ui.quickSide });
+      setHeldQuick({ server: lead, talk: activeQuickLiveTalk, card: ui.card, side: ui.quickSide });
     }
-  } else if (heldQuick && !open && !ui.quickClosing && !ui.folding) {
+  } else if (heldQuick && !quick && !ui.quickClosing && !ui.folding) {
     setHeldQuick(null);
   }
   // 콘솔도 세 칸도 모두 물러나면 제독으로 돌아간다. 먼저 걷으면 흐려지는 동안 다른 화면이 비친다. 세 칸이 남아 있으면 가운데 칸이 스스로 걷는다.
@@ -482,8 +492,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const unavailable = !isTargetActive || status === "closed" || status === "incompatible" || status === "unauthorized";
   // 연결 안내에는 높이를 재는 입력창이 없다. 기본 카드로도 그리기 완료를 알려 지난 대화가 드러나지 않게 한다.
   const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
-  useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
-  const placed = open && (!quick || (heightDip > 0 && ui.measured));
+  const portalingQuick = ui.form === "chat" && portalQuickHost !== null;
+  useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize, portalingQuick ? portalQuickHost : null);
+  const placed = (open || quick) && (!quick || (heightDip > 0 && ui.measured));
   // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
   const [placing, setPlacing] = useState(true);
   useLayoutEffect(() => {
@@ -509,50 +520,71 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
       blurFocusedElement(consoleRef.current);
     }
     blurFocusedElement(shellRef.current);
-  }, [open]);
+  }, [open, onDesk]);
+  useEffect(() => {
+    if (!quick) blurFocusedElement(shellRef.current);
+  }, [quick]);
   // 세 칸이 모두 물러나면 거기서 연 결과도 걷는다. 보던 그대로 콘솔을 연 것이면 거기서 이어 본다.
   useEffect(() => onDesk ? () => { if (!uiStore.get().carried) resetUnifiedViewer(); } : undefined, [onDesk, uiStore]);
 
   useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      // 보통 콘솔 창(전체 화면 포함)에서는 Esc로 창을 닫지 않는다. 퀵 입력·갑판과 창 안의 팝업·모달·플로우 Esc만 유지한다.
-      if (uiStore.get().form === "chat") return;
-      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
-      // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
-      handleAdmiralChatEscape(event, shellRef.current, popupRootRef.current, () => uiStore.send({ type: "close" }));
+    if (!open && !quick) return undefined;
+    const attach = (targetWin: Window, targetDoc: Document, isQuickPortal: boolean): (() => void) => {
+      const onKeyDown = (event: KeyboardEvent): void => {
+        // 보통 콘솔 창(전체 화면 포함)에서는 Esc로 창을 닫지 않는다. 퀵 입력·갑판과 창 안의 팝업·모달·플로우 Esc만 유지한다.
+        if (!isQuickPortal && uiStore.get().form === "chat") return;
+        if (targetDoc.querySelector('[aria-modal="true"]:not([hidden])')) return;
+        // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
+        handleAdmiralChatEscape(event, shellRef.current, popupRootRef.current, () => sendQuick({ type: "close" }));
+      };
+      targetWin.addEventListener("keydown", onKeyDown);
+      return () => targetWin.removeEventListener("keydown", onKeyDown);
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, uiStore]);
+    const cleanups = [attach(window, document, false)];
+    const quickDoc = portalQuickHost?.ownerDocument;
+    const quickWin = quickDoc?.defaultView;
+    if (quickDoc && quickWin && quickWin !== window) {
+      cleanups.push(attach(quickWin, quickDoc, true));
+    }
+    return () => { for (const stop of cleanups) stop(); };
+  }, [open, portalQuickHost, quick, sendQuick, uiStore]);
 
   useEffect(() => {
     // 창이 뜨기 전에 초점을 받은 입력칸은 입력기에 이어지지 않아 첫 글자의 조합이 시작되지 않는다. 창이 초점을 가진 뒤에 다시 준다.
-    let composingEl: EventTarget | null = null;
-    const onCompositionStart = (event: CompositionEvent): void => { composingEl = event.target; };
-    const onCompositionEnd = (event: CompositionEvent): void => { if (composingEl === event.target) composingEl = null; };
-    const onFocusOut = (event: FocusEvent): void => { if (composingEl === event.target) composingEl = null; };
-    const onWindowFocus = (): void => {
-      const input = document.activeElement;
-      if (!(input instanceof HTMLElement) || !input.isContentEditable) return;
-      // 조합 중에 선택 범위를 거두고 초점을 뺐다 다시 주면 조합이 끊기고 커서가 맨 앞으로 튄다.
-      if (composingEl === input) return;
-      // 창보다 먼저 놓인 커서는 맨 앞에 있다. 입력칸이 떠나며 그 자리를 기억하지 않게 거둔다.
-      window.getSelection()?.removeAllRanges();
-      input.blur();
-      input.focus({ preventScroll: true });
+    const bindImeFocus = (targetWin: Window, targetDoc: Document): (() => void) => {
+      let composingEl: EventTarget | null = null;
+      const onCompositionStart = (event: CompositionEvent): void => { composingEl = event.target; };
+      const onCompositionEnd = (event: CompositionEvent): void => { if (composingEl === event.target) composingEl = null; };
+      const onFocusOut = (event: FocusEvent): void => { if (composingEl === event.target) composingEl = null; };
+      const onWindowFocus = (): void => {
+        const input = targetDoc.activeElement as HTMLElement | null;
+        if (!input || !input.isContentEditable) return;
+        // 조합 중에 선택 범위를 거두고 초점을 뺐다 다시 주면 조합이 끊기고 커서가 맨 앞으로 튄다.
+        if (composingEl === input) return;
+        // 창보다 먼저 놓인 커서는 맨 앞에 있다. 입력칸이 떠나며 그 자리를 기억하지 않게 거둔다.
+        targetWin.getSelection()?.removeAllRanges();
+        input.blur();
+        input.focus({ preventScroll: true });
+      };
+      targetDoc.addEventListener("compositionstart", onCompositionStart, true);
+      targetDoc.addEventListener("compositionend", onCompositionEnd, true);
+      targetDoc.addEventListener("focusout", onFocusOut, true);
+      targetWin.addEventListener("focus", onWindowFocus);
+      return () => {
+        targetDoc.removeEventListener("compositionstart", onCompositionStart, true);
+        targetDoc.removeEventListener("compositionend", onCompositionEnd, true);
+        targetDoc.removeEventListener("focusout", onFocusOut, true);
+        targetWin.removeEventListener("focus", onWindowFocus);
+      };
     };
-    document.addEventListener("compositionstart", onCompositionStart, true);
-    document.addEventListener("compositionend", onCompositionEnd, true);
-    document.addEventListener("focusout", onFocusOut, true);
-    window.addEventListener("focus", onWindowFocus);
-    return () => {
-      document.removeEventListener("compositionstart", onCompositionStart, true);
-      document.removeEventListener("compositionend", onCompositionEnd, true);
-      document.removeEventListener("focusout", onFocusOut, true);
-      window.removeEventListener("focus", onWindowFocus);
-    };
-  }, []);
+    const cleanups = [bindImeFocus(window, document)];
+    const quickDoc = portalQuickHost?.ownerDocument;
+    const quickWin = quickDoc?.defaultView;
+    if (quickDoc && quickWin && quickWin !== window) {
+      cleanups.push(bindImeFocus(quickWin, quickDoc));
+    }
+    return () => { for (const stop of cleanups) stop(); };
+  }, [portalQuickHost]);
 
   const { returned } = ui;
   const seenReturn = useRef(returned);
@@ -592,9 +624,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }, [lightMotion, onChatSeat, seat, zoom]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open && !quick) return undefined;
     // 카드 둘레의 그림자는 이 창에 있지만 사람에게는 바깥이다.
-    const onPointerDown = (event: PointerEvent): void => {
+    const onMainPointerDown = (event: PointerEvent): void => {
       const { target } = event;
       if (uiStore.get().form === "deck") {
         // 갑판 둘레의 투명한 자리는 바깥이다.
@@ -604,16 +636,30 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
       // 펼쳐 둔 칸을 눌러도 퀵 입력만 접힌다.
       if (uiStore.get().form === "quick" && target instanceof Element && (consoleRef.current?.contains(target) || target !== shellRef.current && target.contains(shellRef.current))) uiStore.send({ type: "outside" });
     };
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [open, uiStore]);
+    window.addEventListener("pointerdown", onMainPointerDown);
+    const quickWin = portalQuickHost?.ownerDocument?.defaultView;
+    let stopQuick: (() => void) | undefined;
+    if (quickWin && quickWin !== window) {
+      const onQuickPointerDown = (event: PointerEvent): void => {
+        const target = event.target as Node | null;
+        if (!target || !shellRef.current) return;
+        if (target !== shellRef.current && target.contains(shellRef.current)) sendQuick({ type: "outside" });
+      };
+      quickWin.addEventListener("pointerdown", onQuickPointerDown);
+      stopQuick = () => quickWin.removeEventListener("pointerdown", onQuickPointerDown);
+    }
+    return () => {
+      window.removeEventListener("pointerdown", onMainPointerDown);
+      stopQuick?.();
+    };
+  }, [open, portalQuickHost, quick, sendQuick, uiStore]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
-    const target = event.target;
-    if (!(target instanceof Element)) return;
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== "function") return;
     const anchor = target.closest("a[href]");
-    if (!(anchor instanceof HTMLAnchorElement)) return;
+    if (!anchor || anchor.tagName !== "A") return;
     const externalUrl = parseExternalHttpUrl(anchor.getAttribute("href"));
     if (!externalUrl) return;
     event.preventDefault();
@@ -648,7 +694,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const holdingQuick = closingQuick || foldingQuick;
   const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
   const cardForm = deckPlace ? "deck" : "quick";
-  const cardShown = deckPlace !== null || open && ui.form !== "chat" || holdingQuick;
+  const cardShown = deckPlace !== null || (open && ui.form !== "chat") || concurrentQuick || holdingQuick;
   const consoleForm = ui.form === "chat" || closingChat ? "chat" : onDesk ? "desk" : "away";
 
   // 새로 고른 것이 있을 때만 대화가 바뀐다. 가운데에 보던 것을 콘솔로 옮기거나 되돌려 놓아도 같은 대화가 이어진다.
@@ -671,15 +717,64 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const { nonce: mainNonce, talk: kept, follows } = selection;
   const main = useMemo<AdmiralTalk | null>(() => chatTalk === null && !onDesk ? null
     : { ...(follows && chatTalk ? chatTalk : kept), selectionNonce: mainNonce }, [chatTalk, follows, kept, mainNonce, onDesk]);
-  const quickTalk = holdingQuick ? heldQuick?.talk ?? null : quick && isTargetActive ? liveTalk : null;
+  const quickTalk = holdingQuick ? heldQuick?.talk ?? null : quick && isTargetActive ? activeQuickLiveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
   const { flowRequest, commodoreId, openSidePanel } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
   const windowChat = useMemo(() => ({
-    host, main, quick: quickTalk, commodoreId, flowRequest, quickSide: chatSide,
+    host, main, quick: quickTalk, onQuickTalk: sendQuick, commodoreId, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
     desk, popupRoot: consolePopupRoot, veiled: veil !== null, deck: decking, openSidePanel,
-  }), [host, main, quickTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, desk, consolePopupRoot, veil, decking, openSidePanel]);
+  }), [host, main, quickTalk, sendQuick, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, desk, consolePopupRoot, veil, decking, openSidePanel]);
+
+  const quickShellNode = (
+    <>
+      <div
+        ref={bindShellRef}
+        className="companion-chat-shell companion-chat-card console-area"
+        style={deckPlace ? { inset: 0 } : cardStyle(shownCard, zoom)}
+        data-placed={(((open && ui.form !== "chat") || concurrentQuick) && placed || holdingQuick) || undefined}
+        data-quick-closing={closingQuick ? "true" : undefined}
+        inert={holdingQuick || undefined}
+        role="region"
+        aria-label={cardForm === "deck" ? (locale === "ko" ? "작전 입안" : "Operation plan") : (locale === "ko" ? "퀵 입력" : "Quick input")}
+        data-companion-chat-root={cardShown ? "true" : undefined}
+        data-open={cardShown ? "true" : "false"}
+        data-form={cardShown ? cardForm : "away"}
+        data-connection-id={lead?.id ?? ui.connectionId ?? ""}
+        onClick={handleShellClick}
+      >
+        {deckPlace ? (
+          <ConversationPresenceSurface.Provider value={decking ? "companion" : null}>
+            <CompanionDeck
+              key={deckPlace.server.id}
+              store={deckPlace.server}
+              place={deckPlace.place}
+              open={decking}
+              theme={theme}
+              locale={locale}
+              zoom={zoom}
+              popupRoot={popupRootRef}
+              onTalk={uiStore.send}
+              onDeck={onDeck}
+              onGone={() => {
+                setDeckPlace(null);
+                onDeck?.({ rects: [], moving: false, gone: true });
+              }}
+            />
+          </ConversationPresenceSurface.Provider>
+        ) : null}
+        <div className="console-area-popup-root" ref={popupRootRef} />
+      </div>
+      {quick && !commodoreId && placed && ui.waysPlacement && lead ? (
+        <CompanionKeyboardWays
+          placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}
+          locale={locale}
+          onTalk={sendQuick}
+        />
+      ) : null}
+    </>
+  );
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
@@ -707,51 +802,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           </WindowChatContext.Provider>
           <div className="console-area-popup-root" ref={setConsolePopupRoot} />
         </div>
-        <div
-          ref={bindShellRef}
-          className="companion-chat-shell companion-chat-card console-area"
-          style={deckPlace ? { inset: 0 } : cardStyle(shownCard, zoom)}
-          data-placed={(open && ui.form !== "chat" && placed || holdingQuick) || undefined}
-          data-quick-closing={closingQuick ? "true" : undefined}
-          inert={holdingQuick || undefined}
-          role="region"
-          aria-label={cardForm === "deck" ? (locale === "ko" ? "작전 입안" : "Operation plan") : (locale === "ko" ? "퀵 입력" : "Quick input")}
-          data-companion-chat-root={cardShown ? "true" : undefined}
-          data-open={cardShown ? "true" : "false"}
-          data-form={cardShown ? cardForm : "away"}
-          data-connection-id={lead?.id ?? ui.connectionId ?? ""}
-          onClick={handleShellClick}
-        >
-          {deckPlace ? (
-            <ConversationPresenceSurface.Provider value={decking ? "companion" : null}>
-              <CompanionDeck
-                key={deckPlace.server.id}
-                store={deckPlace.server}
-                place={deckPlace.place}
-                open={decking}
-                theme={theme}
-                locale={locale}
-                zoom={zoom}
-                popupRoot={popupRootRef}
-                onTalk={uiStore.send}
-                onDeck={onDeck}
-                onGone={() => {
-                  setDeckPlace(null);
-                  onDeck?.({ rects: [], moving: false, gone: true });
-                }}
-              />
-            </ConversationPresenceSurface.Provider>
-          ) : null}
-          <div className="console-area-popup-root" ref={popupRootRef} />
-        </div>
+        {portalingQuick ? createPortal(quickShellNode, portalQuickHost) : quickShellNode}
         {consoleForm === "chat" ? <CompanionChatSeats shellRef={consoleRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
-        {quick && !commodoreId && placed && ui.waysPlacement && lead ? (
-          <CompanionKeyboardWays
-            placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}
-            locale={locale}
-            onTalk={uiStore.send}
-          />
-        ) : null}
       </ObjectiveLinkOpenProvider>
     </OpenUIHttpsContext.Provider>
   );

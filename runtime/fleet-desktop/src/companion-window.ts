@@ -1,9 +1,10 @@
 import type { BaseWindow } from "electron";
 
 import type { CompanionChatWindowLike, CompanionScreenLike } from "./companion-controller.js";
+import type { CompanionQuickSlot } from "./companion-quick-slot.js";
 import type { DesktopShellWindow } from "./shell-window.js";
 
-function chatWindow(base: BaseWindow, contents: DesktopShellWindow["consoleContents"]): CompanionChatWindowLike {
+function chatWindow(base: BaseWindow, focusContents: () => void): CompanionChatWindowLike {
   return {
     isDestroyed: () => base.isDestroyed(),
     isVisible: () => base.isVisible() && !base.isMinimized(),
@@ -20,7 +21,7 @@ function chatWindow(base: BaseWindow, contents: DesktopShellWindow["consoleConte
     showInactive: () => base.showInactive(),
     focus: () => {
       base.focus();
-      if (!contents.isDestroyed()) contents.focus();
+      focusContents();
     },
     blur: () => base.blur(),
     hide: () => base.hide(),
@@ -29,15 +30,33 @@ function chatWindow(base: BaseWindow, contents: DesktopShellWindow["consoleConte
   };
 }
 
-/** 콘솔은 보통 창에, 퀵 입력과 갑판은 투명한 패널에 선다. 문서는 하나이고 두 창을 오간다. */
-export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow): CompanionScreenLike {
+/** 콘솔은 보통 창에, 퀵 입력과 갑판은 투명한 패널에 선다. 콘솔이 열린 동안 패널은 같은 렌더러의 퀵 입력 자식 뷰를 얹는다. */
+export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow, quickSlot?: CompanionQuickSlot | null): CompanionScreenLike {
   const { base, consoleContents, stack } = screen;
   let leavingFullScreen = false;
+  let hostWhere: "console" | "panel" = "console";
+  const focusConsole = (): void => {
+    if (!consoleContents.isDestroyed()) consoleContents.focus();
+  };
+  const focusPanel = (): void => {
+    if (hostWhere === "console" && quickSlot) quickSlot.focus();
+    else focusConsole();
+  };
   return {
     webContents: consoleContents,
-    host: (where) => stack.moveTo(where === "console" ? base : panel),
+    onQuickMouseEvent: quickSlot ? (listener) => quickSlot.onMouseEvent(listener) : undefined,
+    host: (where) => {
+      hostWhere = where;
+      if (where === "console") {
+        stack.moveTo(base);
+        quickSlot?.setHostedInPanel(true);
+      } else {
+        quickSlot?.setHostedInPanel(false);
+        stack.moveTo(panel);
+      }
+    },
     console: {
-      ...chatWindow(base, consoleContents),
+      ...chatWindow(base, focusConsole),
       isMinimized: () => base.isMinimized(),
       isMaximized: () => base.isMaximized(),
       isFullScreen: () => base.isFullScreen(),
@@ -67,7 +86,7 @@ export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow): 
       },
     },
     panel: {
-      ...chatWindow(panel, consoleContents),
+      ...chatWindow(panel, focusPanel),
       setIgnoreMouseEvents: (ignore, options) => panel.setIgnoreMouseEvents(ignore, options),
       setShape: (rects) => panel.setShape(rects),
       setVisibleOnAllWorkspaces: (visible, options) => panel.setVisibleOnAllWorkspaces(visible, options),

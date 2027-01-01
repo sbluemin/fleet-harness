@@ -116,7 +116,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     readonly folding: boolean;
   } => {
     if (target?.commodore && keyOf(target.commodore) === key) {
-      const talk = readAdmiralTalk(target.talk);
+      const talk = readAdmiralTalk(target.quickTalk ?? target.talk);
       return {
         // 아직 그려지지 않은 퀵 입력은 접힌 것과 같다.
         talk: chatBehind ? { ...talk, form: "away" } : talk,

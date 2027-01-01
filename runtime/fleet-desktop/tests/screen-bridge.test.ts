@@ -603,6 +603,7 @@ describe("sandboxed preload API surface", () => {
       "setPreferences",
       "setQuickSize",
       "setShortcut",
+      "setSnoozed",
       "setWorldVisible",
       "summonChat",
       "talk",

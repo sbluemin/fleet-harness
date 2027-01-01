@@ -76,11 +76,12 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
   const [page] = useState(createPageTalk);
   const pageTalk = useSyncExternalStore(page.subscribe, page.get, page.get);
   const send = windowChat?.host.onTalk ?? page.send;
+  const sendQuick = windowChat?.onQuickTalk ?? send;
   const desk = useContext(DeskContext);
   const { main, quick } = windowChat ?? { main: pageTalk, quick: null };
   // 접힌 가운데 칸에는 대화를 세워 두지 않는다.
   const talk = desk && !desk.centerShown ? null : main;
-  const form = quick ? "quick" : talk?.form ?? "away";
+  const form = talk?.form ?? (quick ? "quick" : "away");
   const theme = useChromeState().activeTheme;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   useConsoleChatBindings(server, send, form, visible, page.send);
@@ -122,7 +123,7 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
         language={language}
         theme={theme}
         talk={own}
-        onTalk={send}
+        onTalk={own.form === "quick" ? sendQuick : send}
         onQuickHeight={windowChat?.onQuickHeight}
         quickClosing={windowChat?.quickClosing}
         admiralSide={windowChat?.quickSide}
@@ -137,7 +138,7 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
         commodoreId={windowChat.commodoreId}
         root={windowChat.quickRoot}
         talk={quick}
-        onTalk={send}
+        onTalk={sendQuick}
         onQuickHeight={windowChat.onQuickHeight}
         language={language}
         theme={theme}

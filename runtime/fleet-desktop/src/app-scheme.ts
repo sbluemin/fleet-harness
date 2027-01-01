@@ -28,6 +28,8 @@ export const DESKTOP_APP_ORIGIN = `${DESKTOP_APP_SCHEME}://${DESKTOP_APP_HOST}`;
 export const DESKTOP_APP_ROUTE_BASE = "";
 export const DESKTOP_SCREEN_ENTRY_URL = `${DESKTOP_APP_ORIGIN}${DESKTOP_APP_ROUTE_BASE}/index.html`;
 export const DESKTOP_COMPANION_OVERLAY_URL = `${DESKTOP_APP_ORIGIN}/companion-overlay.html`;
+/** 콘솔 창이 열려 있는 동안 투명 퀵 입력 패널에 붙는 단일 렌더러 자식 문서. */
+export const DESKTOP_COMPANION_QUICK_URL = `${DESKTOP_APP_ORIGIN}/popup.html?slot=quick`;
 export const DESKTOP_SCREEN_PARTITION = "persist:fleet-desktop-screen";
 /**
  * 떼어낸 브라우저 창 문서(`browser-window.html`) 전용 세션 파티션.
@@ -212,8 +214,9 @@ export function isAllowedDetachedWindowDocumentUrl(url: string): boolean {
   return pathname === "/browser-window.html";
 }
 
-/** 팝업 층 슬롯 문서 허용 경로(`/popup.html?slot=<primary|guard|toast|rail>`). */
+/** 팝업 층 슬롯 문서 허용 경로(`/popup.html?slot=<primary|guard|toast|rail>` 및 퀵 입력 전용 `slot=quick`). */
 export function isAllowedPopupSlotDocumentUrl(url: string): boolean {
+  if (url === DESKTOP_COMPANION_QUICK_URL) return true;
   const pathname = parseSafeDesktopAppPathname(url);
   if (pathname !== "/popup.html") return false;
   return parsePopupSlotUrl(url, DESKTOP_APP_ORIGIN) !== null;

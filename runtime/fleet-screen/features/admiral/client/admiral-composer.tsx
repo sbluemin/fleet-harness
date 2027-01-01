@@ -100,12 +100,16 @@ export function useAdmiralComposer(language: AdmiralLanguage): AdmiralComposerCo
   const attachInput = useCallback((handle: CommodoreReferenceInputHandle | null) => {
     inputRef.current = handle;
     if (!handle) {
-      carryInputFocusRef.current = inputElementRef.current !== null && inputElementRef.current === document.activeElement;
+      const prevEl = inputElementRef.current;
+      const doc = prevEl?.ownerDocument ?? document;
+      carryInputFocusRef.current = prevEl !== null && prevEl === doc.activeElement;
       inputElementRef.current = null;
       return;
     }
-    inputElementRef.current = handle.getElement();
-    const free = document.activeElement === null || document.activeElement === document.body;
+    const nextEl = handle.getElement();
+    inputElementRef.current = nextEl;
+    const doc = nextEl?.ownerDocument ?? document;
+    const free = doc.activeElement === null || doc.activeElement === doc.body;
     if (carryInputFocusRef.current && free) handle.focus({ preventScroll: true });
     carryInputFocusRef.current = false;
   }, []);
