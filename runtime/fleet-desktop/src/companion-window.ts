@@ -27,6 +27,66 @@ function chatWindow(base: BaseWindow, focusContents: () => void): CompanionChatW
     hide: () => base.hide(),
     on: (event, listener) => (base as NodeJS.EventEmitter).on(event, listener),
     once: (event, listener) => (base as NodeJS.EventEmitter).once(event, listener),
+    removeListener: (event, listener) => (base as NodeJS.EventEmitter).removeListener(event, listener),
+  };
+}
+
+export interface QuickPanelHostDeps {
+  readonly window: Pick<DesktopShellWindow, "base" | "stack" | "isDestroyed">;
+  readonly createPanel: () => BaseWindow;
+  readonly isQuitting: () => boolean;
+  readonly onClose: () => boolean;
+  readonly onPanelChanged?: (panel: BaseWindow | null) => void;
+}
+
+export interface QuickPanelHost {
+  current(): BaseWindow | null;
+  ensure(): BaseWindow | null;
+  destroy(): void;
+}
+
+/**
+ * 투명 퀵 입력 패널의 생성·닫기 가로채기·예기치 않은 파기 뒤 복구를 한 곳에서 맡는다.
+ * 앱 종료나 콘솔 창 파기 중에는 닫기를 막지 않고, 평상시의 OS 닫기(⌘W·Ctrl+W·Alt+F4)만 평소의 닫기 길로 돌린다.
+ */
+export function createQuickPanelHost(deps: QuickPanelHostDeps): QuickPanelHost {
+  let panel: BaseWindow | null = null;
+
+  const ensure = (): BaseWindow | null => {
+    if (panel && !panel.isDestroyed()) return panel;
+    if (deps.isQuitting() || deps.window.isDestroyed()) return null;
+    const created = deps.createPanel();
+    panel = created;
+    created.on("resize", () => {
+      if (!deps.window.isDestroyed()) deps.window.stack.layoutConsole();
+    });
+    created.on("close", (event) => {
+      if (deps.isQuitting() || deps.window.isDestroyed()) return;
+      event.preventDefault();
+      if (!deps.onClose() && !created.isDestroyed()) created.hide();
+    });
+    created.once("closed", () => {
+      if (panel === created) {
+        panel = null;
+        deps.onPanelChanged?.(null);
+      }
+      if (!deps.window.isDestroyed() && !deps.isQuitting()) {
+        deps.window.stack.moveTo(deps.window.base);
+      }
+    });
+    deps.onPanelChanged?.(created);
+    return created;
+  };
+
+  return {
+    current: () => (panel && !panel.isDestroyed() ? panel : null),
+    ensure,
+    destroy: () => {
+      const target = panel;
+      panel = null;
+      deps.onPanelChanged?.(null);
+      if (target && !target.isDestroyed()) target.destroy();
+    },
   };
 }
 
@@ -46,11 +106,14 @@ export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow, q
     webContents: consoleContents,
     onQuickMouseEvent: quickSlot ? (listener) => quickSlot.onMouseEvent(listener) : undefined,
     host: (where) => {
-      hostWhere = where;
       if (where === "console") {
+        if (base.isDestroyed()) return;
+        hostWhere = where;
         stack.moveTo(base);
         quickSlot?.setHostedInPanel(true);
       } else {
+        if (panel.isDestroyed()) return;
+        hostWhere = where;
         quickSlot?.setHostedInPanel(false);
         stack.moveTo(panel);
       }

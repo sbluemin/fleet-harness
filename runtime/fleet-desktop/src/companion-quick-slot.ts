@@ -37,6 +37,7 @@ export interface CompanionQuickSlotDeps<TView = WebContentsView> {
 export interface CompanionQuickSlot {
   handleWindowOpen(details: HandlerDetails & { readonly frame?: unknown }): WindowOpenHandlerResponse | null;
   setHostedInPanel(hosted: boolean): void;
+  setPanel(nextPanel: CompanionQuickSlotDeps["panel"]): void;
   focus(): void;
   syncZoom(zoom?: number): void;
   onMouseEvent(listener: (mouse: unknown) => void): () => void;
@@ -48,6 +49,7 @@ function normalizeZoom(raw: number | undefined): number {
 }
 
 export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContentsView>): CompanionQuickSlot {
+  let panel = deps.panel;
   let current: PopupSlotViewLike<WebContentsView> | null = null;
   let hostedInPanel = true;
   let attached = false;
@@ -55,23 +57,23 @@ export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContent
   const mouseListeners = new Set<(mouse: unknown) => void>();
 
   const layout = (): void => {
-    if (!current || !attached || deps.panel.isDestroyed() || current.webContents.isDestroyed()) return;
-    const { width, height } = deps.panel.getContentBounds();
+    if (!current || !attached || panel.isDestroyed() || current.webContents.isDestroyed()) return;
+    const { width, height } = panel.getContentBounds();
     current.setBounds({ x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) });
   };
 
   const syncAttachment = (): void => {
-    if (disposed || !current || current.webContents.isDestroyed() || deps.panel.isDestroyed()) return;
+    if (disposed || !current || current.webContents.isDestroyed() || panel.isDestroyed()) return;
     if (hostedInPanel) {
       if (!attached) {
-        deps.panel.contentView.addChildView(current.view);
+        panel.contentView.addChildView(current.view);
         attached = true;
       }
       current.setVisible(true);
       layout();
     } else if (attached) {
       try {
-        deps.panel.contentView.removeChildView(current.view);
+        panel.contentView.removeChildView(current.view);
       } catch {
         // 이미 떼어졌을 수 있다.
       }
@@ -83,9 +85,9 @@ export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContent
     const target = current;
     current = null;
     if (!target) return;
-    if (attached && !deps.panel.isDestroyed()) {
+    if (attached && !panel.isDestroyed()) {
       try {
-        deps.panel.contentView.removeChildView(target.view);
+        panel.contentView.removeChildView(target.view);
       } catch {
         // 무시
       }
@@ -104,7 +106,7 @@ export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContent
   };
   const onOpenerGone = (): void => { teardownCurrent(); };
 
-  deps.panel.on("resize", onPanelResize);
+  if (!panel.isDestroyed()) panel.on("resize", onPanelResize);
   deps.openerContents.on?.("did-start-navigation", onOpenerNavigate);
   deps.openerContents.on?.("render-process-gone", onOpenerGone);
 
@@ -143,8 +145,8 @@ export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContent
           });
           wc.once?.("destroyed", () => {
             if (current === created) {
-              if (attached && !deps.panel.isDestroyed()) {
-                try { deps.panel.contentView.removeChildView(created.view); } catch { /* ignore */ }
+              if (attached && !panel.isDestroyed()) {
+                try { panel.contentView.removeChildView(created.view); } catch { /* ignore */ }
               }
               attached = false;
               current = null;
@@ -162,6 +164,24 @@ export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContent
     setHostedInPanel(hosted: boolean): void {
       if (hostedInPanel === hosted) return;
       hostedInPanel = hosted;
+      syncAttachment();
+    },
+
+    setPanel(nextPanel: CompanionQuickSlotDeps["panel"]): void {
+      if (disposed || nextPanel === panel) return;
+      if (!panel.isDestroyed()) {
+        panel.removeListener("resize", onPanelResize);
+        if (attached && current) {
+          try {
+            panel.contentView.removeChildView(current.view);
+          } catch {
+            // 이미 떼어졌을 수 있다.
+          }
+        }
+      }
+      panel = nextPanel;
+      attached = false;
+      if (!panel.isDestroyed()) panel.on("resize", onPanelResize);
       syncAttachment();
     },
 
@@ -188,7 +208,7 @@ export function createCompanionQuickSlot(deps: CompanionQuickSlotDeps<WebContent
       if (disposed) return;
       disposed = true;
       mouseListeners.clear();
-      if (!deps.panel.isDestroyed()) deps.panel.removeListener("resize", onPanelResize);
+      if (!panel.isDestroyed()) panel.removeListener("resize", onPanelResize);
       if (!deps.openerContents.isDestroyed()) {
         deps.openerContents.removeListener?.("did-start-navigation", onOpenerNavigate);
         deps.openerContents.removeListener?.("render-process-gone", onOpenerGone);

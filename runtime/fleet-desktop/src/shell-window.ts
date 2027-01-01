@@ -120,6 +120,9 @@ export function createDesktopViewStack(
   let awaitsShow = false;
 
   const layoutConsole = (): Rectangle => {
+    if (typeof host.isDestroyed === "function" && host.isDestroyed()) {
+      return lastBounds ?? { x: 0, y: 0, width: 1, height: 1 };
+    }
     const { width, height } = host.getContentBounds();
     const bounds = { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
     if (awaitsShow && !host.isVisible()) return bounds;
@@ -171,6 +174,7 @@ export function createDesktopViewStack(
     layoutConsole,
     moveTo(next) {
       if (!viewport || host === next) return;
+      if (typeof next.isDestroyed === "function" && next.isDestroyed()) return;
       host = next;
       next.contentView.addChildView(viewport);
       // Windows에서 숨은 채로 창과 크기를 함께 바꾸면, 옛 크기로 그린 그림을 떠나온 숨은 창이 쥐고 놓지 않아

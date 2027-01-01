@@ -235,6 +235,7 @@ export interface CompanionChatWindowLike {
   hide(): void;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
   once(event: string, listener: (...args: unknown[]) => void): unknown;
+  removeListener?(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
 /** 시스템 버튼이 있는 보통 창. 끌기, 크기 조절, 최대화와 화면 붙이기는 OS가 한다. */
@@ -365,6 +366,8 @@ export interface CompanionController {
   /** 에이전트가 콘솔을 쓰려 한다. 숨었거나 작게 물러난 콘솔을 포커스 없이 다시 보인다. */
   showScreenQuietly(): void;
   closeScreen(): boolean;
+  /** 투명 패널(가운데·양옆 칸, 퀵 입력, 갑판)의 OS 닫기 요청을 평소의 닫기 길로 돌린다. */
+  closePanel(): boolean;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
   toggleEnabled(): CompanionStateSnapshot;
   setSnoozed(
@@ -729,6 +732,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let lastCursorMovedAtMs = 0;
 
   let screen: CompanionScreenLike | null = null;
+  let unbindScreenListeners: (() => void) | null = null;
   /** 지금 문서가 선 창. */
   let chatWindow: CompanionChatWindowLike | null = null;
   /** 창을 투명하게 가린 동안에만 있다. */
@@ -1076,9 +1080,26 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (platform === "darwin") panel.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   };
 
+  const isScreenReady = (): boolean =>
+    screen !== null && !screen.console.isDestroyed() && !screen.panel.isDestroyed();
+
+  const ensureScreen = (): boolean => {
+    if (isScreenReady()) return true;
+    if (quitting || disposed) return false;
+    try {
+      bindChat();
+    } catch {
+      return false;
+    }
+    return isScreenReady();
+  };
+
   /** 문서는 하나다. 채팅이면 보통 창에, 퀵 입력과 갑판이면 투명한 패널에 세운다. */
   const hostChat = (where: "console" | "panel"): void => {
-    if (!screen || chatWindow === screen[where]) return;
+    if (!screen || screen[where].isDestroyed()) {
+      if (!ensureScreen()) return;
+    }
+    if (!screen || screen[where].isDestroyed() || chatWindow === screen[where]) return;
     // 떠나는 창을 가리던 것은 그 창에서 끝난다.
     if (chatVeilTimer !== null) clearTimeout(chatVeilTimer);
     chatVeilTimer = null;
@@ -2283,7 +2304,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 쓰던 앱의 초점을 그대로 두고 투명한 창에 세 칸을 띄운다. 나오는 움직임은 창이 보인 뒤에 화면이 시작한다. */
   const showDeskWindow = (): void => {
     if (!isDeskOpen() || talk.form === "chat" || quitting || disposed) return;
-    if (!chatWindow || chatWindow.isDestroyed()) bindChat();
+    if (!ensureScreen()) return;
     hostChat("panel");
     if (!chatWindow || chatWindow.isDestroyed() || hiddenByFullScreen) return;
     placeDesk();
@@ -2587,7 +2608,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   ): void => {
     if (!sessionActive || quitting || disposed) return;
     workArea = resolveActiveWorkArea(false);
-    if (!screen || screen.panel.isDestroyed()) bindChat();
+    if (!ensureScreen()) return;
     if (!screen || screen.panel.isDestroyed()) return;
     const panel = screen.panel;
     const wasVisible = panel.isVisible() && overlayQuick !== null;
@@ -2909,7 +2930,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const quietly = deps.showChatInactive || presentsQuietly;
     // 앱을 활성화하는 동안에는 그리기가 밀린다. macOS의 숨은 퀵 입력은 투명한 채 먼저 그린 뒤에 활성화해야 일찍 보인다.
     const waitForFrontmostCapture = capture
-      ?? (platform === "darwin" && !deps.showChatInactive && talk.form === "quick" && chatWindow && !chatWindow.isVisible() ? whenQuickDrawn() : null);
+      ?? (platform === "darwin" && !deps.showChatInactive && talk.form === "quick" && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isVisible() ? whenQuickDrawn() : null);
     chatShowGeneration += 1;
     const showGen = chatShowGeneration;
     chatPresentPending = waitForFrontmostCapture !== null;
@@ -2949,23 +2970,27 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (waitForFrontmostCapture !== null) {
       // macOS는 숨은 패널에서도 drawn을 보낸다. 직전 앱의 초점은 그대로 두고,
       // 투명한 패널을 먼저 띄워 새 화면이 처음부터 그 패널에 그려지게 한다.
-      if (talk.form === "quick" && chatWindow && !chatWindow.isVisible()) chatWindow.showInactive();
+      if (talk.form === "quick" && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isVisible()) chatWindow.showInactive();
       void waitForFrontmostCapture.finally(present);
     } else present();
   };
 
   const bindChat = (): void => {
+    unbindScreenListeners?.();
+    unbindScreenListeners = null;
     const bound = screen = deps.getScreen();
-    chatWindow = talk.form === "quick" || talk.form === "deck" ? bound.panel : bound.console;
-    bound.host(chatWindow === bound.panel ? "panel" : "console");
+    const wantPanel = talk.form === "quick" || talk.form === "deck" || (talk.form === "away" && isDeskOpen());
+    chatWindow = wantPanel ? bound.panel : bound.console;
+    bound.host(wantPanel ? "panel" : "console");
     chatPassthrough = false;
     applyPanelLayer();
     let toldAt = 0;
     const onMouse = (mouse: unknown): void => {
+      if (bound !== screen) return;
       const { type } = mouse as { readonly type?: string };
       // 이미 초점이 있는 창도 누를 때마다 맨 앞으로 올라온다. 그때는 초점 알림이 없다.
       if (type === "mouseDown" || type === "mouseUp") {
-        if (bound === screen && chatWindow === bound.panel) liftOverlay();
+        if (chatWindow === bound.panel) liftOverlay();
         return;
       }
       // 커서가 같은 앱의 이 창으로 들어오면 제독 창은 떠난 줄 모른다. macOS는 커서를 직접 읽어 안다.
@@ -2973,31 +2998,35 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       toldAt = now();
       clearOverlayHover();
     };
-    bound.webContents.on("before-mouse-event", (_event, mouse) => onMouse(mouse));
+    const onWebContentsMouse = (_event: unknown, mouse: unknown): void => onMouse(mouse);
+    bound.webContents.on("before-mouse-event", onWebContentsMouse);
     stopQuickMouseWatch?.();
     stopQuickMouseWatch = bound.onQuickMouseEvent?.(onMouse) ?? null;
-    bound.panel.on("focus", () => {
+    const onPanelFocus = (): void => {
       if (bound === screen && chatWindow === bound.panel) liftOverlay();
-    });
-    bound.panel.on("moved", () => {
-      if (bound !== screen || chatWindow !== bound.panel) return;
+    };
+    const onPanelMoved = (): void => {
+      if (bound !== screen || chatWindow !== bound.panel || bound.panel.isDestroyed()) return;
       // 모니터 배치가 바뀌면 macOS가 창을 예전 자리로 되돌린다. 작업 영역은 그대로라 다른 알림이 오지 않는다.
       const { x, y } = bound.panel.getBounds();
       if (platform === "darwin" && talk.form === "deck" && (x !== workArea.x || y !== workArea.y)) placeDeck();
       else applyChatHits();
-    });
+    };
+    bound.panel.on("focus", onPanelFocus);
+    bound.panel.on("moved", onPanelMoved);
     stopConsoleObstacleWatch?.();
     stopConsoleObstacleWatch = bindConsoleObstacleWatch(bound.console, () => {
       if (screen !== bound || quitting || disposed) return;
       syncConsoleObstacle();
     });
+    const cleanups: Array<() => void> = [];
     for (const created of [bound.console, bound.panel]) {
       // 파일 선택 등 창에 딸린 시트(macOS)나 부모를 비활성화하는 모달은 외부 전환이 아니다.
       let sheetOpen = false;
-      created.on("sheet-begin", () => { sheetOpen = true; });
-      created.on("sheet-end", () => { sheetOpen = false; });
-      created.on("blur", () => {
-        if (quitting || disposed || created.isDestroyed()) return;
+      const onSheetBegin = (): void => { sheetOpen = true; };
+      const onSheetEnd = (): void => { sheetOpen = false; };
+      const onBlur = (): void => {
+        if (screen !== bound || quitting || disposed || created.isDestroyed()) return;
         if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
         // 콘솔이 열린 채 투명 패널에 띄운 퀵 입력에서 바깥(콘솔이나 다른 앱)을 눌렀다.
         if (created === bound.panel && talk.form === "chat" && overlayQuick !== null) {
@@ -3011,9 +3040,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
         runTalk({ type: "outside" });
         chatLeft = talk.form === "chat";
+      };
+      created.on("sheet-begin", onSheetBegin);
+      created.on("sheet-end", onSheetEnd);
+      created.on("blur", onBlur);
+      cleanups.push(() => {
+        if (created.isDestroyed()) return;
+        created.removeListener?.("sheet-begin", onSheetBegin);
+        created.removeListener?.("sheet-end", onSheetEnd);
+        created.removeListener?.("blur", onBlur);
       });
     }
-    bound.webContents.on("did-finish-load", () => {
+    const onDidFinishLoad = (): void => {
       if (screen !== bound || !chatWindow || chatWindow.isDestroyed()) return;
       // 첫 선택·로드 중 재선택 경합 보완: 부트스트랩 이후 변경된 최신 선택 대상을 즉시 재전달한다.
       emitStateChanged();
@@ -3021,9 +3059,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!deps.showChatInactive && !chatPresentPending && chatOpen && !quitting && !disposed && chatWindow.isVisible()) {
         chatWindow.focus();
       }
-    });
-
-    bound.webContents.on("render-process-gone", () => {
+    };
+    const onRenderProcessGone = (): void => {
       if (screen !== bound || quitting || disposed) return;
       stopChat();
       resetChatSelection();
@@ -3031,14 +3068,63 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       pendingFlowRequest = null;
       emitChatTargetChanged();
       emitStateChanged();
-    });
-    bound.console.once("closed", () => {
+    };
+    const onPanelClosed = (): void => {
+      if (screen !== bound || quitting || disposed) return;
+      if (quickPanelVeilTimer !== null) clearTimeout(quickPanelVeilTimer);
+      quickPanelVeilTimer = null;
+      stopChatHits();
+      stopFold();
+      stopQuickFold();
+      clearDeskGone();
+      endDeckFold();
+      cancelQuickShow();
+      overlayQuick = null;
+      quickBubbles = [];
+      quickBubbleVisuals = [];
+      if (chatWindow === bound.panel) {
+        if (chatVeilTimer !== null) clearTimeout(chatVeilTimer);
+        chatVeilTimer = null;
+        chatWindow = null;
+        if (talk.form !== "chat" && talk.form !== "away") {
+          resetChatSelection(stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+        }
+        if (isDeskOpen()) dropDesk();
+      }
+      applyOverlayPassthrough(true, true);
+      clearOverlayHover();
+      emitChatTargetChanged();
+      emitStateChanged();
+    };
+    const onConsoleClosed = (): void => {
       if (screen !== bound) return;
+      unbindScreenListeners?.();
+      unbindScreenListeners = null;
       screen = null;
       chatWindow = null;
       stopChat();
       resetChatSelection();
-    });
+    };
+    bound.webContents.on("did-finish-load", onDidFinishLoad);
+    bound.webContents.on("render-process-gone", onRenderProcessGone);
+    bound.panel.once("closed", onPanelClosed);
+    bound.console.once("closed", onConsoleClosed);
+    unbindScreenListeners = () => {
+      for (const cleanup of cleanups) cleanup();
+      if (!bound.panel.isDestroyed()) {
+        bound.panel.removeListener?.("focus", onPanelFocus);
+        bound.panel.removeListener?.("moved", onPanelMoved);
+        bound.panel.removeListener?.("closed", onPanelClosed);
+      }
+      if (!bound.console.isDestroyed()) {
+        bound.console.removeListener?.("closed", onConsoleClosed);
+      }
+      if (!bound.webContents.isDestroyed()) {
+        bound.webContents.removeListener?.("before-mouse-event", onWebContentsMouse);
+        bound.webContents.removeListener?.("did-finish-load", onDidFinishLoad);
+        bound.webContents.removeListener?.("render-process-gone", onRenderProcessGone);
+      }
+    };
   };
 
   const ensureAndShowChatWindow = (
@@ -3048,8 +3134,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!sessionActive || quitting || disposed || !chatOpen) return;
     workArea = resolveActiveWorkArea(false);
 
-    if (!chatWindow || chatWindow.isDestroyed()) bindChat();
-    if (!chatWindow || !screen) return;
+    if (!ensureScreen()) return;
+    if (!chatWindow || chatWindow.isDestroyed() || !screen) return;
     stopFold();
     stopQuickFold();
     const onConsole = talk.form === "chat";
@@ -3500,7 +3586,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 고정한 가운데 칸이 있으면 퀵 입력을 따로 띄우지 않고 거기서 말한다.
       if (desk.center && isPinned("center") && deskTalking !== "") { askDesk("talk", {}); return { ok: true }; }
       if (deskTalking === "" && !chatOpen) {
-        if (chatWindow?.isFocused()) closeCenter();
+        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.isFocused()) closeCenter();
         else askDesk("talk", {});
         return { ok: true };
       }
@@ -3717,7 +3803,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     getInitialBounds: () => consoleBounds(resolveLastConsoleDisplay()),
 
     prepareScreen(): void {
-      if (!screen || screen.console.isDestroyed()) bindChat();
+      if (!ensureScreen()) return;
       if (chatOpen || !screen) return;
       handTalk(null);
       resetAvatar();
@@ -3733,7 +3819,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     revealScreen(): boolean {
       if (chatOpen && talk.form !== "quick") {
         // 트레이는 앱을 활성화하지 않는다. 다른 앱 뒤에 있거나 최소화한 창을 앞으로 꺼낸다.
-        if (!chatWindow?.isFocused()) presentChat(captureFrontmostBeforeActivate());
+        if (!chatWindow || chatWindow.isDestroyed() || !chatWindow.isFocused()) presentChat(captureFrontmostBeforeActivate());
         return true;
       }
       const connectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
@@ -3757,6 +3843,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!chatOpen || quitting || disposed) return false;
       closeChatInternal();
       return true;
+    },
+
+    closePanel(): boolean {
+      if (quitting || disposed) return false;
+      if (talk.form === "chat") {
+        if (overlayQuick !== null) {
+          closeOverlayQuick(true, stepAdmiralTalk({ ...overlayQuick.talk, ways: false }, { type: "close" }));
+          return true;
+        }
+        if (foldTimer !== null || quickFoldTimer !== null) return true;
+        return false;
+      }
+      if (chatOpen) {
+        closeChatInternal(true, true);
+        return true;
+      }
+      if (isDeskOpen()) {
+        if (hasLoose()) foldLoose(true);
+        else if (desk.center) closeCenter(true);
+        else moveDesk(DESK_CLOSED, true);
+        return true;
+      }
+      if (panelStays() || foldTimer !== null || quickFoldTimer !== null || deckFoldTimer !== null) return true;
+      return false;
     },
 
     setEnabled(_nextEnabled: boolean): CompanionStateSnapshot {
@@ -4327,7 +4437,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     chatReady({ drawn }: CompanionChatReadyInput): { readonly ok: true } {
       // 퀵 입력은 카드가 제자리에 선 뒤에 보인다.
-      if (talk.form !== "quick" && drawn === chatVeilSeq && chatVeilTimer !== null && chatWindow?.isVisible()) unveilChat();
+      if (talk.form !== "quick" && drawn === chatVeilSeq && chatVeilTimer !== null && chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) unveilChat();
       return { ok: true };
     },
 
@@ -4634,6 +4744,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (disposed) return;
       disposed = true;
       quitting = true;
+      unbindScreenListeners?.();
+      unbindScreenListeners = null;
       unregisterGlobalShortcut();
       stopSession();
     },

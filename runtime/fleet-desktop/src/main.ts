@@ -26,7 +26,7 @@ import { autoUpdater } from "electron-updater";
 
 import type { CompanionPickedImages } from "../bridge/companion.js";
 import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type ChromeSurfaceRef, type CompanionFocusTarget } from "../bridge/index.js";
-import { companionScreen } from "./companion-window.js";
+import { companionScreen, createQuickPanelHost, type QuickPanelHost } from "./companion-window.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   createCompanionController,
@@ -380,6 +380,7 @@ async function boot(): Promise<void> {
   });
   let homeConsoleExited: () => void = () => {};
   let window: DesktopShellWindow | null = null;
+  let quickPanelHost: QuickPanelHost | null = null;
   let quickPanel: BaseWindow | null = null;
   let companionQuickSlot: CompanionQuickSlot | null = null;
   let startupEntry: WebContentsView | null = null;
@@ -2389,8 +2390,10 @@ async function boot(): Promise<void> {
         return win as unknown as CompanionOverlayWindowLike;
       },
       getScreen: () => {
-        if (!window || window.isDestroyed() || !quickPanel) throw new Error("companion_screen_unavailable");
-        return companionScreen(window, quickPanel, companionQuickSlot);
+        if (!window || window.isDestroyed()) throw new Error("companion_screen_unavailable");
+        const panel = quickPanelHost?.ensure();
+        if (!panel || panel.isDestroyed()) throw new Error("companion_screen_unavailable");
+        return companionScreen(window, panel, companionQuickSlot);
       },
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
@@ -2717,8 +2720,22 @@ async function boot(): Promise<void> {
           titleBarOverlay: consoleOverlay(),
           ...(chromeBand !== undefined ? { chromeBand } : {}),
         });
-        const panel = createQuickPanel(BaseWindow, placement);
-        panel.on("resize", () => createdWindow.stack.layoutConsole());
+        quickPanelHost?.destroy();
+        quickPanelHost = createQuickPanelHost({
+          window: createdWindow,
+          createPanel: () => createQuickPanel(BaseWindow, {
+            iconPath: desktopResources.iconPath,
+            platform: process.platform,
+            bounds: companionController.getInitialBounds(),
+          }),
+          isQuitting: () => quitting || lifecycle.isQuitting(),
+          onClose: () => consoleShown && companionControllerRef?.closePanel() === true,
+          onPanelChanged: (nextPanel) => {
+            quickPanel = nextPanel;
+            if (nextPanel) companionQuickSlot?.setPanel(nextPanel);
+          },
+        });
+        const panel = quickPanelHost.ensure();
         const caption = process.platform === "win32" ? createTitleBarOverlayRefresher(createdWindow.base, {
           screen,
           initialOverlay: consoleOverlay(),
@@ -2734,7 +2751,6 @@ async function boot(): Promise<void> {
           createdWindow.base.setWindowButtonPosition(trafficLightPosition(zoom, chromeBand));
         };
         window = createdWindow;
-        quickPanel = panel;
         ownScreenController.resetSignalReady();
         createdWindow.onVisibilityChange((visible) => {
           companionController.setMainWindowVisible(visible);
@@ -2780,7 +2796,8 @@ async function boot(): Promise<void> {
           } catch { /* already torn down */ }
           caption?.stop();
           placeWindowButtons = () => {};
-          if (!panel.isDestroyed()) panel.destroy();
+          quickPanelHost?.destroy();
+          quickPanelHost = null;
           window = null;
           quickPanel = null;
           consoleShown = false;
@@ -2806,15 +2823,17 @@ async function boot(): Promise<void> {
         });
         unregisterMainPopupPool = ownScreenPopupPools.register(ownScreenMainWindowId, ownScreenMainPopupPool);
         companionQuickSlot?.dispose();
-        companionQuickSlot = createCompanionQuickSlot({
-          openerContents: createdWindow.consoleContents,
-          panel,
-          getZoomFactor: () =>
-            (createdWindow.consoleContents.isDestroyed() ? 1 : createdWindow.consoleContents.getZoomFactor()),
-          createView: (opts, sanitized) =>
-            createElectronPopupSlotView(WebContentsView, opts, sanitized),
-          log: (message) => logger.info(message),
-        });
+        companionQuickSlot = panel
+          ? createCompanionQuickSlot({
+              openerContents: createdWindow.consoleContents,
+              panel,
+              getZoomFactor: () =>
+                (createdWindow.consoleContents.isDestroyed() ? 1 : createdWindow.consoleContents.getZoomFactor()),
+              createView: (opts, sanitized) =>
+                createElectronPopupSlotView(WebContentsView, opts, sanitized),
+              log: (message) => logger.info(message),
+            })
+          : null;
         applyOwnScreenWindowPolicy(createdWindow.consoleContents, {
           role: "main",
           allowPopupWindowOpen: (details) =>
