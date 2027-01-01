@@ -10,6 +10,7 @@ import { getSeasonMaterial } from "./season-materials.js";
 export type Destination = WorldRegionId | "plaza";
 
 const locations: Readonly<Partial<Record<string, Destination>>> = {
+  festival: "harbor",
   mushroom: "springs", bath_salt: "springs", onsen: "springs", shell: "harbor", drift: "harbor",
   stele: "forest", sled: "alpine", stone_tower: "alpine", echo: "canyon",
   constellation: "maple", hide_seek: "sunflower", bubble: "sunflower", boat: "wetland", stone_skip: "wetland",
