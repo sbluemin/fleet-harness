@@ -310,6 +310,8 @@ export interface CommandBoardCardSheetProps {
   readonly section?: OpenObjectiveDetailRequest["section"];
   readonly focusNonce?: number;
   readonly timeline?: ObjectivePanelTimeline;
+  /** `false`면 구성원 명단·임무 담당자의 3D 아바타를 숨긴다(우측 패널 설정 연동용; 기본 `true`). */
+  readonly showCommanderAvatar?: boolean;
   /** `true`면 상단 뒤로가기 버튼을 숨긴다(지휘관 채팅 우측 원페이지 상세). */
   readonly hideBack?: boolean;
   /** `true`면 더 월드 퀘스트 바로가기 글리프를 숨긴다(더 월드 인월드 드로어 내부 렌더용). */
@@ -644,7 +646,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMemberId, focusMissionId,
-  section, focusNonce, timeline, phone = false, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, phone = false, showCommanderAvatar = true, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -1114,7 +1116,7 @@ function ObjectiveDetailBody({
 
         <div className="command-board-sheet-mission-meta">
           <span className="command-board-sheet-mission-owner">
-            {ownerMember ? (
+            {showCommanderAvatar ? (ownerMember ? (
               <ObjectiveAvatar
                 objectiveId={ownerMember.id}
                 role="member"
@@ -1128,7 +1130,7 @@ function ObjectiveDetailBody({
                 state={commanderMongleState(objective, ownerActivity)}
                 size={16}
               />
-            )}
+            )) : null}
             <span>{ownerMember?.role ?? ot("objectives.graph.commander")}</span>
           </span>
 
@@ -1534,7 +1536,7 @@ function ObjectiveDetailBody({
           <FoldSection ref={presence?.anchor} section="members" glyph={<UsersGlyph />} title={ot(objective.executionMode === "solo" ? "objectives.commander.title" : "objectives.members.title")}
             meta={objective.executionMode === "solo" ? null : <span className="command-board-sheet-sec-meta">{members.length + 1}</span>}
             empty={false} noneLabel={noneLabel} open={sectionOpen("members")} onToggle={() => toggleSection("members")}>
-            {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived}
+            {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived} showAvatar={showCommanderAvatar}
               onRequest={(member) => {
                 addressGroupMember(objective.id, member, server);
                 handleOpenChat();

@@ -661,6 +661,15 @@ a.commodore-objective-panel-errand:focus-visible {
   min-width: 0;
   border-radius: var(--radius-lg);
 }
+.commodore-objective-panel-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:not(:has(> .side-bar-cluster-row-glyph)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.commodore-objective-panel-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-main {
+  grid-column: 1;
+}
+.commodore-objective-panel-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-aside {
+  grid-column: 2;
+}
 .commodore-objective-panel-item .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
   flex-wrap: nowrap;
   white-space: nowrap;

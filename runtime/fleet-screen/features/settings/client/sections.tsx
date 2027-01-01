@@ -629,6 +629,9 @@ export function AvatarCard({
             <p className="global-settings-resp-title">
               {t("settings.avatar.sidebarCommander")}
             </p>
+            <p className="global-settings-help">
+              {t("settings.avatar.sidebarCommanderHelp")}
+            </p>
           </div>
           <SettingsToggle
             checked={state?.sidebarCommanderAvatar !== false}

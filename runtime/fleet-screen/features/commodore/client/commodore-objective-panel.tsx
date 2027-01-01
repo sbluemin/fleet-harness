@@ -21,7 +21,7 @@ import {
   setSideBarMotionWidth,
   useSideBarState,
 } from "../../workbench/client/sidebar/objective-records-side-bar-store.js";
-import { SideBarClusterRow, type SideBarRowItem } from "../../workbench/client/sidebar/side-bar-cluster-row.js";
+import { SideBarClusterRow, useShowSidebarCommanderAvatar, type SideBarRowItem } from "../../workbench/client/sidebar/side-bar-cluster-row.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../objectives/client/objectives-state.js";
 import { useObjectiveTheater } from "./board.js";
 import { commodoreConsultationCutoff } from "./commodore-chat.js";
@@ -319,6 +319,7 @@ export function ObjectivePanelBody<Filter extends string>({
   readonly renderList: () => ReactNode;
 }) {
   const { owner, expandedId, visible, stageRef, listRef, detailOpen, showList, autoFocusClose } = panel;
+  const showCommanderAvatar = useShowSidebarCommanderAvatar();
   const detail = expandedId ? sheet(expandedId) : null;
   const listClose = useRef<HTMLButtonElement | null>(null);
   const sheetClose = useRef<HTMLButtonElement | null>(null);
@@ -360,6 +361,7 @@ export function ObjectivePanelBody<Filter extends string>({
               key={expandedId}
               objectiveId={expandedId}
               closing={!visible}
+              showCommanderAvatar={showCommanderAvatar}
               autoFocusClose={autoFocusClose || detail.autoFocusClose === true}
               headerAction={coverSearch ? (
                 <ObjectivePanelClose buttonRef={sheetClose} label={search.closeLabel} onClose={search.onClose} />
@@ -1011,6 +1013,8 @@ export function CommanderObjectivePanel({
     return () => cancelAnimationFrame(frame);
   }, [visible, focus?.autoFocus, focus?.decisionTarget, focus?.nonce]);
 
+  const showCommanderAvatar = useShowSidebarCommanderAvatar();
+
   return (
     <ObjectivePanelShell
       contextKey={objectiveId}
@@ -1031,6 +1035,7 @@ export function CommanderObjectivePanel({
           objectiveId={objectiveId}
           closing={!visible}
           language={language}
+          showCommanderAvatar={showCommanderAvatar}
           hideBack
           resolveTimeline
           focusMissionId={focus?.missionId}
@@ -1055,6 +1060,7 @@ const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, o
   readonly item: SideBarRowItem;
   readonly objectiveId: string | null;
 } & Pick<ComponentProps<typeof SideBarClusterRow>, "onFocus">) {
+  const showCommanderAvatar = useShowSidebarCommanderAvatar();
   return (
     <div
       className="commodore-objective-panel-item"
@@ -1064,6 +1070,7 @@ const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, o
         <SideBarClusterRow
           item={item}
           selected={false}
+          showCommanderAvatar={showCommanderAvatar}
           compactObjective={objectiveId !== null}
           trailing={objectiveId !== null ? (
             <span className="commodore-objective-panel-chevron" aria-hidden="true">
