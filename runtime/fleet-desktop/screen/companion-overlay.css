@@ -26,6 +26,6 @@ body,
   pointer-events: none;
 }
 
-/* 메뉴와 말, 펴진 팝오버는 옆에 선 다른 몽글에 가리지 않는다. */
-.companion-overlay-commodore:has(.companion-admiral-words, .companion-admiral-ways[data-open]) { z-index: 2; }
+/* 메뉴와 말, 펴진 칩과 팝오버는 옆에 선 다른 몽글에 가리지 않는다. */
+.companion-overlay-commodore:has(.companion-admiral-words, .companion-admiral-ways[data-open], .companion-admiral-chip[data-on]) { z-index: 2; }
 :is(#app, .companion-overlay-commodore):has([role="menu"]) { z-index: 3; }

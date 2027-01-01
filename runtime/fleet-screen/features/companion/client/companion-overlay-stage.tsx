@@ -1,6 +1,6 @@
 import { admiralAccent } from "../../admiral/client/admiral-accent.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
-import { CompanionAdmiralChips } from "./companion-admiral-chips.js";
+import { CompanionAdmiralChips, chipsBoundingBox } from "./companion-admiral-chips.js";
 import { CompanionWorkChip, placeWorkChip, WORK_CHIP_HEIGHT } from "./companion-work-chip.js";
 import type { CompanionWorkKind } from "./companion-work.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -19,7 +19,7 @@ import {
   type AdmiralTalkEvent,
   type AdmiralTalkForm,
 } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
-import { computeAdmiralChips, type AdmiralChipId } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { computeAdmiralChips, computeCompanionChatChip, type AdmiralChipId, type CompanionChipAvoidY } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./companion-overlay.css";
@@ -57,7 +57,7 @@ import { admiralReplyText, admiralSummaryLines } from "../../admiral/client/admi
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import { DRAWN_DELAY_FRAMES, floatingAdmiralHopSpot, waitAnimationFrames, waitPresentedThen } from "../../admiral/client/admiral-avatar-paint.js";
 import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
-import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
+import { createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
 import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
 import { WorldIcon } from "../../the-world/client/surfaces/world-icons.js";
 import { CompanionFinishedMark, CompanionFinishedText, CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
@@ -284,7 +284,7 @@ export function isOverHitTarget(
 const CHIPS_LINGER_MS = 450;
 
 /** `near`가 끝나도 커서가 `isOver`에 있는 동안과, 거기서 떠난 뒤 잠깐은 참으로 남는다. */
-function useLingering(near: boolean, isOver: () => boolean): boolean {
+export function useLingering(near: boolean, isOver: () => boolean): boolean {
   const [lingers, setLingers] = useState(near);
   if (near && !lingers) setLingers(true);
   const over = useRef(isOver);
@@ -415,6 +415,8 @@ export interface CompanionSeatFlight {
 }
 
 const NO_CHIPS: Readonly<Partial<Record<AdmiralChipId, boolean>>> = {};
+const ADMIRAL_ALL_CHIPS: readonly AdmiralChipId[] = ["chat", "list", "flow", "console"];
+const CHAT_ONLY_CHIPS: readonly AdmiralChipId[] = ["chat"];
 
 /** 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. */
 const FLIGHT_STAND_LIMIT_MS = 300;
@@ -732,13 +734,23 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     waysTold.current = talk.ways;
   }, [talk.ways]);
 
+  const chipsEnabled = visible && !flying && !isDraggingActor && contextMenu === null;
+  const overChip = useRef(false);
+  const hoveredChips = useLingering(chipsEnabled && isHoveringActor, () => {
+    const pointer = runtimeRef.current?.getPointer() ?? null;
+    // 호스트가 커서를 알려 주지 않는 화면에서는 몸 밖의 커서를 칩만 안다.
+    return pointer === null ? overChip.current : isOverHitTarget(surfaceRef.current, pointer, latestPropsRef.current.workArea, ".companion-admiral-chip[data-companion-hit]");
+  });
+  const chipsNear = hoveredChips || waysOpen;
+  const chipsOut = chipsEnabled && chipsNear;
+
   useEffect(() => {
     runtimeRef.current?.setHeld(waysOpen);
     // 커서 밑에서 접히면 떠났다고 알릴 것이 남지 않는다.
-    if (!waysOpen && !isOverHitTarget(surfaceRef.current, runtimeRef.current?.getPointer() ?? null, latestPropsRef.current.workArea)) {
+    if (!chipsOut && !isOverHitTarget(surfaceRef.current, runtimeRef.current?.getPointer() ?? null, latestPropsRef.current.workArea)) {
       runtimeRef.current?.setBadgeHovering(false);
     }
-  }, [waysOpen]);
+  }, [chipsOut, waysOpen]);
 
   useEffect(() => {
     runtimeRef.current?.yieldToTalk();
@@ -765,13 +777,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       window.clearInterval(timer);
     };
   }, [visible, props.onActorHitChange, contextMenu, waysOpen]);
-
-  const overChip = useRef(false);
-  const chipsNear = useLingering(isHoveringActor || waysOpen, () => {
-    const pointer = runtimeRef.current?.getPointer() ?? null;
-    // 호스트가 커서를 알려 주지 않는 화면에서는 몸 밖의 커서를 칩만 안다.
-    return pointer === null ? overChip.current : isOverHitTarget(surfaceRef.current, pointer, latestPropsRef.current.workArea, ".companion-admiral-chip[data-companion-hit]");
-  });
 
   const waysEnabled = visible && !flying && !isDraggingActor;
   useEffect(() => {
@@ -914,7 +919,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       mayOpen: () => !latest.current.menuOpen && !latest.current.dragging
         && latestPropsRef.current.visible && !latestPropsRef.current.onDeck && !latestPropsRef.current.flight,
       box: () => {
-        const box = waysBoxRef.current?.getBoundingClientRect();
+        const box = chipsBoundingBox(waysBoxRef.current);
         const area = surface.getBoundingClientRect();
         if (!box || !area.width || !area.height) return null;
         const { width, height } = latestPropsRef.current.workArea;
@@ -1578,20 +1583,22 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     button.focus({ preventScroll: true });
     returningFocus.current = false;
   };
-  const chooseWay = (run: () => void): void => {
-    waysRef.current?.close(true);
-    runtimeRef.current?.setBadgeHovering(false);
-    run();
-  };
+  // 머리 위의 배지와 이름표가 발밑으로 내려오는 자리에서는 칩이 옆으로 비킨다.
+  const chipSpot = anchor && placeWorkChip(anchor, workArea, work.length, (markerLayout?.edgeY ?? "above") === "below" || anchor.y < OVERLAY_MARKER_TALL_TOP_FLIP_ZONE_PX);
+  const chipAvoidY: CompanionChipAvoidY | null = anchor && work.length > 0 && callbacks?.onSidePanel && chipSpot?.beside
+    ? { side: chipSpot.x < 0 ? "left" : "right", top: anchor.y + chipSpot.y, bottom: anchor.y + chipSpot.y + WORK_CHIP_HEIGHT }
+    : null;
+  const chipIds = !commodore && callbacks?.onChip ? ADMIRAL_ALL_CHIPS : CHAT_ONLY_CHIPS;
   /** 칩은 펴 둔 왼쪽과 오른쪽 칸 사이에서 바깥쪽을 고른다. */
   const chipsAt = (from: CompanionPlacementAnchor) => {
     const left = props.leftPanel ?? 0;
-    const { list, flow, console } = computeAdmiralChips({ width: bubbleArea.width - left, height: workArea.height }, { ...from, x: from.x - left });
+    const area = { width: Math.max(1, bubbleArea.width - left), height: workArea.height };
+    const shifted = { ...from, x: from.x - left };
     const at = ({ x, y }: { readonly x: number; readonly y: number }) => scaled({ x: x + left, y }, toCss);
-    return { list: at(list), flow: at(flow), console: at(console) };
+    if (chipIds === CHAT_ONLY_CHIPS) return { chat: at(computeCompanionChatChip(area, shifted, chipAvoidY)) };
+    const { chat, list, flow, console } = computeAdmiralChips(area, shifted, chipAvoidY);
+    return { chat: at(chat), list: at(list), flow: at(flow), console: at(console) };
   };
-  // 머리 위의 배지와 이름표가 발밑으로 내려오는 자리에서는 칩이 옆으로 비킨다.
-  const chipSpot = anchor && placeWorkChip(anchor, workArea, work.length, (markerLayout?.edgeY ?? "above") === "below" || anchor.y < OVERLAY_MARKER_TALL_TOP_FLIP_ZONE_PX);
   const noticeHover = {
     onPointerEnter: () => runtimeRef.current?.setBadgeHovering(true),
     onPointerLeave: () => runtimeRef.current?.setBadgeHovering(false),
@@ -1703,26 +1710,32 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
         />
       )}
-      {!commodore && callbacks?.onChip && anchor && (
+      {anchor && (
         <CompanionAdmiralChips
-          shown={visible && !flying}
-          open={props.openChips ?? NO_CHIPS}
+          ids={chipIds}
+          shown={chipsEnabled}
+          open={commodore ? { chat: chatOpen } : { ...(props.openChips ?? NO_CHIPS), chat: chatOpen }}
           near={chipsNear}
           at={chipsAt(anchor)}
-          actorX={anchor.x * toCss}
-          areaWidth={bubbleArea.width * toCss}
-          accent={admiralAccent}
-          labels={{ list: t("companion.chips.list"), flow: t("companion.ways.openFlow"), console: t("companion.ways.openConsole") }}
+          accent={commodore ? tone ? toneAccent(tone) : undefined : admiralAccent}
+          groupLabel={t("companion.ways.aria")}
+          labels={{ chat: t("companion.ways.openChat"), list: t("companion.chips.list"), flow: t("companion.ways.openFlow"), console: t("companion.ways.openConsole") }}
+          groupRef={waysBoxRef}
           onPress={(id) => {
             runtimeRef.current?.setBadgeHovering(false);
-            waysRef.current?.close();
+            waysRef.current?.close(true);
+            if (id === "chat") {
+              tell({ type: "toggle-chat" });
+              return;
+            }
             const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
-            if (connectionId) callbacks.onChip?.(id, { connectionId, anchor });
+            if (connectionId) callbacks?.onChip?.(id, { connectionId, anchor });
           }}
           onHover={(hovering) => {
             overChip.current = hovering;
             runtimeRef.current?.setBadgeHovering(hovering);
           }}
+          onLeave={leaveWays}
         />
       )}
       {showsWords && anchor && talk.words && (
@@ -1762,20 +1775,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           />
         </div>
       )}
-      <div {...noticeHover}>
-        <AdmiralWays
-          lower={work.length > 0 && !chipSpot?.beside && callbacks?.onSidePanel ? WORK_CHIP_HEIGHT + 4 : 0}
-          open={waysOpen && !flying}
-          anchor={anchor}
-          workArea={workArea}
-          openWidth={bubbleArea.width}
-          chatOpen={false}
-          t={t}
-          boxRef={waysBoxRef}
-          onChat={() => chooseWay(() => tell({ type: "toggle-chat" }))}
-          onLeave={leaveWays}
-        />
-      </div>
       {visible && contextMenu !== null && (
         <>
           <div

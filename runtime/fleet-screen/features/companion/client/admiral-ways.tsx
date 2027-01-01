@@ -1,15 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import {
   ADMIRAL_WAYS_SIZE,
   admiralWaysWidth,
-  computeAdmiralWaysPlacement,
   type AdmiralWaysPlacement,
-  type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./admiral-ways.css";
-import type { CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
 
 /** 스쳐 지나가면 펴지 않는다. */
@@ -219,28 +216,6 @@ export function useAdmiralWaysTracker(
     };
   }, [boxRef, seatRef]);
   return trackerRef;
-}
-
-/** 오버레이와 콘솔에서는 제독의 자리에서 설 곳을 정한다. */
-export function AdmiralWays({ anchor, workArea, openWidth, lower = 0, ...props }: Omit<AdmiralWaysBoxProps, "placement" | "area"> & {
-  /** 펴는 순간의 제독. 펴진 동안에는 제독이 움직이지 않는다. */
-  readonly anchor: CompanionPlacementAnchor | null;
-  readonly workArea: CompanionWorkArea;
-  /** 오른쪽에 켜 둔 패널이 덮지 않는 폭. */
-  readonly openWidth: number;
-  /** 발밑에 다른 것이 있어 그만큼 내려선다. */
-  readonly lower?: number;
-}) {
-  const width = admiralWaysWidth([props.onChat, props.onFlow, props.onConsole].filter(Boolean).length);
-  const placement = useMemo<AdmiralWaysPlacement | null>(
-    () => {
-      if (!anchor) return null;
-      const spot = computeAdmiralWaysPlacement({ width: openWidth, height: workArea.height - lower }, anchor, { ...ADMIRAL_WAYS_SIZE, width });
-      return spot.side === "below" ? { ...spot, y: spot.y + lower } : spot;
-    },
-    [anchor, lower, openWidth, width, workArea.height],
-  );
-  return placement && <AdmiralWaysBox {...props} placement={placement} area={workArea} />;
 }
 
 interface AdmiralWaysBoxProps {

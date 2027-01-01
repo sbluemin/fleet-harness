@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import type { CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import { computeCompanionChatChip, type AdmiralChipId, type CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 
 import "../../character/portrait/mongle-avatar.css";
@@ -13,13 +13,15 @@ import { setAvatarFuzzSetting } from "../../character/portrait/mongle-renderer.j
 import { portraitOutfit } from "../../character/portrait/portrait-outfit.js";
 import { TaskforceFaces } from "../../commodore/client/taskforce/taskforce-faces.js";
 import type { CompanionAnchorPoint, CompanionOverlayHostCallbacks, CompanionSavedPosition, CompanionWorkArea } from "../shared/companion-types.js";
-import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
+import { createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
+import { CompanionAdmiralChips, chipsBoundingBox } from "./companion-admiral-chips.js";
 import { COMPANION_DRAG_THRESHOLD_PX } from "./companion-3d-runtime.js";
 import type { CommodoreFeeds } from "./companion-commodore-source.js";
 import {
   computeContextMenuPosition,
   computeOverlayMarkerLayout,
   isOverHitTarget,
+  useLingering,
   useReducedMotion,
   type CompanionOverlayMountHandle,
   type CompanionOverlayMountState,
@@ -40,6 +42,8 @@ const GLIDE_MS = 420;
 const FLIGHT_MAX_STEP_MS = 34;
 const MENU_WIDTH_PX = 188;
 const MENU_HEIGHT_PX = 76;
+const ROOM_CHIPS: readonly AdmiralChipId[] = ["chat"];
+const ROOM_OPEN_CHIPS: Readonly<Partial<Record<AdmiralChipId, boolean>>> = {};
 
 interface Point { readonly x: number; readonly y: number }
 
@@ -172,6 +176,8 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   const waysBoxRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const tracker = useRef<AdmiralWaysTracker | null>(null);
+  const overChip = useRef(false);
+  const returningFocus = useRef(false);
 
   // ── 서는 자리 ──
   const actorSize = resolveCompanionActorSizePx(workArea.width, workArea.height, state.behaviorPreferences?.actorSize);
@@ -275,7 +281,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
       isPressedElsewhere: () => latest.current.callbacks.isPointerPressed?.() ?? null,
       mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && !latest.current.flying,
       box: () => {
-        const box = waysBoxRef.current?.getBoundingClientRect();
+        const box = chipsBoundingBox(waysBoxRef.current);
         const scale = latest.current.toCss;
         return box ? { left: box.left / scale, top: box.top / scale, right: box.right / scale, bottom: box.bottom / scale } : null;
       },
@@ -459,6 +465,19 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 가는 동안 바뀐 자리(`seat`)는 매 장 다시 읽는다.
   }, [drawn, flight?.seq, flight?.way]);
 
+  const chipsEnabled = !flying && !drag && !menu;
+  const hoveredChips = useLingering(chipsEnabled && hovered, () => {
+    const point = lastPoint.current;
+    return point === null
+      ? overChip.current
+      : isOverHitTarget(surfaceRef.current, point, latest.current.workArea, ".companion-admiral-chip[data-companion-hit]");
+  });
+  const chipsNear = hoveredChips || waysOpen;
+  const chatChip = computeCompanionChatChip(
+    { width: sidePanel ? sidePanel.left : workArea.width, height: workArea.height },
+    { x: anchor.x, y: Math.round(at.y + foot - size / 2), actorSize: size / 1.3 },
+  );
+
   const faces = useMemo(() => new Map(look?.faces.map((face) => [face.id, { ...face, outfit: face.outfit && portraitOutfit(face.outfit) }])), [look]);
   if (!look || hidden) return null;
   // 「가만히」와 배터리 멈춤은 걷기만 멈춘다. 부드럽게 단계에서는 움직임 줄이기 예외도 두지 않는다.
@@ -498,7 +517,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
           onContextMenu={onContextMenu}
           // 포인터는 위에서 처리한다. 여기에는 키보드로 누른 것만 온다.
           onClick={(event) => { if (event.detail === 0) tell("press"); }}
-          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) tracker.current?.pin(); }}
+          onFocus={(event) => { if (!returningFocus.current && event.currentTarget.matches(":focus-visible")) tracker.current?.pin(); }}
           onKeyDown={(event) => {
             if (!waysOpen || event.nativeEvent.isComposing) return;
             if (event.key === "Escape") tracker.current?.close(true);
@@ -526,18 +545,29 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
           </div>
         </div>
       ) : null}
-      <AdmiralWays
-        open={waysOpen && !flying}
-        anchor={{ ...anchor, actorSize: size / 1.3 }}
-        workArea={workArea}
-        openWidth={sidePanel ? sidePanel.left : workArea.width}
-        chatOpen={false}
-        t={t}
-        boxRef={waysBoxRef}
-        onChat={() => tell("toggle-chat")}
+      <CompanionAdmiralChips
+        ids={ROOM_CHIPS}
+        shown={chipsEnabled}
+        open={ROOM_OPEN_CHIPS}
+        near={chipsNear}
+        at={{ chat: { x: chatChip.x * toCss, y: chatChip.y * toCss } }}
+        accent={undefined}
+        groupLabel={t("companion.ways.aria")}
+        labels={{ chat: t("companion.ways.openChat") }}
+        groupRef={waysBoxRef}
+        onPress={() => tell("toggle-chat")}
+        onHover={(hovering) => {
+          overChip.current = hovering;
+          if (!external.current) {
+            over.current = hovering;
+            settlePointer.current();
+          }
+        }}
         onLeave={() => {
           tracker.current?.close(true);
+          returningFocus.current = true;
           bodyRef.current?.focus({ preventScroll: true });
+          returningFocus.current = false;
         }}
       />
       {menu ? (

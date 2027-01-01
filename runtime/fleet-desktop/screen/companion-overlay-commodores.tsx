@@ -207,7 +207,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       ...[...members].flatMap(([id, { hit, mount }]) => {
         if (id === key || !hit) return [];
         const { x, y } = mount.getStandingPoint() ?? { x: hit.hitX, y: hit.hitY };
-        return [box(x, y, hit.hitRadius, mount.getChipHeight(), key === null ? beside : 0)];
+        return [box(x, y, hit.hitRadius, mount.getChipHeight(), key === null ? beside : admiralChipsBeside(hit.hitRadius))];
       }),
     ];
   };
