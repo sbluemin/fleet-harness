@@ -149,9 +149,9 @@ function FestivalOverlay({ session, ctx, onClose }: WorldActivityOverlayProps) {
     host.sendEngineCommand("preview", item.id);
     // 불꽃은 바다로 시선을 돌려 밤하늘을 넓게 비우고, 나머지는 광장 중앙 길에서 본다.
     const look = item.id === "sparkler"
-      ? { posX: gate.x + 1, posY: 5.2, posZ: gate.z - 4, lookAtX: gate.x + 26, lookAtY: 11.2, lookAtZ: gate.z, fov: 59 }
+      ? { posX: gate.x + 12.8, posY: 5.5, posZ: gate.z - 2, lookAtX: gate.x + 37.8, lookAtY: 11.5, lookAtZ: gate.z + 2, fov: 59 }
       : item.id === "moon"
-        ? { posX: gate.x - 7, posY: 2.7, posZ: gate.z + 1.35, lookAtX: gate.x + 11, lookAtY: 2.68, lookAtZ: gate.z, fov: 54 }
+        ? { posX: gate.x - 7, posY: 3.05, posZ: gate.z + 1.35, lookAtX: gate.x + 11, lookAtY: 3.55, lookAtZ: gate.z, fov: 54 }
         : { posX: gate.x - 1.7, posY: 3.8, posZ: gate.z + 11, lookAtX: gate.x - 1.7, lookAtY: 2.12, lookAtZ: gate.z, fov: 54 };
     host.setCameraOverride({ id: "festival", ...look, snapPosition: true });
   }, [item]);

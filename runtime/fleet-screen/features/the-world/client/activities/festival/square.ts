@@ -1,4 +1,5 @@
-import { Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D } from "three";
+import { AdditiveBlending, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D, ShaderMaterial } from "three";
+import { createTreeMaterial, mountTreeBatch } from "../../engine/meadow-tree-models.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { worldAsset } from "../../world-assets.js";
@@ -41,14 +42,38 @@ function buildSquare(source: Group, parcel: Object3D) {
       }
     }
   }
-  const cherry = batch(layers.blossoms, "Cherry", treeSites.length);
+  // 광장 가로수와 같은 벚나무 모델과 잎 재질을 쓴다.
+  const breeze = { value: 0 };
+  const dusk = { value: 0 };
+  mountTreeBatch(layers.blossoms, "blossom", 5.6, treeSites.map(([x, z], i) => ({
+    x, y: 0, z, scale: 0.94 + (i % 3) * 0.1, rotationY: i * 2.4, toneSeed: (i * 0.37) % 1,
+  })), createTreeMaterial({ uTime: breeze, uNight: dusk, uSnow: { value: 0 } }));
   const pine = batch(layers.parcel, "Pine", treeSites.length);
   treeSites.forEach(([x, z], i) => {
-    put(cherry, i, x, 0, z, 1.23 + (i % 3) * 0.12, i * 1.27);
     put(pine, i, x, 0, z, 1.4 + (i % 3) * 0.16);
   });
   const fullMoon = batch(layers.moon, "Harvest", 1, true);
-  put(fullMoon, 0, 22, 8.85, 6.8, 3.55, -Math.PI / 2);
+  const moon = { x: 22, y: 11.6, z: -1.1, radius: 2.46 };
+  put(fullMoon, 0, moon.x, moon.y, moon.z, moon.radius, -Math.PI / 2);
+  // 달 원반을 한 겹 더 써서 가장자리만 은은하게 빛나게 한다.
+  const halo = new Mesh(fullMoon.geometry, new ShaderMaterial({
+    transparent: true, depthWrite: false, blending: AdditiveBlending,
+    vertexShader: `varying vec2 disk;
+      void main() {
+        disk = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `varying vec2 disk;
+      void main() {
+        float r = length(disk);
+        float glow = smoothstep(.36, .51, r) * pow(max(0., 1. - r), 2.);
+        gl_FragColor = vec4(1., .86, .48, glow);
+      }`,
+  }));
+  halo.position.set(moon.x, moon.y, moon.z);
+  halo.rotation.y = -Math.PI / 2;
+  halo.scale.setScalar(moon.radius * 2.15);
+  layers.moon.add(halo);
   const stand = batch(layers.moon, "Stand", 1);
   put(stand, 0, 0, 0, 3.2, 1.4, -Math.PI / 2);
   const cakes = ["Dough", "Sesame", "Cake"].map(name => {
@@ -91,7 +116,9 @@ function buildSquare(source: Group, parcel: Object3D) {
       changed = elapsed;
       step = next;
     },
-    update(id: Kind, elapsed: number, reduced: boolean) {
+    update(id: Kind, elapsed: number, reduced: boolean, night: number) {
+      breeze.value = reduced ? 0 : elapsed;
+      dusk.value = night;
       if (id === "lantern" || id === "blossoms") animate(id === "lantern" ? wishes : petals, reduced ? 0 : elapsed);
       if (id === "moon") cakes.forEach((cake, i) => { cake.visible = i + 1 === step; });
       if (id === "parcel") gifts.forEach((gift, i) => {
@@ -128,9 +155,9 @@ export function squareDecorations(parent: Group) {
       }).catch(() => { loading = false; });
     },
     progress(next: number) { step = next; square?.progress(next, time); },
-    update(elapsed: number, reduced: boolean) {
+    update(elapsed: number, reduced: boolean, night: number) {
       time = elapsed;
-      if (current) square?.update(current, elapsed, reduced);
+      if (current) square?.update(current, elapsed, reduced, night);
     },
     dispose() { closed = true; },
   };
