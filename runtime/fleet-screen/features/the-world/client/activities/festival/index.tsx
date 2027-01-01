@@ -18,6 +18,7 @@ const texts = {
 function FestivalGame({ ctx, item }: { ctx: WorldActivityOverlayProps["ctx"]; item: Festival }) {
   const en = ctx.locale === "en";
   const [wish, setWish] = useState("");
+  const [caught, setCaught] = useState<number[]>([]);
   const [step, setStep] = useState(0);
   const [awake, setAwake] = useState(false);
   const [result, setResult] = useState<"done" | "saving" | "failed" | null>(null);
@@ -80,7 +81,7 @@ function FestivalGame({ ctx, item }: { ctx: WorldActivityOverlayProps["ctx"]; it
       <strong>{texts[id][(en ? 1 : 0) + (result === "done" ? 2 : 0)]}</strong>
       {result === "done" ? (
         <button type="button" className="the-world-btn" onClick={() => {
-          setStep(0); setWish(""); setResult(null); busy.current = false;
+          setStep(0); setCaught([]); setWish(""); setResult(null); busy.current = false;
         }}>{en ? "Play again" : "한 번 더"}</button>
       ) : result === "failed" ? (
         <button type="button" className="the-world-btn" onClick={() => void complete()}>
@@ -96,7 +97,7 @@ function FestivalGame({ ctx, item }: { ctx: WorldActivityOverlayProps["ctx"]; it
         <div className="the-world-festival-petals">
           {Array.from({ length: 5 }, (_, i) => (
             <button type="button" key={i} className="the-world-btn" aria-label={(en ? "Petal " : "꽃잎 ") + (i + 1)}
-              onClick={e => { e.currentTarget.disabled = true; play(); }}>
+              disabled={caught.includes(i)} onClick={() => { setCaught([...caught, i]); play(); }}>
               <WorldIcon name="leaf" size={20} tone="rose" />
             </button>
           ))}

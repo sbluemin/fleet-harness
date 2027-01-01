@@ -1,17 +1,18 @@
-import { BufferGeometry, Group, Line, LineBasicMaterial, Vector3, type Object3D } from "three";
+import { BufferGeometry, Group, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, Vector3, type Object3D } from "three";
 import { worldAsset } from "../../world-assets.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
-import { hill } from "../../engine/regions/maple/maple-layout.js";
+import { GROUND, hill } from "../../engine/regions/maple/maple-layout.js";
 import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
 import type { WorldActivityEngineContext, WorldActivityEngineStage } from "../activity-contract.js";
 import { nextChapter, STAR_RECORD } from "./chapters.js";
 
 const maple = REGION_PLACEMENTS.maple;
-const from = hill(0, 33);
+const from = hill(0, 37);
+const crest = GROUND.height(0, 0, 0);
 export const finaleCamera = {
-  id: "star-trail", posX: maple.x + from.x, posY: 11, posZ: maple.z + from.z,
-  lookAtX: maple.x, lookAtY: 17, lookAtZ: maple.z, fov: 48,
+  id: "star-trail", posX: maple.x + from.x, posY: crest + 5.5, posZ: maple.z + from.z,
+  lookAtX: maple.x, lookAtY: crest + 15, lookAtZ: maple.z, fov: 48,
 };
 
 export function starStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage {
@@ -19,9 +20,9 @@ export function starStage(ctx: WorldActivityEngineContext): WorldActivityEngineS
   const sky = new Group();
   const stars: Object3D[] = [];
   const thread = new Line(new BufferGeometry(), new LineBasicMaterial({ color: 0xffdf8d, transparent: true, opacity: 0.86 }));
-  const positions = [[-14, 19], [-9, 22], [-6, 20], [-3, 24], [3, 24], [6, 20], [9, 22], [14, 19]].map(([u, y]) => {
-    const p = hill(u!, 1);
-    return new Vector3(maple.x + p.x, y, maple.z + p.z);
+  const positions = ([[-14, 19], [-9, 22], [-6, 20], [-3, 24], [3, 24], [6, 20], [9, 22], [14, 19]] as const).map(([u, y]) => {
+    const p = hill(u, 1);
+    return new Vector3(maple.x + p.x, crest + y, maple.z + p.z);
   });
   thread.geometry.setFromPoints(positions);
   sky.add(thread);
@@ -29,11 +30,18 @@ export function starStage(ctx: WorldActivityEngineContext): WorldActivityEngineS
   root.add(sky);
   let token: Object3D | undefined;
   let previous = -1;
+  let restingHeight = 0;
   let disposed = false;
   let started = 0;
   let elapsed = 0;
   void loadNavalModel(worldAsset("activities/star-trail/shard.glb.gz")).then(({ scene }) => {
     if (disposed) return disposeObjectTree(scene);
+    scene.traverse(node => {
+      if (node instanceof Mesh) {
+        node.material.dispose();
+        node.material = new MeshBasicMaterial({ vertexColors: true });
+      }
+    });
     root.add(scene);
     token = scene;
     for (const position of positions) {
@@ -60,12 +68,13 @@ export function starStage(ctx: WorldActivityEngineContext): WorldActivityEngineS
       const reduced = ctx.isReducedMotion();
       if (count !== previous) {
         previous = count;
-        token.position.set(spot.x, ctx.getGroundHeight(spot.x, spot.z) + 1.2, spot.z);
+        restingHeight = ctx.getGroundHeight(spot.x, spot.z) + 1.2;
+        token.position.set(spot.x, restingHeight, spot.z);
       }
       token.visible = !sky.visible && Math.hypot(frame.cameraX - spot.x, frame.cameraZ - spot.z) < 52;
       if (token.visible) {
         token.rotation.y = reduced ? 0 : elapsed * 1.4;
-        token.position.y = ctx.getGroundHeight(spot.x, spot.z) + 1.2 + (reduced ? 0 : Math.sin(elapsed * 3) * 0.11);
+        token.position.y = restingHeight + (reduced ? 0 : Math.sin(elapsed * 3) * 0.11);
       }
       if (!sky.visible) return;
       const age = reduced ? 10 : elapsed - started;

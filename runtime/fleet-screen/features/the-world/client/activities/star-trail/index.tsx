@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getWorldT } from "../../i18n/index.js";
 import { WorldIcon } from "../../surfaces/world-icons.js";
-import { requestWorldTeleport } from "../../world-store.js";
+import { visitShard } from "./travel.js";
 import { pickActivityText, type WorldActivityDefinition, type WorldActivityOverlayProps } from "../activity-contract.js";
 import { chapters, nextChapter, STAR_RECORD, trailTitle } from "./chapters.js";
 import { finaleCamera, starStage } from "./stage.js";
@@ -46,9 +46,8 @@ function Chapter({ session, ctx, onClose }: WorldActivityOverlayProps) {
       ctx.openOverlay("finale");
       return;
     }
-    const next = nextChapter(ctx.storage.getRecord(STAR_RECORD));
     onClose();
-    requestWorldTeleport(next.startX, next.startZ, { exactLanding: true, lookAtX: next.x, lookAtZ: next.z });
+    visitShard(ctx.storage.getRecord(STAR_RECORD));
   }
 
   return (

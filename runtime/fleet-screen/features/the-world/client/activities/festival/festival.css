@@ -83,3 +83,9 @@
   color: var(--text-secondary);
   font-size: var(--t-sm);
 }
+.the-world-root .the-world-festival-panel button.the-world-prop-primary {
+  width: auto;
+  min-width: 96px;
+  margin-top: 0;
+  padding-inline: var(--space-3);
+}
