@@ -73,7 +73,7 @@ export const CHROME_MCP_INSTRUCTIONS = [
   "Use the Console-wide shared group only when opening the same resource separately could disrupt another participant's session. Leave its tabs open by default so the next participant can resume the session.",
   "Before opening a tab in any group, check tabs_context and continue in a matching tab with tabs_select.",
   "Work and capture in the background. If content is missing, retry capture with render:true. Use show:true only when the user asks to see the tab.",
-  "Omit tabId to use your selected tab. Selection resets each turn. On chrome_tab_outside_group, call tabs_context for permitted tabs.",
+  "Omit tabId to use your selected tab. Selection resets each turn. Parallel subagents share one selection, so each must pass its own tabId. On chrome_tab_outside_group, call tabs_context for permitted tabs.",
   "groupTitle is the task only. Cleanup preserves user tabs. Login, 2FA and CAPTCHA require the person.",
 ].join("\n");
 
@@ -348,6 +348,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
 type ChromeRefusal = "tab_in_use" | "tab_discarded" | "chrome_restricted_url" | "chrome_dialog_closed" | "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
 type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
 type ToolResult = { content: ContentBlock[]; isError?: boolean };
+type BatchStep = { readonly index: number; readonly name: string; readonly value?: unknown };
 
 const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   caller_unresolved: "This session has no active Console binding, so fleet-chrome cannot answer. Do not retry.",
@@ -608,14 +609,34 @@ function formatChromeValue(
     const shot = formatChromeValue(deps, "capture", owner, screenshot, screenshotDelivery, signal);
     return { ...shot, content: [{ type: "text", text: JSON.stringify(rest) }, ...shot.content] };
   }
-  const encoded = typeof value === "string" ? value : JSON.stringify(value ?? null);
+  const images: ContentBlock[] = [];
+  let output = value;
+  if (toolId === "browser_batch" && value && typeof value === "object" && Array.isArray((value as { results?: unknown }).results)) {
+    // Deliver each step's screenshot as a single call would. Base64 in the JSON would exceed the caller's result limit.
+    const deliver = (step: BatchStep, screenshot: unknown) => {
+      const [text, image] = formatChromeValue(deps, "capture", owner, screenshot, screenshotDelivery, signal).content;
+      if (image) images.push({ type: "text", text: `Step ${step.index + 1} (${step.name}):` }, image);
+      return text?.type === "text" ? text.text : "";
+    };
+    const results = (value as { results: readonly BatchStep[] }).results.map((step) => {
+      const { value: result } = step;
+      if (!result || typeof result !== "object") return step;
+      if ((step.name === "capture" || step.name === "computer") && typeof (result as { data?: unknown }).data === "string") {
+        return { ...step, value: deliver(step, result) };
+      }
+      if (step.name !== "act" || !("screenshot" in result)) return step;
+      return { ...step, value: { ...result, screenshot: deliver(step, result.screenshot) } };
+    });
+    output = { ...value, results };
+  }
+  const encoded = typeof output === "string" ? output : JSON.stringify(output ?? null);
   if (Buffer.byteLength(encoded, "utf8") > FLEET_CHROME_LIMIT) {
     return {
       content: [{ type: "text", text: JSON.stringify({ error: "response_too_large", limitBytes: FLEET_CHROME_LIMIT }) }],
       isError: true,
     };
   }
-  return { content: [{ type: "text", text: encoded }], isError: false };
+  return { content: [{ type: "text", text: encoded }, ...images], isError: false };
 }
 
 function scopeOf(deps: ChromeMcpDeps, objectiveId: string): { readonly contextId: string; readonly participantId: string } {
