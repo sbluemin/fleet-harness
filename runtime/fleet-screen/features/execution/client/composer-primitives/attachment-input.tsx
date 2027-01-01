@@ -58,7 +58,7 @@ export function useComposerAttachmentInput(
     },
     onDragLeave: (event) => {
       const next = event.relatedTarget;
-      if (next instanceof Node && event.currentTarget.contains(next)) return;
+      if (next !== null && typeof next === "object" && "nodeType" in next && event.currentTarget.contains(next as Node)) return;
       setDragOver(false);
     },
     onDrop: (event) => {

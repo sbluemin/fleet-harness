@@ -117,6 +117,22 @@ interface IconSlot {
   readonly key: string;
 }
 
+function isElementNode(node: unknown): node is Element {
+  return typeof node === "object" && node !== null && (node as Node).nodeType === Node.ELEMENT_NODE;
+}
+
+function isBrElement(node: Node | null | undefined): node is HTMLBRElement {
+  return isElementNode(node) && node.tagName === "BR";
+}
+
+function ownerDocumentOf(root: HTMLElement): Document {
+  return root.ownerDocument;
+}
+
+function ownerWindowOf(root: HTMLElement): Window {
+  return root.ownerDocument.defaultView ?? window;
+}
+
 function isInlineRefEl(node: Node | null | undefined): node is HTMLElement {
   return !!node && node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).classList.contains("fc-inline-ref");
 }
@@ -125,14 +141,14 @@ function isRealNewlineBr(node: Node | null | undefined): node is HTMLBRElement {
   return !!node && node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR" && (node as HTMLElement).dataset.nl === "1";
 }
 
-function createNewlineBr(): HTMLBRElement {
-  const br = document.createElement("br");
+function createNewlineBr(doc: Document): HTMLBRElement {
+  const br = doc.createElement("br");
   br.dataset.nl = "1";
   return br;
 }
 
-function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
-  const span = document.createElement("span");
+function createInlineRefSpan(doc: Document, ref: ComposerInlineRef): HTMLSpanElement {
+  const span = doc.createElement("span");
   const tone = ref.tone ?? "blue";
   span.className = `fc-inline-ref is-ref-${tone}`;
   span.contentEditable = "false";
@@ -149,11 +165,11 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   span.setAttribute("aria-label", ref.label);
   span.title = ref.detail ?? ref.label;
 
-  const iconSpan = document.createElement("span");
+  const iconSpan = doc.createElement("span");
   iconSpan.className = "fc-inline-ref-marks";
   iconSpan.style.display = "contents";
 
-  const labelSpan = document.createElement("span");
+  const labelSpan = doc.createElement("span");
   labelSpan.className = "fc-inline-ref-label";
   labelSpan.textContent = ref.label;
 
@@ -270,7 +286,7 @@ function getLinearOffsetFromPoint(root: HTMLElement, container: Node, offset: nu
 }
 
 function getCaretOffset(root: HTMLElement): number {
-  const sel = window.getSelection();
+  const sel = ownerWindowOf(root).getSelection();
   if (!sel || sel.rangeCount === 0) return totalEditorUnits(serializeDomToNodes(root));
   const range = sel.getRangeAt(0);
   if (!root.contains(range.startContainer)) return totalEditorUnits(serializeDomToNodes(root));
@@ -278,7 +294,7 @@ function getCaretOffset(root: HTMLElement): number {
 }
 
 function getSelectionOffsets(root: HTMLElement): { readonly start: number; readonly end: number; readonly collapsed: boolean } | null {
-  const sel = window.getSelection();
+  const sel = ownerWindowOf(root).getSelection();
   if (!sel || sel.rangeCount === 0) return null;
   const range = sel.getRangeAt(0);
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
@@ -300,20 +316,22 @@ function editorPoint(root: HTMLElement, offset: number): [Node, number] {
       if (--remaining === 0) return [root, i + 1];
     }
   }
-  const sentinel = root.lastChild instanceof HTMLBRElement && !isRealNewlineBr(root.lastChild);
+  const sentinel = isBrElement(root.lastChild) && !isRealNewlineBr(root.lastChild);
   return [root, root.childNodes.length - (sentinel ? 1 : 0)];
 }
 
 function restoreCaretOffset(root: HTMLElement, targetOffset: number): void {
-  window.getSelection()?.collapse(...editorPoint(root, targetOffset));
+  ownerWindowOf(root).getSelection()?.collapse(...editorPoint(root, targetOffset));
 }
 
 // 직접 복원한 커서와 IME 확정 위치는 브라우저가 자동으로 보여 주지 않을 수 있다.
 // 입력창 높이가 바뀐 뒤 대화 목록은 그대로 두고 편집기 안에서만 스크롤한다.
 function revealCaretAfterLayout(root: HTMLElement): void {
-  window.requestAnimationFrame(() => {
-    if (document.activeElement !== root || root.scrollHeight <= root.clientHeight) return;
-    const selection = window.getSelection();
+  const doc = ownerDocumentOf(root);
+  const win = ownerWindowOf(root);
+  win.requestAnimationFrame(() => {
+    if (doc.activeElement !== root || root.scrollHeight <= root.clientHeight) return;
+    const selection = win.getSelection();
     if (!selection?.isCollapsed || !selection.rangeCount || !root.contains(selection.anchorNode)) return;
     const caret = selection.getRangeAt(0).getBoundingClientRect();
     if (!caret.height) return;
@@ -351,7 +369,7 @@ function ensureTrailingSentinelBr(root: HTMLElement): void {
   }
   const tail = root.lastChild;
   if (tail && isRealNewlineBr(tail)) {
-    const sentinel = document.createElement("br");
+    const sentinel = ownerDocumentOf(root).createElement("br");
     sentinel.dataset.sentinel = "1";
     root.appendChild(sentinel);
   }
@@ -382,14 +400,15 @@ function sameDeckTrigger(a: ComposerDeckTrigger | null, b: ComposerDeckTrigger |
 }
 
 function renderNodesToDom(root: HTMLElement, nodes: readonly ComposerEditorNode[], caretOffset?: number): void {
+  const doc = ownerDocumentOf(root);
   root.replaceChildren();
   for (const node of nodes) {
     if (node.type === "text") {
-      if (node.text.length > 0) root.appendChild(document.createTextNode(node.text));
+      if (node.text.length > 0) root.appendChild(doc.createTextNode(node.text));
     } else if (node.type === "mention") {
-      root.appendChild(createInlineRefSpan(node.ref));
+      root.appendChild(createInlineRefSpan(doc, node.ref));
     } else if (node.type === "br") {
-      root.appendChild(createNewlineBr());
+      root.appendChild(createNewlineBr(doc));
     }
   }
   ensureTrailingSentinelBr(root);
@@ -400,13 +419,13 @@ function renderNodesToDom(root: HTMLElement, nodes: readonly ComposerEditorNode[
   }
 }
 
-function dropRangeFromPoint(x: number, y: number): Range | null {
-  if (typeof document.caretRangeFromPoint === "function") return document.caretRangeFromPoint(x, y);
-  const pos = (document as Document & {
+function dropRangeFromPoint(doc: Document, x: number, y: number): Range | null {
+  if (typeof doc.caretRangeFromPoint === "function") return doc.caretRangeFromPoint(x, y);
+  const pos = (doc as Document & {
     caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node; offset: number } | null;
   }).caretPositionFromPoint?.(x, y);
   if (!pos) return null;
-  const range = document.createRange();
+  const range = doc.createRange();
   range.setStart(pos.offsetNode, pos.offset);
   return range;
 }
@@ -534,7 +553,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const root = rootRef.current;
       const cb = latest.current.onTriggerChange;
       if (!cb) return;
-      if (!root || latest.current.disabled || document.activeElement !== root) {
+      if (!root || latest.current.disabled || ownerDocumentOf(root).activeElement !== root) {
         emitTrigger(null);
         return;
       }
@@ -545,7 +564,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         return;
       }
       if (caretOverride === undefined) {
-        const sel = window.getSelection();
+        const sel = ownerWindowOf(root).getSelection();
         if (!sel || sel.rangeCount === 0 || !sel.isCollapsed || !root.contains(sel.getRangeAt(0).startContainer)) {
           emitTrigger(null);
           return;
@@ -647,7 +666,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     const applyExternalValue = useCallback((root: HTMLDivElement, nextValue: readonly ComposerEditorNode[]) => {
       const normalized = normalizeEditorNodes(nextValue);
       const endOffset = totalEditorUnits(normalized);
-      const focused = document.activeElement === root;
+      const focused = ownerDocumentOf(root).activeElement === root;
       renderNodesToDom(root, normalized, focused ? endOffset : undefined);
       // 대화 전환 시 포커스가 늦게 오거나 다른 곳에 남아도 쓰던 줄부터 보인다.
       const saved = latest.current.selectionMemory?.current;
@@ -688,7 +707,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       const root = rootRef.current;
       const memory = latest.current.selectionMemory;
       if (!root || !memory) return;
-      const sel = window.getSelection();
+      const sel = ownerWindowOf(root).getSelection();
       if (!sel?.anchorNode || !sel.focusNode || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return;
       const anchor = getLinearOffsetFromPoint(root, sel.anchorNode, sel.anchorOffset);
       memory.current = {
@@ -706,11 +725,12 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     }, [rememberSelection]);
 
     useEffect(() => {
+      const doc = rootRef.current?.ownerDocument ?? document;
       const onSelectionChange = () => {
         const root = rootRef.current;
-        if (!root || document.activeElement !== root || composingRef.current) return;
+        if (!root || doc.activeElement !== root || composingRef.current) return;
         // 창보다 먼저 초점을 받으면 커서가 맨 앞에 놓인다. 사람이 옮긴 것이 아니므로 기억하던 자리를 덮지 않는다.
-        if (!document.hasFocus()) return;
+        if (!doc.hasFocus()) return;
         rememberSelection();
         const allowSlash = latest.current.allowSlash ?? true;
         const allowAt = latest.current.allowAt ?? true;
@@ -719,8 +739,8 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         }
         evaluateTrigger();
       };
-      document.addEventListener("selectionchange", onSelectionChange);
-      return () => document.removeEventListener("selectionchange", onSelectionChange);
+      doc.addEventListener("selectionchange", onSelectionChange);
+      return () => doc.removeEventListener("selectionchange", onSelectionChange);
     }, [evaluateTrigger, rememberSelection]);
 
     useEffect(() => {
@@ -757,7 +777,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
     const restoreSelection = useCallback((root: HTMLDivElement) => {
       const saved = latest.current.selectionMemory?.current;
       if (!saved || composingRef.current) return;
-      window.getSelection()?.setBaseAndExtent(...editorPoint(root, saved.anchor), ...editorPoint(root, saved.focus));
+      ownerWindowOf(root).getSelection()?.setBaseAndExtent(...editorPoint(root, saved.anchor), ...editorPoint(root, saved.focus));
       if (saved.scrollTop !== undefined) root.scrollTop = saved.scrollTop;
     }, []);
 
@@ -765,12 +785,13 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       focus: (options) => {
         const root = rootRef.current;
         if (!root) return;
-        const entering = document.activeElement !== root;
+        const doc = ownerDocumentOf(root);
+        const entering = doc.activeElement !== root;
         if (!entering && composingRef.current) return;
         root.focus(options);
         // 코드로 포커스를 돌려줄 때 focus 이벤트 뒤 브라우저가 선택을 맨 앞으로 접을 수 있다.
         const selection = getSelectionOffsets(root);
-        if (entering && document.activeElement === root && selection?.collapsed && selection.start === 0) {
+        if (entering && doc.activeElement === root && selection?.collapsed && selection.start === 0) {
           restoreSelection(root);
         } else if (!selection) {
           restoreCaretOffset(root, totalEditorUnits(serializeDomToNodes(root)));
@@ -839,7 +860,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         if (nextNodes !== undefined) applyExternalValue(root, nextNodes);
         if (wasComposing) {
           latest.current.onCompositionEnd?.();
-          if (document.activeElement === root) {
+          if (ownerDocumentOf(root).activeElement === root) {
             // Android WebView + 삼성 키보드는 DOM만 비우면 InputConnection 조합 버퍼를 남겨 둔다.
             // 초점을 옮기지 않고 inputMode(default ↔ text)만 한 번 전환해 단일 restartInput으로
             // 키보드 깜빡임과 이중 onStartInput 지연 없이 조합 버퍼만 비운다.
@@ -963,17 +984,17 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
 
     const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
       const root = rootRef.current;
-      const target = event.target instanceof Element ? event.target.closest(".fc-inline-ref") : null;
+      const target = isElementNode(event.target) ? event.target.closest(".fc-inline-ref") : null;
       if (!root || !target || !root.contains(target) || latest.current.disabled || event.button !== 0) return;
-      if (event.target instanceof Element && event.target.closest("button")) return;
+      if (isElementNode(event.target) && event.target.closest("button")) return;
       event.preventDefault();
       root.focus({ preventScroll: true });
       const rect = target.getBoundingClientRect();
       const after = event.clientX >= rect.left + rect.width / 2;
       const idx = Array.from(root.childNodes).indexOf(target);
       if (idx < 0) return;
-      const sel = window.getSelection();
-      const range = document.createRange();
+      const sel = ownerWindowOf(root).getSelection();
+      const range = ownerDocumentOf(root).createRange();
       range.setStart(root, after ? idx + 1 : idx);
       range.collapse(true);
       sel?.removeAllRanges();
@@ -1053,10 +1074,10 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       }
       const text = event.dataTransfer.getData("text/plain");
       if (!text) return;
-      const range = dropRangeFromPoint(event.clientX, event.clientY);
+      const range = dropRangeFromPoint(ownerDocumentOf(root), event.clientX, event.clientY);
       let dropOffset = totalEditorUnits(serializeDomToNodes(root));
       if (range && root.contains(range.startContainer)) {
-        const inToken = range.startContainer instanceof Element
+        const inToken = isElementNode(range.startContainer)
           ? range.startContainer.closest(".fc-inline-ref")
           : range.startContainer.parentElement?.closest(".fc-inline-ref");
         if (inToken && root.contains(inToken)) {
