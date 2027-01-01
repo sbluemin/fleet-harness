@@ -11,6 +11,7 @@ export interface DutyFlightLayout {
   readonly pier: { readonly x: number; readonly z: number };
   /** 착륙장 기준 진입 고도와 구조물 위로 더 띄우는 높이(m). */
   readonly approachHeight: number;
+  readonly deck?: (owner: string) => Vector3 | undefined;
   readonly clearance: number;
 }
 
@@ -71,7 +72,7 @@ export function createDutyFlights(
   function sync(m: LiveActorMotion, initial: boolean) {
     if (m.spec.role === "commander") return watch?.sync(m);
     if (m.spec.role !== "commodore") return;
-    const active = !!m.spec.onDuty;
+    const active = !!m.spec.onDuty || !!m.spec.embarked;
     let duty = deployments.get(m.spec.id);
     if (!duty && !active) return;
     if (!duty) {
@@ -100,15 +101,16 @@ export function createDutyFlights(
   ): void {
     if (watch && m.spec.role === "commander") return watch.update(m, dt, focused, reduced, ground);
     const duty = deployments.get(m.spec.id)!;
-    const active = !!m.spec.onDuty || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
+    const deck = m.spec.commodoreId && layout.deck?.(m.spec.commodoreId);
+    const active = !!deck || !!m.spec.onDuty || !!m.spec.embarked || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
     m.gazeTargetX = m.gazeTargetZ = null;
     m.carrying = false;
 
     if (!duty.trip && active !== duty.atBase && !focused) {
       const home = grid?.snapToOpen(m.spec.homeX, m.spec.homeZ, true) ?? { x: m.spec.homeX, z: m.spec.homeZ };
-      const dest = active ? layout.landing : home;
+      const dest = active ? deck || layout.landing : home;
       const from = new Vector3(m.x, Math.max(-0.05, ground(m.x, m.z)) + m.flightAlt, m.z);
-      const to = new Vector3(dest.x, Math.max(-0.05, ground(dest.x, dest.z)), dest.z);
+      const to = deck ? deck.clone() : new Vector3(dest.x, Math.max(-0.05, ground(dest.x, dest.z)), dest.z);
       const lane = [0, 1, -1, 2][duty.slot % 4]!;
       const arc = dutyArc(from, to, lane, layout.approachHeight + layout.clearance);
       const start = Math.max(now + CHARGE, nextLaunch);
@@ -180,6 +182,12 @@ export function createDutyFlights(
     }
 
     m.dutyPhase = active ? "stationed" : "returning";
+    if (deck) {
+      settle(m, deck.x, deck.z);
+      m.seatYOffset = deck.y - Math.max(-.05, ground(deck.x, deck.z));
+      m.yaw = Math.PI * .60;
+      return;
+    }
     const post = berth(duty.slot, layout.pier);
     const dx = post.x - m.x;
     const dz = post.z - m.z;

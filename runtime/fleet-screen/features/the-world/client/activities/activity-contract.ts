@@ -639,7 +639,7 @@ export interface WorldIdleMonggleFilterOptions {
 
 export type WorldIdleMonggleCandidate = Pick<
   WorldActorSpec,
-  "id" | "role" | "state" | "activity" | "workStep" | "isRetrying" | "onDuty" | "workTicker" | "needsAttention" | "askCount"
+  "id" | "role" | "state" | "activity" | "workStep" | "isRetrying" | "onDuty" | "embarked" | "workTicker" | "needsAttention" | "askCount"
 >;
 
 /**
@@ -655,7 +655,7 @@ export function isRestingWorldMonggle(
   if (actor.id === WORLD_ADMIRAL_ACTOR_ID) return false;
   if (!RESTING_MONGLE_STATES.has(actor.state)) return false;
   if (actor.needsAttention) return false;
-  if (actor.isRetrying || actor.onDuty) return false;
+  if (actor.isRetrying || actor.onDuty || actor.embarked) return false;
   if (actor.activity !== null) return false;
   if (actor.workStep !== null && actor.workStep !== undefined) return false;
   if (actor.workTicker !== null && actor.workTicker !== undefined) return false;

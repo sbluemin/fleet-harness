@@ -3864,6 +3864,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     blurStrandedHudControl(rootRef.current);
   }, [deps, pushToast]);
 
+  const openExpedition = useCallback((owner: string, id: string) => {
+    playDistrictSelect();
+    if (deps.openObjectiveDetailInConsole) {
+      deps.openObjectiveDetailInConsole({
+        objectiveId: id, commodoreId: owner,
+        onReturn: () => enterTheWorld({ reducedMotion: deps.isReducedMotion() }),
+      });
+    } else {
+      deps.openObjectiveInConsole(owner, id);
+      suspendTheWorld();
+    }
+  }, [deps]);
+
   const handleOpenStandupObjective = useCallback(
     (commodoreId: string, objectiveId: string) => {
       playDistrictSelect();
@@ -4737,6 +4750,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         openActorRadialMenu(hitFlightActorId);
         return;
       }
+      const ship = runtimeRef.current?.pickExpeditionAt(e.clientX, e.clientY);
+      if (ship) return openExpedition(ship.owner, ship.id);
       if (runtimeRef.current?.pickNoticeBoardAt(e.clientX, e.clientY)) {
         playDistrictSelect();
         openQuestBoard();
@@ -4781,6 +4796,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
+    const ship = runtimeRef.current?.pickExpeditionAt(e.clientX, e.clientY);
+    if (ship) return openExpedition(ship.owner, ship.id);
     if (runtimeRef.current?.pickNoticeBoardAt(e.clientX, e.clientY)) {
       playDistrictSelect();
       openQuestBoard();
@@ -4848,7 +4865,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       closeActorInteraction();
       return;
     }
-  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleSelectStandupActorById, handleTogglePondView, pushToast, showTravelingFlightNav]);
+  }, [deps, openExpedition, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleSelectStandupActorById, handleTogglePondView, pushToast, showTravelingFlightNav]);
 
   // 모달 & HUD & 미니맵 콜백 (React.memo 안정성 유지)
   const handleCloseQuestBoard = useCallback(() => {
@@ -6781,8 +6798,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const reducedMotion = deps.isReducedMotion();
 
   const places = useMemo(() => buildWorldPlaces(locale, snapshot.villages, supplyCount,
-    questBoardData.totalUrgentCount, unreadNewsMailCount, taskforces.length),
-  [locale, snapshot.villages, supplyCount, questBoardData.totalUrgentCount, unreadNewsMailCount, taskforces.length]);
+    questBoardData.totalUrgentCount, unreadNewsMailCount, taskforces.length, snapshot.expeditions),
+  [locale, snapshot.villages, snapshot.expeditions, supplyCount, questBoardData.totalUrgentCount, unreadNewsMailCount, taskforces.length]);
   const placesEnabled = store.lifecycle === "open" && !overlayInputLocked && !store.photoMode
     && !store.cinemaMode && !store.standupOpen && !worldDrawerOpen && !tacticalMapOpen
     && store.fishingPhase === "idle" && !effectiveSeat && !activeActivityRideId;
@@ -6803,6 +6820,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       case "guild-hall": return handleOpenWarRoom();
       case "roundtable": return handleOpenRoundtable();
       case "mailbox": return handleOpenMailbox();
+      case "expedition":
+        if (place.expedition) openExpedition(place.expedition.owner, place.expedition.id);
+        return;
       case "bell": return handleRingParadeBell();
       case "supply":
         if (Math.hypot(playerWorldPosRef.current.x - place.anchor.x, playerWorldPosRef.current.z - place.anchor.z) >= place.near) return approach();
@@ -8122,6 +8142,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <CollectionClueContext.Provider value={clueControl}>
             <WorldStampBook
               play={{
+                onPhoto: () => {
+                  handleCloseStampBook();
+                  handleOpenPhotoFromGazette();
+                },
+                onFleet: snapshot.expeditions?.length ? () => {
+                  handleCloseStampBook();
+                  handleWarpTo(433, -31, locale === "en" ? "Expeditions" : "목표 원정대",
+                    { exactLanding: true, lookAtX: 444, lookAtZ: -39 });
+                } : undefined,
                 locale,
                 storage: activityStorage,
                 onVisit: ({ destination, id }, label, sailingDay) => {

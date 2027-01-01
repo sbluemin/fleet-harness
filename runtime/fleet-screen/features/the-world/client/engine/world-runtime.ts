@@ -124,6 +124,8 @@ import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
 import { createAdmiralMeteor } from "./duty-meteor.js";
 import { updateNavalOperations } from "./regions/naval-base/operations.js";
+import { createExpeditions } from "./expeditions.js";
+import type { WorldExpedition } from "../../shared/world-types.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -572,6 +574,7 @@ export interface WorldRuntimeHandle {
   setLandingPreview(pick: FlightLanding | null): void;
   pushSpeech(actorId: string, text: string): void;
   pickActorAt(clientX: number, clientY: number): string | null;
+  pickExpeditionAt(clientX: number, clientY: number): WorldExpedition | undefined;
   pickDistrictAt(clientX: number, clientY: number): WorldDistrictSpec | null;
   pickVillageAt(clientX: number, clientY: number): WorldVillageSpec | null;
   landingViewChanged(): boolean;
@@ -1144,7 +1147,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const playerCtrl = createPlayerAndCameraController();
   const offDutyOnGround = (actor: LiveActorMotion) =>
     actor.flightAlt === 0 && !actor.mounted && actor.dutyPhase == null;
+  const expeditions = createExpeditions(scene);
   const director = createChoreographyDirector(scene, config.dutyFlightLayout ?? (NAVAL_BASE_ENABLED ? {
+    deck: expeditions.deck,
     landing: NAVAL_BASE_LAYOUT.landing,
     pier: NAVAL_BASE_LAYOUT.pier,
     approachHeight: NAVAL_BASE_LAYOUT.headquarters.height,
@@ -1984,7 +1989,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (currentLifecycle !== "open" || currentInteractionMode !== "closed") return false;
       const eye = camera.position;
       const building = anchor.building;
-      if (anchor.supply) {
+      if (anchor.expeditionId) {
+        const mast = expeditions.anchor(anchor.expeditionId);
+        if (!mast) return false;
+        tempPos.copy(mast);
+        tempPos.y += anchor.height;
+      } else if (anchor.supply) {
         if (!supplyCrate.root.visible) return false;
         tempPos.copy(supplyCrate.root.position);
         tempPos.y += supplyCrate.labelHeight;
@@ -3539,6 +3549,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const fitting = customizerFocusMotion?.spec.role === "commodore"
       && offDutyOnGround(customizerFocusMotion)
       && isRestingWorldMonggle(customizerFocusMotion.spec, { busyActorIds: getBusyActorIds() });
+    expeditions.update(dt, elapsed, reduceMotionNow);
     const nearIdRaw = director.update(
       dt,
       elapsed,
@@ -5862,6 +5873,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.campfireGroundAnchors,
       meadow.windowGroundAnchors,
     );
+    expeditions.sync(snapshot.expeditions ?? []);
     director.syncActors(snapshot.actors, !firstFrameNotified || currentLifecycle !== "open");
     director.syncVillagePatrols(snapshot.villages, snapshot.zones);
 
@@ -6468,6 +6480,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       livingWorkflowFx.setSharedTheaterArcs(arcs, nodes);
     },
     setSupplyBoxCount: supplyCrate.setCount,
+    pickExpeditionAt(clientX, clientY) {
+      const rect = config.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      pickNdc.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
+      raycaster.setFromCamera(pickNdc, camera);
+      return expeditions.pick(raycaster);
+    },
     pickSupplyCrateAt(clientX, clientY) {
       if (!supplyCrate.inRange(playerCtrl.player)) return false;
       const rect = config.canvas.getBoundingClientRect();
@@ -7731,6 +7750,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       villageAura.dispose();
       christmasDecor.dispose();
       clearWorldPerfStats();
+      expeditions.dispose();
       director.dispose();
       playerCtrl.setCameraOccluders([]);
       playerCtrl.setVillageHints([]);

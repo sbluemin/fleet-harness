@@ -6,6 +6,7 @@ export interface PlaceAnchor {
   readonly z: number;
   readonly height: number;
   readonly supply?: boolean;
+  readonly expeditionId?: string;
   readonly trophyVillageId?: string;
   readonly fishing?: boolean;
   /** 문 반대편에서도 건물 자체를 찾을 수 있도록 외벽 위에 표시한다. */
