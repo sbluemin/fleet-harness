@@ -772,8 +772,18 @@ interface SurfaceEntry {
   noticeFromNavError: boolean;
   info: ChromeInfoNotice | null;
   suggest: ChromeSuggestSettings | null;
-  draft: string | null;
+  readonly drafts: Map<string, string>;
   viewerQuality: ViewerCaptureQuality;
+}
+
+function activeTabIdInSpace(chrome: DesktopBrowserChrome | null, spaceId: string): string | null {
+  if (!chrome || chrome.activeTabId === null) return null;
+  const tab = chrome.tabs.find((item) => item.id === chrome.activeTabId);
+  return tab && tab.spaceId === spaceId ? tab.id : null;
+}
+
+function draftScopeKey(spaceId: string, activeTabId: string | null): string {
+  return `${spaceId}\0${activeTabId ?? ""}`;
 }
 
 export function createOwnScreenChromeController(
@@ -911,7 +921,7 @@ export function createOwnScreenChromeController(
         noticeFromNavError: false,
         info: null,
         suggest: null,
-        draft: null,
+        drafts: new Map(),
         viewerQuality: loadViewerQuality(),
       };
       surfaces.set(key, entry);
@@ -970,13 +980,25 @@ export function createOwnScreenChromeController(
       viewerSnapshot = { ...viewerSnapshot, shortcuts: mergedShortcuts };
     }
 
+    const currentSpaceId = entry.spaces.current();
+    const currentActiveTabId = activeTabIdInSpace(effectiveChrome, currentSpaceId);
+    if (effectiveChrome) {
+      const liveTabIds = new Set(effectiveChrome.tabs.map((tab) => tab.id));
+      for (const key of entry.drafts.keys()) {
+        const sep = key.indexOf("\0");
+        const tabId = sep >= 0 ? key.slice(sep + 1) : "";
+        if (tabId && !liveTabIds.has(tabId)) entry.drafts.delete(key);
+      }
+    }
+    const currentDraft = entry.drafts.get(draftScopeKey(currentSpaceId, currentActiveTabId)) ?? null;
+
     const projected = projectChromeSnapshot({
       surface: entry.ref,
       lang: deps.lang(),
       platform: deps.platform,
       mode: "window",
       chrome: effectiveChrome,
-      spaceId: entry.spaces.current(),
+      spaceId: currentSpaceId,
       pinned: entry.pinned,
       orientation: entry.orientation,
       autoExpand: entry.autoExpand,
@@ -989,7 +1011,7 @@ export function createOwnScreenChromeController(
       captureAvailable: true,
       importUnavailable: deps.platform === "win32" || surfaceKindOf(entry) !== "managed",
       profileFollowsHome: conn?.machine === true,
-      draft: entry.draft,
+      draft: currentDraft,
       localPasswordPrompt: surfaceKindOf(entry) === "managed" ? entry.localPasswordPrompt : null,
       viewerSnapshot: surfaceKindOf(entry) === "managed" ? null : viewerSnapshot,
       viewerQuality: entry.viewerQuality,
@@ -1207,7 +1229,15 @@ export function createOwnScreenChromeController(
             });
           }
           if (change.busy !== undefined) entry.busy = change.busy;
-          if (change.draft !== undefined) entry.draft = change.draft;
+          if (change.draft !== undefined) {
+            const spaceId = entry.spaces.current();
+            const draftKey = draftScopeKey(spaceId, activeTabIdInSpace(derivedChromeFor(entry), spaceId));
+            if (change.draft === null) {
+              entry.drafts.delete(draftKey);
+            } else {
+              entry.drafts.set(draftKey, change.draft);
+            }
+          }
           if (change.suggest !== undefined) entry.suggest = change.suggest;
           publishEntry(entry);
         },

@@ -31,7 +31,7 @@ import type { ChromePopupPool } from "../../slots/popups.js";
 import type { PopupLayerSlot } from "../types.js";
 import type { ViewportRect } from "./geometry.js";
 
-export type ChromePrimaryHoldScope = "below-strip" | "full-pane" | "viewport-pan";
+export type ChromePrimaryHoldScope = "below-strip" | "full-pane" | "viewport-pan" | "passive-rect";
 
 const RAIL_EXPANDED_WIDTH_PX = 237;
 // `.fc-toast` uses `box-shadow: 0 12px 28px oklch(0% 0 0 / 40%)` (blur sigma=14px -> 3*sigma=42px tail).
@@ -272,6 +272,9 @@ export function ChromePopupPoolProvider({
       }
       if (candidate.scope === "below-strip") {
         scope = "below-strip";
+      } else if (candidate.scope === "passive-rect" && scope !== "below-strip") {
+        scope = "passive-rect";
+        if (candidate.customRect) customRect = candidate.customRect;
       } else if (scope === "viewport-pan" && candidate.customRect) {
         customRect = candidate.customRect;
       }
@@ -279,6 +282,15 @@ export function ChromePopupPoolProvider({
     if (scope === "viewport-pan") {
       const container = latestRectsRef.current.pageRect ?? latestRectsRef.current.hostRect;
       const clamped = customRect && container ? clampRectInside(customRect, container) : null;
+      pool.setSlotRect("primary", clamped, {
+        zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.primary,
+        inputMode: "passive",
+      });
+      return;
+    }
+    if (scope === "passive-rect") {
+      const belowStrip = computeChromePrimaryHoldRect("below-strip", latestRectsRef.current);
+      const clamped = customRect && belowStrip ? clampRectInside(customRect, belowStrip) : null;
       pool.setSlotRect("primary", clamped, {
         zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.primary,
         inputMode: "passive",
