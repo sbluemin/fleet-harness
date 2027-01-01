@@ -152,6 +152,7 @@ uniform vec3 uWorldTint;
 uniform vec3 uWarmLightDir;
 uniform float uWarmLightStrength;
 uniform int uLoopZero; // 항상 0 — FXC가 루프를 강제 전개(unroll)하지 못하게 막는 가드
+uniform float uLoop; // 0이면 원래 박자, 양수면 정지 유휴가 이 길이(초)로 매끄럽게 되풀이된다.
 uniform int uPropPasses;
 uniform float uPropScaleIn;
 uniform float uPropScaleOut;
@@ -162,6 +163,10 @@ uniform vec2 uWingFwd;
 uniform vec4 uRig3; // wingFlapL, wingFlapR, hatBounce, supermanPose
 uniform vec4 uRig4; // fightPose, legStride, auraBoost, blushAdd
 uniform int uRigExprMode;
+
+float actorLoopRate(float w) {
+  return uLoop <= 0.0 ? w : max(1.0, floor(w * uLoop / 6.28318531 + 0.5)) * 6.28318531 / uLoop;
+}
 
 ${MONGLE_SDF_MATH_GLSL}
 
@@ -211,7 +216,7 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
   float u = cape.u;
   float spd = cape.speed;
   float spiralWave = (uWorldAnim == 21) ? (sin(t * 14.0 - u * 7.5 + q.x * 5.0) * 0.045 * u) : 0.0;
-  float flutter = sin(t * (${CAPE.rate} + spd * ${CAPE.ratePerSpeed}) - u * ${CAPE.wave} + q.x * 4.0) * (${CAPE.sway} + spd * ${CAPE.swayPerSpeed}) * (u * u) + spiralWave;
+  float flutter = sin(t * actorLoopRate(${CAPE.rate} + spd * ${CAPE.ratePerSpeed}) - u * ${CAPE.wave} + q.x * 4.0) * (${CAPE.sway} + spd * ${CAPE.swayPerSpeed}) * (u * u) + spiralWave;
   float midY = 0.5 * (-0.09 + cape.hemY);
   // 모서리 반경을 키운 만큼 재단선에서 0.01씩 덜어 외곽 폭과 기장은 유지한다.
   float halfH = max(0.07, 0.5 * (-0.11 - cape.hemY));
@@ -239,7 +244,7 @@ ${COMMODORE_BADGE_GLSL}
 #if ACTOR_KIND == 1
 ${QUAKER_CAP_GLSL}
 
-${QUAKER_INSIGNIA_GLSL}
+${QUAKER_INSIGNIA_GLSL.replace("sin(t * 2.5)", "sin(t * actorLoopRate(2.5))")}
 #endif
 
 #if ACTOR_KIND == 1
@@ -463,8 +468,9 @@ vec3 mapScene(vec3 p, AnimRig rig) {
   float hb = rig.hatBounce;
   if (uHat == 3) {
     vec3 sp = q - vec3(0.0, 0.68 + hb * 0.5, 0.0);
-    vec3 m1 = vec3(cos(t * 2.2) * 0.29, sin(t * 3.1) * 0.052 + 0.03, sin(t * 2.2) * 0.29);
-    vec3 m2 = vec3(cos(t * 2.2 + 3.14159) * 0.25, -sin(t * 2.7) * 0.042 - 0.02, sin(t * 2.2 + 3.14159) * 0.25);
+    float wOrbit = actorLoopRate(2.2);
+    vec3 m1 = vec3(cos(t * wOrbit) * 0.29, sin(t * actorLoopRate(3.1)) * 0.052 + 0.03, sin(t * wOrbit) * 0.29);
+    vec3 m2 = vec3(cos(t * wOrbit + 3.14159) * 0.25, -sin(t * actorLoopRate(2.7)) * 0.042 - 0.02, sin(t * wOrbit + 3.14159) * 0.25);
     float motes = min(sdSphere(sp - m1, 0.033), sdSphere(sp - m2, 0.024));
     res = opU(res, vec2(motes * sMin, 10.0));
   } else if (uHat != 6) {
@@ -524,7 +530,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
   if (uBaseId == 5) {
     // 방울이 옆을 맴도는 진주는 몸 실루엣과 독립된 장식이다.
-    float bob = sin(t * 2.7 + 0.8) * 0.032;
+    float bob = sin(t * actorLoopRate(2.7) + 0.8) * 0.032;
     float drop = sdSphere(q - vec3(0.54, 0.16 + bob, 0.08), 0.058);
     res = opU(res, vec2(drop * sMin, 10.0));
   }
@@ -872,14 +878,14 @@ void main() {
         coreCol = mix(coreCol, frostVeil, frostUp * 0.16);
         if (camDist < 24.0 && frostUp > 0.02) {
           float fGrain = smoothstep(0.75, 0.95, noise3(q * 36.0));
-          float fTwinkle = 0.42 + 0.58 * (sin(tAnim * 3.1 + noise3(q * 24.0) * 16.0) * 0.5 + 0.5);
+          float fTwinkle = 0.42 + 0.58 * (sin(tAnim * actorLoopRate(3.1) + noise3(q * 24.0) * 16.0) * 0.5 + 0.5);
           emissiveCol += vec3(0.78, 0.90, 1.0) * fGrain * fTwinkle * frostUp * (0.45 + 0.55 * velvet) * mix(0.36, 0.32, nightAmt);
         }
       }
       if (rig.auraBoost > 0.001) {
         // 별빛 비행 · 화이팅 충전 · 회오리 상승 · 유성 급강하 황금 에너지 림/오라 글로우
         float pulseSpd = (uWorldAnim == 17 || uWorldAnim == 21) ? 14.0 : 6.2;
-        float auraPulse = 0.88 + 0.14 * sin(tAnim * pulseSpd);
+        float auraPulse = 0.88 + 0.14 * sin(tAnim * actorLoopRate(pulseSpd));
 #ifdef ADMIRAL_CONSOLE_AURA
         coreCol += admiralStateAura(max(uAdmiralState, 0), 0) * (0.14 * rig.auraBoost + velvet * (0.72 * rig.auraBoost)) * auraPulse * (1.0 - eyeMask);
 #else
@@ -1136,9 +1142,9 @@ void main() {
           : (uCape == 2 ? vec3(0.42, 0.82, 0.54) : vec3(0.40, 0.50, 0.90));
         if (uCape == 4) {
           // 오로라 별빛 망토: 시안 → 딥 바이올렛 → 별빛 골드 주간/야간 고대비 흐르는 오로라 쉬머
-          float rawWave = 0.5 + 0.5 * sin(q.y * 5.6 + q.x * 3.4 - tAnim * 2.1 + sin(q.x * 5.8 + tAnim * 1.4) * 0.85);
+          float rawWave = 0.5 + 0.5 * sin(q.y * 5.6 + q.x * 3.4 - tAnim * actorLoopRate(2.1) + sin(q.x * 5.8 + tAnim * actorLoopRate(1.4)) * 0.85);
           float aurWave = smoothstep(0.14, 0.86, rawWave);
-          float aurGold = smoothstep(0.56, 0.96, 0.5 + 0.5 * cos(q.y * 4.6 - q.x * 3.8 + tAnim * 1.6));
+          float aurGold = smoothstep(0.56, 0.96, 0.5 + 0.5 * cos(q.y * 4.6 - q.x * 3.8 + tAnim * actorLoopRate(1.6)));
           vec3 aurCyan = vec3(0.08, 0.92, 0.98);
           vec3 aurViolet = vec3(0.46, 0.22, 0.94);
           vec3 aurStar = vec3(1.0, 0.88, 0.34);
@@ -1148,7 +1154,7 @@ void main() {
         }
 
         // 부드러운 천 드레이프 주름 음영 + 근접 직조 벨벳 결
-        float pleat = sin(capeV * 9.0 + sin(tAnim * 2.0 - capeU * 2.8) * 0.32) * smoothstep(0.08, 0.55, capeU);
+        float pleat = sin(capeV * 9.0 + sin(tAnim * actorLoopRate(2.0) - capeU * 2.8) * 0.32) * smoothstep(0.08, 0.55, capeU);
         float clothWrap = clamp(wrap + pleat * 0.08, 0.0, 1.0);
         float clothWeave = 1.0 + clothNap(vec3(capeV * 21.0, capeU * 18.0, 0.0), camDist) * 0.12;
         vec3 capeVelvet = toLinear(baseCloth) * (0.34 + 0.74 * clothWrap) * clothWeave
@@ -1180,13 +1186,13 @@ void main() {
         vec2 s1 = abs(vec2(abs(stP.x) - 0.172, stP.y - 0.068));
         float dSpark1 = min(max(s1.x * 2.6 + s1.y, s1.y * 0.65), max(s1.y * 2.6 + s1.x, s1.x * 0.65)) - 0.028;
         float aaSp1 = max(pxScale * 1.15, 0.0020);
-        float tw1 = 0.80 + 0.20 * sin(tAnim * 3.6 + 0.5);
+        float tw1 = 0.80 + 0.20 * sin(tAnim * actorLoopRate(3.6) + 0.5);
         float spark1 = (1.0 - smoothstep(-aaSp1, aaSp1, dSpark1)) * tw1;
 
         vec2 s2 = abs(vec2(abs(stP.x) - 0.186, stP.y + 0.088));
         float dSpark2 = min(max(s2.x * 2.6 + s2.y, s2.y * 0.65), max(s2.y * 2.6 + s2.x, s2.x * 0.65)) - 0.021;
         float aaSp2 = max(pxScale * 1.15, 0.0020);
-        float tw2 = 0.80 + 0.20 * sin(tAnim * 3.1 + 2.4);
+        float tw2 = 0.80 + 0.20 * sin(tAnim * actorLoopRate(3.1) + 2.4);
         float spark2 = (1.0 - smoothstep(-aaSp2, aaSp2, dSpark2)) * tw2;
 
         float sparks = clamp(spark1 + spark2, 0.0, 1.0) * backFace * ((uCape == 1) ? 0.45 : 0.92);
@@ -1203,7 +1209,7 @@ void main() {
       }
       else if (mId == 10) {
         // 부유 별빛 반짝임 입자 (제독 모자 없음 궤도 입자 + 물방울 몽글의 진주 공용, 호버 외곽선 제외)
-        float pulse = 0.92 + 0.12 * sin(tAnim * 3.4);
+        float pulse = 0.92 + 0.12 * sin(tAnim * actorLoopRate(3.4));
 #if ACTOR_KIND == 2
         vec3 moteBase = vec3(1.0, 0.90, 0.42);
 #else

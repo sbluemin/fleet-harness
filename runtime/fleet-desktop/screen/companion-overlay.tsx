@@ -227,22 +227,6 @@ function applyDocumentMeta(theme: "dark" | "light", locale: string): void {
   document.documentElement.setAttribute("lang", locale);
 }
 
-/**
- * 「가만히」(배터리 정지 포함)이고 「부드럽게 움직이기」가 꺼져 있으면 단체방 얼굴의 프레임 시트를
- * 10fps 경량 박자로 낮춘다. 숨쉬기와 눈 깜빡임은 그대로 남고 120fps 시트·rAF 정렬 부담만 걷어낸다.
- */
-function applyOverlayMotionPacing(prefs: CompanionBehaviorPreferences | undefined): void {
-  if (typeof document === "undefined") return;
-  const stepped = prefs?.motionMode === "still" && prefs.smoothMotion !== true;
-  if (stepped) {
-    document.documentElement.setAttribute("data-light-motion", "");
-    document.documentElement.setAttribute("data-avatar-pacing", "stepped");
-  } else {
-    document.documentElement.removeAttribute("data-light-motion");
-    document.documentElement.removeAttribute("data-avatar-pacing");
-  }
-}
-
 export function resolveCompanionOverlayBridge(): CompanionOverlayBridgeApi {
   const raw = (window as unknown as { readonly fleetDesktop?: unknown }).fleetDesktop;
   if (!isCompanionOverlayBridge(raw)) {
@@ -327,7 +311,6 @@ export function mountCompanionOverlayDocument(
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
   const initialVisible = showsAdmiral({ ...bootstrap, overlayVisible: bootstrap.overlayVisible !== false });
   applyDocumentMeta(initialTheme, initialLocale);
-  applyOverlayMotionPacing(bootstrap.preferences);
 
   // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
   void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
@@ -532,7 +515,6 @@ export function mountCompanionOverlayDocument(
   if (typeof bridge.on.companionStateChanged === "function") {
     cleanups.push(
       bridge.on.companionStateChanged((payload) => {
-        if (payload.preferences !== undefined) applyOverlayMotionPacing(payload.preferences);
         chatBehind = isChatBehind(payload);
         crew.followState(payload, chatBehind);
         flight = payload.avatarFlight ?? null;
@@ -668,7 +650,6 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionPreferencesChanged((payload) => {
         if (!isRecord(payload) || !isRecord(payload.preferences)) return;
         const prefs = payload.preferences as unknown as CompanionBehaviorPreferences;
-        applyOverlayMotionPacing(prefs);
         crew.update({
           behaviorPreferences: prefs,
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
