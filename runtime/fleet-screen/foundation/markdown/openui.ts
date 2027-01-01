@@ -163,15 +163,17 @@ export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydrator
     block.setAttribute("data-openui-state", card ? "rendered" : "fallback");
   }
 
+  const isHtmlElement = (value: unknown): value is HTMLElement =>
+    typeof value === "object" && value !== null && (value as { readonly nodeType?: unknown }).nodeType === 1;
   const observer = new MutationObserver((mutations) => {
     const touched = new Set<HTMLElement>();
     for (const mutation of mutations) {
       if (mutation.type === "attributes") {
-        if (mutation.target instanceof HTMLElement && mutation.target.matches(BLOCK_SELECTOR)) touched.add(mutation.target);
+        if (isHtmlElement(mutation.target) && mutation.target.matches(BLOCK_SELECTOR)) touched.add(mutation.target);
         continue;
       }
       for (const node of mutation.addedNodes) {
-        if (!(node instanceof HTMLElement)) continue;
+        if (!isHtmlElement(node)) continue;
         if (node.matches(BLOCK_SELECTOR)) touched.add(node);
         for (const block of node.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)) touched.add(block);
       }

@@ -6,8 +6,15 @@ export function bindChatLinkTooltip(root: HTMLElement): () => void {
   const view = doc.defaultView!;
   let close: (() => void) | undefined;
   function show(event: PointerEvent | FocusEvent) {
-    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-md-destination]") : null;
-    if (!link || !root.contains(link) || (event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) return;
+    const rawTarget = event.target as { readonly nodeType?: unknown } | null;
+    const link = rawTarget && typeof rawTarget === "object" && rawTarget.nodeType === 1
+      ? (rawTarget as unknown as Element).closest<HTMLAnchorElement>("a[data-md-destination]")
+      : null;
+    const rawRelated = event.relatedTarget as { readonly nodeType?: unknown } | null;
+    const relatedNode = rawRelated && typeof rawRelated === "object" && typeof rawRelated.nodeType === "number"
+      ? (rawRelated as unknown as Node)
+      : null;
+    if (!link || !root.contains(link) || (relatedNode !== null && link.contains(relatedNode))) return;
     if (event.type === "focusin" && !link.matches(":focus-visible")) return;
     if ("pointerType" in event && (event.pointerType === "touch" || (link === doc.activeElement && link.hasAttribute("aria-describedby")))) return;
     active.get(doc)?.();

@@ -105,7 +105,7 @@ export interface CompanionPrefs {
   /** 사람이 제독을 숨겨 두었다. 앱을 다시 켜거나 업데이트로 재시작해도 유지한다. */
   readonly snoozed?: boolean;
   /** 바탕화면에 꺼내 둔 사령관과 단체방, 그 자리. */
-  readonly commodores?: readonly Pick<CompanionOutCommodore, "connectionId" | "commodoreId" | "position">[];
+  readonly commodores?: readonly (Pick<CompanionOutCommodore, "connectionId" | "commodoreId" | "position"> & { readonly placedByUser?: boolean })[];
   /** 바탕화면의 세 칸 가운데 고정해 둔 것. 없으면 처음 값이다. */
   readonly deskPins?: CompanionDeskPins;
   readonly enabled: boolean;
@@ -259,7 +259,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   const commodores = Array.isArray(record.commodores) ? record.commodores.flatMap((entry: unknown) => {
     if (!isRecord(entry) || !isValidConnectionId(entry.connectionId) || !isValidCompanionOutId(entry.commodoreId)) return [];
     const at = parsePosition(entry.position);
-    return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at }] : [];
+    return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at, ...(entry.placedByUser === true ? { placedByUser: true } : {}) }] : [];
   }) : [];
   const pins = record.deskPins;
   const deskPins = isRecord(pins) && typeof pins.left === "boolean" && typeof pins.center === "boolean" && typeof pins.right === "boolean"

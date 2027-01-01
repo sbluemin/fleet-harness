@@ -50,6 +50,7 @@ interface Attachment {
   id: string;
   url: string;
   node: Group;
+  model?: Group;
   x: number;
   y: number;
   top: number;
@@ -133,6 +134,7 @@ export class PropAttachments {
         model.scale.multiplyScalar(prop.scale ?? 1);
         if (prop.offset) model.position.fromArray(prop.offset);
         item.finish = applyPropFinish(model, id, item.style?.level ?? 1, item.style?.color ?? 0);
+        item.model = model;
         node.add(model);
         const bounds = item.bounds.setFromObject(model);
         const shape = bounds.clone();
@@ -142,7 +144,6 @@ export class PropAttachments {
             : prop.rest * (prop.scale ?? 1) + (prop.offset?.[1] ?? 0));
           item.width = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
         }
-        if (item.style?.level === 3) bounds.expandByScalar(slot === "buddy" ? .14 : .09);
         // Effects never move the head line or the label. They only widen what a small canvas must keep.
         item.effect = createPropEffect(prop, shape, signature);
         if (item.effect) {
@@ -261,7 +262,16 @@ export class PropAttachments {
       if (!item.ready) continue;
       if (slot === "trail") {
         for (const step of this.steps) project(step.node, item.bounds);
-      } else project(item.node, item.bounds);
+      } else if (item.model) {
+        item.model.traverseVisible(child => {
+          if (!(child instanceof Mesh)) return;
+          if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+          if (child.geometry.boundingBox) project(child, child.geometry.boundingBox);
+        });
+        if (item.effect) project(item.node, item.effect.bounds);
+      } else {
+        project(item.node, item.bounds);
+      }
     }
   }
 

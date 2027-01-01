@@ -41,7 +41,10 @@ export function createChatFileLinkPorts(target: ObjectiveFileTarget | CommodoreF
     onActivate: (kind, data, event) => {
       if (kind !== "file" || !data.path) return;
       // 포인터가 링크에 포커스를 주지 않는 브라우저에서도 미리보기의 복귀점을 남긴다.
-      const element = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
+      const rawTarget = event.target as { readonly nodeType?: unknown; readonly parentElement?: Element | null } | null;
+      const element = rawTarget && typeof rawTarget === "object"
+        ? (rawTarget.nodeType === 1 ? (rawTarget as unknown as Element) : typeof rawTarget.nodeType === "number" ? rawTarget.parentElement ?? null : null)
+        : null;
       element?.closest<HTMLElement>("a[data-md-link-kind]")?.focus({ preventScroll: true });
       show(null);
       const location = {

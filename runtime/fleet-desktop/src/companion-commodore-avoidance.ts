@@ -12,6 +12,53 @@ const INITIAL_SLOT_PADDING_PX = 40;
 const FALLBACK_LEFT_SLOTS: readonly CompanionSavedPosition[] = [0.085, 0.22].flatMap((xRatio) =>
   [0.74, 0.61, 0.48, 0.35, 0.22].map((yRatio) => ({ xRatio, yRatio })),
 );
+const DEFAULT_VERTICAL_STEP_RATIO = 0.13;
+const DEFAULT_HORIZONTAL_MARGIN_RATIO = 0.085;
+/** 사령관 머리 위 모자(1.65x)와 바로 위 단체방 발밑(0.8x)이 겹치지 않는 최소 세로 간격 배수. */
+const MIN_VERTICAL_STEP_FACTOR = 2.55;
+/** 같은 높이의 옆 열 캐릭터·단체방(1.71x + 칩)이 겹치지 않는 최소 가로 간격 배수. */
+const MIN_HORIZONTAL_STEP_FACTOR = 2.25;
+
+/** 작업 영역과 캐릭터 크기에 맞춰 서로 겹치지 않는 기본 자리 목록을 계산한다. */
+export function buildCommodoreSlots(
+  workArea: CompanionWorkArea,
+  actorSizePx: number | undefined,
+  side: "right" | "left" = "right",
+): readonly CompanionSavedPosition[] {
+  const width = Math.max(120, workArea.width);
+  const height = Math.max(120, workArea.height);
+  if (actorSizePx === undefined || !Number.isFinite(actorSizePx) || actorSizePx <= 0) {
+    return side === "left"
+      ? FALLBACK_LEFT_SLOTS
+      : [0.915, 0.58].flatMap((xRatio) => [0.74, 0.61, 0.48, 0.35, 0.22].map((yRatio) => ({ xRatio, yRatio })));
+  }
+  const stepY = Math.max(DEFAULT_VERTICAL_STEP_RATIO, (actorSizePx * MIN_VERTICAL_STEP_FACTOR) / height);
+  // 발 기준 좌표: 아래(작업 표시줄 여백 + 제독 자리)에서 위(모자·단체방 상단 여백)로 쌓는다.
+  const minYRatio = Math.min(0.45, Math.max(0.18, (actorSizePx * 1.7 + 12) / height));
+  const maxYRatio = Math.max(minYRatio, Math.min(0.74, (height - Math.max(78, actorSizePx * 0.9 + 16)) / height));
+  const yRatios: number[] = [];
+  for (let y = maxYRatio; y >= minYRatio - 0.001; y -= stepY) {
+    yRatios.push(Number(y.toFixed(4)));
+  }
+  if (yRatios.length === 0) yRatios.push(0.61);
+
+  const edgeXRatio = Math.min(0.35, Math.max(DEFAULT_HORIZONTAL_MARGIN_RATIO, (actorSizePx * 0.95 + 12) / width));
+  const stepX = Math.max(0.135, (actorSizePx * MIN_HORIZONTAL_STEP_FACTOR) / width);
+  const xRatios: number[] = [];
+  if (side === "right") {
+    const startX = Math.max(edgeXRatio, 1 - edgeXRatio);
+    for (let x = startX; x >= edgeXRatio - 0.001 && xRatios.length < 4; x -= stepX) {
+      xRatios.push(Number(x.toFixed(4)));
+    }
+  } else {
+    const maxX = Math.min(0.45, 1 - edgeXRatio);
+    for (let x = edgeXRatio; x <= maxX + 0.001 && xRatios.length < 3; x += stepX) {
+      xRatios.push(Number(x.toFixed(4)));
+    }
+  }
+  if (xRatios.length === 0) xRatios.push(side === "right" ? 0.915 : 0.085);
+  return xRatios.flatMap((xRatio) => yRatios.map((yRatio) => ({ xRatio, yRatio })));
+}
 
 export interface ConsoleObstacleWindowLike {
   isDestroyed(): boolean;
@@ -83,16 +130,23 @@ export function pickFreeCommodorePosition(
   taken: readonly CompanionSavedPosition[],
   workArea: CompanionWorkArea,
   obstacle: CompanionBounds | null,
+  actorSizePx?: number,
 ): CompanionSavedPosition {
+  const width = Math.max(120, workArea.width);
+  const height = Math.max(120, workArea.height);
+  const minDx = actorSizePx ? Math.max(0.06, (actorSizePx * 1.9) / width) : 0.06;
+  const minDy = actorSizePx ? Math.max(0.1, (actorSizePx * 2.25) / height) : 0.1;
+  const primarySlots = actorSizePx ? buildCommodoreSlots(workArea, actorSizePx, "right") : slots;
+  const fallbackSlots = actorSizePx ? buildCommodoreSlots(workArea, actorSizePx, "left") : FALLBACK_LEFT_SLOTS;
   const isFree = (slot: CompanionSavedPosition): boolean =>
-    !taken.some((at) => Math.abs(at.xRatio - slot.xRatio) < 0.06 && Math.abs(at.yRatio - slot.yRatio) < 0.1);
+    !taken.some((at) => Math.abs(at.xRatio - slot.xRatio) < minDx && Math.abs(at.yRatio - slot.yRatio) < minDy);
   if (obstacle) {
-    const clearPrimary = slots.find((slot) => isFree(slot) && !isSlotCoveredByObstacle(slot, workArea, obstacle));
+    const clearPrimary = primarySlots.find((slot) => isFree(slot) && !isSlotCoveredByObstacle(slot, workArea, obstacle));
     if (clearPrimary) return clearPrimary;
-    const clearFallback = FALLBACK_LEFT_SLOTS.find((slot) => isFree(slot) && !isSlotCoveredByObstacle(slot, workArea, obstacle));
+    const clearFallback = fallbackSlots.find((slot) => isFree(slot) && !isSlotCoveredByObstacle(slot, workArea, obstacle));
     if (clearFallback) return clearFallback;
   }
-  return slots.find(isFree) ?? slots[0]!;
+  return primarySlots.find(isFree) ?? fallbackSlots.find(isFree) ?? primarySlots[0]!;
 }
 
 /**

@@ -67,7 +67,7 @@ function parseExternalHttpUrl(rawHref: string | null | undefined): string | null
 
 /** 카드 밖으로 펼치는 것들. 창은 이만큼을 더 누를 수 있게 둔다. */
 const BESIDE = ".companion-admiral-ways[data-open]";
-const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, .console-area-popup-root > *, ${BESIDE}`;
+const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, ${BESIDE}`;
 
 const actualSize = (): number => 1;
 
@@ -105,6 +105,15 @@ function useQuickOverflow(
         top = Math.max(top, card.top - box.top);
         bottom = Math.max(bottom, box.bottom - card.bottom);
         if (!element.matches(BESIDE)) continue;
+        right = Math.max(right, box.right - card.right);
+        left = Math.max(left, card.left - box.left);
+      }
+      const popupRoot = shell.querySelector<HTMLElement>(":scope > .console-area-popup-root");
+      for (const element of popupSurfaces(popupRoot)) {
+        const box = element.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) continue;
+        top = Math.max(top, card.top - box.top);
+        bottom = Math.max(bottom, box.bottom - card.bottom);
         right = Math.max(right, box.right - card.right);
         left = Math.max(left, card.left - box.left);
       }
@@ -234,10 +243,13 @@ function useQuickOverflow(
       attributes: true,
       attributeFilter: ["class", "style", "data-open", "data-exiting", "data-placement", "data-side", "data-quick-question-travel", "data-quick-sweep"],
     });
-    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
+    const ResizeObserverCtor = quickWin.ResizeObserver ?? (typeof ResizeObserver !== "undefined" ? ResizeObserver : undefined);
+    const sizes = typeof ResizeObserverCtor === "function" ? new ResizeObserverCtor(later) : null;
     sizes?.observe(shell);
     const bubbleStack = shell.querySelector<HTMLElement>("[data-testid='companion-quick-bubbles']");
     if (bubbleStack) sizes?.observe(bubbleStack);
+    const popupRoot = shell.querySelector<HTMLElement>(":scope > .console-area-popup-root");
+    if (popupRoot) sizes?.observe(popupRoot);
     shell.addEventListener("animationend", later, true);
     shell.addEventListener("transitionend", later, true);
     shell.addEventListener("fleet-quick-bubbles-settled", later, true);
@@ -428,7 +440,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const onDesk = desk !== null;
   /** 퀵 입력과 갑판에서는 메뉴와 좌표가 그 카드를, 그 밖에는 콘솔 화면(또는 열린 가운데 칸)을 기준으로 선다. */
   const onCard = !desk?.center && (ui.form === "quick" || ui.form === "deck" || (!onDesk && ui.form === "away"));
-  useLayoutEffect(() => bindConsoleAreaPopupRoot(onCard ? popupRootRef.current : consolePopupRoot), [consolePopupRoot, onCard]);
+  const popupOnCard = onCard || (concurrentQuick && portalQuickHost !== null);
+  useLayoutEffect(() => bindConsoleAreaPopupRoot(popupOnCard ? popupRootRef.current : consolePopupRoot), [consolePopupRoot, popupOnCard, quickRoot]);
   // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
   useLayoutEffect(() => bindConsoleAreaElement(onCard ? shellRef.current : consoleRef.current), [onCard, ui.form]);
   const quick = ui.form === "quick" || concurrentQuick;
@@ -493,7 +506,10 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   // 연결 안내에는 높이를 재는 입력창이 없다. 기본 카드로도 그리기 완료를 알려 지난 대화가 드러나지 않게 한다.
   const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
   const portalingQuick = ui.form === "chat" && portalQuickHost !== null;
-  useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize, portalingQuick ? portalQuickHost : null);
+  const quickWin = shellRef.current?.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  const maxCardDip = quickWin && quickWin.innerHeight > 48 ? Math.floor(quickWin.innerHeight * zoom) - 24 : heightDip;
+  const heightMatched = ui.card.height === heightDip || (heightDip >= maxCardDip && ui.card.height >= maxCardDip - 2);
+  useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && heightMatched, onQuickSize, portalingQuick ? portalQuickHost : null);
   const placed = (open || quick) && (!quick || (heightDip > 0 && ui.measured));
   // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
   const [placing, setPlacing] = useState(true);

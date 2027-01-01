@@ -101,6 +101,8 @@ const DECK_RIM = 28;
 /** 꺼낸 사령관이나 단체방 하나. */
 interface OutCommodore extends CompanionCommodoreRef {
   position: CompanionSavedPosition;
+  /** 사람이 직접 끌어 옮긴 자리인가. 자동 배치된 캐릭터만 크기 변경 시 겹침을 피하도록 다시 띄운다. */
+  placedByUser: boolean;
   /** 퀵 입력을 쓰지 않는 동안 곁에 남은 말. */
   words: AdmiralTalk["words"];
   flight: CompanionAvatarFlight | null;
@@ -562,8 +564,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let legacySmoothMotion = prefs.legacySmoothMotion === true;
   let motion: ConsoleMotionLevel = deps.initialMotion ?? (legacySmoothMotion ? "smooth" : DEFAULT_CONSOLE_MOTION_LEVEL);
   const outCommodores = new Map<string, OutCommodore>();
-  for (const { connectionId, commodoreId, position } of prefs.commodores ?? []) {
-    const out: OutCommodore = { connectionId, commodoreId, position, words: null, flight: null, away: true, reached: false, timer: null };
+  for (const { connectionId, commodoreId, position, placedByUser } of prefs.commodores ?? []) {
+    const out: OutCommodore = { connectionId, commodoreId, position, placedByUser: placedByUser === true, words: null, flight: null, away: true, reached: false, timer: null };
     outCommodores.set(commodoreKey(out), out);
   }
   let commodoreSeq = 0;
@@ -578,7 +580,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deps.store.save({
       enabled,
       ...(outCommodores.size > 0 ? {
-        commodores: [...outCommodores.values()].map(({ connectionId, commodoreId, position }) => ({ connectionId, commodoreId, position })),
+        commodores: [...outCommodores.values()].map(({ connectionId, commodoreId, position, placedByUser }) => ({
+          connectionId,
+          commodoreId,
+          position,
+          ...(placedByUser ? { placedByUser: true } : {}),
+        })),
       } : {}),
       ...(snoozed ? { snoozed: true } : {}),
       ...(deskPins ? { deskPins } : {}),
@@ -1986,28 +1993,37 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatVeilTimer !== null) clearTimeout(chatVeilTimer);
     window.setOpacity?.(0);
     chatVeilSeq += 1;
-    chatVeilTimer = setTimeout(unveilChat, CHAT_READY_TIMEOUT_MS);
+    chatVeilTimer = setTimeout(() => unveilChat(true), CHAT_READY_TIMEOUT_MS);
   };
 
-  const unveilChat = (): void => {
-    if (chatVeilTimer === null || (talk.form === "quick" && quickStage === "waiting")) return;
+  const unveilChat = (force = false): void => {
+    if (chatVeilTimer === null || (!force && talk.form === "quick" && quickStage === "waiting")) return;
     clearTimeout(chatVeilTimer);
     chatVeilTimer = null;
+    if (force && talk.form === "quick" && quickStage === "waiting") {
+      cancelQuickShow();
+      quickStage = "shown";
+    }
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.setOpacity?.(1);
-    if (talk.form === "deck" || talk.form === "chat") emitStateChanged();
+    if (talk.form === "deck" || talk.form === "chat" || (force && talk.form === "quick")) emitStateChanged();
     else if (talk.form === "away" && panelStays()) emitChatTargetChanged();
   };
 
   const veilQuickPanel = (panel: CompanionPanelLike): void => {
     if (quickPanelVeilTimer !== null) clearTimeout(quickPanelVeilTimer);
     panel.setOpacity?.(0);
-    quickPanelVeilTimer = setTimeout(unveilQuickPanel, CHAT_READY_TIMEOUT_MS);
+    quickPanelVeilTimer = setTimeout(() => unveilQuickPanel(true), CHAT_READY_TIMEOUT_MS);
   };
 
-  const unveilQuickPanel = (): void => {
-    if (quickPanelVeilTimer === null || (overlayQuick !== null && quickStage === "waiting")) return;
+  const unveilQuickPanel = (force = false): void => {
+    if (quickPanelVeilTimer === null || (!force && overlayQuick !== null && quickStage === "waiting")) return;
     clearTimeout(quickPanelVeilTimer);
     quickPanelVeilTimer = null;
+    if (force && overlayQuick !== null && quickStage === "waiting") {
+      cancelQuickShow();
+      quickStage = "shown";
+      emitStateChanged();
+    }
     if (screen && !screen.panel.isDestroyed()) screen.panel.setOpacity?.(1);
   };
 
@@ -3536,11 +3552,36 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitStateChanged();
   };
 
+  /** 현재 작업 영역과 크기 설정에 따른 캐릭터 높이(DIP). `resolveCompanionActorSizePx`와 같은 규칙을 따른다. */
+  const resolveActorSizePx = (sizeSetting = behaviorPreferences.actorSize): number => {
+    const shortEdge = Math.min(Math.max(120, workArea.width), Math.max(120, workArea.height));
+    const maxPx = Math.max(32, Math.min(112, Math.floor(shortEdge * 0.16)));
+    if (sizeSetting === "auto") return Math.max(32, Math.min(45, Math.round(shortEdge * 0.044)));
+    return Math.max(32, Math.min(maxPx, sizeSetting));
+  };
+
   /** 아무도 처음 서지 않은 자리. 콘솔 창과 겹치지 않는 자리를 우선 고르고, 다 찼으면 첫 자리를 다시 쓴다. */
-  const freeCommodorePosition = (): CompanionSavedPosition => {
-    const taken = [...outCommodores.values()].map(({ position }) => position);
+  const freeCommodorePosition = (
+    extraTaken: readonly CompanionSavedPosition[] = [],
+    actorSizePx = resolveActorSizePx(),
+  ): CompanionSavedPosition => {
+    const taken = [...extraTaken];
     if (lastAdmiralAnchor) taken.push({ xRatio: lastAdmiralAnchor.x / workArea.width, yRatio: lastAdmiralAnchor.y / workArea.height });
-    return pickFreeCommodorePosition(COMMODORE_SLOTS, taken, workArea, currentConsoleObstacle());
+    return pickFreeCommodorePosition(COMMODORE_SLOTS, taken, workArea, currentConsoleObstacle(), actorSizePx);
+  };
+
+  /** 사람이 직접 옮기지 않은 사령관·단체방의 기본 자리를 새 크기에 맞게 다시 벌린다. */
+  const respaceAutoCommodores = (actorSizePx: number): void => {
+    const autoList = [...outCommodores.values()].filter((out) => !out.placedByUser);
+    if (autoList.length === 0) return;
+    const taken: CompanionSavedPosition[] = [...outCommodores.values()]
+      .filter((out) => out.placedByUser)
+      .map(({ position }) => position);
+    for (const out of autoList) {
+      const nextPos = freeCommodorePosition(taken, actorSizePx);
+      out.position = nextPos;
+      taken.push(nextPos);
+    }
   };
 
   /** 바탕화면에 설 이가 없으면 창을 거둔다. 꺼낸 사령관이 있으면 창은 남고 제독만 내려간다. */
@@ -3697,12 +3738,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         nextBatteryStillOverride = true;
       }
 
+      const actorSizeChanged = next.actorSize !== behaviorPreferences.actorSize;
       const hideOnFullScreenChanged = next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen;
       const overrideChanged = nextBatteryStillOverride !== batteryStillOverride;
       if (!changed && !overrideChanged) return currentState();
 
       behaviorPreferences = next;
       batteryStillOverride = nextBatteryStillOverride;
+      if (actorSizeChanged) {
+        respaceAutoCommodores(resolveActorSizePx(next.actorSize));
+      }
       if (changed) {
         savePrefs();
       }
@@ -4084,7 +4129,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
         const full = companionRoomId(commodoreId) === null && [...outCommodores.values()].filter((out) => companionRoomId(out.commodoreId) === null).length >= MAX_OUT_COMMODORES;
         if (full || resolveAllowedConnectionId(connectionId) === null) return { ok: true };
-        const out: OutCommodore = { connectionId, commodoreId, position: freeCommodorePosition(), words: null, flight: null, away: from === null, reached: true, timer: null };
+        const out: OutCommodore = {
+          connectionId,
+          commodoreId,
+          position: freeCommodorePosition([...outCommodores.values()].map(({ position }) => position)),
+          placedByUser: false,
+          words: null,
+          flight: null,
+          away: from === null,
+          reached: true,
+          timer: null,
+        };
         outCommodores.set(key, out);
         savePrefs();
         if (!sessionActive) startSession();
@@ -4446,6 +4501,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         const out = outCommodores.get(commodoreKey(commodore));
         if (!out) return { ok: true };
         out.position = next;
+        out.placedByUser = true;
         savePrefs();
         return { ok: true };
       }

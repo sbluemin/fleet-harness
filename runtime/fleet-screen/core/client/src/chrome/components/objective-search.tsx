@@ -3,7 +3,9 @@ import { useSidebarPlacement } from "../../../../../features/workbench/client/si
 import { commodoreSectionName } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
+import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import {
+  isDomHTMLElement,
   PopupPortal,
   usePopupDismiss,
   usePopupFocus,
@@ -395,7 +397,9 @@ function Palette({
       return;
     }
     lastPointerRef.current = null;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const activeDoc = getConsoleAreaPopupRoot()?.ownerDocument ?? document;
+    const rawOpener = activeDoc.activeElement ?? document.activeElement;
+    const opener = isDomHTMLElement(rawOpener) ? rawOpener : null;
     // 검색과 함께 사라지는 메뉴 항목 대신 남아 있는 앰블럼으로 돌아간다.
     previousFocusRef.current = opener?.closest("#sidebar-emblem-menu")
       ? document.querySelector<HTMLElement>('[aria-controls="sidebar-emblem-menu"]')

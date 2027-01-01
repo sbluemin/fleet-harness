@@ -16,7 +16,10 @@ export function bindMarkdownLinkActivation(
     if (event.defaultPrevented) return;
     if (event.type === "keydown" && (event as KeyboardEvent).key !== "Enter") return;
     if (event.type === "click" && (event as MouseEvent).button !== 0) return;
-    const element = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
+    const rawTarget = event.target as { readonly nodeType?: unknown; readonly parentElement?: Element | null } | null;
+    const element = rawTarget && typeof rawTarget === "object"
+      ? (rawTarget.nodeType === 1 ? (rawTarget as unknown as Element) : typeof rawTarget.nodeType === "number" ? rawTarget.parentElement ?? null : null)
+      : null;
     const link = element?.closest<HTMLAnchorElement>("a[data-md-link-kind]");
     if (!link || !container.contains(link)) return;
     const kind = link.dataset.mdLinkKind ?? "";
