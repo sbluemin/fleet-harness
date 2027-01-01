@@ -451,6 +451,7 @@ export interface CompanionRoamSimulation {
   nextRestDelayMs(): number | null;
   isHovered(): boolean;
   isDragging(): boolean;
+  hasActor(): boolean;
   getPose(): CompanionActorPoseState | null;
   getSafeBounds(): SafeRoamBounds;
   /** 지금 제독의 상태를 떠 둔다. 앞을 미리 그리고 돌아올 때 쓴다. */
@@ -1305,6 +1306,10 @@ export function createCompanionRoamSimulation(
 
     isDragging() {
       return admiral?.dragging === true;
+    },
+
+    hasActor() {
+      return admiral !== null;
     },
 
     getPose() {
