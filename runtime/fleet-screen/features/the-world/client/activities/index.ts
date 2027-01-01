@@ -11,6 +11,7 @@ import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { canyonGlideActivity } from "./canyon-glide/index.js";
 import { constellationActivity } from "./constellation/index.js";
+import { festivalActivity } from "./festival/index.js";
 import { forestSwingActivity } from "./forest-swing/index.js";
 import { galleryAt } from "./gallery/index.js";
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
@@ -27,6 +28,7 @@ import { seasonGatheringActivities } from "./season-gathering/index.js";
 import { shellSnackShareActivity } from "./shell-snack-share/index.js";
 import { snowmanActivity } from "./snowman/index.js";
 import { soundBottlesActivity } from "./sound-bottles/index.js";
+import { starTrailActivity } from "./star-trail/index.js";
 import { steleStoryActivity } from "./stele-story/index.js";
 import { stoneSkipActivity } from "./stone-skip/index.js";
 import { stoneTowerActivity } from "./stone-tower/index.js";
@@ -43,12 +45,14 @@ import { wetlandDragonboatActivity } from "./wetland-dragonboat/index.js";
  */
 export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   scenicSeatActivity,
+  festivalActivity,
   ...seasonGatheringActivities,
   onsenBathActivity,
   shellSnackShareActivity,
   wetlandBoatActivity,
   wetlandDragonboatActivity,
   steleStoryActivity,
+  starTrailActivity,
   canyonEchoActivity,
   canyonGlideActivity,
   angelRingsActivity,

@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
+import { STAR_RECORD } from "../star-trail/chapters.js";
+import { visitShard } from "../star-trail/travel.js";
 import { WorldIcon } from "../../surfaces/world-icons.js";
 import {
   STELE_CHAPTERS,
@@ -194,6 +196,12 @@ export function SteleStoryOverlay({
       {showCompleteTale ? (
         <div className="the-world-stele-complete">
           <p className="the-world-stele-epilogue">{pickSteleText(STELE_EPILOGUE.body, locale)}</p>
+          <button type="button" className="the-world-stele-action" onClick={() => {
+            onClose();
+            visitShard(records[STAR_RECORD] ?? 0);
+          }}>
+            {locale === "ko" ? "뒷이야기 · 여덟 지역의 별 조각" : "Continue the tale · Eight star fragments"}
+          </button>
           <ol className="the-world-stele-full-list">
             {STELE_CHAPTERS.map((item) => (
               <li key={item.slug} className="the-world-stele-full-item">

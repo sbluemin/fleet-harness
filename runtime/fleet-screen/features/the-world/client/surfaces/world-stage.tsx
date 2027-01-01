@@ -81,6 +81,7 @@ import { relayId } from "../activities/village/relay-race.js";
 import { ANGEL_RINGS_ID } from "../activities/angel-rings/course.js";
 import { ringEntryName } from "../activities/angel-rings/index.js";
 import { WorldActivityHost } from "../activities/activity-host.js";
+import { festivalSky, nightSky } from "../activities/festival/calendar.js";
 import { challengeScreen, useChallengeRun } from "../activities/use-challenge-run.js";
 import type { ResolvedActivitySeatAction } from "../activities/activity-registry.js";
 import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
@@ -4195,7 +4196,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   challengeControlsRef.current = challenge.controls;
   challengeRunningRef.current = challenge.run !== null;
   leaveChallengeRef.current = challenge.leave;
-  if (challengeSky !== challenge.atmosphere) setChallengeSky(challenge.atmosphere);
+  const storySky = activeActivitySession?.activityId === "star-trail" && activeActivitySession.payload === "finale" ? nightSky : undefined;
+  const sceneSky = activeActivitySession?.activityId === "festival" ? festivalSky(activeActivitySession.payload) : storySky ?? challenge.atmosphere;
+  if (challengeSky !== sceneSky) setChallengeSky(sceneSky);
 
   const handleInteractActivity = useCallback(() => {
     const resolved = nearActivitySpotRef.current;
