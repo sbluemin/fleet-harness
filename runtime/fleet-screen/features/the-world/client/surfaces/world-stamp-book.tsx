@@ -12,6 +12,7 @@ import {
   type WorldUnlockableCosmeticKind,
 } from "../world-store.js";
 import { WORLD_PROP_SETS } from "../props/index.js";
+import { WorldPlayBook, type PlayBookProps } from "./world-play-book.js";
 import { WorldCollection, type CollectionActions, type CollectionPage } from "./world-collection.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { useWorldPanelDismiss } from "./world-panel-controls.js";
@@ -31,10 +32,11 @@ export type WorldFishId = (typeof WORLD_FISH_IDS)[number];
 
 export type WorldFishRarity = "common" | "rare" | "legendary";
 
-export type WorldStampBookTab = "stamps" | "fish" | CollectionPage;
+export type WorldStampBookTab = "stamps" | "fish" | "play" | CollectionPage;
 
 export interface WorldStampBookProps {
   readonly collection: CollectionActions;
+  readonly play?: PlayBookProps | undefined;
   readonly open: boolean;
   readonly unlockedStamps: readonly WorldStampId[];
   readonly caughtFishCounts?: Readonly<Record<string, number>> | undefined;
@@ -213,6 +215,7 @@ const REWARD_MILESTONES: readonly {
 
 export const WorldStampBook = memo(function WorldStampBook({
   collection,
+  play,
   open,
   unlockedStamps,
   caughtFishCounts = {},
@@ -321,6 +324,12 @@ export const WorldStampBook = memo(function WorldStampBook({
             <WorldIcon name="sparkle" size={13} tone={activeTab === "fish" ? "amber" : "teal"} />
             <span>{t("theWorld.fishing.tabFish", { count: discoveredFish, total: totalFish })}</span>
           </button>
+          {play && <button type="button" role="tab" aria-selected={activeTab === "play"}
+            className={`the-world-stamp-tab${activeTab === "play" ? " is-active" : ""}`}
+            onClick={() => { playDistrictHover(); setActiveTab("play"); }}>
+            <WorldIcon name="flag" size={14} tone={activeTab === "play" ? "amber" : "teal"} />
+            <span>{locale === "en" ? "Play" : "놀이"}</span>
+          </button>}
           {WORLD_PROP_SETS.length > 0 && (["catalog", "workshop"] as const).map(page => (
             <button type="button" role="tab" key={page} aria-selected={page === activeTab}
               className={`the-world-stamp-tab${activeTab === page ? " is-active" : ""}`}
@@ -331,7 +340,9 @@ export const WorldStampBook = memo(function WorldStampBook({
           ))}
         </div>
 
-        {showProps ? (
+        {activeTab === "play" && play ? (
+          <WorldPlayBook {...play} />
+        ) : showProps ? (
           <WorldCollection {...collection} locale={locale} page={activeTab} changePage={setActiveTab} />
         ) : activeTab === "stamps" ? (
           <div className="the-world-panel-body the-world-stamp-body">

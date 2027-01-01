@@ -1,5 +1,5 @@
 .the-world-stamp-book.has-props .the-world-stamp-tabs {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
 }
 .the-world-stamp-book.has-props .the-world-stamp-tab {
   padding-inline: 4px;
@@ -520,4 +520,29 @@
   .the-world-bag-list button { min-height: 46px; }
   .the-world-bag-list strong { gap: 5px; }
   .the-world-collection[data-workshop=true] .the-world-collection-page { max-height: 230px; }
+}
+
+.the-world-play-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 266px), 1fr));
+  gap: var(--space-2);
+}
+.the-world-play-list button {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-divider, var(--surface-rim));
+  background: transparent;
+  color: var(--world-hud-ink-muted, var(--text-secondary));
+  font: var(--weight-medium) var(--t-sm)/1.5 var(--font-ui);
+  cursor: pointer;
+}
+.the-world-play-list strong {
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  margin-inline-end: auto;
+}
+.the-world-play-list button:is(:hover, :focus-visible) {
+  background: var(--world-read-chip-hover, var(--wash-hover));
 }

@@ -608,6 +608,8 @@ export function selectNearbyCompanions(
 export interface WorldActivityDefinition {
   readonly id: string;
   readonly challenge?: WorldChallengeDefinition | undefined;
+  /** 항해 수첩에서 첫 정적 자리로 안내한다. 도전은 자동으로 실린다. */
+  readonly notebook?: { readonly name: ActivityLocalizedText; readonly icon?: WorldIconName | undefined; readonly requires?: string } | undefined;
   /** 동행 사령관이 필요한 놀이만 적는다. */
   readonly companions?: WorldActivityCompanionNeed | undefined;
   readonly spots?: readonly WorldActivitySpot[] | undefined;

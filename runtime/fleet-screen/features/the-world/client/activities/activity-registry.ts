@@ -26,7 +26,15 @@ export interface ResolvedActivitySeatAction {
   readonly action: WorldActivitySeatAction;
 }
 
+export interface NotebookActivity {
+  readonly id: string;
+  readonly entry: NonNullable<WorldActivityDefinition["notebook"]>;
+  readonly destination?: ResolvedWorldActivitySpot | undefined;
+  readonly challenge: boolean;
+}
+
 export interface WorldActivityRegistry {
+  readonly notebook: readonly NotebookActivity[];
   readonly activities: readonly WorldActivityDefinition[];
   readonly byId: ReadonlyMap<string, WorldActivityDefinition>;
   readonly staticSpots: readonly ResolvedWorldActivitySpot[];
@@ -49,6 +57,7 @@ export interface WorldActivityRegistry {
 export function createWorldActivityRegistry(
   activities: readonly WorldActivityDefinition[],
 ): WorldActivityRegistry {
+  const notebook: NotebookActivity[] = [];
   const byId = new Map<string, WorldActivityDefinition>();
   const staticSpots: ResolvedWorldActivitySpot[] = [];
   const dynamicActivities: WorldActivityDefinition[] = [];
@@ -74,6 +83,11 @@ export function createWorldActivityRegistry(
         });
       }
     }
+    const entry = act.notebook ?? act.challenge;
+    if (entry) {
+      const destination = staticSpots.find(s => s.activityId === act.id);
+      if (destination || act.challenge) notebook.push({ id: act.id, entry, destination, challenge: !!act.challenge });
+    }
     if (act.getDynamicSpots) {
       dynamicActivities.push(act);
     }
@@ -95,6 +109,7 @@ export function createWorldActivityRegistry(
 
   return {
     activities,
+    notebook,
     byId,
     staticSpots,
     ambientSounds,
