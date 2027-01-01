@@ -8,6 +8,7 @@
 .companion-chat-shell.companion-chat-card[data-form="desk"] {
   /* 창 버튼은 콘솔 창에만 있다. */
   --titlebar-leading-width: 0px;
+  --titlebar-leading-height: 0px;
   --titlebar-trailing-width: 0px;
   --titlebar-trailing-height: 0px;
   /* 떠 있는 대화상자가 바탕화면 전체를 어둡게 하지 않는다. */
@@ -59,7 +60,7 @@
   box-shadow: var(--desk-side-shadow);
 }
 
-/* 안쪽 가장자리의 밝은 선. 내용이 덮지 않게 위에 그린다. */
+/* 안쪽 가장자리의 밝은 선. 내용이 덮지 않게 위에 그리고, 화면 끝에 붙은 변의 선은 칸 밖으로 밀어 숨긴다. */
 .console-body[data-desk] > :is(.console-left, .console-right)::after {
   content: "";
   position: absolute;
@@ -69,18 +70,23 @@
   box-shadow: var(--desk-rim);
   pointer-events: none;
 }
+.console-body[data-desk] > .console-left::after { left: -1px; }
+.console-body[data-desk] > .console-right::after { right: -1px; }
 
 .console-body[data-desk] > .console-left {
-  left: 10px;
+  left: 0;
+  border-radius: 0 var(--desk-radius) var(--desk-radius) 0;
   background: var(--conversation-side, var(--canvas-side));
 }
 .console-body.is-conversation[data-desk] .objective-records-side-bar { border-right-color: transparent; }
+.companion-chat-shell[data-form="desk"] .console-body.is-conversation .objective-records-side-bar.is-compact { padding-top: 0; }
 .companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view .objective-records-side-bar:not(.is-compact) .side-bar-top-strip { padding-left: var(--space-3); }
 .companion-chat-shell[data-form="desk"] .companion-flow .command-board-shell-bar { padding: 0 10px 0 var(--space-5); }
 
 .console-body[data-desk] > .console-right {
-  right: 10px;
+  right: 0;
   display: flex;
+  border-radius: var(--desk-radius) 0 0 var(--desk-radius);
   background: var(--conversation-surface, var(--canvas-abyss));
 }
 /* 폭은 콘솔 패널이 정한다. 두 사람이 겹쳐 바뀌는 동안에도 저마다의 폭을 오른쪽 끝에 맞춘다. */

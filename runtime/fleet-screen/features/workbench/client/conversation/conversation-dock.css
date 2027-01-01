@@ -129,7 +129,8 @@
   left: -7px;
   top: calc(100% + 6px);
 }
-.objective-records-side-bar.is-compact .sidebar-emblem-menu:not([hidden]) {
+.objective-records-side-bar.is-compact .sidebar-emblem-menu:not([hidden]),
+.sidebar-emblem-menu[data-compact]:not([hidden]) {
   transform-origin: top left;
 }
 

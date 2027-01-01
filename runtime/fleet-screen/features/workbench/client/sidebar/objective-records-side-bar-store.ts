@@ -36,6 +36,7 @@ export const MIN_EXPANDED_PX = 280;
 const COMPACT_SIDE_BAR_PX = 72;
 
 function readCompactWidth(): number {
+  if (onDesk) return COMPACT_SIDE_BAR_PX;
   const root = typeof document === "undefined" ? null : document.documentElement;
   if (root?.dataset.titlebarLeading !== "true") return COMPACT_SIDE_BAR_PX;
   const inline = root.style.getPropertyValue("--titlebar-leading-width").trim();
@@ -59,9 +60,9 @@ const DEFAULT_WIDTH = MIN_EXPANDED_PX;
 
 const sideBarListeners = new Set<() => void>();
 let conversationCompact = false;
-/** 바탕화면의 왼쪽 칸에 서 있다. 통째로 접히는 칸이라 좁은 열로 물러나지 않는다. 사람이 콘솔에서 고른 좁은 열은 그대로 기억한다. */
+/** 바탕화면의 왼쪽 칸에 서 있다. 창이 좁거나 대화 때문에 저절로 좁아지지는 않고, 사람이 끌어 고른 좁은 열(`manualCompact`)만 따른다. */
 let onDesk = false;
-const isCompact = (viewportCompact: boolean, manualCompact: boolean): boolean => !onDesk && (viewportCompact || conversationCompact || manualCompact);
+const isCompact = (viewportCompact: boolean, manualCompact: boolean): boolean => manualCompact || (!onDesk && (viewportCompact || conversationCompact));
 let conversationRailCompact = false;
 let sideBarMotionWidthPx: number | null = null;
 let loadedFromDevice: SubscribableKeyValueStore | null = null;
@@ -199,13 +200,12 @@ export function setSideBarConversationCompact(
 export function setSideBarOnDesk(next: boolean): void {
   if (onDesk === next) return;
   onDesk = next;
+  const compactWidth = readCompactWidth();
   const compact = isCompact(sideBarState.viewportCompact, sideBarState.manualCompact);
-  if (sideBarState.compact === compact) return;
-  sideBarState = { ...sideBarState, compact };
+  if (sideBarState.compact === compact && sideBarState.compactWidth === compactWidth) return;
+  sideBarState = { ...sideBarState, compactWidth, compact };
   notifyListeners();
 }
-
-export const isSideBarOnDesk = (): boolean => onDesk;
 
 /** 오른쪽 레일 때문에 좌측 사이드바가 자동 축소된 상태인가. */
 export function isSideBarRailCompact(): boolean {

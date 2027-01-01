@@ -1,4 +1,4 @@
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 
@@ -49,6 +49,7 @@ function HelpMenu({ updateAvailable, menuItem, sideSubmenuGroup }: {
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const submenuLayerId = usePopupLayerId();
   const [open, setOpen] = useState(false);
   const side = useSideSubmenu({
     enabled: menuItem === true,
@@ -70,6 +71,7 @@ function HelpMenu({ updateAvailable, menuItem, sideSubmenuGroup }: {
   useMenuButtonKeyboard(rootRef, triggerRef, menuRef, menuItem === true ? false : open, setOpen, false, false);
   usePopupDismiss({
     open,
+    layerId: menuItem === true ? submenuLayerId : undefined,
     surfaceRef: menuRef,
     anchorRefs: [triggerRef],
     dismissOnOutsidePointer: false,
@@ -84,16 +86,16 @@ function HelpMenu({ updateAvailable, menuItem, sideSubmenuGroup }: {
     },
   });
 
-  return <span ref={rootRef} className="command-band-system-anchor">
-    {/* 표식은 실행 버튼 위에 있어야 한다. 설정에 붙어 있던 동안 그 점을 따라간 사람은
-        업데이트가 없는 화면에 도착했다. 색·크기·위치는 그대로 옮겨 온 것이며, 커맨드 밴드에
-        같은 뜻의 표식이 둘이 되지 않도록 설정 쪽은 함께 제거했다. */}
-    <button ref={triggerRef} type="button" role={menuItem ? "menuitem" : undefined} className="command-band-button command-band-help" onClick={() => { if (!side.openByHand()) setOpen((previous) => !previous); }} onPointerEnter={side.onTriggerPointerEnter} onPointerLeave={side.onTriggerPointerLeave} onKeyDown={side.onTriggerKeyDown} aria-haspopup="menu" aria-expanded={open} aria-label={updateReady ? t("chrome.system.helpUpdateReady") : t("chrome.system.help")} data-tip={updateReady ? t("chrome.system.helpUpdateReady") : t("chrome.system.help")}>
-      <HelpGlyph />
-      {menuItem ? <><span className="conversation-dock-label">{t("chrome.system.help")}</span><ChevronGlyph direction="right" className="conversation-dock-next" /></> : null}
-      {updateReady ? <span className="command-band-update-dot" aria-hidden="true" /> : null}
-    </button>
-    {open ? <div ref={menuRef} className="command-band-system-menu" role="menu" aria-label={t("chrome.system.help")} onPointerEnter={side.onPanelPointerEnter} onPointerLeave={side.onPanelPointerLeave}>
+  const inWorldSidebar = open && menuItem === true && rootRef.current?.closest('.objective-records-side-bar[data-screen-context="world"]') !== null;
+  const menuPanel = open ? (
+    <div
+      ref={menuRef}
+      className="command-band-system-menu" role="menu"
+      aria-label={t("chrome.system.help")}
+      data-screen-context={inWorldSidebar ? "world" : undefined}
+      onPointerEnter={side.onPanelPointerEnter}
+      onPointerLeave={side.onPanelPointerLeave}
+    >
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openWhatsNew(); }}><WhatsNewGlyph /><span>{t("chrome.system.whatsNew")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setShortcutsOpen(true); }}><KeyboardGlyph /><span>{t("chrome.system.keyboardShortcuts")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFleetAtAGlance(); }}><FleetGlanceGlyph /><span>{t("chrome.system.fleetAtAGlance")}</span></button>
@@ -103,7 +105,21 @@ function HelpMenu({ updateAvailable, menuItem, sideSubmenuGroup }: {
       {shell.desktopVersion ? <DesktopVersionRow version={shell.desktopVersion} update={shellUpdate} /> : null}
       <div className="command-band-system-menu-divider" role="separator" />
       <GithubLinks />
-    </div> : null}
+    </div>
+  ) : null;
+
+  return <span ref={rootRef} className="command-band-system-anchor">
+    {/* 표식은 실행 버튼 위에 있어야 한다. 설정에 붙어 있던 동안 그 점을 따라간 사람은
+        업데이트가 없는 화면에 도착했다. 색·크기·위치는 그대로 옮겨 온 것이며, 커맨드 밴드에
+        같은 뜻의 표식이 둘이 되지 않도록 설정 쪽은 함께 제거했다. */}
+    <button ref={triggerRef} type="button" role={menuItem ? "menuitem" : undefined} className="command-band-button command-band-help" onClick={() => { if (!side.openByHand()) setOpen((previous) => !previous); }} onPointerEnter={side.onTriggerPointerEnter} onPointerLeave={side.onTriggerPointerLeave} onKeyDown={side.onTriggerKeyDown} aria-haspopup="menu" aria-expanded={open} aria-label={updateReady ? t("chrome.system.helpUpdateReady") : t("chrome.system.help")} data-tip={updateReady ? t("chrome.system.helpUpdateReady") : t("chrome.system.help")}>
+      <HelpGlyph />
+      {menuItem ? <><span className="conversation-dock-label">{t("chrome.system.help")}</span><ChevronGlyph direction="right" className="conversation-dock-next" /></> : null}
+      {updateReady ? <span className="command-band-update-dot" aria-hidden="true" /> : null}
+    </button>
+    {menuItem === true
+      ? <PopupPortal open={open} layerId={submenuLayerId} mode="modal">{menuPanel}</PopupPortal>
+      : menuPanel}
     {shortcutsOpen ? <KeyboardShortcutsDialog onClose={() => { setShortcutsOpen(false); triggerRef.current?.focus(); }} /> : null}
   </span>;
 }

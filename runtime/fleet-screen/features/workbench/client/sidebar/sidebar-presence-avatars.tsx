@@ -1,8 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PresenceDeviceKind } from "@fleet-console/protocol/foundation/presence/contract";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useViewportFit } from "@fleet-console/ui/react";
 import type { PresenceDeviceView } from "../../../../connection/index.js";
+import { DeskContext } from "../../../../core/client/src/app/console-desk-context.js";
 import { focusToolbarItemQuietly, ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { getServerStorePresence, presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
@@ -90,14 +92,17 @@ export function SidebarPresenceAvatars({ rows, open, onOpenChange, children }: {
   readonly children: ReactNode;
 }) {
   const t = useT();
+  const onDesk = useContext(DeskContext) !== null;
   const compact = useSideBarContentCompact();
   const hostRef = useRef<HTMLSpanElement>(null);
   const stackRef = useRef<HTMLSpanElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const id = useId();
+  const layerId = usePopupLayerId();
   const label = t("chrome.presence.devicesLabel");
   const [capacity, setCapacity] = useState(1);
+  const [deskPopupPos, setDeskPopupPos] = useState<{ readonly left: number; readonly top: number } | null>(null);
 
   // Flex gives this lane only the space left by the window cutout and the fixed controls.
   useLayoutEffect(() => {
@@ -114,12 +119,47 @@ export function SidebarPresenceAvatars({ rows, open, onOpenChange, children }: {
     return () => observer.disconnect();
   }, [compact]);
 
+  useLayoutEffect(() => {
+    if (!open || !onDesk) {
+      setDeskPopupPos(null);
+      return undefined;
+    }
+    const place = () => {
+      const host = hostRef.current;
+      const popup = popupRef.current;
+      if (!host || !popup) return;
+      const area = getConsoleAreaRect();
+      const origin = getFixedOrigin(popup);
+      const anchor = (compact ? host : host.closest<HTMLElement>(".conversation-side-actions") ?? host).getBoundingClientRect();
+      const sidebar = compact ? host.closest<HTMLElement>(".objective-records-side-bar")?.getBoundingClientRect() : null;
+      const popupWidth = popup.offsetWidth || 252;
+      const popupHeight = popup.offsetHeight;
+      const preferredLeft = compact ? (sidebar ? sidebar.right + 6 : anchor.right + 16) : anchor.right - popupWidth;
+      const preferredTop = compact ? anchor.top : anchor.bottom + 5;
+      const winLeft = Math.max(area.left + 8, Math.min(preferredLeft, area.right - popupWidth - 8));
+      const winTop = Math.max(area.top + 8, Math.min(preferredTop, area.bottom - popupHeight - 8));
+      setDeskPopupPos((prev) => (prev && prev.left === winLeft - origin.x && prev.top === winTop - origin.y
+        ? prev
+        : { left: winLeft - origin.x, top: winTop - origin.y }));
+    };
+    place();
+    const unsubResize = subscribeConsoleAreaResize(place);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
+    if (hostRef.current) observer?.observe(hostRef.current);
+    if (popupRef.current) observer?.observe(popupRef.current);
+    return () => {
+      unsubResize();
+      observer?.disconnect();
+    };
+  }, [compact, onDesk, open]);
+
   useViewportFit(popupRef, open);
   useLayoutEffect(() => {
     if (open) popupRef.current?.focus({ preventScroll: true });
   }, [open]);
   usePopupDismiss({
     open,
+    layerId: onDesk ? layerId : undefined,
     surfaceRef: popupRef,
     anchorRefs: [stackRef],
     outsidePolicy: "topmost",
@@ -192,12 +232,30 @@ export function SidebarPresenceAvatars({ rows, open, onOpenChange, children }: {
         )}
       </span>
       <ToolbarTipLayer rootRef={stackRef} />
-      {open && (
-        <div id={id} ref={popupRef} className="sidebar-presence-popover" role="dialog" tabIndex={-1} aria-label={label}>
-          <div className="sidebar-emblem-menu-head">{label}</div>
-          {children}
-        </div>
-      )}
+      {(() => {
+        const popover = open ? (
+          <div
+            id={id}
+            ref={popupRef}
+            className="sidebar-presence-popover"
+            role="dialog"
+            tabIndex={-1}
+            aria-label={label}
+            style={onDesk ? {
+              position: "fixed",
+              left: `${deskPopupPos?.left ?? 8}px`,
+              top: `${deskPopupPos?.top ?? 8}px`,
+              right: "auto",
+              bottom: "auto",
+              visibility: deskPopupPos === null ? "hidden" : undefined,
+            } : undefined}
+          >
+            <div className="sidebar-emblem-menu-head">{label}</div>
+            {children}
+          </div>
+        ) : null;
+        return onDesk ? <PopupPortal open={open} layerId={layerId} mode="modal">{popover}</PopupPortal> : popover;
+      })()}
     </span>
   );
 }

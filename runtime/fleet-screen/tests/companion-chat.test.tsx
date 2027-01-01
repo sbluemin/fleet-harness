@@ -1932,7 +1932,7 @@ describe("mountScreen in a floating window", () => {
     }, { timeout: 4_000 });
     await settled(1);
     const list = shapes.at(-1)!.rects[0]!;
-    expect(list).toMatchObject({ x: 10, y: 10 });
+    expect(list).toMatchObject({ x: 0, y: 10 });
 
     // Any Console navigation raises the center, and a file opens over the conversation there.
     act(() => { openCommodoreConversation(COMMODORE_A); });
@@ -1983,6 +1983,63 @@ describe("mountScreen in a floating window", () => {
     act(() => { openCommodoreConversation(COMMODORE_A); });
     await settled(2);
     expect(isCommandBoardOpen()).toBe(false);
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await settled(1);
+
+    // Dragging the left pane past the compact threshold switches to the avatar-only column and reports its narrow width,
+    // and dragging back restores the expanded width.
+    const resizeHandle = root.querySelector<HTMLElement>('[data-testid="desk-left"] .objective-records-side-bar-resize-handle')!;
+    const expandedLeft = shapes.at(-1)!.left;
+    act(() => {
+      resizeHandle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: expandedLeft }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 80 }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 80 }));
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="desk-left"] .objective-records-side-bar.is-compact')).not.toBeNull();
+      expect(shapes.at(-1)!.left).toBe(72);
+    }, { timeout: 3_000 });
+
+    // In compact mode, opening the emblem menu and its Help submenu portals both into popupRoot and adds their rects
+    // to deskShape so clicks hit the menus instead of being clipped or falling through the transparent window.
+    const emblemBtn = root.querySelector<HTMLButtonElement>('[data-testid="desk-left"] button.sidebar-emblem')!;
+    act(() => { emblemBtn.click(); });
+    const emblemMenu = root.querySelector<HTMLElement>('.console-area-popup-root #sidebar-emblem-menu[role="menu"]')!;
+    expect(emblemMenu).not.toBeNull();
+    vi.spyOn(emblemMenu, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 60, 236, 160));
+    const helpTrigger = emblemMenu.querySelector<HTMLButtonElement>(".command-band-help")!;
+    act(() => { helpTrigger.click(); });
+    const helpMenu = root.querySelector<HTMLElement>('.console-area-popup-root .command-band-system-menu[role="menu"]')!;
+    expect(helpMenu).not.toBeNull();
+    vi.spyOn(helpMenu, "getBoundingClientRect").mockReturnValue(new DOMRect(250, 120, 220, 240));
+    // Focusing a submenu item must not dismiss the portaled submenu.
+    const helpItem = helpMenu.querySelector<HTMLButtonElement>('button[role="menuitem"]')!;
+    act(() => { helpItem.focus(); });
+    expect(root.querySelector('.console-area-popup-root .command-band-system-menu[role="menu"]')).not.toBeNull();
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(shapes.at(-1)!.rects).toContainEqual({ x: 250, y: 120, width: 220, height: 240 });
+    }, { timeout: 3_000 });
+    // Escape closes the submenu first, then the emblem menu.
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(root.querySelector('.console-area-popup-root .command-band-system-menu[role="menu"]')).toBeNull();
+    expect(root.querySelector('.console-area-popup-root #sidebar-emblem-menu[role="menu"]')).not.toBeNull();
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(root.querySelector('.console-area-popup-root #sidebar-emblem-menu[role="menu"]')).toBeNull();
+
+    // Dragging the compact left pane back out restores the expanded sidebar.
+    act(() => {
+      resizeHandle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 72 }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 310 }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 310 }));
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="desk-left"] .objective-records-side-bar.is-compact')).toBeNull();
+      expect(shapes.at(-1)!.left).toBeGreaterThanOrEqual(280);
+    }, { timeout: 3_000 });
   });
 
   it("brings back the card a wide page pushed out when that page closes, but not when the Admiral goes to rest", async () => {
