@@ -146,40 +146,97 @@ export function computeAdmiralWaysPlacement(
   };
 }
 
-/** 제독 곁 칩의 지름. */
+/** 제독과 사령관 곁 칩의 지름. */
 export const ADMIRAL_CHIP = 26;
 
-export type AdmiralChipId = "list" | "flow" | "console";
+export type AdmiralChipId = "chat" | "list" | "flow" | "console";
+export type AdmiralDeskChipId = Exclude<AdmiralChipId, "chat">;
 
-/** 몸의 반지름에 여유를 더한 길이를 1로 본 칩의 자리. 바깥쪽 어깨를 따라 위에서부터 선다. */
-const ADMIRAL_CHIP_SPOTS: Readonly<Record<AdmiralChipId, { readonly x: number; readonly y: number }>> = {
-  list: { x: 0.88, y: -0.93 },
-  flow: { x: 1.19, y: -0.17 },
-  console: { x: 0.98, y: 0.6 },
+export interface CompanionChipAvoidY {
+  readonly side: "left" | "right";
+  readonly top: number;
+  readonly bottom: number;
+}
+
+const chipSideMetrics = (
+  area: Pick<CompanionPlacementArea, "width" | "height">,
+  anchor: CompanionPlacementAnchor,
+  avoidY?: CompanionChipAvoidY | null,
+) => {
+  const radius = actorRadius(anchor);
+  const reach = radius + 12;
+  const edge = ADMIRAL_CHIP / 2 + 6;
+  const midX = Math.max(Math.round(reach * 1.19), radius + 22);
+  const out = anchor.x > area.width / 2 ? 1 : -1;
+  const outward = anchor.x + out * midX;
+  const side = outward >= edge && outward <= area.width - edge ? out : -out;
+  const sideName: "left" | "right" = side > 0 ? "right" : "left";
+  let minY = edge;
+  let maxY = Math.max(edge, area.height - edge);
+  if (avoidY && avoidY.side === sideName) {
+    if (avoidY.bottom > area.height - 60) {
+      maxY = Math.max(minY, Math.min(maxY, avoidY.top - ADMIRAL_CHIP / 2 - 6));
+    } else if (avoidY.top < 120) {
+      minY = Math.min(maxY, Math.max(minY, avoidY.bottom + ADMIRAL_CHIP / 2 + 6));
+    }
+  }
+  const bodyClear = radius + ADMIRAL_CHIP / 2 + 8;
+  const placeX = (baseDx: number, y: number): number => {
+    const dy = y - anchor.y;
+    const minBodyDx = Math.abs(dy) < bodyClear ? Math.ceil(Math.sqrt(bodyClear * bodyClear - dy * dy)) : 0;
+    const dx = Math.max(baseDx, minBodyDx);
+    return Math.round(Math.max(edge, Math.min(Math.max(edge, area.width - edge), anchor.x + side * dx)));
+  };
+  return { radius, reach, edge, midX, minY, maxY, placeX };
 };
 
-/** 제독 곁에 나란히 서는 세 칩의 가운데. 발밑의 칩, 머리 위의 배지, 안쪽의 퀵 입력을 피해 바깥쪽에 선다. 바깥이 모자라면 안쪽으로 간다. */
+/** 제독 곁에 나란히 서는 네 칩의 가운데. 발밑의 칩, 머리 위의 배지와 이름표, 안쪽의 퀵 입력을 피해 바깥쪽에 선다. 바깥이 모자라면 안쪽으로 간다. */
 export function computeAdmiralChips(
   area: Pick<CompanionPlacementArea, "width" | "height">,
   anchor: CompanionPlacementAnchor,
+  avoidY?: CompanionChipAvoidY | null,
 ): Readonly<Record<AdmiralChipId, { readonly x: number; readonly y: number }>> {
-  const reach = actorRadius(anchor) + 12;
-  const edge = ADMIRAL_CHIP / 2 + 6;
-  const { list, flow, console } = ADMIRAL_CHIP_SPOTS;
-  const out = anchor.x > area.width / 2 ? 1 : -1;
-  const outward = anchor.x + out * reach * flow.x;
-  const side = outward >= edge && outward <= area.width - edge ? out : -out;
-  // 셋이 함께 밀려야 서로의 간격이 남는다.
-  const top = anchor.y + list.y * reach;
-  const bottom = anchor.y + console.y * reach;
-  const shift = Math.max(0, edge - top) - Math.max(0, bottom - (area.height - edge));
-  const at = (spot: { readonly x: number; readonly y: number }) => ({ x: Math.round(anchor.x + side * spot.x * reach), y: Math.round(anchor.y + spot.y * reach + shift) });
-  return { list: at(list), flow: at(flow), console: at(console) };
+  const { reach, edge, midX, minY, maxY, placeX } = chipSideMetrics(area, anchor, avoidY);
+  const bend = Math.round(Math.min(12, reach * 0.17));
+  const endX = midX - bend;
+  const step = Math.min(44, Math.max(32, Math.round(reach * 0.72)));
+  const centerY = anchor.y - Math.round(reach * 0.12);
+  const rawY = {
+    chat: centerY - Math.round(step * 1.5),
+    list: centerY - Math.round(step * 0.5),
+    flow: centerY + Math.round(step * 0.5),
+    console: centerY + Math.round(step * 1.5),
+  };
+  // 넷이 함께 밀려야 서로의 간격이 남는다.
+  const shift = Math.max(0, minY - rawY.chat) - Math.max(0, rawY.console - maxY);
+  const clampY = (y: number): number => Math.round(Math.max(edge, Math.min(Math.max(edge, area.height - edge), y + shift)));
+  const at = (baseDx: number, targetY: number) => {
+    const y = clampY(targetY);
+    return { x: placeX(baseDx, y), y };
+  };
+  return {
+    chat: at(endX, rawY.chat),
+    list: at(midX, rawY.list),
+    flow: at(midX, rawY.flow),
+    console: at(endX, rawY.console),
+  };
 }
 
-/** 세 칩이 몸의 옆으로 나가는 폭. 안쪽에 설 때도 있어 양쪽을 같게 본다. */
+/** 사령관과 단체방 곁에 서는 채팅 칩 하나의 가운데. 제독의 칩과 같은 쪽 규칙을 따른다. */
+export function computeCompanionChatChip(
+  area: Pick<CompanionPlacementArea, "width" | "height">,
+  anchor: CompanionPlacementAnchor,
+  avoidY?: CompanionChipAvoidY | null,
+): { readonly x: number; readonly y: number } {
+  const { reach, edge, midX, minY, maxY, placeX } = chipSideMetrics(area, anchor, avoidY);
+  const targetY = Math.round(anchor.y - reach * 0.17);
+  const y = Math.round(Math.max(edge, Math.min(Math.max(edge, area.height - edge), Math.max(minY, Math.min(maxY, targetY)))));
+  return { x: placeX(midX, y), y };
+}
+
+/** 곁 칩이 몸의 옆으로 나가는 폭. 안쪽에 설 때도 있어 양쪽을 같게 본다. */
 export const admiralChipsBeside = (actorRadius: number): number =>
-  Math.ceil((actorRadius + 12) * ADMIRAL_CHIP_SPOTS.flow.x + ADMIRAL_CHIP / 2 - actorRadius);
+  Math.ceil(Math.max(Math.round((actorRadius + 12) * 1.19), actorRadius + 22) + ADMIRAL_CHIP / 2 - actorRadius);
 
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */
 export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds {

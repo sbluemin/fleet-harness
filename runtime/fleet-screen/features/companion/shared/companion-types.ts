@@ -1,4 +1,4 @@
-import type { AdmiralChipId } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import type { AdmiralDeskChipId } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
@@ -286,8 +286,8 @@ export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
   /** 제독에게서 일어난 일. 무엇이 열리고 닫힐지는 공용 규칙이 정한다. */
   readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
-  /** 제독 곁의 목록, 플로우, 콘솔 칩을 눌렀다. 주지 않는 화면에는 칩이 서지 않는다. */
-  readonly onChip?: ((id: AdmiralChipId, place: CompanionTalkPlace) => void) | undefined;
+  /** 제독 곁의 목록, 플로우, 콘솔 칩을 눌렀다. 주지 않는 화면에는 채팅 칩만 선다. */
+  readonly onChip?: ((id: AdmiralDeskChipId, place: CompanionTalkPlace) => void) | undefined;
   /** 발밑 칩을 눌렀다. 주지 않는 화면에는 칩이 서지 않는다. */
   readonly onSidePanel?: (() => void) | undefined;
   /** 입력창이 열린 채 키보드로 팝오버를 접었다. 바로 이어서 쓸 수 있게 초점을 옮긴다. */

@@ -74,8 +74,8 @@
   pointer-events: none;
 }
 
-/* 제독이 채팅과 오가는 동안 떠난 자리에 갈래만 남지 않게 한다. */
-.companion-overlay-stage[data-companion-flying] .companion-admiral-ways {
+/* 제독이 채팅과 오가는 동안 떠난 자리에 갈래와 칩만 남지 않게 한다. */
+.companion-overlay-stage[data-companion-flying] :is(.companion-admiral-ways, .companion-admiral-chip) {
   opacity: 0;
   visibility: hidden;
   transition: none;
