@@ -280,37 +280,31 @@ function createTreeBough(): BufferGeometry {
   return markSharedGeometry(geo);
 }
 
-// Blender에서 깎은 두 층 자연석의 고리 다섯 줄(아래에서 위로 여섯 점씩).
+// Blender에서 다듬은 들판의 돌. 아래에서 위로 일곱 점씩 네 고리와 둥근 윗면의 중심이다.
 const FIELD_STONE_RINGS: readonly Vec3Tuple[] = [
-  [0.321, -0.42, -0.242], [0.03, -0.42, -0.441], [-0.408, -0.42, -0.169], [-0.342, -0.42, 0.236], [0.061, -0.42, 0.427], [0.238, -0.42, 0.351],
-  [0.33, -0.012, -0.249], [0.031, -0.091, -0.455], [-0.42, -0.054, -0.174], [-0.352, -0.064, 0.243], [0.063, 0.136, 0.44], [0.246, 0.174, 0.362],
-  [0.307, 0.113, -0.139], [0.086, 0.033, -0.2], [-0.199, 0.06, -0.071], [-0.114, 0.058, 0.167], [0.104, 0.249, 0.277], [0.21, 0.286, 0.247],
-  [0.29, 0.325, -0.126], [0.085, 0.241, -0.183], [-0.18, 0.228, -0.064], [-0.101, 0.255, 0.158], [0.102, 0.411, 0.261], [0.201, 0.444, 0.232],
-  [0.235, 0.451, -0.085], [0.081, 0.365, -0.128], [-0.118, 0.321, -0.038], [-0.058, 0.37, 0.128], [0.094, 0.499, 0.206], [0.168, 0.531, 0.184],
+  [0.14, -0.42, -0.217], [-0.057, -0.42, -0.408], [-0.319, -0.42, -0.399], [-0.409, -0.42, -0.1], [-0.359, -0.42, 0.215], [-0.1, -0.42, 0.3], [0.121, -0.42, 0.155],
+  [0.286, -0.049, -0.157], [0.05, -0.183, -0.435], [-0.275, -0.172, -0.455], [-0.42, -0.155, -0.124], [-0.386, -0.078, 0.299], [-0.075, 0.006, 0.434], [0.208, -0.038, 0.301],
+  [0.33, 0.274, -0.032], [0.134, 0.192, -0.313], [-0.148, 0.14, -0.357], [-0.309, 0.207, -0.105], [-0.3, 0.221, 0.292], [-0.041, 0.336, 0.44], [0.216, 0.294, 0.36],
+  [0.202, 0.423, 0.017], [0.086, 0.425, -0.189], [-0.091, 0.337, -0.234], [-0.217, 0.408, -0.098], [-0.222, 0.407, 0.169], [-0.07, 0.469, 0.285], [0.102, 0.484, 0.256],
+  [-0.058, 0.531, 0.047],
 ];
 
-/** 층이 어긋나고 면이 깨진 들판의 돌(52면). 밑면은 땅에 묻혀 막지 않는다. */
+/** 고리마다 정점을 공유해 닳은 모서리의 법선을 잇는다. 밑면은 땅에 묻힌다. */
 function createFieldStone(): BufferGeometry {
-  const positions: number[] = [];
+  const sides = 7;
+  const top = FIELD_STONE_RINGS.length - 1;
   const uvs: number[] = [];
-  const push = (i: number, u: number, v: number): void => {
-    positions.push(...FIELD_STONE_RINGS[i]!);
-    uvs.push(u, v);
-  };
-  for (let row = 0; row < 4; row += 1) {
-    for (let k = 0; k < 6; k += 1) {
-      const a = row * 6 + k;
-      const b = row * 6 + (k + 1) % 6;
-      const quad = [[a, 0, 0], [b, 1, 0], [b + 6, 1, 1], [a, 0, 0], [b + 6, 1, 1], [a + 6, 0, 1]] as const;
-      for (const [i, du, dv] of quad) push(i, (k + du) / 3, (row + dv) / 4);
-    }
-  }
-  for (let k = 1; k < 5; k += 1) {
-    for (const i of [24, 24 + k, 25 + k]) push(i, FIELD_STONE_RINGS[i]![0] + 0.5, FIELD_STONE_RINGS[i]![2] + 0.5);
+  const indices: number[] = [];
+  for (const [x, y, z] of FIELD_STONE_RINGS) uvs.push(x + 0.5 + 0.28 * y, z + 0.5 - 0.64 * y);
+  for (let i = 0; i < top; i += 1) {
+    const next = (i + 1) % sides === 0 ? i + 1 - sides : i + 1;
+    if (i + sides >= top) indices.push(i, next, top);
+    else indices.push(i, next, next + sides, i, next + sides, i + sides);
   }
   const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(FIELD_STONE_RINGS.flat()), 3));
   geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return markSharedGeometry(geo);
