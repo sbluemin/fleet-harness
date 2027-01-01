@@ -110,14 +110,14 @@ export function SharedRoutinesPanel({
     const top = menu.anchored && localY + rect.height > area.height - 16 ? (menu.trigger.getBoundingClientRect().top - origin.y) - rect.height - 4 : localY;
     node.style.top = `${Math.max(16, Math.min(top, area.height - rect.height - 16))}px`;
   }, [menu]);
-  const act = async (work: () => Promise<void>, message: string) => {
+  const act = async (work: () => Promise<void>, message = "") => {
     if (busy || !online) return;
     setBusy(true); setFailure("");
     try { await work(); setNotice(message); close(); }
     catch (error) { setFailure(t("commodore.failed", { code: error instanceof Error ? error.message : "failed" })); }
     finally { setBusy(false); }
   };
-  const toggle = (routine: CommodoreRoutine, enabled = !routine.enabled) => void act(() => onToggle(routine.id, enabled), t(enabled ? "commodore.routines.enabled" : "commodore.routines.paused"));
+  const toggle = (routine: CommodoreRoutine, enabled = !routine.enabled) => void act(() => onToggle(routine.id, enabled));
   const runNow = (routine: CommodoreRoutine) => {
     if (!routine.enabled) return;
     const prompt = language === "ko"
@@ -163,7 +163,7 @@ export function SharedRoutinesPanel({
             <div className="commodore-routines-separator" role="separator" />
             <button type="button" role="menuitem" className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
               if (!armed) { setArmed(true); return; }
-              void act(() => onRemove(selected.id), t("commodore.routines.removed"));
+              void act(() => onRemove(selected.id));
             }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
           </div>
         </div>

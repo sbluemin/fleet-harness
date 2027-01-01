@@ -80,7 +80,6 @@ export function CommodoreMobileMemory({ t, theaterId, trail, onOpen, onTrim, lea
             <p className="objectives-cm-memory-desc"><MemoryHighlight text={entry.description} query={query} /></p>
             <div className="objectives-cm-memory-stamps">
               <span>{t("commodore.memory.updated", { date: memoryDay(entry.updated) })}</span>
-              <span>{t("commodore.memory.verified", { date: memoryDay(entry.verified) })}</span>
               {stale(entry) ? <span className="objectives-cm-memory-due"><StaleDot t={t} />{t("commodore.memory.due")}</span> : null}
             </div>
           </div>
@@ -104,7 +103,6 @@ export function CommodoreMobileMemory({ t, theaterId, trail, onOpen, onTrim, lea
               </button>)}
             </div>
           </> : null}
-          <p className="objectives-cm-secnote objectives-cm-memory-path">{`commodore/memory/${entry.ref}.md`}</p>
         </> : <section className="objectives-commodore-panel-section">{!memory.entries.length ? <>
           <h3 className="objectives-commodore-panel-title">{t("commodore.memory.label")}</h3>
           <p className="objectives-cm-secnote" role="status">{t(memory.failed ? "commodore.memory.failed" : memory.loaded ? "commodore.memory.empty" : "commodore.memory.loading")}</p>

@@ -31,12 +31,6 @@ const RUNTIME_NAME: Readonly<Record<CliRuntimeId, string>> = {
   antigravity: "Antigravity CLI",
 };
 
-const ROLE_KEY: Readonly<Record<CliRuntimeId, ModelsMessageKey>> = {
-  claude: "runtimes.role.claude",
-  codex: "runtimes.role.codex",
-  antigravity: "runtimes.role.antigravity",
-};
-
 /** 완료 체크를 그린 뒤 평상 상태로 내려앉기까지. */
 const SETTLE_MS = 1_800;
 const COPIED_MS = 1_600;
@@ -76,7 +70,6 @@ export function CliRuntimesPanel({ query = "" }: { readonly query?: string }): R
   const locale = useConsoleLocale();
   const t = getModelsT(locale);
   const state = useCliRuntimesLive();
-  const headId = useId();
   const { snapshot } = state;
 
   if (!snapshot) {
@@ -85,14 +78,8 @@ export function CliRuntimesPanel({ query = "" }: { readonly query?: string }): R
       : <p className="models-note cli-runtimes-loading" role="status">{t("runtimes.loading")}</p>;
   }
   const rows = snapshot.runtimes.filter((item) => cliRuntimeMatches(item, query));
-  const checked = new Date(snapshot.checkedAt).toLocaleTimeString(locale === "ko" ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" });
   return (
-    <section className="cli-runtimes" aria-labelledby={headId}>
-      <header className="models-section-head">
-        <h2 id={headId}>{t("runtimes.head")}</h2>
-        <span className="cli-runtimes-checked">{t("runtimes.checkedAt", { time: checked })}</span>
-      </header>
-      <p className="cli-runtimes-note">{t("runtimes.note")}</p>
+    <section className="cli-runtimes" aria-label={t("runtimes.listAria")}>
       {!snapshot.canManage && <p className="cli-runtimes-remote" role="note">{t("runtimes.remote")}</p>}
       {rows.length === 0 ? <p className="models-note">{t("runtimes.empty")}</p> : (
         <ul className="cli-runtimes-list" aria-label={t("runtimes.listAria")}>
@@ -186,8 +173,6 @@ function CliRuntimeRow({ t, item, canManage, state }: {
         {t(actionKind === "install" ? "runtimes.install" : "runtimes.update")}
       </button>
     );
-  } else if (!error && item.status === "installed") {
-    action = <span className="cli-runtime-latest"><CheckMark />{t(item.latestVersion ? "runtimes.latest" : "runtimes.status.installedUnknown")}</span>;
   }
 
   return (
@@ -197,12 +182,8 @@ function CliRuntimeRow({ t, item, canManage, state }: {
         <div className="cli-runtime-ident">
           <div className="cli-runtime-title">
             <b>{name}</b>
-            <code className="cli-runtime-command">{item.command}</code>
           </div>
-          <p className="cli-runtime-role">
-            {t(ROLE_KEY[item.id])}
-            {item.id === "claude" && <span className="cli-runtime-role-sub">{t("runtimes.role.claudeSub")}</span>}
-          </p>
+          {item.id === "claude" && <p className="cli-runtime-role-sub">{t("runtimes.role.claudeSub")}</p>}
         </div>
         <div className="cli-runtime-state">
           <span className="cli-runtime-version">{versionLine(item, t)}</span>

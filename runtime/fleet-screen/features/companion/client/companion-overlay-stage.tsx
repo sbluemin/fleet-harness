@@ -49,7 +49,6 @@ import {
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { createCompanionCommodoreSource, type CommodoreFeeds } from "./companion-commodore-source.js";
 import type { AdmiralSpeech } from "./admiral-speech.js";
-import { formatAdmiralFixNote } from "../../admiral/client/i18n.js";
 import { admiralReplyText, admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import { DRAWN_DELAY_FRAMES, floatingAdmiralHopSpot, waitAnimationFrames, waitPresentedThen } from "../../admiral/client/admiral-avatar-paint.js";
@@ -486,7 +485,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   /** 말과 팝오버가 기대는 제독의 자리. 작은 깡충거림은 따라가지 않는다. */
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   const anchorRef = useRef<CompanionPlacementAnchor | null>(null);
-  const [speech, setSpeech] = useState<{ readonly said: string; readonly reply: string; readonly note?: string | undefined }>({ said: "", reply: "" });
+  const [speech, setSpeech] = useState<{ readonly said: string; readonly reply: string }>({ said: "", reply: "" });
   // 내용이 없는 말풍선은 띄우지 않는다(1.374 이하 서버의 개시 알림·전달 전 상태 포함).
   const hasWords = useMemo(() => {
     if (talk.words === null) return false;
@@ -886,7 +885,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       if (next.kind === "relayed") {
         // 새로 보낸 말의 답을 기다리는 동안에는 그 말을 밀어내지 않는다. 합친 답은 채팅에 있다.
         if (latestPropsRef.current.talk.words?.phase === "sent") return;
-        setSpeech({ said: "", reply: next.text, note: formatAdmiralFixNote(next.fixes, language) });
+        setSpeech({ said: "", reply: next.text });
         tellRef.current({ type: "relayed" });
         return;
       }
@@ -1652,7 +1651,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             words={talk.words}
             said={speech.said}
             reply={speech.reply}
-            note={speech.note}
             anchor={scaled(anchor, toCss)}
             workArea={scaled(bubbleArea, toCss)}
             t={t}
@@ -1718,9 +1716,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">
                 <span className="companion-overlay-menu-label">{t("companion.menu.sizeSection")}</span>
-                <strong className="companion-overlay-menu-value" data-companion-menu-size-value="">
-                  {preferences.actorSize === "auto" ? t("companion.menu.sizeAutoValue", { size: sizePx }) : sizePx}
-                </strong>
               </div>
               <div className="companion-overlay-menu-segmented is-four" role="group" aria-label={t("companion.menu.sizeSection")}>
                 {sizeOptions.map((option) => (
@@ -1749,10 +1744,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                 onKeyUp={saveSizeDraft}
                 onBlur={saveSizeDraft}
               />
-              <div className="companion-overlay-menu-label-row companion-overlay-menu-label" aria-hidden="true">
-                <span>{COMPANION_MIN_ACTOR_SIZE}</span>
-                <span>{sizeLimit}</span>
-              </div>
             </div>
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">

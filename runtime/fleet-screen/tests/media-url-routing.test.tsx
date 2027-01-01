@@ -136,7 +136,7 @@ describe("document media URL routing through serverMediaUrl", () => {
     expect(viewer.querySelector("a[download]")?.getAttribute("href")).toBe(
       "fleet-media://srv-desktop/api/v1/commodore/attachment?commodoreId=&messageId=msg-1&attachmentId=cm-img-1",
     );
-    expect(viewer.querySelector(".media-viewer-footer [role='status']")?.textContent).toBe("1 of 4");
+    expect(viewer.querySelector(".media-viewer-footer [role='status']")?.textContent).toBe("1 / 4");
     act(() => { resetEvidenceViewer(); });
     expect(document.body.querySelector('.media-viewer[data-context="chat-attachment"]')).not.toBeNull();
     act(() => {

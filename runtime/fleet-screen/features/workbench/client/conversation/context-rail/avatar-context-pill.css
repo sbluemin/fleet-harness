@@ -35,13 +35,6 @@
   gap: var(--space-1);
   color: var(--context-rail-ink);
   font-family: var(--font-code);
-  opacity: calc(1 - var(--anchored-t, 0));
-  transform: translateY(calc(-4px * var(--anchored-t, 0)));
-}
-.avatar-context-title {
-  color: var(--text-secondary);
-  opacity: var(--anchored-t, 0);
-  transform: translateY(calc(4px * (1 - var(--anchored-t, 0))));
 }
 .avatar-context-count { flex: none; }
 .avatar-context-chevron { color: var(--text-secondary); flex: none; transform: rotate(calc(var(--anchored-t, 0) * 180deg)); }
@@ -54,23 +47,6 @@
 .conversation-avatar-header > .avatar-context-trigger:hover { box-shadow: var(--focus-face); }
 .conversation-avatar-header > .avatar-context-trigger:focus-visible,
 .avatar-context-close:focus-visible { box-shadow: var(--focus-face); outline: none; }
-.avatar-context-hint {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  pointer-events: none;
-  max-width: min(270px, 75vw);
-  width: max-content;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  padding: var(--space-1) var(--space-2);
-  background: var(--popover-face);
-  border-radius: var(--radius-xs);
-  box-shadow: var(--popover-surface-shadow);
-  color: var(--text-secondary);
-  font-size: var(--t-sm);
-  opacity: 0;
-}
-.avatar-context-trigger:is(:hover, :focus-visible) + .avatar-context-hint { opacity: 1; transition: opacity var(--duration-fast) var(--ease-glide) 160ms; }
 
 /* 본문만 낮춘다. 우측 칩과 바깥 클릭은 이 막에 가로막히지 않는다. */
 .conversation-column:has(> .conversation-pill-row .avatar-context-trigger) > .conversation-main > .conversation-body::after {
@@ -124,8 +100,7 @@
 .avatar-context-scroll .context-rail-detail-head { min-height: 30px; }
 .avatar-context-scroll .context-rail-foot { font-size: var(--t-xs); }
 @media (prefers-reduced-motion: reduce) {
-  .conversation-column:has(> .conversation-pill-row .avatar-context-trigger) > .conversation-main > .conversation-body::after,
-  .avatar-context-trigger:is(:hover, :focus-visible) + .avatar-context-hint { transition: none; }
+  .conversation-column:has(> .conversation-pill-row .avatar-context-trigger) > .conversation-main > .conversation-body::after { transition: none; }
 }
 @media (forced-colors: active) {
   .conversation-avatar-header > .avatar-context-trigger:focus-visible,

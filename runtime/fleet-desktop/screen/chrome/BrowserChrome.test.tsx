@@ -1015,23 +1015,28 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       await Promise.resolve();
     });
 
-    // Feature 2: Unified mobile viewport chip shows 375×812 · 80%, 1:1 toggle, and responsive reset.
+    // Feature 2: Compact mobile viewport chip shows 375×812 + × reset; 1:1 scale toggle remains in MoreMenu.
     const chip = h.host.querySelector<HTMLElement>('[data-fc-viewport-chip="true"]')!;
     expect(chip).not.toBeNull();
-    expect(chip.querySelector('[data-fc-viewport-label="true"]')?.textContent).toBe("375×812 · 80%");
+    expect(chip.querySelector('[data-fc-viewport-label="true"]')?.textContent).toBe("375×812");
+    expect(chip.querySelector('[data-fc-viewport-scale-toggle="true"]')).toBeNull();
 
-    const scaleToggle = chip.querySelector<HTMLButtonElement>('[data-fc-viewport-scale-toggle="true"]')!;
-    expect(scaleToggle.textContent).toBe("1:1");
-    expect(scaleToggle.getAttribute("aria-pressed")).toBe("false");
+    // Open MoreMenu to toggle 1:1 actual scale.
     act(() => {
-      scaleToggle.click();
+      h.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+    });
+    const actualMenuItem = document.querySelector<HTMLButtonElement>('[data-fc-viewport-scale="actual"]')!;
+    expect(actualMenuItem).not.toBeNull();
+    expect(actualMenuItem.getAttribute("aria-checked")).toBe("false");
+    act(() => {
+      actualMenuItem.click();
     });
     expect(h.calls.at(-1)).toEqual({
       key: "setViewport",
       args: { surface: baseSnapshot.surface, displayScale: "actual" },
     });
 
-    // Switch snapshot to displayScale: "actual" -> chip shows 100%, vertical pan scrollbar renders and sends setViewportPan.
+    // Switch snapshot to displayScale: "actual" -> vertical pan scrollbar renders and sends setViewportPan.
     const actualSnapshot: ChromeSnapshot = {
       ...baseSnapshot,
       chrome: {
@@ -1045,8 +1050,7 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       },
     };
     h.updateSnapshot(actualSnapshot);
-    expect(chip.querySelector('[data-fc-viewport-label="true"]')?.textContent).toBe("375×812 · 100%");
-    expect(scaleToggle.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.querySelector('[data-fc-viewport-label="true"]')?.textContent).toBe("375×812");
 
     const vBar = h.host.querySelector<HTMLElement>('[data-fc-viewport-pan="y"]')!;
     expect(vBar).not.toBeNull();
@@ -1060,8 +1064,9 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     const lastPan = h.calls.filter((c) => c.key === "setViewportPan").at(-1);
     expect(lastPan?.args).toMatchObject({ surface: baseSnapshot.surface, x: 0, y: 40 });
 
-    // Responsive reset button restores responsive viewport.
+    // Responsive reset button (×) restores responsive viewport.
     const resetBtn = chip.querySelector<HTMLButtonElement>('[data-fc-viewport-reset="true"]')!;
+    expect(resetBtn.textContent).toBe("×");
     act(() => {
       resetBtn.click();
     });

@@ -303,7 +303,6 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
           <SingleRoleModelRailSettings
             name={name}
             title={t("admiral.composer.modelMenu")}
-            scopeNote={t("admiral.composer.modelScope")}
             language={language}
             roster={roster}
             value={{

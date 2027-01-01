@@ -554,11 +554,11 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       root.render(createElement(AdmiralActivityPanel, { language: "ko" }));
     });
 
-    // 1. Visible by default: activeTask + expiringTask; server historyCount shown in footer hint
+    // 1. Visible by default: activeTask + expiringTask; server historyCount surfaced in search placeholder
     expect(host.querySelector('[data-admiral-task-item="task-active"]')).not.toBeNull();
     expect(host.querySelector('[data-admiral-task-item="task-recent"]')).not.toBeNull();
     expect(host.querySelector('[data-admiral-task-item="task-archived"]')).toBeNull();
-    expect(host.querySelector('[data-testid="admiral-older-footer"]')?.textContent).toContain("2");
+    expect(host.querySelector<HTMLInputElement>('[data-testid="admiral-activity-search"]')?.placeholder).toContain("2");
 
     // A single report can cover two delegations in one operation and a third in another.
     const combined = {

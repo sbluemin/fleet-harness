@@ -38,7 +38,6 @@ export function AvatarContextPill({
   const state = useContextRailState();
   const { flyout, read: readFlyout, set: setContextFlyout } = useContextFlyout();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [hintDismissed, setHintDismissed] = useState(false);
   const id = useId();
   const member = members?.find((candidate) => candidate.id === flyout);
   const open = flyout === session.id || member !== undefined;
@@ -101,10 +100,7 @@ export function AvatarContextPill({
         aria-label={`${t("conversation.rail.title")} · ${label}`}
         aria-controls={visible ? id : undefined}
         aria-expanded={open}
-        onClick={() => { setHintDismissed(true); setContextFlyout(open ? null : session.id); }}
-        onBlur={() => setHintDismissed(false)}
-        onPointerLeave={() => setHintDismissed(false)}
-        onKeyDown={(event) => { if (event.key === "Escape") setHintDismissed(true); }}
+        onClick={() => setContextFlyout(open ? null : session.id)}
       >
         <span className="conversation-pill-details">
           {section ? (
@@ -120,12 +116,10 @@ export function AvatarContextPill({
               <ContextArc ratio={ratioOf(measure)} size={14} />
               {measure ? `${percentOf(measure)}%` : "—"}
             </span>
-            <span className="avatar-context-title">{t("conversation.rail.shortTitle")}</span>
           </span>
           <ChevronGlyph direction="down" className="avatar-context-chevron" />
         </span>
       </button>
-      {!visible && !hintDismissed ? <span className="avatar-context-hint" aria-hidden="true">{label}</span> : null}
       {present ? (
         <div id={id} ref={surfaceRef} className="anchored-popover avatar-context-surface" data-context-rail-keep="" inert={!open} aria-hidden={!open}>
           <div className="anchored-popover-window">

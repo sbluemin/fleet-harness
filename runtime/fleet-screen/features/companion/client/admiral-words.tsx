@@ -9,7 +9,6 @@ import {
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
-import { splitConclusion } from "../../admiral/client/admiral-answers.js";
 import { admiralReplyBody, admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import type { CompanionWorkArea } from "../shared/companion-types.js";
@@ -53,12 +52,10 @@ export function computeFinishedLift(
 }
 
 /** 제독 곁에 뜨는 말. 보낸 말, 온 답, 보지 못한 채 지나간 답의 표시를 한 자리에서 이어 보인다. */
-export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, locale, from, held, onShown, onPress, onOpenLink, onSeen, onPassed, onBounds }: {
+export function AdmiralWords({ words, said, reply, anchor, workArea, t, locale, from, held, onShown, onPress, onOpenLink, onSeen, onPassed, onBounds }: {
   readonly words: AdmiralTalkWords;
   readonly said: string;
   readonly reply: string;
-  /** 첫 답에서 바로잡은 것이 있다는 한 줄. 결론 바로 뒤에 선다. */
-  readonly note?: string | undefined;
   readonly anchor: CompanionPlacementAnchor;
   readonly workArea: CompanionWorkArea;
   readonly t: Translate<CompanionMessageKey>;
@@ -83,13 +80,9 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, lo
   const [focused, setFocused] = useState(false);
   const [lastScroll, setLastScroll] = useState(0);
   const { phase } = words;
-  const fixed = phase === "reply" ? note : undefined;
   const answer = useMemo(() => admiralReplyText(reply), [reply]);
   const text = phase === "sent" ? said : answer.text;
-  const [conclusion, rest] = useMemo(() => {
-    const source = admiralReplyBody(reply);
-    return fixed ? splitConclusion(source) : [source, ""];
-  }, [fixed, reply]);
+  const replyBody = useMemo(() => admiralReplyBody(reply), [reply]);
   const [size, setSize] = useState({ width: 0, height: 0, footer: 0 });
   const bounds = computeAdmiralQuickBounds({ ...workArea, x: 0, y: 0 }, anchor, phase === "passed"
     ? { width: DOT_PX, height: DOT_PX }
@@ -197,9 +190,7 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, lo
                 {phase === "reply" && (
                   // 단추의 이름이 답을 모두 읽는다. 같은 글을 두 번 알리지 않는다.
                   <div className="companion-admiral-words-reply" aria-live="off" onClick={onReplyClick}>
-                    {prose(conclusion)}
-                    {fixed ? <em>{fixed}</em> : null}
-                    {prose(rest)}
+                    {prose(replyBody)}
                   </div>
                 )}
               </div>

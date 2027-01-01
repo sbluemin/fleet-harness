@@ -1096,21 +1096,20 @@ function ComputerScreenShareCard({
         </>
       ) : remote ? (
         <p>{t("settings.computerUse.remotePreviewOff")}</p>
+      ) : own.failure === "screen_recording_permission_required" ? (
+        <>
+          <p role="status">{t("settings.computerUse.shareScreenRecording")}</p>
+          {screenSettingsOpened === own.target.id ? <p>{t("settings.computerUse.shareScreenRecordingOpened")}</p>
+            : <button type="button" className="computer-screen-share-retry" onClick={() => {
+              setScreenSettingsOpened(own.target.id);
+              requestPermission("screen-recording");
+            }}>{t("settings.computerUse.shareScreenRecordingOpen")}</button>}
+          {own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button> : null}
+        </>
       ) : (
         <>
           <p role="status">{t("settings.computerUse.shareError")}</p>
-          {own.failure === "screen_recording_permission_required" ? (
-            <>
-              <p>{t("settings.computerUse.shareScreenRecording")}</p>
-              <p>{t("settings.computerUse.shareScreenRecordingRestart")}</p>
-              {screenSettingsOpened === own.target.id ? <p>{t("settings.computerUse.shareScreenRecordingOpened")}</p>
-                : <button type="button" className="computer-screen-share-retry" onClick={() => {
-                  setScreenSettingsOpened(own.target.id);
-                  requestPermission("screen-recording");
-                }}>{t("settings.computerUse.shareScreenRecordingOpen")}</button>}
-              {own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button> : null}
-            </>
-          ) : own.retry ? (
+          {own.retry ? (
             <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button>
           ) : own.failure === "accessibility_permission_required" ? (
             <>

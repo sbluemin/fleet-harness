@@ -33,8 +33,6 @@ type RemoteConsequence = "restart" | "identity" | "stop";
 
 const REMOTE_GRANT_TTL_MINUTES = 15;
 const ROTATE_ARM_TIMEOUT_MS = 5_000;
-/** README와 같은 최신 Desktop 아티팩트 진입점 — bare /releases가 아니라 latest로 바로 보낸다. */
-const FLEET_DESKTOP_RELEASES_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
 const EMPTY_PORT_DRAFTS: PortDrafts = { listenPort: null, advertisedPort: null };
 const EMPTY_MANAGED_TARGETS: readonly string[] = [];
 
@@ -173,7 +171,6 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
       <section data-person-only="" className="global-settings-card remote-section" aria-label={t("settings.remote.title")}>
         <header className="remote-section-head">
           <p>{t("settings.remote.lede")}</p>
-          <RemoteListenerLozenge status={status} listening={listening} ready={buildRemoteEndpointPresentation(remote).ready} />
         </header>
 
         {/* 이 Console 공유(인바운드)와 다른 Console 접속(아웃바운드)을 갈라 첫 화면의 방향 혼동을 없앤다. */}
@@ -371,7 +368,6 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
         )}
       </div>
 
-      <p className="remote-card-help">{t("settings.remote.hosts.pinned")}</p>
       {addModal ? (
         <AddHostDialog
           mode="fleet"
@@ -767,7 +763,7 @@ function RemoteShareFlow({
                     링크는 인코딩된 봉투일 뿐 암호가 아니다 — 받은 쪽은 물론 그 문자열이 지나간 곳도 풀어
                     볼 수 있다. monitoring 링크는 명령을 실행하지 못하므로 full일 때만 그 문장을 붙인다.
                   */}
-                  {link.access === "full" ? <p className="remote-card-help">{t("settings.remote.warning")}</p> : null}
+                  {link.access === "full" ? <p className="remote-card-help">{t("settings.remote.danger.lead")}</p> : null}
                 </div>
               ) : null}
 
@@ -776,9 +772,6 @@ function RemoteShareFlow({
                   <input type="checkbox" checked={monitoringOnly} disabled={busy !== null} onChange={(event) => onMonitoringOnly(event.target.checked)} />
                   <span>{t("settings.remote.monitoringOnly")}</span>
                 </label>
-                <SettingsHelp title={t("settings.remote.links.title")}>
-                  {renderMessage(t("settings.remote.links.rule"), { minutes: REMOTE_GRANT_TTL_MINUTES })}
-                </SettingsHelp>
               </div>
 
               {/* 거절이 일어나고 있다는 사실은 "지금 열어둘 만한가"의 판단 재료다. 조용히 세고만 있으면 값이 없다. */}
@@ -847,37 +840,39 @@ function RemoteShareFlow({
               <div className="remote-step-body">
                 <p className="remote-field-legend" id="remote-listen-presets-label">{t("settings.remote.listenPresets")}</p>
                 <div className="remote-interface-presets remote-mode-choices" role="group" aria-labelledby="remote-listen-presets-label">
-                  {candidates.map((entry, index) => {
-                    const selected = !draft.publicEndpointEnabled && draft.listenAddress === entry.address;
-                    const isTailscale = entry.kind === "tailscale";
-                    const hasTailscale = candidates.some((candidate) => candidate.kind === "tailscale");
-                    const badge = isTailscale || (!hasTailscale && index === 0)
-                      ? t("settings.remote.step1.badgeRecommended")
-                      : t("settings.remote.step1.badgeSameNetwork");
-                    return (
-                      <button
-                        key={entry.address}
-                        type="button"
-                        className={`remote-interface-preset ${selected ? "is-selected" : ""}`}
-                        aria-pressed={selected}
-                        disabled={saving}
-                        onClick={() => selectInterface(entry)}
-                      >
-                        <div className="remote-choice-top">
-                          <span className="remote-choice-name">
-                            {isTailscale ? t("settings.remote.step1.tailscaleTitle") : t("settings.remote.step1.localTitle")}
-                          </span>
-                          <span className={`remote-choice-badge ${isTailscale || (!hasTailscale && index === 0) ? "is-recommended" : ""}`}>
-                            {badge}
-                          </span>
-                        </div>
-                        <span className="remote-choice-desc">
-                          {isTailscale ? t("settings.remote.step1.tailscaleDesc") : t("settings.remote.step1.localDesc")}
-                        </span>
-                        <code>{`${entry.label} · ${entry.address}`}</code>
-                      </button>
-                    );
-                  })}
+                  {(() => {
+                    const firstTailscaleIndex = candidates.findIndex((candidate) => candidate.kind === "tailscale");
+                    return candidates.map((entry, index) => {
+                      const selected = !draft.publicEndpointEnabled && draft.listenAddress === entry.address;
+                      const isTailscale = entry.kind === "tailscale";
+                      const isRecommended = firstTailscaleIndex >= 0 ? index === firstTailscaleIndex : index === 0;
+                      return (
+                        <button
+                          key={entry.address}
+                          type="button"
+                          className={`remote-interface-preset ${selected ? "is-selected" : ""}`}
+                          aria-pressed={selected}
+                          disabled={saving}
+                          onClick={() => selectInterface(entry)}
+                        >
+                          <div className="remote-choice-top">
+                            <span className="remote-choice-name">
+                              {isTailscale ? t("settings.remote.step1.tailscaleTitle") : t("settings.remote.step1.localTitle")}
+                            </span>
+                            {isRecommended ? (
+                              <span className="remote-choice-badge is-recommended">
+                                {t("settings.remote.step1.badgeRecommended")}
+                              </span>
+                            ) : null}
+                          </div>
+                          {isTailscale && index === firstTailscaleIndex ? (
+                            <span className="remote-choice-desc">{t("settings.remote.step1.tailscaleDesc")}</span>
+                          ) : null}
+                          <code>{`${entry.label} · ${entry.address}`}</code>
+                        </button>
+                      );
+                    });
+                  })()}
 
                   <button
                     type="button"
@@ -888,7 +883,6 @@ function RemoteShareFlow({
                   >
                     <div className="remote-choice-top">
                       <span className="remote-choice-name">{t("settings.remote.step1.publicTitle")}</span>
-                      <span className="remote-choice-badge">{t("settings.remote.step1.badgeAdvanced")}</span>
                     </div>
                     <span className="remote-choice-desc">{t("settings.remote.step1.publicDesc")}</span>
                   </button>
@@ -989,12 +983,11 @@ function RemoteShareFlow({
                 ) : null}
 
                 <div className="remote-step-foot">
-                  <span className="remote-step-hint">
-                    {renderMessage(
-                      t(draft.listenPort.mode === "auto" ? "settings.remote.step1.portAutoHint" : "settings.remote.step1.portCustomHint"),
-                      { port: String(draft.listenPort.value) },
-                    )}
-                  </span>
+                  {draft.listenPort.mode === "custom" ? (
+                    <span className="remote-step-hint">
+                      {renderMessage(t("settings.remote.step1.portCustomHint"), { port: String(draft.listenPort.value) })}
+                    </span>
+                  ) : <span />}
                   <button
                     type="button"
                     className="remote-create is-primary"
@@ -1023,24 +1016,11 @@ function RemoteShareFlow({
                 <div className="remote-step-danger" role="note">
                   <WarningIcon />
                   <span>
-                    <strong>{t("settings.remote.danger.lead")}</strong> {t("settings.remote.danger.rest")}
+                    <strong>{t("settings.remote.danger.lead")}</strong>
                   </span>
                 </div>
 
                 <RemoteRoutePreview presentation={presentation} live={false} t={t} />
-
-                <p className="remote-positive" role="note">
-                  <PositiveIcon />
-                  <span>
-                    {renderMessage(t("settings.remote.desktop.note"), {
-                      releases: (
-                        <a href={FLEET_DESKTOP_RELEASES_URL} target="_blank" rel="noopener noreferrer">
-                          {t("settings.remote.desktop.releases")}
-                        </a>
-                      ),
-                    })}
-                  </span>
-                </p>
 
                 {!editingRoute ? (
                   <label className="remote-monitoring">
@@ -1108,19 +1088,6 @@ function RemoteShareFlow({
               </div>
             ) : null}
           </div>
-
-          {/* 3단계: QR 스캔 예고 (경로 수정 중에는 이미 대시보드에서 QR을 열 수 있으므로 생략) */}
-          {!editingRoute ? (
-            <div className="remote-card remote-step is-idle">
-              <div className="remote-step-head">
-                <span className="remote-step-index is-idle" aria-hidden="true">3</span>
-                <span className="remote-step-titles">
-                  <span className="remote-step-title">{t("settings.remote.step3.title")}</span>
-                  <span className="remote-step-summary">{t("settings.remote.step3.idle")}</span>
-                </span>
-              </div>
-            </div>
-          ) : null}
         </div>
       )}
 
@@ -1279,30 +1246,6 @@ const REMOTE_REQUIREMENT_KEYS: Record<RemoteEndpointRequirement, CoreMessageKey>
   advertisedHost: "settings.remote.requirement.advertisedHost",
   acknowledgment: "settings.remote.requirement.acknowledgment",
 };
-
-/** 설정이 갖춰졌는지와 리스너가 살아 있는지는 다른 사실이다. 하나의 스위치로 합치면 둘 다 거짓말이 된다. */
-function RemoteListenerLozenge({ status, listening, ready }: {
-  readonly status: RemoteAccessStatus | null;
-  readonly listening: boolean;
-  readonly ready: boolean;
-}) {
-  const t = useT();
-  const state = status === null ? "checking"
-    : listening ? "listening"
-      : status.listener.lastError ? "failed"
-        : ready ? "stopped" : "setup";
-  const label: CoreMessageKey = state === "checking" ? "settings.remote.status.checking"
-    : state === "listening" ? "settings.remote.status.listening"
-      : state === "failed" ? "settings.remote.status.failed"
-        : state === "stopped" ? "settings.remote.status.stopped" : "settings.remote.status.setupRequired";
-  return (
-    // aria-label을 걸면 그 이름이 자식 텍스트를 덮어, 눈에 보이는 상태가 접근성 트리에서 사라진다.
-    // 상태 문구 자체가 이름이 되게 두고, 바뀔 때 읽히도록 live 영역으로만 표시한다.
-    <span className="remote-lozenge" data-remote-state={state} role="status">
-      {t(label)}
-    </span>
-  );
-}
 
 function RemoteRoutePreview({ presentation, live, t }: {
   readonly presentation: ReturnType<typeof buildRemoteEndpointPresentation>;
@@ -1495,15 +1438,6 @@ function formatRelative(epochMs: number, t: (key: CoreMessageKey) => string): st
   if (minutes < 60) return t("settings.remote.table.minutesAgo").replace("{minutes}", String(minutes));
   const hours = Math.round(minutes / 60);
   return hours < 24 ? t("settings.remote.table.hoursAgo").replace("{hours}", String(hours)) : new Date(epochMs).toLocaleDateString();
-}
-
-function PositiveIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M5.2 8.1 7.1 10l3.7-4.2" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
 }
 
 function WarningIcon() {

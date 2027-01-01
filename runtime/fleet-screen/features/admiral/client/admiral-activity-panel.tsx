@@ -482,12 +482,6 @@ interface TaskReport {
   readonly shared: boolean;
 }
 
-function reportTime(at: number, language: AdmiralLanguage, now: number): string {
-  return new Date(at).toDateString() === new Date(now).toDateString()
-    ? new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }).format(at)
-    : formatAdmiralRelativeTime(at, language, now);
-}
-
 function markQuery(text: string, needle: string): ReactNode {
   const at = needle ? text.toLowerCase().indexOf(needle) : -1;
   if (at < 0) return text;
@@ -1223,7 +1217,7 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
                 onClick={() => handleViewReport(report.seq)}
               >
                 <ChatGlyph />
-                {t("admiral.rail.action.viewReport", { time: reportTime(report.at, language, now) })}
+                {t("admiral.rail.action.viewReport")}
               </button>
             ) : null}
             {branches.length > 0 && <h4>{t("admiral.rail.ownersHeading")}</h4>}
@@ -1414,7 +1408,9 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
             options: ["all", "attention", "active", "recent"],
             filterLabel,
             summary: (label) => t("admiral.rail.activeFilterSummary", { filter: label, shown: visibleCount, total: baseTotalCount }),
-            placeholder: t("admiral.rail.searchPlaceholder"),
+            placeholder: hiddenArchiveCount > 0
+              ? t("admiral.rail.searchPlaceholderWithPast", { n: hiddenArchiveCount })
+              : t("admiral.rail.searchPlaceholder"),
             filterAria: t("admiral.rail.filterAria"),
             clearLabel: t("admiral.rail.clearFilter"),
             closeLabel: t("admiral.rail.closeAria"),
@@ -1513,14 +1509,6 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
                   >
                     {historyLoadingMore ? t("admiral.rail.loadingMore") : t("admiral.rail.loadMore")}
                   </button>
-                </div>
-              ) : null}
-
-              {!isSearching && hiddenArchiveCount > 0 ? (
-                <div className="admiral-older-footer" data-testid="admiral-older-footer">
-                  <span className="admiral-older-footer-note">
-                    {t("admiral.rail.olderHint", { n: hiddenArchiveCount })}
-                  </span>
                 </div>
               ) : null}
             </>

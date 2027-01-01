@@ -377,7 +377,6 @@ export function ControlGuard({
       <div
         ref={guardRef}
         className={`fc-guard ${agent ? "is-agent" : "is-user"}${otherTabAgent ? " is-other-tab" : ""}${isAsked ? " is-asked" : ""}${isLowTime ? " is-low-time" : ""}`}
-        title={blocksPage ? t("control.locked") : undefined}
         style={guardStyle}
         onPointerDown={handleBlockedPointerDown}
       >

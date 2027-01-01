@@ -204,9 +204,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   const t = useT();
   const consoleLocale = useConsoleLocale();
   const releaseNotesLocale = resolveReleaseNotesLocale(displaySettings.state?.language ?? "auto");
-  const connectionLostTime = state.connectionLostAt === null
-    ? ""
-    : new Date(state.connectionLostAt).toLocaleTimeString(consoleLocale);
 
   useEffect(() => {
     document.documentElement.lang = consoleLocale;
@@ -456,7 +453,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
         mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen || !lead ? null : <ReconnectButton server={lead} />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">
-          <span>{shownLeadLabel ? `${shownLeadLabel} · ` : ""}{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
+          <span>{shownLeadLabel ? `${shownLeadLabel} · ` : ""}{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}</span>
           {stopOverlayOpen || !lead ? null : <ReconnectButton server={lead} />}
         </div>
       ) : null}

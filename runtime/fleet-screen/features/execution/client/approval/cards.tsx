@@ -227,7 +227,6 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
     >
       <p className="approval-lead">{handoff.reason}</p>
       <div className="approval-actions">
-        <p className="approval-effect">{t("approval.browserEffect")}</p>
         <span className="approval-action-btns">
           {actions ?? null}
           <button

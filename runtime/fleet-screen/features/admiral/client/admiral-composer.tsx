@@ -243,20 +243,12 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
     }
   }, [command, delegationCount]);
 
-  const placeholder = compact
-    ? t(mode === "full"
-      ? "admiral.composer.mobilePlaceholderFull"
-      : mode === "plan"
-        ? "admiral.composer.mobilePlaceholderPlan"
-        : "admiral.composer.mobilePlaceholderAsk")
-    : mode === "full"
-      ? t("admiral.composer.placeholderFull")
-      : mode === "plan"
-        ? t("admiral.composer.placeholderPlan")
-        : t("admiral.composer.placeholder");
-  const modeNoteText = compact
-    ? t(mode === "full" ? "admiral.composer.mobileFull" : mode === "plan" ? "admiral.composer.mobilePlan" : "admiral.composer.mobileAsk")
-    : t(mode === "full" ? "admiral.composer.modeNoteFull" : mode === "plan" ? "admiral.composer.modeNotePlan" : "admiral.composer.modeNoteAsk");
+  const placeholder = mode === "full"
+    ? t("admiral.composer.placeholderFull")
+    : mode === "plan"
+      ? t("admiral.composer.placeholderPlan")
+      : t("admiral.composer.placeholder");
+  const modeNoteText = mode === "full" ? t("admiral.composer.modeNoteFull") : null;
 
   // 대화로 바꾸면 눈금은 바로 떼지만, 전권 위임의 선은 다 거두어들인 뒤에 뗀다.
   // 입안에서 전권 위임을 고르면 켜졌다는 답이 올 때까지 잠깐 대화로 보인다. 그동안 눈금을 두어야 선으로 이어진다.
@@ -311,7 +303,7 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
           className="admiral-composer-modes"
           role="radiogroup"
           aria-label={t("admiral.composer.modesAria")}
-          aria-describedby={modeNoteId}
+          aria-describedby={modeNoteText ? modeNoteId : undefined}
           onKeyDown={handleModeKeyDown}
         >
           {MODES.map((modeKey) => {
@@ -340,13 +332,15 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
             );
           })}
         </div>
-        <span
-          id={modeNoteId}
-          className={`admiral-composer-mode-note${compact ? " is-sr-only" : ""}`}
-          aria-live={compact ? "polite" : undefined}
-        >
-          {modeNoteText}
-        </span>
+        {modeNoteText ? (
+          <span
+            id={modeNoteId}
+            className={`admiral-composer-mode-note${compact ? " is-sr-only" : ""}`}
+            aria-live={compact ? "polite" : undefined}
+          >
+            {modeNoteText}
+          </span>
+        ) : null}
       </div>
       <div className="admiral-composer-input-row">
         <AdmiralComposerRow

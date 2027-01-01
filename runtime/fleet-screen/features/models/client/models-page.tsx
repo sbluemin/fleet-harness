@@ -223,7 +223,6 @@ function MachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; reado
       <header className="models-stage-head">
         <div className="models-stage-head-main">
           <MachineHeading id={headingId} title={t("models.title")} />
-          <p className="models-stage-lede">{machine === null ? t("models.lede") : t("models.ledeOn", { machine })}</p>
         </div>
         <div className="models-tools">
           <label className="models-search">
@@ -235,6 +234,7 @@ function MachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; reado
             {(close) => <>
               <button type="button" onClick={close}>{ct("commodore.pool.helpBack")}</button>
               <div className="commodore-pool-view"><RoutingPoolExplainer t={ct} entries={pool.entries} /></div>
+              <p className="commodore-pool-ex-source">{t("models.picksHint")}</p>
               {pool.intelligenceIndex && <p className="commodore-pool-ex-source">{ct("commodore.intel.source", { name: pool.intelligenceIndex.name, date: pool.intelligenceIndex.observedAt })}</p>}
             </>}
           </StagePopup>
@@ -246,7 +246,7 @@ function MachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; reado
           {tab === "runtimes" ? <>
             {runtimes.summary && <span className="models-count">{runtimes.summary}</span>}
             <CliRuntimesRecheck t={t} />
-          </> : <span className="models-count">{t("models.summary", { pool: pool.entries.length, usable: pool.usableCount, connected })}</span>}
+          </> : null}
           {tab === "pool" && <>
             {summary && <button type="button" className="commodore-stage-summary" aria-label={`${t("models.reset")}: ${summary}`} onClick={reset}><span>{summary}</span> ×</button>}
             <StagePopup triggerKey="filter" label={t("models.filterAria")} icon={
@@ -331,7 +331,6 @@ function PoolRecommendations({ t, entries, thresholds, roles }: {
           </section>
         );
       })}
-      <p>{t("models.picksHint")}</p>
     </div>
   );
 }
@@ -347,6 +346,8 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles, touch = 
   /** 폰에서는 끌어 놓기가 없어 누르는 안내만 보인다. */
   readonly touch?: boolean;
 }) {
+  const [intelOpen, setIntelOpen] = useState(false);
+  const intelId = useId();
   const [undo, setUndo] = useState<{ readonly text: string; readonly restore: () => void } | null>(null);
   const undoTimer = useRef<number | null>(null);
   useEffect(() => () => { if (undoTimer.current !== null) window.clearTimeout(undoTimer.current); }, []);
@@ -396,7 +397,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles, touch = 
             ) : (
               <>
                 <div className="models-pool-cols models-pool-legend" aria-hidden="true">
-                  <span>{t("models.poolColModel", { n: visible.length })}</span>
+                  <span>{t("models.poolColModel")}</span>
                   <span className="models-pool-legend-center">{t("models.poolColEfforts")}</span>
                   <span className="models-pool-legend-center">{t("models.poolColSpeed")}</span>
                   <span />
@@ -417,21 +418,25 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles, touch = 
                 </ul>
               </>
             )}
-            <div className="models-pool-foot">
-              <p className="models-pool-foot-line">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <rect x="3" y="7" width="10" height="7" rx="2" />
-                  <path d="M5 7V5a3 3 0 1 1 6 0v2" />
-                </svg>
-                <span>{t("models.poolBaseHint")}</span>
-              </p>
-              {!pool.thresholds && <p className="models-pool-foot-line models-pool-foot-sub">{ct("commodore.pool.detailEffortHint")}</p>}
-            </div>
           </section>
           {pool.thresholds ? (
-            <div className="models-intel">
-              <PoolIntelligence t={ct} entries={visible} leadThreshold={pool.thresholds.lead} showSpread interactive />
-              <PoolRecommendations t={t} entries={visible} thresholds={pool.thresholds} roles={roles} />
+            <div className="models-intel-wrap">
+              <button
+                type="button"
+                className="models-intel-toggle"
+                aria-expanded={intelOpen}
+                aria-controls={intelId}
+                onClick={() => setIntelOpen((open) => !open)}
+              >
+                <span>{t(intelOpen ? "models.intelToggleClose" : "models.intelToggleOpen")}</span>
+                <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
+              </button>
+              {intelOpen ? (
+                <div id={intelId} className="models-intel">
+                  <PoolIntelligence t={ct} entries={visible} leadThreshold={pool.thresholds.lead} showSpread interactive />
+                  <PoolRecommendations t={t} entries={visible} thresholds={pool.thresholds} roles={roles} />
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -444,7 +449,6 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles, touch = 
           onRemove={remove}
           draggingModelId={drag?.model.id ?? null}
           onStartDrag={startPointerDrag}
-          touch={touch}
           consumeSuppressedClick={consumeSuppressedClick}
         />
       </div>
@@ -646,7 +650,7 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
   );
 }
 
-export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingModelId = null, onStartDrag, consumeSuppressedClick, touch = false }: {
+export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingModelId = null, onStartDrag, consumeSuppressedClick }: {
   readonly query: string;
   readonly provider: ProviderFilter;
   readonly t: MT;
@@ -656,7 +660,6 @@ export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingM
   readonly draggingModelId?: string | null;
   readonly onStartDrag?: (event: ReactPointerEvent<HTMLElement>, group: ModelCatalogProvider, model: ModelCatalogModel) => void;
   readonly consumeSuppressedClick?: (event: ReactMouseEvent<HTMLElement>) => boolean;
-  readonly touch?: boolean;
 }) {
   const enabled = new Set(pool.entries.map((item) => item.entry.id));
   const groups = pool.providers.filter((group) => pool.providerVisible(group.id) && (provider === "all" || provider === group.id))
@@ -667,7 +670,6 @@ export function ModelCatalog({ query, provider, t, ct, pool, onRemove, draggingM
     <section className="models-add" aria-labelledby="models-add-head">
       <header className="models-section-head">
         <h2 id="models-add-head">{ct("commodore.pool.addHead")}</h2>
-        <span>{t(touch ? "models.tapHint" : "models.dragHint")}</span>
       </header>
       {!groups.length && <p className="models-note">{t("models.empty")}</p>}
       <div className="models-add-groups">
@@ -752,9 +754,9 @@ function AddGroup({ ct, pool, group, rows, enabled, onRemove, draggingModelId, o
             {pool.thresholds ? (
               pick ? (
                 <span className="commodore-intel-from models-add-intel"><RankMark role="lead" />{ct("commodore.intel.addLead", { effort: effortWord(pick.effort) })}</span>
-              ) : (
-                <span className="commodore-intel-none models-add-intel">{best.length > 0 ? ct("commodore.intel.addBest", { n: Math.max(...best) }) : ct("commodore.intel.noScore")}</span>
-              )
+              ) : best.length > 0 ? (
+                <span className="commodore-intel-none models-add-intel">{ct("commodore.intel.addBest", { n: Math.max(...best) })}</span>
+              ) : null
             ) : null}
             <span className="models-add-in">{ct(isIn ? "commodore.pool.addedBtn" : "commodore.pool.addBtn")}</span>
           </button>

@@ -642,11 +642,6 @@
   overflow-wrap: anywhere;
 }
 .commodore-retry-card strong { color: var(--warn-ink); }
-.commodore-retry-card.is-complete {
-  border-color: var(--hairline);
-  background: var(--surface-capsule);
-}
-.commodore-retry-card.is-complete strong { color: var(--positive-ink); }
 .commodore-retry-body,
 .commodore-retry-card .objectives-commodore-retry-actions {
   display: flex;

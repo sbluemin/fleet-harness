@@ -35,7 +35,6 @@ import {
   renderSettingsSection,
   resolveSettingsSectionId,
   SearchIcon,
-  selectConsoleTheme,
   useNativeBrowserSettingsCapability,
   type SettingsSectionId,
 } from "./sections.js";
@@ -64,7 +63,7 @@ import "./settings-modal.css";
 /**
  * 데스크톱 설정 — 대화 중심 화면 가운데 모달(심리스 미니멀리즘).
  *
- * 왼쪽은 항목 단위 전체 검색과 범주 목록, 오른쪽은 비스크롤 상단 바(제목·?·인플레이스 다크/라이트 전환·닫기)와
+ * 왼쪽은 항목 단위 전체 검색과 범주 목록, 오른쪽은 비스크롤 상단 바(제목·?·닫기)와
  * 독립 스크롤 본문이다. 항목 검색에서 Enter·클릭하면 해당 섹션으로 옮기고 접힌 영역을 펼친 뒤, 대상 항목이
  * 추가 스크롤 없이 즉시 가시 영역에 들어오도록 scrollTop을 맞추고 강조 펄스를 준다.
  */
@@ -231,9 +230,6 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   const clampedActiveIdx = matchedItems.length === 0 ? 0 : Math.min(searchActiveIdx, matchedItems.length - 1);
 
   const activeError = isDisplaySettingsSection(activeId) ? displaySettings.error : serverSettings.error;
-  const activeTheme = displaySettings.state?.theme ?? "dark";
-  const themeReady = displaySettings.state !== null;
-  const themeSaving = displaySettings.savingFields.has("theme");
 
   // 섹션별 헤더 액션을 활성 섹션 ID와 묶어 보관한다 — 자식 useLayoutEffect가 부모보다 먼저 실행돼도
   // 새로 등록된 액션(예: 단축키 '모두 기본값으로')이 부모 effect에 지워지지 않고, 이전 섹션의 정리 호출도
@@ -580,28 +576,6 @@ function SettingsModal({ section, reveal, returnConversationId }: {
               <div className="settings-modal-head-right">
                 {visibleHeaderAction ? <div className="settings-modal-head-action">{visibleHeaderAction}</div> : null}
                 <div className="settings-modal-head-utils">
-                  <div className="settings-modal-theme-switch" role="group" aria-label={t("settings.theme.aria")}>
-                    <button
-                      type="button"
-                      className="settings-modal-theme-btn"
-                      aria-pressed={activeTheme === "dark"}
-                      disabled={!themeReady || themeSaving}
-                      onClick={() => selectConsoleTheme("dark", activeTheme)}
-                    >
-                      <MoonGlyph />
-                      <span className="settings-modal-theme-label">{t("settings.theme.group.dark")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="settings-modal-theme-btn"
-                      aria-pressed={activeTheme === "light"}
-                      disabled={!themeReady || themeSaving}
-                      onClick={() => selectConsoleTheme("light", activeTheme)}
-                    >
-                      <SunGlyph />
-                      <span className="settings-modal-theme-label">{t("settings.theme.group.light")}</span>
-                    </button>
-                  </div>
                   <button
                     type="button"
                     className="settings-modal-close"
@@ -655,23 +629,6 @@ function sectionGlyphById(sectionId: string): ReactNode {
 }
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-
-function MoonGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M12.4 9.7A5.1 5.1 0 0 1 6.3 3.6a5.2 5.2 0 1 0 6.1 6.1Z" {...stroke} />
-    </svg>
-  );
-}
-
-function SunGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="8" cy="8" r="2.8" {...stroke} />
-      <path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9" {...stroke} />
-    </svg>
-  );
-}
 
 const GLYPHS: Readonly<Record<string, ReactNode>> = {
   appearance: (

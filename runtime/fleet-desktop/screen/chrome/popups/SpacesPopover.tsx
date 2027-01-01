@@ -186,8 +186,8 @@ export function SpacesPopover({
                 ? "spaces.status.needsYou"
                 : space.driving
                   ? "spaces.status.working"
-                  : "spaces.status.idle";
-              const statusTone = needsYou ? "is-needs-you" : space.driving ? "is-working" : "is-idle";
+                  : null;
+              const statusTone = needsYou ? "is-needs-you" : space.driving ? "is-working" : null;
 
               return (
                 <div
@@ -226,10 +226,12 @@ export function SpacesPopover({
                       </span>
 
                       <span className="fc-tile-meta">
-                        <span className={`fc-tile-status ${statusTone}`} title={space.attention?.reason ?? ""}>
-                          {space.driving && !needsYou && <AgentGlyph size={10} />}
-                          {t(statusKey)}
-                        </span>
+                        {statusKey && statusTone && (
+                          <span className={`fc-tile-status ${statusTone}`} title={space.attention?.reason ?? ""}>
+                            {space.driving && !needsYou && <AgentGlyph size={10} />}
+                            {t(statusKey)}
+                          </span>
+                        )}
                         <span className="fc-tile-count">{count}</span>
                       </span>
                     </button>
@@ -290,6 +292,15 @@ export function SpacesPopover({
                                     ?? null,
                                 }
                               : null;
+                          const showTabOperator =
+                            tabOperator !== null
+                            && !(
+                              tabs.length === 1
+                              && operators.length === 1
+                              && (tabOperator.participantId
+                                ? operators[0]!.participantId === tabOperator.participantId
+                                : operators[0]!.actor === tabOperator.actor)
+                            );
                           return (
                             <div
                               key={tab.id}
@@ -310,7 +321,7 @@ export function SpacesPopover({
                                 {isAttentionTab && (
                                   <span className="fc-tile-tab-attention">{t("spaces.status.needsYou")}</span>
                                 )}
-                                {tabOperator && (
+                                {showTabOperator && tabOperator && (
                                   <span
                                     className="fc-tile-tab-actor"
                                     style={{ "--fc-op-hue": String(operatorHue(tabOperator.participantId ?? tabOperator.actor)) } as CSSProperties}

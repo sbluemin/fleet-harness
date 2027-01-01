@@ -29,8 +29,9 @@
   color: var(--text-primary);
 }
 
-/* 맞춤 보기 — 무대 오른쪽 위의 글리프 단추 하나. 뜻은 툴팁·접근 이름이 말한다. */
-.commodore-map-fit {
+/* 맞춤 보기·도움말 — 무대 오른쪽 위의 원형 글리프 단추. 뜻은 툴팁·접근 이름이 말한다. */
+.commodore-map-fit,
+.commodore-map-help-btn {
   pointer-events: auto;
   flex: none;
   width: 30px;
@@ -41,6 +42,17 @@
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--dialog-face) 82%, transparent);
   backdrop-filter: blur(6px);
+}
+
+.commodore-map-help-btn {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+}
+
+.commodore-map-help-btn[aria-expanded="true"] {
+  border-color: var(--text-secondary);
+  background: color-mix(in oklab, var(--wash-selected) 100%, var(--dialog-face));
+  color: var(--text-primary);
 }
 
 .commodore-map-icon-btn:focus-visible {
@@ -374,75 +386,60 @@
   font-weight: var(--weight-regular);
 }
 
-.commodore-map-hint {
-  align-self: flex-end;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  pointer-events: none;
-  text-align: right;
-  max-width: 60%;
+.commodore-map-help {
+  position: relative;
+  flex: none;
 }
 
-.commodore-map-legend {
+.commodore-map-help-popover {
   position: absolute;
-  z-index: 3;
-  right: 12px;
-  bottom: 12px;
-  max-width: 250px;
-}
-
-.commodore-map-legend details {
-  background: color-mix(in oklab, var(--dialog-face) 86%, transparent);
-  backdrop-filter: blur(6px);
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  width: 248px;
+  max-width: calc(100vw - 48px);
+  background: color-mix(in oklab, var(--dialog-face) 92%, transparent);
+  backdrop-filter: blur(10px);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
-  padding: 6px 10px;
+  padding: 8px 10px;
+  box-shadow: var(--popover-surface-shadow);
   font-size: var(--t-xs);
   color: var(--text-secondary);
+  pointer-events: auto;
 }
 
-.commodore-map-legend summary {
-  cursor: pointer;
-  font-weight: var(--weight-bold);
-  list-style: none;
+.commodore-map-help-hint {
+  margin: 0 0 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-tertiary);
+  line-height: 1.45;
 }
 
-.commodore-map-legend summary::-webkit-details-marker {
-  display: none;
-}
-
-.commodore-map-legend summary:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
-}
-
-.commodore-map-legend ul {
-  margin: 8px 0 2px;
+.commodore-map-help-popover ul {
+  margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
   gap: 6px;
 }
 
-.commodore-map-legend li {
+.commodore-map-help-popover li {
   display: grid;
   grid-template-columns: 22px 1fr;
   gap: 8px;
   align-items: center;
 }
 
-.commodore-map-legend li > .commodore-map-sw {
+.commodore-map-help-popover li > .commodore-map-sw {
   justify-self: center;
 }
 
-.commodore-map-legend .commodore-map-sw.is-core { background: var(--c, var(--map-core)); }
-.commodore-map-legend .commodore-map-sw.is-description { background: var(--c, var(--map-core)); }
-.commodore-map-legend .commodore-map-sw.is-entry { background: var(--map-branch-lessons); }
-.commodore-map-legend .commodore-map-sw.is-objective { background: transparent; border: 1.5px solid var(--map-objective); }
-.commodore-map-legend .commodore-map-sw.is-link { background: var(--map-link); width: 14px; height: 2px; border-radius: 1px; }
-.commodore-map-legend .commodore-map-sw.is-shared { background: transparent; border-top: 2px dashed var(--text-tertiary); height: 0; border-radius: 0; width: 14px; }
-.commodore-map-legend .commodore-map-sw.is-fresh { background: transparent; border: 1.5px solid var(--aurora); }
-.commodore-map-legend .commodore-map-sw.is-stale { background: transparent; border: 1.4px dashed var(--warn); }
+.commodore-map-help-popover .commodore-map-sw.is-entry { background: var(--map-branch-lessons); }
+.commodore-map-help-popover .commodore-map-sw.is-objective { background: transparent; border: 1.5px solid var(--map-objective); }
+.commodore-map-help-popover .commodore-map-sw.is-link { background: var(--map-link); width: 14px; height: 2px; border-radius: 1px; }
+.commodore-map-help-popover .commodore-map-sw.is-stale { background: transparent; border: 1.4px dashed var(--warn); }
 
 .commodore-map-panel {
   min-height: 0;
@@ -494,8 +491,7 @@
 }
 
 /* 데스크톱 무대 우측 부유 글래스 인스펙터 — 우측 사이드바 대신 무대 안에서 요약·설명·정보 편집을 맡는다. */
-.commodore-map-stage[data-panel-open="true"] .commodore-map-top,
-.commodore-map-stage[data-panel-open="true"] .commodore-map-legend {
+.commodore-map-stage[data-panel-open="true"] .commodore-map-top {
   right: calc(var(--map-panel-w) + 24px);
 }
 
@@ -820,10 +816,6 @@
 
 .commodore-map-panel-meta .is-stale {
   color: var(--warn);
-}
-
-.commodore-map-panel-meta .is-fresh {
-  color: var(--aurora);
 }
 
 .commodore-map-sec {
@@ -1197,21 +1189,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   font-size: var(--t-xs);
-}
-
-.commodore-map-howto {
-  margin: 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 4px;
-  color: var(--text-secondary);
-}
-
-.commodore-map-panel .commodore-map-ref {
-  font-family: var(--font-code);
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  overflow-wrap: anywhere;
 }
 
 .commodore-map-state {

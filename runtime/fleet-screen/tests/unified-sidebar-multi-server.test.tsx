@@ -2079,7 +2079,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     const infoBanner = root.querySelector<HTMLElement>(".console-link-banner.console-link-banner--info");
     expect(infoBanner).not.toBeNull();
-    expect(infoBanner!.textContent).toContain("재시작하는 중이에요. 다시 켜지면 이어서 연결해요.");
+    expect(infoBanner!.textContent).toContain("재시작 중…");
     expect(infoBanner!.querySelector("button")).toBeNull();
 
     // Outside restarting (ordinary disconnect while running) -> standard disconnected banner with reconnect button.

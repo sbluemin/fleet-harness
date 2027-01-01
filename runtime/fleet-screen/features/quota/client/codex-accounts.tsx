@@ -27,7 +27,7 @@ export function CurrentAccount({ accounts, t }: { accounts: CodexAccountsDto; t:
   const name = accountLabels(selected, t, accounts.rows).name;
   return <span className="quota-account-current">
     <bdi title={name}>{name}</bdi>
-    <small>✓ {t("quota.accounts.using")}</small>
+    {accounts.rows.length > 1 ? <small>✓ {t("quota.accounts.using")}</small> : null}
   </span>;
 }
 
@@ -216,7 +216,7 @@ export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spo
               {reauth}
               <button type="button" className="quota-account-link" aria-label={`${name} · ${t("quota.accounts.disconnect")}`} disabled={disabled} onClick={() => setConfirm({ id: row.id, revision: accounts.revision })}>{t("quota.accounts.disconnect")}</button>
             </div>}
-            {meters && signIn ? reauth : <button type="button" className="quota-account-choice" disabled={!selectable}
+            {meters && signIn ? reauth : accounts.rows.length === 1 && selected && !signIn ? null : <button type="button" className="quota-account-choice" disabled={!selectable}
               aria-label={`${name} · ${choice}`} aria-pressed={selected} aria-describedby={showTip ? tipId : undefined}
               onPointerEnter={(event) => {
                 if (selectable && event.pointerType !== "touch") setTip({ id: row.id, anchor: event.currentTarget });

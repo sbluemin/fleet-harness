@@ -90,44 +90,33 @@ export function CommissioningOverlay({ state }: CommissioningOverlayProps) {
             <p>{t(hasCommodores ? "chrome.commissioning.readyBody" : "sidebar.starter.body")}</p>
           </header>
 
-          {hasCommodores ? (
-            <ol className="commissioning-steps">
-              <li className="commissioning-step is-current">
-                <span className="commissioning-step-node" aria-hidden="true">1</span>
-                <div className="commissioning-step-body">
-                  <h3>{t("chrome.commissioning.step2Title")}</h3>
-                  <p>{t("chrome.commissioning.step2Body")}</p>
-                  {onObjectivesRoute ? (
-                    <button
-                      type="button"
-                      ref={(node) => {
-                        primaryActionRef.current = node;
-                      }}
-                      className="commissioning-primary-action"
-                      onClick={closeOnboarding}
-                    >
-                      {t("chrome.commissioning.startHereArrow")}
-                    </button>
-                  ) : (
-                    <Link
-                      ref={(node) => {
-                        primaryActionRef.current = node;
-                      }}
-                      className="commissioning-primary-action"
-                      to="/objectives"
-                      onClick={closeOnboarding}
-                    >
-                      {t("chrome.commissioning.goToObjectiveRecordsArrow")}
-                    </Link>
-                  )}
-                </div>
-              </li>
-            </ol>
-          ) : null}
-
           <footer className="commissioning-footer">
             <button type="button" className="commissioning-skip" onClick={closeOnboarding}>{t("chrome.commissioning.skip")}</button>
-            {!hasCommodores ? (
+            {hasCommodores ? (
+              onObjectivesRoute ? (
+                <button
+                  type="button"
+                  ref={(node) => {
+                    primaryActionRef.current = node;
+                  }}
+                  className="commissioning-primary-action"
+                  onClick={closeOnboarding}
+                >
+                  {t("chrome.commissioning.startHereArrow")}
+                </button>
+              ) : (
+                <Link
+                  ref={(node) => {
+                    primaryActionRef.current = node;
+                  }}
+                  className="commissioning-primary-action"
+                  to="/objectives"
+                  onClick={closeOnboarding}
+                >
+                  {t("chrome.commissioning.goToObjectiveRecordsArrow")}
+                </Link>
+              )
+            ) : (
               <button
                 type="button"
                 ref={(node) => {
@@ -138,7 +127,7 @@ export function CommissioningOverlay({ state }: CommissioningOverlayProps) {
               >
                 {t("sidebar.starter.name")}
               </button>
-            ) : null}
+            )}
           </footer>
         </section>
       </div>

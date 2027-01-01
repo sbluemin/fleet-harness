@@ -844,9 +844,6 @@ export function CliAuthControls({ provider, status, quota, layout = "inline", t,
                   />
                 ) : <span className="quota-account-local-only">{t("quota.cli.localOnly")}</span>)}
               </div>
-              <span className="quota-account-status">
-                <span aria-hidden="true">✓ </span>{t("quota.accounts.using")}
-              </span>
             </div>
             {errorBanner}
           </div>
@@ -913,9 +910,6 @@ function ProviderCard({
       {(provider.status === "signed_out" || (provider.status === "not_connected" && isSpendProvider(id))) && signedOutMessageKey(id) !== undefined ? (
         <div className="quota-signed-out">{t(signedOutMessageKey(id)!)}</div>
       ) : null}
-      {onOpenProviderModels && isSpendProvider(id) && (provider.status === "signed_out" || provider.status === "not_connected") && (
-        <button type="button" className="quota-button" onClick={onOpenProviderModels}>{t("quota.login.action")}</button>
-      )}
       {provider.status === "no_subscription" ? <div className="quota-signed-out">{t(NO_SUBSCRIPTION_KEY[id])}</div> : null}
       {provider.status === "expired" && expiredMessageKey(id) !== undefined ? <StatusStrip kind="expired">{t(expiredMessageKey(id)!)}</StatusStrip> : null}
       {provider.status === "stale" ? (
@@ -948,6 +942,9 @@ function ProviderCard({
         <h3>{name}</h3>
         {/* 예산 유무와 관계없이 같은 머리줄 단추 문구 하나로 편집을 연다. */}
         {spendProvider !== undefined && !budgetEditor.editing ? <button type="button" className="quota-disconnect" onClick={budgetEditor.begin}>{t(spendSetLabel(spendProvider))}</button> : null}
+        {onOpenProviderModels && isSpendProvider(id) && (provider.status === "signed_out" || provider.status === "not_connected") ? (
+          <button type="button" className="quota-button" onClick={onOpenProviderModels}>{t("quota.anthropic.addKey")}</button>
+        ) : null}
         {provider.plan ? <span className="quota-plan" title={provider.plan}>{displayPlanName(id, provider.plan)}</span> : null}
       </header>
       {cli ? (
@@ -1217,36 +1214,60 @@ export function QuotaPanel({ locale, labelId, spotlightProvider = null, spotligh
       {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: providerName(id), t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
       {hasReadableWindows(quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
     </>;
-    return (id === "codex" || id === "claude") && accounts?.rows.length ? (
-      <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
-        <header className="quota-provider__header">
-          <h3>
-            <button type="button" className="quota-account-toggle" aria-expanded={accountsOpen} aria-controls={accountsId}
-              onClick={() => setOpenAccounts((open) => ({ ...open, [id]: !accountsOpen }))}>
-              <span className="quota-account-toggle__top">
-                <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
-                <span className="quota-account-toggle__name">{providerName(id)}</span>
-                <span className="quota-plan">{t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}</span>
-                <span aria-hidden="true" className="quota-account-chevron" />
-              </span>
-              <CurrentAccount accounts={accounts} t={t} />
-            </button>
-          </h3>
-        </header>
-        {selected && renderReadings(selected)}
-        <div id={accountsId} className="quota-account-fold" inert={!accountsOpen} aria-hidden={!accountsOpen}
-          onTransitionEnd={(event) => {
-            if (event.propertyName === "grid-template-rows" && accountsOpen && child && activeSpotlight === id) scrollToSpotlight();
-          }}>
-          <div>
-            <ProviderAccounts provider={id} key={machine?.id} accounts={accounts} t={t} signingIn={logins[id].phase !== "idle"}
-              spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} onOpenProviderModels={onOpenProviderModels} />
-            {!onOpenProviderModels && <LoginProgress provider={id} login={logins[id]} now={now} t={t} />}
-            {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.manage")}</button>}
+    if ((id === "codex" || id === "claude") && accounts?.rows.length) {
+      if (accounts.rows.length === 1) {
+        const needsAction = !selected || needsAccountLogin(id, selected);
+        return (
+          <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
+            <header className="quota-provider__header">
+              <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
+              <h3>{providerName(id)}</h3>
+              {onOpenProviderModels ? (
+                <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.manage")}</button>
+              ) : null}
+            </header>
+            <CurrentAccount accounts={accounts} t={t} />
+            {selected && renderReadings(selected)}
+            {needsAction ? (
+              <ProviderAccounts provider={id} key={machine?.id} accounts={accounts} t={t} signingIn={logins[id].phase !== "idle"}
+                spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} onOpenProviderModels={onOpenProviderModels} />
+            ) : null}
+            {!onOpenProviderModels && logins[id].phase !== "idle" ? <LoginProgress provider={id} login={logins[id]} now={now} t={t} /> : null}
+          </section>
+        );
+      }
+      return (
+        <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
+          <header className="quota-provider__header">
+            <h3>
+              <button type="button" className="quota-account-toggle" aria-expanded={accountsOpen} aria-controls={accountsId}
+                onClick={() => setOpenAccounts((open) => ({ ...open, [id]: !accountsOpen }))}>
+                <span className="quota-account-toggle__top">
+                  <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
+                  <span className="quota-account-toggle__name">{providerName(id)}</span>
+                  <span className="quota-plan">{t("quota.accounts.shortCount", { n: accounts.rows.length })}</span>
+                  <span aria-hidden="true" className="quota-account-chevron" />
+                </span>
+                <CurrentAccount accounts={accounts} t={t} />
+              </button>
+            </h3>
+          </header>
+          {selected && renderReadings(selected)}
+          <div id={accountsId} className="quota-account-fold" inert={!accountsOpen} aria-hidden={!accountsOpen}
+            onTransitionEnd={(event) => {
+              if (event.propertyName === "grid-template-rows" && accountsOpen && child && activeSpotlight === id) scrollToSpotlight();
+            }}>
+            <div>
+              <ProviderAccounts provider={id} key={machine?.id} accounts={accounts} t={t} signingIn={logins[id].phase !== "idle"}
+                spotlightAccount={activeSpotlight === id ? child : null} meters={renderReadings} onOpenProviderModels={onOpenProviderModels} />
+              {!onOpenProviderModels && <LoginProgress provider={id} login={logins[id]} now={now} t={t} />}
+              {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.manage")}</button>}
+            </div>
           </div>
-        </div>
-      </section>
-    ) : (
+        </section>
+      );
+    }
+    return (
       <ProviderCard
         key={id}
         id={id}
@@ -1261,19 +1282,21 @@ export function QuotaPanel({ locale, labelId, spotlightProvider = null, spotligh
       />
     );
   };
+  const whenText = fetchedAt > 0
+    ? (updatedMinutes < 1 ? t("quota.updated.now") : t("quota.updated.ago", { m: updatedMinutes }))
+    : checkedAt > 0
+      ? (checkedMinutes < 1 ? t("quota.checked.now") : t("quota.checked.ago", { m: checkedMinutes }))
+      : null;
+  const elapsedWhenMinutes = fetchedAt > 0 ? updatedMinutes : checkedAt > 0 ? checkedMinutes : 0;
+  const showWhenInline = whenText !== null && elapsedWhenMinutes >= 5;
+  const refreshTitle = whenText ? `${t("quota.refresh")} · ${whenText}` : t("quota.refresh");
   return (
     <div className="quota-root">
       <header className="quota-head">
         <h2 className="quota-head__title" id={labelId}>{t("quota.panel.title")}</h2>
-        <span className="quota-head__when" aria-live="polite">
-          {fetchedAt > 0
-            ? (updatedMinutes < 1 ? t("quota.updated.now") : t("quota.updated.ago", { m: updatedMinutes }))
-            : checkedAt > 0
-              ? (checkedMinutes < 1 ? t("quota.checked.now") : t("quota.checked.ago", { m: checkedMinutes }))
-              : null}
-        </span>
+        {showWhenInline ? <span className="quota-head__when" aria-live="polite">{whenText}</span> : null}
         <BarLegend t={t} />
-        <button type="button" className="quota-refresh" onClick={handleRefresh} aria-label={t("quota.refresh")} title={t("quota.refresh")}>
+        <button type="button" className="quota-refresh" onClick={handleRefresh} aria-label={t("quota.refresh")} title={refreshTitle}>
           <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 8a7 7 0 0 1 13-2l1 2m0-5v5h-5M17 12a7 7 0 0 1-13 2l-1-2m0 5v-5h5" />
           </svg>
@@ -1290,17 +1313,15 @@ export function QuotaPanel({ locale, labelId, spotlightProvider = null, spotligh
           <div className="quota-state" role="status">
             <span className="quota-state__mark" aria-hidden="true" />
             <strong>{t("quota.loading.title")}</strong>
-            <p>{t("quota.loading.body")}</p>
           </div>
         ) : null}
         {data && panelOrder.map(renderProvider)}
       </div>
-      <footer className="quota-footer">
-        <span>{t(hasPersonalOrder ? "quota.order.custom" : "quota.order.default")}</span>
-        {hasPersonalOrder ? (
+      {hasPersonalOrder ? (
+        <footer className="quota-footer">
           <button type="button" onClick={() => void restoreQuotaProviderOrder(machine)}>{t("quota.order.restore")}</button>
-        ) : <span>{t("quota.order.drag")}</span>}
-      </footer>
+        </footer>
+      ) : null}
     </div>
   );
 }

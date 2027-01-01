@@ -315,41 +315,6 @@
   box-shadow: var(--focus-face);
 }
 
-/* ── 카드 하단 기본 포함 강도 안내 ── */
-.models-pool-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 10px;
-  border-top: 1px solid var(--hairline);
-}
-
-.models-pool-foot-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-  line-height: 1.5;
-}
-
-.models-pool-foot-line svg {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  margin-top: 2px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.models-pool-foot-sub {
-  padding-left: 20px;
-}
-
 /* ── 좁은 폭 반응형 정렬 ── */
 @container (max-width: 520px) {
   .models-pool-cols {

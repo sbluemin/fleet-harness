@@ -43,12 +43,6 @@
   font-weight: var(--weight-bold);
 }
 
-.glance-count {
-  color: var(--text-tertiary);
-  font-size: var(--t-sm);
-  font-variant-numeric: tabular-nums;
-}
-
 .glance-spacer {
   flex: 1;
 }
@@ -130,7 +124,6 @@
 
 .glance-caption h3,
 .glance-caption p,
-.glance-tag,
 .glance-tile b,
 .glance-tile span,
 .glance-tile i {
@@ -164,21 +157,6 @@
   margin: 0;
   color: var(--text-secondary);
   max-width: 64ch;
-}
-
-.glance-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.glance-tag {
-  font-size: var(--t-sm);
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  color: var(--text-secondary);
 }
 
 .glance-foot {

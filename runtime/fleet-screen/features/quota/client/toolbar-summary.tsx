@@ -841,7 +841,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, placement = "top" }: Quo
       ? [...rows].sort((a, b) => Number(b.id === accounts?.selectedId) - Number(a.id === accounts?.selectedId)).map((row) => {
           const selected = row.id === accounts?.selectedId;
           const identity = accountLabels(row, t, rows).name;
-          const state = selected ? t("quota.accounts.using") : !accounts?.selectedId ? t("quota.accounts.none") : null;
+          const state = selected && rows.length > 1 ? t("quota.accounts.using") : !accounts?.selectedId ? t("quota.accounts.none") : null;
           const name = [providerName(reading.id), identity, state].filter(Boolean).join(" · ");
           return {
             id: reading.id, account: { id: row.id, name, quota: row.quota, selected },
@@ -1244,12 +1244,14 @@ function QuotaHoverCard({
                     ) : null}
                   </div>
                 ) : null}
-                <div className="quota-hover-card__meta">
-                  <span className={note !== null ? "quota-hover-card__alert" : undefined}>
-                    {note ?? (elapsedMark !== null ? t("quota.meter.elapsed", { pct: elapsedMark }) : "")}
-                  </span>
-                  {reset !== null ? <span>{reset}</span> : null}
-                </div>
+                {note !== null || reset !== null ? (
+                  <div className="quota-hover-card__meta">
+                    <span className={note !== null ? "quota-hover-card__alert" : undefined}>
+                      {note ?? ""}
+                    </span>
+                    {reset !== null ? <span>{reset}</span> : null}
+                  </div>
+                ) : null}
               </div>
             );
           })}
@@ -1268,10 +1270,6 @@ function QuotaHoverCard({
         </div>
       )}
 
-      <div className="quota-hover-card__foot">
-        <span>{t("quota.hover.openAll")}</span>
-        <span className="quota-hover-card__enter" aria-hidden="true">↵</span>
-      </div>
       <span className="quota-hover-card__arrow" aria-hidden="true" />
       </div>
     </PopupPortal>

@@ -246,8 +246,20 @@ else void boot().catch((error: unknown) => {
     app.exit(1);
     return;
   }
+  const bootLang = (() => {
+    try {
+      return app.getLocale().toLowerCase().startsWith("ko") ? "ko" : "en";
+    } catch {
+      return "en";
+    }
+  })();
   if (isConsoleConflict(error)) {
-    return showConsoleConflictAndQuit(error, { showMessageBox: (options) => dialog.showMessageBox(options), quit: () => app.quit(), logDirectory: readBootLogDirectory() });
+    return showConsoleConflictAndQuit(error, {
+      showMessageBox: (options) => dialog.showMessageBox(options),
+      quit: () => app.quit(),
+      logDirectory: readBootLogDirectory(),
+      lang: bootLang,
+    });
   }
   // 실제 원인(cause 체인·자식 프로세스 stderr 포함)을 로그 파일에 남긴다 — Finder/트레이 실행 시 stderr는
   // 어디에도 보이지 않으므로, 이 파일 로그가 개발 진단과 퍼블리싱된 앱의 사용자 이슈 수집의 SSoT다.
@@ -258,6 +270,7 @@ else void boot().catch((error: unknown) => {
     showErrorBox: (title, content) => dialog.showErrorBox(title, content),
     exit: (code) => app.exit(code),
     logDirectory: readBootLogDirectory(),
+    lang: bootLang,
   });
 });
 

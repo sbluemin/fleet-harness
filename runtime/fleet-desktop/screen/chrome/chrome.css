@@ -696,8 +696,8 @@
   align-items: center;
   gap: 4px;
   height: 24px;
-  max-width: 260px;
-  padding: 0 4px 0 8px;
+  max-width: 148px;
+  padding: 0 3px 0 8px;
   border: 1px solid color-mix(in oklab, var(--aurora) 42%, transparent);
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--aurora) 12%, transparent);
@@ -710,15 +710,7 @@
 .fc-viewport-chip.is-compact {
   flex: none;
   gap: 3px;
-  max-width: 148px;
   padding: 0 2px 0 6px;
-}
-
-.fc-viewport-chip.is-compact .fc-viewport-reset {
-  width: 18px;
-  padding: 0;
-  font-size: var(--t-xs);
-  line-height: 1;
 }
 
 .fc-viewport-chip-text {
@@ -728,45 +720,18 @@
   color: var(--text-secondary);
 }
 
-.fc-viewport-scale {
-  flex: none;
-  height: 18px;
-  padding: 0 6px;
-  border: 1px solid color-mix(in oklab, var(--aurora) 36%, transparent);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.fc-viewport-scale.is-active {
-  background: color-mix(in oklab, var(--aurora) 32%, transparent);
-  border-color: color-mix(in oklab, var(--aurora) 60%, transparent);
-}
-
-.fc-viewport-scale:hover:not(:disabled),
-.fc-viewport-scale:focus-visible {
-  background: color-mix(in oklab, var(--aurora) 28%, transparent);
-  outline: none;
-}
-
-.fc-viewport-scale:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .fc-viewport-reset {
   flex: none;
+  width: 18px;
   height: 18px;
-  padding: 0 6px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--aurora) 24%, transparent);
   color: var(--text-primary);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -2308,11 +2273,6 @@
 .fc-tile-status.is-needs-you {
   background: color-mix(in oklab, var(--aurora) 22%, transparent);
   color: var(--aurora);
-}
-
-.fc-tile-status.is-idle {
-  background: var(--ink-veil);
-  color: var(--text-tertiary);
 }
 
 .fc-tile-operators {

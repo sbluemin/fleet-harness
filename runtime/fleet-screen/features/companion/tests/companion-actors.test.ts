@@ -644,9 +644,9 @@ describe("desktop companion Admiral", () => {
       expect(text()).toBeNull();
       await push(work("a", "completed", { completedAt: 3, summary: "- Fixed in [PR 12](https://example.test/12)\n- **Merged**" }));
       await push(work("b", "completed", { completedAt: 2 }));
-      expect(text()).toBe("Goal aDoneFixed in PR 12 · Merged");
+      expect(text()).toBe("Goal aFixed in PR 12 · Merged");
       await wait(8_000);
-      expect(text()).toBe("Goal bDone");
+      expect(text()).toBe("Goal b");
       expect(mark()).toBeNull();
       await wait(8_000);
       expect(text()).toBeNull();
@@ -669,9 +669,9 @@ describe("desktop companion Admiral", () => {
       const tasks = [{ ...seats, status: "completed", completedAt: 7 }, { ...tour, status: "completed", completedAt: 6 }];
       await event({ op: "tasks", tasks, star: { state: "complete" } });
       await event({ op: "tasks", tasks, star: { state: "idle" } });
-      expect(text()).toBe("Evening tourDone");
+      expect(text()).toBe("Evening tour");
       await wait(8_000);
-      expect(text()).toBe("Seat countDone");
+      expect(text()).toBe("Seat count");
       // The task list arrived first. The late delegation must not announce the same operation again.
       await push(work("g", "completed", { taskId: seats.id, completedAt: 7 }));
       await wait(8_000);

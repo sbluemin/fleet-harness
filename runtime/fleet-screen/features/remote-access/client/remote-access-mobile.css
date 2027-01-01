@@ -48,7 +48,6 @@
 :root[data-view-mode="mobile"] .remote-link-field input { flex: 1 1 100%; text-overflow: ellipsis; }
 :root[data-view-mode="mobile"] .remote-link-field button { flex: 1; }
 :root[data-view-mode="mobile"] .remote-live-option-row { align-items: flex-start; gap: 8px; }
-:root[data-view-mode="mobile"] .remote-live-option-row > .settings-help-line { flex: 1 1 100%; color: var(--m-text-muted); font-size: var(--m-fs-secondary); line-height: 21px; }
 
 /* 링크와 기기: 네 칸 표는 접은 화면보다 넓다. 줄마다 이름 아래에 권한과 시각을 두고 동작은 오른쪽에 세운다. */
 :root[data-view-mode="mobile"] .remote-section { min-width: 0; }
@@ -64,6 +63,7 @@
 :root[data-view-mode="mobile"] .remote-table td.remote-table-empty { grid-column: 1 / -1; }
 
 /* 기기 연결 시트. QR과 안내가 한 열로 쌓인다. */
+.pair-guide { margin: 0; color: var(--text-secondary); font-size: var(--t-md); line-height: 1.55; }
 .pair-sheet { display: flex; flex-direction: column; gap: 16px; padding-bottom: 8px; }
 .pair-sheet .pair-body { justify-content: center; }
 .pair-sheet .pair-side { flex: 1 1 100%; min-width: 0; }

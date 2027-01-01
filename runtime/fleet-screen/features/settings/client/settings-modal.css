@@ -1,5 +1,5 @@
 /* 대화 중심 화면의 설정 모달 — 심리스 미니멀리즘.
-   왼쪽은 항목 단위 전체 검색 + 범주 목록, 오른쪽은 비스크롤 상단 바(제목·?·인플레이스 다크/라이트 전환·닫기)와
+   왼쪽은 항목 단위 전체 검색 + 범주 목록, 오른쪽은 비스크롤 상단 바(제목·?·닫기)와
    단일 연속 표면 위 독립 스크롤 본문이다. 중첩 카드 면·장식 칩 행을 걷어내고 여백·글자 위계·40px 단일 좌측선·
    일관된 조작 어휘(배타 밑줄 세그먼트 · 다중 중립 워시 필터 · 무테 인라인 드롭다운)로 정렬한다.
    모달 전용 규칙은 모두 `.settings-modal` 아래에 스코프해 레일 페인과 모바일 호스트를 건드리지 않는다. */
@@ -334,39 +334,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   gap: 6px;
   flex: none;
 }
-
-/* 인플레이스 라이트/다크 전환기 — 어느 섹션·스크롤 위치에서도 즉시 전환한다. */
-.settings-modal-theme-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 0 3px;
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-}
-.settings-modal-theme-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: none;
-  color: var(--text-tertiary);
-  font: var(--weight-regular) var(--t-xs)/1 var(--font-ui);
-  cursor: pointer;
-}
-.settings-modal-theme-btn > svg { width: 12px; height: 12px; flex: none; }
-.settings-modal-theme-btn:hover:not([aria-pressed="true"]):not(:disabled) { color: var(--text-primary); }
-.settings-modal-theme-btn[aria-pressed="true"] {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
-.settings-modal-theme-btn:disabled { opacity: var(--control-disabled-opacity); cursor: not-allowed; }
-.settings-modal-theme-btn:focus-visible { box-shadow: var(--focus-face); }
 
 .settings-modal-close {
   display: grid;
@@ -869,8 +836,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   .settings-modal-scrim { padding: 8px; }
   .settings-modal-header { padding: 14px 12px 10px 16px; gap: 8px; }
   .settings-modal-title { font-size: var(--t-lg); }
-  .settings-modal-theme-label { display: none; }
-  .settings-modal-theme-btn { padding: 0 7px; }
   .settings-modal .settings-pane.settings-modal-sections { padding: 6px 16px 32px; }
   .settings-modal-scroll > .global-settings-error { margin: 6px 16px 0; }
   .settings-modal-scroll[data-section="archive"] :is(.archive-retention, .archive-sheet-toolbar, .archive-sheet-body, .archive-sheet-notice, .archive-sheet-selection) {

@@ -1,5 +1,5 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useContext, useEffect, useInsertionEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useInsertionEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 import { PlusGlyph } from "@fleet-console/ui/react";
@@ -72,7 +72,7 @@ function FitGlyph() {
 }
 
 /** 무대 위에 겹친 조작 층 — 여기서 난 클릭은 지도 고르기로 넘기지 않는다. */
-const STAGE_OVERLAY = ".commodore-map-node, .commodore-map-top, .commodore-map-legend, .commodore-map-notice, .commodore-map-stage-panel";
+const STAGE_OVERLAY = ".commodore-map-node, .commodore-map-top, .commodore-map-notice, .commodore-map-stage-panel";
 /** 이 거리(px) 이상 움직인 포인터는 회전·이동 끌기라 release 클릭에서 선택을 바꾸지 않는다. */
 const STAGE_DRAG_THRESHOLD_PX = 4;
 /** 이 폭 미만에서는 데스크톱 부유 인스펙터를 기본으로 접어 그래프 시야를 지킨다. */
@@ -238,6 +238,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     setQuery("");
     setActiveSearchId(null);
     setSearchDetailOpen(false);
+    setHelpOpen(false);
   }, [commodoreId, mobilePanel]);
   // 선택은 사령관별 저장소와 동기화한다.
   const selectedId = useCommodoreMapSelection(commodoreId);
@@ -263,6 +264,11 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     else selectNode(target);
   }, [onPanelClear, onQuickEdit, selectNode]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpOpenRef = useRef(helpOpen);
+  helpOpenRef.current = helpOpen;
+  const helpRef = useRef<HTMLDivElement>(null);
+  const helpId = useId();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   // (a) D4 DOM 라벨 층은 WebGL 렌더러 위에 올린다.
@@ -1236,10 +1242,9 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (document.querySelector('[aria-modal="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
-      const openLegend = containerRef.current?.querySelector<HTMLDetailsElement>(".commodore-map-legend details[open]");
-      if (openLegend) {
+      if (helpOpenRef.current) {
         event.preventDefault();
-        openLegend.open = false;
+        setHelpOpen(false);
         return;
       }
       event.preventDefault();
@@ -1266,6 +1271,16 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [focusVisibleNode, onExit, setSelectedId, surfaceActive]);
+
+  useEffect(() => {
+    if (!helpOpen) return;
+    const handlePointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Node && helpRef.current?.contains(event.target)) return;
+      setHelpOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [helpOpen]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1697,10 +1712,37 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   aria-label={t("commodore.map.fit")}
                   onClick={() => { rendererRef.current?.fit(); trackMotion(600); }}
                 ><FitGlyph /></button>
+                <div ref={helpRef} className="commodore-map-help">
+                  <button
+                    type="button"
+                    className="commodore-map-icon-btn commodore-map-help-btn"
+                    title={t("commodore.map.legend.title")}
+                    aria-label={t("commodore.map.legend.title")}
+                    aria-expanded={helpOpen}
+                    aria-controls={helpOpen ? helpId : undefined}
+                    onClick={() => setHelpOpen((open) => !open)}
+                  >?</button>
+                  {helpOpen ? (
+                    <div id={helpId} className="commodore-map-help-popover" role="region" aria-label={t("commodore.map.legend.title")}>
+                      {rendererKind === "webgl" ? <p className="commodore-map-help-hint">{t("commodore.map.hint")}</p> : null}
+                      <ul>
+                        {[
+                          { sw: "is-entry", text: t("commodore.map.legend.entry") },
+                          { sw: "is-objective", text: t("commodore.map.legend.objective") },
+                          { sw: "is-link", text: t("commodore.map.legend.link") },
+                          { sw: "is-stale", text: t("commodore.map.legend.stale") },
+                        ].map((row) => (
+                          <li key={row.sw}>
+                            <span className={`commodore-map-sw ${row.sw}`} aria-hidden="true" />
+                            <span>{row.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
               </div>
               </div>
-              {/* 끌기·휠 조작은 WebGL 캔버스가 받는다. */}
-              {rendererKind === "webgl" ? <div className="commodore-map-hint" aria-hidden="true">{t("commodore.map.hint")}</div> : null}
               </div>
               {(searching && visibleMatchCount === 0) || (statusFilter !== null && visibleMemoryCount === 0 && !isEmpty) ? (
                 <div className="commodore-map-notice" role="status">{t("commodore.map.noMatch")}</div>
@@ -1717,32 +1759,6 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   ) : null}
                 </div>
               ) : null}
-              <div className="commodore-map-legend">
-                <details>
-                  <summary>{t("commodore.map.legend.title")}</summary>
-                  <ul>
-                    {[
-                      { sw: "is-core", text: t("commodore.map.legend.core"), useCore: true },
-                      { sw: "is-diamond is-description", text: t("commodore.map.legend.description"), useCore: true },
-                      { sw: "is-entry", text: t("commodore.map.legend.entry"), useCore: false },
-                      { sw: "is-objective", text: t("commodore.map.legend.objective"), useCore: false },
-                      { sw: "is-link", text: t("commodore.map.legend.link"), useCore: false },
-                      { sw: "is-shared", text: t("commodore.map.legend.shared"), useCore: false },
-                      { sw: "is-fresh", text: t("commodore.map.legend.fresh"), useCore: false },
-                      { sw: "is-stale", text: t("commodore.map.legend.stale"), useCore: false },
-                    ].map((row) => (
-                      <li key={row.sw}>
-                        <span
-                          className={`commodore-map-sw ${row.sw}`}
-                          style={row.useCore ? { "--c": palette.core } as React.CSSProperties : undefined}
-                          aria-hidden="true"
-                        />
-                        <span>{row.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              </div>
               </>
             )}
             {floatingPanel && (floatingVisible || detailMorph.mounted) ? (

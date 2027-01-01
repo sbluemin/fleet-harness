@@ -45,7 +45,7 @@ interface RecordingSlot {
 }
 
 type RowNote =
-  | { readonly kind: "saved" | "warn" | "reject"; readonly text: string }
+  | { readonly kind: "warn" | "reject"; readonly text: string }
   | { readonly kind: "conflict"; readonly text: string; readonly swap: () => void };
 
 const COMPANION_SHORTCUT_PRESETS: readonly string[] = [
@@ -244,19 +244,19 @@ export function ShortcutsCard({ state, saving }: {
             const holder = rows.find((candidate) => candidate.commandId !== row.commandId && chordsOf(candidate, live).some((current) => chordsEquivalent(current, chord)));
             if (!holder) {
               persist(assign(row, slot.index, chord, live));
-              setNote(row.commandId, { kind: "saved", text: t("settings.shortcuts.saved", { chord: chordLabel(chord) }) });
+              setNote(row.commandId, null);
               return;
             }
             const holderIndex = chordsOf(holder, live).findIndex((current) => chordsEquivalent(current, chord));
             persist(assign(holder, holderIndex, previousChord, assign(row, slot.index, chord, live)));
-            setNote(row.commandId, { kind: "saved", text: t("settings.shortcuts.swapped", { chord: chordLabel(chord), other: holder.title, otherChord: chordLabel(previousChord) }) });
+            setNote(row.commandId, null);
           },
         });
         return;
       }
       persist(assign(row, slot.index, chord));
       setNote(row.commandId, verdict.warning === null
-        ? { kind: "saved", text: t("settings.shortcuts.saved", { chord: chordLabel(chord) }) }
+        ? null
         : { kind: "warn", text: t(verdict.warning === "ime" ? "settings.shortcuts.warnIme" : "settings.shortcuts.warnSpotlight", { chord: chordLabel(chord) }) });
     };
     ownerWin.addEventListener("keydown", onKeyDown, true);

@@ -1214,7 +1214,6 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     <section data-person-only="" className="objectives-commodore-section objectives-commodore-panel-section">
       <div className="objectives-commodore-panel-head">
         <h3 className="objectives-commodore-panel-title"><label htmlFor={editing ? fieldId : undefined}>{t("commodore.description.label")}</label></h3>
-        {description.text ? <span className="objectives-commodore-panel-meta">{t("commodore.description.rev", { rev: description.rev, time: clockTime(description.updatedAt) })}</span> : null}
       </div>
       {editing ? <>
         <SyncedTextarea ref={fieldRef} id={fieldId} className="objectives-commodore-input is-tall" value={draft} maxLength={8_000} readOnly={saving} placeholder={t("commodore.description.placeholder")} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) { event.preventDefault(); event.stopPropagation(); cancel(); } }} />

@@ -4,6 +4,18 @@ import { describeBootFailure, showBootFailureAndExit } from "../src/boot-dialogs
 
 describe("desktop boot failure notice", () => {
 
+  it("localizes boot failure notices without dumping raw error codes", () => {
+    const koNotice = describeBootFailure(new Error("EEXIST"), "/fleet/logs", "ko");
+    expect(koNotice.title).toBe("Fleet Console을 시작하지 못했어요");
+    expect(koNotice.detail).toContain("/fleet/logs");
+    expect(koNotice.detail).not.toMatch(/Reported cause|EEXIST/);
+
+    const enNotice = describeBootFailure(new Error("console_lock_held"), "/fleet/logs", "en");
+    expect(enNotice.title).toBe("Could not start Fleet Console");
+    expect(enNotice.detail).toContain("/fleet/logs");
+    expect(enNotice.detail).not.toMatch(/Reported cause|console_lock_held/);
+  });
+
   it("shows the notice before exiting, and exits even when the dialog cannot open", () => {
     const order: string[] = [];
     showBootFailureAndExit(new Error("managed_node_engine_unsupported"), {

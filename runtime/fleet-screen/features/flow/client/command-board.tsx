@@ -180,12 +180,6 @@ const CheckMarkGlyph = () => (
   </svg>
 );
 
-const NoteGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-    <path d="M3 4.5h10M3 8h10M3 11.5h6" />
-  </svg>
-);
-
 const GripGlyph = () => (
   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
     <circle cx="5.5" cy="4.5" r="1.1" />
@@ -1150,7 +1144,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     ? board.counts.attention
     : selectTriageItems(board.items).length + boardOpenAsks.length;
   const headerCount = inTriage ? filteredTriageTotal : visibleItems.length;
-  const scopeTotalCount = inTriage ? unfilteredTriageTotal : listedCount;
 
   const activeFilterCount = store.selectedCommodores.size
     + (onlyAttention ? 1 : 0)
@@ -1990,9 +1983,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
           {activeFilterCount > 0 ? (
             <div className="command-board-active-filters" role="region" aria-label={t("commandBoard.filter.activeLabel")}>
               <div className="command-board-active-list">
-                <span className="command-board-active-label">
-                  {t("commandBoard.filter.scopeSummary", { shown: headerCount, total: scopeTotalCount })}
-                </span>
                 {visibleQuestionCount > 0 ? (
                   <span className="command-board-active-label">
                     {t("commandBoard.filter.turns", { reviews: visibleItems.filter((item) => board.personObjectiveIds.has(item.id)).length, asks: visibleQuestionCount })}
@@ -2094,9 +2084,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                         ? t("commandBoard.empty.noMatchesQueryTitle", { query: trimmedSearch })
                         : t("commandBoard.empty.noMatchesTitle")}
                     </h3>
-                    <p className="command-board-empty-desc">
-                      {t("commandBoard.empty.noMatchesDesc", { total: listedCount })}
-                    </p>
                     <button type="button" className="command-board-col-btn" onClick={clearAllFilters}>
                       {t("commandBoard.empty.resetFilters")}
                     </button>
@@ -2116,7 +2103,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                       </div>
                     ) : <div className="command-board-empty-card">
                       <h3 className="command-board-empty-title">{t("commandBoard.empty.noObjectivesTitle")}</h3>
-                      <p className="command-board-empty-desc">{t("commandBoard.empty.noObjectivesDesc")}</p>
                       <button
                         type="button"
                         className="command-board-primary-btn"
@@ -2629,16 +2615,15 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                       <SwarmGlyph mode={pendingMoveItem.objective.executionMode} />@{pendingMoveItem.title}
                     </span>
                   </div>
-                  <p id={moveHintId} className="command-board-move-bar-desc">
-                    {presentedMove.from === "fresh" ? (
+                  {presentedMove.from === "fresh" ? (
+                    <p id={moveHintId} className="command-board-move-bar-desc">
                       <strong className="command-board-start-warning">{t("commandBoard.move.startWarning")}</strong>
-                    ) : null}
-                    {t("commandBoard.move.guardDesc")}
-                  </p>
+                    </p>
+                  ) : null}
                   <div className="command-board-move-bar-row">
                     <input
                       ref={moveInputRef}
-                      aria-describedby={moveHintId}
+                      aria-describedby={presentedMove.from === "fresh" ? moveHintId : undefined}
                       type="text"
                       className="command-board-move-input"
                       value={presentedMove.prompt}
@@ -3705,10 +3690,9 @@ const CardFace = memo(function CardFace({
   const issues = (issueMotion.closing ? lastIssues.current : item.memberIssues) ?? [];
   const showRunningTag = !stopped && item.column === "active" && item.mongleState === "running";
   const showAwaitingTag = !stopped && item.column === "active" && item.mongleState === "awaiting";
-  const showNoteBadge = Boolean(item.note) && item.column !== "done";
   const showDoneStamp = item.column === "done";
   const showFreshUpdated = item.column === "fresh" && timeLabel !== null;
-  const hasMetaBadges = Boolean(item.due) || showRunningTag || showAwaitingTag || Boolean(item.progress) || showNoteBadge || showDoneStamp || showFreshUpdated;
+  const hasMetaBadges = Boolean(item.due) || showRunningTag || showAwaitingTag || Boolean(item.progress) || showDoneStamp || showFreshUpdated;
   const showFooterLane = !hideCommodore;
   const allMissionsDone = item.progress !== null && item.progress.done === item.progress.total;
   const triageColumnBadge = showColumnBadge
@@ -3895,9 +3879,8 @@ const CardFace = memo(function CardFace({
           ) : null}
 
           {showRunningTag ? (
-            <span className="command-board-live-tag">
+            <span className="command-board-live-tag" role="img" aria-label={t("commandBoard.inspector.statusRunning")} title={t("commandBoard.inspector.statusRunning")}>
               <span className="command-board-live-dot" aria-hidden="true" />
-              <span>{t("commandBoard.inspector.statusRunning")}</span>
             </span>
           ) : null}
 
@@ -3914,12 +3897,6 @@ const CardFace = memo(function CardFace({
               title={t("commandBoard.card.missionsCount", { done: item.progress.done, total: item.progress.total })}
             >
               <span>{item.progress.done}/{item.progress.total}</span>
-            </span>
-          ) : null}
-
-          {showNoteBadge ? (
-            <span className="command-board-meta-item is-icon-only" title={item.note}>
-              <NoteGlyph />
             </span>
           ) : null}
 
@@ -4660,7 +4637,8 @@ function PersonHoldMoveModal({
               <HandedFollowupCard
                 objectiveId={item.id}
                 language={language}
-                open={onOpenObjective}
+                inline
+                hideReason
               />
             ) : (
               <HandedInboxDetail
@@ -4684,12 +4662,11 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
   const toneOf = useAvatarToneOf();
   const { layerRef, commodores, motion } = props;
   const { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error, close: onClose } = useObjectivePrompt(props);
-  const hintId = useId();
-  const [hint, submitLabel] = intent === "register"
-    ? [t("commandBoard.create.registerHint"), t("commandBoard.create.submitRegister")]
+  const submitLabel = intent === "register"
+    ? t("commandBoard.create.submitRegister")
     : intent === "run"
-      ? [t("commandBoard.create.runHint"), t("commandBoard.create.submitRun")]
-      : [t("commandBoard.create.plainHint"), t("commandBoard.create.submit")];
+      ? t("commandBoard.create.submitRun")
+      : t("commandBoard.create.submit");
 
   return (
     <div
@@ -4704,10 +4681,7 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
       <div className="command-board-modal" inert={motion.closing} onAnimationEnd={(event) => {
         if (event.target === event.currentTarget) motion.finishClosing();
       }}>
-        <div>
-          <div className="command-board-modal-eyebrow">{t("commandBoard.create.eyebrow")}</div>
-          <h3 className="command-board-modal-title">{t("commandBoard.create.title")}</h3>
-        </div>
+        <h3 className="command-board-modal-title">{t("commandBoard.create.title")}</h3>
 
         <div className="command-board-modal-field">
           <span>{t("commandBoard.create.commodoreLabel")}</span>
@@ -4735,9 +4709,6 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
 
         <div className="command-board-modal-field">
           {presets}
-          <p id={hintId} className="command-board-modal-desc" aria-live="polite">
-            <span key={intent} className="command-board-hint">{hint}</span>
-          </p>
         </div>
 
         <label className="command-board-modal-field">
@@ -4745,7 +4716,6 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
           <textarea
             {...input}
             rows={3}
-            aria-describedby={hintId}
             className="command-board-modal-textarea"
             placeholder={t("commandBoard.create.promptPlaceholder")}
           />
@@ -4815,12 +4785,8 @@ function BatchDonePromptModal({
       <div className="command-board-modal" onAnimationEnd={(event) => {
         if (motion.closing && event.target === event.currentTarget) motion.finishClosing();
       }}>
-        <div>
-          <div className="command-board-modal-eyebrow">{t("commandBoard.batch.eyebrow")}</div>
-          <h3 className="command-board-modal-title">{t("commandBoard.batch.title", { n: items.length })}</h3>
-        </div>
+        <h3 className="command-board-modal-title">{t("commandBoard.batch.title", { n: items.length })}</h3>
         <div className="command-board-modal-desc command-board-batch-targets">
-          {t("commandBoard.batch.body")}
           {targets.map(({ commodoreId, summary }) => (
             <div key={commodoreId}><strong>{commodoreMap.get(commodoreId)?.name}</strong> · {summary}</div>
           ))}

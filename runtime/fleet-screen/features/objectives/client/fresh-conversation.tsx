@@ -294,7 +294,7 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, i
     : null;
   const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
   const voyage = objective.executionMode === "voyage";
-  const hasMembersSection = objective.executionMode !== "solo" && (!objective.done || objective.members.length > 0);
+  const hasMembersSection = objective.executionMode !== "solo" && objective.members.length > 0;
   const startBody = (
         <div className="objectives-fresh-start">
           <header className="objectives-fresh-header">
@@ -382,26 +382,22 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, i
                   <span className="objectives-fresh-section-meta">{t("objectives.composer.members", { count: objective.members.length })}</span>
                 ) : null}
               </div>
-              {objective.members.length > 0 ? (
-                <ul className="objectives-fresh-members">
-                  {objective.members.map((member) => (
-                    <li key={member.id} className="objectives-fresh-member">
-                      <ObjectiveAvatar objectiveId={member.id} role="member" state={memberMongleState(objective, member.id, "closed")} size={28} />
-                      <div className="objectives-fresh-member-main">
-                        <div className="objectives-fresh-member-top">
-                          <span className="objectives-fresh-member-role">{member.role}</span>
-                          <FreshMemberLaunch member={member} rows={launchRows} t={t} />
-                        </div>
-                        {member.brief?.trim() ? (
-                          <p className="objectives-fresh-member-brief"><LinkText text={member.brief} /></p>
-                        ) : null}
+              <ul className="objectives-fresh-members">
+                {objective.members.map((member) => (
+                  <li key={member.id} className="objectives-fresh-member">
+                    <ObjectiveAvatar objectiveId={member.id} role="member" state={memberMongleState(objective, member.id, "closed")} size={28} />
+                    <div className="objectives-fresh-member-main">
+                      <div className="objectives-fresh-member-top">
+                        <span className="objectives-fresh-member-role">{member.role}</span>
+                        <FreshMemberLaunch member={member} rows={launchRows} t={t} />
                       </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="objectives-fresh-empty">{t("objectives.members.empty")}</p>
-              )}
+                      {member.brief?.trim() ? (
+                        <p className="objectives-fresh-member-brief"><LinkText text={member.brief} /></p>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </section>
           ) : null}
         </div>

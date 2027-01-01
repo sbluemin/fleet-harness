@@ -57,10 +57,8 @@ import "./mobile-settings-page.css";
  * Console 테마 선택은 없다(BD-G7 a). 그 밖의 섹션은 현행 설정 본문을 그대로 그린다.
  */
 
-/** 폰과 데스크톱은 같은 `/settings` 주소를 쓰므로 섹션 id 어휘도 하나다. 폰 전용 상세는 아래 LOCAL_IDS다. */
-type MobileSectionId = SettingsSectionId | LocalSectionId;
-type LocalSectionId = "help";
-const LOCAL_IDS: ReadonlySet<string> = new Set(["help"]);
+/** 폰과 데스크톱은 같은 `/settings` 주소를 쓰므로 섹션 id 어휘도 하나다. */
+type MobileSectionId = SettingsSectionId;
 
 /** 상세 화면이 없는 목록 행의 id(팝업·시트·토글·정보). */
 type PopupRowId = "color-mode" | "font-scale" | "whatsnew" | "version" | "reduce-motion";
@@ -155,7 +153,7 @@ export function MobileEmbeddedSettingsSection({
   useEffect(() => (subDepth > 0 ? pushBackLayer(() => popMobileSubScreen()) : undefined), [subDepth]);
   useEffect(() => () => clearMobileSubScreens(), [sectionId]);
 
-  const detailError = !LOCAL_IDS.has(sectionId) && isDisplaySettingsSection(sectionId as SettingsSectionId)
+  const detailError = isDisplaySettingsSection(sectionId as SettingsSectionId)
     ? displaySettings.error
     : settings.error;
 
@@ -167,9 +165,7 @@ export function MobileEmbeddedSettingsSection({
           {detailError !== null ? <p className="global-settings-error" role="alert">{detailError}</p> : null}
           {subScreen !== null
             ? subScreen.render()
-            : LOCAL_IDS.has(sectionId)
-              ? <LocalDetail id={sectionId as LocalSectionId} />
-              : renderSettingsSection(sectionId as SettingsSectionId, state, settings.savingFields, pluginSections, t, displaySettings)}
+            : renderSettingsSection(sectionId as SettingsSectionId, state, settings.savingFields, pluginSections, t, displaySettings)}
         </div>
       </div>
     </section>
@@ -212,8 +208,8 @@ export function MobileSettingsPage() {
   const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, open: () => { if (lead) openMobileUpdateSheet(lead); } }, pluginSections, t, locale });
   const rows = groups.flatMap((group) => group.rows);
   const requested = new URLSearchParams(location.search).get("section");
-  // 폰 전용 상세는 그대로, 그 밖의 옛 id와 상대 레이아웃이 만든 id는 데스크톱과 같은 판정으로 옮긴다.
-  const resolved = requested !== null && LOCAL_IDS.has(requested) ? requested : resolveSettingsSectionId(requested, new Set(rows.map((row) => row.id)));
+  // 옛 id와 상대 레이아웃이 만든 id는 데스크톱과 같은 판정으로 옮긴다.
+  const resolved = resolveSettingsSectionId(requested, new Set(rows.map((row) => row.id)));
   const active = resolved === null ? null : rows.find((row) => row.id === resolved && row.act === undefined) ?? null;
 
   const leaveSettings = () => {
@@ -304,7 +300,7 @@ export function MobileSettingsPage() {
   }, [t, state, pluginSections]);
 
   if (active !== null) {
-    const detailError = !LOCAL_IDS.has(active.id) && isDisplaySettingsSection(active.id as SettingsSectionId)
+    const detailError = isDisplaySettingsSection(active.id as SettingsSectionId)
       ? displaySettings.error
       : settings.error;
     return (
@@ -316,8 +312,6 @@ export function MobileSettingsPage() {
             {detailError !== null ? <p className="global-settings-error" role="alert">{detailError}</p> : null}
             {subScreen !== null
               ? subScreen.render()
-              : LOCAL_IDS.has(active.id)
-              ? <LocalDetail id={active.id as LocalSectionId} />
               : renderSettingsSection(active.id as SettingsSectionId, state, settings.savingFields, pluginSections, t, displaySettings)}
           </div>
         </div>
@@ -470,24 +464,6 @@ function SectionSummary({ section, locale }: { readonly section: PluginSettingsN
 }
 const NO_SUBSCRIBE = () => () => undefined;
 
-/** 폰 전용 상세 — 읽을거리 목록(도움말). */
-function LocalDetail({ id: _id }: { readonly id: LocalSectionId }) {
-  const t = useT();
-  return (
-    <>
-      <div className="mobile-group is-flush mobile-settings-card-group">
-        {(["home", "start", "request", "pairing"] as const).map((topic) => (
-          <div className="mobile-group-row is-info" key={topic}>
-            <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="help" /></span>
-            <span className="mobile-group-row-copy">{t(`mobile.settings.help.${topic}`)}</span>
-          </div>
-        ))}
-      </div>
-      <p className="mobile-secnote">{t("mobile.settings.help.note")}</p>
-    </>
-  );
-}
-
 /**
  * 폰은 목록과 섹션을 두 화면으로 가르지만, 어떤 섹션이 있는지는 데스크톱과 같은 어휘로 읽는다 —
  * 두 레이아웃이 같은 주소를 공유하므로 한쪽만 아는 섹션이 생기면 그 링크가 다른 쪽에서 끊긴다.
@@ -584,8 +560,7 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
       trailing: { text: latest ? `v${latest} ↑` : t("mobile.settings.checkNow") }, act: update.open };
   };
   const about: MobileSettingsRow[] = [
-    { id: "whatsnew", title: t("mobile.settings.whatsNew"), value: version, valueInline: true, icon: <MobileIcon name="spark" />, keywords: ["release", "changelog", "업데이트", "새 기능"], act: () => openWhatsNew() },
-    { id: "help", title: t("mobile.settings.helpRow"), value: null, icon: <MobileIcon name="help" />, keywords: ["help", "guide", "pairing", "도움말", "페어링"] },
+    { id: "whatsnew", title: t("mobile.settings.whatsNew"), value: null, icon: <MobileIcon name="spark" />, keywords: ["release", "changelog", "업데이트", "새 기능"], act: () => openWhatsNew() },
     versionRow(),
   ];
   return [{ key: "device-display", rows: deviceDisplay, note: t("mobile.settings.color.note") }, { key: "display", rows: display }, { key: "agent", rows: agent }, { key: "use", rows: use }, { key: "about", rows: about }];

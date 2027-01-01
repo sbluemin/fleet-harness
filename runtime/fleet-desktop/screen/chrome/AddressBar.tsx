@@ -549,43 +549,16 @@ export function AddressBar({
             data-set-by={model.activeViewport.setBy}
             title={
               model.activeViewport.setBy === "agent"
-                ? `${t("viewport.setByAgent", {
+                ? t("viewport.setByAgent", {
                     width: String(model.activeViewport.width),
                     height: String(model.activeViewport.height),
-                  })} · ${model.activeViewport.scalePercent}%`
-                : `${model.activeViewport.width}×${model.activeViewport.height} · ${model.activeViewport.scalePercent}%`
+                  })
+                : `${model.activeViewport.width}×${model.activeViewport.height}`
             }
           >
             <span className="fc-viewport-chip-text" data-fc-viewport-label="true">
-              {`${model.activeViewport.width}×${model.activeViewport.height} · ${model.activeViewport.scalePercent}%`}
+              {`${model.activeViewport.width}×${model.activeViewport.height}`}
             </span>
-            {model.activeViewport.canToggleScale && (
-              <button
-                className={`fc-viewport-scale${model.activeViewport.displayScale === "actual" ? " is-active" : ""}`}
-                type="button"
-                disabled={model.viewLocked || state.busy}
-                data-fc-viewport-scale-toggle="true"
-                aria-pressed={model.activeViewport.displayScale === "actual"}
-                aria-label={
-                  model.activeViewport.displayScale === "actual"
-                    ? t("viewport.scaleFitTip", { percent: String(model.activeViewport.fitPercent) })
-                    : t("viewport.scaleActual")
-                }
-                title={
-                  model.activeViewport.displayScale === "actual"
-                    ? t("viewport.scaleFitTip", { percent: String(model.activeViewport.fitPercent) })
-                    : t("viewport.scaleActual")
-                }
-                onClick={() => {
-                  const nextScale = model.activeViewport!.displayScale === "actual" ? "fit" : "actual";
-                  void actions.setViewport({ surface: state.surface, displayScale: nextScale });
-                }}
-              >
-                {model.activeViewport.displayScale === "actual"
-                  ? t("viewport.scaleFitShort")
-                  : t("viewport.scaleActualShort")}
-              </button>
-            )}
             <button
               className="fc-viewport-reset"
               type="button"
@@ -597,7 +570,7 @@ export function AddressBar({
                 void actions.setViewport({ surface: state.surface, preset: "responsive" });
               }}
             >
-              {effectiveOverflow.compactViewportChip ? "×" : t("preset.responsive")}
+              ×
             </button>
           </span>
         )}

@@ -8,7 +8,6 @@ import { useT, type CoreMessageKey } from "../../i18n/index.js";
 import type { ApiCatalogEntry } from "../../integration/types.js";
 import { useMachine } from "../../runtime/machine-scope.js";
 
-import { SettingsHelp } from "./settings-help.js";
 import "./backend-api-mobile.css";
 
 /**
@@ -48,6 +47,7 @@ export function BackendApiSection() {
   const t = useT();
   const machine = useMachine();
   const store = useApiCatalogStore();
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [facets, setFacets] = useState<ReadonlySet<FacetKey>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
@@ -55,6 +55,7 @@ export function BackendApiSection() {
   useLayoutEffect(() => {
     if (!sectionEscape) return;
     sectionEscape.current = () => {
+      if (!catalogOpen) return false;
       if (query !== "") {
         setQuery("");
         searchRef.current?.focus();
@@ -86,10 +87,11 @@ export function BackendApiSection() {
   const visibleGroupCount = hierarchy.coreGroups.length + hierarchy.pluginGroups.length;
 
   useEffect(() => {
+    if (!catalogOpen) return;
     const controller = new AbortController();
     void loadApiCatalog(controller.signal, machine);
     return () => controller.abort();
-  }, [machine]);
+  }, [catalogOpen, machine]);
 
   const toggleFacet = (facet: FacetKey) => {
     setFacets((current) => {
@@ -102,94 +104,100 @@ export function BackendApiSection() {
   return (
     <section className="global-settings-card backend-api-section" data-settings-item="advanced-backend-api" aria-label={t("chrome.backendApi.sectionAria")}>
       <div className="backend-api-head">
-        <p className="global-settings-resp-title">
-          {t("chrome.backendApi.title")}
-          <SettingsHelp title={t("chrome.backendApi.title")}>{t("chrome.backendApi.foot")}</SettingsHelp>
-        </p>
-        {/* 라우트·그룹 수는 설명이 아니라 카탈로그의 현재 값이다 — 읽어 낸 데이터는 인라인에 남는다. */}
-        <p className="global-settings-help">
-          {routeCount > 0
-            ? t(routeSummaryKey(routeCount, visibleGroupCount), { count: routeCount, groupCount: visibleGroupCount })
-            : t("chrome.backendApi.emptyHelp")}
-        </p>
-      </div>
-
-      <div className="settings-search backend-api-search">
-        <SearchIcon />
-        <input
-          ref={searchRef}
-          type="search"
-          value={query}
-          placeholder={t("chrome.backendApi.findPlaceholder")}
-          aria-label={t("chrome.backendApi.findAria")}
-          autoComplete="off"
-          onChange={(event) => setQuery(event.target.value)}
-          // 설정 패인은 Escape를 잡아 preventDefault한 뒤 패널을 닫는다 — 그대로 두면 라우트를
-          // 찾던 중의 Escape가 입력을 지우는 대신 설정 전체를 접는다. 찾는 말이 남아 있는 동안은
-          // 이 입력이 Escape를 자기 것으로 쓰고, 비어 있으면 패널의 닫기로 넘긴다.
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || query === "") return;
-            event.preventDefault();
-            event.stopPropagation();
-            setQuery("");
-          }}
-        />
-        <button
-          type="button"
-          className="backend-api-search-clear"
-          aria-label={t("archive.searchClear")}
-          hidden={query === ""}
-          onClick={() => {
-            setQuery("");
-            searchRef.current?.focus();
-          }}
-        >
-          ×
-        </button>
-      </div>
-
-      {available.length > 0 ? (
-        <div className="backend-api-facets" role="group" aria-label={t("chrome.backendApi.facetsAria")}>
-          {available.map((facet) => (
-            <button
-              key={facet}
-              type="button"
-              className={`settings-chip backend-api-facet ${facets.has(facet) ? "is-active" : ""}`}
-              aria-pressed={facets.has(facet)}
-              onClick={() => toggleFacet(facet)}
-            >
-              {facetLabel(facet)}
-            </button>
-          ))}
+        <div className="backend-api-head-row">
+          <p className="global-settings-resp-title">{t("chrome.backendApi.title")}</p>
+          <button
+            type="button"
+            className="backend-api-toggle"
+            aria-expanded={catalogOpen}
+            onClick={() => setCatalogOpen((open) => !open)}
+          >
+            {t(catalogOpen ? "settings.backendApi.collapse" : "settings.backendApi.expand")}
+          </button>
         </div>
-      ) : null}
-
-      {store.error ? <p className="global-settings-error" role="alert">{store.error}</p> : null}
-      {store.loading && !store.state ? <p className="global-settings-help">{t("chrome.backendApi.loading")}</p> : null}
-
-      {filtering
-        ? <ApiCatalogResults entries={matches} total={routeCount} query={trimmed} t={t} />
-        : (
-          <>
-            {hierarchy.coreGroups.length > 0 ? (
-              <ApiCatalogIndex heading={t("chrome.backendApi.core")} groups={hierarchy.coreGroups} />
-            ) : null}
-            {hierarchy.pluginGroups.length > 0 ? (
-              <ApiCatalogIndex heading={t("chrome.backendApi.plugins")} groups={hierarchy.pluginGroups} />
-            ) : null}
-            {store.state && visibleGroupCount === 0 ? <p className="global-settings-help">{t("chrome.backendApi.noRoutes")}</p> : null}
-          </>
+        {catalogOpen ? (
+          routeCount > 0 ? (
+            <p className="global-settings-help">
+              {t(routeCount === 1 ? "settings.backendApi.routeCount_one" : "settings.backendApi.routeCount_other", { count: routeCount })}
+            </p>
+          ) : null
+        ) : (
+          <p className="global-settings-help">{t("settings.backendApi.collapsedHint")}</p>
         )}
+      </div>
 
-      {routeCount > 0 ? <p className="backend-api-legend">{t("chrome.backendApi.legend")}</p> : null}
+      {catalogOpen ? (
+        <>
+          <div className="settings-search backend-api-search">
+            <SearchIcon />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              placeholder={t("chrome.backendApi.findPlaceholder")}
+              aria-label={t("chrome.backendApi.findAria")}
+              autoComplete="off"
+              onChange={(event) => setQuery(event.target.value)}
+              // 설정 패인은 Escape를 잡아 preventDefault한 뒤 패널을 닫는다 — 그대로 두면 라우트를
+              // 찾던 중의 Escape가 입력을 지우는 대신 설정 전체를 접는다. 찾는 말이 남아 있는 동안은
+              // 이 입력이 Escape를 자기 것으로 쓰고, 비어 있으면 패널의 닫기로 넘긴다.
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || query === "") return;
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery("");
+              }}
+            />
+            <button
+              type="button"
+              className="backend-api-search-clear"
+              aria-label={t("archive.searchClear")}
+              hidden={query === ""}
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+            >
+              ×
+            </button>
+          </div>
+
+          {available.length > 0 ? (
+            <div className="backend-api-facets" role="group" aria-label={t("chrome.backendApi.facetsAria")}>
+              {available.map((facet) => (
+                <button
+                  key={facet}
+                  type="button"
+                  className={`settings-chip backend-api-facet ${facets.has(facet) ? "is-active" : ""}`}
+                  aria-pressed={facets.has(facet)}
+                  onClick={() => toggleFacet(facet)}
+                >
+                  {facetLabel(facet)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {store.error ? <p className="global-settings-error" role="alert">{store.error}</p> : null}
+          {store.loading && !store.state ? <p className="global-settings-help">{t("chrome.backendApi.loading")}</p> : null}
+
+          {filtering
+            ? <ApiCatalogResults entries={matches} total={routeCount} query={trimmed} t={t} />
+            : (
+              <>
+                {hierarchy.coreGroups.length > 0 ? (
+                  <ApiCatalogIndex heading={t("chrome.backendApi.core")} groups={hierarchy.coreGroups} />
+                ) : null}
+                {hierarchy.pluginGroups.length > 0 ? (
+                  <ApiCatalogIndex heading={t("chrome.backendApi.plugins")} groups={hierarchy.pluginGroups} />
+                ) : null}
+                {store.state && visibleGroupCount === 0 ? <p className="global-settings-help">{t("chrome.backendApi.noRoutes")}</p> : null}
+              </>
+            )}
+        </>
+      ) : null}
     </section>
   );
-}
-
-function routeSummaryKey(routeCount: number, groupCount: number): CoreMessageKey {
-  const routes = routeCount === 1 ? "one" : "other";
-  const groups = groupCount === 1 ? "one" : "other";
-  return `chrome.backendApi.routeSummary_${routes}_${groups}` as CoreMessageKey;
 }
 
 /**

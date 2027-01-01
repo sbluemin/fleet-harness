@@ -579,7 +579,6 @@ interface RailPanelBodyProps {
 const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, connectionLostAt, language, overlayDetails }: RailPanelBodyProps) {
   const t = useT();
   const server = useMachine();
-  const connectionLostTime = connectionLostAt === null ? "" : new Date(connectionLostAt).toLocaleTimeString(language);
   const staleVisible = connection !== "live" && connectionLostAt !== null;
   const panelBodyRef = useRef<HTMLDivElement>(null);
   const panelContentRef = useRef<HTMLDivElement>(null);
@@ -653,7 +652,6 @@ const RailPanelBody = memo(function RailPanelBody({ binding, ctx, connection, co
       {staleVisible ? (
         <div ref={staleVeilRef} className="right-rail-stale-veil">
           <strong>{t("chrome.link.staleHeadline")}</strong>
-          <span>{t("chrome.link.staleDetail", { time: connectionLostTime })}</span>
           {server ? <ReconnectButton server={server} buttonRef={reconnectButtonRef} /> : null}
         </div>
       ) : null}

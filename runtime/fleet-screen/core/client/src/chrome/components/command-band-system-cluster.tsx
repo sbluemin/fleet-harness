@@ -110,13 +110,16 @@ function HelpMenu({ updateAvailable, menuItem, sideSubmenuGroup }: {
 
 function ConsoleVersionRow({ store }: { store: ServerStore }) {
   const action = useConsoleUpdateAction(store);
+  const inlineVersion = !action.detail && !action.machine ? action.versions : "";
+  const detailLine = [action.machine, inlineVersion ? "" : action.versions, action.detail].filter(Boolean).join(" · ");
   return <>
     <button type="button" role="menuitem" className={`command-band-version-row command-band-version-row--${action.armed ? "warn" : "info"}`}
       onClick={action.apply} disabled={action.disabled} aria-busy={action.busy}>
       <TerminalGlyph /><span className="command-band-version-row-name">Console</span>
+      {inlineVersion ? <span className="command-band-version-row-version">{inlineVersion}</span> : null}
       <span className="command-band-version-row-chip">{action.label}</span>
     </button>
-    <div className="console-version-detail" role="status">{[action.machine, action.versions, action.detail].filter(Boolean).join(" · ")}</div>
+    {detailLine ? <div className="console-version-detail" role="status">{detailLine}</div> : null}
   </>;
 }
 

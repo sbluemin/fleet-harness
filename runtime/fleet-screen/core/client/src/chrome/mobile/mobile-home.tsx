@@ -254,7 +254,7 @@ export const MobileHome = memo(function MobileHome() {
     return found ? commodoreSectionLabel(found.item, fallbackName) : fallbackName;
   };
 
-  // 첨부 1 요약 카드: 실제 확인 필요 → 진행·검토 목표 → 선택된 사령관 요약 순으로 1장을 올린다.
+  // 첨부 1 요약 카드: 실제 확인 필요 → 진행·검토 목표 → 시어터 없음 안내 순으로 1장을 올린다.
   // 선택하지 않은 사령관에게 임의 발신하거나 자동 선택하지 않는다.
   const topAttention = attentionRows[0] ?? null;
   const remainingAttention = attentionRows.slice(1, HOME_ATTENTION_LIMIT + 1);
@@ -296,34 +296,19 @@ export const MobileHome = memo(function MobileHome() {
         </button>
       </div>
     );
-  } else if (selectedCommodore && selectedCommodoreName) {
-    if (selectedCommodore.theaters.length === 0) {
-      summaryCard = (
-        <div className="mobile-home-summary-wrap">
-          <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openAddTheaterSheet(selectedCommodore.commodoreId, t)}>
-            <span className="mobile-home-summary-badge" aria-hidden="true"><MobileIcon name="folder" size={20} /></span>
-            <span className="mobile-home-summary-copy">
-              <span className="mobile-home-summary-title">{t("mobile.home.noTheater")}</span>
-              <span className="mobile-home-summary-sub">{selectedCommodoreName}</span>
-            </span>
-            <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-          </button>
-        </div>
-      );
-    } else {
-      summaryCard = (
-        <div className="mobile-home-summary-wrap">
-          <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => open(selectedCommodore)}>
-            <span className="mobile-home-summary-badge is-idle" aria-hidden="true"><MobileIcon name="chat" size={20} /></span>
-            <span className="mobile-home-summary-copy">
-              <span className="mobile-home-summary-title">{selectedCommodoreName}</span>
-              <span className="mobile-home-summary-sub">{selectedCommodore.last?.text ?? t("mobile.home.noMessage")}</span>
-            </span>
-            <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-          </button>
-        </div>
-      );
-    }
+  } else if (selectedCommodore && selectedCommodoreName && selectedCommodore.theaters.length === 0) {
+    summaryCard = (
+      <div className="mobile-home-summary-wrap">
+        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openAddTheaterSheet(selectedCommodore.commodoreId, t)}>
+          <span className="mobile-home-summary-badge" aria-hidden="true"><MobileIcon name="folder" size={20} /></span>
+          <span className="mobile-home-summary-copy">
+            <span className="mobile-home-summary-title">{t("mobile.home.noTheater")}</span>
+            <span className="mobile-home-summary-sub">{selectedCommodoreName}</span>
+          </span>
+          <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+        </button>
+      </div>
+    );
   }
 
   const heroSubtitle = selectedCommodore
@@ -331,7 +316,7 @@ export const MobileHome = memo(function MobileHome() {
     : attentionRows.length > 0
       ? `${t("mobile.home.attention")} · ${attentionRows.length}`
       : commodoreCount > 0
-        ? `${t("mobile.search.kind.commodore")} · ${commodoreCount}`
+        ? null
         : t("mobile.home.noCommodore");
 
   if (isSplit) {
@@ -546,12 +531,12 @@ export const MobileHome = memo(function MobileHome() {
                   decorative
                 />
                 <h1 className="mobile-home-hero-title">{selectedCommodoreName}</h1>
-                <p className="mobile-home-hero-sub">{heroSubtitle}</p>
+                {heroSubtitle ? <p className="mobile-home-hero-sub">{heroSubtitle}</p> : null}
               </button>
             ) : (
               <>
                 <h1 className="mobile-home-hero-title">{homeTitle}</h1>
-                <p className="mobile-home-hero-sub">{heroSubtitle}</p>
+                {heroSubtitle ? <p className="mobile-home-hero-sub">{heroSubtitle}</p> : null}
               </>
             )}
           </div>

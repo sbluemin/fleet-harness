@@ -68,17 +68,7 @@ export function ProfileSwitchDialog({
           </button>
         </>
       }
-    >
-      <div className="fc-dialog-item">
-        <span className="fc-dialog-glyph">
-          {persistent ? <ProfileGlyph /> : <EphemeralGlyph />}
-        </span>
-        <span>
-          <strong>{t(persistent ? "profile.persistent" : "profile.ephemeral")}</strong>
-          <span className="fc-help">{t(persistent ? "profile.persistentHelp" : "profile.ephemeralHelp")}</span>
-        </span>
-      </div>
-    </DialogSheet>
+    />
   );
 }
 

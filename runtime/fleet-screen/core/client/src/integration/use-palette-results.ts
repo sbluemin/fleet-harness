@@ -131,7 +131,7 @@ export function usePaletteResults(text: string, admiral: string, onManage: (serv
         const owner = owners.get(row.commodoreId)?.name ?? "";
         if (![row.title, owner, many ? machineLabelOf(server) : "", "보관함 복원 archive restore"].some((s) => s.toLowerCase().replace(/\s/g, "").includes(needle))) continue;
         archived.push({
-          id: row.id, title: row.title, subtitle: [t("archive.title"), owner].filter(Boolean).join(" › "), machine: { server },
+          id: row.id, title: row.title, ...(owner ? { subtitle: owner } : {}), machine: { server },
           activate: () => openSettingsSurface("archive", { archiveTarget: { id: row.id, title: row.title } }),
         });
         if (archived.length === ARCHIVE_LIMIT) break;

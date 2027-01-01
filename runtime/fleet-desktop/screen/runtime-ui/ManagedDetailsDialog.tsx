@@ -78,13 +78,6 @@ function stateToneClass(state: ConsoleManagedDisplayState | null): string {
   return "";
 }
 
-function formatElapsed(startedAt: number, nowMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
 function isActionAllowed(
   details: BridgeManagedConsoleDetails | null | undefined,
   action: ConfirmableAction,
@@ -136,7 +129,6 @@ export function ManagedDetailsDialog({
   const [unmanagedLabel, setUnmanagedLabel] = useState<string | null>(null);
   const [gone, setGone] = useState<"unmanage" | "uninstall">("unmanage");
   const [overSsh, setOverSsh] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   /** Sentences that name the place have a wording of their own for a server. */
   const t = (key: RuntimeUiMessageKey, params?: Readonly<Record<string, string>>): string => {
@@ -234,19 +226,7 @@ export function ManagedDetailsDialog({
 
   const displayState = details ? managedDisplayState(details) : null;
   const isBusy = isBusyDisplayState(displayState);
-  const phaseStartedAt = details?.phaseStartedAt ?? null;
-
-  // Tick elapsed display every second while in a busy phase with a known start timestamp.
-  useEffect(() => {
-    if (!isBusy || phaseStartedAt === null || unmanagedLabel !== null) return;
-    setNowMs(Date.now());
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [isBusy, phaseStartedAt, unmanagedLabel]);
+  const isStepBusy = displayState === "installing" || displayState === "starting";
 
   const runConfirmedAction = async (action: ConfirmableAction): Promise<void> => {
     if (!details || busyAction) return;
@@ -345,45 +325,15 @@ export function ManagedDetailsDialog({
     uninstall: "ssh.uninstall",
   };
 
-  const renderElapsed = () =>
-    phaseStartedAt !== null ? (
-      <span className="rtui-progress-elapsed" data-testid="rtui-progress-elapsed">
-        {t("managed.elapsed", { time: formatElapsed(phaseStartedAt, nowMs) })}
-      </span>
-    ) : null;
-
   const renderCard = () => {
     if (!details) return null;
 
     if (isBusy && displayState) {
       if (displayState === "stopping" || displayState === "updating" || displayState === "moving") {
-        return (
-          <ul className="rtui-progress" data-testid="rtui-managed-progress">
-            <li className="is-on">
-              <span className="rtui-progress-mark">
-                <span className="rtui-spin" aria-hidden="true" />
-              </span>
-              <span>{t(DISPLAY_STATE_KEYS[displayState])}</span>
-              {renderElapsed()}
-            </li>
-          </ul>
-        );
+        return null;
       }
       if (displayState === "restarting") {
-        return (
-          <>
-            <ul className="rtui-progress" data-testid="rtui-managed-progress">
-              <li className="is-on">
-                <span className="rtui-progress-mark">
-                  <span className="rtui-spin" aria-hidden="true" />
-                </span>
-                <span>{t("managed.lifecycle.restarting")}</span>
-                {renderElapsed()}
-              </li>
-            </ul>
-            <p className="rtui-lede rtui-lede--sm">{t("managed.progress.backgroundNote")}</p>
-          </>
-        );
+        return <p className="rtui-lede rtui-lede--sm">{t("managed.progress.backgroundNote")}</p>;
       }
       const isInstalling = displayState === "installing";
       const isStarting = displayState === "starting";
@@ -401,7 +351,6 @@ export function ManagedDetailsDialog({
                 )}
               </span>
               <span>{isInstalling ? t("managed.lifecycle.installing") : t("managed.progress.installDone")}</span>
-              {isInstalling ? renderElapsed() : null}
             </li>
             <li className={isStarting ? "is-on" : undefined}>
               <span className="rtui-progress-mark">
@@ -412,7 +361,6 @@ export function ManagedDetailsDialog({
                 )}
               </span>
               <span>{t("managed.lifecycle.starting")}</span>
-              {isStarting ? renderElapsed() : null}
             </li>
           </ul>
           <p className="rtui-lede rtui-lede--sm">{t("managed.progress.backgroundNote")}</p>
@@ -467,7 +415,6 @@ export function ManagedDetailsDialog({
       return (
         <div className="rtui-callout rtui-callout--info" data-testid="rtui-managed-update-section">
           <span className="rtui-callout-title">{t("managed.updateTitle")}</span>
-          <p>{t("managed.updateLede")}</p>
           <dl className="rtui-meta">
             <dt>{t(details.maintenance.kind === "node-only" ? "managed.updateNode" : "managed.migrateLegacy")}</dt>
             <dd>{t("managed.updateArrow", { installed: details.maintenance.installed, target: details.maintenance.target })}</dd>
@@ -608,18 +555,16 @@ export function ManagedDetailsDialog({
                 </svg>
               </button>
             </div>
-            {unmanagedLabel === null && details && displayState ? (
+            {unmanagedLabel === null && details && displayState && !isStepBusy ? (
               <div className="rtui-big-state" data-testid="rtui-managed-subtitle">
-                {displayState ? (
-                  <span className={`rtui-state${stateToneClass(displayState)}`} data-testid="rtui-managed-lifecycle">
-                    {isBusy ? (
-                      <span className="rtui-spin" aria-hidden="true" />
-                    ) : (
-                      <span className="rtui-state-dot" aria-hidden="true" />
-                    )}
-                    {t(DISPLAY_STATE_KEYS[displayState])}
-                  </span>
-                ) : null}
+                <span className={`rtui-state${stateToneClass(displayState)}`} data-testid="rtui-managed-lifecycle">
+                  {isBusy ? (
+                    <span className="rtui-spin" aria-hidden="true" />
+                  ) : (
+                    <span className="rtui-state-dot" aria-hidden="true" />
+                  )}
+                  {t(DISPLAY_STATE_KEYS[displayState])}
+                </span>
               </div>
             ) : null}
           </div>
@@ -660,7 +605,9 @@ export function ManagedDetailsDialog({
                           <span
                             className={`rtui-perm-status${details.permissions.screenRecording === "granted" ? " is-granted" : ""}`}
                           >
-                            {t(PERMISSION_STATUS_KEYS[details.permissions.screenRecording])} — {t("managed.permissions.screenRecordingHint")}
+                            {details.permissions.screenRecording === "granted"
+                              ? t(PERMISSION_STATUS_KEYS[details.permissions.screenRecording])
+                              : `${t(PERMISSION_STATUS_KEYS[details.permissions.screenRecording])} — ${t("managed.permissions.screenRecordingHint")}`}
                           </span>
                         </div>
                         {bridge.bootstrap.managed.canRequestPermission
@@ -684,7 +631,9 @@ export function ManagedDetailsDialog({
                           <span
                             className={`rtui-perm-status${details.permissions.accessibility === "granted" ? " is-granted" : ""}`}
                           >
-                            {t(PERMISSION_STATUS_KEYS[details.permissions.accessibility])} — {t("managed.permissions.accessibilityHint")}
+                            {details.permissions.accessibility === "granted"
+                              ? t(PERMISSION_STATUS_KEYS[details.permissions.accessibility])
+                              : `${t(PERMISSION_STATUS_KEYS[details.permissions.accessibility])} — ${t("managed.permissions.accessibilityHint")}`}
                           </span>
                         </div>
                         {bridge.bootstrap.managed.canRequestPermission

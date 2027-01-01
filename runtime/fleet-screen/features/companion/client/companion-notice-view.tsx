@@ -128,11 +128,6 @@ export function CompanionNoticeList({ notices, marker, workArea, openWidth, badg
   const now = useSecond(rows.some((notice) => notice.expiresAt !== undefined));
   const [height, setHeight] = useState(52 + rows.length * 33 + (rest ? 20 : 0));
   const position = computeNoticeListPosition(marker, workArea, openWidth, height, badgesBelow);
-  const counts = (["approval", "ask", "review"] as const)
-    .map((kind) => [kind, notices.filter((notice) => notice.kind === kind).length] as const)
-    .filter(([, count]) => count > 0)
-    .map(([kind, count]) => t("companion.notice.kindCount", { kind: t(`companion.notice.kind.${kind}`), count }))
-    .join(" · ");
   const style: CSSProperties = {
     left: `${(position.left / workArea.width) * 100}%`,
     top: `${(position.top / workArea.height) * 100}%`,
@@ -151,7 +146,6 @@ export function CompanionNoticeList({ notices, marker, workArea, openWidth, badg
     >
       <div className="companion-notice-list-head">
         <span>{t("companion.notice.heading", { count: notices.length })}</span>
-        <span>{counts}</span>
       </div>
       {rows.map((notice) => (
         <button
@@ -213,7 +207,7 @@ export function CompanionFinishedText({ work, locale, centerPx, openWidth, t, on
     >
       <FinishedGlyph failed={work.failed} />
       <span className="companion-finished-line"><SwarmGlyph language={locale} mode={work.executionMode} />{work.title}</span>
-      <span className="companion-finished-state">{t(work.failed ? "companion.finished.failed" : "companion.finished.done")}</span>
+      {work.failed && <span className="companion-finished-state">{t("companion.finished.failed")}</span>}
       {work.result && <span className="companion-finished-line companion-finished-result">{work.result}</span>}
     </button>
   );

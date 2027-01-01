@@ -121,7 +121,7 @@ export function cliGateBlocks(status: ChatCliGateStatus | null): status is Block
  * C1 — 입력창 위 상태 줄. CLI가 없거나 로그인이 없으면 제목·설명·해결 단추를 세운다.
  * 단추 문구와 문장은 승인된 시안 그대로다.
  */
-export function CommodoreCliGate({ t, status, checking, recheck, subject = "commodore" }: {
+export function CommodoreCliGate({ t, status, checking, recheck }: {
   readonly t: T;
   readonly status: ChatCliGateStatus;
   readonly checking: boolean;
@@ -132,13 +132,15 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
   const name = useCliMachineName(machine);
   const cause = cliGateBlocks(status) ? status : null;
   if (!cause) return null;
-  const bodyKey = cause !== "agy-missing" && cause !== "codex-missing" && subject === "commander" ? `gate.commander.${cause}.body` : `gate.${cause}.body`;
+  const body = cause === "agy-missing" || cause === "codex-missing" || name !== null
+    ? cliText(t, `gate.${cause}.body`, name)
+    : null;
   return (
     <div className="objectives-commodore-cli-gate" role="status">
       <span className="objectives-commodore-cli-gate-dot" aria-hidden="true" />
       <div className="objectives-commodore-cli-gate-copy">
         <b>{cliText(t, `gate.${cause}.title`, name)}</b>
-        <span>{cliText(t, bodyKey, name)}</span>
+        {body ? <span>{body}</span> : null}
         <div className="objectives-commodore-cli-gate-actions">
           {cause === "agy-missing" || cause === "codex-missing" ? null : cause === "missing" ? (
             <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
@@ -171,10 +173,15 @@ export function CliFailureCard({ t, cause, model, onResend, canResend = true }: 
   const machine = useMachine();
   const name = useCliMachineName(machine);
   const effective = resolveCliFailureCause(cause, model);
+  const body = effective === "agy-missing" || effective === "codex-missing"
+    ? cliText(t, `gate.${effective}.body`, name)
+    : effective === "signedout" && name !== null
+      ? cliText(t, "gate.signedout.body", name)
+      : null;
   return (
     <div className="objectives-commodore-cli-card" role="status">
-      <b>{t(`commodore.cli.fail.${effective}.title` as CommodoreMessageKey)}</b>
-      <p>{cliText(t, `fail.${effective}.body`, name)}</p>
+      <b>{cliText(t, `fail.${effective}.title`, name)}</b>
+      {body ? <p>{body}</p> : null}
       <div className="objectives-commodore-cli-card-actions">
         {effective === "agy-missing" || effective === "codex-missing" ? null : effective === "missing" ? (
           <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>

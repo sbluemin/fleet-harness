@@ -9,7 +9,6 @@ import { CommandBoardGlyph, MobileCommandBoard } from "../../../../../features/f
 import { useCommandBoardCounts } from "../../../../../features/flow/client/command-board-data.js";
 import { useT } from "../../i18n/index.js";
 import { useExpandedSurfaceDescriptors, useFeatureRegistry } from "../../integration/feature-registry.js";
-import { getObjectiveArchiveState, subscribeObjectiveArchive } from "../../integration/objective-archive.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import { getViewedCommodoreId, getViewedTheaterId, useViewedCommodoreId, useViewedTheaterId } from "../../integration/viewed-theater.js";
 import { SurfacePane } from "../expanded-surface/layer.js";
@@ -32,7 +31,6 @@ import {
   useMobileDestinationBindings,
   useMobileDestinationTrailing,
 } from "./mobile-destinations.js";
-import { useEachMachine } from "./mobile-fleet.js";
 import { MobileFoldWidth, MobileSplitRailHead } from "./mobile-fold-list.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
@@ -62,7 +60,6 @@ interface MoreToolCard {
   readonly title: string;
   readonly sub: string | null;
   readonly badge?: { readonly text: string; readonly tone?: "awaiting" | "danger" };
-  readonly desktopOnly: boolean;
   readonly disabled: boolean;
   readonly run: () => void;
 }
@@ -79,7 +76,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
   const theaterId = useViewedTheaterId();
   const registry = useFeatureRegistry();
   const attentionRows = useMobileAttentionRows();
-  const archiveTotal = useEachMachine(subscribeObjectiveArchive, getObjectiveArchiveState).reduce((sum, { value }) => sum + value.total, 0);
   const boardCounts = useCommandBoardCounts();
   const allSettingsSections = collectPluginSettingsSections(registry.providers, language, t, "mobile");
   const settingsRows = allSettingsSections.filter((section) => section.mobile?.pluginRow !== undefined);
@@ -98,7 +94,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       title: t("mobile.home.attention"),
       sub: null,
       ...(attentionRows.length > 0 ? { badge: { text: String(attentionRows.length), tone: "awaiting" as const } } : {}),
-      desktopOnly: false,
       disabled: false,
       run: () => {
         setMobileReturnDestination({ kind: "plugins" });
@@ -111,8 +106,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       tone: "cerulean",
       title: t("mobile.home.archive"),
       sub: null,
-      ...(archiveTotal > 0 ? { badge: { text: String(archiveTotal) } } : {}),
-      desktopOnly: false,
       disabled: false,
       run: () => {
         setMobileReturnDestination({ kind: "plugins" });
@@ -126,7 +119,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       title: t("commandBoard.title"),
       sub: null,
       ...(boardCounts.review > 0 ? { badge: { text: String(boardCounts.review), tone: "awaiting" as const } } : {}),
-      desktopOnly: false,
       disabled: false,
       run: () => {
         setMobileReturnDestination(null);
@@ -142,7 +134,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       tone: "teal",
       title: section.sectionTitle,
       sub: section.mobile?.pluginRow?.subtitle ? resolveLocalizedText(section.mobile.pluginRow.subtitle, language) : null,
-      desktopOnly: false,
       disabled: false,
       run: () => openMobileSettings(section.id),
     });
@@ -155,7 +146,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       tone: "plum",
       title: modelsSection.sectionTitle,
       sub: null,
-      desktopOnly: false,
       disabled: false,
       run: () => openMobileSettings(modelsSection.id),
     });
@@ -176,29 +166,28 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
         : count > 0
           ? { badge: { text: String(count), tone: "awaiting" as const } }
           : {}),
-      desktopOnly: false,
       disabled: false,
       run: () => openMobilePluginDestination(destBinding.entry.id, getViewedTheaterId(), getViewedCommodoreId()),
     });
   }
 
-  const pluginCards = mobilePluginRows(bindings).map((row): MoreToolCard => {
-    const icon = row.entry.mobile?.icon ?? row.entry.icon;
-    const desktopOnly = row.entry.mobile?.available === false;
-    return {
-      key: `rail:${row.entry.id}`,
-      icon: renderEntryIcon(icon),
-      tone: "neutral",
-      title: resolveLocalizedText(row.entry.title, language),
-      sub: row.entry.mobile?.description ? resolveLocalizedText(row.entry.mobile.description, language) : null,
-      desktopOnly,
-      disabled: desktopOnly || (theaterId === null && row.entry.scope !== "fleet"),
-      run: () => {
-        if (row.entry.surfaceId) capabilities.surfaces.open({ surfaceId: row.entry.surfaceId });
-        else capabilities.rail.open(row.entry.id);
-      },
-    };
-  });
+  const pluginCards = mobilePluginRows(bindings)
+    .filter((row) => row.entry.mobile?.available !== false)
+    .map((row): MoreToolCard => {
+      const icon = row.entry.mobile?.icon ?? row.entry.icon;
+      return {
+        key: `rail:${row.entry.id}`,
+        icon: renderEntryIcon(icon),
+        tone: "neutral",
+        title: resolveLocalizedText(row.entry.title, language),
+        sub: row.entry.mobile?.description ? resolveLocalizedText(row.entry.mobile.description, language) : null,
+        disabled: theaterId === null && row.entry.scope !== "fleet",
+        run: () => {
+          if (row.entry.surfaceId) capabilities.surfaces.open({ surfaceId: row.entry.surfaceId });
+          else capabilities.rail.open(row.entry.id);
+        },
+      };
+    });
 
   if (includeSearch) {
     cards.push({
@@ -207,7 +196,6 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       tone: "neutral",
       title: t("mobile.home.search"),
       sub: null,
-      desktopOnly: false,
       disabled: false,
       run: () => {
         setMobileReturnDestination({ kind: "plugins" });
@@ -216,8 +204,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
     });
   }
 
-  const orderedCards = [...cards, ...pluginCards].sort((left, right) => Number(left.desktopOnly) - Number(right.desktopOnly));
-  return { cards: orderedCards, attentionCount: attentionRows.length };
+  return { cards: [...cards, ...pluginCards], attentionCount: attentionRows.length };
 }
 
 function resolveDefaultMoreSelection(cards: readonly MoreToolCard[], attentionCount: number): string | null {
@@ -269,15 +256,13 @@ export function MobileMoreSplitRail({ language }: { readonly language: "ko" | "e
         <div className="mobile-more-rail-list" role="navigation" aria-label={t("mobile.list.more")}>
           {cards.map((card) => {
             const selected = highlightedKey === card.key;
-            const subText = [card.sub, card.desktopOnly ? t("mobile.plugins.desktopOnly") : null].filter(Boolean).join(" — ");
             return (
               <button
                 key={card.key}
                 type="button"
                 data-press="r1"
-                className={`mobile-more-rail-row${card.desktopOnly ? " is-dim" : ""}`}
+                className="mobile-more-rail-row"
                 aria-current={selected ? "true" : undefined}
-                aria-disabled={card.desktopOnly || undefined}
                 disabled={card.disabled}
                 onClick={() => {
                   setMobileTool(null);
@@ -287,7 +272,7 @@ export function MobileMoreSplitRail({ language }: { readonly language: "ko" | "e
                 <span className="mobile-more-rail-row-icon" data-tone={card.tone} aria-hidden="true">{card.icon}</span>
                 <span className="mobile-more-rail-row-copy">
                   <span className="mobile-more-rail-row-title">{card.title}</span>
-                  {subText ? <span className="mobile-more-rail-row-sub">{subText}</span> : null}
+                  {card.sub ? <span className="mobile-more-rail-row-sub">{card.sub}</span> : null}
                 </span>
                 {card.badge ? (
                   <span className={`mobile-more-rail-row-badge${card.badge.tone ? ` is-${card.badge.tone}` : ""}`}>
@@ -643,31 +628,27 @@ function MobileToolsSinglePane({ theme, language }: { readonly theme: ConsoleThe
         <div className="mobile-tools-scroll">
           {orderedCards.length === 0 ? <p className="mobile-plugin-list-empty">{t("mobile.plugins.empty")}</p> : (
             <div className="mobile-tools-grid">
-              {orderedCards.map((card) => {
-                const subText = [card.sub, card.desktopOnly ? t("mobile.plugins.desktopOnly") : null].filter(Boolean).join(" — ");
-                return (
-                  <button
-                    type="button"
-                    data-press="r1"
-                    className={`mobile-tool-card${card.desktopOnly ? " is-dim" : ""}`}
-                    key={card.key}
-                    aria-disabled={card.desktopOnly || undefined}
-                    disabled={card.disabled}
-                    onClick={card.run}
-                  >
-                    <span className="mobile-tool-card-top">
-                      <span className="mobile-tool-card-head">
-                        <span className="mobile-tool-card-title">{card.title}</span>
-                        {card.badge ? (
-                          <span className={`mobile-tool-card-badge${card.badge.tone ? ` is-${card.badge.tone}` : ""}`}>{card.badge.text}</span>
-                        ) : null}
-                      </span>
-                      {subText ? <span className="mobile-tool-card-sub">{subText}</span> : null}
+              {orderedCards.map((card) => (
+                <button
+                  type="button"
+                  data-press="r1"
+                  className="mobile-tool-card"
+                  key={card.key}
+                  disabled={card.disabled}
+                  onClick={card.run}
+                >
+                  <span className="mobile-tool-card-top">
+                    <span className="mobile-tool-card-head">
+                      <span className="mobile-tool-card-title">{card.title}</span>
+                      {card.badge ? (
+                        <span className={`mobile-tool-card-badge${card.badge.tone ? ` is-${card.badge.tone}` : ""}`}>{card.badge.text}</span>
+                      ) : null}
                     </span>
-                    <span className="mobile-tool-card-icon" data-tone={card.tone} aria-hidden="true">{card.icon}</span>
-                  </button>
-                );
-              })}
+                    {card.sub ? <span className="mobile-tool-card-sub">{card.sub}</span> : null}
+                  </span>
+                  <span className="mobile-tool-card-icon" data-tone={card.tone} aria-hidden="true">{card.icon}</span>
+                </button>
+              ))}
             </div>
           )}
         </div>

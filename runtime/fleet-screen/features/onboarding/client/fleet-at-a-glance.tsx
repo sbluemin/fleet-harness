@@ -976,7 +976,6 @@ export function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void
         >
         <div className="glance-head">
           <h2>{chrome.title}</h2>
-          <span className="glance-count">{chrome.count.replace("{current}", String(index + 1)).replace("{total}", String(scenes.length))}</span>
           <span className="glance-spacer" />
           <button
             type="button"
@@ -1033,15 +1032,6 @@ export function FleetAtAGlanceDialog({ onClose }: { readonly onClose: () => void
               </div>
               <h3>{s.title}</h3>
               <p>{s.body}</p>
-              {s.tags.length > 0 ? (
-                <div className="glance-tags">
-                  {s.tags.map((tag) => (
-                    <span className="glance-tag" key={tag}>
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
             </div>
           ))}
         </div>
