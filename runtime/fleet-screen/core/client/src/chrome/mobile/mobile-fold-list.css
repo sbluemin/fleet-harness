@@ -11,12 +11,10 @@
   right: auto;
   width: var(--m-fold-list-width, 0px);
   padding: 0 0 var(--m-system-bottom, 0px) var(--m-safe-left, 0px);
-  background: var(--m-bg-deep);
-  border-top: 1px solid var(--m-hairline);
+  background: transparent;
+  --m-fade-bg: var(--m-bg-deep);
+  border-top: 0;
   border-right: 1px solid var(--m-hairline);
-}
-.mobile-shell[data-fold-split][data-has-nav] > .mobile-primary-nav::before {
-  display: none;
 }
 .mobile-shell[data-fold-split] > .mobile-primary-nav .mobile-primary-nav-rail {
   inset: 0 0 var(--m-system-bottom, 0px) var(--m-safe-left, 0px);

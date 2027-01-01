@@ -588,6 +588,7 @@
   background: var(--m-bg);
 }
 .mobile-tools-embedded-rail {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;

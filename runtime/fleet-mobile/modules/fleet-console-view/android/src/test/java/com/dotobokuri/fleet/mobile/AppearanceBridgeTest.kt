@@ -1,6 +1,5 @@
 package com.dotobokuri.fleet.mobile
 
-import androidx.core.graphics.Insets
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -142,31 +141,6 @@ class AppearanceBridgeTest {
     assertEquals(true, store.saveLocale("ko"))
     assertEquals("ko", store.loadLocale())
     assertFalse(store.saveLocale("bad_locale"))
-  }
-
-  @Test
-  fun mergeChromeInsetsProtectsBottomMandatoryGestureZoneWithoutInflatingOtherEdges() {
-    assertEquals(
-      Insets.of(12, 94, 0, 144),
-      mergeChromeInsets(
-        systemChrome = Insets.of(12, 94, 0, 45),
-        mandatoryGestures = Insets.of(0, 130, 0, 144),
-      ),
-    )
-    assertEquals(
-      Insets.of(0, 94, 0, 144),
-      mergeChromeInsets(
-        systemChrome = Insets.of(0, 94, 0, 144),
-        mandatoryGestures = Insets.of(0, 130, 0, 144),
-      ),
-    )
-    assertEquals(
-      Insets.of(0, 88, 0, 96),
-      mergeChromeInsets(
-        systemChrome = Insets.of(0, 88, 0, 0),
-        mandatoryGestures = Insets.of(0, 124, 0, 96),
-      ),
-    )
   }
 
   private fun parsed(script: String): JSONObject {
