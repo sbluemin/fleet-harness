@@ -144,7 +144,7 @@ export async function extractWindowsZipArchive(
     readonly env?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<void> {
-  const run = options.execute ?? ((file, args, execOptions) => promisify(execFile)(file, [...args], execOptions));
+  const run = options.execute ?? ((file, args, execOptions) => promisify(execFile)(file, [...args], { ...execOptions, windowsHide: true }));
   const exists = options.exists ?? (async (target) => {
     try { await stat(target); return true; } catch { return false; }
   });

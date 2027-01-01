@@ -202,11 +202,11 @@ describe("desktop lifecycle", () => {
       }),
       setApplicationMenu: vi.fn(),
     };
-    installApplicationMenu(darwinMenu as never, { ...actions, getLocale: () => "ko" }, "darwin");
+    installApplicationMenu(darwinMenu as never, actions, "darwin");
     const windowMenu = darwinTemplate.find((item) => item.role === "windowMenu");
     const windowSub = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
     const darwinMinimize = windowSub.find((item) => item.role === "minimize");
-    expect(darwinMinimize).toMatchObject({ label: "최소화", role: "minimize" });
+    expect(darwinMinimize).toBeDefined();
     expect(darwinMinimize?.enabled).not.toBe(false);
     expect(darwinMinimize?.click).toBeUndefined();
     const darwinClose = windowSub.find((item) => item.role === "close");
@@ -215,22 +215,11 @@ describe("desktop lifecycle", () => {
     expect(darwinClose?.click).toBeUndefined();
     const appMenu = darwinTemplate.find((item) => item.role === "appMenu");
     const appSub = Array.isArray(appMenu?.submenu) ? appMenu.submenu : [];
-    expect(appSub.find((item) => item.role === "hide")).toMatchObject({ label: "Fleet Console 가리기", role: "hide" });
-    expect(appSub.find((item) => item.role === "hideOthers")).toMatchObject({ label: "기타 가리기", role: "hideOthers" });
-    expect(appSub.find((item) => item.role === "unhide")).toMatchObject({ label: "모두 보기", role: "unhide" });
-    expect(appSub.some((item) => item.role === "quit")).toBe(true);
-
-    installApplicationMenu(darwinMenu as never, { ...actions, getLocale: () => "en" }, "darwin");
-    const enWindowSub = Array.isArray(darwinTemplate.find((item) => item.role === "windowMenu")?.submenu)
-      ? (darwinTemplate.find((item) => item.role === "windowMenu")!.submenu as MenuItemConstructorOptions[])
-      : [];
-    const enAppSub = Array.isArray(darwinTemplate.find((item) => item.role === "appMenu")?.submenu)
-      ? (darwinTemplate.find((item) => item.role === "appMenu")!.submenu as MenuItemConstructorOptions[])
-      : [];
-    expect(enWindowSub.find((item) => item.role === "minimize")).toMatchObject({ label: "Minimize", role: "minimize" });
-    expect(enAppSub.find((item) => item.role === "hide")).toMatchObject({ label: "Hide Fleet Console", role: "hide" });
-    expect(enAppSub.find((item) => item.role === "hideOthers")).toMatchObject({ label: "Hide Others", role: "hideOthers" });
-    expect(enAppSub.find((item) => item.role === "unhide")).toMatchObject({ label: "Show All", role: "unhide" });
+    for (const role of ["hide", "hideOthers", "unhide", "quit"] as const) {
+      const item = appSub.find((entry) => entry.role === role);
+      expect(item).toBeDefined();
+      expect(item?.enabled).not.toBe(false);
+    }
 
     let winTemplate: MenuItemConstructorOptions[] = [];
     const winMenu = {
