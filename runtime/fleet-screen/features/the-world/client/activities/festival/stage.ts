@@ -3,14 +3,16 @@ import { worldAsset } from "../../world-assets.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { WorldActivityEngineContext, WorldActivityEngineStage } from "../activity-contract.js";
+import { squareDecorations } from "./square.js";
 import { calendar, FESTIVALS, type Festival } from "./calendar.js";
 
-export const gate = { x: 328, z: -22 };
+export const gate = { x: 334, z: -23 };
 
 export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage {
   const root = new Group();
   const y = ctx.getGroundHeight(gate.x, gate.z);
   root.position.set(gate.x, y, gate.z);
+  const square = squareDecorations(root);
   const ornaments = new Map<Festival["id"], Object3D[]>();
   let disposed = false;
   let preview: Festival | undefined;
@@ -20,6 +22,7 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
   let rise = 0;
   function dress() {
     const selected = preview ?? current;
+    square.dress(selected?.id, ornaments.get("parcel")?.[0]);
     for (const [id, nodes] of ornaments) {
       for (const node of nodes) node.visible = id === selected?.id;
     }
@@ -47,12 +50,12 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
     dress();
   }).catch(() => { /* 장식이 없어도 놀이와 보상은 유지한다. */ });
 
-  const colors = [0xff426b, 0xffc327, 0x54d2ff, 0x75e59e];
   return {
     root, culling: { ...gate, showDistance: 60 },
     onCommand(command, payload) {
       if (command === "preview" || command === "world-leave") {
         preview = FESTIVALS.find(item => item.id === payload);
+        square.progress(0);
         if (launch) launch.visible = false;
         dress();
       }
@@ -61,11 +64,7 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
         launch.position.set(0, 1.15, 0.4);
         rise = 0;
       }
-      if (command === "burst" && typeof payload === "number") {
-        const x = gate.x + 2.7 * Math.sin(payload * 2.4);
-        const height = y + 3.6 + (payload % 2) * 0.6;
-        ctx.spawnBurst(x, height, gate.z, colors[payload % colors.length]!, ctx.isReducedMotion() ? 4 : 32);
-      }
+      if (command === "progress" && typeof payload === "number") square.progress(payload);
     },
     update({ elapsed, dt }) {
       const now = Math.floor(Date.now() / 60_000);
@@ -77,6 +76,7 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
       const selected = preview ?? current;
       if (!selected) return;
       const reduced = ctx.isReducedMotion();
+      square.update(elapsed, reduced);
       const pair = ornaments.get(selected.id);
       if (pair && !reduced) {
         pair[0]!.rotation.y = Math.sin(elapsed * 1.6) * 0.23;
@@ -89,6 +89,6 @@ export function festivalStage(ctx: WorldActivityEngineContext): WorldActivityEng
         launch.visible = rise < 4;
       }
     },
-    dispose() { disposed = true; },
+    dispose() { disposed = true; square.dispose(); },
   };
 }
