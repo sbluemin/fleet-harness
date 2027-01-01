@@ -344,10 +344,36 @@ export type ChromePresenceSendInput =
       readonly data: PresenceClickClientPayload;
     };
 
+export type ChromeFindInPageInput =
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly action: "find";
+      readonly text: string;
+      readonly forward?: boolean;
+      readonly findNext?: boolean;
+    }
+  | {
+      readonly surface: ChromeSurfaceRef;
+      readonly action: "stop";
+    };
+
+export interface ChromeFindInPageResult {
+  readonly activeMatchOrdinal: number;
+  readonly matches: number;
+}
+
+export type ChromeWindowCommand = "focus-address" | "find-in-page" | "find-next" | "find-prev" | "new-tab";
+
+export interface ChromeCommandEventPayload {
+  readonly surface: ChromeSurfaceRef;
+  readonly command: ChromeWindowCommand;
+}
+
 /** Push event topics owned by chrome on channel `fleet-desktop:event`. */
 export const CHROME_BRIDGE_TOPICS = {
   snapshot: "chrome.snapshot",
   presenceEvent: "chrome.presenceEvent",
+  command: "chrome.command",
 } as const;
 
 export type ChromeBridgeTopic = (typeof CHROME_BRIDGE_TOPICS)[keyof typeof CHROME_BRIDGE_TOPICS];
@@ -1194,6 +1220,41 @@ export const CHROME_BRIDGE_ACTIONS = {
       return null;
     },
   }),
+
+  /**
+   * Runs or clears Chromium's native find-in-page on the active local managed page view.
+   * Never operates on agent-locked tabs or remote/view-only surfaces.
+   */
+  findInPage: defineAction<
+    "chrome.findInPage",
+    ChromeFindInPageInput,
+    ChromeFindInPageResult | null
+  >({
+    name: "chrome.findInPage",
+    budget: { capacity: 60, refillPerSecond: 30 },
+    detachedAllowed: true,
+    validate: (raw): ChromeFindInPageInput | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.action === "stop") {
+        return { surface, action: "stop" };
+      }
+      if (raw.action === "find") {
+        if (!isNonEmptyStr(raw.text, 512)) return null;
+        if (raw.forward !== undefined && typeof raw.forward !== "boolean") return null;
+        if (raw.findNext !== undefined && typeof raw.findNext !== "boolean") return null;
+        return {
+          surface,
+          action: "find",
+          text: raw.text,
+          ...(raw.forward !== undefined ? { forward: raw.forward } : {}),
+          ...(raw.findNext !== undefined ? { findNext: raw.findNext } : {}),
+        };
+      }
+      return null;
+    },
+  }),
 } as const;
 
 // ---------- Derived Bridge Types & Lookup Tables ----------
@@ -1252,6 +1313,15 @@ export const CHROME_BRIDGE_EVENTS = {
   >(
     CHROME_BRIDGE_TOPICS.presenceEvent,
     "chromePresenceEvent",
+    { audience: "detached", windowScoped: true, surfaceScoped: true },
+  ),
+  "chrome.command": defineChromeEvent<
+    "chrome.command",
+    "chromeCommand",
+    ChromeCommandEventPayload
+  >(
+    CHROME_BRIDGE_TOPICS.command,
+    "chromeCommand",
     { audience: "detached", windowScoped: true, surfaceScoped: true },
   ),
 } as const;

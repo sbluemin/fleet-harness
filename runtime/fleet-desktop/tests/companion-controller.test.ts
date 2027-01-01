@@ -12,6 +12,7 @@ import {
   type DesktopBootstrapData,
   type CompanionChatTarget,
   type CompanionOverlayBootstrapData,
+  type CompanionStateSnapshot,
   type CompanionWorkArea,
 } from "../bridge/index.js";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
@@ -22,6 +23,8 @@ import {
   DESKTOP_SCREEN_ENTRY_URL,
 } from "../src/app-scheme.js";
 import {
+  COMPANION_CHAT_DEFAULT_HEIGHT,
+  COMPANION_CHAT_DEFAULT_WIDTH,
   computeCompanionChatBounds,
   type CompanionBounds,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
@@ -602,14 +605,17 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
 
-    // The window opens in the corner of the workArea, wherever it was called from.
+    // The window opens at a comfortable centered default size inside the workArea, wherever it was called from.
     const chatBounds = cardOnScreen(chat, controller);
-    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + workArea.width - 12);
-    expect(chatBounds).toMatchObject({ width: 460, height: 620 });
+    expect(chatBounds).toEqual(computeCompanionChatBounds(workArea, { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT }));
+    expect(chatBounds).toMatchObject({ width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
     expect(chatBounds.y).toBeGreaterThanOrEqual(workArea.y);
     expect(chatBounds.y + chatBounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
+    // Smaller screens clamp safely within the workArea with edge margins.
+    expect(computeCompanionChatBounds({ x: 0, y: 0, width: 1024, height: 640 }, { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT }))
+      .toEqual({ x: 12, y: 12, width: 1000, height: 616 });
 
     // Preload synchronous bootstrap sees the first request immediately.
     bridge.attach(chat.webContents, { role: "main", windowId: "main" });
@@ -1483,7 +1489,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + 20, y: room.y + bubble1.y + bubble1.height + 3 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + bubble1.width + 30, y: room.y + bubble1.y + 20 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble2.x + 20, y: room.y + bubble2.y + 20 })).toBe(true);
-      const widened = computeCompanionChatBounds(workArea, { width: 460, height: 620 });
+      const widened = computeCompanionChatBounds(workArea, { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT });
       controller.talk({ event: { type: "console" } });
       expect(cardOnScreen(chat, controller)).toEqual(widened);
 
@@ -2763,13 +2769,16 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winController.dispose();
   });
 
-  it("keeps the screen reachable without an avatar, server or shortcut, and each monitor's window place across restarts", () => {
+  it("keeps the screen reachable without an avatar, server or shortcut, and restores console and Admiral monitors across disconnects and restarts", () => {
     const chat = createFakeScreen();
     let saved: CompanionPrefs = { enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } };
-    const displays = [
+    let displays = [
       { id: 1, label: "Built-in", primary: true, workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 } },
       { id: 2, label: "External", primary: false, workArea: { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 } },
     ];
+    const displayListeners = new Set<() => void>();
+    const fireDisplays = (): void => { for (const listener of displayListeners) listener(); };
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const create = () => createCompanionController({
       platform: "darwin",
       store: { load: () => saved, save: (next) => { saved = next; } },
@@ -2779,21 +2788,28 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       displays: {
         getPrimaryWorkArea: () => displays[0]!.workArea,
         getAllDisplays: () => displays,
-        getDisplayMatching: ({ x }) => displays[x >= displays[1]!.workArea.x ? 1 : 0]!,
-        subscribe: () => () => undefined,
+        getDisplayMatching: ({ x }) => displays.find((d) => x >= d.workArea.x && x < d.workArea.x + d.workArea.width) ?? displays[0]!,
+        subscribe: (listener) => {
+          displayListeners.add(listener);
+          return () => { displayListeners.delete(listener); };
+        },
       },
-      createOverlayWindow: vi.fn(),
+      createOverlayWindow: (area) => {
+        const created = createFakeOverlayWindow(area);
+        overlays.push(created);
+        return created.win;
+      },
       getScreen: () => chat.win,
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
     const controller = create();
-    // The app has already shown this window over its start screen.
+    // The app has already shown this window over its start screen, centered in the work area.
     chat.win.console.setBounds(controller.getInitialBounds());
     chat.win.console.show();
     controller.start();
     controller.prepareScreen();
-    expect(cardOnScreen(chat, controller)).toEqual({ x: 1440 - 12 - 520, y: 900 - 12 - 700, width: 520, height: 700 });
+    expect(cardOnScreen(chat, controller)).toEqual({ x: 460, y: 100, width: 520, height: 700 });
     controller.setShortcut({ enabled: false });
     chat.win.console.setBounds({ x: 30, y: 40, width: 600, height: 500 });
     expect(controller.closeScreen()).toBe(true);
@@ -2802,26 +2818,59 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: false });
     expect(chat.live.isVisible()).toBe(true);
 
-    // The other monitor starts from the size saved before monitors were told apart, then keeps its own window.
-    controller.closeScreen();
-    controller.selectDisplay(2);
-    controller.openChat();
-    expect(chat.console.getBounds()).toEqual({ x: 3360 - 12 - 520, y: 1080 - 12 - 700, width: 520, height: 700 });
+    // Dragging the Console to the secondary monitor remembers its bounds and last console monitor while Admiral stays on primary.
     chat.win.console.setBounds({ x: 1500, y: 50, width: 700, height: 600 });
     controller.closeScreen();
-    controller.selectDisplay(1);
-    controller.openChat();
+    // Reopening via Dock/tray (revealScreen) restores the Console on its last monitor (External).
+    controller.revealScreen();
+    expect(chat.console.getBounds()).toEqual({ x: 1500, y: 50, width: 700, height: 600 });
+    controller.closeScreen();
+    // Reopening via the Admiral (talk console) opens on the Admiral's monitor (Built-in) with Built-in's remembered bounds.
+    controller.talk({ event: { type: "console" } });
     expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
+    controller.closeScreen();
+
+    // Put Console back on External, close it, then unplug External: Dock reveal falls back to the visible primary monitor.
+    controller.selectDisplay(2);
+    controller.openChat();
+    expect(chat.console.getBounds()).toEqual({ x: 1500, y: 50, width: 700, height: 600 });
+    controller.closeScreen();
+    controller.selectDisplay(1);
+    controller.setSnoozed(false);
+    expect(overlays.at(-1)!.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+    // Move Admiral to External (display 2), then disconnect External and reconnect it with a new macOS display ID while "Office" takes ID 2.
+    controller.selectDisplay(2);
+    expect(overlays.at(-1)!.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+    const detachedExternal = displays[1]!;
+    displays = [displays[0]!];
+    fireDisplays();
+    // Both Admiral and Dock reveal fall back cleanly to the visible primary display while External is unplugged.
+    expect(overlays.at(-1)!.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+    controller.revealScreen();
+    expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
+    controller.closeScreen();
+
+    // Reconnect External with a new displayId (3) and moved x (2000), while another monitor ("Office") takes old ID 2.
+    displays = [
+      displays[0]!,
+      { ...detachedExternal, id: 3, workArea: { ...detachedExternal.workArea, x: 2000 } },
+      { id: 2, label: "Office", primary: false, workArea: { x: 5000, y: 0, width: 1280, height: 800, scaleFactor: 1 } },
+    ];
+    fireDisplays();
+    // Admiral returns to External automatically by label despite the new display ID.
+    expect(overlays.at(-1)!.getBounds()).toEqual({ x: 2000, y: 0, width: 1920, height: 1080 });
+    // Dock reveal also restores Console on External (its last monitor) at the renumbered monitor's remembered bounds.
+    controller.revealScreen();
+    expect(chat.console.getBounds()).toEqual({ x: 2060, y: 50, width: 700, height: 600 });
+    controller.closeScreen();
     controller.dispose();
 
-    // Rearranged monitors keep their windows, and so does one macOS renumbered, even when another monitor took its number.
-    displays[1]!.workArea = { ...displays[1]!.workArea, x: 2000 };
-    displays[1]!.id = 3;
-    displays.push({ id: 2, label: "Office", primary: false, workArea: { x: 5000, y: 0, width: 1280, height: 800, scaleFactor: 1 } });
+    // Across restarts, both Admiral and Console remember their renumbered monitors and per-monitor bounds.
     const restarted = create();
-    expect(restarted.getInitialBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
-    restarted.selectDisplay(3);
     expect(restarted.getInitialBounds()).toEqual({ x: 2060, y: 50, width: 700, height: 600 });
+    restarted.selectDisplay(1);
+    restarted.openChat();
+    expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     restarted.dispose();
   });
 });
@@ -3228,6 +3277,78 @@ describe("companion.openMainWindow argument validation", () => {
       controller.talk({ event: { type: "console" } });
       expect(targets.at(-1)!.seat).toMatchObject(arriving);
       controller.talk({ event: { type: "close" } });
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports console and flow obstacles for out commodores, picks non-overlapping initial slots, and stays safe after close", () => {
+    vi.useFakeTimers();
+    const area = { x: 0, y: 0, width: 1600, height: 1200, scaleFactor: 1 };
+    const displays: CompanionDisplaySource = {
+      getPrimaryWorkArea: () => area,
+      getAllDisplays: () => [{ id: 1, primary: true, workArea: area, bounds: area }],
+      getDisplayMatching: () => ({ id: 1, primary: true, workArea: area, bounds: area }),
+      subscribe: () => () => undefined,
+    };
+    const chat = createFakeScreen();
+    const states: CompanionStateSnapshot[] = [];
+    const fakeBridge = {
+      attach: () => () => undefined,
+      emit: (topic: string, payload: unknown) => {
+        if (topic === "companion.stateChanged") states.push(payload as CompanionStateSnapshot);
+      },
+    } as unknown as ScreenBridge;
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore(),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    try {
+      controller.start();
+      controller.prepareScreen();
+      // 콘솔이 오른쪽을 덮고 있을 때 처음 꺼낸 사령관은 겹치지 않는 빈자리를 우선 고른다.
+      chat.console.win.setBounds({ x: 800, y: 120, width: 760, height: 960 });
+      chat.console.win.show();
+      controller.setMainWindowVisible(true);
+      controller.setCommodoreOut({ connectionId: "home", commodoreId: "c-1", out: true });
+      const firstPos = controller.getState().commodores?.[0]?.position;
+      expect(firstPos).toBeDefined();
+      expect(firstPos!.xRatio * area.width).toBeLessThan(800);
+      expect(controller.getState().consoleObstacle).toEqual({ x: 800, y: 120, width: 760, height: 960 });
+
+      // 콘솔을 최대화·이동하면 consoleObstacle이 갱신되고, 최소화·닫기 시 비워진다.
+      chat.console.win.setBounds({ x: 0, y: 0, width: 1600, height: 1200 });
+      chat.console.emit("maximize");
+      expect(states.at(-1)?.consoleObstacle).toEqual({ x: 0, y: 0, width: 1600, height: 1200 });
+      controller.setMainWindowMinimized(true);
+      expect(controller.getState().consoleObstacle).toBeUndefined();
+      controller.setMainWindowMinimized(false);
+      expect(controller.getState().consoleObstacle).toEqual({ x: 0, y: 0, width: 1600, height: 1200 });
+
+      // 콘솔을 닫고 플로우 팝업을 열면 flowObstacle이 보고되고, 크기 보고와 닫기가 반영된다.
+      controller.closeScreen();
+      expect(controller.getState().consoleObstacle).toBeUndefined();
+      controller.openFlow({});
+      expect(controller.getState().flowObstacle).toBeDefined();
+      controller.setSidePanel({ rects: [], width: 0, flowBounds: { x: 100, y: 150, width: 1200, height: 700 } });
+      expect(controller.getState().flowObstacle).toEqual({ x: 100, y: 150, width: 1200, height: 700 });
+      controller.closeFlow();
+      expect(controller.getState().flowObstacle).toBeUndefined();
+
+      // 창이 닫혀 파기된 뒤 늦은 창 이벤트가 와도 예외 없이 무시한다(#4410).
+      chat.console.emit("closed");
+      chat.console.emit("move");
+      chat.console.emit("resize");
+      vi.advanceTimersByTime(100);
     } finally {
       controller.dispose();
       vi.useRealTimers();

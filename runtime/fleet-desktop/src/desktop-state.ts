@@ -46,6 +46,20 @@ export interface BrowserStripStore {
   save(prefs: BrowserStripPrefs): void;
 }
 
+/** 독립 플릿 브라우저 창의 마지막 자리와 크기. */
+export interface SavedBrowserWindowBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly maximized?: boolean;
+}
+
+export interface BrowserWindowBoundsStore {
+  load(): SavedBrowserWindowBounds | null;
+  save(bounds: SavedBrowserWindowBounds): void;
+}
+
 /** 원격 브라우저 시청 스트리밍 화질 — 이 기계의 선호다. */
 export interface BrowserViewerStore {
   load(): ViewerCaptureQuality;
@@ -64,14 +78,23 @@ export interface CompanionShortcutPrefs {
   readonly accelerator: string;
 }
 
+export interface CompanionDisplayRef {
+  readonly displayId: number;
+  readonly label?: string;
+}
+
 export interface CompanionPrefs {
   /** 모니터마다 사람이 마지막으로 둔 콘솔 창. `x`와 `y`는 그 모니터의 왼쪽 위에서 잰다. */
-  readonly consolePlaces?: readonly ({ readonly displayId: number; readonly label?: string } & CompanionBounds)[];
+  readonly consolePlaces?: readonly (CompanionDisplayRef & CompanionBounds)[];
+  /** 콘솔 창을 마지막에 둔 모니터. 제독을 거치지 않고 콘솔을 다시 열 때 이 모니터로 복원한다. */
+  readonly consoleDisplay?: CompanionDisplayRef;
   /** 모니터를 나누지 않던 때의 창 크기. 아직 기억이 없는 모니터의 처음 크기로 쓴다. */
   readonly chatSize?: { readonly width: number; readonly height: number };
   /** 모니터를 나누지 않던 때의 창 자리. 기억이 없는 모니터에 이 자리가 있으면 쓴다. */
   readonly chatPlace?: { readonly x: number; readonly y: number };
   readonly displayId?: number;
+  /** 제독을 둔 모니터 이름. macOS에서 모니터를 다시 꽂아 번호가 바뀌어도 같은 모니터로 돌아가는 데 쓴다. */
+  readonly displayLabel?: string;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
   readonly shortcut?: CompanionShortcutPrefs;
@@ -92,6 +115,7 @@ export interface CompanionStateStore {
 export interface DesktopState {
   readonly zoom: ZoomState;
   readonly browserStrip: BrowserStripStore;
+  readonly browserWindowBounds: BrowserWindowBoundsStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
   readonly companion: CompanionStateStore;
@@ -105,6 +129,7 @@ export function clampZoomLevel(zoomLevel: number): number {
 interface PersistedDesktopState {
   zoomLevel?: number;
   browserStrip?: BrowserStripPrefs;
+  browserWindowBounds?: SavedBrowserWindowBounds;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
   companion?: CompanionPrefs;
@@ -124,6 +149,8 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       if (typeof record.zoomLevel === "number") state.zoomLevel = record.zoomLevel;
       const browserStrip = parseBrowserStrip(record.browserStrip);
       if (browserStrip) state.browserStrip = browserStrip;
+      const browserWindowBounds = parseBrowserWindowBounds(record.browserWindowBounds);
+      if (browserWindowBounds) state.browserWindowBounds = browserWindowBounds;
       if (isViewerCaptureQuality(record.viewerQuality)) state.viewerQuality = record.viewerQuality;
       if (typeof record.locale === "string" && record.locale.length <= 32 && LOCALE_PATTERN.test(record.locale)) {
         state.locale = record.locale;
@@ -154,6 +181,13 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     browserStrip: {
       load: () => read().browserStrip ?? null,
       save: (prefs) => write({ browserStrip: { pinned: prefs.pinned, orientation: prefs.orientation, autoExpand: prefs.autoExpand } }),
+    },
+    browserWindowBounds: {
+      load: () => read().browserWindowBounds ?? null,
+      save: (bounds) => {
+        const sanitized = parseBrowserWindowBounds(bounds);
+        if (sanitized) write({ browserWindowBounds: sanitized });
+      },
     },
     browserViewer: {
       load: () => read().viewerQuality ?? "balanced",
@@ -201,7 +235,15 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     return size && isRecord(entry) && isFiniteNumber(entry.displayId) && isFiniteNumber(entry.x) && isFiniteNumber(entry.y)
       ? [{ displayId: entry.displayId, ...(typeof entry.label === "string" ? { label: entry.label } : {}), x: entry.x, y: entry.y, ...size }] : [];
   }) : [];
+  const rawConsoleDisplay = record.consoleDisplay;
+  const consoleDisplay: CompanionDisplayRef | undefined = isRecord(rawConsoleDisplay) && isFiniteNumber(rawConsoleDisplay.displayId)
+    ? {
+        displayId: Math.trunc(rawConsoleDisplay.displayId),
+        ...(typeof rawConsoleDisplay.label === "string" && rawConsoleDisplay.label.length > 0 ? { label: rawConsoleDisplay.label } : {}),
+      }
+    : undefined;
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
+  const displayLabel = typeof record.displayLabel === "string" && record.displayLabel.length > 0 ? record.displayLabel : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
   const position = parsePosition(saved);
   const commodores = Array.isArray(record.commodores) ? record.commodores.flatMap((entry: unknown) => {
@@ -231,7 +273,9 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     ...(chatSize ? { chatSize } : {}),
     ...(chatPlace ? { chatPlace } : {}),
     ...(consolePlaces.length > 0 ? { consolePlaces } : {}),
+    ...(consoleDisplay ? { consoleDisplay } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
+    ...(displayLabel !== undefined ? { displayLabel } : {}),
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),
     ...(preferences ? { preferences } : {}),
@@ -256,6 +300,21 @@ function parseBrowserStrip(value: unknown): BrowserStripPrefs | null {
   const { pinned, orientation, autoExpand } = value as Record<string, unknown>;
   if (typeof pinned !== "boolean" || typeof autoExpand !== "boolean" || (orientation !== "vertical" && orientation !== "horizontal")) return null;
   return { pinned, orientation, autoExpand };
+}
+
+function parseBrowserWindowBounds(value: unknown): SavedBrowserWindowBounds | null {
+  if (!isRecord(value)) return null;
+  const { x, y, width, height, maximized } = value;
+  if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(width) || !isFiniteNumber(height)) return null;
+  if (width <= 0 || height <= 0) return null;
+  if (maximized !== undefined && typeof maximized !== "boolean") return null;
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+    ...(maximized ? { maximized: true } : {}),
+  };
 }
 
 function isFiniteNumber(value: unknown): value is number {

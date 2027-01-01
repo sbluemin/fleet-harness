@@ -20,10 +20,12 @@ import {
   DETACHED_WINDOW_CHROME_ACTIONS,
   type ChromeBridgeActionKey,
   type ChromeBridgeClient,
+  type ChromeCommandEventPayload,
   type ChromePresenceEventPayload,
   type ChromePresenceSendInput,
   type ChromeSnapshot,
   type ChromeSurfaceRef,
+  type ChromeWindowCommand,
 } from "../bridge/chrome.js";
 import {
   createBridgeRejectionError,
@@ -125,6 +127,7 @@ export interface DetachedBrowserWindowBridgeClient {
   readonly on: {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     chromePresenceEvent(listener: (payload: ChromePresenceEventPayload) => void): BridgeUnsubscribe;
+    chromeCommand(listener: (payload: ChromeCommandEventPayload) => void): BridgeUnsubscribe;
     themeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): BridgeUnsubscribe;
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
     localeChanged(listener: (payload: { readonly locale: string }) => void): BridgeUnsubscribe;
@@ -502,6 +505,12 @@ export function mountDetachedBrowserWindow(
 
   const presenceLayer = options.presenceLayer !== undefined ? options.presenceLayer : (ownedPresence?.layer ?? null);
 
+  const subscribeCommand = (listener: (command: ChromeWindowCommand) => void): (() => void) =>
+    bridge.on.chromeCommand((payload) => {
+      if (!sameSurface(payload.surface, surface)) return;
+      listener(payload.command);
+    });
+
   const chromeHandle = mountChrome(host, {
     getSnapshot: () => snapshotSlot.get(),
     subscribe: (listener) => snapshotSlot.subscribe(listener),
@@ -511,6 +520,7 @@ export function mountDetachedBrowserWindow(
     onPageAreaElement,
     remoteFrames,
     presenceLayer,
+    subscribeCommand,
   });
 
   return {
@@ -558,6 +568,7 @@ export interface MemoryDetachedBrowserWindowController {
   readonly calls: readonly MemoryDetachedBrowserWindowCall[];
   emitChromeSnapshot(snapshot: ChromeSnapshot): void;
   emitPresenceEvent(payload: ChromePresenceEventPayload): void;
+  emitChromeCommand(payload: ChromeCommandEventPayload): void;
   emitTheme(theme: "dark" | "light"): void;
   emitCutouts(cutouts: BridgeTitleBarCutouts): void;
   emitLocale(locale: string): void;
@@ -610,6 +621,7 @@ export function createMemoryDetachedBrowserWindowBridge(
 
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const chromePresenceEvent = createTopicEmitter<ChromePresenceEventPayload>();
+  const chromeCommand = createTopicEmitter<ChromeCommandEventPayload>();
   const themeChanged = createTopicEmitter<{ readonly theme: "dark" | "light" }>();
   const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
   const localeChanged = createTopicEmitter<{ readonly locale: string }>();
@@ -655,6 +667,7 @@ export function createMemoryDetachedBrowserWindowBridge(
     on: {
       chromeSnapshot: chromeSnapshot.subscribe,
       chromePresenceEvent: chromePresenceEvent.subscribe,
+      chromeCommand: chromeCommand.subscribe,
       themeChanged: themeChanged.subscribe,
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       localeChanged: localeChanged.subscribe,
@@ -670,6 +683,9 @@ export function createMemoryDetachedBrowserWindowBridge(
     },
     emitPresenceEvent(payload) {
       chromePresenceEvent.emit(payload);
+    },
+    emitChromeCommand(payload) {
+      chromeCommand.emit(payload);
     },
     emitTheme(theme) {
       themeChanged.emit({ theme });
@@ -702,6 +718,7 @@ export const DETACHED_PRELOAD_METHODS = Object.freeze({
 export const DETACHED_PRELOAD_ON_TOPICS: readonly (keyof DetachedBrowserWindowBridgeClient["on"])[] = Object.freeze([
   "chromeSnapshot",
   "chromePresenceEvent",
+  "chromeCommand",
   "themeChanged",
   "titleBarCutoutsChanged",
   "localeChanged",

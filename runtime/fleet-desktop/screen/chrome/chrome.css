@@ -172,6 +172,34 @@
   -webkit-app-region: no-drag;
 }
 
+/* In standalone vertical-tab windows, cap and center the URL pill so generous
+ * full-height draggable title-bar regions flank both sides of the address bar. */
+.fc-chrome[data-mode="window"][data-orientation="vertical"] .fc-strip-main[data-density="normal"] > .fc-url {
+  max-width: clamp(240px, 46cqi, 580px);
+  margin-inline: auto;
+}
+
+/* On Windows, top 0-7px is the native resize border and trailing 138px is covered
+ * by the caption overlay. Add top inset above the slightly slimmer URL pill plus
+ * breathing room before the caption buttons so dragging is easy from anywhere on
+ * the top row without affecting macOS traffic-light alignment. */
+.fc-chrome[data-mode="window"][data-orientation="vertical"][data-platform="win32"] .fc-strip-main {
+  padding-top: 6px;
+}
+
+.fc-chrome[data-mode="window"][data-orientation="vertical"][data-platform="win32"] .fc-strip-main[data-density="normal"] {
+  padding-inline-end: 20px;
+}
+
+.fc-chrome[data-mode="window"][data-orientation="vertical"][data-platform="win32"] .fc-url,
+.fc-chrome[data-mode="window"][data-orientation="vertical"][data-platform="win32"] .fc-url-box {
+  height: 32px;
+}
+
+.fc-chrome[data-mode="window"][data-orientation="vertical"][data-platform="win32"] .fc-url-row {
+  height: 30px;
+}
+
 .fc-strip-main[data-density="compact"] {
   gap: 2px;
   padding: 0 6px;
@@ -553,6 +581,103 @@
 
 .fc-incomplete button:disabled {
   opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- In-page find bar ---- */
+
+.fc-find-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 36px;
+  padding: 0 var(--space-2);
+  background: var(--fc-chrome-toolbar);
+  border-bottom: 1px solid var(--fc-chrome-divider);
+}
+
+.fc-find-box {
+  flex: 0 1 280px;
+  min-width: 120px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--fc-chrome-field);
+  border: 1px solid var(--fc-chrome-field-edge);
+  border-radius: var(--radius-pill);
+}
+
+.fc-find-box:focus-within {
+  box-shadow: var(--field-focus-edge);
+}
+
+.fc-find-box.is-empty {
+  border-color: color-mix(in oklab, var(--coral) 55%, transparent);
+}
+
+.fc-find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fc-find-input:focus {
+  outline: none;
+}
+
+.fc-find-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.fc-find-count {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fc-find-count.is-empty {
+  color: var(--coral);
+}
+
+.fc-find-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  cursor: pointer;
+}
+
+.fc-find-button:hover:not(:disabled),
+.fc-find-button:focus-visible {
+  color: var(--text-primary);
+  background: var(--ink-veil);
+  outline: none;
+}
+
+.fc-find-button:disabled {
+  opacity: 0.35;
   cursor: default;
 }
 

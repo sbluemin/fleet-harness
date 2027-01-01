@@ -492,6 +492,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "remoteStreamControl",
     "setPresenceActive",
     "sendPresence",
+    "findInPage",
   ] as const satisfies readonly (keyof ChromeBridgeClient)[]),
   updates: Object.freeze([
     "check",
@@ -884,6 +885,10 @@ export function createMemoryChromeBridgeClient(
     async sendPresence(args) {
       onCall?.("chrome.sendPresence", args);
       return { ok: false };
+    },
+    async findInPage(args) {
+      onCall?.("chrome.findInPage", args);
+      return null;
     },
   };
 }

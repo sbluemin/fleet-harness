@@ -1046,6 +1046,23 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         payload: { ...args, surface: surface.ref },
       });
     },
+
+    async findInPage(args, caller) {
+      const surface = authorize("findInPage", args.surface, caller);
+      if (surface.kind !== "managed") return null;
+      if (args.action === "stop") {
+        surface.stopFindInPage?.();
+        return null;
+      }
+      if (surface.control?.holder === "agent" && surface.control.targetScope !== "other-tab") {
+        return null;
+      }
+      if (!surface.findInPage) return null;
+      return await surface.findInPage(args.text, {
+        ...(args.forward !== undefined ? { forward: args.forward } : {}),
+        ...(args.findNext !== undefined ? { findNext: args.findNext } : {}),
+      });
+    },
   };
 
   const wireEntries = {} as Record<

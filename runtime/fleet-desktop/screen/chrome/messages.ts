@@ -272,6 +272,10 @@ const en: Record<string, string> = {
   "attachFailed": "Couldn't attach to the chat. Open an active chat and try again.",
   "annotate.pausedOnTabSwitch": "Paused annotation after switching tabs. Reopen Annotate on the original tab to continue.",
   "annotate.tabChanged": "Switched to another tab, so the annotation wasn't attached. Return to the original tab and try again.",
+  "find.placeholder": "Find in page",
+  "find.prev": "Previous match",
+  "find.next": "Next match",
+  "find.close": "Close find bar",
 };
 
 const ko: Record<string, string> = {
@@ -540,6 +544,10 @@ const ko: Record<string, string> = {
   "attachFailed": "대화에 첨부하지 못했어요. 입력할 수 있는 대화를 연 뒤 다시 시도해 주세요.",
   "annotate.pausedOnTabSwitch": "탭을 바꿔 주석을 잠시 닫았어요. 원래 탭에서 주석을 다시 열면 이어서 할 수 있어요.",
   "annotate.tabChanged": "다른 탭으로 바뀌어 주석을 첨부하지 않았어요. 원래 탭으로 돌아간 뒤 다시 시도해 주세요.",
+  "find.placeholder": "페이지에서 찾기",
+  "find.prev": "이전 항목",
+  "find.next": "다음 항목",
+  "find.close": "찾기 닫기",
 };
 
 export function createChromeTranslator(lang: ChromeLang): ChromeTranslator {

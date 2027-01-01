@@ -1980,7 +1980,7 @@ describe("mountScreen in a floating window", () => {
     }
   });
 
-  it("reports a close on non-IME Escape, and releases focus when target closes", async () => {
+  it("keeps the Console window open on Escape while closing popups and quick input on non-IME Escape", async () => {
     const fixture = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({
       connections: [fixture.connection],
@@ -2003,15 +2003,7 @@ describe("mountScreen in a floating window", () => {
     expect(composerInput).not.toBeNull();
     act(() => { composerInput?.focus(); });
 
-    // Escape during IME composition must NOT close the chat window.
-    act(() => {
-      const imeEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-      Object.defineProperty(imeEsc, "isComposing", { value: true });
-      window.dispatchEvent(imeEsc);
-    });
-    expect(heard).toEqual([]);
-
-    // UnifiedMediaViewerHost mounts inside companion chat's popup root and consumes Escape before window close.
+    // UnifiedMediaViewerHost mounts inside companion chat's popup root and still closes on Escape.
     act(() => {
       openUnifiedViewer({
         context: "chat-attachment",
@@ -2028,19 +2020,38 @@ describe("mountScreen in a floating window", () => {
     expect(heard).toEqual([]);
     resetUnifiedViewer();
 
-    // Non-IME Escape asks the window's owner to close. Only Admiral's two ways may fold, so the composer keeps the focus until it does.
+    // Non-IME Escape in the ordinary Console window (`form === "chat"`) must NOT close the window.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(heard).toEqual([]);
+    expect(document.activeElement).toBe(composerInput);
+
+    // In floating quick input (`form === "quick"`), IME Escape is ignored while non-IME Escape closes it.
+    act(() => {
+      handle?.setTarget({ ...openTarget("home", { type: "press" }), measured: true });
+    });
+    await flushUi(40);
+    const quickComposer = root.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]');
+    expect(quickComposer).not.toBeNull();
+    act(() => { quickComposer?.focus(); });
+
+    act(() => {
+      const imeEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      Object.defineProperty(imeEsc, "isComposing", { value: true });
+      window.dispatchEvent(imeEsc);
+    });
+    expect(heard).toEqual([]);
+
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(heard).toEqual([{ type: "close" }]);
-    expect(document.activeElement).toBe(composerInput);
+    expect(document.activeElement).toBe(quickComposer);
 
     // Transitioning open -> false clears active composer focus so hidden window cannot trap input.
     act(() => {
-      composerInput?.focus();
-    });
-    act(() => {
-      handle?.setTarget(nextTarget(openTarget("home"), { type: "close" }));
+      handle?.setTarget(nextTarget(openTarget("home", { type: "press" }), { type: "close" }));
     });
     await flushUi(40);
     expect(root.querySelector("[data-companion-chat-root]")?.getAttribute("data-open")).toBe("false");

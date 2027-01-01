@@ -8,6 +8,7 @@ import type {
   ChromeBridgeActionName,
   ChromeControl,
   ChromeCssRect,
+  ChromeFindInPageResult,
   ChromeInfoNotice,
   ChromeRemoteFrameTicket,
   ChromeRemoteStreamControlInput,
@@ -130,6 +131,11 @@ export interface ResolvedChromeSurface {
   sendRemoteStreamControl?(input: ChromeRemoteStreamControlInput): void;
   fetchConsole?(path: string, init?: ChromeConsoleRequestInit): Promise<Response>;
   pickRemoteFiles?(options: { readonly multiple: boolean }): Promise<ChromeRemoteFilePickResult>;
+  findInPage?(
+    text: string,
+    options?: { readonly forward?: boolean; readonly findNext?: boolean },
+  ): Promise<ChromeFindInPageResult | null>;
+  stopFindInPage?(): void;
   openExternal(url: string): void;
 }
 

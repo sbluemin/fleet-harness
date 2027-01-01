@@ -19,7 +19,7 @@ import { CONSOLE_PACKAGE_NAME, FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSET
 import { autoUpdater } from "electron-updater";
 
 import type { CompanionPickedImages } from "../bridge/companion.js";
-import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
+import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type ChromeSurfaceRef, type CompanionFocusTarget } from "../bridge/index.js";
 import { companionScreen } from "./companion-window.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
@@ -61,7 +61,7 @@ import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupRe
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { isMacFullScreenSpace, type MacWindowRow } from "./macos-fullscreen.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
-import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
+import { createDisabledNativeUpdateActions, createNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
 import { createOwnScreenComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
@@ -69,6 +69,15 @@ import { createFleetChromeHost } from "./fleet-chrome/host.js";
 import { connectFleetChrome } from "./fleet-chrome-connection.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
+import {
+  isRepeatableBrowserShortcut,
+  isSnapshotAgentLocked,
+  isSnapshotViewLocked,
+  matchBrowserShortcut,
+  resolveCloseTabShortcut,
+  resolveTabSwitchTarget,
+  type BrowserShortcutCommand,
+} from "./browser-shortcuts.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-views.js";
 import { createBrowserOpenHandoffCoordinator, routeFleetProtocolLink } from "./browser-open-handoff.js";
 import { createManagedBrowserHost } from "./browser-host.js";
@@ -82,6 +91,7 @@ import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { createHiddenBrowserParkingHost, type DesktopShellWindow } from "./shell-window.js";
+import { attachBrowserWindowBoundsPersistence, fitBrowserWindowBounds } from "./window-state.js";
 import {
   applyOwnScreenWindowPolicy,
   createConsoleWindow,
@@ -640,6 +650,8 @@ async function boot(): Promise<void> {
     return null;
   };
   let ownScreenBrowserDisplayFor: ((origin: string) => BrowserSurfaceHost | null) | null = null;
+  let ownScreenBrowserShortcutForOrigin: ((origin: string, command: BrowserShortcutCommand) => boolean) | null = null;
+  let ownScreenFocusedBrowserMenuHook: ((command: "reload" | "zoom-in" | "zoom-out" | "zoom-reset") => boolean) | null = null;
   const ownScreenTrackedViewOrigins = new Map<string, string>();
   let ownScreenViewOriginBindHook: ((viewId: string, origin: string) => void) | null = null;
   let ownScreenViewOriginUnbindHook: ((viewId: string, origin: string) => void) | null = null;
@@ -714,6 +726,7 @@ async function boot(): Promise<void> {
     },
     relayExtras: () => remoteShell.relayExtras(),
     bindRelay: (flush) => remoteShell.setFlush(flush),
+    onBrowserShortcut: (command) => ownScreenBrowserShortcutForOrigin?.(connection.origin, command) ?? false,
     onBrowserOpenHandoff: (target) => {
       ownScreenBrowserOpenHandoffHook?.({
         connectionId: ownScreenResolveManagedConnectionIdHook?.(connection) ?? null,
@@ -1513,6 +1526,120 @@ async function boot(): Promise<void> {
     };
     const ownScreenPopupPools = createPopupLayerPoolRegistry<WebContentsView>();
     const ownScreenDetachedShells = new Map<string, DesktopShellWindow>();
+    const ownScreenDetachedSurfaces = new Map<string, ChromeSurfaceRef>();
+    const ownScreenDetachedFindOpen = new Set<string>();
+    const managedOriginForSurface = (surface: ChromeSurfaceRef): string | null => {
+      const rec = ownScreenRegistry.get(surface.connectionId);
+      return rec && rec.managedKey !== null && rec.origin ? rec.origin : null;
+    };
+    const handleDetachedBrowserShortcut = (windowId: string, command: BrowserShortcutCommand): boolean => {
+      const detachedShell = ownScreenDetachedShells.get(windowId);
+      const surface = ownScreenDetachedSurfaces.get(windowId);
+      if (!detachedShell || detachedShell.base.isDestroyed() || !surface) return false;
+      const origin = managedOriginForSurface(surface);
+      if (origin && browserHost.isVisiblePageAgentKeyActive(origin)) return false;
+
+      const snapshot = ownScreenChrome?.getLatestSnapshot(surface) ?? null;
+      const agentLocked = isSnapshotAgentLocked(snapshot);
+      const viewLocked = isSnapshotViewLocked(snapshot);
+      const caller = { kind: "detached-window", windowId, surface } as const;
+
+      switch (command.kind) {
+        case "reload":
+        case "hard-reload": {
+          if (viewLocked || agentLocked || !snapshot?.chrome?.activeTabId) return true;
+          if (command.kind === "hard-reload" && origin) {
+            browserHost.reloadVisiblePage(origin, true);
+            return true;
+          }
+          void Promise.resolve(ownScreenChrome?.bundle.handlers.navigate({ surface, url: "reload" }, caller)).catch(() => undefined);
+          return true;
+        }
+        case "zoom-in":
+        case "zoom-out":
+        case "zoom-reset": {
+          if (!origin || agentLocked || viewLocked) return true;
+          const direction = command.kind === "zoom-in" ? "in" : command.kind === "zoom-out" ? "out" : "reset";
+          browserHost.zoomVisiblePage(origin, direction);
+          return true;
+        }
+        case "close-tab": {
+          const resolution = resolveCloseTabShortcut(snapshot);
+          if (resolution.kind === "blocked") return true;
+          if (resolution.kind === "close-window") {
+            if (!detachedShell.base.isDestroyed()) detachedShell.base.close();
+            return true;
+          }
+          void Promise.resolve(ownScreenChrome?.bundle.handlers.closeTab({ surface, tabId: resolution.tabId }, caller)).catch(() => undefined);
+          return true;
+        }
+        case "close-window": {
+          if (!detachedShell.base.isDestroyed()) detachedShell.base.close();
+          return true;
+        }
+        case "new-tab": {
+          if (viewLocked || !snapshot?.chrome?.available || snapshot.busy) return true;
+          if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.focus();
+          screenBridge?.emit("chrome.command", { surface, command: "new-tab" }, { windowId, surface });
+          return true;
+        }
+        case "focus-address": {
+          if (viewLocked || agentLocked || !snapshot?.chrome?.available) return true;
+          if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.focus();
+          screenBridge?.emit("chrome.command", { surface, command: "focus-address" }, { windowId, surface });
+          return true;
+        }
+        case "find-in-page": {
+          if (viewLocked || agentLocked) return true;
+          if (!origin) return false;
+          if (!snapshot?.chrome?.activeTabId) return true;
+          ownScreenDetachedFindOpen.add(windowId);
+          if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.focus();
+          screenBridge?.emit("chrome.command", { surface, command: "find-in-page" }, { windowId, surface });
+          return true;
+        }
+        case "find-next":
+        case "find-prev": {
+          if (!origin || !ownScreenDetachedFindOpen.has(windowId)) return false;
+          if (viewLocked || agentLocked) return true;
+          screenBridge?.emit("chrome.command", { surface, command: command.kind }, { windowId, surface });
+          return true;
+        }
+        case "find-next-or-open": {
+          if (!origin) return false;
+          if (viewLocked || agentLocked) return true;
+          if (ownScreenDetachedFindOpen.has(windowId)) {
+            screenBridge?.emit("chrome.command", { surface, command: "find-next" }, { windowId, surface });
+            return true;
+          }
+          if (!snapshot?.chrome?.activeTabId) return true;
+          ownScreenDetachedFindOpen.add(windowId);
+          if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.focus();
+          screenBridge?.emit("chrome.command", { surface, command: "find-in-page" }, { windowId, surface });
+          return true;
+        }
+        case "next-tab":
+        case "prev-tab":
+        case "select-tab-index": {
+          const targetTabId = resolveTabSwitchTarget(snapshot, command);
+          if (targetTabId) {
+            void Promise.resolve(ownScreenChrome?.bundle.handlers.selectTab({ surface, tabId: targetTabId }, caller)).catch(() => undefined);
+          }
+          return true;
+        }
+      }
+    };
+    const attachDetachedChromeShortcuts = (contents: WebContents, windowId: string): void => {
+      contents.on("before-input-event", (event, input) => {
+        if (input.type !== "keyDown") return;
+        const command = matchBrowserShortcut(input, process.platform);
+        if (!command) return;
+        if (input.isAutoRepeat && !isRepeatableBrowserShortcut(command)) return;
+        if (handleDetachedBrowserShortcut(windowId, command)) {
+          event.preventDefault();
+        }
+      });
+    };
     let ownScreenMainPopupPool: PopupLayerPool<WebContentsView> | null = null;
     let unregisterMainPopupPool: (() => void) | null = null;
     const ownScreenPasswordRevealViews = new WeakMap<object, WebContentsView>();
@@ -1601,11 +1728,25 @@ async function boot(): Promise<void> {
           },
         },
         createDetachedWindow: ({ windowId, surface, onClosed, onResize, onZoomChanged }) => {
+          const savedBrowserBounds = desktopState.browserWindowBounds.load();
+          const restoredBrowserBounds = savedBrowserBounds
+            ? fitBrowserWindowBounds(savedBrowserBounds, screen.getAllDisplays(), screen.getPrimaryDisplay())
+            : null;
           const detachedShell = createSecureShellWindow(BaseWindow, WebContentsView, {
             // 다른 함대의 이름은 주소일 수 있어, 거른 이름이 첫 스냅샷에 실려 올 때까지 적지 않는다.
             title: browserWindowTitle(ownScreenLang(), ownScreenRegistry.get(surface.connectionId)?.managedKey ? browserMachineName(surface.connectionId) : null),
             iconPath: desktopResources.iconPath,
             platform: process.platform,
+            ...(restoredBrowserBounds
+              ? {
+                  bounds: {
+                    x: restoredBrowserBounds.x,
+                    y: restoredBrowserBounds.y,
+                    width: restoredBrowserBounds.width,
+                    height: restoredBrowserBounds.height,
+                  },
+                }
+              : {}),
             ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
             titleBarOverlay: browserOverlay(),
             ...(chromeBand !== undefined ? { chromeBand } : {}),
@@ -1613,6 +1754,26 @@ async function boot(): Promise<void> {
               ? { screenPreloadPath: desktopResources.screenPreloadPath, screenSession: ownScreenDetachedSession }
               : {}),
           });
+          if (process.platform !== "darwin") {
+            // Windows/Linux에서는 콘솔용 ApplicationMenu 가속기가 브라우저 창에 붙어 콘솔을 건드리지 않도록 분리한다.
+            detachedShell.base.setMenu(null);
+          }
+          if (process.platform === "win32" && restoredBrowserBounds && !detachedShell.base.isDestroyed()) {
+            const placed = detachedShell.base.getBounds();
+            if (
+              placed.x !== restoredBrowserBounds.x
+              || placed.y !== restoredBrowserBounds.y
+              || placed.width !== restoredBrowserBounds.width
+              || placed.height !== restoredBrowserBounds.height
+            ) {
+              detachedShell.base.setBounds({
+                x: restoredBrowserBounds.x,
+                y: restoredBrowserBounds.y,
+                width: restoredBrowserBounds.width,
+                height: restoredBrowserBounds.height,
+              });
+            }
+          }
           const caption = process.platform === "win32" ? createTitleBarOverlayRefresher(detachedShell.base, {
             screen,
             initialOverlay: browserOverlay(),
@@ -1620,6 +1781,13 @@ async function boot(): Promise<void> {
           }) : null;
           if (caption) detachedOverlays.add(caption);
           ownScreenDetachedShells.set(windowId, detachedShell);
+          ownScreenDetachedSurfaces.set(windowId, surface);
+          const boundsTracker = attachBrowserWindowBoundsPersistence(
+            detachedShell.base,
+            desktopState.browserWindowBounds,
+            restoredBrowserBounds,
+          );
+          attachDetachedChromeShortcuts(detachedShell.consoleContents, windowId);
           const detachedPool = createPopupLayerPool<WebContentsView>({
             windowId,
             openerContents: detachedShell.consoleContents,
@@ -1627,8 +1795,11 @@ async function boot(): Promise<void> {
             getContentBounds: () => detachedShell.base.getContentBounds(),
             getZoomFactor: () =>
               (detachedShell.consoleContents.isDestroyed() ? 1 : detachedShell.consoleContents.getZoomFactor()),
-            createSlotView: (_slot, opts, sanitized) =>
-              createElectronPopupSlotView(WebContentsView, opts, sanitized),
+            createSlotView: (_slot, opts, sanitized) => {
+              const slotView = createElectronPopupSlotView(WebContentsView, opts, sanitized);
+              attachDetachedChromeShortcuts(slotView.view.webContents, windowId);
+              return slotView;
+            },
             setPopupPool: (next) => detachedShell.stack.setPopupPool(next),
             resolvePointerTargetBelow: (sourceView, point) =>
               detachedShell.stack.resolvePointerTargetBelow(sourceView, point),
@@ -1676,13 +1847,24 @@ async function boot(): Promise<void> {
               ownScreenChrome?.notifyWindowMetricsChanged(windowId);
             }
           });
+          detachedShell.base.on("close", (event) => {
+            const origin = managedOriginForSurface(surface);
+            if (origin && browserHost.isVisiblePageAgentKeyActive(origin)) {
+              // 에이전트가 페이지에 보낸 미처리 ⌘W/Ctrl+W가 OS 창 닫기 메뉴(role: "close")로 번지는 것을 막는다.
+              event.preventDefault();
+              return;
+            }
+          });
           detachedShell.base.once("closed", () => {
+            boundsTracker.dispose();
             ownScreenDetachedContents.delete(detachedShell.consoleContents);
             if (caption) {
               caption.stop();
               detachedOverlays.delete(caption);
             }
             ownScreenDetachedShells.delete(windowId);
+            ownScreenDetachedSurfaces.delete(windowId);
+            ownScreenDetachedFindOpen.delete(windowId);
             ownScreenDetachedPresence?.closeWindow(windowId);
             ownScreenPasswordReveal?.clearForWindow(windowId);
             detachDetachedChrome();
@@ -1693,6 +1875,9 @@ async function boot(): Promise<void> {
             logger.error(`own-screen detached browser window load failed: ${describeError(error)}`);
           });
           detachedShell.show();
+          if (restoredBrowserBounds?.maximized && !detachedShell.base.isDestroyed()) {
+            detachedShell.base.maximize();
+          }
           return {
             windowId,
             window: {
@@ -1719,12 +1904,16 @@ async function boot(): Promise<void> {
               detachDetachedBridge();
             },
             closeDocument: () => {
+              boundsTracker.flush();
+              boundsTracker.dispose();
               ownScreenDetachedContents.delete(detachedShell.consoleContents);
               if (caption) {
                 caption.stop();
                 detachedOverlays.delete(caption);
               }
               ownScreenDetachedShells.delete(windowId);
+              ownScreenDetachedSurfaces.delete(windowId);
+              ownScreenDetachedFindOpen.delete(windowId);
               ownScreenPasswordReveal?.clearForWindow(windowId);
               try {
                 if (!detachedShell.consoleContents.isDestroyed()) detachedShell.consoleContents.close();
@@ -1750,8 +1939,11 @@ async function boot(): Promise<void> {
         },
         onDetachedWindowClosed: (windowId) => {
           ownScreenDetachedShells.delete(windowId);
+          ownScreenDetachedSurfaces.delete(windowId);
+          ownScreenDetachedFindOpen.delete(windowId);
           ownScreenPasswordReveal.clearForWindow(windowId);
         },
+        isInputLocked: (surface) => isSnapshotAgentLocked(ownScreenChrome?.getLatestSnapshot(surface) ?? null),
         log: (message) => logger.info(message),
       });
     const ownScreenDefaultSurfaceId = (connectionId: string): string =>
@@ -1876,8 +2068,39 @@ async function boot(): Promise<void> {
         const rec = ownScreenRegistry.get(surface.connectionId);
         if (rec?.origin && rec.managedKey !== null) browserHost.relaySurface(rec.origin, { id: leaseId, status: "closed" });
       },
+      onFindInPage: async (surface, text, options) => {
+        const origin = managedOriginForSurface(surface);
+        if (!origin) return null;
+        const windowId = ownScreenPageSlots.getSurfaceWindowId(surface);
+        if (windowId) ownScreenDetachedFindOpen.add(windowId);
+        return await browserHost.findInVisiblePage(origin, text, options);
+      },
+      onStopFindInPage: (surface) => {
+        const windowId = ownScreenPageSlots.getSurfaceWindowId(surface);
+        if (windowId) ownScreenDetachedFindOpen.delete(windowId);
+        const origin = managedOriginForSurface(surface);
+        if (origin) browserHost.stopFindInVisiblePage(origin);
+      },
       log: (message) => logger.info(message),
     });
+    ownScreenBrowserShortcutForOrigin = (origin, command) => {
+      const surface = ownScreenManagedRouter.resolveSurfaceForOrigin(origin);
+      if (!surface) return false;
+      const windowId = ownScreenPageSlots.getSurfaceWindowId(surface);
+      if (!windowId) return false;
+      return handleDetachedBrowserShortcut(windowId, command);
+    };
+    ownScreenFocusedBrowserMenuHook = (command) => {
+      const focused = BaseWindow.getFocusedWindow();
+      if (!focused || focused.isDestroyed()) return false;
+      for (const [windowId, shellWin] of ownScreenDetachedShells.entries()) {
+        if (shellWin.base === focused) {
+          handleDetachedBrowserShortcut(windowId, { kind: command });
+          return true;
+        }
+      }
+      return false;
+    };
     const ownScreenBrowserDisplays = new Map<string, BrowserSurfaceHost>();
     teardownOwnScreenConnectionResources = (id) => {
       ownScreenPageSlots.closeConnection(id);
@@ -2381,7 +2604,11 @@ async function boot(): Promise<void> {
       detachOwnScreenPasswordRevealSession();
       ownScreenChrome?.dispose();
       ownScreenChrome = null;
+      ownScreenBrowserShortcutForOrigin = null;
+      ownScreenFocusedBrowserMenuHook = null;
       ownScreenDetachedShells.clear();
+      ownScreenDetachedSurfaces.clear();
+      ownScreenDetachedFindOpen.clear();
       ownScreenPageSlots.dispose();
       powerMonitor.removeListener("resume", wakeServers);
       powerMonitor.removeListener("lock-screen", handleCompanionPowerPause);
@@ -2764,6 +2991,9 @@ async function boot(): Promise<void> {
         ownScreenUpdateEmitHook?.(toBridgeAppUpdateState(snapshot));
         refreshNativeUpdateActions?.();
       },
+      onCheckingChange: () => {
+        refreshNativeUpdateActions?.();
+      },
       log: (message) => logger.error(message),
       prepareToQuit: () => lifecycle.prepareToQuit(),
       ...(developmentConfigPath ? { developmentConfigPath } : {}),
@@ -2771,22 +3001,31 @@ async function boot(): Promise<void> {
     : null;
   const updates: NativeUpdateActions = shellUpdater === null
     ? createDisabledNativeUpdateActions()
-    : {
-      enabled: () => true,
-      stage: () => shellUpdater?.snapshot().stage ?? "idle",
-      version: () => shellUpdater?.snapshot().version ?? null,
-      check: () => { void shellUpdater?.check(); },
-      download: () => { void shellUpdater?.download(); },
-      restart: () => { void shellUpdater?.restart(); },
-    };
+    : createNativeUpdateActions({
+      updater: shellUpdater,
+      currentVersion: () => app.getVersion(),
+      getLocale: () => desktopState.locale.load() ?? entryLanguage,
+      isQuitting: () => lifecycle.isQuitting(),
+      showMessageBox: (options) => {
+        const parent = window && !window.isDestroyed() && window.base.isVisible() ? window.base : null;
+        const showDialog = () => (
+          parent
+            ? withOwnModal(parent, () => dialog.showMessageBox(parent, { ...options, buttons: [...options.buttons] }))
+            : dialog.showMessageBox({ ...options, buttons: [...options.buttons] })
+        );
+        return companionControllerRef
+          ? companionControllerRef.withNativeDialogFocusGuard(showDialog)
+          : showDialog();
+      },
+    });
   const actions = {
     show: () => { void lifecycle.show(); },
     quit: () => { void lifecycle.quit(); },
     diagnostics: () => { void shell.openPath(path.join(app.getPath("userData"), "logs")); },
-    zoomIn: () => { controls.zoomIn(); ownScreenCutoutsHook?.(); },
-    zoomOut: () => { controls.zoomOut(); ownScreenCutoutsHook?.(); },
-    actualSize: () => { controls.actualSize(); ownScreenCutoutsHook?.(); },
-    reloadConsole: () => controls.reloadConsole(),
+    zoomIn: () => { if (ownScreenFocusedBrowserMenuHook?.("zoom-in")) return; controls.zoomIn(); ownScreenCutoutsHook?.(); },
+    zoomOut: () => { if (ownScreenFocusedBrowserMenuHook?.("zoom-out")) return; controls.zoomOut(); ownScreenCutoutsHook?.(); },
+    actualSize: () => { if (ownScreenFocusedBrowserMenuHook?.("zoom-reset")) return; controls.actualSize(); ownScreenCutoutsHook?.(); },
+    reloadConsole: () => { if (ownScreenFocusedBrowserMenuHook?.("reload")) return; controls.reloadConsole(); },
     consoleReady: () => controls.consoleReady(),
     getLocale: () => desktopState.locale.load() ?? entryLanguage,
     updates,

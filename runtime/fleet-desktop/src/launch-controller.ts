@@ -327,7 +327,7 @@ const COPY = {
 
 function snapshotFor(context: EntryContext, state: RuntimeEntryState, detail?: string, progress?: number): EntryPageSnapshot {
   const copy = COPY[context.lang];
-  const line = lineFor(copy, state, detail, progress);
+  const line = lineFor(copy, context.lang, state, detail, progress);
   const palette = context.palette();
   const zoom = context.zoom();
   return {
@@ -342,7 +342,7 @@ function snapshotFor(context: EntryContext, state: RuntimeEntryState, detail?: s
   };
 }
 
-function lineFor(copy: (typeof COPY)[EntryLanguage], state: RuntimeEntryState, detail?: string, progress?: number): EntryLine {
+function lineFor(copy: (typeof COPY)[EntryLanguage], lang: EntryLanguage, state: RuntimeEntryState, detail?: string, progress?: number): EntryLine {
   // 조달 경로는 진행률을 0으로만 알린다 — 0은 "얼마나 남았는지 모른다"로 읽고 흐르는 막대를 쓴다.
   const bar = typeof progress === "number" && progress > 0 ? progress : "indeterminate";
   switch (state) {
@@ -354,15 +354,15 @@ function lineFor(copy: (typeof COPY)[EntryLanguage], state: RuntimeEntryState, d
     case "firstfail": return { tone: "failed", title: copy.firstfail, detail: copy.firstfailDetail };
     case "update-required": return { tone: "failed", title: copy.updateRequired, detail: copy.updateRequiredDetail, actionLabel: copy.retryAction };
     case "starting": return detail === "ready" ? { tone: "done", title: copy.ready, progress: 100, handoff: true } : { tone: "busy", title: copy.starting, progress: "indeterminate" };
-    case "waiting": return waitingLine(copy, detail);
+    case "waiting": return waitingLine(copy, lang, detail);
     default: return { tone: "busy", title: copy.checking, progress: "indeterminate" };
   }
 }
 
-function waitingLine(copy: (typeof COPY)[EntryLanguage], detail: string | undefined): EntryLine {
+function waitingLine(copy: (typeof COPY)[EntryLanguage], lang: EntryLanguage, detail: string | undefined): EntryLine {
   const wait = parseConsoleLifecycleWait(detail);
   if (wait === null || wait === "update-preflight") return { tone: "busy", title: copy.checking, progress: "indeterminate" };
-  return { tone: "busy", title: copy.wait[wait], detail: describeConsoleLifecycleWait(wait), progress: "indeterminate" };
+  return { tone: "busy", title: copy.wait[wait], detail: describeConsoleLifecycleWait(wait, lang), progress: "indeterminate" };
 }
 
 function versionLine(context: EntryContext): string {

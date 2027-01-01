@@ -20,6 +20,7 @@ import {
   type ChromeBridgeActionName,
   type ChromeBridgeTopic,
   type ChromeCssRect,
+  type ChromeFindInPageResult,
   type ChromeInfoNotice,
   type ChromeLang,
   type ChromeRemoteStreamControlInput,
@@ -168,6 +169,14 @@ export interface OwnScreenChromeControllerDeps extends ChromePresenceHooks {
   readonly onViewportPanChanged?: (surface: ChromeSurfaceRef, x: number, y: number) => void;
   /** Forward offset mouse/wheel input from a panned 1:1 viewport overlay to the active native view. */
   readonly onViewportPanInput?: (surface: ChromeSurfaceRef, input: Omit<ChromeViewportPanInput, "surface">) => void;
+  /** Run Chromium native find-in-page on the active local managed page view for `surface`. */
+  readonly onFindInPage?: (
+    surface: ChromeSurfaceRef,
+    text: string,
+    options?: { readonly forward?: boolean; readonly findNext?: boolean },
+  ) => Promise<ChromeFindInPageResult | null>;
+  /** Clear Chromium native find-in-page highlights on the active local managed page view for `surface`. */
+  readonly onStopFindInPage?: (surface: ChromeSurfaceRef) => void;
   readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
   readonly clearTimeout?: (timer: unknown) => void;
   /**
@@ -1288,6 +1297,14 @@ export function createOwnScreenChromeController(
           });
         },
         pickRemoteFiles: kind === "remote-control" ? deps.pickRemoteFiles : undefined,
+        findInPage:
+          kind === "managed" && deps.onFindInPage
+            ? (text, options) => deps.onFindInPage!(entry.ref, text, options)
+            : undefined,
+        stopFindInPage:
+          kind === "managed" && deps.onStopFindInPage
+            ? () => deps.onStopFindInPage!(entry.ref)
+            : undefined,
         openExternal: (url) => deps.openExternal(url),
       };
     },

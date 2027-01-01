@@ -3,8 +3,8 @@
  * 좌표는 `workArea`와 같은 좌표계이고, 앵커만 `workArea` 왼쪽 위에서 잰다.
  */
 
-export const COMPANION_CHAT_DEFAULT_WIDTH = 460;
-export const COMPANION_CHAT_DEFAULT_HEIGHT = 620;
+export const COMPANION_CHAT_DEFAULT_WIDTH = 1200;
+export const COMPANION_CHAT_DEFAULT_HEIGHT = 800;
 export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
 /** 채팅 안의 입력창과 같은 폭. */
@@ -32,16 +32,19 @@ export interface CompanionBounds {
   readonly height: number;
 }
 
-/** 기억한 자리가 없을 때 콘솔 창이 설 곳. 누가 어디서 열어도 `workArea`의 오른쪽 아래다. */
+/** 기억한 자리가 없을 때 콘솔 창이 설 곳. 작업 영역 가운데에 두고, 화면이 작으면 여백을 두고 안으로 맞춘다. */
 export function computeCompanionChatBounds(
   workArea: CompanionPlacementArea,
   size: { readonly width: number; readonly height: number },
 ): CompanionBounds {
+  const margin = COMPANION_CHAT_EDGE_MARGIN;
+  const width = Math.max(1, Math.min(Math.max(COMPANION_CHAT_MIN_WIDTH, Math.round(size.width)), workArea.width - margin * 2));
+  const height = Math.max(1, Math.min(Math.max(COMPANION_CHAT_MIN_HEIGHT, Math.round(size.height)), workArea.height - margin * 2));
   return fitCompanionBounds(workArea, {
-    x: workArea.x + workArea.width,
-    y: workArea.y + workArea.height,
-    width: Math.max(COMPANION_CHAT_MIN_WIDTH, size.width),
-    height: Math.max(COMPANION_CHAT_MIN_HEIGHT, size.height),
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    width,
+    height,
   });
 }
 

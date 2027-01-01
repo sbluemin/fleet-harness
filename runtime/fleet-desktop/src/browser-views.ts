@@ -41,6 +41,12 @@ import {
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 
 import { browserJsonHeaders } from "./browser-connection.js";
+import {
+  isRepeatableBrowserShortcut,
+  matchBrowserShortcut,
+  nextBrowserZoomFactor,
+  type BrowserShortcutCommand,
+} from "./browser-shortcuts.js";
 import type { DesktopRecorder } from "./recorder.js";
 import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
 import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
@@ -186,6 +192,12 @@ export interface DesktopBrowserViewsDeps {
   readonly composeCapture?: (png: Buffer, plan: CapturePlan) => string;
   /** 채널 수명별 브라우저 탭 녹화기 생성기(관리 Desktop 전용). 없으면 `browser-record` 능력을 알리지 않고 거절한다. */
   readonly createRecorder?: () => DesktopRecorder;
+  /**
+   * 표시 중인 페이지 뷰에서 사람이 플릿 브라우저 단축키(⌘R·⌘W·⌘T·⌘L·⌘F·⌘+ 등)를 눌렀을 때 호출한다.
+   * 에이전트가 보낸 키(`agentKeys`)는 이 콜백을 절대 부르지 않는다.
+   * `true`를 돌려주면 `before-input-event`에서 `preventDefault()`로 이벤트를 소비한다.
+   */
+  readonly onBrowserShortcut?: (command: BrowserShortcutCommand) => boolean;
 }
 
 export interface CaptureRect { x: number; y: number; width: number; height: number }
@@ -371,6 +383,19 @@ export interface DesktopBrowserViews {
   setStreamJpegFallback?(viewId: string, options: BrowserStreamJpegFallbackOptions | null): void;
   /** 1:1 확대 팬 중 투명 오버레이가 받은 포인터·휠 입력을 보정된 CSS 좌표로 표시 중인 뷰에 전달한다. */
   dispatchPanInput?(input: Omit<ChromeViewportPanInput, "surface">): void;
+  /** 표시 중인 네이티브 페이지 뷰의 배율을 한 칸 조정하거나 100%로 되돌린다. 잠긴 탭·에이전트 키 송신 중에는 건드리지 않는다. */
+  zoomVisiblePage?(direction: "in" | "out" | "reset"): boolean;
+  /** 표시 중인 네이티브 페이지 뷰를 새로고침한다(캐시 무시 포함). 잠긴 탭·에이전트 키 송신 중에는 건드리지 않는다. */
+  reloadVisiblePage?(ignoreCache?: boolean): boolean;
+  /** 표시 중인 네이티브 페이지 뷰에서 Chromium 페이지 내 찾기를 실행한다. */
+  findInVisiblePage?(
+    text: string,
+    options?: { readonly forward?: boolean; readonly findNext?: boolean },
+  ): Promise<{ readonly activeMatchOrdinal: number; readonly matches: number } | null>;
+  /** 진행 중이던 페이지 내 찾기 강조 표시를 모두 지운다. */
+  stopFindInVisiblePage?(): void;
+  /** 표시 중인 네이티브 페이지 뷰에 에이전트가 방금 키 이벤트를 주입 중인지(메뉴 단축키 오발 방지용). */
+  isVisiblePageAgentKeyActive?(): boolean;
 }
 
 export interface EmulatedViewportFit {
@@ -566,10 +591,12 @@ interface LiveView {
   deviceMetrics: { readonly width: number; readonly height: number } | null;
   lastStreamMetrics: { readonly emulated: boolean; readonly cssWidth: number; readonly cssHeight: number } | null;
   /**
-   * 에이전트가 방금 이 뷰로 보낸 키(CDP `Input.dispatchKeyEvent`). 글자가 없는 키(rawKeyDown)와 keyUp 은 사람의 키와 똑같이 `before-input-event` 를
-   * 지나므로, 잠긴 동안에는 여기 적힌 것만 통과시킨다. 오래된 것은 버린다.
+   * 에이전트가 방금 이 뷰로 보낸 키(CDP `Input.dispatchKeyEvent`). 잠긴 탭뿐 아니라 잠기지 않은 탭에서도
+   * 브라우저 단축키·콘솔 단축키가 에이전트 키를 가로채지 않도록 먼저 확인한다. 오래된 것은 버린다.
    */
-  agentKeys: { type: "keyDown" | "keyUp"; code: string; at: number }[];
+  agentKeys: { type: "keyDown" | "keyUp"; code?: string; key?: string; at: number }[];
+  /** 이 뷰에 에이전트가 마지막으로 키를 보낸 시각(ms). 미처리 키가 메뉴 단축키로 번지는 것을 막는 짧은 가드에 쓴다. */
+  lastAgentKeyAt: number;
   /** 대기·실행 중인 `Input.*` 명령 수 — 녹화 `Page.captureScreenshot` 이 입력 배치 중간에 끼어들지 않게 한다. */
   inputPending: number;
   inputIdleWaiters: (() => void)[];
@@ -693,6 +720,9 @@ function formatBeforeInputChord(input: {
 
 /** 에이전트가 보낸 키를 기다려 주는 시간 — 명령을 보낸 뒤 이 안에 같은 키가 지나가면 에이전트의 것으로 본다. */
 const AGENT_KEY_PASS_MS = 2_000;
+/** 에이전트 키 이벤트가 미처리로 메뉴 가속기에 닿는 짧은 구간을 막는 보호 시간. */
+const AGENT_KEY_MENU_GUARD_MS = 300;
+const FIND_IN_PAGE_TIMEOUT_MS = 500;
 
 /** 물리 코드(event.code)를 Electron sendInputEvent 가 인식하는 keyCode 로 변환한다. */
 function codeToKeyCode(code: string): string {
@@ -1378,28 +1408,56 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     });
   };
 
-  /** `pageId` 를 주면 그 페이지 뷰의 잠금도 함께 본다 — 크롬 문서처럼 페이지가 아닌 출처는 단축키만 돌려보낸다. */
+  /** `pageId` 를 주면 그 페이지 뷰의 에이전트 키 통과·단축키·잠금을 함께 본다 — 크롬 문서처럼 페이지가 아닌 출처는 단축키만 돌려보낸다. */
   const attachShortcutSource = (contents: WebContents, pageId?: string): void => {
     contents.on("before-input-event", (event, input) => {
-      if (input.type !== "keyDown" || input.isAutoRepeat || !matchesRegisteredShortcut(input, registeredShortcuts)) {
-        // 에이전트가 모는 표시 탭에는 사람의 키가 닿지 않는다. 에이전트의 키도 이 문을 지나므로(글자 없는 키와 keyUp) 방금 보낸 것만 통과시킨다.
-        const entry = pageId === undefined ? undefined : live.get(pageId);
-        if (!entry || !entry.spec.visible || !deps.surface.inputLocked()) return;
-        const now = Date.now();
+      const entry = pageId === undefined ? undefined : live.get(pageId);
+      // 1) 에이전트가 CDP로 보낸 키는 잠금 여부와 무관하게 무조건 먼저 확인해 페이지로 그대로 통과시킨다.
+      //    브라우저 단축키(Ctrl+F·Ctrl+T·Ctrl+W·Ctrl+R 등)나 콘솔 단축키가 에이전트 입력을 가로채면 안 된다.
+      if (entry && entry.agentKeys.length > 0) {
+        const now = (deps.now ?? Date.now)();
         entry.agentKeys = entry.agentKeys.filter((key) => now - key.at < AGENT_KEY_PASS_MS);
-        const sent = entry.agentKeys.findIndex((key) => key.type === input.type && key.code === input.code);
-        if (sent >= 0) entry.agentKeys.splice(sent, 1);
-        else event.preventDefault();
+        const sent = entry.agentKeys.findIndex(
+          (key) => key.type === input.type && (
+            (key.code !== undefined && key.code === input.code)
+            || (key.code === undefined && key.key !== undefined && key.key === input.key)
+          ),
+        );
+        if (sent >= 0) {
+          entry.agentKeys.splice(sent, 1);
+          entry.lastAgentKeyAt = now;
+          return;
+        }
+      }
+
+      // 2) 콘솔에 등록된 전역 단축키는 브라우저 초점 중에도 콘솔로 돌려보낸다.
+      if (input.type === "keyDown" && !input.isAutoRepeat && matchesRegisteredShortcut(input, registeredShortcuts)) {
+        const target = deps.consoleContents();
+        if (!target || target.isDestroyed() || target === contents) return;
+        event.preventDefault();
+        target.focus();
+        const keyCode = codeToKeyCode(input.code);
+        const modifiers = beforeInputModifiers(input);
+        target.sendInputEvent({ type: "keyDown", keyCode, modifiers });
+        target.sendInputEvent({ type: "keyUp", keyCode, modifiers });
         return;
       }
-      const target = deps.consoleContents();
-      if (!target || target.isDestroyed() || target === contents) return;
-      event.preventDefault();
-      target.focus();
-      const keyCode = codeToKeyCode(input.code);
-      const modifiers = beforeInputModifiers(input);
-      target.sendInputEvent({ type: "keyDown", keyCode, modifiers });
-      target.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+
+      // 3) 플릿 브라우저 단축키(새로고침·확대/축소·탭 닫기·새 탭·주소창·찾기 등).
+      if (input.type === "keyDown" && deps.onBrowserShortcut) {
+        const command = matchBrowserShortcut(input, process.platform);
+        if (command && (!input.isAutoRepeat || isRepeatableBrowserShortcut(command))) {
+          if (deps.onBrowserShortcut(command)) {
+            event.preventDefault();
+            return;
+          }
+        }
+      }
+
+      // 4) 에이전트가 모는 표시 탭에는 사람의 나머지 키가 닿지 않는다.
+      if (entry && entry.spec.visible && deps.surface.inputLocked()) {
+        event.preventDefault();
+      }
     });
   };
 
@@ -1451,6 +1509,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deviceMetrics: null,
       lastStreamMetrics: null,
       agentKeys: [],
+      lastAgentKeyAt: 0,
       inputPending: 0,
       inputIdleWaiters: [],
       screenshotInFlight: null,
@@ -1573,6 +1632,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deps.surface.navigationFailed?.({ errorCode: code, errorDescription: description, url });
     });
     attachShortcutSource(contents, spec.id);
+    contents.on("zoom-changed", (_event, zoomDirection) => {
+      const current = live.get(spec.id);
+      if (!current || !current.presented || deps.surface.inputLocked()) return;
+      if (typeof contents.getZoomFactor !== "function" || typeof contents.setZoomFactor !== "function") return;
+      contents.setZoomFactor(nextBrowserZoomFactor(contents.getZoomFactor(), zoomDirection === "in" ? "in" : "out"));
+    });
     // 잠긴 페이지가 초점을 얻으면(뷰 사이 Tab 이동 등) 사람의 키가 에이전트가 모는 페이지로 향한다 — 곧바로 거둔다.
     contents.on("focus", () => {
       const current = live.get(spec.id);
@@ -2080,9 +2145,23 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // 걸려 있는 사이 수명이 바뀌면(뷰가 닫혀 거부되는 것 포함) 이 답은 옛 프로세스의 것이다 — 명령 id 는 새 프로세스에서
     // 다시 세므로, 올리면 새 프로세스의 엉뚱한 명령을 풀어 버린다.
     const token = session;
-    if (command.method === "Input.dispatchKeyEvent" && (command.params.type === "rawKeyDown" || command.params.type === "keyUp") && typeof command.params.code === "string") {
-      entry.agentKeys.push({ type: command.params.type === "keyUp" ? "keyUp" : "keyDown", code: command.params.code, at: Date.now() });
-      if (entry.agentKeys.length > 64) entry.agentKeys.splice(0, entry.agentKeys.length - 64);
+    if (
+      command.method === "Input.dispatchKeyEvent"
+      && (command.params.type === "rawKeyDown" || command.params.type === "keyDown" || command.params.type === "keyUp")
+    ) {
+      const code = typeof command.params.code === "string" ? command.params.code : undefined;
+      const key = typeof command.params.key === "string" ? command.params.key : undefined;
+      if (code !== undefined || key !== undefined) {
+        const now = (deps.now ?? Date.now)();
+        entry.lastAgentKeyAt = now;
+        entry.agentKeys.push({
+          type: command.params.type === "keyUp" ? "keyUp" : "keyDown",
+          ...(code !== undefined ? { code } : {}),
+          ...(key !== undefined ? { key } : {}),
+          at: now,
+        });
+        if (entry.agentKeys.length > 64) entry.agentKeys.splice(0, entry.agentKeys.length - 64);
+      }
     }
     const { method, params } = command;
     const isInput = method.startsWith("Input.");
@@ -2276,6 +2355,126 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     void targetEntry.view.webContents.debugger.sendCommand("Input.dispatchMouseEvent", payload).catch(() => undefined);
   };
 
+  const visibleEntry = (): LiveView | null => {
+    if (visibleViewId) {
+      const byId = live.get(visibleViewId);
+      if (byId && byId.presented && !byId.view.webContents.isDestroyed()) return byId;
+    }
+    for (const candidate of live.values()) {
+      if (candidate.presented && candidate.spec.visible && !candidate.view.webContents.isDestroyed()) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
+  const isEntryAgentKeyActive = (entry: LiveView): boolean => {
+    const now = (deps.now ?? Date.now)();
+    return entry.inputPending > 0 || (now - entry.lastAgentKeyAt) < AGENT_KEY_MENU_GUARD_MS;
+  };
+
+  let findingViewId: string | null = null;
+  let cancelPendingFind: (() => void) | null = null;
+
+  const stopFindInVisiblePage = (): void => {
+    cancelPendingFind?.();
+    cancelPendingFind = null;
+    const targets = new Set<LiveView>();
+    if (findingViewId) {
+      const prev = live.get(findingViewId);
+      if (prev) targets.add(prev);
+      findingViewId = null;
+    }
+    const current = visibleEntry();
+    if (current) targets.add(current);
+    for (const target of targets) {
+      const wc = target.view.webContents;
+      if (!wc.isDestroyed() && typeof wc.stopFindInPage === "function") {
+        try { wc.stopFindInPage("clearSelection"); } catch { /* view closing */ }
+      }
+    }
+  };
+
+  const findInVisiblePage = async (
+    text: string,
+    options?: { readonly forward?: boolean; readonly findNext?: boolean },
+  ): Promise<{ readonly activeMatchOrdinal: number; readonly matches: number } | null> => {
+    const entry = visibleEntry();
+    if (!entry || deps.surface.inputLocked() || isEntryAgentKeyActive(entry)) return null;
+    const wc = entry.view.webContents;
+    if (wc.isDestroyed() || typeof wc.findInPage !== "function") return null;
+
+    if (findingViewId && findingViewId !== entry.spec.id) {
+      stopFindInVisiblePage();
+    } else {
+      cancelPendingFind?.();
+      cancelPendingFind = null;
+    }
+    findingViewId = entry.spec.id;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let requestId = -1;
+      const finish = (result: { readonly activeMatchOrdinal: number; readonly matches: number } | null): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        wc.off?.("found-in-page", onFound);
+        if (cancelPendingFind === cancel) cancelPendingFind = null;
+        resolve(result);
+      };
+      const cancel = (): void => finish(null);
+      const onFound = (_event: unknown, result: { readonly requestId?: number; readonly activeMatchOrdinal?: number; readonly matches?: number; readonly finalUpdate?: boolean }): void => {
+        if (requestId >= 0 && result.requestId !== requestId) return;
+        if (result.finalUpdate === false) return;
+        finish({
+          activeMatchOrdinal: typeof result.activeMatchOrdinal === "number" ? result.activeMatchOrdinal : 0,
+          matches: typeof result.matches === "number" ? result.matches : 0,
+        });
+      };
+      const timer = setTimeout(() => finish(null), FIND_IN_PAGE_TIMEOUT_MS);
+      cancelPendingFind = cancel;
+      wc.on("found-in-page", onFound);
+      try {
+        requestId = wc.findInPage(text, {
+          forward: options?.forward !== false,
+          findNext: options?.findNext === true,
+        });
+      } catch {
+        finish(null);
+      }
+    });
+  };
+
+  const zoomVisiblePage = (direction: "in" | "out" | "reset"): boolean => {
+    const entry = visibleEntry();
+    if (!entry || deps.surface.inputLocked() || isEntryAgentKeyActive(entry)) return false;
+    const wc = entry.view.webContents;
+    if (typeof wc.getZoomFactor !== "function" || typeof wc.setZoomFactor !== "function") return false;
+    wc.setZoomFactor(nextBrowserZoomFactor(wc.getZoomFactor(), direction));
+    return true;
+  };
+
+  const reloadVisiblePage = (ignoreCache = false): boolean => {
+    const entry = visibleEntry();
+    if (!entry || deps.surface.inputLocked() || isEntryAgentKeyActive(entry)) return false;
+    const wc = entry.view.webContents;
+    if (ignoreCache && typeof wc.reloadIgnoringCache === "function") {
+      wc.reloadIgnoringCache();
+      return true;
+    }
+    if (typeof wc.reload === "function") {
+      wc.reload();
+      return true;
+    }
+    return false;
+  };
+
+  const isVisiblePageAgentKeyActive = (): boolean => {
+    const entry = visibleEntry();
+    return entry ? isEntryAgentKeyActive(entry) : false;
+  };
+
   return {
     async start(target: string): Promise<void> {
       stop();
@@ -2294,9 +2493,15 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     getViewForStream,
     setStreamJpegFallback,
     dispatchPanInput,
+    zoomVisiblePage,
+    reloadVisiblePage,
+    findInVisiblePage,
+    stopFindInVisiblePage,
+    isVisiblePageAgentKeyActive,
   };
 
   function stop(): void {
+    stopFindInVisiblePage();
     stream.stop();
     resetLifetime();
     // null로 지우면 같은 세션의 쿠키 필터까지 사라진다. 뷰 출처 표시만 내린다.
@@ -2308,6 +2513,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
 
   /** 한 Console 프로세스에 묶인 것 — 그 프로세스의 뷰, 실행한 명령 id, generation, 보내지 못한 relay. */
   function resetLifetime(): void {
+    cancelPendingFind?.();
+    cancelPendingFind = null;
+    findingViewId = null;
     session += 1;
     activeRecordings.clear();
     if (recorder) {

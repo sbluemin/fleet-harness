@@ -73,8 +73,15 @@ import {
 import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
-import type { CompanionStateStore } from "./desktop-state.js";
+import type { CompanionDisplayRef, CompanionStateStore } from "./desktop-state.js";
 import { chatHitBounds, containsBounds, growBounds, NO_CHAT_OVERFLOW, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
+import {
+  bindConsoleObstacleWatch,
+  pickFreeCommodorePosition,
+  resolveConsoleObstacle,
+  resolveFlowObstacle,
+  sameOptionalBounds,
+} from "./companion-commodore-avoidance.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
@@ -429,6 +436,26 @@ function sameWorkArea(a: CompanionWorkArea, b: CompanionWorkArea): boolean {
   return sameBounds(a, b) && a.scaleFactor === b.scaleFactor;
 }
 
+/**
+ * macOS는 모니터를 다시 꽂을 때 새 displayId를 주고, 옛 번호를 다른 모니터에 주기도 한다.
+ * 번호와 이름이 모두 일치하는 모니터를 먼저 찾고, 이름이 있을 때는 빠진 번호를 이름으로 잇는다.
+ */
+function matchDisplay(
+  connected: readonly CompanionDisplayInfo[],
+  target: CompanionDisplayRef,
+): CompanionDisplayInfo | null {
+  const exact = connected.find((d) => d.id === target.displayId && d.label === target.label);
+  if (exact) return exact;
+  if (target.label) {
+    return connected.find((d) => d.label === target.label) ?? null;
+  }
+  return connected.find((d) => d.id === target.displayId) ?? null;
+}
+
+function toDisplayRef(display: CompanionDisplayInfo): CompanionDisplayRef {
+  return { displayId: display.id, ...(display.label ? { label: display.label } : {}) };
+}
+
 function normalizeCompanionConnections(
   raw: readonly CompanionConnectionDescriptor[] | undefined,
   homeConnectionId: string | null,
@@ -483,7 +510,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let snoozed = prefs.snoozed === true;
   /** 모니터마다 사람이 마지막으로 둔 콘솔 창. 자리는 그 모니터의 왼쪽 위에서 잰다. */
   let consolePlaces = prefs.consolePlaces ?? [];
+  /** 콘솔 창을 마지막에 둔 모니터. 제독을 거치지 않고 열 때 이 모니터로 복원한다. */
+  let lastConsoleDisplay: CompanionDisplayRef | undefined = prefs.consoleDisplay;
   let pinnedDisplayId: number | undefined = prefs.displayId;
+  let pinnedDisplayLabel: string | undefined = prefs.displayLabel;
   let activeDisplayId: number | undefined = prefs.displayId;
   let position: CompanionSavedPosition | undefined = prefs.position;
   let shortcutEnabled = prefs.shortcut?.enabled ?? true;
@@ -520,9 +550,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
+      ...(pinnedDisplayId !== undefined && pinnedDisplayLabel ? { displayLabel: pinnedDisplayLabel } : {}),
       ...(position ? { position } : {}),
       ...(prefs.chatPlace ? { chatPlace: prefs.chatPlace } : {}),
       ...(consolePlaces.length > 0 ? { consolePlaces } : {}),
+      ...(lastConsoleDisplay ? { consoleDisplay: lastConsoleDisplay } : {}),
     });
   };
   let locale = deps.initialLocale;
@@ -591,9 +623,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const allDisplays = deps.displays.getAllDisplays?.() ?? [];
     if (allDisplays.length > 0) {
       if (pinnedDisplayId !== undefined) {
-        const pinned = allDisplays.find((d) => d.id === pinnedDisplayId);
+        const pinned = matchDisplay(allDisplays, {
+          displayId: pinnedDisplayId,
+          ...(pinnedDisplayLabel ? { label: pinnedDisplayLabel } : {}),
+        });
         if (pinned) {
           activeDisplayId = pinned.id;
+          const labelChanged = Boolean(pinned.label) && pinned.label !== pinnedDisplayLabel;
+          if (pinned.id !== pinnedDisplayId || labelChanged) {
+            pinnedDisplayId = pinned.id;
+            if (pinned.label) pinnedDisplayLabel = pinned.label;
+            if (sessionActive) savePrefs();
+          }
           return normalizeWorkArea(pinned.workArea);
         }
       }
@@ -730,7 +771,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let sideTalking: string | null = null;
   /** 가운데에 뜬 플로우. 말하는 상태와 따로라 두 칸이 그대로 남는다. */
   let flowPopup = false;
+  let flowBounds: CompanionBounds | null = null;
   let flowPopupGoneTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastConsoleObstacle: CompanionBounds | null = null;
+  let stopConsoleObstacleWatch: (() => void) | null = null;
   let chatPlanning = false;
   /** 닫히는 중이다. 제독이 떠난 뒤에 창을 거둔다. */
   let chatClosing: { readonly connectionId: string | null; readonly releases: boolean } | null = null;
@@ -1148,12 +1192,33 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     connectionId, commodoreId, position, ...(flight ? { flight } : {}), ...(away ? { away: true as const } : {}), ...(unread ? { unread: true as const } : {}),
   }));
 
+  const currentConsoleObstacle = (): CompanionBounds | null =>
+    resolveConsoleObstacle(screen?.console, workArea, {
+      talkForm: talk.form,
+      mainWindowVisible,
+      mainWindowMinimized,
+      quitting,
+    });
+  const currentFlowObstacle = (): CompanionBounds | null =>
+    resolveFlowObstacle(flowPopup, flowBounds, workArea);
+  const syncConsoleObstacle = (): void => {
+    const next = currentConsoleObstacle();
+    if (sameOptionalBounds(lastConsoleObstacle, next)) return;
+    lastConsoleObstacle = next;
+    if (outCommodores.size > 0 && overlayVisible && !quitting && !disposed) emitStateChanged();
+  };
+
   const currentState = (): CompanionStateSnapshot => {
     const commodores = commodoreStates();
+    const consoleObstacle = currentConsoleObstacle();
+    const flowObstacle = currentFlowObstacle();
+    lastConsoleObstacle = consoleObstacle;
     return {
       ...(commodores.length > 0 ? { commodores } : {}),
       ...(sidePanel ? { sidePanel: { ...sidePanel, left: workArea.width - sidePanelWidth } }
         : sidePanelLeaving > 0 ? { sidePanel: { left: workArea.width - sidePanelLeaving, closing: true as const } } : {}),
+      ...(consoleObstacle ? { consoleObstacle } : {}),
+      ...(flowObstacle ? { flowObstacle } : {}),
       ...(flowPopup ? { flowPopup: true as const } : {}),
       enabled,
       overlayVisible: !snoozed && !hiddenByWorld && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
@@ -1224,23 +1289,60 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ?? (label ? consolePlaces.find((entry) => entry.label === label && !connected.some((other) => other.id === entry.displayId && other.label === label)) : undefined);
     return { id, label, x, y, place };
   };
-  /** 제독이 있는 모니터에서 마지막으로 쓰던 자리와 크기. 제독이나 사령관이 선 곳은 보지 않는다. */
-  const consoleBounds = (): CompanionBounds => {
-    const { place, ...at } = consoleSpot(deps.displays.getAllDisplays?.().find(({ id }) => id === activeDisplayId));
+  /** 제독이 현재 서 있는 모니터. */
+  const resolveAdmiralDisplay = (): CompanionDisplayInfo | null => {
+    const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+    if (allDisplays.length === 0) return null;
+    return allDisplays.find((d) => d.id === activeDisplayId) ?? allDisplays.find((d) => d.primary) ?? allDisplays[0]!;
+  };
+
+  /** 콘솔을 마지막에 둔 모니터. 빠져 있거나 기억이 없으면 `null`이다. */
+  const resolveLastConsoleDisplay = (): CompanionDisplayInfo | null => {
+    if (!lastConsoleDisplay) return null;
+    const allDisplays = deps.displays.getAllDisplays?.() ?? [];
+    if (allDisplays.length === 0) return null;
+    const matched = matchDisplay(allDisplays, lastConsoleDisplay);
+    if (!matched) return null;
+    const labelChanged = Boolean(matched.label) && matched.label !== lastConsoleDisplay.label;
+    if (matched.id !== lastConsoleDisplay.displayId || labelChanged) {
+      lastConsoleDisplay = toDisplayRef(matched);
+      if (sessionActive) savePrefs();
+    }
+    return matched;
+  };
+
+  const rememberConsoleDisplay = (display: CompanionDisplayInfo): void => {
+    const next = toDisplayRef(display);
+    if (lastConsoleDisplay?.displayId === next.displayId && lastConsoleDisplay.label === next.label) return;
+    lastConsoleDisplay = next;
+    savePrefs();
+  };
+
+  /** 지정한 모니터(없으면 제독이 있는 모니터)에서 마지막으로 쓰던 자리와 크기. 제독이나 사령관이 선 곳은 보지 않는다. */
+  const consoleBounds = (targetDisplay?: CompanionDisplayInfo | null): CompanionBounds => {
+    const display = targetDisplay ?? resolveAdmiralDisplay();
+    const targetArea = display ? normalizeWorkArea(display.workArea) : workArea;
+    const { place, ...at } = consoleSpot(display);
     const size = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
     // 모니터를 나누지 않던 때에 저장한 자리는 그 자리가 속한 모니터에서만 잇는다.
     const kept = place ? { x: at.x + place.x, y: at.y + place.y, width: place.width, height: place.height } : prefs.chatPlace && { ...prefs.chatPlace, ...size };
-    if (!kept || (!place && !isPointInBounds(kept.x + kept.width / 2, kept.y + kept.height / 2, workArea))) {
-      return computeCompanionChatBounds(workArea, size);
+    if (!kept || (!place && !isPointInBounds(kept.x + kept.width / 2, kept.y + kept.height / 2, targetArea))) {
+      return computeCompanionChatBounds(targetArea, size);
     }
-    return containsBounds(workArea, kept) ? kept : fitCompanionBounds(workArea, kept);
+    return containsBounds(targetArea, kept) ? kept : fitCompanionBounds(targetArea, kept);
   };
 
-  const placeConsole = (): void => {
+  const placeConsole = (source: "last" | "admiral" = "admiral"): void => {
     const target = screen?.console;
     if (!target || target.isDestroyed() || target.isMaximized() || target.isFullScreen()) return;
-    applyWindowBounds(target, consoleBounds());
+    const display = source === "last"
+      ? (resolveLastConsoleDisplay() ?? resolveAdmiralDisplay())
+      : resolveAdmiralDisplay();
+    applyWindowBounds(target, consoleBounds(display));
     consolePlaced = target.getBounds();
+    if (source === "admiral" && display && (deps.displays.getAllDisplays?.().length ?? 0) > 1) {
+      rememberConsoleDisplay(display);
+    }
   };
 
   /** 사람이 창을 옮기거나 크기를 바꿨으면 창이 있는 모니터의 것으로 기억한다. 앱이 놓은 자리는 사람이 고른 것이 아니다. */
@@ -1253,11 +1355,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const resized = Math.abs(at.width - from.width) > 1 || Math.abs(at.height - from.height) > 1;
     if (!moved && !resized) return;
     consolePlaced = at;
-    const { id, label, x, y, place } = consoleSpot(deps.displays.getDisplayMatching?.(at));
+    const matched = deps.displays.getDisplayMatching?.(at);
+    const { id, label, x, y, place } = consoleSpot(matched);
     consolePlaces = [
       ...consolePlaces.filter((entry) => entry !== place),
       { displayId: id, ...(label ? { label } : {}), x: at.x - x, y: at.y - y, width: at.width, height: at.height },
     ];
+    if (matched && ((deps.displays.getAllDisplays?.().length ?? 0) > 1 || lastConsoleDisplay === undefined)) {
+      lastConsoleDisplay = toDisplayRef(matched);
+    }
     savePrefs();
   };
 
@@ -1782,7 +1888,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const prevArea = workArea;
     const prevDisplayId = activeDisplayId;
     const next = resolveActiveWorkArea(false);
-    const changed = !sameWorkArea(prevArea, next);
+    const changed = !sameWorkArea(prevArea, next) || prevDisplayId !== activeDisplayId;
     const nextDisplaysSig = JSON.stringify(listDisplaysInternal());
     const displaysListChanged = nextDisplaysSig !== lastDisplaysSignature;
     if (changed) {
@@ -1845,6 +1951,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const stopChat = (): void => {
+    stopConsoleObstacleWatch?.();
+    stopConsoleObstacleWatch = null;
+    lastConsoleObstacle = null;
     resetAvatar();
     leaveDeck = null;
     chatPresentPending = false;
@@ -2259,11 +2368,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const dropFlowPopup = (): void => {
     clearFlowPopupGone();
     flowPopup = false;
+    flowBounds = null;
   };
 
   const finishFlowPopupClose = (): void => {
     if (flowPopupGoneTimer === null) return;
     clearFlowPopupGone();
+    flowBounds = null;
     emitChatTargetChanged();
     settlePanel();
   };
@@ -2362,6 +2473,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     activeDisplayId = target.id;
     // 끄는 중에 화면 구성이 바뀌어도 앞서 고른 모니터로 되돌아가지 않는다.
     pinnedDisplayId = target.id;
+    pinnedDisplayLabel = target.label;
     workArea = normalizeWorkArea(target.workArea);
     // 옮긴 직후 한 장은 옛 자리로 그린 그림이다. 새 자리에 그릴 때까지 비춰 보이지 않게 한다.
     if (overlayVeilTimer !== null) clearTimeout(overlayVeilTimer);
@@ -2599,6 +2711,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (platform === "darwin" && talk.form === "deck" && (x !== workArea.x || y !== workArea.y)) placeDeck();
       else applyChatHits();
     });
+    stopConsoleObstacleWatch?.();
+    stopConsoleObstacleWatch = bindConsoleObstacleWatch(bound.console, () => {
+      if (screen !== bound || quitting || disposed) return;
+      syncConsoleObstacle();
+    });
     for (const created of [bound.console, bound.panel]) {
       // 파일 선택 등 창에 딸린 시트(macOS)나 부모를 비활성화하는 모달은 외부 전환이 아니다.
       let sheetOpen = false;
@@ -2643,7 +2760,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     });
   };
 
-  const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null): void => {
+  const ensureAndShowChatWindow = (
+    waitForFrontmostCapture: Promise<void> | null = null,
+    consoleSource: "last" | "admiral" = "admiral",
+  ): void => {
     if (!sessionActive || quitting || disposed || !chatOpen) return;
     workArea = resolveActiveWorkArea(false);
 
@@ -2658,7 +2778,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     else if (platform === "darwin" && hidden && chatVeilTimer === null && deckVeilTimer === null) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") placeDeck();
     else if (talk.form === "quick") placeQuick();
-    else if (hidden && !mainWindowMinimized) placeConsole();
+    else if (hidden && !mainWindowMinimized) placeConsole(consoleSource);
 
     // 채팅창이 열리거나 이동할 때 오버레이 호버 이름표 잔상을 즉시 정리한다.
     clearOverlayHover();
@@ -2667,7 +2787,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     startChatHits();
     // 문서가 떠난 창은 비어 있다. 새 창이 초점을 받은 뒤에 거둔다.
     const left = onConsole ? screen.panel : screen.console;
-    if (left.isVisible()) {
+    if (!left.isDestroyed() && left.isVisible()) {
       if (!onConsole) rememberConsole();
       left.hide();
     }
@@ -2766,11 +2886,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 규칙을 돌리고, 바뀐 만큼만 창을 맞춘다. 무엇이 열리고 닫힐지는 여기서 정하지 않는다. */
   const runTalk = (
     event: AdmiralTalkEvent,
-    { connectionId = chatConnectionId ?? resolveAllowedConnectionId(), anchor, holdsFocus = false }: {
+    { connectionId = chatConnectionId ?? resolveAllowedConnectionId(), anchor, holdsFocus = false, consoleSource = "admiral" }: {
       readonly connectionId?: string | null;
       readonly anchor?: CompanionAnchor;
       /** 초점이 아직 채팅 창에 있다. 닫으면서 쓰던 앱으로 돌려준다. */
       readonly holdsFocus?: boolean;
+      /** 콘솔을 열 때 어느 모니터를 따를지. 제독을 거치면 제독 모니터, Dock·트레이면 마지막 콘솔 모니터다. */
+      readonly consoleSource?: "last" | "admiral";
     } = {},
   ): { readonly ok: true } => {
     if (!sessionActive || quitting || disposed) return { ok: true };
@@ -2811,7 +2933,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     // 전체 화면을 먼저 풀지 않으면 문서가 떠난 빈 화면이 남는다.
     if (before.form === "chat" && next.form !== "chat" && screen?.console.deferFullScreenClose?.(() => {
-      if (talk.form === "chat") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus });
+      if (talk.form === "chat") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus, consoleSource });
     })) return { ok: true };
     if (before.form === "deck" && next.form === "chat" && deckStar && deckDrawn && overlayVisible && !snoozed && !hiddenByWorld && !avatarFlight) {
       // 갑판은 창과 함께 사라진다. 갑판의 제독을 바탕화면에서 같은 자리에 그린 뒤에 떠난다.
@@ -2820,7 +2942,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const leave = leaveDeck = (): void => {
         if (leaveDeck !== leave) return;
         leaveDeck = null;
-        if (talk.form === "deck") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus });
+        if (talk.form === "deck") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus, consoleSource });
       };
       limitAvatar(leave, AVATAR_SEAT_LIMIT_MS);
       emitStateChanged();
@@ -2876,7 +2998,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       quickBubbles = [];
       quickBubbleVisuals = [];
     }
-    ensureAndShowChatWindow(captureWait);
+    ensureAndShowChatWindow(captureWait, consoleSource);
     return { ok: true };
   };
 
@@ -3028,12 +3150,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitStateChanged();
   };
 
-  /** 아무도 처음 서지 않은 자리. 다 찼으면 첫 자리를 다시 쓴다. */
+  /** 아무도 처음 서지 않은 자리. 콘솔 창과 겹치지 않는 자리를 우선 고르고, 다 찼으면 첫 자리를 다시 쓴다. */
   const freeCommodorePosition = (): CompanionSavedPosition => {
     const taken = [...outCommodores.values()].map(({ position }) => position);
     if (lastAdmiralAnchor) taken.push({ xRatio: lastAdmiralAnchor.x / workArea.width, yRatio: lastAdmiralAnchor.y / workArea.height });
-    return COMMODORE_SLOTS.find((slot) => !taken.some((at) => Math.abs(at.xRatio - slot.xRatio) < 0.06 && Math.abs(at.yRatio - slot.yRatio) < 0.1))
-      ?? COMMODORE_SLOTS[0]!;
+    return pickFreeCommodorePosition(COMMODORE_SLOTS, taken, workArea, currentConsoleObstacle());
   };
 
   /** 바탕화면에 설 이가 없으면 창을 거둔다. 꺼낸 사령관이 있으면 창은 남고 제독만 내려간다. */
@@ -3237,6 +3358,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
       const commodores = commodoreStates();
+      const consoleObstacle = currentConsoleObstacle();
+      const flowObstacle = currentFlowObstacle();
+      lastConsoleObstacle = consoleObstacle;
       const visible = enabled && !snoozed && !hiddenByWorld && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
       return {
         schemaVersion: 1,
@@ -3264,12 +3388,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         batteryStillActive: isBatteryStillActive(),
         shortcut: currentShortcutState(),
         ...(commodores.length > 0 ? { commodores } : {}),
+        ...(sidePanel ? { sidePanel: { ...sidePanel, left: workArea.width - sidePanelWidth } }
+          : sidePanelLeaving > 0 ? { sidePanel: { left: workArea.width - sidePanelLeaving, closing: true as const } } : {}),
+        ...(consoleObstacle ? { consoleObstacle } : {}),
+        ...(flowObstacle ? { flowObstacle } : {}),
+        ...(flowPopup ? { flowPopup: true as const } : {}),
       };
     },
 
     getChatTarget: currentChatTarget,
 
-    getInitialBounds: consoleBounds,
+    getInitialBounds: () => consoleBounds(resolveLastConsoleDisplay()),
 
     prepareScreen(): void {
       if (!screen || screen.console.isDestroyed()) bindChat();
@@ -3280,7 +3409,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatConnectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
       lastScreenConnectionId = chatConnectionId;
       if (screen.console.isVisible()) consolePlaced = screen.console.getBounds();
-      else placeConsole();
+      else placeConsole("last");
       emitChatTargetChanged();
       emitStateChanged();
     },
@@ -3294,7 +3423,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const connectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
       const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
       clearPendingSelection();
-      runAdmiralTalk({ type: "chat" }, { connectionId, ...(anchor ? { anchor } : {}) });
+      runAdmiralTalk({ type: "chat" }, { connectionId, consoleSource: "last", ...(anchor ? { anchor } : {}) });
       return chatOpen;
     },
 
@@ -3304,7 +3433,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       presentsQuietly = true;
       try {
         if (talk.form === "chat" && chatOpen) presentChat(null);
-        else runAdmiralTalk({ type: "chat" }, { connectionId: resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId() });
+        else runAdmiralTalk({ type: "chat" }, { connectionId: resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId(), consoleSource: "last" });
       } finally { presentsQuietly = false; }
     },
 
@@ -3784,10 +3913,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setSidePanel({ rects, width, close, gone, owner, talking, flow }: CompanionSidePanelShape): { readonly ok: true } {
+    setSidePanel({ rects, width, close, gone, owner, talking, flow, flowBounds: nextFlowBounds }: CompanionSidePanelShape): { readonly ok: true } {
       if (flow) {
         if (flow === "close") closeFlowPopup();
         else finishFlowPopupClose();
+        return { ok: true };
+      }
+      if (nextFlowBounds) {
+        if (flowPopup && !sameOptionalBounds(flowBounds, nextFlowBounds)) {
+          flowBounds = nextFlowBounds;
+          if (outCommodores.size > 0) emitStateChanged();
+        }
         return { ok: true };
       }
       if (talking !== undefined) {
@@ -3873,7 +4009,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         liveOverlayAnchor = { ...anchor };
       }
       // 사람이 놓은 모니터가 메뉴에서 고른 것보다 나중이다. 다시 켜도 그 모니터에 선다.
-      if (activeDisplayId !== undefined && (deps.displays.getAllDisplays?.().length ?? 0) > 1) pinnedDisplayId = activeDisplayId;
+      if (activeDisplayId !== undefined && (deps.displays.getAllDisplays?.().length ?? 0) > 1) {
+        const active = deps.displays.getAllDisplays?.().find((d) => d.id === activeDisplayId);
+        pinnedDisplayId = activeDisplayId;
+        pinnedDisplayLabel = active?.label;
+      }
       savePrefs();
       if (anchor && deckPlaced && talk.form === "deck") {
         // 갑판을 놓은 자리가 화면 끝이면 제독은 조금 안쪽에 선다. 갑판에서 돌아갈 자리도 거기다.
@@ -3926,6 +4066,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!matched) return { ok: true };
       if (matched.id !== activeDisplayId) clearLiveOverlayAnchor();
       pinnedDisplayId = matched.id;
+      pinnedDisplayLabel = matched.label;
       activeDisplayId = matched.id;
       savePrefs();
       handleDisplayMetricsChanged();

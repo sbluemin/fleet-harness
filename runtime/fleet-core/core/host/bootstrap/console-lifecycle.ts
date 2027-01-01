@@ -414,7 +414,15 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
       process.exit(1);
     };
     // Only the Console serve process owns global policy; a failed registration must not block boot.
+    // A parent Desktop process that crashed leaves piped stdout/stderr without a reader; without an error
+    // listener a later log write (including shutdown logs) raises EPIPE into uncaughtException and starves shutdown.
+    const ignoreBrokenStdio = (error: NodeJS.ErrnoException) => {
+      if (error.code === "EPIPE" || error.code === "ERR_STREAM_DESTROYED" || error.code === "EOF" || error.code === "ECONNRESET") return;
+      recordFailure("stdio_error", error);
+    };
     try {
+      process.stdout.on("error", ignoreBrokenStdio);
+      process.stderr.on("error", ignoreBrokenStdio);
       process.on("unhandledRejection", onRejection);
       process.on("uncaughtException", onException);
     } catch (error) { recordFailure("handler_install_failed", error); }

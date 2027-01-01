@@ -363,6 +363,8 @@ export interface CompanionOverlayMountState {
   readonly unread?: boolean | undefined;
   /** 오른쪽 끝에 켜 둔 패널. `own`이면 이 캐릭터의 것이고, `left`는 작업 영역에서 잰 패널의 왼쪽 끝이다. */
   readonly sidePanel?: { readonly own: boolean; readonly left: number } | null | undefined;
+  /** 콘솔·플로우처럼 비켜 서야 할 영역이 바뀔 때마다 달라지는 열쇠. */
+  readonly avoidKey?: string | undefined;
   /** 가운데에 플로우가 떠 있다. 제독 곁의 칩이 활성 색이 된다. */
   readonly flowPopup?: boolean | undefined;
 }
@@ -1319,11 +1321,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     else setAnchor(null);
   }, [visible]);
   useEffect(() => { sourceRef.current?.setVisible(props.visible); }, [props.visible]);
-  // 켜 둔 패널이 덮는 자리에 서 있으면 비켜서고, 걷히면 돌아온다. 끌어서 그 밑에 놓았을 때도 같다.
+  // 켜 둔 패널이나 콘솔·플로우가 덮는 자리에 서 있으면 비켜서고, 걷히면 돌아온다. 끌어서 그 밑에 놓았을 때도 같다.
   const panelLeft = props.sidePanel?.left ?? null;
+  const avoidKey = props.avoidKey ?? "";
   useEffect(() => {
     if (visible && !isDraggingActor) runtimeRef.current?.leaveKeepOut();
-  }, [isDraggingActor, panelLeft, talk.form, visible, waysOpen]);
+  }, [avoidKey, isDraggingActor, panelLeft, talk.form, visible, waysOpen]);
 
   useEffect(() => {
     runtimeRef.current?.setPaused(paused);

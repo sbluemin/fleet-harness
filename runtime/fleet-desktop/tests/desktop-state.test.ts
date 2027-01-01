@@ -1,9 +1,11 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createDesktopState } from "../src/desktop-state.js";
+import { attachBrowserWindowBoundsPersistence, fitBrowserWindowBounds } from "../src/window-state.js";
 
 
 describe("desktop state", () => {
@@ -46,7 +48,15 @@ describe("desktop state", () => {
     expect(state.companion.load()).toEqual({ enabled: true });
 
     state.zoom.save(1);
-    const prefs = { enabled: true, snoozed: true, chatSize: { width: 576, height: 480 }, consolePlaces: [{ displayId: 7, label: "External", x: -20, y: 30, width: 700, height: 500 }] };
+    const prefs = {
+      enabled: true,
+      snoozed: true,
+      chatSize: { width: 576, height: 480 },
+      displayId: 7,
+      displayLabel: "External",
+      consoleDisplay: { displayId: 7, label: "External" },
+      consolePlaces: [{ displayId: 7, label: "External", x: -20, y: 30, width: 700, height: 500 }],
+    };
     state.companion.save(prefs);
     expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);
@@ -86,5 +96,57 @@ describe("desktop state", () => {
     fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes", snoozed: "yes" } }));
     expect(state.companion.load()).toEqual({ enabled: true });
     expect(state.zoom.load()).toBe(2);
+  });
+
+  it("persists browser window bounds independently, clamps off-monitor bounds to a visible work area, and guards closed/destroyed windows", () => {
+    const file = statePath();
+    const state = createDesktopState(file);
+    state.zoom.save(0.5);
+    state.browserWindowBounds.save({ x: 982, y: 236, width: 1656, height: 808 });
+    expect(createDesktopState(file).browserWindowBounds.load()).toEqual({ x: 982, y: 236, width: 1656, height: 808 });
+    expect(createDesktopState(file).zoom.load()).toBe(0.5);
+
+    // Corrupt browserWindowBounds does not break sibling fields.
+    fs.writeFileSync(file, JSON.stringify({ zoomLevel: 1, browserWindowBounds: { x: 10, y: 10, width: -100, height: 500 } }));
+    expect(state.browserWindowBounds.load()).toBeNull();
+    expect(state.zoom.load()).toBe(1);
+
+    // Visible display keeps saved position/size; disappeared display falls back into primary workArea.
+    const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+    const external = { workArea: { x: 1920, y: 0, width: 1440, height: 900 } };
+    expect(fitBrowserWindowBounds({ x: 2000, y: 50, width: 1200, height: 760 }, [primary, external], primary))
+      .toEqual({ x: 2000, y: 50, width: 1200, height: 760 });
+    const recovered = fitBrowserWindowBounds({ x: 2000, y: 50, width: 2200, height: 1200, maximized: true }, [primary], primary);
+    expect(recovered).toEqual({ x: 0, y: 0, width: 1920, height: 1040, maximized: true });
+
+    // Tracker saves on move/close and never calls window getters after closed/destroyed (#4410 guard).
+    const emitter = new EventEmitter();
+    let destroyed = false;
+    let bounds = { x: 100, y: 100, width: 1440, height: 900 };
+    const getNormalBounds = vi.fn(() => {
+      if (destroyed) throw new Error("window_already_destroyed");
+      return bounds;
+    });
+    const fakeWin = {
+      isDestroyed: () => destroyed,
+      isMinimized: () => false,
+      isMaximized: () => false,
+      isFullScreen: () => false,
+      getNormalBounds,
+      on: (event: string, listener: () => void) => emitter.on(event, listener),
+      once: (event: string, listener: () => void) => emitter.once(event, listener),
+    };
+    const tracker = attachBrowserWindowBoundsPersistence(fakeWin, state.browserWindowBounds, null, { debounceMs: 500 });
+    bounds = { x: 240, y: 180, width: 1500, height: 820 };
+    emitter.emit("move");
+    emitter.emit("close");
+    expect(state.browserWindowBounds.load()).toEqual({ x: 240, y: 180, width: 1500, height: 820 });
+
+    destroyed = true;
+    emitter.emit("closed");
+    const callsAfterClose = getNormalBounds.mock.calls.length;
+    expect(() => tracker.flush()).not.toThrow();
+    expect(() => emitter.emit("move")).not.toThrow();
+    expect(getNormalBounds.mock.calls.length).toBe(callsAfterClose);
   });
 });

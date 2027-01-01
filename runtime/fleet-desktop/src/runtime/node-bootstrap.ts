@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -123,10 +123,40 @@ export function satisfiesNodeEngine(version: string, engine: string | null): boo
   return true;
 }
 
+export function resolveWindowsTarExecutable(env: NodeJS.ProcessEnv = process.env): string {
+  const systemRoot = env.SystemRoot?.trim() || env.WINDIR?.trim() || "C:\\Windows";
+  return path.win32.join(systemRoot, "System32", "tar.exe");
+}
+
 export function createPowerShellExtractionCommand(archive: string, destination: string): string {
   const escapedArchive = escapePowerShellLiteral(archive);
   const escapedDestination = escapePowerShellLiteral(destination);
   return `\$extract = Join-Path '${escapedDestination}' 'extract'; Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath \$extract -Force; \$runtime = Get-ChildItem -LiteralPath \$extract -Directory | Select-Object -First 1; Move-Item -Path (Join-Path \$runtime.FullName '*') -Destination '${escapedDestination}' -Force; Remove-Item -LiteralPath \$extract -Recurse -Force`;
+}
+
+export async function extractWindowsZipArchive(
+  archive: string,
+  destination: string,
+  options: {
+    readonly execute?: (file: string, args: readonly string[], execOptions: { readonly windowsHide: boolean }) => Promise<unknown>;
+    readonly exists?: (target: string) => Promise<boolean>;
+    readonly cleanupPartial?: (destination: string, archive: string) => Promise<void>;
+    readonly env?: NodeJS.ProcessEnv;
+  } = {},
+): Promise<void> {
+  const run = options.execute ?? ((file, args, execOptions) => promisify(execFile)(file, [...args], { ...execOptions, windowsHide: true }));
+  const exists = options.exists ?? (async (target) => {
+    try { await stat(target); return true; } catch { return false; }
+  });
+  const tarExecutable = resolveWindowsTarExecutable(options.env);
+  try {
+    await run(tarExecutable, ["-xf", archive, "-C", destination, "--strip-components=1"], { windowsHide: true });
+    if (await exists(path.join(destination, "node.exe"))) return;
+  } catch {
+    // Windows 내장 bsdtar(tar.exe)이 없거나 실패하면 부분 추출 잔여물을 비우고 PowerShell로 폴백한다.
+  }
+  await (options.cleanupPartial ?? cleanPartialExtraction)(destination, archive);
+  await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", createPowerShellExtractionCommand(archive, destination)], { windowsHide: true });
 }
 
 export function createNodeBootstrapDependencies(): NodeBootstrapDependencies {
@@ -175,10 +205,21 @@ async function download(url: string, destination: string): Promise<void> {
   await writeFile(destination, new Uint8Array(await response.arrayBuffer()));
 }
 
+async function cleanPartialExtraction(destination: string, archive: string): Promise<void> {
+  const resolvedArchive = path.resolve(archive);
+  let entries: string[];
+  try { entries = await readdir(destination); } catch { return; }
+  for (const entry of entries) {
+    const fullPath = path.resolve(destination, entry);
+    if (fullPath === resolvedArchive) continue;
+    await rm(fullPath, { force: true, recursive: true }).catch(() => {});
+  }
+}
+
 async function extract(archive: string, destination: string, platform: NodeJS.Platform): Promise<void> {
   const execute = promisify(execFile);
   if (archive.endsWith(".zip")) {
-    if (platform === "win32") await execute("powershell", ["-NoProfile", "-NonInteractive", "-Command", createPowerShellExtractionCommand(archive, destination)], { windowsHide: true });
+    if (platform === "win32") await extractWindowsZipArchive(archive, destination);
     else await execute("unzip", ["-q", archive, "-d", destination], { windowsHide: true });
     return;
   }

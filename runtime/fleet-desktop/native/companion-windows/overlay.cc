@@ -97,14 +97,26 @@ bool IsOtherAppFullScreen() {
   for (const wchar_t* shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"}) {
     if (wcscmp(name, shell) == 0) return false;
   }
+  const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+  // A maximized standard window covers nearly the whole monitor when the taskbar
+  // auto-hides, whereas genuine fullscreen (F11, video, game) strips caption/frame.
+  const bool maximizedNormalWindow =
+      IsZoomed(window) != 0 &&
+      ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME) != 0);
   QUERY_USER_NOTIFICATION_STATE state;
-  if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
-      (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)) {
-    return true;
+  if (SUCCEEDED(SHQueryUserNotificationState(&state))) {
+    if (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE) {
+      return true;
+    }
+    if (state == QUNS_BUSY && !maximizedNormalWindow) {
+      return true;
+    }
   }
+  if (maximizedNormalWindow) return false;
   RECT rect;
   MONITORINFO monitor = {sizeof(monitor)};
-  if (!GetWindowRect(window, &rect) ||
+  if ((FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) &&
+       !GetWindowRect(window, &rect)) ||
       !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
     return false;
   }

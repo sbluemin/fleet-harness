@@ -204,14 +204,22 @@ describe("desktop lifecycle", () => {
     };
     installApplicationMenu(darwinMenu as never, actions, "darwin");
     const windowMenu = darwinTemplate.find((item) => item.role === "windowMenu");
-    const darwinClose = Array.isArray(windowMenu?.submenu)
-      ? windowMenu.submenu.find((item) => item.role === "close")
-      : undefined;
+    const windowSub = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
+    const darwinMinimize = windowSub.find((item) => item.role === "minimize");
+    expect(darwinMinimize).toBeDefined();
+    expect(darwinMinimize?.enabled).not.toBe(false);
+    expect(darwinMinimize?.click).toBeUndefined();
+    const darwinClose = windowSub.find((item) => item.role === "close");
     expect(darwinClose).toBeDefined();
     expect(darwinClose?.enabled).not.toBe(false);
     expect(darwinClose?.click).toBeUndefined();
     const appMenu = darwinTemplate.find((item) => item.role === "appMenu");
-    expect(Array.isArray(appMenu?.submenu) && appMenu.submenu.some((item) => item.role === "quit")).toBe(true);
+    const appSub = Array.isArray(appMenu?.submenu) ? appMenu.submenu : [];
+    for (const role of ["hide", "hideOthers", "unhide", "quit"] as const) {
+      const item = appSub.find((entry) => entry.role === role);
+      expect(item).toBeDefined();
+      expect(item?.enabled).not.toBe(false);
+    }
 
     let winTemplate: MenuItemConstructorOptions[] = [];
     const winMenu = {

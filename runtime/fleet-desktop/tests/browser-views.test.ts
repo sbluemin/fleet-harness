@@ -12,6 +12,7 @@ import { createHiddenBrowserParkingHost, parkedNativeBounds } from "../src/shell
 import { describe, expect, it, vi } from "vitest";
 
 import { createDesktopBrowserViews, type PageHost } from "../src/browser-views.js";
+import { matchBrowserShortcut, nextBrowserZoomFactor, resolveCloseTabShortcut, type BrowserShortcutCommand } from "../src/browser-shortcuts.js";
 import { webRequestUrlMatches } from "./web-request-match.js";
 
 describe("browser profile history storage boundary", () => {
@@ -1893,5 +1894,197 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     expect(cdpShots).toBe(1);
 
     views.stop();
+  });
+
+  it("routes human browser shortcuts without hijacking agent CDP keys on unlocked or locked tabs, and blocks human mutations on agent-locked tabs", async () => {
+    const ORIGIN = "http://127.0.0.1:43123";
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; contents: EventEmitter }> = [];
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const relays: DesktopBrowserRelay[] = [];
+    const lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "shortcut-epoch",
+      shortcuts: ["Mod+KeyK"],
+      views: [{ ...view("tab-1"), visible: true }],
+      commands: [],
+    };
+    const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      if (url.pathname === DESKTOP_BROWSER_PATH) return new Response(JSON.stringify(lifetime), { status: 200 });
+      if (url.pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller); } }), { status: 200 });
+      }
+      if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) {
+        if (typeof init?.body === "string") relays.push(JSON.parse(init.body) as DesktopBrowserRelay);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${url.pathname}`);
+    });
+
+    let locked = false;
+    let nowMs = 10_000;
+    let zoomFactor = 1.0;
+    const reloadSpy = vi.fn();
+    const consoleSendInput = vi.fn();
+    const consoleFocus = vi.fn();
+    const fakeConsole = { isDestroyed: () => false, focus: consoleFocus, sendInputEvent: consoleSendInput } as never;
+    const receivedCommands: BrowserShortcutCommand[] = [];
+
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => fakeConsole,
+      surface: {
+        apply: vi.fn(),
+        target: () => ({ host: shell, page: { x: 0, y: 52, width: 1200, height: 748 } }),
+        lastPage: () => null,
+        inputLocked: () => locked,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: (partition) => {
+        const page = fakeView(partition, created);
+        Object.assign(page.webContents, {
+          getZoomFactor: () => zoomFactor,
+          setZoomFactor: (next: number) => { zoomFactor = next; },
+          reload: reloadSpy,
+          reloadIgnoringCache: reloadSpy,
+        });
+        return page;
+      },
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      now: () => nowMs,
+      fetch: fetch as typeof globalThis.fetch,
+      onBrowserShortcut: (cmd) => {
+        receivedCommands.push(cmd);
+        return true;
+      },
+    });
+
+    const isMac = process.platform === "darwin";
+    const modKey = (code: string, key = "") => ({
+      type: "keyDown",
+      code,
+      key,
+      isAutoRepeat: false,
+      meta: isMac,
+      control: !isMac,
+      alt: false,
+      shift: false,
+    });
+    const emitBeforeInput = (input: ReturnType<typeof modKey>) => {
+      const preventDefault = vi.fn();
+      created[0]!.contents.emit("before-input-event", { preventDefault }, input);
+      return preventDefault;
+    };
+
+    try {
+      await views.start(ORIGIN);
+      await vi.waitFor(() => expect(created).toHaveLength(1));
+
+      // 1. Human browser shortcuts route to onBrowserShortcut and preventDefault; registered Console shortcuts still forward to Console.
+      expect(emitBeforeInput(modKey("KeyR", "r"))).toHaveBeenCalledOnce();
+      expect(emitBeforeInput(modKey("Equal", "="))).toHaveBeenCalledOnce();
+      expect(emitBeforeInput(modKey("KeyW", "w"))).toHaveBeenCalledOnce();
+      expect(emitBeforeInput(modKey("KeyF", "f"))).toHaveBeenCalledOnce();
+      expect(receivedCommands.map((c) => c.kind)).toEqual(["reload", "zoom-in", "close-tab", "find-in-page"]);
+      expect(consoleSendInput).not.toHaveBeenCalled();
+
+      expect(emitBeforeInput(modKey("KeyK", "k"))).toHaveBeenCalledOnce();
+      expect(consoleFocus).toHaveBeenCalledOnce();
+      expect(consoleSendInput).toHaveBeenCalledTimes(2);
+
+      // 2. Agent CDP keys (Ctrl/Cmd+F, Ctrl/Cmd+W) pass straight to the page WITHOUT hijacking — EVEN on an unlocked tab!
+      const encoder = new TextEncoder();
+      const pushDelta = (delta: DesktopBrowserCommandsDelta) => {
+        streams[0]!.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify(delta)}\n\n`));
+      };
+      receivedCommands.length = 0;
+      pushDelta({
+        generation: 2,
+        epoch: "shortcut-epoch",
+        commands: [
+          { id: 10, viewId: "tab-1", method: "Input.dispatchKeyEvent", params: { type: "rawKeyDown", code: "KeyF", key: "f" } },
+          { id: 11, viewId: "tab-1", method: "Input.dispatchKeyEvent", params: { type: "rawKeyDown", code: "KeyW", key: "w" } },
+        ],
+      });
+      await vi.waitFor(() => expect(relays.flatMap((r) => r.results ?? []).some((r) => r.id === 11)).toBe(true));
+      expect(views.isVisiblePageAgentKeyActive?.()).toBe(true);
+      expect(emitBeforeInput(modKey("KeyF", "f"))).not.toHaveBeenCalled();
+      expect(emitBeforeInput(modKey("KeyW", "w"))).not.toHaveBeenCalled();
+      expect(receivedCommands).toEqual([]);
+
+      // 3. After guard window expires, page zoom works when unlocked and is blocked when agent-locked.
+      nowMs += 1_000;
+      expect(views.isVisiblePageAgentKeyActive?.()).toBe(false);
+      expect(views.zoomVisiblePage?.("in")).toBe(true);
+      expect(zoomFactor).toBe(nextBrowserZoomFactor(1.0, "in"));
+      expect(views.zoomVisiblePage?.("reset")).toBe(true);
+      expect(zoomFactor).toBe(1.0);
+
+      locked = true;
+      expect(views.zoomVisiblePage?.("in")).toBe(false);
+      expect(zoomFactor).toBe(1.0);
+      expect(views.reloadVisiblePage?.(false)).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+      // Plain human key on locked tab is blocked, while agent-dispatched key still passes through.
+      expect(emitBeforeInput({ type: "keyDown", code: "KeyA", key: "a", isAutoRepeat: false, meta: false, control: false, alt: false, shift: false })).toHaveBeenCalledOnce();
+
+      // 4. Platform shortcut matching (Mac & Windows) and close-tab protection for agent-operated tabs.
+      expect(matchBrowserShortcut({ type: "keyDown", code: "F5", key: "F5", meta: false, control: false, alt: false, shift: false }, "win32")).toEqual({ kind: "reload" });
+      expect(matchBrowserShortcut({ type: "keyDown", code: "KeyL", key: "ㅣ", meta: true, control: false, alt: false, shift: false }, "darwin")).toEqual({ kind: "focus-address" });
+      const baseChrome = {
+        browserId: "global",
+        available: true,
+        profile: null,
+        defaultProfile: null,
+        driving: false,
+        reason: null,
+        viewport: { preset: "responsive" as const, width: 0, height: 0, setBy: null },
+      };
+      expect(
+        resolveCloseTabShortcut({
+          spaceId: "default",
+          viewOnly: null,
+          control: { holder: "agent", spaceId: "default", reason: null, targetScope: "current-tab", pointer: null },
+          chrome: {
+            ...baseChrome,
+            driving: true,
+            activeTabId: "tab-agent",
+            tabs: [{ id: "tab-agent", spaceId: "default", url: "https://example.com", title: "Example", favicon: null, loading: false, canGoBack: false, canGoForward: false }],
+            spaces: [{ id: "default", kind: "default", label: "Default", driving: true, control: "agent", agentTabIds: ["tab-agent"], viewportPreset: "responsive" }],
+          },
+        }),
+      ).toEqual({ kind: "blocked" });
+      expect(
+        resolveCloseTabShortcut({
+          spaceId: "default",
+          viewOnly: null,
+          control: null,
+          chrome: {
+            ...baseChrome,
+            activeTabId: "tab-user",
+            tabs: [{ id: "tab-user", spaceId: "default", url: "https://example.com", title: "Example", favicon: null, loading: false, canGoBack: false, canGoForward: false }],
+            spaces: [{ id: "default", kind: "default", label: "Default", driving: false, agentTabIds: [], viewportPreset: "responsive" }],
+          },
+        }),
+      ).toEqual({ kind: "close-tab", tabId: "tab-user" });
+      expect(
+        resolveCloseTabShortcut({
+          spaceId: "default",
+          viewOnly: null,
+          control: null,
+          chrome: {
+            ...baseChrome,
+            activeTabId: null,
+            tabs: [],
+            spaces: [{ id: "default", kind: "default", label: "Default", driving: false, agentTabIds: [], viewportPreset: "responsive" }],
+          },
+        }),
+      ).toEqual({ kind: "close-window" });
+    } finally {
+      views.stop();
+    }
   });
 });
