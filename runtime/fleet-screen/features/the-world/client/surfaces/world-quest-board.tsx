@@ -1016,16 +1016,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                           <span>{t("theWorld.questBoard.reviewHeading")}</span>
                           <span className="the-world-qb-section-count">{scopedReviewMissions.length}</span>
                         </h3>
-                        {onOpenObjectiveDetail ? (
-                          <p className="the-world-qb-console-hint" data-testid="world-quest-console-return-hint">
-                            <span>{t("theWorld.questBoard.consoleReturnHintReviewPrimary")}</span>
-                            <span className="the-world-qb-console-hint-sep" aria-hidden="true">·</span>
-                            <span className="the-world-qb-console-hint-stay">
-                              <WorldIcon name="portalExit" size={11} tone="cerulean" />
-                              <span>{t("theWorld.questBoard.consoleReturnHintStay")}</span>
-                            </span>
-                          </p>
-                        ) : null}
                         <div className="the-world-qb-stack">
                           {scopedReviewMissions.map((m) => renderMissionCard(m, "review"))}
                         </div>
@@ -1082,17 +1072,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   className="the-world-qb-section"
                   data-testid={`world-quest-active-section-${effectiveActiveOpsView}`}
                 >
-                  {onOpenObjectiveDetail
-                    && (effectiveActiveOpsView === "running" ? runningMissions.length : dormantMissions.length) > 0 ? (
-                    <p className="the-world-qb-console-hint" data-testid="world-quest-console-return-hint">
-                      <span>{t("theWorld.questBoard.consoleReturnHintActivePrimary")}</span>
-                      <span className="the-world-qb-console-hint-sep" aria-hidden="true">·</span>
-                      <span className="the-world-qb-console-hint-stay">
-                        <WorldIcon name="portalExit" size={11} tone="cerulean" />
-                        <span>{t("theWorld.questBoard.consoleReturnHintStay")}</span>
-                      </span>
-                    </p>
-                  ) : null}
                   {effectiveActiveOpsView === "running" ? (
                     runningMissions.length > 0 ? (
                       <div className="the-world-qb-stack">

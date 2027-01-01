@@ -1822,26 +1822,6 @@ export const WorldHud = memo(function WorldHud({
               <WorldIcon name="music" size={13} tone={store.bgmEnabled ? "amber" : "inherit"} />
             </button>
 
-            {canStep || onToggleCinemaPaused ? (
-              <>
-                <span className="the-world-cinema-sep" aria-hidden="true" />
-                <span className="the-world-cinema-hints">
-                  {canStep ? (
-                    <span className="the-world-cinema-hint">
-                      <kbd className="the-world-keycap">←/→</kbd>
-                      <span>{t("theWorld.cinema.hintSwitch")}</span>
-                    </span>
-                  ) : null}
-                  {onToggleCinemaPaused ? (
-                    <span className="the-world-cinema-hint">
-                      <kbd className="the-world-keycap">Space</kbd>
-                      <span>{t("theWorld.cinema.hintPin")}</span>
-                    </span>
-                  ) : null}
-                </span>
-              </>
-            ) : null}
-
             <span className="the-world-cinema-sep" aria-hidden="true" />
 
             <button

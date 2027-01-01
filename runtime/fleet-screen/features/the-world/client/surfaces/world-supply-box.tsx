@@ -44,6 +44,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   const t = getWorldT(locale);
   const panel = useRef<HTMLElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const [oddsOpen, setOddsOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<WorldBoxReceipt | null>(null);
@@ -78,6 +79,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   }
 
   function showOdds() {
+    setOddsOpen(true);
     setReceipt(null);
     setUnconfirmed(null);
     setError("");
@@ -115,7 +117,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   return (
     <div className="the-world-panel-backdrop" ref={backdrop}
       onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-      <section className="the-world-panel the-world-supply" ref={panel} role="dialog"
+      <section className="the-world-panel the-world-supply" ref={panel} role="dialog" data-compact={!result && !oddsOpen}
         aria-modal="true" aria-label={t("theWorld.supply.title")} data-reduced={reducedMotion}>
         <div className="the-world-crest" aria-hidden="true" />
         <header>
@@ -131,6 +133,12 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
             <strong aria-live="polite">{result
               ? t("theWorld.supply.opened", { count: result.count })
               : t("theWorld.supply.waiting", { count })}</strong>
+            {!result && (
+              <button type="button" aria-expanded={oddsOpen} onClick={() => setOddsOpen(visible => !visible)}>
+                {t(oddsOpen ? "theWorld.supply.hideOdds" : "theWorld.supply.showOdds")}
+                <span aria-hidden="true">{oddsOpen ? "▴" : "▾"}</span>
+              </button>
+            )}
             {result && <>
               <span>{t("theWorld.supply.remaining", { count })}</span>
               <dl className="the-world-supply-totals">
@@ -152,7 +160,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
                 </div>
               )}
             </div>
-          ) : (
+          ) : oddsOpen ? (
             <div className="the-world-supply-list">
               <h3>{t("theWorld.supply.materials")}
                 <small>{t("theWorld.supply.materialOdds", { chance: chance(WORLD_BOX_MATERIALS.length) })}</small>
@@ -166,7 +174,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
               </>}
               <p>{t("theWorld.supply.repeat")}</p>
             </div>
-          )}
+          ) : null}
         </div>
         {error && !result && <p role="alert">{error}</p>}
         <footer>

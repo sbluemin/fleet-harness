@@ -88,7 +88,7 @@ export const STONE_SKIP_COPY = {
   closeButton: { ko: "그만하기", en: "Done" },
   hintKey: { ko: "가운데 빛나는 구간에서 Space 또는 버튼으로 던지세요", en: "Press Space or Throw in the sweet spot" },
   newRecordBadge: { ko: "새 최고 기록!", en: "New Personal Best!" },
-  saveRejected: { ko: "기록 칸이 가득 차 새 기록을 저장하지 못했어요", en: "Record slots are full; couldn't save new best" },
+  saveRejected: { ko: "최고 기록을 저장하지 못했어요.", en: "Couldn’t save your new best." },
   gradePerfect: { ko: "완벽한 각도!", en: "Perfect flick!" },
   gradeGood: { ko: "경쾌한 물결!", en: "Clean skip!" },
   gradeSoft: { ko: "살짝 퐁당", en: "Soft splash" },
