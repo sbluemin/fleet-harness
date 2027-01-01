@@ -10,6 +10,8 @@ import { DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WIN
 export interface SecureWindowOptions {
   readonly iconPath: string;
   readonly platform?: NodeJS.Platform;
+  /** 지난 실행에 기억해 둔 창 자리와 크기. 없으면 기본 크기로 뜬다. */
+  readonly bounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
   /** 지난 실행에 기억해 둔 사용자 테마. 없으면 다크 기본값으로 뜬다. */
   readonly backgroundColor?: string;
   readonly titleBarOverlay?: { readonly color: string; readonly symbolColor: string; readonly height: number };
@@ -126,8 +128,17 @@ function secureShellWindowOptions(options: SecureWindowOptions): BaseWindowConst
     title: DESKTOP_WINDOW_TITLE,
     icon: options.iconPath,
     backgroundColor: options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR,
-    width: DEFAULT_WINDOW_WIDTH,
-    height: DEFAULT_WINDOW_HEIGHT,
+    ...(options.bounds
+      ? {
+          x: options.bounds.x,
+          y: options.bounds.y,
+          width: options.bounds.width,
+          height: options.bounds.height,
+        }
+      : {
+          width: DEFAULT_WINDOW_WIDTH,
+          height: DEFAULT_WINDOW_HEIGHT,
+        }),
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     // 두 플랫폼 모두 첫 기하는 Console 테마 스냅샷이 오면 그 값(chrome.band·titleBarOverlay)으로 바뀐다.

@@ -354,6 +354,7 @@ function darwinConsoleActions(actions: ApplicationMenuActions, labels: NativeMen
     consoleAction(labels.zoomOut, "Command+-", actions.zoomOut, actions),
     consoleAction(labels.zoomOut, "Command+numsub", actions.zoomOut, actions, true),
     consoleAction(labels.actualSize, "Command+0", actions.actualSize, actions),
+    consoleAction(labels.actualSize, "Command+num0", actions.actualSize, actions, true),
   ];
 }
 
@@ -368,6 +369,7 @@ function nonDarwinConsoleActions(actions: ApplicationMenuActions, labels: Native
     consoleAction(labels.zoomOut, "Ctrl+-", actions.zoomOut, actions),
     consoleAction(labels.zoomOut, "Ctrl+numsub", actions.zoomOut, actions),
     consoleAction(labels.actualSize, "Ctrl+0", actions.actualSize, actions),
+    consoleAction(labels.actualSize, "Ctrl+num0", actions.actualSize, actions),
   ];
 }
 

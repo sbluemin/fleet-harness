@@ -31,6 +31,20 @@ export interface ManagedBrowserHost {
   setStreamJpegFallback(origin: string, viewId: string, options: BrowserStreamJpegFallbackOptions | null): void;
   /** 1:1 확대 팬 중 투명 오버레이가 받은 포인터·휠 입력을 관리 출처의 표시 뷰로 전달한다. */
   dispatchPanInput(origin: string, input: Omit<ChromeViewportPanInput, "surface">): void;
+  /** 관리 출처의 표시 중인 네이티브 페이지 배율을 조정한다. */
+  zoomVisiblePage(origin: string, direction: "in" | "out" | "reset"): boolean;
+  /** 관리 출처의 표시 중인 네이티브 페이지를 새로고침한다. */
+  reloadVisiblePage(origin: string, ignoreCache?: boolean): boolean;
+  /** 관리 출처의 표시 중인 네이티브 페이지에서 페이지 내 찾기를 실행한다. */
+  findInVisiblePage(
+    origin: string,
+    text: string,
+    options?: { readonly forward?: boolean; readonly findNext?: boolean },
+  ): Promise<{ readonly activeMatchOrdinal: number; readonly matches: number } | null>;
+  /** 관리 출처의 표시 중인 네이티브 페이지 찾기 강조 표시를 지운다. */
+  stopFindInVisiblePage(origin: string): void;
+  /** 관리 출처의 표시 중인 네이티브 페이지에 에이전트가 방금 키를 주입 중인지 확인한다. */
+  isVisiblePageAgentKeyActive(origin: string): boolean;
   stopAll(): void;
 }
 
@@ -113,6 +127,21 @@ export function createManagedBrowserHost(deps: ManagedBrowserHostDeps): ManagedB
     },
     dispatchPanInput(origin, input) {
       forOrigin(origin)?.dispatchPanInput?.(input);
+    },
+    zoomVisiblePage(origin, direction) {
+      return forOrigin(origin)?.zoomVisiblePage?.(direction) ?? false;
+    },
+    reloadVisiblePage(origin, ignoreCache) {
+      return forOrigin(origin)?.reloadVisiblePage?.(ignoreCache) ?? false;
+    },
+    async findInVisiblePage(origin, text, options) {
+      return (await forOrigin(origin)?.findInVisiblePage?.(text, options)) ?? null;
+    },
+    stopFindInVisiblePage(origin) {
+      forOrigin(origin)?.stopFindInVisiblePage?.();
+    },
+    isVisiblePageAgentKeyActive(origin) {
+      return forOrigin(origin)?.isVisiblePageAgentKeyActive?.() ?? false;
     },
     stopAll() {
       epoch += 1;

@@ -46,6 +46,20 @@ export interface BrowserStripStore {
   save(prefs: BrowserStripPrefs): void;
 }
 
+/** 독립 플릿 브라우저 창의 마지막 자리와 크기. */
+export interface SavedBrowserWindowBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly maximized?: boolean;
+}
+
+export interface BrowserWindowBoundsStore {
+  load(): SavedBrowserWindowBounds | null;
+  save(bounds: SavedBrowserWindowBounds): void;
+}
+
 /** 원격 브라우저 시청 스트리밍 화질 — 이 기계의 선호다. */
 export interface BrowserViewerStore {
   load(): ViewerCaptureQuality;
@@ -92,6 +106,7 @@ export interface CompanionStateStore {
 export interface DesktopState {
   readonly zoom: ZoomState;
   readonly browserStrip: BrowserStripStore;
+  readonly browserWindowBounds: BrowserWindowBoundsStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
   readonly companion: CompanionStateStore;
@@ -105,6 +120,7 @@ export function clampZoomLevel(zoomLevel: number): number {
 interface PersistedDesktopState {
   zoomLevel?: number;
   browserStrip?: BrowserStripPrefs;
+  browserWindowBounds?: SavedBrowserWindowBounds;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
   companion?: CompanionPrefs;
@@ -124,6 +140,8 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       if (typeof record.zoomLevel === "number") state.zoomLevel = record.zoomLevel;
       const browserStrip = parseBrowserStrip(record.browserStrip);
       if (browserStrip) state.browserStrip = browserStrip;
+      const browserWindowBounds = parseBrowserWindowBounds(record.browserWindowBounds);
+      if (browserWindowBounds) state.browserWindowBounds = browserWindowBounds;
       if (isViewerCaptureQuality(record.viewerQuality)) state.viewerQuality = record.viewerQuality;
       if (typeof record.locale === "string" && record.locale.length <= 32 && LOCALE_PATTERN.test(record.locale)) {
         state.locale = record.locale;
@@ -154,6 +172,13 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     browserStrip: {
       load: () => read().browserStrip ?? null,
       save: (prefs) => write({ browserStrip: { pinned: prefs.pinned, orientation: prefs.orientation, autoExpand: prefs.autoExpand } }),
+    },
+    browserWindowBounds: {
+      load: () => read().browserWindowBounds ?? null,
+      save: (bounds) => {
+        const sanitized = parseBrowserWindowBounds(bounds);
+        if (sanitized) write({ browserWindowBounds: sanitized });
+      },
     },
     browserViewer: {
       load: () => read().viewerQuality ?? "balanced",
@@ -256,6 +281,21 @@ function parseBrowserStrip(value: unknown): BrowserStripPrefs | null {
   const { pinned, orientation, autoExpand } = value as Record<string, unknown>;
   if (typeof pinned !== "boolean" || typeof autoExpand !== "boolean" || (orientation !== "vertical" && orientation !== "horizontal")) return null;
   return { pinned, orientation, autoExpand };
+}
+
+function parseBrowserWindowBounds(value: unknown): SavedBrowserWindowBounds | null {
+  if (!isRecord(value)) return null;
+  const { x, y, width, height, maximized } = value;
+  if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(width) || !isFiniteNumber(height)) return null;
+  if (width <= 0 || height <= 0) return null;
+  if (maximized !== undefined && typeof maximized !== "boolean") return null;
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+    ...(maximized ? { maximized: true } : {}),
+  };
 }
 
 function isFiniteNumber(value: unknown): value is number {

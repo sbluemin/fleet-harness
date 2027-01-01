@@ -297,6 +297,7 @@ type NonMainActionName =
   | "companion.reportAnchor";
 type NonMainEventTopic =
   | "chrome.presenceEvent"
+  | "chrome.command"
   | "companion.displayChanged"
   | "companion.appearanceInvalidated"
   | "companion.pointerChanged"

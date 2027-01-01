@@ -8,7 +8,7 @@
 
 import type { PopupLayerSlot } from "@fleet-console/screen/slots";
 
-import type { ChromeBridgeClient, ChromeImportSources, ChromeSnapshot } from "../../bridge/chrome.js";
+import type { ChromeBridgeClient, ChromeImportSources, ChromeSnapshot, ChromeWindowCommand } from "../../bridge/chrome.js";
 import type { ChromePopupPool } from "../slots/popups.js";
 import type { RemoteFrameMeta, RemoteFramePacket, RemoteFrameSource } from "./remote-input.js";
 import type {
@@ -71,6 +71,8 @@ export interface MountBrowserChromeDeps {
   readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
   /** Optional observer hook for popover state changes (useful in tests and preview). */
   readonly onPopoverChange?: (popover: ChromePopoverRequest | null) => void;
+  /** Subscribe to detached browser window shortcut commands (`focus-address`, `find-in-page`, `new-tab`, etc.). */
+  readonly subscribeCommand?: (listener: (command: ChromeWindowCommand) => void) => () => void;
 }
 
 export interface BrowserChromeHandle {

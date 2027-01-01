@@ -501,4 +501,102 @@ describe("Detached browser window entry (browser-window.html)", () => {
       args: { surface, active: false },
     });
   });
+
+  it("handles detached chrome commands (focus-address, find-in-page, new-tab) and clears find highlights on Escape", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const surface = { connectionId: "home", surfaceId: "global" };
+    const fake = createMemoryDetachedBrowserWindowBridge({
+      platform: "win32",
+      surface,
+      locale: "en",
+      theme: "dark",
+      initialSnapshot: {
+        ...createInitialDetachedChromeSnapshot(createMemoryDetachedBrowserWindowBridge({ surface }).bridge.bootstrap),
+        chrome: {
+          browserId: "global",
+          available: true,
+          profile: null,
+          defaultProfile: null,
+          driving: false,
+          reason: null,
+          viewport: { preset: "responsive", width: 0, height: 0, setBy: null },
+          activeTabId: "tab-1",
+          tabs: [
+            {
+              id: "tab-1",
+              spaceId: "default",
+              url: "https://example.com",
+              title: "Example",
+              favicon: null,
+              loading: false,
+              canGoBack: false,
+              canGoForward: false,
+            },
+          ],
+          spaces: [{ id: "default", kind: "default", label: "Default", driving: false, agentTabIds: [], viewportPreset: "responsive" }],
+        },
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const rafCtrl = createManualRafController();
+
+    let handle!: ReturnType<typeof mountDetachedBrowserWindow>;
+    try {
+      await act(async () => {
+        handle = mountDetachedBrowserWindow(host, fake.bridge, {
+          requestAnimationFrame: rafCtrl.requestAnimationFrame,
+          cancelAnimationFrame: rafCtrl.cancelAnimationFrame,
+        });
+      });
+
+      // 1. focus-address focuses the URL input.
+      await act(async () => {
+        fake.emitChromeCommand({ surface, command: "focus-address" });
+      });
+      const urlInput = host.querySelector<HTMLInputElement>(".fc-url-input");
+      expect(document.activeElement).toBe(urlInput);
+
+      // 2. find-in-page opens the find bar, searches via chrome.findInPage, and Escape closes + stops.
+      await act(async () => {
+        fake.emitChromeCommand({ surface, command: "find-in-page" });
+      });
+      const findInput = host.querySelector<HTMLInputElement>(".fc-find-input");
+      expect(findInput).not.toBeNull();
+      expect(document.activeElement).toBe(findInput);
+
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      await act(async () => {
+        setter?.call(findInput, "hello");
+        findInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(fake.calls).toContainEqual({
+        action: "chrome.findInPage",
+        args: { surface, action: "find", text: "hello", forward: true, findNext: false },
+      });
+
+      await act(async () => {
+        findInput!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(host.querySelector(".fc-find-bar")).toBeNull();
+      expect(fake.calls).toContainEqual({
+        action: "chrome.findInPage",
+        args: { surface, action: "stop" },
+      });
+
+      // 3. new-tab invokes chrome.newTab for this surface.
+      await act(async () => {
+        fake.emitChromeCommand({ surface, command: "new-tab" });
+      });
+      expect(fake.calls).toContainEqual({
+        action: "chrome.newTab",
+        args: { surface },
+      });
+    } finally {
+      await act(async () => {
+        handle?.unmount();
+      });
+      host.remove();
+    }
+  });
 });

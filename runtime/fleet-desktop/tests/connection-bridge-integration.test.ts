@@ -658,6 +658,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       .sort();
     expect(declaredActionsFromDomains).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((spec) => spec.name).sort());
     expect(Object.keys(DESKTOP_BRIDGE_EVENTS).sort()).toEqual([
+      "chrome.command",
       "chrome.presenceEvent",
       "chrome.snapshot",
       "companion.appearanceInvalidated",
@@ -705,6 +706,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.clearProfile",
       "chrome.closeTab",
       "chrome.deliverAttachment",
+      "chrome.findInPage",
       "chrome.importChromeProfile",
       "chrome.listImportSources",
       "chrome.navigate",
@@ -1411,9 +1413,21 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       event: "presence:activity",
       data: { v: 1, seq: 1, surface: "browser", target: "tab:tab-1:0", mode: "viewing" },
     });
+    await callAction("chrome.findInPage", {
+      surface: homeSurface,
+      action: "find",
+      text: "hello",
+      forward: true,
+      findNext: false,
+    });
     bridge.emit(
       "chrome.presenceEvent",
       { surface: homeSurface, kind: "state", state: "open" },
+      { windowId: "detached-1", surface: homeSurface },
+    );
+    bridge.emit(
+      "chrome.command",
+      { surface: homeSurface, command: "focus-address" },
       { windowId: "detached-1", surface: homeSurface },
     );
     await callAction("streamSender.reportCapabilities", {

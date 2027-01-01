@@ -485,7 +485,7 @@ export function TabStrip({
         className="fc-pad fc-pad-tail"
         style={{
           width: `${model.trailingPx}px`,
-          minWidth: `${Math.max(40, model.trailingPx)}px`,
+          minWidth: `${model.trailingPx + 40}px`,
         }}
         aria-hidden="true"
       />

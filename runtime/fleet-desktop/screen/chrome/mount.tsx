@@ -16,6 +16,7 @@ function ConnectedBrowserChrome({ deps }: { readonly deps: MountBrowserChromeDep
       remoteFrames={deps.remoteFrames}
       presenceLayer={deps.presenceLayer}
       onPopoverChange={deps.onPopoverChange}
+      subscribeCommand={deps.subscribeCommand}
     />
   );
 }

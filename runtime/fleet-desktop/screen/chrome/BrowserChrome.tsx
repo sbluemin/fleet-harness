@@ -18,13 +18,16 @@ import { PopupLayerProvider, usePopupLayer } from "@fleet-console/ui/popup-layer
 
 import type {
   ChromeBridgeClient,
+  ChromeFindInPageResult,
   ChromeInfoNotice,
   ChromeSnapshot,
   ChromeSuggestion,
   ChromeSuggestSettings,
+  ChromeWindowCommand,
 } from "../../bridge/chrome.js";
 import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { CrossSpaceHandoffBanner } from "./CrossSpaceHandoffBanner.js";
+import { FindBar, type FindBarHandle } from "./FindBar.js";
 import { createChromeTranslator } from "./messages.js";
 import {
   activeTabOf,
@@ -111,6 +114,7 @@ export interface BrowserChromeProps {
   readonly previewPromptDialog?: PageDialogView | null;
   readonly initialAnnotateMarks?: readonly AnnotateMark[];
   readonly initialAnnotateHover?: AnnotateElementInfo | null;
+  readonly subscribeCommand?: (listener: (command: ChromeWindowCommand) => void) => () => void;
 }
 
 interface BrowserChromeInnerProps extends BrowserChromeProps {
@@ -133,6 +137,7 @@ function BrowserChromeInner({
   previewPromptDialog = null,
   initialAnnotateMarks,
   initialAnnotateHover = null,
+  subscribeCommand,
   chromeRootEl,
   onChromeRootElement,
 }: BrowserChromeInnerProps): ReactElement {
@@ -159,6 +164,9 @@ function BrowserChromeInner({
   const [pageAreaSize, setPageAreaSize] = useState<PageAreaSize | null>(null);
   const [viewportPan, setViewportPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
   const [pendingNavKind, setPendingNavKind] = useState<PendingNavigationKind | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findResult, setFindResult] = useState<ChromeFindInPageResult | null>(null);
 
   const chromeRootRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -169,6 +177,12 @@ function BrowserChromeInner({
   const guardPillRef = useRef<HTMLDivElement | null>(null);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const submitApiRef = useRef<AddressBarSubmitHandle | null>(null);
+  const findBarRef = useRef<FindBarHandle | null>(null);
+  const findSeqRef = useRef(0);
+  const findOpenRef = useRef(false);
+  findOpenRef.current = findOpen;
+  const findQueryRef = useRef("");
+  findQueryRef.current = findQuery;
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestSeqRef = useRef(0);
@@ -504,6 +518,75 @@ function BrowserChromeInner({
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
 
+  const runFind = useCallback(
+    (text: string, options?: { readonly forward?: boolean; readonly findNext?: boolean }) => {
+      const seq = ++findSeqRef.current;
+      if (!text) {
+        setFindResult(null);
+        void Promise.resolve(actions.findInPage({ surface: state.surface, action: "stop" })).catch(() => undefined);
+        return;
+      }
+      void Promise.resolve(
+        actions.findInPage({
+          surface: state.surface,
+          action: "find",
+          text,
+          ...(options?.forward !== undefined ? { forward: options.forward } : {}),
+          ...(options?.findNext !== undefined ? { findNext: options.findNext } : {}),
+        }),
+      )
+        .then((res) => {
+          if (mountedRef.current && seq === findSeqRef.current) {
+            setFindResult(res ?? null);
+          }
+        })
+        .catch(() => {
+          if (mountedRef.current && seq === findSeqRef.current) {
+            setFindResult(null);
+          }
+        });
+    },
+    [actions, state.surface],
+  );
+
+  const closeFindBar = useCallback(() => {
+    findSeqRef.current += 1;
+    setFindOpen(false);
+    setFindResult(null);
+    void Promise.resolve(actions.findInPage({ surface: state.surface, action: "stop" })).catch(() => undefined);
+  }, [actions, state.surface]);
+
+  const handleFindQueryChange = useCallback(
+    (next: string) => {
+      setFindQuery(next);
+      runFind(next, { forward: true, findNext: false });
+    },
+    [runFind],
+  );
+
+  const handleFindStep = useCallback(
+    (forward: boolean) => {
+      const q = findQueryRef.current;
+      if (!q) return;
+      runFind(q, { forward, findNext: true });
+    },
+    [runFind],
+  );
+
+  // Close the find bar and clear highlights whenever the active tab/space changes or becomes locked/view-only.
+  const canUseFind = !viewing && !agentLocked && activeTab !== null;
+  const prevFindTabRef = useRef<string | null>(currentActiveTabId);
+  const prevFindSpaceRef = useRef<string>(state.spaceId);
+  useEffect(() => {
+    const tabChanged = prevFindTabRef.current !== currentActiveTabId;
+    const spaceChanged = prevFindSpaceRef.current !== state.spaceId;
+    prevFindTabRef.current = currentActiveTabId;
+    prevFindSpaceRef.current = state.spaceId;
+    if (findOpenRef.current && (!canUseFind || tabChanged || spaceChanged)) {
+      closeFindBar();
+    }
+  }, [canUseFind, currentActiveTabId, state.spaceId, closeFindBar]);
+
   // A create response and the active-tab snapshot can arrive in either order.
   // Only the renderer that requested this specific blank tab may take focus.
   const focusRequest = useRef(0);
@@ -543,6 +626,53 @@ function BrowserChromeInner({
       submitApiRef.current?.focusInput();
     }
   }, [focusTab, activeTab, state.spaceId, state.chrome?.available, viewLocked, agentLocked]);
+
+  useEffect(() => {
+    if (!subscribeCommand) return;
+    return subscribeCommand((command) => {
+      if (command === "focus-address") {
+        if (viewLocked || agentLocked || !state.chrome?.available) return;
+        handlePopoverChange(null);
+        submitApiRef.current?.focusInput();
+        return;
+      }
+      if (command === "find-in-page") {
+        if (!canUseFind) return;
+        handlePopoverChange(null);
+        if (findOpenRef.current) {
+          findBarRef.current?.focusInput();
+        } else {
+          setFindOpen(true);
+        }
+        if (findQueryRef.current.length > 0) {
+          runFind(findQueryRef.current, { forward: true, findNext: false });
+        }
+        return;
+      }
+      if (command === "find-next" || command === "find-prev") {
+        if (!canUseFind || !findOpenRef.current || findQueryRef.current.length === 0) return;
+        handleFindStep(command === "find-next");
+        return;
+      }
+      if (command === "new-tab") {
+        if (viewLocked || !state.chrome?.available || state.busy) return;
+        handlePopoverChange(null);
+        void tabActions.newTab({ surface: state.surface });
+      }
+    });
+  }, [
+    subscribeCommand,
+    viewLocked,
+    agentLocked,
+    canUseFind,
+    state.chrome?.available,
+    state.busy,
+    state.surface,
+    handlePopoverChange,
+    runFind,
+    handleFindStep,
+    tabActions,
+  ]);
 
   const controlActions = useMemo<ChromeBridgeClient>(() => ({
     ...actions,
@@ -778,6 +908,7 @@ function BrowserChromeInner({
     state.control?.targetScope ?? "",
     state.control?.targetTabId ?? "",
     crossSpaceHandoff?.spaceId ?? "",
+    findOpen && canUseFind ? "find" : "",
     incompleteBanner ? "incomplete" : "",
     toastRendered ? "toast" : "",
     flyoutRendered ? "flyout" : "",
@@ -846,6 +977,18 @@ function BrowserChromeInner({
     />
   );
 
+  const findBar = findOpen && canUseFind ? (
+    <FindBar
+      query={findQuery}
+      result={findResult}
+      t={t}
+      handleRef={findBarRef}
+      onQueryChange={handleFindQueryChange}
+      onStep={handleFindStep}
+      onClose={closeFindBar}
+    />
+  ) : null;
+
   const handoffBanner = crossSpaceHandoff && (
     <CrossSpaceHandoffBanner
       state={state}
@@ -895,6 +1038,7 @@ function BrowserChromeInner({
         <>
           {tabStrip}
           {addressBar}
+          {findBar}
           {incompleteBanner}
           {handoffBanner}
           {pageArea}
@@ -902,6 +1046,7 @@ function BrowserChromeInner({
       ) : (
         <>
           {addressBar}
+          {findBar}
           {incompleteBanner}
           {handoffBanner}
           <div className="fc-chrome-body">
