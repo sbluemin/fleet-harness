@@ -27,7 +27,9 @@ export const MAX_MEMORY_SOURCES = 10;
 export const MAX_MEMORY_TITLE = 80;
 export const MAX_MEMORY_DESCRIPTION = 200;
 export const MAX_MEMORY_BODY = 1_500;
-/** 턴마다 싣는 인덱스의 상한(UTF-8 바이트) — 넘으면 키만 남기고, 그래도 넘으면 갈래 요약으로 줄인다. */
+/** 정리가 원본 지시를 그대로 이어 붙인 How의 상한 — 새로 쓰는 글(MAX_MEMORY_BODY)보다 넉넉해야 묶음을 잘게 쪼개지 않는다. */
+export const MAX_MEMORY_JOINED_HOW = 2 * MAX_MEMORY_BODY;
+/** 턴마다 싣는 인덱스의 상한(UTF-8 바이트) — 원칙은 제목까지, 나머지는 키만 싣고 넘치면 나머지를 갈래 요약으로 줄인다. */
 export const MAX_MEMORY_INDEX_PROMPT = 4 * 1024;
 
 export interface MemoryStoredRecord {
@@ -245,6 +247,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     input: MemorySaveInput,
     timestamps?: Pick<MemoryEntry, "created" | "updated" | "verified">,
     source: MemoryChangeMeta["source"] = "normal",
+    principle = false,
   ): MemoryEntry => {
     const { branch, topic, slug } = parseMemoryParts(input.branch, input.topic, input.slug);
     const ref = refOf(branch, topic, slug);
@@ -258,6 +261,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     const entry: MemoryEntry = {
       ref, branch, topic, slug,
       title: input.title, description: input.description, why: input.why, how: input.how,
+      ...(principle ? { principle } : {}),
       sources: (input.sources ?? []).slice(0, MAX_MEMORY_SOURCES),
       links: checkLinks(commodoreId, ref, input.links) ?? [],
       created: timestamps?.created ?? at, updated: timestamps?.updated ?? at, verified: timestamps?.verified ?? at,
@@ -273,7 +277,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     inspect,
     inspectAll,
     save: (commodoreId, input) => save(commodoreId, input, undefined, "normal"),
-    copy: (commodoreId, entry) => save(commodoreId, entry, entry, "copy"),
+    copy: (commodoreId, entry) => save(commodoreId, entry, entry, "copy", entry.principle),
     update(commodoreId, ref, patch) {
       const currentRecord = inspect(commodoreId, ref);
       const current = currentRecord.entry;
@@ -475,6 +479,7 @@ export function serializeMemoryEntry(entry: MemoryEntry): string {
   return [
     "---",
     ...FRONTMATTER_KEYS.map((key) => `${key}: ${JSON.stringify(head[key])}`),
+    ...(entry.principle ? ["principle: true"] : []),
     "---",
     "",
     "## Why",
@@ -495,6 +500,7 @@ const headSchema = z.object({
   created: z.iso.datetime(),
   updated: z.iso.datetime(),
   verified: z.iso.datetime(),
+  principle: z.boolean().optional().catch(undefined),
 });
 
 export function parseMemoryStoredRecord(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryStoredRecord | null {
@@ -513,6 +519,7 @@ export function parseMemoryStoredRecord(raw: string, branch: MemoryBranch, topic
   if (!why || !how) return null;
   const entry: MemoryEntry = {
     ref: refOf(branch, topic, slug), branch, topic, slug,
+    ...(parsed.data.principle ? { principle: true } : {}),
     title: parsed.data.title, description: parsed.data.description, why, how,
     sources: parsed.data.sources,
     links: parsed.data.links.filter((link) => { try { parseMemoryRef(link); return true; } catch { return false; } }),
@@ -572,7 +579,7 @@ export function renderMemoryIndex(entries: readonly MemoryEntry[]): string {
     for (const topic of [...new Set(inBranch.map((entry) => entry.topic))]) {
       lines.push(`### ${topic}`);
       for (const entry of inBranch.filter((item) => item.topic === topic)) {
-        lines.push(`- [${entry.title.replace(/[\r\n]+/g, " ").replaceAll("]", ")")}](${entry.branch}/${encodeURI(entry.topic)}/${entry.slug}.md) — ${entry.description.replace(/[\r\n]+/g, " ")} (verified ${new Date(entry.verified).toISOString().slice(0, 10)})`);
+        lines.push(`- [${entry.title.replace(/[\r\n]+/g, " ").replaceAll("]", ")")}](${entry.branch}/${encodeURI(entry.topic)}/${entry.slug}.md) — ${entry.description.replace(/[\r\n]+/g, " ")} (${entry.principle ? "principle, " : ""}verified ${new Date(entry.verified).toISOString().slice(0, 10)})`);
       }
     }
     lines.push("");

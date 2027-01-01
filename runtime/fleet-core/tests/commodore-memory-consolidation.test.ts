@@ -143,8 +143,8 @@ function buildSynthetic66Entries(): MemoryEntry[] {
 }
 
 describe("commodore wake memory index budget", () => {
-  it("exposes all 66/66 synthetic entries under 4,096 UTF-8 bytes from MEMORY.md and preserves quiet/disk contracts", () => {
-    const entries = buildSynthetic66Entries();
+  it("lists principles with titles and the rest as keys under 4,096 UTF-8 bytes from MEMORY.md and preserves quiet/disk contracts", () => {
+    const entries = buildSynthetic66Entries().map((entry) => (Number(entry.slug.slice(-2)) % 6 === 0 ? { ...entry, principle: true } : entry));
     const diskIndex = renderMemoryIndex(entries);
     expect(Buffer.byteLength(diskIndex, "utf8")).toBeGreaterThan(20_000);
 
@@ -152,12 +152,13 @@ describe("commodore wake memory index budget", () => {
     const fromMarkdown = renderWakeMemoryNote(diskIndex);
     const fromEntries = renderWakeMemoryNote(entries);
     expect(fromMarkdown.text).toBe(fromEntries.text);
-    expect(fromMarkdown.tier).toBe("title_key");
+    expect(fromMarkdown.tier).toBe("principle_key");
     expect(fromMarkdown.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
     expect(fromMarkdown.exposedEntries).toBe(66);
     expect(fromMarkdown.exposedBranches).toEqual(["person", "theater", "lessons"]);
     for (const entry of entries) {
-      expect(fromMarkdown.text).toContain(`${entry.slug} ${entry.title}`);
+      expect(fromMarkdown.text).toContain(entry.slug);
+      expect(fromMarkdown.text.includes(`${entry.slug} ${entry.title}`)).toBe(entry.principle === true);
     }
     expect(memoryNote(diskIndex)).toBe(fromMarkdown.text);
     // 조용한 TaskForce 턴은 기존 104바이트 생략 문구를 그대로 유지한다.
@@ -165,7 +166,7 @@ describe("commodore wake memory index budget", () => {
     expect(Buffer.byteLength(QUIET_MEMORY_NOTE, "utf8")).toBe(104);
   });
 
-  it("degrades from title_key to key_only to branch_summary without cutting lines, surrogate pairs, or any non-empty branch", () => {
+  it("summarizes overflowing keys but keeps principle titles, without cutting lines, surrogate pairs, or any non-empty branch", () => {
     const many: MemoryEntry[] = [];
     for (let i = 0; i < 200; i += 1) {
       const branch = MEMORY_BRANCHES[i % MEMORY_BRANCHES.length]!;
@@ -210,10 +211,20 @@ describe("commodore wake memory index budget", () => {
       topic: `주제${idx % 6}`,
       slug: `entry-${idx + 1}`,
     }));
-    const tier2 = renderWakeMemoryNote(medium);
-    expect(tier2.tier).toBe("key_only");
-    expect(tier2.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
-    expect(tier2.exposedEntries).toBe(60);
+    const fitting = renderWakeMemoryNote(medium);
+    expect(fitting.tier).toBe("principle_key");
+    expect(fitting.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
+    expect(fitting.exposedEntries).toBe(60);
+
+    const withPrinciples = renderWakeMemoryNote(renderMemoryIndex(many.map((entry, i) => (i < 8 ? { ...entry, principle: true } : entry))));
+    expect(withPrinciples.tier).toBe("branch_summary");
+    expect(withPrinciples.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
+    for (const { slug, title } of many.slice(0, 8)) expect(withPrinciples.text).toContain(`${slug} ${title}`);
+    for (const branch of MEMORY_BRANCHES) expect(withPrinciples.text).toContain(`- ${branch} (48)`);
+
+    const allPrinciples = renderWakeMemoryNote(many.map((entry) => ({ ...entry, principle: true })));
+    expect(allPrinciples.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
+    for (const branch of MEMORY_BRANCHES) expect(allPrinciples.text).toContain(`- ${branch} (50)`);
   });
 });
 
@@ -321,7 +332,7 @@ describe("commodore memory consolidation without protection exclusions", () => {
           op: "merge",
           targetRef: target.entry.ref,
           sourceRefs: [dupSource.entry.ref],
-          patch: { title: "Desktop implementer + verifier pairing" },
+          patch: { title: "Desktop implementer + verifier pairing", principle: true },
           reason: "Semantic duplicate in crew/편성",
         },
         {
@@ -348,6 +359,9 @@ describe("commodore memory consolidation without protection exclusions", () => {
     // 병합 결과: sources·links 합집합 보존, confirmVerified 미지정이라 verified는 보수적 min(verified) 유지.
     const mergedNow = h.store.memory.read("c1", target.entry.ref);
     expect(mergedNow.title).toBe("Desktop implementer + verifier pairing");
+    expect(mergedNow.principle).toBe(true);
+    // 본문을 고쳐 쓰지 않은 병합은 원본 지시를 하나도 버리지 않는다.
+    expect(mergedNow.how).toBe([target.entry, dupSource.entry].map((entry) => `${entry.description}\n${entry.how}`).join("\n\n"));
     expect(mergedNow.sources.map((s) => s.objectiveId)).toEqual(["o1", "o2"]);
     expect(mergedNow.links).toEqual(["person/원칙/keep-thin", "theater/환경/env-flag"]);
     expect(mergedNow.verified).toBe(target.entry.verified);
