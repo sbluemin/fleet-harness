@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.396.1] - 2027-01-01
+
+### fleet-desktop
+
+#### Fixed
+- Fixed a memory leak when repeatedly moving Commodores between the sidebar and the desktop.
+
 ## [1.396.0] - 2027-01-01
 
 ### fleet-console

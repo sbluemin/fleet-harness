@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.396.1] - 2027-01-01
+
+### fleet-desktop
+
+#### Fixed
+- 사령관을 바탕화면에 꺼냈다 사이드바로 돌려보낼 때마다 메모리가 쌓이던 문제를 고쳤습니다.
+
 ## [1.396.0] - 2027-01-01
 
 ### fleet-console
