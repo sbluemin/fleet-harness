@@ -280,6 +280,27 @@ export function isOverHitTarget(
   });
 }
 
+/** 커서가 제독을 떠난 뒤에도 곁의 칩을 잠깐 남긴다. 몸에서 칩으로 건너가는 사이에는 뒤 앱이 커서를 받아 아무 알림도 오지 않는다. */
+const CHIPS_LINGER_MS = 450;
+
+/** `near`가 끝나도 커서가 `isOver`에 있는 동안과, 거기서 떠난 뒤 잠깐은 참으로 남는다. */
+function useLingering(near: boolean, isOver: () => boolean): boolean {
+  const [lingers, setLingers] = useState(near);
+  if (near && !lingers) setLingers(true);
+  const over = useRef(isOver);
+  over.current = isOver;
+  useEffect(() => {
+    if (near || !lingers) return undefined;
+    let left = performance.now();
+    const timer = window.setInterval(() => {
+      if (over.current()) left = performance.now();
+      else if (performance.now() - left >= CHIPS_LINGER_MS) setLingers(false);
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [lingers, near]);
+  return near || lingers;
+}
+
 /** 호스트나 운영체제가 움직임을 줄였는가. */
 export function useReducedMotion(reduced: boolean): boolean {
   const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -744,6 +765,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       window.clearInterval(timer);
     };
   }, [visible, props.onActorHitChange, contextMenu, waysOpen]);
+
+  const overChip = useRef(false);
+  const chipsNear = useLingering(isHoveringActor || waysOpen, () => {
+    const pointer = runtimeRef.current?.getPointer() ?? null;
+    // 호스트가 커서를 알려 주지 않는 화면에서는 몸 밖의 커서를 칩만 안다.
+    return pointer === null ? overChip.current : isOverHitTarget(surfaceRef.current, pointer, latestPropsRef.current.workArea, ".companion-admiral-chip[data-companion-hit]");
+  });
 
   const waysEnabled = visible && !flying && !isDraggingActor;
   useEffect(() => {
@@ -1679,7 +1707,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         <CompanionAdmiralChips
           shown={visible && !flying}
           open={props.openChips ?? NO_CHIPS}
-          near={isHoveringActor || waysOpen}
+          near={chipsNear}
           at={chipsAt(anchor)}
           actorX={anchor.x * toCss}
           areaWidth={bubbleArea.width * toCss}
@@ -1691,7 +1719,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
             if (connectionId) callbacks.onChip?.(id, { connectionId, anchor });
           }}
-          onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
+          onHover={(hovering) => {
+            overChip.current = hovering;
+            runtimeRef.current?.setBadgeHovering(hovering);
+          }}
         />
       )}
       {showsWords && anchor && talk.words && (

@@ -29,7 +29,7 @@ import { openMachines } from "../features/workbench/client/machines/open-machine
 import { getActiveStageViewId } from "../features/workbench/client/conversation/stage-view-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { mountScreen } from "../index.js";
-import type { CompanionChatHandle, CompanionChatTarget, CompanionDeskShape, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
+import type { CompanionChatHandle, CompanionChatTarget, CompanionDeskHost, CompanionDeskShape, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getServerConsoleState, openObjectiveSearch } from "../core/client/src/integration/store.js";
@@ -1909,9 +1909,11 @@ describe("mountScreen in a floating window", () => {
     const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
     const shapes: CompanionDeskShape[] = [];
     const desk = { left: true, center: false, right: false };
-    const away = (patch: Partial<typeof desk>) => {
-      Object.assign(desk, patch);
-      return target = { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, ...(target?.desk?.ask ? { ask: target.desk.ask } : {}) } };
+    const pins = { left: true, center: false, right: true };
+    const away = ({ pins: pinned, outside, ...patch }: Parameters<CompanionDeskHost["open"]>[0]) => {
+      Object.assign(pins, pinned);
+      Object.assign(desk, patch, outside ? { left: desk.left && pins.left, center: desk.center && pins.center, right: desk.right && pins.right } : {});
+      return target = { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, pins: { ...pins }, ...(outside ? { outside } : {}), ...(target?.desk?.ask ? { ask: target.desk.ask } : {}) } };
     };
     act(() => {
       handle = mountScreen(root, slots, {
@@ -1956,8 +1958,24 @@ describe("mountScreen in a floating window", () => {
     await settled(1);
     expect(desk.center).toBe(false);
 
+    // A pinned center lets presses outside through to the app behind. Its own handle still closes it.
+    act(() => { openCommodoreConversation(COMMODORE_A); });
+    await settled(2);
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-center-pin"]')!.click(); });
+    expect(pins).toEqual({ left: true, center: true, right: true });
+    expect(root.querySelector('[data-testid="desk-out"]')).toBeNull();
+    // Its buttons slide out from the corner. The place they come to rest takes the press, not the one they left.
+    const close = root.querySelector<HTMLElement>('[data-testid="desk-center-close"]')!;
+    act(() => { close.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); });
+    vi.spyOn(close, "getBoundingClientRect").mockReturnValue(new DOMRect(1_400, 30, 26, 26));
+    act(() => { close.dispatchEvent(Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "translate" })); });
+    expect(shapes.at(-1)!.rects).toContainEqual({ x: 1_400, y: 30, width: 26, height: 26 });
+    act(() => { close.click(); });
+    await settled(1);
+    act(() => { handle!.setTarget(away({ pins: { center: false } })); });
+
     // Flow asked for once from its chip does not come back under whatever the center shows next.
-    act(() => { handle!.setTarget(target = { ...away({ center: true }), desk: { ...desk, from: null, ask: { seq: 1, to: "flow", person: { connectionId: "home" } } } }); });
+    act(() => { handle!.setTarget(target = { ...away({ center: true }), desk: { ...desk, from: null, pins, ask: { seq: 1, to: "flow", person: { connectionId: "home" } } } }); });
     await settled(2);
     expect(isCommandBoardOpen()).toBe(true);
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
@@ -1971,9 +1989,10 @@ describe("mountScreen in a floating window", () => {
     const { connection } = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
     let desk = { left: false, center: false, right: true };
-    const show = (patch: Partial<typeof desk>, dismissed = false) => {
-      desk = { ...desk, ...patch };
-      return { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, ...(dismissed ? { dismissed } : {}) } };
+    const pins = { left: true, center: false, right: true };
+    const show = ({ outside, pins: _, ...patch }: Parameters<CompanionDeskHost["open"]>[0], dismissed = false) => {
+      desk = { ...desk, ...patch, ...(outside ? { center: false } : {}) };
+      return { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, pins, ...(outside ? { outside } : {}), ...(dismissed ? { dismissed } : {}) } };
     };
     act(() => {
       handle = mountScreen(root, slots, {
@@ -2044,7 +2063,7 @@ describe("mountScreen in a floating window", () => {
         expect(region(root.querySelector(selector)!)).not.toBe("no-drag");
       }
 
-      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { left: true, center: true, right: false, from: null } }); });
+      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { left: true, center: true, right: false, from: null, pins: { left: true, center: false, right: true } } }); });
       await flushUi();
       for (const name of ["desk-left", "desk-center"]) {
         const card = root.querySelector(`[data-testid="${name}"]`)!;

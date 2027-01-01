@@ -52,15 +52,14 @@
   pointer-events: auto;
 }
 
-/* 제독 곁의 세 칩. 일이 없어도 늘 있어서 조금 옅게 서고, 커서가 가까이 오거나 열려 있으면 또렷해진다. */
+/* 제독 곁의 세 칩. 평소에는 숨어 있다가 커서가 가까이 오면 나온다. */
 .companion-admiral-chip {
   z-index: 2;
   justify-content: center;
   width: 26px;
+  margin: -13px 0 0 -13px;
   padding: 0;
 }
-.companion-admiral-chip[data-on] { opacity: 0.84; }
-.companion-admiral-chip[data-on]:is([data-near], :hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
 .companion-admiral-chip svg { display: block; }
 
 /* 커서가 가까이 오면 이름이 바깥쪽에 선다. */
@@ -130,7 +129,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .companion-overlay-stage:not([data-companion-reduced]) .companion-work-chip {
-    transition: opacity 200ms ease-out, scale 340ms var(--ease-spring), transform 340ms var(--ease-spring), background 200ms, border-color 200ms, color 200ms;
+    transition: opacity 200ms ease-out, scale 340ms var(--ease-spring), translate 340ms var(--ease-spring), transform 340ms var(--ease-spring), background 200ms, border-color 200ms, color 200ms;
   }
   .companion-overlay-stage:not([data-companion-reduced]) .companion-admiral-chip-label { transition: opacity 140ms ease-out; }
   .companion-overlay-stage:not([data-companion-reduced]) .companion-work-glyph {

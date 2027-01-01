@@ -63,6 +63,7 @@ import {
   type CompanionDeckTarget,
   type CompanionDeskAsk,
   type CompanionDeskPatch,
+  type CompanionDeskPins,
   type CompanionDeskPerson,
   type CompanionDeskShape,
   type CompanionDeskState,
@@ -182,6 +183,8 @@ interface DeskOpen {
   readonly right: boolean;
 }
 const DESK_CLOSED: DeskOpen = { left: false, center: false, right: false };
+/** 사람이 고정을 바꾸기 전의 값. */
+const DESK_PINS: CompanionDeskPins = { left: true, center: false, right: true };
 const NO_DESK_SHAPE: CompanionDeskShape = { rects: [], left: 0, right: 0, center: null, view: null, owner: {}, talking: null, heard: 0, settled: true };
 
 export interface CompanionGlobalShortcutAdapter {
@@ -567,6 +570,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let talkCommodore: string | null = null;
   /** 퀵 입력이 사령관의 것인 동안 제독 곁에 남은 말. */
   let admiralWords: AdmiralTalk["words"] = null;
+  let deskPins: CompanionDeskPins | null = prefs.deskPins ?? null;
   const savePrefs = (): void => {
     deps.store.save({
       enabled,
@@ -574,6 +578,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         commodores: [...outCommodores.values()].map(({ connectionId, commodoreId, position }) => ({ connectionId, commodoreId, position })),
       } : {}),
       ...(snoozed ? { snoozed: true } : {}),
+      ...(deskPins ? { deskPins } : {}),
       ...(prefs.chatSize ? { chatSize: prefs.chatSize } : {}),
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
@@ -796,6 +801,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 콘솔에서 우측 패널을 펴 달라고 한 순서와 그 주인. */
   let sidePanelAsk: NonNullable<CompanionChatTarget["openSidePanel"]> | null = null;
   const isDeskOpen = (): boolean => desk.left || desk.center || desk.right;
+  const isPinned = (side: keyof DeskOpen): boolean => (deskPins ?? DESK_PINS)[side];
+  /** 펴져 있고 고정하지 않은 칸. 세 칸 밖을 누르면 닫힌다. */
+  const isLoose = (side: keyof DeskOpen): boolean => desk[side] && !isPinned(side);
+  const hasLoose = (): boolean => isLoose("left") || isLoose("center") || isLoose("right");
+  /** 마지막으로 접은 것이 밖을 눌러서였다. */
+  let deskOutside = false;
   let lastConsoleObstacle: CompanionBounds | null = null;
   let stopConsoleObstacleWatch: (() => void) | null = null;
   let chatPlanning = false;
@@ -1115,8 +1126,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed()) return false;
     const room = chatWindow.getBounds();
     if (talk.form === "chat") return isPointInBounds(x, y, room);
-    // 가운데 칸이 떠 있는 동안 밖을 누르는 한 번은 그 칸만 접는다. 뒤 앱으로 넘기지 않는다.
-    if (desk.center) return isPointInBounds(x, y, room);
+    // 고정하지 않은 가운데 칸이 떠 있는 동안 밖을 누르는 한 번은 칸만 접는다. 뒤 앱으로 넘기지 않는다.
+    if (isLoose("center")) return isPointInBounds(x, y, room);
     if (isDeskOpen() && pointInRects(x - room.x, y - room.y, deskShape.rects)) return true;
     if (!chatOpen) return false;
     return pointInRects(x - room.x, y - room.y, talk.form === "deck" ? deckRects : [chatHitBounds(cardInRoom, chatOverflow), ...quickBubbles]);
@@ -1126,7 +1137,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const panelStays = (): boolean => isDeskOpen() || deskGoneTimer !== null;
 
   /** Windows에서 말풍선 사이 빈 곳과 칸 그림자 자리의 클릭을 아래 앱·캐릭터로 넘기려고 커서를 살핀다. */
-  const winNeedsHitPoll = (): boolean => !desk.center && ((talk.form === "quick" && quickBubbles.length > 0) || isDeskOpen());
+  const winNeedsHitPoll = (): boolean => !isLoose("center") && ((talk.form === "quick" && quickBubbles.length > 0) || isDeskOpen());
 
   /** 패널에서는 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
   const applyChatHits = (reason: "layout" | "poll" = "layout"): void => {
@@ -1157,7 +1168,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { x, y, width: Math.max(1, Math.min(roomWidth, rect.x + rect.width) - x), height: Math.max(1, Math.min(roomHeight, rect.y + rect.height) - y) };
       };
       if (desk.center || (panelStays() && !deskShape.settled)) {
-        // 칸이 커지고 미끄러지는 동안에도 잘리지 않게 창 전체를 쓰고, 다 멈춘 뒤에 줄인다.
+        // 칸이 커지고 미끄러지는 동안에도, 가운데 칸의 넓은 그림자도 잘리지 않게 창 전체를 쓰고, 다 멈춘 뒤에 줄인다.
         panel.setShape([{ x: 0, y: 0, width: roomWidth, height: roomHeight }]);
         return;
       }
@@ -1191,14 +1202,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatPassthroughTimer = null;
   };
 
-  /** 다른 모니터의 빈 바탕을 눌러도 macOS는 이 창의 초점을 거두지 않는다. 누르기 시작한 자리를 보고 가운데 칸을 접는다. */
+  /** 빈 바탕을 눌러도 macOS는 이 창의 초점을 거두지 않을 때가 있다. 누르기 시작한 자리를 보고 고정하지 않은 칸을 접는다. */
   const notePress = (): void => {
     const pressed = deps.isPointerPressed?.() === true;
     const began = pressed && !pointerWasPressed;
     pointerWasPressed = pressed;
-    if (!began || !desk.center || nativeDialogGuardDepth > 0) return;
+    if (!began || !hasLoose() || chatOpen || nativeDialogGuardDepth > 0) return;
     const { x, y } = panelCursor;
-    if (deps.displays.getAllDisplays?.().some(({ id, workArea: area }) => id !== activeDisplayId && isPointInBounds(x, y, area))) closeCenter();
+    // 캐릭터와 제독 곁의 칩은 밖이 아니다. 그 위에서는 제독 창이 클릭을 받는다.
+    if (deps.displays.getAllDisplays?.().some(({ id, workArea: area }) => id !== activeDisplayId && isPointInBounds(x, y, area))) foldLoose();
+    else if (chatPassthrough && overlayPassthrough) foldLoose(false);
   };
 
   const startChatHits = (): void => {
@@ -1213,7 +1226,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         : now() - panelCursor.movedAt < DESK_IDLE_AFTER_MS ? DESK_POLL_MS : DESK_IDLE_POLL_MS;
       chatPassthroughTimer = setTimeout(() => {
         applyChatHits("poll");
-        if (platform === "darwin" && desk.center) notePress();
+        if (platform === "darwin" && isDeskOpen()) notePress();
         if (chatPassthroughTimer !== null) poll();
       }, wait);
     };
@@ -1487,7 +1500,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
       ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
-      ...(talk.form !== "chat" && panelStays() ? { desk: { ...desk, from: deskOrigin(), ...(deskAsk ? { ask: deskAsk } : {}), ...(deskDismissed ? { dismissed: true as const } : {}) } } : {}),
+      ...(talk.form !== "chat" && panelStays() ? { desk: { ...desk, from: deskOrigin(), pins: deskPins ?? DESK_PINS, ...(deskAsk ? { ask: deskAsk } : {}), ...(deskDismissed ? { dismissed: true as const } : {}), ...(deskOutside ? { outside: true as const } : {}) } } : {}),
       ...(talk.form === "chat" && carriedNonce === talk.selectionNonce ? { carried: true as const } : {}),
       ...(sidePanelAsk ? { openSidePanel: sidePanelAsk } : {}),
     };
@@ -1642,10 +1655,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     bringAvatarIn();
   };
 
-  /** 창 문서에서 잰 자리를 작업 영역 좌표로 바꾼다. 다른 모니터에 있으면 `null`이다. */
-  const seatInWorkArea = ({ x, y, size }: { readonly x: number; readonly y: number; readonly size: number }) => {
-    if (!screen || screen.console.isDestroyed()) return null;
-    const room = screen.console.getContentBounds();
+  /** 사이드바가 지금 보이는 자리. 콘솔 창이나, 바탕화면에 펴 둔 왼쪽 칸이다. 보이지 않으면 `null`이다. */
+  const sideBarRoom = (): CompanionBounds | null => {
+    if (!screen) return null;
+    if (chatWindow === screen.panel) return desk.left && !screen.panel.isDestroyed() && screen.panel.isVisible() ? screen.panel.getBounds() : null;
+    return mainWindowVisible && !mainWindowMinimized && !screen.console.isDestroyed() ? screen.console.getContentBounds() : null;
+  };
+
+  /** 문서에서 잰 자리를 작업 영역 좌표로 바꾼다. `room`은 문서가 선 창이다. 다른 모니터에 있으면 `null`이다. */
+  const seatInWorkArea = ({ x, y, size }: { readonly x: number; readonly y: number; readonly size: number }, room: CompanionBounds | null) => {
+    if (!room) return null;
     const seat = { x: room.x + x - workArea.x, y: room.y + y - workArea.y, size };
     return seat.x >= 0 && seat.x <= workArea.width && seat.y >= 0 && seat.y <= workArea.height ? seat : null;
   };
@@ -2295,6 +2314,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearDeskGone();
     desk = DESK_CLOSED;
     deskDismissed = false;
+    deskOutside = false;
     deskShape = { ...NO_DESK_SHAPE, heard: deskAskSeq };
     deskTalking = null;
   };
@@ -2340,11 +2360,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const personKey = (person: CompanionDeskPerson): string => person.commodore ? commodoreKey(person.commodore) : "";
 
   /** 세 칸을 이 모습으로 펴고 접는다. 무엇을 보일지는 화면이 정한다. `returnFocus`가 거짓이면 사람이 이미 다른 곳을 골랐다. */
-  const moveDesk = (next: DeskOpen, returnFocus = true): void => {
+  const moveDesk = (next: DeskOpen, returnFocus = true, outside = false): void => {
     const was = desk;
+    const hadLoose = hasLoose();
     // 물러나는 중에 접으라는 말이 한 번 더 올 수 있다. 창을 거두는 일은 그대로 남긴다.
     const leaving = deskGoneTimer !== null;
     desk = { left: next.left, center: next.center, right: next.right };
+    deskOutside = outside;
     clearDeskGone();
     if (isDeskOpen()) {
       deskDismissed = false;
@@ -2353,16 +2375,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (was.center && !desk.center) {
       deskTalking = null;
       if (pendingFlowRequest) notifyFlowClosed(screenConnectionId());
-      // 밖을 눌러 접은 창이나 접힌 칸에 초점이 남아 있다. 쓰던 앱에 돌려준다.
-      if (returnFocus) giveFocusBack();
       startChatHits();
       lastEmittedPointer = null;
-    } else if (!isDeskOpen() && returnFocus) giveFocusBack();
+    }
+    // 밖을 눌러 접은 창이나 접힌 칸에 초점이 남아 있다. 쓰던 앱에 돌려준다. 고정하지 않은 칸이 남았으면 쥐고 있어야 밖을 누른 것을 안다.
+    // 고정한 가운데가 남았으면 거기서 글을 쓰던 중일 수 있어 그대로 둔다.
+    if (returnFocus && !hasLoose() && !desk.center && (was.center || !isDeskOpen() || hadLoose)) giveFocusBack();
     if (talk.form === "quick") placeQuick();
     syncWorldHidden();
     emitChatTargetChanged();
     emitStateChanged();
     if (was.center && !desk.center) pollOverlayPointer();
+  };
+
+  /** 세 칸 밖을 눌렀다. 고정하지 않은 칸을 모두 접는다. */
+  const foldLoose = (returnFocus = true): void => {
+    if (!hasLoose()) return;
+    moveDesk({ left: desk.left && isPinned("left"), center: desk.center && isPinned("center"), right: desk.right && isPinned("right") }, returnFocus, true);
   };
 
   /** 가운데 칸을 접는다. 왼쪽과 오른쪽은 그대로 둔다. */
@@ -2406,7 +2435,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deskTalking = to === "talk" ? personKey(person) : inCenter ? null : deskTalking;
     clearReadWords();
     moveDesk({ ...desk, ...(inCenter ? { center: true } : { right: true }) });
-    if (inCenter) focusPanel();
+    if (inCenter || isLoose("right")) focusPanel();
   };
 
   /** 콘솔을 닫으면 열기 전에 펼쳐 두었던 칸이 돌아온다. */
@@ -2416,7 +2445,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     carriedNonce = null;
     if (!(kept.left || kept.center || kept.right) || talk.form !== "away" || !sessionActive || quitting || disposed) return false;
     moveDesk(kept, false);
-    if (kept.center) focusPanel();
+    if (kept.center || hasLoose()) focusPanel();
     return true;
   };
 
@@ -2757,9 +2786,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       created.on("sheet-end", () => { sheetOpen = false; });
       created.on("blur", () => {
         // 문서를 다른 창으로 옮기며 초점이 넘어간 것은 바깥이 아니다.
-        if (created !== chatWindow || (!chatOpen && !desk.center) || quitting || disposed || created.isDestroyed()) return;
+        if (created !== chatWindow || (!chatOpen && !isDeskOpen()) || quitting || disposed || created.isDestroyed()) return;
         if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
-        closeCenter(false);
+        foldLoose(false);
         if (!chatOpen) return;
         // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
         runTalk({ type: "outside" });
@@ -3079,7 +3108,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 바탕화면에서 고른 말이면 콘솔 대신 가운데 칸이 받는다. 받았으면 `true`다. */
   const talksInCenter = (event: AdmiralTalkEvent, person: CompanionDeskPerson, fromScreen: boolean): boolean => {
-    if (event.type === "toggle-chat") askDesk("talk", person);
+    // 고정한 가운데 칸은 캐릭터를 눌러도 남는다. 퀵 입력 대신 그 칸에서 말한다.
+    if (event.type === "toggle-chat" || event.type === "press" && desk.center && isPinned("center")) askDesk("talk", person);
     else if (event.type === "chat" && event.mode !== "plan" && (!fromScreen || talk.form !== "chat")) {
       askDesk("talk", person, {
         ...(event.notice ? { notice: event.notice } : {}),
@@ -3245,6 +3275,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!openMode) {
       // 두 번 누르면 퀵 입력이 가운데 칸으로 넓어지고, 거기서 한 번 더 누르면 접힌다.
       if (talk.form === "quick" && talkCommodore === null) { askDesk("talk", {}); return { ok: true }; }
+      // 고정한 가운데 칸이 있으면 퀵 입력을 따로 띄우지 않고 거기서 말한다.
+      if (desk.center && isPinned("center") && deskTalking !== "") { askDesk("talk", {}); return { ok: true }; }
       if (deskTalking === "" && !chatOpen) {
         if (chatWindow?.isFocused()) closeCenter();
         else askDesk("talk", {});
@@ -3685,7 +3717,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (quitting || disposed) return { ok: true };
       const key = commodoreKey({ connectionId, commodoreId });
       const existing = outCommodores.get(key);
-      const from = seat && mainWindowVisible && !mainWindowMinimized ? seatInWorkArea(seat) : null;
+      const sideBar = sideBarRoom();
+      const from = seat ? seatInWorkArea(seat, sideBar) : null;
       if (wanted) {
         if (existing) {
           if (existing.flight?.way === "in") flyCommodore(existing, "out", existing.flight.seat);
@@ -3705,7 +3738,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!existing || existing.flight?.way === "in") return { ok: true };
       if (talkCommodore === key) takeTalk(null);
       if (from && overlayVisible) flyCommodore(existing, "in", from);
-      else if (fromDesktop && mainWindowVisible && !mainWindowMinimized) {
+      else if (fromDesktop && sideBar) {
         // 사이드바의 자리는 화면만 안다.
         clearCommodoreTimer(existing);
         existing.timer = setTimeout(() => removeCommodore(existing), COMMODORE_SEAT_LIMIT_MS);
@@ -3865,7 +3898,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       const way = avatarAsk;
       if (way === null) return { ok: true };
-      const seat = spot ? seatInWorkArea(spot) : null;
+      const seat = spot && screen && !screen.console.isDestroyed() ? seatInWorkArea(spot, screen.console.getContentBounds()) : null;
       if (avatarFlight) {
         // 돌아가는 동안 창을 옮기거나 플로우를 여닫으면 새 자리로 간다.
         if (seat && way === "in") {
@@ -3960,7 +3993,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (input.part === "left") {
         // 콘솔에는 목록이 늘 있다. 접지 않고 앞으로 꺼낸다.
         if (talk.form === "chat") presentChat(captureFrontmostBeforeActivate());
-        else moveDesk({ ...desk, left: !desk.left });
+        else {
+          moveDesk({ ...desk, left: !desk.left });
+          if (isLoose("left")) focusPanel();
+        }
         return { ok: true };
       }
       const { commodore } = input;
@@ -3984,8 +4020,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!sessionActive || quitting || disposed || talk.form === "chat") return { ok: true };
       // 퀵 입력에서 다른 대화를 골랐다. 퀵 입력을 접고 가운데 칸이 받는다.
       if (patch.center && chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
-      const raises = patch.center === true && !desk.center;
-      moveDesk({ ...desk, ...patch });
+      const { pins, outside, ...sides } = patch;
+      if (pins) {
+        deskPins = { ...deskPins ?? DESK_PINS, ...pins };
+        savePrefs();
+      }
+      if (outside) {
+        foldLoose();
+        return { ok: true };
+      }
+      const raises = sides.center === true && !desk.center;
+      moveDesk({ ...desk, ...sides });
       if (raises) focusPanel();
       return { ok: true };
     },

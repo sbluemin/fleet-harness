@@ -1,5 +1,5 @@
 import type { ConsoleRosterActivity } from "@fleet-console/protocol/desktop/console-section";
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
@@ -158,6 +158,9 @@ const sidebarActivityBucket = createServerBucket<SidebarActivityBucket>({
 
 // Objective의 활동 상태 — 전이 추적이 이 값끼리 비교한다.
 export type SideBarStatus = "awaiting" | "running" | "idle" | "ended";
+
+/** 사이드바 뒤에 비치는 화면을 바깥에서 정한다. 없으면 월드가 떠 있는지를 스스로 본다. */
+export const SideBarBackdropContext = createContext<"console" | null>(null);
 
 export function useSideBarState(): SideBarState {
   return useSyncExternalStore(subscribeSideBarState, getSideBarState, getSideBarState);

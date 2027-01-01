@@ -232,11 +232,21 @@ export type CompanionDeskToggleInput =
   | { readonly part: "left" }
   | ({ readonly part: "right" } & CompanionDeskPerson);
 
-/** 화면 안에서 칸을 펴거나 접었다. 싣지 않은 칸은 그대로 둔다. */
+/** 칸마다 사람이 고정해 두었는가. 고정하지 않은 칸은 세 칸 밖을 누르면 닫힌다. */
+export interface CompanionDeskPins {
+  readonly left: boolean;
+  readonly center: boolean;
+  readonly right: boolean;
+}
+
+/** 화면 안에서 칸을 펴거나 접거나 고정했다. 싣지 않은 칸은 그대로 둔다. */
 export interface CompanionDeskPatch {
   readonly left?: boolean;
   readonly center?: boolean;
   readonly right?: boolean;
+  readonly pins?: Partial<CompanionDeskPins>;
+  /** 세 칸 밖을 눌렀다. 고정하지 않은 칸이 모두 닫힌다. */
+  readonly outside?: true;
 }
 
 /** 화면이 그린 세 칸. `rects`는 누를 수 있는 자리이고 창 왼쪽 위에서 잰다. 나머지는 자리를 잡은 뒤의 값이다. */
@@ -278,8 +288,11 @@ export interface CompanionDeskTarget {
   /** 가운데 칸이 커지며 나오고 돌아갈 자리. 창 왼쪽 위에서 잰다. 제독이 없으면 `null`이다. */
   readonly from: { readonly x: number; readonly y: number } | null;
   readonly ask?: CompanionDeskAsk;
+  readonly pins: CompanionDeskPins;
   /** 제독을 재우며 한꺼번에 접었다. 좁아서 밀려나 있던 칸도 되돌리지 않는다. */
   readonly dismissed?: boolean;
+  /** 밖을 눌러 접었다. 밀려나 있던 칸 가운데 고정하지 않은 것은 되돌리지 않는다. */
+  readonly outside?: boolean;
 }
 
 /** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */
@@ -752,15 +765,21 @@ function validateDeskToggleArgs(raw: unknown): CompanionDeskToggleInput | null {
   return person && { part: "right", ...person };
 }
 
-function validateDeskPatchArgs(raw: unknown): CompanionDeskPatch | null {
-  if (!isPlainRecord(raw)) return null;
-  const { left, center, right } = raw;
+function readDeskSides({ left, center, right }: Record<string, unknown>): Partial<CompanionDeskPins> | null {
   for (const value of [left, center, right]) if (value !== undefined && typeof value !== "boolean") return null;
   return {
     ...(typeof left === "boolean" ? { left } : {}),
     ...(typeof center === "boolean" ? { center } : {}),
     ...(typeof right === "boolean" ? { right } : {}),
   };
+}
+
+function validateDeskPatchArgs(raw: unknown): CompanionDeskPatch | null {
+  if (!isPlainRecord(raw)) return null;
+  const sides = readDeskSides(raw);
+  const pins = raw.pins === undefined ? undefined : isPlainRecord(raw.pins) ? readDeskSides(raw.pins) : null;
+  if (!sides || pins === null || (raw.outside !== undefined && raw.outside !== true)) return null;
+  return { ...sides, ...(pins ? { pins } : {}), ...(raw.outside ? { outside: true as const } : {}) };
 }
 
 function validateDeskShapeArgs(raw: unknown): CompanionDeskShape | null {
@@ -1095,7 +1114,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-overlay"],
     validate: validateDeskToggleArgs,
   }),
-  /** 화면 안에서 세 칸 가운데 하나를 펴거나 접었다. */
+  /** 화면 안에서 세 칸 가운데 하나를 펴거나 접거나 고정했다. 밖을 누른 것도 여기로 온다. */
   openDesk: defineCompanionAction<"companion.openDesk", CompanionDeskPatch, { readonly ok: true }>({
     name: "companion.openDesk",
     budget: { capacity: 40, refillPerSecond: 20 },

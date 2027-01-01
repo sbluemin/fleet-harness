@@ -7,6 +7,7 @@ import {
   normalizeCompanionBehaviorPreferences,
   type CompanionBehaviorPreferences,
   isValidCompanionOutId,
+  type CompanionDeskPins,
   type CompanionOutCommodore,
   type CompanionSavedPosition,
 } from "../bridge/companion.js";
@@ -105,6 +106,8 @@ export interface CompanionPrefs {
   readonly snoozed?: boolean;
   /** 바탕화면에 꺼내 둔 사령관과 단체방, 그 자리. */
   readonly commodores?: readonly Pick<CompanionOutCommodore, "connectionId" | "commodoreId" | "position">[];
+  /** 바탕화면의 세 칸 가운데 고정해 둔 것. 없으면 처음 값이다. */
+  readonly deskPins?: CompanionDeskPins;
   readonly enabled: boolean;
 }
 
@@ -258,6 +261,9 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     const at = parsePosition(entry.position);
     return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at }] : [];
   }) : [];
+  const pins = record.deskPins;
+  const deskPins = isRecord(pins) && typeof pins.left === "boolean" && typeof pins.center === "boolean" && typeof pins.right === "boolean"
+    ? { left: pins.left, center: pins.center, right: pins.right } : undefined;
   let shortcut: CompanionShortcutPrefs | undefined;
   const rawShortcut = record.shortcut;
   if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {
@@ -279,6 +285,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   return {
     enabled,
     ...(snoozed ? { snoozed } : {}),
+    ...(deskPins ? { deskPins } : {}),
     ...(chatSize ? { chatSize } : {}),
     ...(chatPlace ? { chatPlace } : {}),
     ...(consolePlaces.length > 0 ? { consolePlaces } : {}),
