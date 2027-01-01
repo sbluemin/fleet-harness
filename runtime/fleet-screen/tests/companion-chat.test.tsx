@@ -2124,7 +2124,7 @@ describe("PortalDockEntry world lifecycle and Rest World control", () => {
     expect(restBtn).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
     expect(portalBtn().contains(restBtn)).toBe(false);
-    expect(restBtn?.textContent).toContain("월드 재우기");
+    expect(restBtn?.textContent).toContain("월드 완전히 닫기");
 
     // Suspend to background -> distinct suspended highlight while staying loaded & keeping crescent button.
     act(() => {
