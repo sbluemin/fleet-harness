@@ -400,6 +400,38 @@ describe("fleet-chrome MCP host", () => {
     }
   });
 
+  it("returns file paths for every screenshot in an Objective's batch", async () => {
+    const shot = { data: "/9j/2Q==", width: 800, height: 600 };
+    const { host, screenshots } = makeFixture({
+      runImpl: async () => ({ value: { completed: 4, results: [
+        { index: 0, name: "capture", value: shot },
+        { index: 1, name: "act", value: { ok: true, screenshot: shot } },
+        { index: 2, name: "computer", value: shot },
+        { index: 3, name: "javascript_tool", value: { data: "page data" } },
+      ] } }),
+    });
+    const connection = host.connect();
+    try {
+      const [endpoint] = (await connection.getEndpoint()).servers;
+      const [session] = connection.issueSessionToken({ label: "chat:obj-a", cwd: process.cwd() });
+      const response = await fetch(endpoint!.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session!.token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+          name: "browser_batch", arguments: { actions: [{ name: "capture" }] },
+        } }),
+      });
+      const { result } = await response.json() as { result: { content: { text: string }[] } };
+      expect(result.content).toHaveLength(1);
+      const saved = expect.stringContaining("Saved locally: /tmp/chrome-shot.jpg");
+      expect(JSON.parse(result.content[0]!.text).results.map((step: { value: unknown }) => step.value))
+        .toEqual([saved, { ok: true, screenshot: saved }, saved, { data: "page data" }]);
+      expect(screenshots.save).toHaveBeenCalledTimes(3);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("cleans up only the revoked objective owner and forwards browser_batch", async () => {
     const { host, calls, service, screenshots } = makeFixture();
     const p = host.connectPlugin({ pluginId: "task", scopeId: "s-batch", enabled: () => true });

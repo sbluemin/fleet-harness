@@ -29,6 +29,7 @@ const DEFAULT_GROUP_COLOR = "cyan";
 const MAX_BATCH_ACTIONS = 50;
 const MAX_GROUP_TITLE_LENGTH = 80;
 const SESSION_STATE_KEY = "fleetChromeTabsStateV1";
+const IDLE_CONTROL_MS = 30_000;
 
 const TAB_ACTIONS = new Set([
   "tabs_context",
@@ -63,9 +64,10 @@ const previousTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, activityLabel?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, activityLabel?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null, usedAt: number, working?: boolean }>}
  */
 const controlByChromeTab = new Map();
+let idleSweep;
 
 // Emulation ends on debugger detach. Keep only the settings, in memory,
 // while the same participant compares tabs in this turn.
@@ -397,12 +399,23 @@ async function resolveTargetTab(caller, input, options = {}) {
   return { rec, tab };
 }
 
+function controlOf(chromeTabId, { owner, participant }) {
+  const ctrl = controlByChromeTab.get(chromeTabId);
+  return ctrl?.owner === owner && ctrl.participant === participant ? ctrl : undefined;
+}
+
+function isSelected(chromeTabId, ctrl) {
+  return currentTabByParticipant.get(participantKey(ctrl.owner, ctrl.participant)) === opaqueByChrome.get(chromeTabId);
+}
+
+// Another participant can take over a tab its holder moved away from, unless work is still running there.
+function isHeldByOther(chromeTabId, caller) {
+  const ctrl = controlByChromeTab.get(chromeTabId);
+  return Boolean(ctrl && ctrl !== controlOf(chromeTabId, caller) && (ctrl.working || isSelected(chromeTabId, ctrl)));
+}
+
 function assertTabControlAvailable(chromeTabId, owner, participant) {
-  const existing = controlByChromeTab.get(chromeTabId);
-  if (!existing) return;
-  if (existing.owner !== owner || existing.participant !== participant) {
-    throw new Error("tab_in_use");
-  }
+  if (isHeldByOther(chromeTabId, { owner, participant })) throw new Error("tab_in_use");
 }
 
 async function withQueue(queues, key, fn) {
@@ -504,12 +517,19 @@ async function acquireControlAndOverlay(caller, rec, { requireSelection = false,
   const { id: chromeTabId } = tab;
   assertTabControlAvailable(chromeTabId, owner, participant);
   if (requireSelection) assertPageSelected(caller, rec, tab);
-  // Replace control atomically before waiting on any overlay scripts.
-  const releasing = releaseParticipantTabControl(owner, participant, new Set([chromeTabId]));
+  // Replace control atomically before waiting on any overlay scripts. Controls
+  // restored after a worker restart have no live work, so clear their overlays now.
+  const stale = Array.from(persistedControls.keys()).filter((id) => {
+    const saved = persistedControls.get(id);
+    return id !== chromeTabId && saved.owner === owner && saved.participant === participant;
+  });
+  const releasing = releaseTabControls(stale, { settleFavicon: false });
   previousTabByParticipant.delete(participantKey(owner, participant));
   currentTabByParticipant.set(participantKey(owner, participant), rec.opaqueId);
   const label = groupByKey.get(groupKey)?.title ?? "Fleet";
-  const prev = controlByChromeTab.get(chromeTabId);
+  const prev = controlOf(chromeTabId, caller);
+  // Taking over an unused tab must not inherit its console and network logs, page emulation or preview.
+  if (!prev && controlByChromeTab.has(chromeTabId)) releaseTabState(chromeTabId);
   const saved = viewports.get(chromeTabId);
   if (saved && (saved.owner !== owner || saved.participant !== participant || saved.groupKey !== groupKey)) {
     viewports.delete(chromeTabId);
@@ -526,12 +546,14 @@ async function acquireControlAndOverlay(caller, rec, { requireSelection = false,
     overlayUrl: "",
     overlayActive: false,
     overlayReason: null,
+    usedAt: Date.now(),
   };
   controlByChromeTab.set(chromeTabId, entry);
   persistedControls.delete(chromeTabId);
+  sweepIdleControls();
   // The new tab may have committed and fired onUpdated while the old tab ran cleanup.
-  const released = await releasing;
-  if (released > 0) tab = await getChromeTabSafe(chromeTabId);
+  await releasing;
+  if (stale.length > 0) tab = await getChromeTabSafe(chromeTabId);
   if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
   if (!tab) {
     dropTabRecord(chromeTabId);
@@ -540,7 +562,8 @@ async function acquireControlAndOverlay(caller, rec, { requireSelection = false,
     throw new Error("tab_closed");
   }
   if (!canAccess(caller, rec, tab)) {
-    await releaseParticipantTabControl(owner, participant);
+    viewports.delete(chromeTabId);
+    await releaseTabControls([chromeTabId]);
     await persistSessionState();
     throw new Error("chrome_tab_outside_group");
   }
@@ -558,46 +581,58 @@ async function acquireControlAndOverlay(caller, rec, { requireSelection = false,
   return entry;
 }
 
-async function releaseParticipantTabControl(owner, participant, keepTabIds = null, groupKey = null) {
-  const toRelease = new Set();
+async function releaseTabControls(tabIds, { settleFavicon = true } = {}) {
+  await Promise.all(
+    tabIds.map(async (chromeTabId) => {
+      controlByChromeTab.delete(chromeTabId);
+      persistedControls.delete(chromeTabId);
+      releaseTabState(chromeTabId);
+      await removeOverlay(chromeTabId);
+      if (settleFavicon) await restoreFavicon(chromeTabId);
+      else void restoreFavicon(chromeTabId);
+    }),
+  );
+  updateActiveGroupCache();
+}
+
+// Parallel agents in one objective share a participant. Moving to another tab must
+// not cut off work on the previous one, so release that tab only once it goes unused.
+function sweepIdleControls() {
+  clearTimeout(idleSweep);
+  const idle = [];
+  let next = Infinity;
+  for (const [id, ctrl] of controlByChromeTab) {
+    if (isSelected(id, ctrl)) continue;
+    const wait = ctrl.working ? IDLE_CONTROL_MS : ctrl.usedAt + IDLE_CONTROL_MS - Date.now();
+    if (wait > 0) next = Math.min(next, wait);
+    else idle.push(id);
+  }
+  if (next < Infinity) idleSweep = setTimeout(sweepIdleControls, next);
+  // Keep viewports so that returning in the same turn restores them.
+  if (idle.length > 0) void releaseTabControls(idle).then(persistSessionState);
+}
+
+async function releaseParticipantTabControl(owner, participant, groupKey = null) {
   const matches = (ctrl) => {
     const matchesOwner = groupKey ? ctrl.groupKey === groupKey : owner === "*" || ctrl.owner === owner;
     const matchesParticipant = participant === "*" || ctrl.participant === participant;
     return matchesOwner && matchesParticipant;
   };
-  if (!keepTabIds) {
-    // Release also covers tabs that were switched away from before turn end.
-    for (const [id, saved] of viewports) {
-      if (matches(saved)) viewports.delete(id);
+  // Release also covers tabs that were switched away from before turn end.
+  for (const [id, saved] of viewports) {
+    if (matches(saved)) viewports.delete(id);
+  }
+  const toRelease = new Set();
+  for (const controls of [controlByChromeTab, persistedControls]) {
+    for (const [chromeTabId, ctrl] of controls) {
+      if (matches(ctrl)) toRelease.add(chromeTabId);
     }
   }
-  for (const [chromeTabId, ctrl] of controlByChromeTab.entries()) {
-    if (matches(ctrl) && (!keepTabIds || !keepTabIds.has(chromeTabId))) {
-      toRelease.add(chromeTabId);
-    }
-  }
-  for (const [chromeTabId, ctrl] of persistedControls.entries()) {
-    if (matches(ctrl) && (!keepTabIds || !keepTabIds.has(chromeTabId))) {
-      toRelease.add(chromeTabId);
-    }
-  }
-  const deferFaviconSettle = Boolean(keepTabIds && keepTabIds.size > 0);
-  await Promise.all(
-    Array.from(toRelease).map(async (chromeTabId) => {
-      controlByChromeTab.delete(chromeTabId);
-      persistedControls.delete(chromeTabId);
-      releaseTabState(chromeTabId);
-      await removeOverlay(chromeTabId);
-      if (deferFaviconSettle) void restoreFavicon(chromeTabId);
-      else await restoreFavicon(chromeTabId);
-    }),
-  );
-  updateActiveGroupCache();
+  await releaseTabControls(Array.from(toRelease));
   return toRelease.size;
 }
 
 function formatTabSummary(tab, rec, owner, participant, groupTitles) {
-  const ctrl = controlByChromeTab.get(tab.id) ?? null;
   const groupTitle = typeof tab.groupId === "number" && tab.groupId >= 0
     ? (groupTitles.get(tab.groupId) ?? null)
     : null;
@@ -612,7 +647,7 @@ function formatTabSummary(tab, rec, owner, participant, groupTitles) {
     groupId: typeof tab.groupId === "number" && tab.groupId >= 0 ? tab.groupId : null,
     groupTitle,
     owned: rec.createdByAi && rec.owner === owner,
-    busy: Boolean(ctrl && (ctrl.owner !== owner || ctrl.participant !== participant)),
+    busy: isHeldByOther(tab.id, { owner, participant }),
   };
 }
 
@@ -773,7 +808,7 @@ async function handleRelease(owner, participant, groupKey = null, turn = false) 
     }
   }
   if (previous) previousTabByParticipant.set(key, previous);
-  const releasedCount = await releaseParticipantTabControl(owner, participant, null, groupKey);
+  const releasedCount = await releaseParticipantTabControl(owner, participant, groupKey);
   await persistSessionState();
   return { released: releasedCount, reason: isFullDisconnect ? "disconnected" : "released" };
 }
@@ -926,7 +961,7 @@ async function handleRecordFrame(caller, input) {
 }
 
 function assertPageSelected(caller, rec, tab) {
-  if (!rec.createdByAi && keyOfGroup(tab.groupId) !== caller.groupKey && !controlByChromeTab.has(tab.id)) {
+  if (!rec.createdByAi && keyOfGroup(tab.groupId) !== caller.groupKey && !controlOf(tab.id, caller)) {
     throw new Error("chrome_select_user_tab_first");
   }
 }
@@ -951,13 +986,15 @@ async function handlePageAction(caller, action, input) {
   const { rec, tab } = await resolveTargetTab(caller, input);
   assertTabControlAvailable(tab.id, owner, participant);
 
+  let control;
   const perform = async () => {
     if (input.groupTitle) {
       assertPageSelected(caller, rec, tab);
       await ensureAiGroupForTab(caller, input, rec);
     }
     const previous = controlByChromeTab.get(tab.id);
-    const control = await acquireControlAndOverlay(caller, rec, { requireSelection: true, captureQueued: queueWithCapture });
+    control = await acquireControlAndOverlay(caller, rec, { requireSelection: true, captureQueued: queueWithCapture });
+    control.working = true;
     // Save new control before a potentially long action. A renewed lease with
     // the same group already has a checkpoint and is saved again on completion.
     if (!previous || previous.previewId !== control.previewId || previous.groupKey !== control.groupKey || input.groupTitle) {
@@ -1019,7 +1056,10 @@ async function handlePageAction(caller, action, input) {
   // CDP can restore old viewport metrics when an in-flight screenshot completes.
   const queueWithCapture = action === "resize_window" || action === "capture" || (action === "act" && input.observe === "screenshot")
     || (action === "computer" && ["screenshot", "zoom"].includes(input.action));
-  return withQueue(tabQueues, tab.id, () => queueWithCapture ? withQueue(captureQueues, tab.id, perform) : perform());
+  const run = () => queueWithCapture ? withQueue(captureQueues, tab.id, perform) : perform();
+  return withQueue(tabQueues, tab.id, () => run().finally(() => {
+    if (control) Object.assign(control, { working: false, usedAt: Date.now() });
+  }));
 }
 
 async function handleBatch(caller, input, batch) {
@@ -1263,7 +1303,8 @@ function installChromeListeners() {
       if (changeInfo.status === "loading" || changeInfo.url) stopPreview(tabId);
       const rec = tabsByOpaque.get(opaqueByChrome.get(tabId));
       if (rec && tab && !canAccess(ctrl, rec, tab)) {
-        void releaseParticipantTabControl(ctrl.owner, ctrl.participant);
+        viewports.delete(tabId);
+        void releaseTabControls([tabId]);
         return;
       }
       const updated = { ...tab, id: tabId, ...changeInfo };

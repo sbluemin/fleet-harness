@@ -260,9 +260,35 @@ it("completes a stalled background wheel event without a preview or duplicate in
   expect(w.captureVisibleTab).not.toHaveBeenCalled();
 });
 
-it("reports the current overlay when a new HTTP tab finishes loading during the previous tab's release", async () => {
+it("keeps parallel work on separate tabs of one participant and releases a tab only once it goes unused", async () => {
+  const w = await worker();
+  vi.useFakeTimers();
+  const first = await w.create();
+  const second = await w.create();
+  const shot = deferred<{ data: string }>();
+  w.screenshot.mockReturnValueOnce(shot.promise);
+  const pending = w.call("capture", { tabId: first.tabId });
+  await vi.waitFor(() => expect(w.screenshot).toHaveBeenCalled());
+  // Work can outlast the idle limit without losing the tab.
+  await w.call("read_console_messages", { tabId: second.tabId });
+  await vi.advanceTimersByTimeAsync(45_000);
+  expect(w.detach).not.toHaveBeenCalled();
+  await expect(w.call("tabs_select", { tabId: first.tabId }, "other")).rejects.toThrow("tab_in_use");
+  shot.resolve({ data: "/9j/2Q==" });
+  expect(await pending).toMatchObject({ data: "/9j/2Q==" });
+  expect(w.detach).not.toHaveBeenCalled();
+
+  await w.call("read_console_messages", { tabId: second.tabId });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(w.detach.mock.calls).toEqual([[{ tabId: 1 }]]);
+  await w.call("release");
+  expect(w.detach.mock.calls).toEqual([[{ tabId: 1 }], [{ tabId: 2 }]]);
+});
+
+it("reports the current overlay when a new HTTP tab finishes loading while a restored tab is released", async () => {
   const w = await worker();
   await w.create();
+  await w.reload();
   const url = w.tab.url;
   const redirected = url + "final";
   Object.assign(w.tab, { url: "", pendingUrl: url, status: "loading" });

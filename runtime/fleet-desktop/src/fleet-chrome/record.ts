@@ -55,8 +55,8 @@ export function createChromeRecorder(host: FleetChromeHost) {
     return major > 0 || minor > 1 || (minor === 1 && patch >= minPatch);
   }
 
-  // The extension releases the current control lease even for a read of
-  // another tab. Drain the last authorized frame before forwarding that read.
+  // A recording follows the selected tab, and even a read of another tab moves
+  // the selection. Drain the last authorized frame before forwarding that read.
   async function forward(next: FleetChromeCommand): Promise<FleetChromeResult> {
     let preserved = false;
     let prefix: Batch | undefined;
