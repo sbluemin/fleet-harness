@@ -13,7 +13,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useCommodoreRoster } from "../../../commodore/client/commodore-state.js";
 import { useUpdateProgress } from "../../../updates/client/update-progress-store.js";
-import { FleetMachinesPopover } from "../../../workbench/client/sidebar/fleet-switcher.js";
+import { openMachines } from "../../../workbench/client/machines/open-machines.js";
 import { machineTag } from "../../../workbench/client/sidebar/machine-mark.js";
 import { ConsoleManageIcon, MachineIcon } from "../../../workbench/client/sidebar/sidebar-menu-icons.js";
 import "./machine-list.css";
@@ -128,8 +128,6 @@ export function MachineList({ useNeed, needLabel }: { readonly useNeed?: () => b
   const t = useT();
   const machines = useFleetMachines();
   const chosen = useChosenMachine();
-  const [managing, setManaging] = useState<DOMRect | null>(null);
-  const manage = useRef<HTMLButtonElement>(null);
   return <>
     <nav className="machine-list" aria-label={t("chrome.machines.list")}>
       {machines.map((machine) => (
@@ -138,11 +136,9 @@ export function MachineList({ useNeed, needLabel }: { readonly useNeed?: () => b
         </MachineScope>
       ))}
     </nav>
-    <button ref={manage} type="button" className="machine-row is-manage" aria-haspopup="dialog" aria-expanded={managing !== null}
-      onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setManaging(managing ? null : new DOMRect(rect.left, rect.bottom + 4, rect.width, 0)); }}>
+    <button type="button" className="machine-row is-manage" onClick={openMachines}>
       <ConsoleManageIcon /><span>{t("fleet.machines")}</span>
     </button>
-    {managing && manage.current ? <FleetMachinesPopover anchor={managing} opener={manage.current} onClose={() => setManaging(null)} /> : null}
   </>;
 }
 

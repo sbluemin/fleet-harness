@@ -1,7 +1,7 @@
 import type { CommodoreAliasEditor } from "../shared/console-state.js";
 import { useViewedTheaterId } from "../../../core/client/src/integration/viewed-theater.js";
 import { useDesktopConversationAddress, useDesktopViewHistory } from "../../../core/client/src/integration/conversation-address.js";
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 
 import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../core/client/src/integration/active-objective-surface.js";
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
@@ -14,10 +14,12 @@ import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { ConversationScope, getConversationMachine } from "../../../core/client/src/runtime/conversation-machine.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
+import { ConsoleDesk } from "../../../core/client/src/app/console-desk.js";
+import { WindowChatContext } from "../../../core/client/src/app/window-chat-context.js";
 import { ObjectiveRecordsSideBar } from "./sidebar/objective-records-side-bar.js";
 import { useSideBarFollowedInset } from "./sidebar/side-bar-motion.js";
 import { readSidebarPlacement } from "./sidebar/unified-sidebar.js";
-import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-records-side-bar-store.js";
+import { setSideBarOnDesk, sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-records-side-bar-store.js";
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
@@ -60,7 +62,13 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
   // 스토어에는 부유 카드 여백을 포함한 점유를 심고, 대화 칸에는 그 여백을 뺀 실제 열 폭을 넘긴다.
   const sideBar = useSideBarState();
   const railOccupiedPx = useRailSettledPx();
-  const sideBarOccupiedPx = sideBarOccupiedWidth(sideBar);
+  // 바탕화면에 세 칸으로 펼쳤으면 사이드바는 옆 칸이라 가운데를 밀지 않는다.
+  const onDesk = useContext(WindowChatContext)?.desk != null;
+  useLayoutEffect(() => {
+    setSideBarOnDesk(onDesk);
+    return () => setSideBarOnDesk(false);
+  }, [onDesk]);
+  const sideBarOccupiedPx = onDesk ? 0 : sideBarOccupiedWidth(sideBar);
   const sideBarInset = sideBarOccupiedPx > 0 ? sideBarOccupiedPx + CHROME_FLOAT_GUTTER : 0;
   const arenaInsets: ArenaInsets = useMemo(() => ({
     left: sideBarInset,
@@ -127,14 +135,26 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
     await refreshCommodoreList(server);
   }, []);
 
-  const sideBarChrome = (
+  // 세 칸을 여닫고 옮기는 동안 안쪽을 다시 그리지 않게 같은 요소를 넘긴다.
+  const sideBarChrome = useMemo(() => (
     <ObjectiveRecordsSideBar
       clampAlias={aliasEditor.clamp}
       onAddTheater={handleAddTheater}
       topStripTrailing={<ConversationSideBarActions />}
       navTrailing={<SideBarRosterFailureBar />}
     />
-  );
+  ), [aliasEditor.clamp, handleAddTheater]);
+  const center = useMemo(() => (
+    <>
+      <ConversationScope>
+        <ConversationArea insets={conversationInsets} language={language} onClose={onClose} />
+      </ConversationScope>
+      <ConversationWorldLayer insets={conversationInsets} />
+      <ConversationScope>
+        <ConversationPanel />
+      </ConversationScope>
+    </>
+  ), [conversationInsets, language, onClose]);
   const mutationErrorBanner = mutationError ? (
     <p className="objective-records-mutation-error" role="alert">
       {t("objectiveRecords.mutation.failed")}
@@ -151,18 +171,9 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
     </div>
   );
   return (
-    <div className="console-body is-conversation">
+    <div className="console-body is-conversation" data-desk={onDesk || undefined}>
       <ConversationShellHost />
-      {mutationErrorBanner}
-      {sideBarChrome}
-      <ConversationScope>
-        <ConversationArea insets={conversationInsets} language={language} onClose={onClose} />
-      </ConversationScope>
-      <ConversationWorldLayer insets={conversationInsets} />
-      {toastRegion}
-      <ConversationScope>
-        <ConversationPanel />
-      </ConversationScope>
+      <ConsoleDesk left={sideBarChrome} center={center} notices={<>{mutationErrorBanner}{toastRegion}</>} />
     </div>
   );
 }

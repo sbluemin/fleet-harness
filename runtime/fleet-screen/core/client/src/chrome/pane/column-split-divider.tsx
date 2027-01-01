@@ -34,8 +34,6 @@ export interface UseColumnSplitWidthOptions {
   readonly allowTemporaryExpand?: boolean;
   /** 분할 래퍼 ref (`parentElement.clientWidth` 실측 대상). */
   readonly splitRef: RefObject<HTMLElement | null>;
-  /** 사람이 끌거나 키로 바꿀 때마다 새 폭을 알린다. */
-  readonly onResize?: ((width: number) => void) | undefined;
 }
 
 export interface ColumnSplitDividerHandlers {
@@ -72,7 +70,6 @@ export function useColumnSplitWidth({
   active,
   allowTemporaryExpand = false,
   splitRef,
-  onResize,
 }: UseColumnSplitWidthOptions): UseColumnSplitWidthResult {
   const [desiredWidth, setDesiredWidth] = useState<number>(() => readColumnSplitWidth(widthStorage, spec));
   const [measuredContainerWidth, setMeasuredContainerWidth] = useState<number>(0);
@@ -166,7 +163,6 @@ export function useColumnSplitWidth({
     activeDrag.movedWidth = next;
     setExpanded(false);
     setDesiredWidth(next);
-    onResize?.(next);
   };
 
   const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
@@ -204,7 +200,6 @@ export function useColumnSplitWidth({
     event.preventDefault();
     setExpanded(false);
     setDesiredWidth(next);
-    onResize?.(next);
     writeColumnSplitWidth(widthStorage, next, spec);
   };
 

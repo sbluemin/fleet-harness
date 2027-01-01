@@ -1,11 +1,12 @@
 import { useAdmiralSettled } from "../../../admiral/client/admiral-state.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../settings/client/global-settings-store.js";
 import { ConsoleChat } from "../../../../core/client/src/app/console-chat.js";
+import { DeskContext } from "../../../../core/client/src/app/console-desk-context.js";
 import { selectAdmiral, showConsoleChat } from "./show-console-chat.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
@@ -542,6 +543,9 @@ function useStageSubject(state: ConsoleState): ObjectiveRecord | null {
 
 export function ConversationStage({ state, insets, language, objectiveRecordKinds, onClose, toolContext }: ConversationStageProps) {
   const t = useT();
+  /** 바탕화면의 가운데 칸에 서 있으면 그 칸이 펴져 있을 때만 보인다. */
+  const desk = useContext(DeskContext);
+  const centerOpen = desk?.center ?? true;
   const machine = useMachine();
   const lead = useFleetLead();
   const machineStatus = useOptionalSlotValue(machine?.connection.status ?? null, "open");
@@ -803,7 +807,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
   const hasSurfaceSidePanel = !unified && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
   const hasSidePanel = hasSurfaceSidePanel || fallbackPanel !== null;
-  useConversationSidebarCompact(stageConnectionStopped ? null : stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || fallbackPanelOpen);
+  useConversationSidebarCompact(stageConnectionStopped || desk ? null : stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || fallbackPanelOpen);
   const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
 
   const objectiveBody = stageSubject ? (
@@ -851,7 +855,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 
   return (
     <>
-    {!worldActive && !chatVisible ? (
+    {!worldActive && !chatVisible && !desk ? (
       <button
         className="conversation-chat-action is-back"
         style={{ left: `calc(var(--objective-panel-sidebar-width, ${insets.left}px) + 8px)` }}
@@ -888,7 +892,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       <ConversationStageComposerContext.Provider value={activeStageConversationId}>
       <div className="conversation-chat" hidden={!chatVisible}>
         {/* 연 대화가 없으면 제독이 선다. 제독은 함대의 대표에 있다. */}
-        <MachineScope machine={surface || subject ? machine : lead}><ConsoleChat visible={chatVisible} destination={{
+        <MachineScope machine={surface || subject ? machine : lead}><ConsoleChat visible={chatVisible && centerOpen} destination={{
           surface, objectiveId, memberId, objectiveBody,
           tools: surfaceContext && surfaceDescriptor ? (
             <div className="conversation-pill-row companion-tools">

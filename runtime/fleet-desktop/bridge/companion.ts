@@ -201,50 +201,69 @@ export interface CompanionStateSnapshot {
   readonly batteryStillActive?: boolean;
   /** 바탕화면에 꺼내 둔 사령관들. 없으면 싣지 않는다. */
   readonly commodores?: readonly CompanionOutCommodore[];
-  /** 바탕화면 오른쪽 끝에 켜 둔 패널. 닫혀 있으면 싣지 않는다. */
-  readonly sidePanel?: CompanionSidePanelState;
+  /** 바탕화면에 펼친 세 칸. 모두 접혀 있으면 싣지 않는다. */
+  readonly desk?: CompanionDeskState;
   /** 같은 모니터에 떠 있는 콘솔 창이 덮는 자리(작업 영역 기준 DIP). 꺼낸 사령관·단체방이 비켜 서거나 숨는 데 쓴다. */
   readonly consoleObstacle?: CompanionBounds;
-  /** 바탕화면 플로우 팝업이 덮는 자리(작업 영역 기준 DIP). */
-  readonly flowObstacle?: CompanionBounds;
-  /** 가운데에 플로우 팝업이 떠 있다. */
-  readonly flowPopup?: true;
 }
 
-/** `commodore`가 없으면 제독의 패널이다. */
-export interface CompanionSidePanelInput {
+/** `commodore`가 없으면 제독이다. 단체방이면 사이드바 줄의 이름(`taskforceRowId`)이 사령관 자리에 든다. */
+export interface CompanionDeskPerson {
   readonly commodore?: CompanionCommodoreRef;
 }
 
-export interface CompanionSidePanelState extends CompanionSidePanelInput {
-  /** 자리를 잡은 패널의 왼쪽 끝. 작업 영역 왼쪽 위에서 잰다. */
-  readonly left: number;
-  /** 닫혔지만 아직 물러나기 시작하지 않았다. 캐릭터는 그동안 비켜서 있는다. */
-  readonly closing?: true;
+/** 가운데 칸에 선 것. 모델과 설정처럼 대화도 플로우도 월드도 아닌 화면은 `page`다. */
+export type CompanionDeskView = "talk" | "flow" | "world" | "page";
+
+/** 바탕화면의 세 칸이 자리를 잡은 뒤 덮는 곳. 작업 영역 왼쪽 위에서 잰다. 접힌 칸은 싣지 않는다. */
+export interface CompanionDeskState {
+  /** 왼쪽 칸의 오른쪽 끝. */
+  readonly left?: number;
+  /** 오른쪽 칸의 왼쪽 끝. */
+  readonly right?: number;
+  readonly center?: CompanionBounds;
+  /** 가운데 칸이 펼쳐져 있을 때 거기 선 것. */
+  readonly view?: CompanionDeskView;
+  /** 오른쪽 칸의 주인. */
+  readonly owner?: CompanionDeskPerson;
 }
 
-/** 화면이 그린 옆 패널. `rects`는 누를 수 있는 자리이고 창 왼쪽 위에서 잰다. */
-export interface CompanionSidePanelShape {
+/** 제독 곁의 「목록」(`left`)이나 캐릭터 발밑의 칩(`right`)을 눌렀다. */
+export type CompanionDeskToggleInput =
+  | { readonly part: "left" }
+  | ({ readonly part: "right" } & CompanionDeskPerson);
+
+/** 화면 안에서 칸을 펴거나 접었다. 싣지 않은 칸은 그대로 둔다. */
+export interface CompanionDeskPatch {
+  readonly left?: boolean;
+  readonly center?: boolean;
+  readonly right?: boolean;
+}
+
+/** 화면이 그린 세 칸. `rects`는 누를 수 있는 자리이고 창 왼쪽 위에서 잰다. 나머지는 자리를 잡은 뒤의 값이다. */
+export interface CompanionDeskShape {
   readonly rects: readonly CompanionBounds[];
-  /** 자리를 잡은 뒤의 폭. 움직이는 동안에도 도착할 폭을 알린다. */
-  readonly width: number;
-  /** 사람이 패널 안에서 닫았다. */
-  readonly close?: true;
-  /** 다 물러났다. 창을 숨겨도 된다. */
-  readonly gone?: true;
-  /** 이 사람의 패널로 바꾸거나 열어 달라. 바탕화면에 나와 있지 않아도 된다. */
-  readonly owner?: CompanionSidePanelInput;
-  /** 왼쪽 칸에서 지금 말하고 있는 사람. 바뀔 때만 싣는다. 아무와도 말하지 않으면 `null`이다. */
-  readonly talking?: CompanionSidePanelInput | null;
-  /** 플로우 팝업을 사람이 닫았거나(`close`), 칩으로 다 돌아갔다(`gone`). */
-  readonly flow?: "close" | "gone";
-  /** 바탕화면 플로우 팝업 카드의 자리(작업 영역 기준 DIP). */
-  readonly flowBounds?: CompanionBounds;
+  /** 왼쪽과 오른쪽 칸이 화면 끝에서부터 차지하는 폭. 접혔으면 0이다. */
+  readonly left: number;
+  readonly right: number;
+  readonly center: CompanionBounds | null;
+  readonly view: CompanionDeskView | null;
+  readonly owner: CompanionDeskPerson;
+  /** 가운데 칸에서 지금 말하고 있는 사람. 아무와도 말하지 않으면 `null`이다. */
+  readonly talking: CompanionDeskPerson | null;
+  /** 마지막으로 따른 `CompanionDeskAsk`. 그 전에 잰 값으로 새 상태를 덮지 않게 한다. */
+  readonly heard: number;
+  /** 움직임이 끝났다. 모두 접혔으면 창을 거둬도 된다. */
+  readonly settled?: true;
 }
 
-/** 왼쪽 칸에 패널 주인과의 대화를 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
-export interface CompanionSideTalk {
+/** 세 칸에 무엇을 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
+export interface CompanionDeskAsk {
   readonly seq: number;
+  /** `talk`는 가운데에 그 사람과의 대화를, `flow`는 가운데에 플로우를, `work`는 오른쪽에 그 사람의 일을 세운다. */
+  readonly to: "talk" | "flow" | "work";
+  /** `commodoreId`가 없으면 제독이다. */
+  readonly person: { readonly connectionId: string | null; readonly commodoreId?: string };
   readonly notice?: AdmiralTalkNotice;
   /** 답을 기다리는 첫 질문으로 간다. */
   readonly ask?: true;
@@ -252,10 +271,14 @@ export interface CompanionSideTalk {
   readonly latest?: true;
 }
 
-/** 가운데에 뜬 플로우. `from`은 커지며 나오고 돌아갈 칩의 가운데이고 창 왼쪽 위에서 잰다. 칩이 없으면 `null`이다. */
-export interface CompanionFlowPopup {
-  readonly open: boolean;
+/** 바탕화면의 세 칸 가운데 펼 것. 모두 거짓이면 물러나는 중이다. */
+export interface CompanionDeskTarget {
+  readonly left: boolean;
+  readonly center: boolean;
+  readonly right: boolean;
+  /** 가운데 칸이 커지며 나오고 돌아갈 자리. 창 왼쪽 위에서 잰다. 제독이 없으면 `null`이다. */
   readonly from: { readonly x: number; readonly y: number } | null;
+  readonly ask?: CompanionDeskAsk;
 }
 
 /** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */
@@ -322,11 +345,10 @@ export interface CompanionChatTarget {
    * 비우거나 돌아와 앉은 그림이 화면에 오르면 `shown`으로 알린다.
    */
   readonly seat?: { readonly seq: number; readonly vacant?: true; readonly ask?: true };
-  /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인. `commodoreId`가 없으면 제독이다. */
-  readonly sidePanel?: { readonly connectionId: string | null; readonly commodoreId?: string };
-  readonly sideTalk?: CompanionSideTalk;
-  /** 플로우 팝업이 떠 있거나 물러나는 중이다. */
-  readonly flowPopup?: CompanionFlowPopup;
+  /** 바탕화면에 펼친 세 칸. 콘솔 창에 있거나 모두 다 물러났으면 싣지 않는다. */
+  readonly desk?: CompanionDeskTarget;
+  /** 이번에 연 콘솔은 가운데 칸에서 보던 것을 그대로 잇는다. 새로 고른 것이 없다. */
+  readonly carried?: true;
   /** 콘솔이 열린 채 칩을 누를 때마다 `seq`가 는다. 그 주인의 대화가 콘솔에 섰을 때 우측 패널을 편다. */
   readonly openSidePanel?: { readonly seq: number; readonly commodoreId: string | null };
 }
@@ -503,10 +525,8 @@ export interface CompanionOverlayBootstrapData {
   readonly batteryStillActive?: boolean;
   readonly shortcut?: CompanionShortcutState;
   readonly commodores?: readonly CompanionOutCommodore[];
-  readonly sidePanel?: CompanionSidePanelState;
+  readonly desk?: CompanionDeskState;
   readonly consoleObstacle?: CompanionBounds;
-  readonly flowObstacle?: CompanionBounds;
-  readonly flowPopup?: true;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -716,23 +736,41 @@ function validateDeckArgs(raw: unknown): CompanionDeckInput | null {
   return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.drawn ? { drawn: true as const } : {}), ...(star ? { star } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
-function validateSidePanelArgs(raw: unknown): CompanionSidePanelInput | null {
+function readDeskPerson(raw: unknown): CompanionDeskPerson | null {
   if (!isPlainRecord(raw)) return null;
   if (raw.commodore === undefined) return {};
   const commodore = readCompanionCommodoreRef(raw.commodore);
   return commodore && { commodore };
 }
 
-function validateSidePanelShapeArgs(raw: unknown): CompanionSidePanelShape | null {
-  if (!isPlainRecord(raw) || !isSpan(raw.width, MAX_ANCHOR_COORD)) return null;
+function validateDeskToggleArgs(raw: unknown): CompanionDeskToggleInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (raw.part === "left") return raw.commodore === undefined ? { part: "left" } : null;
+  const person = raw.part === "right" ? readDeskPerson(raw) : null;
+  return person && { part: "right", ...person };
+}
+
+function validateDeskPatchArgs(raw: unknown): CompanionDeskPatch | null {
+  if (!isPlainRecord(raw)) return null;
+  const { left, center, right } = raw;
+  for (const value of [left, center, right]) if (value !== undefined && typeof value !== "boolean") return null;
+  return {
+    ...(typeof left === "boolean" ? { left } : {}),
+    ...(typeof center === "boolean" ? { center } : {}),
+    ...(typeof right === "boolean" ? { right } : {}),
+  };
+}
+
+function validateDeskShapeArgs(raw: unknown): CompanionDeskShape | null {
+  if (!isPlainRecord(raw) || !isSpan(raw.left, MAX_ANCHOR_COORD) || !isSpan(raw.right, MAX_ANCHOR_COORD) || !isSeq(raw.heard)) return null;
+  const { left, right, view, heard } = raw;
   const rects = readShape(raw.rects, MAX_DECK_RECTS);
-  if (!rects || (raw.close !== undefined && raw.close !== true) || (raw.gone !== undefined && raw.gone !== true)) return null;
-  const owner = raw.owner === undefined ? undefined : validateSidePanelArgs(raw.owner);
-  const talking = raw.talking === undefined || raw.talking === null ? raw.talking : validateSidePanelArgs(raw.talking);
-  const flowBoundsList = raw.flowBounds === undefined ? undefined : readShape([raw.flowBounds], 1);
-  if (owner === null || (talking === null && raw.talking !== null) || (raw.flow !== undefined && raw.flow !== "close" && raw.flow !== "gone") || flowBoundsList === null) return null;
-  const flowBounds = flowBoundsList?.[0];
-  return { rects, width: raw.width, ...(owner ? { owner } : {}), ...(talking !== undefined ? { talking } : {}), ...(raw.flow ? { flow: raw.flow } : {}), ...(flowBounds ? { flowBounds } : {}), ...(raw.close ? { close: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+  const center = raw.center === null ? [] : readShape([raw.center], 1);
+  const owner = readDeskPerson(raw.owner);
+  const talking = raw.talking === null ? undefined : readDeskPerson(raw.talking);
+  if (!rects || !center || !owner || talking === null || (raw.settled !== undefined && raw.settled !== true)) return null;
+  if (view !== null && view !== "talk" && view !== "flow" && view !== "world" && view !== "page") return null;
+  return { rects, left, right, center: center[0] ?? null, view, owner, talking: talking ?? null, heard, ...(raw.settled ? { settled: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {
@@ -1048,21 +1086,29 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateDeckArgs,
   }),
-  /** 칩을 눌렀다. 열고 닫거나 주인을 바꾸는 것은 메인 프로세스가 정한다. */
-  toggleSidePanel: defineCompanionAction<"companion.toggleSidePanel", CompanionSidePanelInput, { readonly ok: true }>({
-    name: "companion.toggleSidePanel",
+  /** 칩을 눌렀다. 펴고 접거나 주인을 바꾸는 것은 메인 프로세스가 정한다. */
+  toggleDesk: defineCompanionAction<"companion.toggleDesk", CompanionDeskToggleInput, { readonly ok: true }>({
+    name: "companion.toggleDesk",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
-    validate: validateSidePanelArgs,
+    validate: validateDeskToggleArgs,
   }),
-  /** 바탕화면 옆 패널이 차지한 자리가 바뀌었거나, 사람이 닫았거나, 다 물러났다. */
-  setSidePanel: defineCompanionAction<"companion.setSidePanel", CompanionSidePanelShape, { readonly ok: true }>({
-    name: "companion.setSidePanel",
+  /** 화면 안에서 세 칸 가운데 하나를 펴거나 접었다. */
+  openDesk: defineCompanionAction<"companion.openDesk", CompanionDeskPatch, { readonly ok: true }>({
+    name: "companion.openDesk",
+    budget: { capacity: 40, refillPerSecond: 20 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateDeskPatchArgs,
+  }),
+  /** 세 칸이 차지한 자리나 거기 선 것이 바뀌었다. */
+  setDesk: defineCompanionAction<"companion.setDesk", CompanionDeskShape, { readonly ok: true }>({
+    name: "companion.setDesk",
     budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
     allowedRoles: ["main"],
-    validate: validateSidePanelShapeArgs,
+    validate: validateDeskShapeArgs,
   }),
   /** 채팅 안에서 제독이 앉는 자리를 알린다. */
   chatSeat: defineCompanionAction<"companion.chatSeat", CompanionChatSeatInput, { readonly ok: true }>({

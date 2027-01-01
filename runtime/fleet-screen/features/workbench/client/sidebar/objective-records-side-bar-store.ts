@@ -59,6 +59,9 @@ const DEFAULT_WIDTH = MIN_EXPANDED_PX;
 
 const sideBarListeners = new Set<() => void>();
 let conversationCompact = false;
+/** 바탕화면의 왼쪽 칸에 서 있다. 통째로 접히는 칸이라 좁은 열로 물러나지 않는다. 사람이 콘솔에서 고른 좁은 열은 그대로 기억한다. */
+let onDesk = false;
+const isCompact = (viewportCompact: boolean, manualCompact: boolean): boolean => !onDesk && (viewportCompact || conversationCompact || manualCompact);
 let conversationRailCompact = false;
 let sideBarMotionWidthPx: number | null = null;
 let loadedFromDevice: SubscribableKeyValueStore | null = null;
@@ -87,7 +90,7 @@ function hydrateDevicePrefsIfNeeded(): void {
   loadedFromDevice = device;
   const width = readWidthFromStorage(device);
   const manualCompact = readManualCompactFromStorage(device);
-  const compact = sideBarState.viewportCompact || conversationCompact || manualCompact;
+  const compact = isCompact(sideBarState.viewportCompact, manualCompact);
   if (sideBarState.width !== width || sideBarState.manualCompact !== manualCompact || sideBarState.compact !== compact) {
     sideBarState = { ...sideBarState, width, manualCompact, compact };
   }
@@ -123,7 +126,7 @@ if (typeof window !== "undefined") {
     }
     const viewportCompact = isCompactAreaWidth(nextWidth);
     if (sideBarState.viewportCompact !== viewportCompact) {
-      sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || sideBarState.manualCompact };
+      sideBarState = { ...sideBarState, viewportCompact, compact: isCompact(viewportCompact, sideBarState.manualCompact) };
     }
     if (sideBarState !== toldSideBarState) notifyListeners();
   });
@@ -183,11 +186,23 @@ export function setSideBarConversationCompact(
   hydrateDevicePrefsIfNeeded();
   conversationCompact = compact;
   conversationRailCompact = sources !== undefined ? sources.rail === true : false;
-  const next = sideBarState.viewportCompact || sideBarState.manualCompact || compact;
+  const next = isCompact(sideBarState.viewportCompact, sideBarState.manualCompact);
   if (sideBarState.compact === next) return;
   sideBarState = { ...sideBarState, compact: next };
   notifyListeners();
 }
+
+/** 사이드바가 바탕화면의 왼쪽 칸으로 옮겨 섰거나 콘솔로 돌아왔다. */
+export function setSideBarOnDesk(next: boolean): void {
+  if (onDesk === next) return;
+  onDesk = next;
+  const compact = isCompact(sideBarState.viewportCompact, sideBarState.manualCompact);
+  if (sideBarState.compact === compact) return;
+  sideBarState = { ...sideBarState, compact };
+  notifyListeners();
+}
+
+export const isSideBarOnDesk = (): boolean => onDesk;
 
 /** 오른쪽 레일 때문에 좌측 사이드바가 자동 축소된 상태인가. */
 export function isSideBarRailCompact(): boolean {
@@ -207,7 +222,7 @@ export function getSideBarMotionWidth(): number | null {
 export function setSideBarManualCompact(manualCompact: boolean): void {
   hydrateDevicePrefsIfNeeded();
   if (sideBarState.manualCompact === manualCompact) return;
-  sideBarState = { ...sideBarState, manualCompact, compact: sideBarState.viewportCompact || conversationCompact || manualCompact };
+  sideBarState = { ...sideBarState, manualCompact, compact: isCompact(sideBarState.viewportCompact, manualCompact) };
   try {
     readDeviceStorage()?.set(STORAGE_KEY_MANUAL_COMPACT, manualCompact ? "1" : "0");
   } catch { /* ignore */ }
@@ -334,7 +349,7 @@ export function getSideBarState(): SideBarState {
   // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃·Console 영역을 붙일 수 있다. 첫 소비도 실제 값을 읽되 같으면 스냅숏 참조를 유지한다.
   const compactWidth = readCompactWidth();
   const viewportCompact = readCompact();
-  const compact = viewportCompact || conversationCompact || sideBarState.manualCompact;
+  const compact = isCompact(viewportCompact, sideBarState.manualCompact);
   if (sideBarState.compactWidth !== compactWidth
     || sideBarState.viewportCompact !== viewportCompact
     || sideBarState.compact !== compact) {

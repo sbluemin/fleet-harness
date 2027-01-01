@@ -56,7 +56,7 @@ function emit(next: SettingsModalState, nextIntent: SettingsSurfaceIntent = inte
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeSettingsModal(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
@@ -70,7 +70,7 @@ export function getSettingsSurfaceIntent(): SettingsSurfaceIntent {
 }
 
 export function useSettingsModal(): SettingsModalState {
-  return useSyncExternalStore(subscribe, getSettingsModalSnapshot, getSettingsModalSnapshot);
+  return useSyncExternalStore(subscribeSettingsModal, getSettingsModalSnapshot, getSettingsModalSnapshot);
 }
 
 /** 모달을 그 섹션으로 연다. 섹션을 말하지 않으면 보던 섹션을 지킨다(다시 열면 읽던 자리). */

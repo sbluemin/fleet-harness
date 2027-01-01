@@ -7,7 +7,7 @@ vi.mock("@fleet-console/screen/companion", async (original) => ({
   ...await original<typeof import("@fleet-console/screen/companion")>(),
   mountCompanionOverlay: (_root: HTMLElement, props: { readonly talk: AdmiralTalk }) => {
     update(props);
-    return { update, getSource: () => null, unmount: () => undefined };
+    return { update, getSource: () => null, getStandingPoint: () => null, unmount: () => undefined };
   },
 }));
 

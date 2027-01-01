@@ -146,21 +146,35 @@ export function computeAdmiralWaysPlacement(
   };
 }
 
-/** 제독 곁 플로우 칩의 지름. */
-export const ADMIRAL_FLOW_CHIP = 26;
+/** 제독 곁 칩의 지름. */
+export const ADMIRAL_CHIP = 26;
 
-/** 플로우 칩의 가운데. 발밑의 칩, 머리 위의 배지, 안쪽의 퀵 입력을 피해 바깥쪽 어깨 옆에 선다. 바깥이 모자라면 안쪽 어깨로 간다. */
-export function computeAdmiralFlowChip(
+export type AdmiralChipId = "list" | "flow" | "console";
+
+/** 몸의 반지름에 여유를 더한 길이를 1로 본 칩의 자리. 바깥쪽 어깨를 따라 위에서부터 선다. */
+const ADMIRAL_CHIP_SPOTS: Readonly<Record<AdmiralChipId, { readonly x: number; readonly y: number }>> = {
+  list: { x: 0.88, y: -0.93 },
+  flow: { x: 1.19, y: -0.17 },
+  console: { x: 0.98, y: 0.6 },
+};
+
+/** 제독 곁에 나란히 서는 세 칩의 가운데. 발밑의 칩, 머리 위의 배지, 안쪽의 퀵 입력을 피해 바깥쪽에 선다. 바깥이 모자라면 안쪽으로 간다. */
+export function computeAdmiralChips(
   area: Pick<CompanionPlacementArea, "width" | "height">,
   anchor: CompanionPlacementAnchor,
-): { readonly x: number; readonly y: number } {
+): Readonly<Record<AdmiralChipId, { readonly x: number; readonly y: number }>> {
   const reach = actorRadius(anchor) + 12;
-  const edge = ADMIRAL_FLOW_CHIP / 2 + 6;
+  const edge = ADMIRAL_CHIP / 2 + 6;
+  const { list, flow, console } = ADMIRAL_CHIP_SPOTS;
   const out = anchor.x > area.width / 2 ? 1 : -1;
-  const outward = anchor.x + out * reach;
-  const x = outward >= edge && outward <= area.width - edge ? outward : anchor.x - out * reach;
-  const y = anchor.y - Math.round((anchor.actorSize ?? 45) * 0.49);
-  return { x: Math.round(x), y: Math.round(Math.max(edge, Math.min(area.height - edge, y))) };
+  const outward = anchor.x + out * reach * flow.x;
+  const side = outward >= edge && outward <= area.width - edge ? out : -out;
+  // 셋이 함께 밀려야 서로의 간격이 남는다.
+  const top = anchor.y + list.y * reach;
+  const bottom = anchor.y + console.y * reach;
+  const shift = Math.max(0, edge - top) - Math.max(0, bottom - (area.height - edge));
+  const at = (spot: { readonly x: number; readonly y: number }) => ({ x: Math.round(anchor.x + side * spot.x * reach), y: Math.round(anchor.y + spot.y * reach + shift) });
+  return { list: at(list), flow: at(flow), console: at(console) };
 }
 
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */

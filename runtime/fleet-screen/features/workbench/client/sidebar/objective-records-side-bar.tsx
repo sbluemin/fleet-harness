@@ -1,11 +1,13 @@
 import { useCommodoreRecall } from "./commodore-desktop.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { PlusIcon } from "./sidebar-menu-icons.js";
+import { SideFoldGlyph } from "../conversation/side-fold-glyph.js";
+import { usesAppleCommandKey } from "../../../../core/client/src/runtime/keyboard-convention.js";
 import type { SidebarRowActions } from "./sidebar-row-menu.js";
 import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useFleetLead, useFleetMachines } from "../../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
@@ -19,7 +21,7 @@ import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodo
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { refreshCommodoreList, serverOfCommodore, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores } from "../../../commodore/client/commodore-list.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
-import { consumeSideBarAddTheater, getServerConsoleState, openOnboarding, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
+import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { resolveTheaterInboxAddress } from "../../../commodore/client/theaters/theater-contributions.js";
 import { openTheaterInbox } from "../../../commodore/client/theaters/theater-inbox/store.js";
@@ -44,6 +46,8 @@ import { closeStageView, useActiveStageViewId } from "../conversation/stage-view
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
+import { useOpenObjective } from "./open-objective.js";
+import { DeskContext } from "../../../../core/client/src/app/console-desk-context.js";
 import type { TheaterAliasEditing, TheaterAvatarEditing } from "../../../commodore/client/theaters/theater-section-header.js";
 
 /*
@@ -64,28 +68,6 @@ interface ObjectiveRecordsSideBarProps {
   readonly onAddTheater: (commodoreId: string, path: string, server: ServerStore | null) => Promise<void>;
 }
 
-/** 함대에서 지금 연 목표와 그 주인. 열린 대화는 하나라 머신 가운데 많아야 하나가 가진다. */
-function useOpenObjective(): { readonly objectiveId: string; readonly commodoreId: string | null } | null {
-  const machines = useFleetMachines();
-  const on = useCallback((listener: () => void) => {
-    const offs = machines.map((server) => subscribeServerConsoleState(server, listener));
-    return () => { for (const off of offs) off(); };
-  }, [machines]);
-  const read = useCallback(() => {
-    for (const server of machines) {
-      const { activeObjectiveId: id, objectiveRecords } = getServerConsoleState(server);
-      if (id !== null) return JSON.stringify([id, objectiveRecords.find((record) => record.id === id)?.commodoreId ?? null]);
-    }
-    return null;
-  }, [machines]);
-  const open = useSyncExternalStore(on, read, read);
-  return useMemo(() => {
-    if (open === null) return null;
-    const [objectiveId, commodoreId] = JSON.parse(open) as [string, string | null];
-    return { objectiveId, commodoreId };
-  }, [open]);
-}
-
 /** 처음 보이는 사령관과 목표의 얼굴을 그 머신에서 묶음째 뽑아 저장한다. */
 function AvatarClaims() {
   useAvatarClaims();
@@ -100,6 +82,7 @@ export function ObjectiveRecordsSideBar({
   navTrailing,
 }: ObjectiveRecordsSideBarProps) {
   const t = useT();
+  const desk = useContext(DeskContext);
   const listRef = useRef<HTMLOListElement | null>(null);
   const sideBar = useSideBarState();
   // 좁은 창(대화 화면)에서는 아바타만 남은 열로 물러난다 — 사람이 정한 폭은 그대로 기억된다.
@@ -335,13 +318,19 @@ export function ObjectiveRecordsSideBar({
     <aside
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       data-testid="admiral-commodore-sidebar"
-      data-screen-context={screenContext}
+      // 바탕화면에서는 월드가 옆 칸에 선다. 비쳐 보일 것이 뒤에 없다.
+      data-screen-context={desk ? "console" : screenContext}
       data-resizing={resizing ? "true" : undefined}
       data-snapping={snapping ? "true" : undefined}
       style={{ "--side-bar-width": `${width}px` } as CSSProperties}
     >
       {machines.map((server) => <MachineScope key={server.id} machine={server}><AvatarClaims /></MachineScope>)}
       <div className="side-bar-top-strip is-compact">
+        {desk ? (
+          <button type="button" className="conversation-round side-bar-fold" aria-label={t("sidebar.fold")} title={t("sidebar.foldHint", { keys: usesAppleCommandKey() ? "⌥⌘L" : "Ctrl+Alt+L" })} data-testid="desk-left-fold" onClick={() => desk.setOpen({ left: false })}>
+            <SideFoldGlyph side="left" />
+          </button>
+        ) : null}
         <span className="side-bar-top-strip-spacer" aria-hidden="true" />
         {compact ? <FleetSwitcher compact /> : null}
         {topStripTrailing}

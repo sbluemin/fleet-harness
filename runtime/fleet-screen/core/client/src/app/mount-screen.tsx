@@ -740,7 +740,7 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
   let followedId: string | null = state.host.initialTarget.connectionId ?? slots.connections.home?.id ?? null;
   const offFleet = servers.leadId.subscribe(() => {
     const id = servers.leadId.get();
-    if (following || !id || state.store.get().form === "away") return;
+    if (following || !id || state.store.get().form === "away" && !state.store.get().desk) return;
     // 호스트의 답을 기다리는 동안 대화가 빠졌다 다시 서지 않게, 창의 대상을 먼저 옮긴다.
     state.store.moveServer(id);
     state.host.onSelectServer?.(id);
@@ -752,7 +752,7 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
       following = true;
       try {
         // 호스트는 자리만 바뀌어도 같은 대상을 다시 보낸다. 대상이 바뀐 때만 그 함대로 간다. 대화의 머신은 대화를 여는 쪽이 정한다.
-        if ((target.talk.form !== "away" || target.sidePanel) && id && id !== followedId) {
+        if ((target.talk.form !== "away" || target.desk) && id && id !== followedId) {
           followedId = id;
           servers.openFleet(id);
         }

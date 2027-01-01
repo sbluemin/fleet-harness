@@ -91,7 +91,6 @@ export interface AdmiralDeckProps {
   /** 접으면서 채팅으로 넘어간다. 제독은 제자리로 뛰지 않고 서서 기다리다가(`waits`), 비행 아바타가 이어받으면(`taken`) 숨는다. */
   readonly handover?: "waits" | "taken" | undefined;
   readonly onOpenFlow?: (() => void) | undefined;
-  readonly onOpenConsole?: (() => void) | undefined;
   /**
    * 제독을 끌어 갑판째 옮겼다. 호스트는 `anchor`를 그 자리로 바꾼다. `dragging`이면 아직 끄는 중에 `area`를 벗어났다는 뜻이고,
    * 이어 갈 화면이 있을 때만 `area`와 `anchor`를 그 화면의 것으로 바꾼다.
@@ -156,7 +155,7 @@ interface ShownLine {
   readonly failed?: boolean;
 }
 
-export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onOpenConsole, onMove, onScreen, handover }: AdmiralDeckProps) {
+export function AdmiralDeck({ language, tone, open, area, anchor, from = null, onTalk, onGone, onOpenFlow, onMove, onScreen, handover }: AdmiralDeckProps) {
   const t = useMemo(() => deckT(language), [language]);
   const snap = useAdmiralSnapshot();
   const calm = useCalm();
@@ -712,7 +711,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       </button>
       <div className="admiral-deck-ways" data-admiral-deck-hit={waysOpen ? "" : undefined}>
         {(() => {
-          const waysWidth = admiralWaysWidth(1 + (onOpenFlow ? 1 : 0) + (onOpenConsole ? 1 : 0));
+          const waysWidth = admiralWaysWidth(onOpenFlow ? 2 : 1);
           return (
             <AdmiralWaysBox
               open={waysOpen}
@@ -723,7 +722,6 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
               boxRef={waysBox}
               onChat={chooseWay(() => onTalk({ type: "toggle-chat" }))}
               onFlow={onOpenFlow ? chooseWay(onOpenFlow) : undefined}
-              onConsole={onOpenConsole ? chooseWay(onOpenConsole) : undefined}
               onLeave={() => { ways.current?.close(true); starRef.current?.focus({ preventScroll: true }); }}
             />
           );

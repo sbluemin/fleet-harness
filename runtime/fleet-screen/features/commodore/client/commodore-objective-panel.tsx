@@ -3,6 +3,7 @@ import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMe
 import { CommandBoardCardSheet, type CommandBoardCardSheetProps } from "../../flow/client/command-board-card-sheet.js";
 import { openCommandBoard } from "../../flow/client/command-board-store.js";
 import { CommandBoardGlyph } from "../../flow/client/command-board-glyph.js";
+import { SideFoldGlyph } from "../../workbench/client/conversation/side-fold-glyph.js";
 import { ObjectiveStatusSection } from "./objective-status-section.js";
 import { prefersReducedMotion } from "./motion.js";
 import { movePanelTitle, PanelFadeSwitch, panelSheetTitle, usePanelListBody } from "./panel-fade.js";
@@ -301,7 +302,7 @@ function ObjectivePanelClose({ buttonRef, label, onClose }: {
       title={label}
       onClick={onClose}
     >
-      <CloseGlyph />
+      <SideFoldGlyph side="right" />
     </button>
   );
 }
@@ -442,11 +443,10 @@ export function ObjectivePanelShell({
   const scrimRef = useRef<HTMLDivElement | null>(null);
 
   const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(dockStageWidth);
-  const share = useContext(CommodorePanelHostContext)?.share;
-  const widthLimit = Math.min(OBJECTIVE_PANEL_MAX_WIDTH_PX, share ? share.maxWidth - OBJECTIVE_PANEL_SPLIT_CHROME_PX : Infinity);
+  const escapesInside = useContext(CommodorePanelHostContext)?.escapesInside === true;
   const widthSpec = useMemo(
-    () => ({ ...OBJECTIVE_PANEL_WIDTH_SPEC, storageKey: widthKey, defaultWidthPx: responsiveDefaultWidth, maxWidthPx: widthLimit }),
-    [responsiveDefaultWidth, widthKey, widthLimit],
+    () => ({ ...OBJECTIVE_PANEL_WIDTH_SPEC, storageKey: widthKey, defaultWidthPx: responsiveDefaultWidth, maxWidthPx: OBJECTIVE_PANEL_MAX_WIDTH_PX }),
+    [responsiveDefaultWidth, widthKey],
   );
   const widthSplit = useColumnSplitWidth({
     spec: widthSpec,
@@ -454,7 +454,6 @@ export function ObjectivePanelShell({
     containerWidth: dockStageWidth > 0 ? dockStageWidth : undefined,
     active: visible && !isDrawerViewport,
     splitRef,
-    onResize: share && ((width) => share.onResize(width + OBJECTIVE_PANEL_SPLIT_CHROME_PX)),
   });
   const settledSplitWidth = widthSplit.effectiveWidth + OBJECTIVE_PANEL_SPLIT_CHROME_PX;
 
@@ -767,6 +766,7 @@ export function ObjectivePanelShell({
       // 다른 대화 뒤에 물러나 있거나 다른 화면에 가려진 채팅의 패널은 듣지 않는다.
       if ((splitRef.current ?? drawerColumnRef.current)?.closest("[inert], [hidden]")) return;
       const target = event.target instanceof Element ? event.target : null;
+      if (escapesInside && !splitRef.current?.contains(target)) return;
       // 패널 위에 뜬 제독 대화창에서 누른 Esc는 그 창의 몫이다. 컴패니언에서는 패널이 대화창 안에 선다.
       const chat = target?.closest(".companion-chat-shell");
       if (chat && !chat.contains(splitRef.current ?? drawerColumnRef.current)) return;
@@ -784,7 +784,7 @@ export function ObjectivePanelShell({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => { document.removeEventListener("keydown", onKeyDown); };
-  }, [visible, isDrawerViewport]);
+  }, [visible, isDrawerViewport, escapesInside]);
 
   const contextSwitched = prevContextRef.current.contextKey !== contextKey;
   const shouldRender = contextSwitched ? visible : (visible || mountedForExit);

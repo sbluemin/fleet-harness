@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import {
   MIN_EXPANDED_PX,
   getSideBarState,
+  isSideBarOnDesk,
   setSideBarManualCompact,
   setSideBarWidth,
   sideBarDragCanResize,
@@ -44,6 +45,11 @@ export function useSideBarResize(): {
 
     const onMove = (moveEvent: PointerEvent) => {
       const edge = startEdge + (moveEvent.clientX - startX);
+      // 바탕화면의 왼쪽 칸은 통째로 접힌다. 끌어서 좁은 열로 만들지 않는다.
+      if (isSideBarOnDesk()) {
+        setSideBarWidth(edge);
+        return;
+      }
       const compact = getSideBarState().manualCompact
         ? edge < COMPACT_EXIT_AT_PX
         : edge < COMPACT_ENTER_AT_PX;

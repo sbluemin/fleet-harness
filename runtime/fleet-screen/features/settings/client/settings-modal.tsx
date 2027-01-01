@@ -4,6 +4,7 @@ import { useCommodoreList } from "../../commodore/client/commodore-list.js";
 import { searchDestinations } from "./search-destinations.js";
 import { ArchiveGlyph } from "../../objectives/client/archive/archive-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   getOwnerDocument,
   PopupPortal,
@@ -13,6 +14,7 @@ import {
   type PopupDismissReason,
 } from "@fleet-console/ui/popup-layer";
 
+import { useDeskPageRoot } from "../../../core/client/src/app/console-desk-context.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-store.js";
 import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../core/client/src/chrome/rail/rail-store.js";
@@ -138,6 +140,8 @@ function SettingsModal({ section, reveal, returnConversationId }: {
   const hitTimerRef = useRef<number | null>(null);
   const id = useId();
   const layerId = usePopupLayerId();
+  /** 바탕화면에서는 가운데 칸을 채우는 화면으로 선다. 여닫는 것은 그 칸이 맡는다. */
+  const page = useDeskPageRoot();
   const sectionEscape = useRef<(() => boolean) | null>(null);
   const [engagedConversationId, setEngagedConversationId] = useState<string | null>(null);
 
@@ -408,6 +412,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     layerId,
     surfaceRef: dialogRef,
     outsidePolicy: "topmost",
+    dismissOnOutsidePointer: page === null,
     onDismiss: handleDismiss,
   });
 
@@ -416,7 +421,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     layerId,
     containerRef: dialogRef,
     autoFocus: false,
-    trapTab: true,
+    trapTab: page === null,
     restoreFocus: false,
   });
 
@@ -449,172 +454,174 @@ function SettingsModal({ section, reveal, returnConversationId }: {
     }
   };
 
+  const surface = (
+    <div
+      ref={dialogRef}
+      className={`settings-modal${page ? " is-page" : ""}`}
+      role={page ? "region" : "dialog"}
+      aria-modal={page ? undefined : "true"}
+      aria-labelledby={`${id}-title`}
+    >
+      <nav className="settings-modal-nav" aria-label={t("settings.pane.chipsAria")}>
+        <div className="settings-modal-search">
+          <SearchIcon />
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={query}
+            placeholder={t("settings.search.placeholder")}
+            aria-label={t("settings.search.aria")}
+            autoComplete="off"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSearchActiveIdx(0);
+            }}
+            onKeyDown={handleSearchKeyDown}
+          />
+          <button
+            type="button"
+            className="settings-modal-search-clear"
+            aria-label={t("archive.searchClear")}
+            hidden={query === ""}
+            onClick={() => {
+              setQuery("");
+              setSearchActiveIdx(0);
+              searchInputRef.current?.focus();
+            }}
+          >
+            ×
+          </button>
+          <button
+            type="button"
+            className="settings-modal-find"
+            aria-label={findLabel}
+            title={findLabel}
+            onClick={() => {
+              closeSettingsModal();
+              openObjectiveSearch(query);
+            }}
+          >
+            {findHint}
+          </button>
+        </div>
+        <div
+          ref={navRef}
+          className="settings-modal-tabs"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={t("settings.pane.chipsAria")}
+          hidden={isSearching}
+          onKeyDown={handleNavKeyDown}
+        >
+          {chips.map((chip) => (
+            <button
+              key={chip.id}
+              id={`${id}-tab-${chip.id}`}
+              type="button"
+              role="tab"
+              className="settings-modal-tab"
+              aria-selected={chip.id === activeId}
+              aria-controls={`${id}-panel`}
+              tabIndex={chip.id === activeId ? 0 : -1}
+              onClick={() => select(chip.id)}
+            >
+              <span className="settings-modal-tab-glyph" aria-hidden="true">{sectionGlyph(chip)}</span>
+              <span className="settings-modal-tab-label">{chip.label}</span>
+            </button>
+          ))}
+        </div>
+        <div
+          className="settings-modal-results"
+          role="listbox"
+          aria-label={t("settings.pane.resultsAria")}
+          hidden={!isSearching}
+        >
+          {isSearching ? (
+            matchedItems.length === 0 ? (
+              <p className="settings-modal-empty">{t("settings.search.empty")}</p>
+            ) : (
+              <>
+                <div className="settings-modal-result-count">
+                  {t("settings.search.resultsCount", { count: matchedItems.length })}
+                </div>
+                {matchedItems.map((item, index) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={index === clampedActiveIdx}
+                    className={`settings-modal-result${index === clampedActiveIdx ? " is-active" : ""}`}
+                    onMouseEnter={() => setSearchActiveIdx(index)}
+                    onClick={() => jumpToItem(item)}
+                  >
+                    <span className="settings-modal-result-glyph" aria-hidden="true">
+                      {sectionGlyphById(item.sectionId)}
+                    </span>
+                    <span className="settings-modal-result-title">
+                      {highlightQueryMatch(item.label, trimmed)}
+                    </span>
+                    <span className="settings-modal-result-path">{item.path}</span>
+                  </button>
+                ))}
+              </>
+            )
+          ) : null}
+        </div>
+      </nav>
+      <section className="settings-modal-main">
+        <header className="settings-modal-header">
+          <div className="settings-modal-head-left">
+            <h2 id={`${id}-title`} className="settings-modal-title">
+              <span className="settings-modal-title-text">{active?.label ?? t("settings.title")}</span>
+              {active?.help ? <SettingsHelp title={active.label}>{active.help}</SettingsHelp> : null}
+            </h2>
+          </div>
+          <div className="settings-modal-head-right">
+            {visibleHeaderAction ? <div className="settings-modal-head-action">{visibleHeaderAction}</div> : null}
+            <div className="settings-modal-head-utils">
+              <button
+                type="button"
+                className="settings-modal-close"
+                aria-label={t("conversation.panel.close")}
+                title={t("conversation.panel.close")}
+                onClick={closeSettingsModal}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+              </button>
+            </div>
+          </div>
+        </header>
+        {/* 섹션 전환은 재마운트다 — 한 플러그인 섹션의 렌더 실패가 다음 섹션으로 번지지 않고, 스크롤도 맨 위에서 선다.
+            테마 전환은 activeId를 바꾸지 않으므로 현재 스크롤 위치가 그대로 유지된다. */}
+        <div
+          key={activeId}
+          ref={scrollRef}
+          id={`${id}-panel`}
+          className="settings-modal-scroll"
+          data-section={activeId}
+          role="tabpanel"
+          aria-labelledby={`${id}-tab-${activeId}`}
+        >
+          {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
+          <div className="settings-pane settings-modal-sections">
+            <SettingsSectionEscape.Provider value={sectionEscape}>
+              <SettingsModalHeaderAction.Provider value={registerHeaderAction}>
+                <SettingsRevealContext.Provider value={revealRequest}>
+                  <SettingsReturnToWork.Provider value={returnToWork}>
+                    {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
+                  </SettingsReturnToWork.Provider>
+                </SettingsRevealContext.Provider>
+              </SettingsModalHeaderAction.Provider>
+            </SettingsSectionEscape.Provider>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+  if (page) return createPortal(surface, page);
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="settings-modal-scrim">
-        <div
-          ref={dialogRef}
-          className="settings-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={`${id}-title`}
-        >
-          <nav className="settings-modal-nav" aria-label={t("settings.pane.chipsAria")}>
-            <div className="settings-modal-search">
-              <SearchIcon />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={query}
-                placeholder={t("settings.search.placeholder")}
-                aria-label={t("settings.search.aria")}
-                autoComplete="off"
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setSearchActiveIdx(0);
-                }}
-                onKeyDown={handleSearchKeyDown}
-              />
-              <button
-                type="button"
-                className="settings-modal-search-clear"
-                aria-label={t("archive.searchClear")}
-                hidden={query === ""}
-                onClick={() => {
-                  setQuery("");
-                  setSearchActiveIdx(0);
-                  searchInputRef.current?.focus();
-                }}
-              >
-                ×
-              </button>
-              <button
-                type="button"
-                className="settings-modal-find"
-                aria-label={findLabel}
-                title={findLabel}
-                onClick={() => {
-                  closeSettingsModal();
-                  openObjectiveSearch(query);
-                }}
-              >
-                {findHint}
-              </button>
-            </div>
-            <div
-              ref={navRef}
-              className="settings-modal-tabs"
-              role="tablist"
-              aria-orientation="vertical"
-              aria-label={t("settings.pane.chipsAria")}
-              hidden={isSearching}
-              onKeyDown={handleNavKeyDown}
-            >
-              {chips.map((chip) => (
-                <button
-                  key={chip.id}
-                  id={`${id}-tab-${chip.id}`}
-                  type="button"
-                  role="tab"
-                  className="settings-modal-tab"
-                  aria-selected={chip.id === activeId}
-                  aria-controls={`${id}-panel`}
-                  tabIndex={chip.id === activeId ? 0 : -1}
-                  onClick={() => select(chip.id)}
-                >
-                  <span className="settings-modal-tab-glyph" aria-hidden="true">{sectionGlyph(chip)}</span>
-                  <span className="settings-modal-tab-label">{chip.label}</span>
-                </button>
-              ))}
-            </div>
-            <div
-              className="settings-modal-results"
-              role="listbox"
-              aria-label={t("settings.pane.resultsAria")}
-              hidden={!isSearching}
-            >
-              {isSearching ? (
-                matchedItems.length === 0 ? (
-                  <p className="settings-modal-empty">{t("settings.search.empty")}</p>
-                ) : (
-                  <>
-                    <div className="settings-modal-result-count">
-                      {t("settings.search.resultsCount", { count: matchedItems.length })}
-                    </div>
-                    {matchedItems.map((item, index) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="option"
-                        aria-selected={index === clampedActiveIdx}
-                        className={`settings-modal-result${index === clampedActiveIdx ? " is-active" : ""}`}
-                        onMouseEnter={() => setSearchActiveIdx(index)}
-                        onClick={() => jumpToItem(item)}
-                      >
-                        <span className="settings-modal-result-glyph" aria-hidden="true">
-                          {sectionGlyphById(item.sectionId)}
-                        </span>
-                        <span className="settings-modal-result-title">
-                          {highlightQueryMatch(item.label, trimmed)}
-                        </span>
-                        <span className="settings-modal-result-path">{item.path}</span>
-                      </button>
-                    ))}
-                  </>
-                )
-              ) : null}
-            </div>
-          </nav>
-          <section className="settings-modal-main">
-            <header className="settings-modal-header">
-              <div className="settings-modal-head-left">
-                <h2 id={`${id}-title`} className="settings-modal-title">
-                  <span className="settings-modal-title-text">{active?.label ?? t("settings.title")}</span>
-                  {active?.help ? <SettingsHelp title={active.label}>{active.help}</SettingsHelp> : null}
-                </h2>
-              </div>
-              <div className="settings-modal-head-right">
-                {visibleHeaderAction ? <div className="settings-modal-head-action">{visibleHeaderAction}</div> : null}
-                <div className="settings-modal-head-utils">
-                  <button
-                    type="button"
-                    className="settings-modal-close"
-                    aria-label={t("conversation.panel.close")}
-                    title={t("conversation.panel.close")}
-                    onClick={closeSettingsModal}
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-                  </button>
-                </div>
-              </div>
-            </header>
-            {/* 섹션 전환은 재마운트다 — 한 플러그인 섹션의 렌더 실패가 다음 섹션으로 번지지 않고, 스크롤도 맨 위에서 선다.
-                테마 전환은 activeId를 바꾸지 않으므로 현재 스크롤 위치가 그대로 유지된다. */}
-            <div
-              key={activeId}
-              ref={scrollRef}
-              id={`${id}-panel`}
-              className="settings-modal-scroll"
-              data-section={activeId}
-              role="tabpanel"
-              aria-labelledby={`${id}-tab-${activeId}`}
-            >
-              {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
-              <div className="settings-pane settings-modal-sections">
-                <SettingsSectionEscape.Provider value={sectionEscape}>
-                  <SettingsModalHeaderAction.Provider value={registerHeaderAction}>
-                    <SettingsRevealContext.Provider value={revealRequest}>
-                      <SettingsReturnToWork.Provider value={returnToWork}>
-                        {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
-                      </SettingsReturnToWork.Provider>
-                    </SettingsRevealContext.Provider>
-                  </SettingsModalHeaderAction.Provider>
-                </SettingsSectionEscape.Provider>
-              </div>
-            </div>
-          </section>
-        </div>
-      </div>
+      <div className="settings-modal-scrim">{surface}</div>
     </PopupPortal>
   );
 }

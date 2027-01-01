@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
-import { ConsoleManagementPopover } from "./console-management-popover.js";
+import { openMachines } from "../machines/open-machines.js";
 import { useUpdateProgress } from "../../../updates/client/update-progress-store.js";
 import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
 import type { SidebarCommand } from "@fleet-console/protocol/features/workbench/shared/sidebar";
@@ -370,14 +370,13 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders
   const current = nav.currentId === row.commodoreId;
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [menuFocusFirst, setMenuFocusFirst] = useState(false);
-  const [chipCard, setChipCard] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
-  const openProfile = (opener: HTMLElement) => {
+  const openMachine = () => {
     onCancelPendingDrag();
     setMenu(null);
-    setChipCard({ anchor: opener.getBoundingClientRect(), opener });
+    openMachines();
   };
   const machineChip = !row.home && !compact && screenStore
-    ? <UnifiedMachineChip row={row} store={screenStore} expanded={chipCard !== null} onOpen={openProfile} />
+    ? <UnifiedMachineChip row={row} store={screenStore} onOpen={openMachine} />
     : null;
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const openMenu = (anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst = false) => {
@@ -397,7 +396,6 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders
   const open = () => {
     if (blocked) return;
     setMenu(null);
-    setChipCard(null);
     if (isTaskforce) nav.onOpenTaskforce(taskforceId);
     else nav.onOpenCommodore(row.commodoreId, null);
   };
@@ -428,10 +426,6 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders
   const entries = useMemo(() => live ? [] : (board?.rows ?? legacyRows).map((item) => rosterEntry(item, { commodoreId: row.commodoreId, today, steps: attention.steps, unseen, legacy: board === null })),
     [live, board, legacyRows, row.commodoreId, today, attention.steps, unseen]);
   const dim = row.status === "unreachable";
-  const renderMachineCard = () => {
-    if (!chipCard || !screenStore) return null;
-    return <ConsoleManagementPopover anchor={chipCard.anchor} opener={chipCard.opener} store={screenStore} onClose={() => setChipCard(null)} />;
-  };
 
   const frame: SidebarHeaderFrame = {
     accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
@@ -471,19 +465,17 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, compact, hideCommanders
     {menu ? <SidebarRowMenu target={{ kind: isTaskforce ? "taskforce" : "commodore", id: isTaskforce ? taskforceId : row.commodoreId, name: row.name, server: screenStore }}
       actions={rowActions} placement={<CommodoreSectionMoveMenu rowId={row.commodoreId} onClose={closeMenu} controller={{ layout: unified.placement, run: unified.run, create: createSection }} />}
       anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} onClose={closeMenu} /> : null}
-    {renderMachineCard()}
   </li>;
 }
 
 /**
  * 비홈 사령관 행의 이름 옆 머신 칩. 평상시엔 머신 톤의 화면 표식만 두고, 행에 올리거나 초점이 오면 머신 이름이 펼쳐진다.
- * 누르면 행을 전환하지 않고 그 머신의 관리 팝업을 바로 연다. 이름이 길면 이름이 먼저 줄고 칩은 남는다.
+ * 누르면 행을 전환하지 않고 머신 관리 화면을 연다. 이름이 길면 이름이 먼저 줄고 칩은 남는다.
  */
-function UnifiedMachineChip({ row, store, expanded, onOpen }: {
+function UnifiedMachineChip({ row, store, onOpen }: {
   readonly row: UnifiedSidebarRow;
   readonly store: ServerStore;
-  readonly expanded: boolean;
-  readonly onOpen: (opener: HTMLElement) => void;
+  readonly onOpen: () => void;
 }) {
   const t = useT();
   const tone = unifiedMachineTone(row.consoleId);
@@ -501,14 +493,11 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
     style={{ "--mc": `var(--id-${tone})` } as CSSProperties}
     aria-label={label}
     title={label}
-    aria-haspopup="dialog"
     data-update={attention ? "attention" : update.watching ? "running" : undefined}
-    // 카드가 열린 동안 칩을 펼친 채로 두어 어느 칩에서 나온 카드인지 보인다.
-    aria-expanded={expanded}
     onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => {
       event.stopPropagation();
-      onOpen(event.currentTarget);
+      onOpen();
     }}>
     {/* 접힌 상태에서도 머신 톤과 「어느 머신」이라는 신호만 남기는 화면 글리프. 접근 이름은 aria-label이 읽는다. */}
     <MachineGlyph className="unified-machine-chip-glyph" />
@@ -548,13 +537,9 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
   const attention = useServerAttention(shouldReadAttention ? store : null);
   const shellManaged = slots?.shell.managed ?? null;
   const manage = slots?.connections.manage ?? null;
-  const [cardState, setCardState] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
 
   const isManagedTransitioning = managed.isManaged && isManagedTransitioningState(managed.displayState);
   const isManagedStopped = managed.isManaged && !isManagedTransitioning && (managed.displayState === "stopped" || managed.displayState === "failed");
-  const openManageAction = (opener: HTMLElement) => {
-    setCardState({ anchor: opener.getBoundingClientRect(), opener });
-  };
 
   let statusText: string | null = null;
   let actions: ReactNode = null;
@@ -652,16 +637,8 @@ if (attention.rosterStatus === "unavailable" || attention.rosterStatus === "unsu
         {statusText}
       </p>
       <div className="unified-machine-notice-actions">{actions}
-        <button type="button" className="side-console-cert" data-action="machine-card" onClick={event => openManageAction(event.currentTarget)}>{t("chrome.consoles.manage")}</button>
+        <button type="button" className="side-console-cert" data-action="machine-card" onClick={openMachines}>{t("chrome.consoles.manage")}</button>
       </div>
     </li>
-    {cardState ? (
-      <ConsoleManagementPopover
-        anchor={cardState.anchor}
-        opener={cardState.opener}
-        store={store}
-        onClose={() => setCardState(null)}
-      />
-    ) : null}
   </>;
 }

@@ -434,6 +434,9 @@ async function flushUi(ms = 400): Promise<void> {
 }
 
 /** The one row whose conversation is open. */
+/** The machine's row on the shared machine page in the center. */
+const machineRow = (serverId: string) => document.querySelector<HTMLElement>(`[data-stage-view-id="machines"] .machines-row[data-server-id="${serverId}"]`);
+
 function currentRow(): string | undefined {
   const rows = document.querySelectorAll<HTMLElement>("aside.objective-records-side-bar .side-bar-theater-section--active");
   expect(rows.length).toBeLessThanOrEqual(1);
@@ -554,7 +557,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const offChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .unified-machine-chip`);
     expect(offChip?.textContent).toContain("Ubuntu");
     act(() => offChip!.click());
-    expect(document.querySelector<HTMLElement>(".console-management")!.dataset.serverId).toBe(WSL_CONNECTION_ID);
+    await flushUi(100);
+    expect(machineRow(WSL_CONNECTION_ID)).not.toBeNull();
     // Stable desktop machineId prevented duplicate WSL rows under the opaque connection id.
     expect(root.querySelectorAll(`[data-commodore-id="${WSL_COMMODORE_ID}"]`)).toHaveLength(1);
     const leakedOpaqueId = homeServer.savedLayouts.some((saved) =>
@@ -934,7 +938,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { failureBar()!.click(); });
     await flushUi(100);
     expect(bundle.managed!.openDetailsCalls).toEqual([]);
-    expect(document.querySelector(".console-management")).toBeNull();
+    expect(document.querySelector(".machines-row")).toBeNull();
 
     // A stopped WSL without commodores gets a ScreenMachineNotices entry (Start + Manage, 0 auto-starts),
     // while the app menu stays scoped to the active console + add/Help/Settings (no machine list or lifecycle rows).
@@ -1010,12 +1014,10 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     const manageMenu = openConsoleMenu(root);
     act(() => { manageMenu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
-    act(() => { document.querySelector<HTMLButtonElement>(`.fleet-machine-row[data-server-id="${WSL_CONNECTION_ID}"]`)!.click(); });
     await flushUi(100);
     expect(cardBundle.managed!.openDetailsCalls).toEqual([]);
-    const surface = document.querySelector<HTMLElement>(".console-management")!;
-    expect(surface.dataset.serverId).toBe(WSL_CONNECTION_ID);
-    act(() => surface.querySelector<HTMLButtonElement>("[data-action=local-tools]")!.click());
+    act(() => machineRow(WSL_CONNECTION_ID)!.querySelector<HTMLButtonElement>(".machines-row-more")!.click());
+    act(() => document.querySelector<HTMLButtonElement>('[role="menu"] [data-action=local-tools]')!.click());
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
     expect(currentRow()).not.toBe(WSL_COMMODORE_ID);
 
@@ -1522,7 +1524,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { wslStartBtn!.click(); });
     expect(bundle.managed!.runCalls).toEqual([{ target: WSL_CONNECTION_ID, action: "start" }]);
     act(() => { wslManageBtn!.click(); });
-    expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
+    await flushUi(100);
+    expect(machineRow(WSL_CONNECTION_ID)).not.toBeNull();
 
     const closedNotice = root.querySelector<HTMLLIElement>('.unified-machine-notice[data-server-id="rem-closed"]');
     expect(closedNotice?.querySelector('[data-action="reconnect"]')).not.toBeNull();
@@ -1693,15 +1696,17 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(row(WSL_COMMODORE_ID)).toBeNull();
     expect(plusItems()).toHaveLength(2);
 
-    // 4) Coming back shows the talk that was open there. Manage reaches rename and disconnect of the other fleet.
+    // 4) Coming back shows the talk that was open there. The machine page reaches rename and disconnect of the other fleet.
     openFleet("home");
     await flushUi(400);
     expect(currentRow()).toBe(WSL_COMMODORE_ID);
     act(() => { nameBar()!.click(); });
-    act(() => { document.querySelector<HTMLButtonElement>(`[data-fleet-id="${REMOTE_MACHINE_ID}"] .fleet-menu-more`)!.click(); });
-    const surface = document.querySelector<HTMLElement>(".console-management")!;
-    expect(surface.dataset.serverId).toBe(REMOTE_MACHINE_ID);
-    act(() => surface.querySelector<HTMLButtonElement>("[data-action=disconnect]")!.click());
+    act(() => { document.querySelector<HTMLButtonElement>('[role="menu"] [data-action="machines"]')!.click(); });
+    await flushUi(100);
+    expect(document.querySelector(".theater-menu")).toBeNull();
+    const surface = machineRow(REMOTE_MACHINE_ID)!;
+    act(() => surface.querySelector<HTMLButtonElement>(".machines-row-more")!.click());
+    act(() => document.querySelector<HTMLButtonElement>('[role="menu"] [data-action=disconnect]')!.click());
     expect(bundle.manage!.forgetCalls).toHaveLength(0);
     // The confirm group is named by its question.
     const confirmRow = surface.querySelector<HTMLElement>(".console-management-confirm")!;

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { useDeskPageRoot } from "../../app/console-desk-context.js";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { toggleVideo, VideoControls } from "@fleet-console/ui/video-controls";
@@ -97,6 +99,9 @@ function ViewerContent({
   const setFrame = useCallback((node: HTMLDivElement | null) => { frame.current = node; stageRef(node); }, [stageRef]);
   return <>
     <header className="media-viewer-header">
+      <button type="button" className="media-viewer-back" onClick={close} title={`${t("viewer.back")} (Esc)`} aria-label={t("viewer.back")}>
+        <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4.5 3.5 10 9 15.5M3.5 10H17" /></svg>
+      </button>
       <div className="media-viewer-meta" aria-live="polite">
         <span className="media-viewer-kind">{badge(item, t)}</span>
         <div>
@@ -372,7 +377,7 @@ function ViewerNavigation({ items, activeIndex, locked, t }: Pick<UnifiedViewerS
   </>;
 }
 
-function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerState; layerId: string; language: ConsoleLocale; mobile: boolean; t: T }) {
+function Viewer({ state, layerId, language, mobile, page, t }: { state: UnifiedViewerState; layerId: string; language: ConsoleLocale; mobile: boolean; page: boolean; t: T }) {
   const root = useRef<HTMLDivElement>(null);
   const keepRef = useRef<HTMLButtonElement>(null);
   const opener = useRef(state.opener);
@@ -503,7 +508,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
   }, [mobile]);
 
   usePopupDismiss({
-    open: true, layerId, surfaceRef: root, outsidePolicy: "topmost",
+    open: true, layerId, surfaceRef: root, outsidePolicy: "topmost", dismissOnOutsidePointer: !page,
     onDismiss: (reason, event) => {
       if (reason === "blur") {
         closeUnifiedViewer();
@@ -523,7 +528,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
       close();
     },
   });
-  usePopupFocus({ open: true, layerId, containerRef: root, initialFocusRef: root, returnFocusRef: opener, trapTab: true });
+  usePopupFocus({ open: true, layerId, containerRef: root, initialFocusRef: root, returnFocusRef: opener, trapTab: !page });
 
   useLayoutEffect(() => {
     if (editing || confirmLeave) return;
@@ -612,15 +617,15 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
 
   return (
     <div
-      className="media-viewer"
+      className={`media-viewer${page ? " is-page" : ""}`}
       data-context={state.context}
       data-multiple={multi}
       data-editing={editing ? "true" : undefined}
       data-zoomed={zoom.zoomed ? "true" : undefined}
       ref={root}
       tabIndex={-1}
-      role="dialog"
-      aria-modal="true"
+      role={page ? "region" : "dialog"}
+      aria-modal={page ? undefined : "true"}
       aria-label={state.heading ?? item?.title ?? t("viewer.file")}
       onKeyDown={navigate}
       onPointerDownCapture={(event) => { pointerDownTargetRef.current = event.target; }}
@@ -649,11 +654,12 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
 export function UnifiedMediaViewerHost({ language = "en", mobile = false }: { language?: ConsoleLocale; mobile?: boolean }) {
   const state = useSyncExternalStore(subscribeUnifiedViewer, getUnifiedViewerState, () => null);
   const layerId = usePopupLayerId();
+  /** 바탕화면에서는 화면 전체를 덮지 않고 가운데 칸을 채운다. */
+  const page = useDeskPageRoot();
   if (!state) return null;
+  const viewer = <Viewer state={state} layerId={layerId} language={language} mobile={mobile} page={page !== null} t={getT(language)} />;
   return <>
     {state.renderSource?.(language)}
-    <PopupPortal mode="modal" blocking layerId={layerId}>
-      <Viewer state={state} layerId={layerId} language={language} mobile={mobile} t={getT(language)} />
-    </PopupPortal>
+    {page ? createPortal(viewer, page) : <PopupPortal mode="modal" blocking layerId={layerId}>{viewer}</PopupPortal>}
   </>;
 }

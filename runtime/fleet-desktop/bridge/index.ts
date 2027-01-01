@@ -282,7 +282,7 @@ type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : 
 
 type NonMainActionName =
   | "companion.setPointerPassthrough"
-  | "companion.toggleSidePanel"
+  | "companion.toggleDesk"
   | "companion.pointerPressed"
   | "companion.wordsShown"
   | "companion.openLink"

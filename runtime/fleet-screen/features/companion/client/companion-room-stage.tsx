@@ -535,7 +535,6 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
         t={t}
         boxRef={waysBoxRef}
         onChat={() => tell("toggle-chat")}
-        onConsole={() => tell("console")}
         onLeave={() => {
           tracker.current?.close(true);
           bodyRef.current?.focus({ preventScroll: true });

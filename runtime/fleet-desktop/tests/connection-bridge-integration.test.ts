@@ -744,6 +744,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.enter",
       "companion.getState",
       "companion.openChat",
+      "companion.openDesk",
       "companion.openFlow",
       "companion.openLink",
       "companion.openMainWindow",
@@ -758,17 +759,17 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.selectDisplay",
       "companion.setCommodoreOut",
       "companion.setDeck",
+      "companion.setDesk",
       "companion.setEnabled",
       "companion.setPointerPassthrough",
       "companion.setPreferences",
       "companion.setQuickSize",
       "companion.setShortcut",
-      "companion.setSidePanel",
       "companion.setSnoozed",
       "companion.setWorldVisible",
       "companion.summonChat",
       "companion.talk",
-      "companion.toggleSidePanel",
+      "companion.toggleDesk",
       "companion.wordsShown",
       "connections.add",
       "connections.cancelRelay",
@@ -1585,9 +1586,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { rects: [{ x: 0, y: 0, width: 10, height: 10 }], moving: false },
     );
     documentBoundSamples.push({ label: "action:companion.setDeck", value: setDeckResult });
-    exercisedActions.add("companion.setSidePanel");
-    const setSidePanelResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.setSidePanel", { rects: [], width: 0 });
-    documentBoundSamples.push({ label: "action:companion.setSidePanel", value: setSidePanelResult });
+    exercisedActions.add("companion.openDesk");
+    const openDeskResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.openDesk", { left: true });
+    documentBoundSamples.push({ label: "action:companion.openDesk", value: openDeskResult });
+    exercisedActions.add("companion.setDesk");
+    const setDeskResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.setDesk", {
+      rects: [], left: 290, right: 0, center: null, view: null, owner: {}, talking: null, heard: 0,
+    });
+    documentBoundSamples.push({ label: "action:companion.setDesk", value: setDeskResult });
     exercisedActions.add("companion.setQuickSize");
     const setQuickSizeResult = await ipc.invokeCall(
       mainDoc.contents,
@@ -1605,9 +1611,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     exercisedActions.add("companion.pointerPressed");
     const pointerPressedResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.pointerPressed", {});
     documentBoundSamples.push({ label: "action:companion.pointerPressed", value: pointerPressedResult });
-    exercisedActions.add("companion.toggleSidePanel");
-    const toggleSidePanelResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.toggleSidePanel", {});
-    documentBoundSamples.push({ label: "action:companion.toggleSidePanel", value: toggleSidePanelResult });
+    exercisedActions.add("companion.toggleDesk");
+    const toggleDeskResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.toggleDesk", { part: "left" });
+    documentBoundSamples.push({ label: "action:companion.toggleDesk", value: toggleDeskResult });
     exercisedActions.add("companion.wordsShown");
     const wordsShownResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.wordsShown", {});
     documentBoundSamples.push({ label: "action:companion.wordsShown", value: wordsShownResult });

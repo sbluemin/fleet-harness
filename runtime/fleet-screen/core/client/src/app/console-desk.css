@@ -1,0 +1,154 @@
+/* 콘솔 창과 페이지에서는 칸을 만들지 않고 안쪽을 그대로 둔다. */
+.console-left,
+.console-center,
+.console-notices { display: contents; }
+
+/* ── 바탕화면 ──
+   콘솔 화면을 투명한 창에 세 칸으로 펼친다. 칸 밖은 비치고 눌리지 않는다. */
+.companion-chat-shell.companion-chat-card[data-form="desk"] {
+  /* 창 버튼은 콘솔 창에만 있다. */
+  --titlebar-leading-width: 0px;
+  --titlebar-trailing-width: 0px;
+  --titlebar-trailing-height: 0px;
+  /* 떠 있는 대화상자가 바탕화면 전체를 어둡게 하지 않는다. */
+  --dialog-scrim: transparent;
+  --dialog-scrim-backdrop: none;
+  --desk-radius: 18px;
+  --desk-rim: inset 0 0 0 1px rgb(255 255 255 / 12%), inset 0 1px 0 rgb(255 255 255 / 7%);
+  --desk-side-shadow: 0 1px 6px rgb(0 0 0 / 28%), 0 8px 24px -4px rgb(0 0 0 / 42%);
+  --desk-center-shadow: 0 0 0 1px var(--hairline-strong), 0 30px 90px rgb(0 0 0 / 46%), 0 6px 22px rgb(0 0 0 / 22%);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  contain: layout;
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .companion-chat-shell.companion-chat-card[data-form="desk"] {
+  --desk-rim: inset 0 0 0 1px rgb(0 0 0 / 10%), inset 0 1px 0 rgb(255 255 255 / 70%);
+  --desk-side-shadow: 0 1px 5px rgb(0 0 0 / 10%), 0 8px 22px -4px rgb(0 0 0 / 20%);
+  --desk-center-shadow: 0 0 0 1px rgb(0 0 0 / 10%), 0 30px 80px rgb(0 0 0 / 28%), 0 6px 20px rgb(0 0 0 / 12%);
+}
+
+/* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다.
+   창 전체를 덮는 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 세 칸이 접힌 콘솔까지 끌 수 없게 된다. */
+.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .desk-out, .desk-sides > div),
+.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .console-area-popup-root) * { -webkit-app-region: no-drag !important; }
+
+.companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view,
+.console-body.is-conversation[data-desk] { background: none; overflow: visible; }
+
+/* 콘솔 창에만 서는 것. 처음 안내와 떠 있는 위젯은 콘솔을 열면 그대로 있다. */
+.companion-chat-shell[data-form="desk"] :is(.console-shell-bars, .floating-widget-layer, .screen-monitoring-bar) { display: none; }
+
+.console-body[data-desk] > :is(.console-left, .console-center, .console-right) {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--desk-radius);
+  color: var(--text-primary);
+  pointer-events: auto;
+  will-change: transform, opacity;
+}
+
+.console-body[data-desk] > :is(.console-left, .console-right) {
+  top: 10px;
+  bottom: 10px;
+  z-index: 4;
+  box-shadow: var(--desk-side-shadow);
+}
+
+/* 안쪽 가장자리의 밝은 선. 내용이 덮지 않게 위에 그린다. */
+.console-body[data-desk] > :is(.console-left, .console-right)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  box-shadow: var(--desk-rim);
+  pointer-events: none;
+}
+
+.console-body[data-desk] > .console-left {
+  left: 10px;
+  background: var(--conversation-side, var(--canvas-side));
+}
+.console-body.is-conversation[data-desk] .objective-records-side-bar { border-right-color: transparent; }
+.companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view .objective-records-side-bar:not(.is-compact) .side-bar-top-strip { padding-left: var(--space-3); }
+.companion-chat-shell[data-form="desk"] .companion-flow .command-board-shell-bar { padding: 0 10px 0 var(--space-5); }
+.side-bar-fold svg { width: 15px; height: 15px; }
+
+.console-body[data-desk] > .console-right {
+  right: 10px;
+  display: flex;
+  background: var(--conversation-surface, var(--canvas-abyss));
+}
+/* 폭은 콘솔 패널이 정한다. 두 사람이 겹쳐 바뀌는 동안에도 저마다의 폭을 오른쪽 끝에 맞춘다. */
+.console-right > .panel-fade-switch > .panel-fade-layer { inset: 0 0 0 auto; }
+
+/* 가운데 칸. 안의 화면은 모두 이 칸을 화면으로 여기고 폭과 높이를 잰다. */
+.console-body[data-desk] > .console-center {
+  --console-vw: 1cqi;
+  --admiral-chat-vh: 1cqh;
+  container: console-area companion-chat / size;
+  z-index: 3;
+  outline: none;
+  background: var(--conversation-surface, var(--canvas-abyss));
+  box-shadow: var(--desk-center-shadow);
+}
+
+/* 모델과 플러그인 같은 화면은 콘솔의 윗줄만큼 비우지 않는다. 그 줄에 놓일 단추가 여기에는 없다. */
+.console-body[data-desk] .conversation-stage > .conversation-stage-view {
+  --conversation-top-row: 16px;
+  padding-top: 0;
+}
+
+.desk-page-root {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+.desk-page-root > * { pointer-events: auto; }
+
+/* 가운데 칸 밖을 누르는 한 번은 이 투명한 자리가 받아 그 칸만 접는다. 뒤를 어둡게 하지 않는다. */
+.desk-out {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+/* 크기를 바꾸는 변과 모서리. 스크롤 막대를 덮지 않게 거의 바깥에 걸친다. 끄는 층 자체는 눌리지 않는다. */
+.desk-sides {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+.desk-sides > div {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+.desk-sides > :is([data-side="n"], [data-side="s"]) { left: 14px; right: 14px; height: 12px; cursor: ns-resize; }
+.desk-sides > :is([data-side="e"], [data-side="w"]) { top: 14px; bottom: 14px; width: 12px; cursor: ew-resize; }
+.desk-sides > :is([data-side="ne"], [data-side="se"], [data-side="sw"], [data-side="nw"]) { width: 24px; height: 24px; }
+.desk-sides > :is([data-side="ne"], [data-side="sw"]) { cursor: nesw-resize; }
+.desk-sides > :is([data-side="nw"], [data-side="se"]) { cursor: nwse-resize; }
+.desk-sides > :is([data-side="n"], [data-side="ne"], [data-side="nw"]) { top: -9px; }
+.desk-sides > :is([data-side="s"], [data-side="se"], [data-side="sw"]) { bottom: -9px; }
+.desk-sides > :is([data-side="e"], [data-side="ne"], [data-side="se"]) { right: -9px; }
+.desk-sides > :is([data-side="w"], [data-side="nw"], [data-side="sw"]) { left: -9px; }
+
+/* 사람이 바뀌는 것은 화면을 옮기는 것이 아니라 내용이 바뀌는 것이다. 앞의 것이 사라지기를 기다리지 않고 함께 겹쳐 바꾼다. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .console-right > .panel-fade-switch > .panel-fade,
+  :root:not([data-reduce-motion="on"]) .console-right > .panel-fade-switch > .panel-fade[data-hidden="true"] {
+    transition: opacity 280ms ease-in-out;
+  }
+}
+
+@media (forced-colors: active) {
+  .console-body[data-desk] > :is(.console-left, .console-center, .console-right) { border: 1px solid CanvasText; }
+}
