@@ -16,6 +16,10 @@ import {
   DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarFuzz,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import {
+  DEFAULT_CONSOLE_MOTION_LEVEL,
+  type ConsoleMotionLevel,
+} from "@fleet-console/protocol/features/settings/shared/motion";
 
 import { ADMIRAL_TONE_CURVE_GLSL } from "../../character/look/admiral-glsl.js";
 import {
@@ -219,6 +223,7 @@ export interface Companion3dRuntimeOptions {
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly motion?: ConsoleMotionLevel | undefined;
   readonly batteryStillActive?: boolean | undefined;
   readonly callbacks?: Pick<CompanionOverlayHostCallbacks, "onPointerPassthroughChange" | "onPositionChange"> & {
     readonly onOpenChat?: ((request: CompanionChatRequest) => void) | undefined;
@@ -261,6 +266,7 @@ export interface Companion3dRuntimeHandle {
   /** 퀵 입력이나 말이 펴지거나 바뀐다. 그동안은 앞을 몰아 그리지 않는다. */
   yieldToTalk(): void;
   setBehaviorPreferences(prefs: CompanionBehaviorPreferences): void;
+  setMotion(motion: ConsoleMotionLevel): void;
   setBatteryStillActive(active: boolean): void;
   /** 호스트가 움직임을 줄였다. 운영체제 설정과 어느 한쪽만 켜져도 선다. */
   setReducedMotion(reduced: boolean): void;
@@ -836,6 +842,7 @@ export function createCompanion3dRuntime(
     return Math.max(1, Math.min(MAX_DPR, raw));
   };
   let baseDpr = resolveBaseDpr(simulation.workArea.scaleFactor);
+  let motionLevel: ConsoleMotionLevel = options.motion ?? DEFAULT_CONSOLE_MOTION_LEVEL;
   let interactionLocked = false;
   let held = false;
   let badgeHovering = false;
@@ -1353,7 +1360,7 @@ export function createCompanion3dRuntime(
    * 부드러움을 켜면 무엇을 하든 60장으로 그린다. 가만히 서 있거나 배터리로 멈췄거나 움직임을 줄였어도 예외가 없다.
    * 앞서 그려 두는 그림은 이 장수로는 상한에 몇 초 만에 닿으므로 쓰지 않는다.
    */
-  const rendersSmooth = (): boolean => simulation.getBehaviorPreferences().smoothMotion;
+  const rendersSmooth = (): boolean => motionLevel === "smooth";
 
   const canThrottleIdle = (): boolean =>
     !needsHighRateRender() && !hasCalmMotion();
@@ -2186,6 +2193,15 @@ export function createCompanion3dRuntime(
       dropStillSheet(true);
       clearRoamTimer();
       emitOverlayMarker();
+      dirty = true;
+      ensureFrameScheduled();
+    },
+
+    setMotion(nextMotion: ConsoleMotionLevel) {
+      if (disposed || motionLevel === nextMotion) return;
+      motionLevel = nextMotion;
+      dropStillSheet(true);
+      dropTape();
       dirty = true;
       ensureFrameScheduled();
     },

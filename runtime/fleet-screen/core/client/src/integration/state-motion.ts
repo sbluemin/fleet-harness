@@ -1,6 +1,7 @@
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
+
 interface MotionPreferences {
-  readonly reduceMotion: boolean;
-  readonly lowerUnfocusedFrameRate: boolean;
+  readonly motion: ConsoleMotionLevel;
 }
 
 /** 무한 모션만 저프레임으로 바꾸고, 꺼지면 원래 CSS timing과 시계로 돌아간다. */
@@ -91,7 +92,8 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
     if (blurCheck !== null) clearTimeout(blurCheck);
     blurCheck = null;
     const next = document.visibilityState !== "visible" ? "inactive"
-      : preferences.reduceMotion || (preferences.lowerUnfocusedFrameRate && !document.hasFocus()) ? "stepped" : "smooth";
+      : preferences.motion === "smooth" ? "smooth"
+        : preferences.motion === "light" || !document.hasFocus() ? "stepped" : "smooth";
     if (next === "smooth" && root.dataset.stateMotion === "stepped") restore();
     if (root.dataset.stateMotion !== next) root.dataset.stateMotion = next;
     if (typeof document.getAnimations === "function") {
@@ -116,8 +118,9 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
       if (animation instanceof CSSAnimation && animation.animationName === event.animationName) resync(animation);
     }
   };
-  // `stepped`는 가벼운 모션과 창이 뒤로 간 동안을 함께 뜻한다. 설정으로 고른 가벼운 모션만 따로 알린다.
-  root.toggleAttribute("data-light-motion", preferences.reduceMotion);
+  // `stepped`는 절약(가벼운 모션)과 창이 뒤로 간 동안을 함께 뜻한다. 설정으로 고른 단계를 따로 알린다.
+  root.dataset.motionLevel = preferences.motion;
+  root.toggleAttribute("data-light-motion", preferences.motion === "light");
   update();
   window.addEventListener("focus", update);
   window.addEventListener("blur", blurred);
@@ -133,6 +136,7 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
     document.removeEventListener("animationiteration", iterated);
     if (root.dataset.stateMotion === "stepped") restore();
     delete root.dataset.stateMotion;
+    delete root.dataset.motionLevel;
     root.removeAttribute("data-light-motion");
     if (typeof document.getAnimations === "function") {
       for (const animation of document.getAnimations()) apply(animation);

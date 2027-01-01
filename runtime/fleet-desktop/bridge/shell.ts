@@ -7,6 +7,7 @@
  * `bridge/chrome.ts`와 동일해 메인 분배기가 어떤 도메인 표든 그대로 받는다.
  */
 
+import { isConsoleMotionLevel, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type { ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
 import { defineAction, defineEvent, isPlainRecord, validateEmptyObject } from "./definitions.js";
 
@@ -424,6 +425,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validateLocaleArgs,
+  }),
+  setMotion: defineAction<"shell.setMotion", { readonly motion: ConsoleMotionLevel }, { readonly ok: true }>({
+    name: "shell.setMotion",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    validate: (raw) => isPlainRecord(raw) && Object.keys(raw).length === 1 && isConsoleMotionLevel(raw.motion)
+      ? { motion: raw.motion } : null,
   }),
   setAppearance: defineAction<"shell.setAppearance", BridgeAppearanceInput, { readonly ok: true }>({
     name: "shell.setAppearance",

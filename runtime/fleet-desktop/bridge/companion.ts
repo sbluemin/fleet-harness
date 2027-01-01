@@ -13,6 +13,7 @@ import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { isConsoleMotionLevel, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import {
   type AdmiralWaysPlacement,
   type CompanionBounds,
@@ -67,8 +68,6 @@ export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
-  /** 화면 주사율대로 그린다. 가만히 서 있거나 움직임을 줄인 동안에는 따르지 않는다. */
-  readonly smoothMotion: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -78,7 +77,6 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   motionMode: "calm",
   hideOnFullScreen: true,
   stillOnBattery: false,
-  smoothMotion: false,
 };
 
 /** 작업 영역 대비 정규화(0..1)된 제독 위치. */
@@ -198,6 +196,7 @@ export interface CompanionStateSnapshot {
   readonly worldHidden?: boolean;
   readonly shortcut?: CompanionShortcutState;
   readonly preferences?: CompanionBehaviorPreferences;
+  readonly motion?: ConsoleMotionLevel;
   readonly batteryStillActive?: boolean;
   /** 바탕화면에 꺼내 둔 사령관들. 없으면 싣지 않는다. */
   readonly commodores?: readonly CompanionOutCommodore[];
@@ -523,6 +522,7 @@ export interface CompanionOverlayBootstrapData {
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
   readonly preferences?: CompanionBehaviorPreferences;
+  readonly motion?: ConsoleMotionLevel;
   /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
   readonly batteryStillActive?: boolean;
   readonly shortcut?: CompanionShortcutState;
@@ -891,15 +891,14 @@ export function normalizeCompanionBehaviorPreferences(
     motionMode: isValidCompanionMotionMode(raw.motionMode) ? raw.motionMode : fallback.motionMode,
     hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
     stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
-    smoothMotion: typeof raw.smoothMotion === "boolean" ? raw.smoothMotion : fallback.smoothMotion,
   };
 }
 
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 5) return null;
-  const patch: { actorSize?: CompanionActorSize; motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean; smoothMotion?: boolean } = {};
+  if (keys.length === 0 || keys.length > 4) return null;
+  const patch: { actorSize?: CompanionActorSize; motionMode?: CompanionMotionMode; hideOnFullScreen?: boolean; stillOnBattery?: boolean } = {};
   for (const key of keys) {
     const value = raw[key];
     if (key === "motionMode") {
@@ -908,7 +907,7 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "actorSize") {
       if (!isValidCompanionActorSize(value)) return null;
       patch.actorSize = value;
-    } else if (key === "hideOnFullScreen" || key === "stillOnBattery" || key === "smoothMotion") {
+    } else if (key === "hideOnFullScreen" || key === "stillOnBattery") {
       if (typeof value !== "boolean") return null;
       patch[key] = value;
     } else {
@@ -1294,6 +1293,18 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main", "companion-overlay"],
     validate: validateSetPreferencesArgs,
   }),
+  setMotion: defineCompanionAction<
+    "companion.setMotion",
+    { readonly motion: ConsoleMotionLevel },
+    CompanionStateSnapshot
+  >({
+    name: "companion.setMotion",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: (raw) => isPlainRecord(raw) && Object.keys(raw).length === 1 && isConsoleMotionLevel(raw.motion)
+      ? { motion: raw.motion } : null,
+  }),
   selectDisplay: defineCompanionAction<
     "companion.selectDisplay",
     { readonly displayId: number },
@@ -1429,6 +1440,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companion.preferencesChanged",
     "companionPreferencesChanged",
     { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }
+  >,
+  "companion.motionChanged": {
+    topic: "companion.motionChanged",
+    subscribeMethod: "companionMotionChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.motionChanged",
+    "companionMotionChanged",
+    { readonly motion: ConsoleMotionLevel }
   >,
   "companion.powerPaused": {
     topic: "companion.powerPaused",

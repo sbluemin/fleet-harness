@@ -21,6 +21,29 @@ export const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 1000 / 30, anc
 /** 매 프레임 그리는 모습의 시트가 초당 넘기는 장수. */
 export const SHEET_FULL_FPS = 120;
 
+/** 부드럽게(60fps) 단계의 목표 장수와 위상 누적 게이트. 75·120·144·165Hz에서도 평균 60장을 지킨다. */
+export const SMOOTH_60_FPS = 60;
+export const SMOOTH_60_INTERVAL_MS = 1000 / SMOOTH_60_FPS;
+export const SMOOTH_60_GATE_TOLERANCE_MS = 1.0;
+
+export function advanceSmoothBeat(
+  beatMs: number,
+  now: number,
+): { readonly draw: boolean; readonly nextBeatMs: number; readonly waitMs: number } {
+  if (beatMs > 0) {
+    const earlyMs = beatMs - now;
+    if (earlyMs > SMOOTH_60_GATE_TOLERANCE_MS && earlyMs <= SMOOTH_60_INTERVAL_MS) {
+      return { draw: false, nextBeatMs: beatMs, waitMs: earlyMs };
+    }
+  }
+  const next = Math.min(beatMs > 0 ? beatMs : now, now) + SMOOTH_60_INTERVAL_MS;
+  return {
+    draw: true,
+    nextBeatMs: next > now ? next : now + SMOOTH_60_INTERVAL_MS,
+    waitMs: 0,
+  };
+}
+
 export const ATLAS_MAX_SIZE = 1024;
 export const ATLAS_GRANULE = 64;
 

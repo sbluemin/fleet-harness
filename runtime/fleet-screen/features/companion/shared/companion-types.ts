@@ -1,4 +1,5 @@
 import type { AdmiralChipId } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -62,8 +63,6 @@ export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
-  /** 화면 주사율대로 그린다. 가만히 서 있거나 움직임을 줄인 동안에는 따르지 않는다. */
-  readonly smoothMotion: boolean;
 }
 
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
@@ -73,7 +72,6 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   motionMode: "calm",
   hideOnFullScreen: true,
   stillOnBattery: false,
-  smoothMotion: false,
 };
 
 /** `plan`은 작전 입안을 고른 채 연다. */
@@ -313,5 +311,6 @@ export interface CompanionOverlayHostCallbacks {
   readonly onSnooze?: (() => void) | undefined;
   readonly onResetPosition?: (() => void) | undefined;
   readonly onPreferencesChange?: ((patch: CompanionBehaviorPreferencesPatch) => void) | undefined;
+  readonly onMotionChange?: ((motion: ConsoleMotionLevel) => void) | undefined;
   readonly onSelectDisplay?: ((displayId: number) => void) | undefined;
 }

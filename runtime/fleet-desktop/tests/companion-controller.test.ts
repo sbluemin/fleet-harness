@@ -1559,6 +1559,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "savePosition",
       "selectDisplay",
       "setCommodoreOut",
+      "setMotion",
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
@@ -1573,6 +1574,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionChatTargetChanged",
       "companionDisplayChanged",
       "companionLocaleChanged",
+      "companionMotionChanged",
       "companionPointerChanged",
       "companionPositionReset",
       "companionPowerPaused",
@@ -2247,7 +2249,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
       // Phase 4: setPreferences persists & emits preferencesChanged.
       const prefSnap = controller.setPreferences({ motionMode: "lively" });
-      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: false });
+      expect(prefSnap.preferences).toEqual({ actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: false });
       expect(saved.preferences).toEqual(prefSnap.preferences);
       expect(emitted.some((e) => e.topic === "companion.preferencesChanged")).toBe(true);
 
@@ -2292,6 +2294,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
             toggleSnoozed: vi.fn(),
             getPreferences: () => prefSnap.preferences!,
             setPreferences: vi.fn(),
+            getMotion: () => "default",
+            setMotion: vi.fn(),
             getLocale: () => "ko",
           },
         },
@@ -2302,6 +2306,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(topMenus.some((m) => m.role === "editMenu")).toBe(false);
       const appSub = topMenus[0]?.submenu ?? [];
       expect(appSub.some((item) => item.label === "Fleet Console 종료")).toBe(true);
+      expect(appSub.some((item) => item.label === "돌아다니기")).toBe(true);
       expect(appSub.some((item) => item.label === "움직임")).toBe(true);
       expect(appSub.some((item) => item.label === "제독 숨기기")).toBe(true);
 

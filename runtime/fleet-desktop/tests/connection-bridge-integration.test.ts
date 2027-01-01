@@ -668,6 +668,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.flowClosed",
       "companion.focusCommodore",
       "companion.localeChanged",
+      "companion.motionChanged",
       "companion.pointerChanged",
       "companion.positionReset",
       "companion.powerPaused",
@@ -761,6 +762,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.setDeck",
       "companion.setDesk",
       "companion.setEnabled",
+      "companion.setMotion",
       "companion.setPointerPassthrough",
       "companion.setPreferences",
       "companion.setQuickSize",
@@ -811,6 +813,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.openLocalPath",
       "shell.setAppearance",
       "shell.setLocale",
+      "shell.setMotion",
       "shell.signalReady",
       "shell.storageSet",
       "shell.titleBarSetBackdropTransparent",
@@ -1549,6 +1552,15 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { motionMode: "calm" },
     );
     documentBoundSamples.push({ label: "action:companion.setPreferences", value: setPrefsResult });
+    exercisedActions.add("companion.setMotion");
+    const setMotionResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.setMotion",
+      { motion: "smooth" },
+    );
+    documentBoundSamples.push({ label: "action:companion.setMotion", value: setMotionResult });
+    await callAction("shell.setMotion", { motion: "smooth" });
     exercisedActions.add("companion.selectDisplay");
     const selectDisplayResult = await ipc.invokeCall(
       companionOverlayDoc.contents,
@@ -1657,9 +1669,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         motionMode: "calm",
         hideOnFullScreen: false,
         stillOnBattery: false,
-        smoothMotion: false,
       },
     });
+    bridge.emit("companion.motionChanged", { motion: "smooth" });
     bridge.emit("companion.powerPaused", { paused: false });
     bridge.emit("companion.summonRequested", {});
 

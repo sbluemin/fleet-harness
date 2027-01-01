@@ -22,6 +22,7 @@ const BASE: GlobalSettingsState = {
   consoleStaticPort: null,
   seenFeatureTours: [],
   theme: "dark",
+  motion: "default",
   lightMotion: false,
   avatarFuzz: 1.05,
   sidebarCommanderAvatar: true,
@@ -138,23 +139,28 @@ describe("overlapping global settings saves", () => {
     let resolveRead!: (state: GlobalSettingsState) => void;
     vi.mocked(api.fetchGlobalSettingsState).mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve; }));
     const store = await import("../features/settings/client/global-settings-store.js");
-    store.hydrateGlobalSettings({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true }, null);
+    store.hydrateGlobalSettings({ ...BASE, motion: "light", lightMotion: true, lowerUnfocusedFrameRate: true }, null);
 
     const reading = store.loadGlobalSettings(undefined, null);
-    const savingUnfocused = store.setGlobalSettingsField("lowerUnfocusedFrameRate", false);
+    const savingMotion = store.setGlobalSettingsField("motion", "smooth");
 
-    // External motion update arrives while lowerUnfocusedFrameRate save is in flight and an older GET is still pending.
-    store.applyExternalMotion({ lightMotion: false, lowerUnfocusedFrameRate: true }, null);
+    // External motion update arrives while motion save is in flight and an older GET is still pending.
+    store.applyExternalMotion({ motion: "default", lightMotion: false, lowerUnfocusedFrameRate: true }, null);
+    expect(store.getGlobalSettingsStoreState(null).state?.motion).toBe("smooth");
     expect(store.getGlobalSettingsStoreState(null).state?.lightMotion).toBe(false);
     expect(store.getGlobalSettingsStoreState(null).state?.lowerUnfocusedFrameRate).toBe(false);
 
-    // The stale read started before applyExternalMotion must not revert lightMotion back to true.
-    resolveRead({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true });
+    // The stale read started before save must not revert motion back to light.
+    resolveRead({ ...BASE, motion: "light", lightMotion: true, lowerUnfocusedFrameRate: true });
     await reading;
-    expect(store.getGlobalSettingsStoreState(null).state?.lightMotion).toBe(false);
+    expect(store.getGlobalSettingsStoreState(null).state?.motion).toBe("smooth");
 
-    deferred.get("lowerUnfocusedFrameRate")!.resolve({ state: { ...BASE, lightMotion: false, lowerUnfocusedFrameRate: false } });
-    await expect(savingUnfocused).resolves.toBe(true);
-    expect(store.getGlobalSettingsStoreState(null).state).toMatchObject({ lightMotion: false, lowerUnfocusedFrameRate: false });
+    deferred.get("motion")!.resolve({ state: { ...BASE, motion: "smooth", lightMotion: false, lowerUnfocusedFrameRate: false } });
+    await expect(savingMotion).resolves.toBe(true);
+    expect(store.getGlobalSettingsStoreState(null).state).toMatchObject({ motion: "smooth", lightMotion: false, lowerUnfocusedFrameRate: false });
+
+    // Once idle, an external motion event (including legacy payload) updates motion and derived flags immediately.
+    store.applyExternalMotion({ lightMotion: true, lowerUnfocusedFrameRate: true }, null);
+    expect(store.getGlobalSettingsStoreState(null).state).toMatchObject({ motion: "light", lightMotion: true, lowerUnfocusedFrameRate: true });
   });
 });

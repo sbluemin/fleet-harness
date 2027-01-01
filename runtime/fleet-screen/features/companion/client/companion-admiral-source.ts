@@ -17,6 +17,7 @@ import {
   sanitizeAvatarFuzz,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { readConsoleMotionLevel, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
@@ -63,7 +64,7 @@ const NOTICE_EVENTS: ReadonlySet<string> = new Set([
   "objective:archived", "objective:purged", "objective:restored",
 ]);
 /** 이 소스가 따르는 실시간 소식. 이미 열린 흐름을 나눠 쓰는 호스트가 골라 건넨다. */
-export const COMPANION_SOURCE_EVENTS: readonly string[] = ["settings:experiments", THE_WORLD_CHANNEL, ...NOTICE_EVENTS];
+export const COMPANION_SOURCE_EVENTS: readonly string[] = ["settings:experiments", "settings:motion", THE_WORLD_CHANNEL, ...NOTICE_EVENTS];
 
 export interface CompanionAdmiralSourceOptions {
   readonly homeConnectionId: string | null;
@@ -89,6 +90,7 @@ export interface CompanionAdmiralSourceOptions {
   /** 화면에 선 제독이 하던 입안이 바뀌었다. 없으면 `null`이다. */
   readonly onPlanChanged?: ((plan: AdmiralPlan | null, working: boolean, failed?: boolean) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
+  readonly onMotionChanged?: ((motion: ConsoleMotionLevel) => void) | undefined;
 }
 
 export interface CompanionAdmiralSource {
@@ -380,9 +382,20 @@ export function createCompanionAdmiralSource(
       });
       if (!isCurrent()) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
-      const payload = (await response.json()) as { avatarFuzz?: unknown; experiments?: { admiral?: unknown } };
+      const payload = (await response.json()) as {
+        avatarFuzz?: unknown;
+        motion?: unknown;
+        lightMotion?: unknown;
+        lowerUnfocusedFrameRate?: unknown;
+        reduceMotion?: unknown;
+        calmAvatars?: unknown;
+        experiments?: { admiral?: unknown };
+      };
       if (!isCurrent()) return;
-      if (bucket === homeBucket()) emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
+      if (bucket === homeBucket()) {
+        emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
+        options.onMotionChanged?.(readConsoleMotionLevel(payload ?? {}));
+      }
       const enabled = payload?.experiments?.admiral === true;
       if (refreshState || enabled !== Boolean(bucket.admiral)) await syncAdmiral(bucket, enabled);
     } catch {
@@ -414,6 +427,20 @@ export function createCompanionAdmiralSource(
         const payload: unknown = JSON.parse(data);
         bucket.outfitSeq++;
         applyOutfit(bucket, payload);
+      } catch { /* 잘못된 이벤트는 무시한다. */ }
+      return;
+    }
+    if (name === "settings:motion") {
+      if (bucket !== homeBucket()) return;
+      try {
+        const event = JSON.parse(data) as {
+          motion?: unknown;
+          lightMotion?: unknown;
+          lowerUnfocusedFrameRate?: unknown;
+        };
+        if (event && typeof event === "object") {
+          options.onMotionChanged?.(readConsoleMotionLevel(event));
+        }
       } catch { /* 잘못된 이벤트는 무시한다. */ }
       return;
     }

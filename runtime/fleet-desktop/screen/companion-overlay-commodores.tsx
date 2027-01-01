@@ -1,4 +1,5 @@
 import { ADMIRAL_TALK_AWAY, readAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { sanitizeAvatarFuzz, type CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { admiralChipsBeside, type CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
@@ -29,6 +30,7 @@ interface CrewState {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly motion?: ConsoleMotionLevel | undefined;
   readonly batteryStillActive: boolean;
 }
 
@@ -55,13 +57,15 @@ const OBSTACLE_GAP_PX = 8;
  * 바탕화면에 꺼낸 사령관과 단체방들. 사령관은 제독과 같은 무대를 하나씩 세우고, 단체방은 겹친 얼굴로 세운다. 빈자리의 클릭은 받지 않는다.
  * 언제 나오고 들어가는지, 퀵 입력이 누구의 것인지는 메인 프로세스가 정한다.
  */
-export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme, locale, setPassthrough, onActorHitChange, admiralSpot }: {
+export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme, locale, motion, onMotionChange, setPassthrough, onActorHitChange, admiralSpot }: {
   readonly host: HTMLElement;
   readonly bridge: CompanionOverlayBridgeApi["companion"];
   readonly transport: CompanionHostTransport;
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly theme: "dark" | "light";
   readonly locale: string;
+  readonly motion: ConsoleMotionLevel;
+  readonly onMotionChange?: ((motion: ConsoleMotionLevel) => void) | undefined;
   readonly setPassthrough: (who: string, passthrough: boolean) => void;
   readonly onActorHitChange: (who: string, hit: ActorHit | null) => void;
   readonly admiralSpot: () => { readonly x: number; readonly y: number; readonly size: number; readonly chip: number } | null;
@@ -77,6 +81,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     theme,
     locale,
     behaviorPreferences: bootstrap.preferences,
+    motion,
     batteryStillActive: bootstrap.batteryStillActive === true,
   };
   let connections: readonly CompanionConnectionDescriptor[] = bootstrap.connections ?? [];
@@ -285,6 +290,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
         onOpenLink: bridge.openLink && ((url) => { void bridge.openLink!({ url }).catch(() => {}); }),
         onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
         onPreferencesChange: bridge.setPreferences && ((patch) => { void bridge.setPreferences!(patch).catch(() => {}); }),
+        onMotionChange,
         onSelectDisplay: bridge.selectDisplay && ((displayId) => { void bridge.selectDisplay!({ displayId }).catch(() => {}); }),
       },
     });

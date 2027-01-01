@@ -1,4 +1,5 @@
 import { DEFAULT_FONTS, readFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { legacyMotionFields, motionEventPayload, readConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/commodore/shared/avatars";
@@ -26,10 +27,12 @@ export async function updateGlobalSettings(
   signal: AbortSignal | undefined,
   server: ServerStore | null,
 ): Promise<GlobalSettingsMutationResult> {
+  // 구서버도 이해할 수 있도록 `motion` 변경 시 파생 필드(`lightMotion`, `lowerUnfocusedFrameRate`)를 함께 보낸다.
+  const body = patch.motion !== undefined ? { ...patch, ...motionEventPayload(patch.motion) } : patch;
   const response = await requestTo(server, "/api/v1/settings/global", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
+    body: JSON.stringify(body),
     signal,
   });
   await assertOk(response);
@@ -182,21 +185,22 @@ function assertGlobalSettingsState(value: unknown, status: number): GlobalSettin
   ) {
     throw new ApiError(status, "Invalid global settings state response");
   }
+  const motion = readConsoleMotionLevel(payload);
+  const legacyMotion = legacyMotionFields(motion);
   return {
     consolePortMode: payload.consolePortMode,
     consoleStaticPort: payload.consoleStaticPort,
     ...(payload.remoteAccess === undefined ? {} : { remoteAccess: payload.remoteAccess }),
     seenFeatureTours: payload.seenFeatureTours,
     theme: payload.theme,
-    // 구서버 응답에는 lightMotion 대신 이전 두 필드만 있다 — 하나라도 켜져 있었으면 켠다.
-    lightMotion: payload.lightMotion ?? (payload.reduceMotion === true || payload.calmAvatars === true),
+    motion,
+    lightMotion: legacyMotion.lightMotion,
     avatarFuzz: sanitizeAvatarFuzz(payload.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
     sidebarCommanderAvatar: payload.sidebarCommanderAvatar !== false,
     sidebarHideCommanders: payload.sidebarHideCommanders === true,
     // 구서버 응답에는 없다 — 대화 폭의 기본은 가운데 칸을 채우는 `full`이다.
     commodoreChatWidth: sanitizeCommodoreChatWidth(payload.commodoreChatWidth) ?? "full",
-    // 키 없음·손상값은 null이다 — "저장된 적 없음"과 명시 저장을 구분한다.
-    lowerUnfocusedFrameRate: payload.lowerUnfocusedFrameRate !== false,
+    lowerUnfocusedFrameRate: legacyMotion.lowerUnfocusedFrameRate,
     taskforceBubbleColor: payload.taskforceBubbleColor === true,
     uiFont: normalizeUiFont(payload.uiFont),
     fonts: readFontSettings(payload.fonts) ?? DEFAULT_FONTS,

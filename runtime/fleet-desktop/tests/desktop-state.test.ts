@@ -73,7 +73,7 @@ describe("desktop state", () => {
     const migrated = {
       enabled: true,
       position: { xRatio: 0.8, yRatio: 0.4 },
-      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: true, smoothMotion: false },
+      preferences: { actorSize: "auto", motionMode: "lively", hideOnFullScreen: true, stillOnBattery: true },
     };
     expect(state.companion.load()).toEqual(migrated);
     // The previous version still finds the place after any later save, including one for another field.
@@ -82,13 +82,18 @@ describe("desktop state", () => {
       "__admiral__": { xRatio: 0.8, yRatio: 0.4, snappedEdge: null },
     });
     expect(state.companion.load()).toEqual(migrated);
-    fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { motionMode: "calm", roamRange: "pinned" } } }));
-    expect(state.companion.load().preferences?.motionMode).toBe("still");
+    fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { motionMode: "calm", roamRange: "pinned", smoothMotion: true } } }));
+    expect(state.companion.load()).toMatchObject({
+      preferences: { motionMode: "still" },
+      legacySmoothMotion: true,
+    });
 
     // Chosen settings survive a restart; one this version does not offer falls back to automatic.
-    const sized = { actorSize: 78, motionMode: "calm", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: true } as const;
+    const sized = { actorSize: 78, motionMode: "calm", hideOnFullScreen: true, stillOnBattery: false } as const;
     state.companion.save({ enabled: true, preferences: sized });
     expect(createDesktopState(file).companion.load().preferences).toEqual(sized);
+    expect(createDesktopState(file).companion.load().legacySmoothMotion).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).companion.preferences.smoothMotion).toBeUndefined();
     fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { ...sized, actorSize: 400 } } }));
     expect(state.companion.load().preferences?.actorSize).toBe("auto");
 

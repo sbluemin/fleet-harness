@@ -127,15 +127,21 @@ export function InstalledFeatures() {
 
 export function App({ managed, stopOverlayOpen }: AppProps = {}) {
   const settings = useDeviceDisplaySettingsStore();
-  const lightMotion = settings.state?.lightMotion === true;
-  const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
-  useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
+  const slots = useOptionalScreenSlots();
+  const motion = settings.state?.motion ?? "default";
+  const lightMotion = motion === "light";
+  useEffect(() => observeStateMotion({ motion }), [motion]);
   useLayoutEffect(() => {
     const root = document.documentElement;
     if (lightMotion) root.dataset.reduceMotion = "on";
     else delete root.dataset.reduceMotion;
     return () => { delete root.dataset.reduceMotion; };
   }, [lightMotion]);
+  // 데스크톱 셸(바탕화면 캐릭터·앱 메뉴)에 현재 움직임 단계를 알려 두 창이 항상 같은 값을 보게 한다.
+  const loadedMotion = settings.state?.motion;
+  useEffect(() => {
+    if (loadedMotion !== undefined) slots?.shell.setMotion?.(loadedMotion);
+  }, [loadedMotion, slots]);
   // 3D 아바타 솜결 강도 — 서버 설정이 바뀌면 공용 3D 렌더러에 즉시 반영한다.
   const avatarFuzz = settings.state?.avatarFuzz ?? DEFAULT_AVATAR_FUZZ;
   useEffect(() => {

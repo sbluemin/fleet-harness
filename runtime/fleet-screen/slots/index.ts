@@ -3,6 +3,7 @@
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import type { ConsoleUseWindowReport } from "@fleet-console/protocol/features/console-use/shared/contract";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type {
   PresenceActivityClientPayload,
   PresenceClickClientPayload,
@@ -215,6 +216,11 @@ export interface ShellSlot {
    * language. The runtime remembers the last value for what it draws before a mount. Every runtime implements it; web does nothing.
    */
   setLocale(locale: string): void;
+  /**
+   * Tell the shell the active motion level ("light", "default", "smooth") so Desktop companion windows and native menus
+   * stay in sync with global settings without storing a second copy.
+   */
+  setMotion?(motion: ConsoleMotionLevel): void;
   /** Safe window on a flat, unfolded inner display, in dp before the keyboard. Absent or null on other displays. */
   readonly foldWindow?: SlotValue<{ readonly width: number; readonly height: number } | null>;
   /** True only on Android gesture navigation where no tappable system buttons occupy the bottom edge. Absent or false elsewhere (3-button Android, iOS, web, Desktop). */
@@ -289,7 +295,6 @@ export interface DesktopCompanionPreferences {
   readonly motionMode: "calm" | "lively" | "still";
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
-  readonly smoothMotion: boolean;
 }
 
 export interface DesktopCompanionBehavior {

@@ -1,6 +1,7 @@
 export type { ConsoleUpdateApplyFailureResponse } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
@@ -110,7 +111,9 @@ export interface GlobalSettingsState {
   readonly theme: ConsoleThemeId;
   /** 사이드바에서 Objective 을 더블클릭해야 여는지 — 켜면 한 번 클릭은 선택만 한다. 기본은 꺼짐. */
   readonly sideBarDoubleClickOpen: boolean;
-  /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 기본은 꺼짐. */
+  /** 움직임 단계(절약·기본·부드럽게). 기본은 `default`다. */
+  readonly motion: ConsoleMotionLevel;
+  /** 구앱 호환용 파생 필드 — `motion === "light"`. */
   readonly lightMotion: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 기본은 1.05다. */
   readonly avatarFuzz: number;
@@ -120,6 +123,7 @@ export interface GlobalSettingsState {
   readonly sidebarHideCommanders: boolean;
   /** 데스크톱 사령관 대화의 폭(기본·적응형·760). 기본은 `full`이다. */
   readonly commodoreChatWidth: CommodoreChatWidth;
+  /** 구앱 호환용 파생 필드 — `motion !== "smooth"`. */
   readonly lowerUnfocusedFrameRate: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지 — 기본은 꺼짐. */
   readonly taskforceBubbleColor: boolean;

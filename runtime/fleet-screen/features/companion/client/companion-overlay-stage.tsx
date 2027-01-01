@@ -9,6 +9,10 @@ import {
   DEFAULT_AVATAR_FUZZ,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import {
+  DEFAULT_CONSOLE_MOTION_LEVEL,
+  type ConsoleMotionLevel,
+} from "@fleet-console/protocol/features/settings/shared/motion";
 
 import {
   type AdmiralTalk,
@@ -81,7 +85,7 @@ const REPORT_READY_DELAY_MS = 5_000;
 /** 비켜야 할 자리(입력창, 말풍선)가 새로 생겼는지 살피는 간격. */
 const KEEP_OUT_CHECK_MS = 1_200;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
-const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 280;
+const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 316;
 const SUBMENU_ESTIMATED_WIDTH_PX = 248;
 const SUBMENU_ESTIMATED_HEIGHT_PX = 100;
 const SUBMENU_GAP_PX = 4;
@@ -344,6 +348,7 @@ export interface CompanionOverlayMountState {
   /** 사람이 마지막으로 놓은 자리. 처음 띄울 때만 쓴다. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
+  readonly motion?: ConsoleMotionLevel | undefined;
   readonly batteryStillActive?: boolean | undefined;
   /**
    * 포인터를 받는 곳. `surface`는 화면 전체를 덮는 투명 창이라 빈자리의 클릭을 창이 통과시킨다.
@@ -395,8 +400,8 @@ const FLIGHT_STAND_LIMIT_MS = 300;
 /** 화면이 한 장 멈칫해도 궤적이 건너뛰지 않게 한다. 채팅을 여닫는 이동과 같다. */
 const FLIGHT_MAX_STEP_MS = 34;
 
-export type CompanionMenuToggle = "smoothMotion" | "stillOnBattery" | "hideOnFullScreen";
-const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["smoothMotion", "stillOnBattery", "hideOnFullScreen"];
+export type CompanionMenuToggle = "stillOnBattery" | "hideOnFullScreen";
+const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["stillOnBattery", "hideOnFullScreen"];
 
 export interface CompanionOverlayStageProps extends CompanionOverlayMountState, CompanionOverlayMountOptions {
   readonly onSourceReady?: ((source: CompanionAdmiralSource | null) => void) | undefined;
@@ -418,6 +423,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     quickOccupied = null,
     folding = false,
     behaviorPreferences,
+    motion: propMotion,
     batteryStillActive = false,
     pointerTarget = "surface",
     menuToggles = ALL_MENU_TOGGLES,
@@ -465,6 +471,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   useEffect(() => {
     if (behaviorPreferences) setLocalPreferences(behaviorPreferences);
   }, [behaviorPreferences]);
+  const [localMotion, setLocalMotion] = useState<ConsoleMotionLevel>(
+    () => propMotion ?? DEFAULT_CONSOLE_MOTION_LEVEL,
+  );
+  useEffect(() => {
+    if (propMotion !== undefined) setLocalMotion(propMotion);
+  }, [propMotion]);
+  const motion = propMotion ?? localMotion;
   const savedPreferences = behaviorPreferences ?? localPreferences;
   /** 슬라이더를 끄는 동안의 크기. 바로 보여 주고, 손을 뗄 때 한 번만 저장한다. */
   const [sizeDraft, setSizeDraft] = useState<number | null>(null);
@@ -479,6 +492,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     setLocalPreferences(next);
     runtimeRef.current?.setBehaviorPreferences(next);
     callbacks?.onPreferencesChange?.(patch);
+  };
+
+  const applyMotion = (next: ConsoleMotionLevel): void => {
+    setLocalMotion(next);
+    runtimeRef.current?.setMotion(next);
+    callbacks?.onMotionChange?.(next);
   };
 
   const [isHoveringActor, setIsHoveringActor] = useState(false);
@@ -803,6 +822,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         ...(initial.callbacks?.onDragToDisplay ? { openEdges: () => findOpenEdges(latestPropsRef.current.displays) } : {}),
       },
       behaviorPreferences: initial.behaviorPreferences,
+      motion: initial.motion ?? DEFAULT_CONSOLE_MOTION_LEVEL,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
       // 측정용 창구는 하나다. 제독의 것을 덮지 않는다.
@@ -947,6 +967,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       },
       onAvatarFuzzChanged: (fuzz) => {
         if (latestPropsRef.current.avatarFuzz === undefined) runtime.setFuzz(fuzz);
+      },
+      onMotionChanged: (nextMotion) => {
+        latestPropsRef.current.onServerMotionChanged?.(nextMotion);
+        if (latestPropsRef.current.motion === undefined) {
+          setLocalMotion(nextMotion);
+          runtime.setMotion(nextMotion);
+        }
       },
     });
     sourceRef.current = source;
@@ -1431,6 +1458,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   }, [preferences]);
 
   useEffect(() => {
+    runtimeRef.current?.setMotion(motion);
+  }, [motion]);
+
+  useEffect(() => {
     runtimeRef.current?.setBatteryStillActive(batteryStillActive);
   }, [batteryStillActive]);
 
@@ -1442,10 +1473,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     if (avatarFuzz !== undefined) runtimeRef.current?.setFuzz(avatarFuzz);
   }, [avatarFuzz]);
 
-  const motionOptions: readonly { readonly value: CompanionMotionMode; readonly label: string }[] = [
+  const roamOptions: readonly { readonly value: CompanionMotionMode; readonly label: string }[] = [
     { value: "still", label: t("companion.menu.motionStill") },
     { value: "calm", label: t("companion.menu.motionCalm") },
     { value: "lively", label: t("companion.menu.motionLively") },
+  ];
+  const motionLevelOptions: readonly { readonly value: ConsoleMotionLevel; readonly label: string }[] = [
+    { value: "light", label: t("companion.menu.motionLevelLight") },
+    { value: "default", label: t("companion.menu.motionLevelDefault") },
+    { value: "smooth", label: t("companion.menu.motionLevelSmooth") },
   ];
   const sizeLimit = resolveCompanionMaxActorSizePx(workArea.width, workArea.height);
   const sizePx = resolveCompanionActorSizePx(workArea.width, workArea.height, preferences.actorSize);
@@ -1762,15 +1798,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             </div>
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">
-                <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
+                <span className="companion-overlay-menu-label">{t("companion.menu.roamSection")}</span>
                 {batteryStillActive && (
                   <span className="companion-overlay-menu-hint" data-companion-battery-hint="true">
                     {t("companion.menu.batterySaverActive")}
                   </span>
                 )}
               </div>
-              <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.motionSection")}>
-                {motionOptions.map((option) => (
+              <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.roamSection")}>
+                {roamOptions.map((option) => (
                   <button
                     key={option.value}
                     type="button"
@@ -1779,6 +1815,26 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                     className={`companion-overlay-menu-seg${preferences.motionMode === option.value ? " is-active" : ""}`}
                     data-companion-menu-motion={option.value}
                     onClick={() => applyPreferencesPatch({ motionMode: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="companion-overlay-menu-group">
+              <div className="companion-overlay-menu-label-row">
+                <span className="companion-overlay-menu-label">{t("companion.menu.motionSection")}</span>
+              </div>
+              <div className="companion-overlay-menu-segmented" role="group" aria-label={t("companion.menu.motionSection")}>
+                {motionLevelOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={motion === option.value}
+                    className={`companion-overlay-menu-seg${motion === option.value ? " is-active" : ""}`}
+                    data-companion-menu-motion-level={option.value}
+                    onClick={() => applyMotion(option.value)}
                   >
                     {option.label}
                   </button>
@@ -1861,6 +1917,7 @@ export interface CompanionOverlayMountOptions {
   readonly roamConfig?: CompanionRoamConfig | undefined;
   readonly onActorHitChange?: ((hit: CompanionActorProjection | null) => void) | undefined;
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
+  readonly onServerMotionChanged?: ((motion: ConsoleMotionLevel) => void) | undefined;
 }
 
 export interface CompanionOverlayMountHandle {

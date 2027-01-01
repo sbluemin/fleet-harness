@@ -465,7 +465,7 @@ describe("desktop companion Admiral", () => {
       expect(sim.nextRestDelayMs()).toBeNull();
     }
     sim.syncAdmiral(makeAdmiral());
-    sim.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: false, stillOnBattery: false, smoothMotion: false });
+    sim.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: false, stillOnBattery: false });
     expect(sim.startWalk()).toBe(false);
     // 가만히 있을 때도 사람은 옮길 수 있다.
     expect(sim.beginDrag(200, 200)).toBe(true);
@@ -545,7 +545,7 @@ describe("desktop companion Admiral", () => {
     sim.beginDrag(500, 600);
     sim.endDrag();
     const resize = (actorSize: "auto" | number) => {
-      sim.setBehaviorPreferences({ actorSize, motionMode: "calm", hideOnFullScreen: false, stillOnBattery: false, smoothMotion: false });
+      sim.setBehaviorPreferences({ actorSize, motionMode: "calm", hideOnFullScreen: false, stillOnBattery: false });
       return sim.getPose()!;
     };
     expect(sim.getPose()!.actorSizePx).toBe(45);
@@ -878,7 +878,8 @@ describe("desktop companion Admiral", () => {
         exposeWindowPerf: false,
       });
       const motionMode = scene.startsWith("still") || scene === "battery" ? "still" : "calm";
-      runtime.setBehaviorPreferences({ actorSize: "auto", motionMode, hideOnFullScreen: false, stillOnBattery: true, smoothMotion });
+      runtime.setBehaviorPreferences({ actorSize: "auto", motionMode, hideOnFullScreen: false, stillOnBattery: true });
+      runtime.setMotion(smoothMotion ? "smooth" : "default");
       runtime.setReducedMotion(scene === "reduced");
       runtime.syncAdmiral(makeAdmiral());
       const vsync = (): void => { clock.advanceTimers(1000 / hz); clock.flushRaf(0); };
@@ -1638,7 +1639,8 @@ describe("desktop companion Admiral", () => {
       canvas: makeFakeCanvas(),
       workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1.5 },
       visible: false,
-      behaviorPreferences: { actorSize: "auto", motionMode: "still", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: false },
+      behaviorPreferences: { actorSize: "auto", motionMode: "still", hideOnFullScreen: true, stillOnBattery: false },
+      motion: "default",
       createRendererAdapter: () => adapter,
       requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
       cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
@@ -1670,8 +1672,8 @@ describe("desktop companion Admiral", () => {
     expect(clock.pendingRafCount()).toBe(0);
     expect(clock.pendingTimerCount()).toBe(0);
 
-    // 「부드럽게 움직이기」를 켜면 즉시 시트를 걷고 예외 없이 60fps로 복귀한다.
-    runtime.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: true });
+    // 「움직임: 부드럽게」를 켜면 즉시 시트를 걷고 예외 없이 60fps로 복귀한다.
+    runtime.setMotion("smooth");
     clock.flushRaf(16);
     expect(sheetMounted).toBe(false);
     expect(sheetDisposed).toBe(1);

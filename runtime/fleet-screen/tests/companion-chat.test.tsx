@@ -2265,6 +2265,7 @@ function makeGlobalSettingsState(
     consoleStaticPort: null,
     seenFeatureTours: ["commissioning", ...FEATURE_CARDS.map((card) => card.seenKey)],
     theme: "dark",
+    motion: rest.motion ?? (rest.lightMotion ? "light" : rest.lowerUnfocusedFrameRate === false ? "smooth" : "default"),
     lightMotion: false,
     avatarFuzz: 1.05,
     sidebarCommanderAvatar: true,

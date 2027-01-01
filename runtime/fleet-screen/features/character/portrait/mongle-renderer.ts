@@ -40,6 +40,7 @@ import {
   keepsOwnMotion,
   playSheet,
   prefersLightMotion,
+  prefersSmoothMotion,
   releaseSheet,
   removePlacement,
   takeIdleSheet,
@@ -61,9 +62,12 @@ import {
   RAF_CHAIN_MS,
   SHEET_FULL_FPS,
   SMALL_IDLE_PACING,
+  SMOOTH_60_FPS,
+  SMOOTH_60_INTERVAL_MS,
   STEPPED_ACTIVE_PACING,
   STEPPED_IDLE_PACING,
   WAKE_EARLY_MS,
+  advanceSmoothBeat,
   type FramePacing,
   type GlSurface,
   type NextDue,
@@ -181,6 +185,7 @@ interface MountedAvatar {
   spec: Mongle3DSpec;
   hadZeroRect: boolean;
   lastRenderedAt: number;
+  smoothBeatMs: number;
   frozenSpec: Mongle3DSpec | null;
   lastDrawKey: string | null;
   ctx: CanvasRenderingContext2D | null | undefined;
@@ -510,6 +515,10 @@ function isLightTheme(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.theme === "light";
 }
 
+function isSmoothMotion(): boolean {
+  return typeof document !== "undefined" && document.documentElement?.dataset?.motionLevel === "smooth";
+}
+
 function isSteppedMotion(): boolean {
   if (typeof document === "undefined") return false;
   const ds = document.documentElement?.dataset;
@@ -521,8 +530,8 @@ function isActiveSpec(spec: Mongle3DSpec): boolean {
   return spec.state === "running" || CALLING_STATES.has(spec.state);
 }
 
-function isMotionFrozenFor(spec: Mongle3DSpec, stepped: boolean): boolean {
-  if (osReducedMotion) return true;
+function isMotionFrozenFor(spec: Mongle3DSpec, stepped: boolean, smooth: boolean): boolean {
+  if (!smooth && osReducedMotion) return true;
   if (spec.state === "fresh") return true;
   if (spec.placement === "transcript" && (spec.state === "idle" || (stepped && !isActiveSpec(spec)))) return true;
   return false;
@@ -558,7 +567,7 @@ function ensureDocumentObservers(): void {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing", "data-light-motion"],
+      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing", "data-light-motion", "data-motion-level"],
     });
 
     // 교차 영역이 그대로인 채 앞 패널이 열리고 닫힐 때도 복귀 첫 화면에 최신 사양을 반영한다.
@@ -1191,6 +1200,7 @@ function miniShadow(scale: number): SheetShadow {
 
 /** 시트가 초당 넘기는 장수. 직접 그릴 때와 같다. 창이 뒤로 가서 느려진 동안에도 앞에 있을 때의 장수로 만든다. */
 function sheetFpsFor({ spec, dress }: MountedAvatar): number {
+  if (prefersSmoothMotion()) return SMOOTH_60_FPS;
   const { period } = framePacingFor(spec, prefersLightMotion());
   const fps = period > 0 ? 1000 / period : SHEET_FULL_FPS;
   return dress ? Math.min(fps, DRESSED_SHEET.maxFps) : fps;
@@ -1566,7 +1576,8 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
   if (activeEngine.gl.isContextLost?.() === true) return;
 
   const elapsedSec = (now - startTime) * 0.001;
-  const stepped = isSteppedMotion();
+  const smooth = isSmoothMotion();
+  const stepped = !smooth && isSteppedMotion();
   const jobs = new Map<string, DrawJob>();
   const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
   const anchored: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
@@ -1574,7 +1585,7 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
 
   for (const entry of entries) {
     const { spec, canvas } = entry;
-    const frozen = isMotionFrozenFor(spec, stepped);
+    const frozen = isMotionFrozenFor(spec, stepped, smooth);
     syncDress(entry, activeEngine);
     const res = entryResolution(entry);
     if (entry.placement && !entry.sheetRetired && !frozen && entry.placement.sheet.res === res) continue;
@@ -1610,20 +1621,39 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
         }
       }
 
-      const pacing = !stepped && entry.transProgress < 1 ? EVERY_FRAME : framePacingFor(spec, stepped);
-      // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
-      const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
-      const sinceLast = entryNow - entry.lastRenderedAt;
-      const next = pacing.anchored ? anchored : plain;
-      if (!immediate && pacing.gate > 0 && sinceLast < pacing.gate) {
-        next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
-        next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
-        continue;
+      if (smooth) {
+        if (!immediate) {
+          const beat = advanceSmoothBeat(entry.smoothBeatMs, now);
+          if (!beat.draw) {
+            plain.gate = Math.min(plain.gate, beat.waitMs);
+            plain.target = Math.min(plain.target, beat.waitMs);
+            continue;
+          }
+          entry.smoothBeatMs = beat.nextBeatMs;
+        } else {
+          entry.smoothBeatMs = now + SMOOTH_60_INTERVAL_MS;
+        }
+        entry.lastRenderedAt = now;
+        entry.frozenSpec = null;
+        plain.gate = 0;
+        plain.target = 0;
+      } else {
+        entry.smoothBeatMs = 0;
+        const pacing = !stepped && entry.transProgress < 1 ? EVERY_FRAME : framePacingFor(spec, stepped);
+        // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
+        const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
+        const sinceLast = entryNow - entry.lastRenderedAt;
+        const next = pacing.anchored ? anchored : plain;
+        if (!immediate && pacing.gate > 0 && sinceLast < pacing.gate) {
+          next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
+          next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
+          continue;
+        }
+        entry.lastRenderedAt = entryNow;
+        entry.frozenSpec = null;
+        next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
+        next.target = Math.min(next.target, pacing.period + (entryNow - now));
       }
-      entry.lastRenderedAt = entryNow;
-      entry.frozenSpec = null;
-      next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
-      next.target = Math.min(next.target, pacing.period + (entryNow - now));
     }
 
     // 같은 프레임의 스크롤 선행 그리기·교차 알림·rAF가 겹쳐도 같은 캔버스에는 한 번만 복사한다.
@@ -1695,6 +1725,7 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     spec,
     hadZeroRect: false,
     lastRenderedAt: 0,
+    smoothBeatMs: 0,
     frozenSpec: null,
     lastDrawKey: null,
     ctx: undefined,
@@ -1748,7 +1779,8 @@ export function updateMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSp
   if (!entry) return;
   const poseChanged = entry.spec.state !== spec.state || entry.spec.activity !== spec.activity;
   if (poseChanged) {
-    if (isMotionFrozenFor(spec, isSteppedMotion())) {
+    const smooth = isSmoothMotion();
+    if (isMotionFrozenFor(spec, !smooth && isSteppedMotion(), smooth)) {
       entry.prevState = spec.state;
       entry.prevActivity = spec.activity;
       entry.transProgress = 1;

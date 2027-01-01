@@ -140,6 +140,10 @@ describe("Diagnostic screen", () => {
           }
           return { ok: true };
         },
+        async setMotion(args) {
+          realCalls.push({ method: "setMotion", args });
+          return { ok: true };
+        },
         async setAppearance(args) {
           realCalls.push({ method: "setAppearance", args });
           return { ok: true };
@@ -283,6 +287,10 @@ describe("Diagnostic screen", () => {
         },
         async setPreferences(args) {
           realCalls.push({ method: "companion.setPreferences", args });
+          return this.getState();
+        },
+        async setMotion(args) {
+          realCalls.push({ method: "companion.setMotion", args });
           return this.getState();
         },
         async summonChat() {
@@ -455,6 +463,7 @@ describe("Diagnostic screen", () => {
         companionFocusCommodore: () => () => {},
         companionCommodoreRecalled: () => () => {},
         companionFlowClosed: () => () => {},
+        companionMotionChanged: () => () => {},
         streamSenderCommand: () => () => {},
         streamSenderFrame: () => () => {},
       },

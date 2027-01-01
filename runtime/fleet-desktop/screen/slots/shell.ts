@@ -469,6 +469,9 @@ export function createShellSlot(
       options.onSetLocale?.(locale);
       void bridge.shell.setLocale({ locale });
     },
+    setMotion(motion) {
+      void bridge.shell.setMotion({ motion });
+    },
     insets,
     setAppearance(appearance) {
       void bridge.shell.setAppearance(appearance);

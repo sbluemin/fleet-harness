@@ -77,9 +77,14 @@ export function keepsOwnMotion(canvas: HTMLCanvasElement): boolean {
   return canvas.closest?.('[data-motion-scope="independent"]') != null;
 }
 
-/** 시트의 장수를 정하는 것은 설정의 가벼운 모션뿐이다. 창이 뒤로 간 동안의 감속은 시트를 다시 만들 까닭이 아니다. */
+/** 시트의 장수를 정하는 것은 설정의 움직임 단계다. 창이 뒤로 간 동안의 감속은 시트를 다시 만들 까닭이 아니다. */
 export function prefersLightMotion(): boolean {
   return document.documentElement.hasAttribute("data-light-motion");
+}
+
+/** 부드럽게 단계에서는 작은 아바타나 비포커스 여부와 무관하게 60fps로 고정한다. */
+export function prefersSmoothMotion(): boolean {
+  return document.documentElement.dataset.motionLevel === "smooth";
 }
 
 const PACING_ATTRIBUTES: ReadonlySet<string | null> = new Set(["data-state-motion", "data-avatar-pacing"]);

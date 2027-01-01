@@ -21,6 +21,7 @@ import {
   playInterlude,
   playSheet,
   prefersLightMotion,
+  prefersSmoothMotion,
   releaseSheet,
   removePlacement,
   takeIdleSheet,
@@ -40,9 +41,12 @@ import {
   RAF_CHAIN_MS,
   SHEET_FULL_FPS,
   SMALL_IDLE_PACING,
+  SMOOTH_60_FPS,
+  SMOOTH_60_INTERVAL_MS,
   STEPPED_ACTIVE_PACING,
   STEPPED_IDLE_PACING,
   WAKE_EARLY_MS,
+  advanceSmoothBeat,
   type FramePacing,
   type GlSurface,
   type NextDue,
@@ -190,6 +194,7 @@ interface MountedAdmiral {
   readonly observed: boolean;
   spec: Admiral3DSpec;
   lastRenderedAt: number;
+  smoothBeatMs: number;
   frozenKey: string | null;
   lastDrawKey: string | null;
   ctx: CanvasRenderingContext2D | null | undefined;
@@ -275,14 +280,19 @@ function isLightTheme(): boolean {
   return typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light";
 }
 
+function isSmoothMotion(): boolean {
+  return typeof document !== "undefined" && document.documentElement?.dataset?.motionLevel === "smooth";
+}
+
 function isPacingStepped(): boolean {
   return typeof document !== "undefined" && document.documentElement?.dataset?.avatarPacing === "stepped";
 }
 
 function currentMotionMode(): AdmiralMotionMode {
-  if (osReducedMotion) return "frozen";
   const ds = typeof document !== "undefined" ? document.documentElement?.dataset?.stateMotion : undefined;
   if (ds === "inactive") return "frozen";
+  if (isSmoothMotion()) return "active";
+  if (osReducedMotion) return "frozen";
   if (ds === "stepped") return "stepped";
   return "active";
 }
@@ -518,7 +528,7 @@ function ensureDocumentObservers(): void {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing", "data-light-motion"],
+      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing", "data-light-motion", "data-motion-level"],
     });
 
     const layers = new MutationObserver(() => refreshVisibility(intersecting));
@@ -1236,6 +1246,7 @@ function renderFallback2D(
 
 /** 시트가 초당 넘기는 장수. 직접 그릴 때와 같다. 창이 뒤로 가서 느려진 동안에도 앞에 있을 때의 장수로 만든다. */
 function sheetFpsFor(entry: MountedAdmiral, motion: AdmiralMotionMode): number {
+  if (prefersSmoothMotion()) return SMOOTH_60_FPS;
   const { period } = framePacingFor(entry, prefersLightMotion() ? motion : "active", false);
   return period > 0 ? 1000 / period : SHEET_FULL_FPS;
 }
@@ -1403,24 +1414,44 @@ function renderEntries(
         }
       }
 
-      const pacing = framePacingFor(entry, motion);
-      const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
-      const sinceLast = entryNow - entry.lastRenderedAt;
-      const next = pacing.anchored ? anchored : plain;
-      if (!immediate && pacing.gate > 0 && sinceLast < pacing.gate) {
-        next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
-        next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
-        syncCanvasDom(entry, rendererKind, motion, now, false);
-        continue;
+      if (isSmoothMotion()) {
+        if (!immediate) {
+          const beat = advanceSmoothBeat(entry.smoothBeatMs, now);
+          if (!beat.draw) {
+            plain.gate = Math.min(plain.gate, beat.waitMs);
+            plain.target = Math.min(plain.target, beat.waitMs);
+            syncCanvasDom(entry, rendererKind, motion, now, false);
+            continue;
+          }
+          entry.smoothBeatMs = beat.nextBeatMs;
+        } else {
+          entry.smoothBeatMs = now + SMOOTH_60_INTERVAL_MS;
+        }
+        entry.lastRenderedAt = now;
+        entry.frozenKey = null;
+        plain.gate = 0;
+        plain.target = 0;
+      } else {
+        entry.smoothBeatMs = 0;
+        const pacing = framePacingFor(entry, motion);
+        const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
+        const sinceLast = entryNow - entry.lastRenderedAt;
+        const next = pacing.anchored ? anchored : plain;
+        if (!immediate && pacing.gate > 0 && sinceLast < pacing.gate) {
+          next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
+          next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
+          syncCanvasDom(entry, rendererKind, motion, now, false);
+          continue;
+        }
+        entry.lastRenderedAt = entryNow;
+        entry.frozenKey = null;
+        next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
+        next.target = Math.min(next.target, pacing.period + (entryNow - now));
       }
-      entry.lastRenderedAt = entryNow;
-      entry.frozenKey = null;
-      next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
-      next.target = Math.min(next.target, pacing.period + (entryNow - now));
 
       if (spec.state === "idle" && entry.activeTrick === "none" && entry.nextTrickAt !== null) {
         const untilTrick = Math.max(0, entry.nextTrickAt - now);
-        next.target = Math.min(next.target, untilTrick);
+        plain.target = Math.min(plain.target, untilTrick);
       }
     }
 
@@ -1495,7 +1526,7 @@ function renderEntries(
   if (!immediate && activeEngine && programSlot?.status === "ready") {
     for (const entry of sheeted) {
       const { spec } = entry;
-      const trickFps = prefersLightMotion() ? 1000 / STEPPED_ACTIVE_PACING.period : SHEET_FULL_FPS;
+      const trickFps = prefersSmoothMotion() ? SMOOTH_60_FPS : prefersLightMotion() ? 1000 / STEPPED_ACTIVE_PACING.period : SHEET_FULL_FPS;
       considerTrickSheets(entry, {
         equipped: entry.props?.ready,
         time: 0,
@@ -1544,6 +1575,7 @@ export function mountAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DS
     observed,
     spec,
     lastRenderedAt: 0,
+    smoothBeatMs: 0,
     frozenKey: null,
     lastDrawKey: null,
     ctx: undefined,

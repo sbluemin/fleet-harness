@@ -153,6 +153,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     ...(chromeStubs as unknown as Pick<DesktopBridgeHandlers, keyof typeof CHROME_BRIDGE_ACTIONS extends never ? never : Extract<keyof DesktopBridgeHandlers, `chrome.${string}`>>),
     "shell.signalReady": () => ({ ok: true }),
     "shell.setLocale": () => ({ ok: true }),
+    "shell.setMotion": () => ({ ok: true }),
     "shell.setAppearance": () => ({ ok: true }),
     "shell.storageSet": () => ({ ok: true }),
     "shell.openLocalPath": () => ({ ok: false, reason: "unsupported" }),
@@ -268,6 +269,14 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     }),
     "companion.resetPosition": () => ({ ok: true }),
     "companion.setPreferences": () => ({
+      enabled: false,
+      overlayVisible: false,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
+    }),
+    "companion.setMotion": () => ({
       enabled: false,
       overlayVisible: false,
       mainWindowVisible: true,

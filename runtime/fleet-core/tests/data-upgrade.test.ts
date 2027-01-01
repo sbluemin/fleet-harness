@@ -72,7 +72,7 @@ function expectUpgraded(h: ReturnType<typeof oldConsole>) {
   expect(Object.keys(settings).sort()).toEqual(["general", "quota", "version"]);
   expect(settings.quota).toEqual({ toolbarProviders: ["claude"] });
   expect(settings.general).toEqual({
-    theme: "dark", language: "ko", lightMotion: true, seenFeatureTours: ["commissioning"],
+    theme: "dark", language: "ko", motion: "light", seenFeatureTours: ["commissioning"],
     experiments: { computerUse: false, computerUseRemotePreview: true },
     fonts: expect.objectContaining({ ui: { font: { source: "builtin", id: "jetbrains-mono" }, size: 16, cjk: "" } }),
   });
