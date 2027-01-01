@@ -63,7 +63,8 @@ import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
 import { isAdmiralOnDeck } from "../bridge/companion.js";
-import type { WebContents } from "electron";
+import { createQuickPanelHost } from "../src/companion-window.js";
+import type { BaseWindow, WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
   readonly sent: Array<{ readonly channel: string; readonly envelope: { readonly topic: string; readonly payload: unknown } }>;
@@ -201,6 +202,9 @@ function createFakeHostWindow() {
   const on = (event: string, listener: (...args: unknown[]) => void): void => {
     listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
   };
+  const removeListener = (event: string, listener: (...args: unknown[]) => void): void => {
+    listeners.get(event)?.delete(listener);
+  };
   const showCalls = vi.fn(() => { visible = true; });
   const hideCalls = vi.fn(() => { visible = false; });
   const focusCalls = vi.fn();
@@ -228,6 +232,7 @@ function createFakeHostWindow() {
     hide: hideCalls,
     on,
     once: on,
+    removeListener,
   };
   return {
     win, showCalls, hideCalls, focusCalls, blurCalls, ignoreCalls,
@@ -3547,6 +3552,203 @@ describe("companion.openMainWindow argument validation", () => {
       chat.console.emit("move");
       chat.console.emit("resize");
       vi.advanceTimersByTime(100);
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("intercepts quick-panel close into normal dismissal, allows quit/teardown, and revives a destroyed panel", () => {
+    const createFakePanel = () => {
+      const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+      let destroyed = false;
+      const hide = vi.fn();
+      const emit = (event: string, ...args: unknown[]) => {
+        for (const listener of [...(listeners.get(event) ?? [])]) listener(...args);
+      };
+      const destroy = vi.fn(() => {
+        if (destroyed) return;
+        destroyed = true;
+        emit("closed");
+      });
+      const panel = {
+        isDestroyed: () => destroyed,
+        hide,
+        destroy,
+        on: (event: string, listener: (...args: unknown[]) => void) => {
+          listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
+        },
+        once: (event: string, listener: (...args: unknown[]) => void) => {
+          const wrapped = (...args: unknown[]) => {
+            listeners.get(event)?.delete(wrapped);
+            listener(...args);
+          };
+          listeners.set(event, (listeners.get(event) ?? new Set()).add(wrapped));
+        },
+      };
+      return { panel: panel as unknown as BaseWindow, hide, destroy, emit };
+    };
+
+    const created: Array<ReturnType<typeof createFakePanel>> = [];
+    let quitting = false;
+    let windowDestroyed = false;
+    let onCloseResult = true;
+    const onClose = vi.fn(() => onCloseResult);
+    const onPanelChanged = vi.fn();
+    const moveTo = vi.fn();
+    const layoutConsole = vi.fn();
+    const baseWindow = { isDestroyed: () => windowDestroyed } as unknown as BaseWindow;
+    const host = createQuickPanelHost({
+      window: {
+        base: baseWindow,
+        stack: { moveTo, layoutConsole } as unknown as Parameters<typeof createQuickPanelHost>[0]["window"]["stack"],
+        isDestroyed: () => windowDestroyed,
+      },
+      createPanel: () => {
+        const next = createFakePanel();
+        created.push(next);
+        return next.panel;
+      },
+      isQuitting: () => quitting,
+      onClose,
+      onPanelChanged,
+    });
+
+    const first = host.ensure();
+    expect(first).toBe(created[0]!.panel);
+    expect(onPanelChanged).toHaveBeenLastCalledWith(first);
+
+    // 평상시 닫기(⌘W·Ctrl+W·Alt+F4)는 가로채 평소의 닫기 길로 보내고 패널을 살려 둔다.
+    const preventNormal = vi.fn();
+    created[0]!.emit("close", { preventDefault: preventNormal });
+    expect(preventNormal).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(created[0]!.hide).not.toHaveBeenCalled();
+
+    // 처리할 열린 창이 없으면 안전하게 숨긴다.
+    onCloseResult = false;
+    const preventFallback = vi.fn();
+    created[0]!.emit("close", { preventDefault: preventFallback });
+    expect(preventFallback).toHaveBeenCalledTimes(1);
+    expect(created[0]!.hide).toHaveBeenCalledTimes(1);
+
+    // 그래도 패널이 사라지면 스택을 콘솔로 되돌리고 다음 ensure()에서 새 패널을 되살린다.
+    created[0]!.destroy();
+    expect(host.current()).toBeNull();
+    expect(moveTo).toHaveBeenCalledWith(baseWindow);
+    const revived = host.ensure();
+    expect(revived).toBe(created[1]!.panel);
+    expect(revived).not.toBe(first);
+
+    // 앱 종료 중에는 닫기를 막지 않는다.
+    quitting = true;
+    const preventQuit = vi.fn();
+    created[1]!.emit("close", { preventDefault: preventQuit });
+    expect(preventQuit).not.toHaveBeenCalled();
+    expect(host.ensure()).toBe(created[1]!.panel);
+
+    // 콘솔 창이 닫힐 때 되살아난 패널까지 정리한다.
+    windowDestroyed = true;
+    host.destroy();
+    expect(created[1]!.destroy).toHaveBeenCalledTimes(1);
+    expect(host.current()).toBeNull();
+    expect(host.ensure()).toBeNull();
+  });
+
+  it("closes desktop panes and quick input via closePanel and recovers without throwing if the panel is destroyed", () => {
+    vi.useFakeTimers();
+    const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    const displays: CompanionDisplaySource = {
+      getPrimaryWorkArea: () => area,
+      getAllDisplays: () => [{ id: 1, primary: true, workArea: area, bounds: area }],
+      getDisplayMatching: () => ({ id: 1, primary: true, workArea: area, bounds: area }),
+      subscribe: () => () => undefined,
+    };
+    const webContents = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+    const consoleWindow = createFakeHostWindow();
+    const panels: Array<ReturnType<typeof createFakeHostWindow>> = [];
+    const makePanel = () => {
+      const next = createFakeHostWindow();
+      panels.push(next);
+      return next;
+    };
+    let currentPanel = makePanel();
+    const killPanel = (target: ReturnType<typeof createFakeHostWindow>) => {
+      const gone = (): never => { throw new TypeError("Object has been destroyed"); };
+      Object.assign(target.win, {
+        isDestroyed: () => true, isVisible: gone, isFocused: gone, getBounds: gone, setBounds: gone,
+        show: gone, showInactive: gone, hide: gone, focus: gone, blur: gone, setShape: gone, setIgnoreMouseEvents: gone,
+      });
+      target.emit("closed");
+    };
+    const getScreen = vi.fn((): CompanionScreenLike => {
+      if (currentPanel.win.isDestroyed()) currentPanel = makePanel();
+      const boundPanel = currentPanel;
+      return {
+        webContents,
+        console: consoleWindow.win,
+        panel: boundPanel.win,
+        host: (where) => {
+          if (where === "panel" && boundPanel.win.isDestroyed()) {
+            throw new TypeError("Object has been destroyed");
+          }
+        },
+      };
+    });
+    const controller = createCompanionController({
+      platform: "win32",
+      store: createInMemoryCompanionStore({ enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      getScreen,
+      showMainWindow: vi.fn(),
+      getBridge: () => ({ attach: () => () => undefined, emit: () => undefined }) as unknown as ScreenBridge,
+    });
+    try {
+      controller.start();
+      controller.prepareScreen();
+      // 콘솔을 연 채 퀵 입력을 띄운 뒤 closePanel()은 콘솔은 두고 퀵 입력만 닫는다.
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 1100, y: 760 } });
+      expect(controller.getChatTarget().talk.form).toBe("chat");
+      expect(controller.getChatTarget().quickTalk?.form).toBe("quick");
+      expect(controller.closePanel()).toBe(true);
+      expect(controller.getChatTarget().quickTalk).toBeUndefined();
+      expect(controller.getChatTarget().talk.form).toBe("chat");
+
+      // 콘솔을 닫고 가운데 칸을 연 뒤 closePanel()로 닫고 다시 열 수 있다.
+      controller.closeScreen();
+      controller.openDesk({ center: true });
+      expect(controller.getChatTarget().desk?.center).toBe(true);
+      expect(controller.closePanel()).toBe(true);
+      expect(controller.getChatTarget().desk?.center).toBe(false);
+      controller.openDesk({ center: true });
+      expect(controller.getChatTarget().desk?.center).toBe(true);
+
+      // 퀵 입력도 closePanel()로 닫고 다시 열 수 있다.
+      controller.closePanel();
+      controller.talk({ event: { type: "press" }, connectionId: "home" });
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+      expect(controller.closePanel()).toBe(true);
+      expect(controller.getChatTarget().talk.form).toBe("away");
+
+      // 그래도 패널이 파기되면 퀵 입력과 가운데 칸 모두 새 패널로 되살아난다.
+      killPanel(panels[0]!);
+      expect(() => controller.talk({ event: { type: "press" }, connectionId: "home" })).not.toThrow();
+      expect(panels.length).toBe(2);
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+      controller.closePanel();
+
+      // 가운데 칸을 띄운 채 콘솔을 열었다가 패널이 죽은 뒤 콘솔을 X로 닫아도(finishChatClose -> restoreDesk) 예외 없이 되살아난다.
+      controller.openDesk({ center: true });
+      controller.revealScreen();
+      expect(controller.getChatTarget().talk.form).toBe("chat");
+      killPanel(panels[1]!);
+      expect(() => controller.closeScreen()).not.toThrow();
+      expect(panels.length).toBe(3);
+      expect(controller.getChatTarget().desk?.center).toBe(true);
     } finally {
       controller.dispose();
       vi.useRealTimers();
