@@ -142,10 +142,11 @@ export function usePaletteResults(text: string, admiral: string, onManage: (serv
     if (hits.length) groups.push({
       panelId: "palette-history", panelTitle: ko ? "대화 내용" : "Conversations",
       results: hits.map((hit) => {
-        const start = Math.max(0, hit.text.toLowerCase().indexOf(query.toLowerCase()) - 18);
+        const plain = stripMarkdownDecorations(hit.text);
+        const start = Math.max(0, plain.toLowerCase().indexOf(query.toLowerCase()) - 18);
         return {
           id: [hit.kind, hit.id, hit.seq].join("-"),
-          title: (start ? "…" : "") + hit.text.slice(start, start + 110).replace(/\s+/g, " "),
+          title: (start ? "…" : "") + plain.slice(start, start + 110),
           subtitle: hit.label, machine: { server: hit.server }, activate: () => setSelected(hit),
         };
       }),
@@ -153,6 +154,20 @@ export function usePaletteResults(text: string, admiral: string, onManage: (serv
     return groups;
   }, [query, many, machines, openKey, crew, archives, hits, locale, onManage, t]);
   return { groups, preview: selected && hits.includes(selected) ? selected : null, back: () => setSelected(null) };
+}
+
+/** ⌘K 대화 미리보기에서 마크다운 꾸밈 기호(`**…**`, `` `…` ``, 링크 등)가 그대로 보이지 않게 걷는다. */
+function stripMarkdownDecorations(text: string): string {
+  return text
+    .replace(/```[^\n]*\n?/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*#{1,6}\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/\*\*|__|~~/g, "")
+    .replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=[\s).,!?:;]|$)/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 type ArchiveRow = { readonly server: ServerStore; readonly snapshot: NonNullable<ReturnType<typeof getObjectiveArchiveState>["snapshot"]> };

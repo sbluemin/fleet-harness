@@ -3029,9 +3029,15 @@
     align-items: start;
   }
 
-  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-review-pill, .command-board-holds-stack) {
+  .command-board-triage-list :is(.command-board-card-title, .command-board-card-conversation, .command-board-review-pill, .command-board-holds-stack) {
     grid-column: 1;
     justify-self: stretch;
+    margin-block: 0;
+  }
+
+  .command-board-triage-list .command-board-card-col-badge {
+    grid-column: 1;
+    justify-self: start;
     margin-block: 0;
   }
 

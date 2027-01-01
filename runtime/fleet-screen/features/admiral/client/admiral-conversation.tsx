@@ -38,7 +38,9 @@ import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openCommandBoard, setCommandBoardSelectedCardId } from "../../flow/client/command-board-store.js";
+import { OPEN_MODELS_PAGE_EVENT } from "../../models/client/models-page-nav.js";
 import { findFleetObjective, FleetScope } from "../../../core/client/src/integration/fleet-read.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { AdmiralGoalLine, AdmiralOperationLine, admiralLineLabel, useAdmiralLines, useOpenOperation, type AdmiralLineLookup } from "./admiral-lines.js";
@@ -69,7 +71,7 @@ import {
   type AdmiralRecallNotice,
 } from "./admiral-state.js";
 import { machineText } from "./machines.js";
-import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, needsAdmiralSignIn, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
 
 /** 보고로 가는 요청과 번호가 겹치지 않게 따로 센다. */
@@ -889,14 +891,33 @@ function ConversationBody({ language, directAsks, composerOnly = false, compact 
         case "result":
           if (entry.outcome === "error") {
             const reason = formatAdmiralTurnFailure(entry.error, entry.detail, language);
+            const text = entry.undelivered
+              ? t(entry.undelivered.retrying ? "admiral.conversation.turnRetrying" : "admiral.conversation.turnSkipped", { reason: reason.replace(/\.$/u, "") })
+              : reason;
+            const signIn = needsAdmiralSignIn(entry.error, entry.detail);
             out.push({
               kind: "note",
               id: `a${entry.seq}`,
               at: entry.at,
               tone: "warn",
-              text: entry.undelivered
-                ? t(entry.undelivered.retrying ? "admiral.conversation.turnRetrying" : "admiral.conversation.turnSkipped", { reason: reason.replace(/\.$/u, "") })
-                : reason,
+              text,
+              ...(signIn ? {
+                render: (
+                  <div className="group-chat-line group-chat-note is-warn fc-chrome-recovery-note" role="status">
+                    <span className="group-chat-note-text">{text}</span>
+                    <button
+                      type="button"
+                      className="fc-chrome-recovery-link"
+                      data-person-only=""
+                      onClick={() => {
+                        window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section: "providers", server: getFleetLead() } }));
+                      }}
+                    >
+                      {t("admiral.conversation.signIn")}
+                    </button>
+                  </div>
+                ),
+              } : {}),
             });
           } else if (entry.outcome === "cancelled") {
             out.push({

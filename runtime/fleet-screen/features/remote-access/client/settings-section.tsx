@@ -1471,7 +1471,7 @@ function RemoteDevicesCard({
             ) : rows.map((row) => (
               <tr key={row.key}>
                 <td data-label={t("settings.remote.table.device")}>{row.name}</td>
-                <td data-label={t("settings.remote.table.access")}><span className={`remote-access-chip is-${row.access}`}>{row.access}</span></td>
+                <td data-label={t("settings.remote.table.access")}><span className={`remote-access-chip is-${row.access}`}>{t(row.access === "monitoring" ? "settings.remote.access.monitoring" : "settings.remote.access.full")}</span></td>
                 <td data-label={t("settings.remote.table.lastUsedHead")}>{row.when}</td>
                 <td className="remote-row-actions" data-label={t("settings.remote.table.actionsHead")}>
                   {row.disconnect ? (
