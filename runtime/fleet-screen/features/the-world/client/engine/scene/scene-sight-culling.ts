@@ -26,6 +26,8 @@ interface SightEntry {
   /** 인스턴스마다 월드 중심과 반지름. 낱개 메시는 `null`이고 그릴 때마다 위치를 읽는다. */
   readonly spheres: Float32Array | null;
   readonly sizeCullable: boolean;
+  /** 카메라가 이동해 원본의 구획 구성이 바뀌면 경계도 다시 계산한다. */
+  rangeVersion?: number;
   /** 지난번에 화면에 들었던 인스턴스. 대개 이번에도 들므로 먼저 본다. */
   lastHit: number;
 }
@@ -93,7 +95,8 @@ function collectSightEntries(ctx: SceneContext): void {
         const spheres = instanceSpheres(ctx, node);
         const slot = node.userData["slot"] !== undefined;
         const beds = node.parent?.name === "meadow-storybook-flowerbeds";
-        if ((slot || beds) && node.count > 1) {
+        const fence = node.geometry === ctx.core.unitGeos.fenceTimber;
+        if ((slot || beds || fence) && node.count > 1) {
           const subset = new StaticInstanceView(node);
           ctx.sightCulling.sightEntries.push({ mesh: node, spheres, sizeCullable, lastHit: 0, subset });
         } else {
@@ -106,19 +109,32 @@ function collectSightEntries(ctx: SceneContext): void {
   ctx.core.dynamicWorldGroup.updateWorldMatrix(true, true);
   for (const child of ctx.core.dynamicWorldGroup.children) if (child !== ctx.architecture.districtHitGroup) visit(child);
   visit(ctx.wildlife.duckFamilyGroup);
+
+  // 구획으로 추린 꽃덤불도 대부분 카메라 옆이나 뒤에 있다. 비어 있는 묶음도 다음 이동에 채워질 수 있다.
+  const { bushFar, floretsFar } = ctx.core.unitGeos;
+  for (const { mesh } of ctx.range.ranged) {
+    if (mesh.geometry !== bushFar && mesh.geometry !== floretsFar) continue;
+    ctx.sightCulling.sightEntries.push({
+      mesh, subset: new StaticInstanceView(mesh), sizeCullable: false, lastHit: 0,
+      spheres: new Float32Array(mesh.instanceMatrix.count * 4), rangeVersion: -1,
+    });
+  }
 }
 
-function instanceSpheres(ctx: SceneContext, mesh: InstancedMesh): Float32Array {
+function instanceSpheres(ctx: SceneContext, mesh: InstancedMesh, spheres: Float32Array = new Float32Array(mesh.count * 4)): Float32Array {
   // 캠프 자리나 꾸미기 시야에서 치운 인스턴스는 크기가 0이다. 되돌아올 자리를 원본 행렬에서 읽는다.
   const underCamp = ctx.dynamicLayers.hiddenStaticPropMatrices.get(mesh);
   const cleared = ctx.customizer.customizerHiddenGlbMatrices.get(mesh);
   if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-  const spheres = new Float32Array(mesh.count * 4);
+  // 잎의 셰이더 변위(X축 0.036, Z축 0.036 × 0.72)를 로컬 경계에 포함한다.
+  const sway = mesh.geometry === ctx.core.unitGeos.bushFar ? 0.05 : 0;
   for (let i = 0; i < mesh.count; i += 1) {
     const original = underCamp?.get(i) ?? cleared?.get(i);
     if (original) tmpMatrix.fromArray(original);
     else mesh.getMatrixAt(i, tmpMatrix);
-    tmpSphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(tmpMatrix.premultiply(mesh.matrixWorld));
+    tmpSphere.copy(mesh.geometry.boundingSphere!);
+    tmpSphere.radius += sway;
+    tmpSphere.applyMatrix4(tmpMatrix.premultiply(mesh.matrixWorld));
     tmpSphere.center.toArray(spheres, i * 4);
     spheres[i * 4 + 3] = tmpSphere.radius;
   }
@@ -140,6 +156,15 @@ function cullStaticWorld(ctx: SceneContext, sight: Sight): void {
     const entry = sightEntries[i]!;
     const { mesh } = entry;
     if (!mesh.visible) continue;
+    if (entry.subset && entry.rangeVersion !== undefined) {
+      const source = entry.subset.source;
+      if (source.instanceMatrix.version !== entry.rangeVersion) {
+        instanceSpheres(ctx, source, entry.spheres!);
+        entry.rangeVersion = source.instanceMatrix.version;
+      }
+      entry.subset.select(sight, entry.spheres!);
+      continue;
+    }
     if (entry.subset) {
       if (anyInstanceInSight(entry, sight)) entry.subset.select(sight, entry.spheres!);
       else entry.subset.visible = false;
