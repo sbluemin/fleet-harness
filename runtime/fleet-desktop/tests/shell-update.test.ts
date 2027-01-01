@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { AppUpdater } from "electron-updater";
 
 import { createShellUpdater, type ShellUpdateSnapshot } from "../src/shell-update.js";
+import { buildUpdateMenuItems, type ApplicationMenuActions } from "../src/menu.js";
+import { createNativeUpdateActions } from "../src/update-controller.js";
 
 function createDeferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -402,5 +404,83 @@ describe("shell updater restart ordering", () => {
 
     await shellUpdater.restart();
     expect(quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("native tray/menu manual update check feedback", () => {
+  const menuActions = (updates: ApplicationMenuActions["updates"], locale = "ko-KR"): ApplicationMenuActions => ({
+    show: vi.fn(),
+    quit: vi.fn(),
+    diagnostics: vi.fn(),
+    zoomIn: vi.fn(),
+    zoomOut: vi.fn(),
+    actualSize: vi.fn(),
+    reloadConsole: vi.fn(),
+    consoleReady: () => false,
+    getLocale: () => locale,
+    updates,
+  });
+
+  it("shows checking state in the native menu and reports up-to-date, error, and actionable available/ready dialogs", async () => {
+    const fake = createFakeUpdater(null);
+    const checkGate = createDeferred<void>();
+    fake.performCheck.mockImplementationOnce(async () => {
+      await checkGate.promise;
+      return { isUpdateAvailable: false, updateInfo: { version: "1.1.0" } };
+    });
+    const checkingEvents: boolean[] = [];
+    const shellUpdater = createShellUpdater({
+      updater: fake.updater,
+      currentVersion: () => "1.1.0",
+      publish: () => undefined,
+      onCheckingChange: (checking) => checkingEvents.push(checking),
+      log: () => undefined,
+      prepareToQuit: async () => undefined,
+    });
+    const showMessageBox = vi.fn(async () => ({ response: 0 }));
+    const updates = createNativeUpdateActions({
+      updater: shellUpdater,
+      currentVersion: () => "1.1.0",
+      getLocale: () => "ko-KR",
+      showMessageBox,
+    });
+
+    updates.check();
+    expect(checkingEvents).toEqual([true]);
+    expect(buildUpdateMenuItems(menuActions(updates, "ko-KR"))).toEqual([
+      { label: "업데이트 확인 중…", enabled: false },
+    ]);
+    expect(buildUpdateMenuItems(menuActions(updates, "en-US"))).toEqual([
+      { label: "Checking for Updates…", enabled: false },
+    ]);
+
+    checkGate.resolve();
+    await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(1));
+    expect(checkingEvents).toEqual([true, false]);
+    expect(showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "info",
+      title: "업데이트 확인",
+      message: "이미 최신 버전입니다.",
+    }));
+
+    // Failure during manual check reports an error dialog rather than remaining silent.
+    fake.performCheck.mockRejectedValueOnce(new Error("offline"));
+    updates.check();
+    await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(2));
+    expect(showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "warning",
+      message: "업데이트를 확인할 수 없습니다.",
+    }));
+
+    // Available update dialog invokes download when primary button (response === 0) is chosen.
+    fake.setFeedVersion("1.2.0");
+    updates.check();
+    await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(3));
+    expect(showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: "새 업데이트가 있습니다.",
+      buttons: ["다운로드", "나중에"],
+    }));
+    await vi.waitFor(() => expect(fake.downloadUpdate).toHaveBeenCalledTimes(1));
+    expect(shellUpdater.snapshot()).toEqual({ stage: "ready", version: "1.2.0", percent: null, failure: null });
   });
 });

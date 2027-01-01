@@ -6,7 +6,7 @@ const execFileMock = vi.hoisted(() => vi.fn());
 
 vi.mock("node:child_process", () => ({ execFile: execFileMock }));
 
-import { bootstrapNodeRuntime, createNodeBootstrapDependencies, createPowerShellExtractionCommand, downloadVerifiedNodeArchive, isManagedNodeRuntimeValid, reconcileNodeRuntime, satisfiesNodeEngine } from "../src/runtime/node-bootstrap.js";
+import { bootstrapNodeRuntime, createNodeBootstrapDependencies, createPowerShellExtractionCommand, downloadVerifiedNodeArchive, extractWindowsZipArchive, isManagedNodeRuntimeValid, reconcileNodeRuntime, resolveWindowsTarExecutable, satisfiesNodeEngine } from "../src/runtime/node-bootstrap.js";
 
 const manifest = { version: "22.23.1", source: "https://node.invalid", targets: { "darwin-arm64": { archive: "node.tar.gz", sha256: "good" }, "win32-x64": { archive: "node.zip", sha256: "good" } } };
 
@@ -59,5 +59,45 @@ describe("Node runtime bootstrap", () => {
     expect(command).toContain("-LiteralPath 'C:\\Users\\O''Brien\\node.zip'");
     expect(command).toContain("Join-Path 'C:\\Users\\O''Brien\\runtime' 'extract'");
     expect(command).toContain("-Destination 'C:\\Users\\O''Brien\\runtime'");
+  });
+
+  it("prefers Windows System32 tar.exe for zip extraction and falls back to PowerShell after partial cleanup", async () => {
+    const tarPath = resolveWindowsTarExecutable({ SystemRoot: "D:\\Windows" });
+    expect(tarPath).toBe("D:\\Windows\\System32\\tar.exe");
+
+    const executeSuccess = vi.fn(async () => undefined);
+    const cleanupSuccess = vi.fn(async () => undefined);
+    await extractWindowsZipArchive("C:\\staging\\node.zip", "C:\\staging", {
+      execute: executeSuccess,
+      exists: async (target) => target === path.join("C:\\staging", "node.exe"),
+      cleanupPartial: cleanupSuccess,
+      env: { SystemRoot: "C:\\Windows" },
+    });
+    expect(executeSuccess).toHaveBeenCalledTimes(1);
+    expect(executeSuccess).toHaveBeenCalledWith(
+      "C:\\Windows\\System32\\tar.exe",
+      ["-xf", "C:\\staging\\node.zip", "-C", "C:\\staging", "--strip-components=1"],
+      { windowsHide: true },
+    );
+    expect(cleanupSuccess).not.toHaveBeenCalled();
+
+    const executeFallback = vi.fn()
+      .mockRejectedValueOnce(new Error("tar_missing"))
+      .mockResolvedValueOnce(undefined);
+    const cleanupFallback = vi.fn(async () => undefined);
+    await extractWindowsZipArchive("C:\\staging\\node.zip", "C:\\staging", {
+      execute: executeFallback,
+      exists: async () => false,
+      cleanupPartial: cleanupFallback,
+      env: { SystemRoot: "C:\\Windows" },
+    });
+    expect(cleanupFallback).toHaveBeenCalledWith("C:\\staging", "C:\\staging\\node.zip");
+    expect(executeFallback).toHaveBeenCalledTimes(2);
+    expect(executeFallback).toHaveBeenNthCalledWith(
+      2,
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", createPowerShellExtractionCommand("C:\\staging\\node.zip", "C:\\staging")],
+      { windowsHide: true },
+    );
   });
 });

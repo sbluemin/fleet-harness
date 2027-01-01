@@ -26,20 +26,34 @@ export function parseConsoleLifecycleWait(value: unknown): ConsoleLifecycleWait 
   return LIFECYCLE_WAITS.includes(value as ConsoleLifecycleWait) ? value as ConsoleLifecycleWait : null;
 }
 
-const seconds = (ms: number): string => `${Math.round(ms / 1_000)}s`;
+const isKoreanLocale = (locale?: string | null): boolean =>
+  typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko");
+
+const seconds = (ms: number, ko: boolean): string => `${Math.round(ms / 1_000)}${ko ? "초" : "s"}`;
 
 /** The shared, path-free sentence for a wait a person is sitting through. Budgets are read from the contract, not restated. */
-export function describeConsoleLifecycleWait(wait: ConsoleLifecycleWait): string {
+export function describeConsoleLifecycleWait(wait: ConsoleLifecycleWait, locale?: string | null): string {
+  const ko = isKoreanLocale(locale);
   switch (wait) {
     case "update-preflight":
-      return `Fleet Console is fetching and checking the update while it keeps running. Nothing is stopped until the update worker finishes its checks; if they take longer than ${seconds(UPDATE_WORKER_PREFLIGHT_MS)}, the update ends there and installs nothing.`;
+      return ko
+        ? `Fleet Console이 실행 중인 상태로 업데이트를 받아 확인하고 있습니다. 확인이 끝나기 전에는 멈추지 않으며, ${seconds(UPDATE_WORKER_PREFLIGHT_MS, true)}가 지나면 업데이트를 중단하고 아무것도 설치하지 않습니다.`
+        : `Fleet Console is fetching and checking the update while it keeps running. Nothing is stopped until the update worker finishes its checks; if they take longer than ${seconds(UPDATE_WORKER_PREFLIGHT_MS, false)}, the update ends there and installs nothing.`;
     case "owner-starting":
-      return `The Fleet Console holding the Console lock is still starting. It is not signalled while it starts; this waits up to ${seconds(CONSOLE_START_TIMEOUT_MS)} for it to finish.`;
+      return ko
+        ? `잠금을 쥔 Fleet Console이 아직 시작하고 있습니다. 시작하는 동안에는 신호를 보내지 않고 최대 ${seconds(CONSOLE_START_TIMEOUT_MS, true)}까지 기다립니다.`
+        : `The Fleet Console holding the Console lock is still starting. It is not signalled while it starts; this waits up to ${seconds(CONSOLE_START_TIMEOUT_MS, false)} for it to finish.`;
     case "owner-stopping":
-      return `The previous Fleet Console closed its listener and is still shutting down. Nothing starts beside it; this waits up to ${seconds(EXTERNAL_ESCALATION_MS)} for it to release the Console lock.`;
+      return ko
+        ? `이전 Fleet Console이 연결을 닫고 아직 종료 중입니다. 잠금을 놓을 때까지 최대 ${seconds(EXTERNAL_ESCALATION_MS, true)}까지 기다립니다.`
+        : `The previous Fleet Console closed its listener and is still shutting down. Nothing starts beside it; this waits up to ${seconds(EXTERNAL_ESCALATION_MS, false)} for it to release the Console lock.`;
     case "stop-ladder":
-      return `Waiting up to ${seconds(EXTERNAL_ESCALATION_MS)} for Fleet Console to finish shutting down.`;
+      return ko
+        ? `Fleet Console이 종료되기를 최대 ${seconds(EXTERNAL_ESCALATION_MS, true)}까지 기다리는 중입니다.`
+        : `Waiting up to ${seconds(EXTERNAL_ESCALATION_MS, false)} for Fleet Console to finish shutting down.`;
     case "spawned-starting":
-      return `Fleet Console is starting. This waits up to ${seconds(CONSOLE_START_TIMEOUT_MS)} for it to answer.`;
+      return ko
+        ? `Fleet Console을 시작하고 있습니다. 응답할 때까지 최대 ${seconds(CONSOLE_START_TIMEOUT_MS, true)}까지 기다립니다.`
+        : `Fleet Console is starting. This waits up to ${seconds(CONSOLE_START_TIMEOUT_MS, false)} for it to answer.`;
   }
 }

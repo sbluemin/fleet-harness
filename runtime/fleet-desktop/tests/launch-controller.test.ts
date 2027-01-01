@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EntryPageSnapshot } from "../src/entry-page.js";
 import { HOME_REQUIRED_API_MINOR, checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole } from "../src/home-contract.js";
+import { describeConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
+import { LIFECYCLE_WAIT_NOTICE_MS } from "@fleet-console/protocol/lifecycle";
 import { createLaunchController } from "../src/launch-controller.js";
 import { createConsoleInstallerDependencies, installConsole } from "../src/runtime/console-installer.js";
 import { resolveRuntimePaths } from "../src/runtime/runtime-paths.js";
@@ -504,6 +506,42 @@ describe("launch controller", () => {
       expect(window.loadURL).toHaveBeenCalledOnce();
     } finally {
       await fs.promises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("localizes startup lifecycle wait notices to the entry language", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const lang of ["ko", "en"] as const) {
+        const snapshots: EntryPageSnapshot[] = [];
+        let releaseStart!: (url: string) => void;
+        const window = {
+          webContents: { executeJavaScript: vi.fn(async () => undefined), navigationHistory: { clear: vi.fn() } },
+          show: vi.fn(),
+          loadURL: vi.fn(async () => undefined),
+        };
+        const controller = createLaunchController({
+          createWindow: vi.fn(async () => window),
+          lang,
+          pushEntry: vi.fn(async (_target, snapshot) => { snapshots.push(snapshot); }),
+          startOrAdopt: vi.fn(async ({ wait }) => {
+            wait("spawned-starting");
+            return new Promise<string>((resolve) => { releaseStart = resolve; });
+          }),
+          handoffOrigin: vi.fn(),
+          settleHandoff: async () => undefined,
+        });
+        const running = controller.start();
+        await vi.advanceTimersByTimeAsync(LIFECYCLE_WAIT_NOTICE_MS + 50);
+        releaseStart("http://127.0.0.1:4310/console/");
+        await running;
+        const waitSnapshot = snapshots.find((entry) => entry.detail === describeConsoleLifecycleWait("spawned-starting", lang));
+        expect(waitSnapshot).toBeDefined();
+        if (lang === "ko") expect(waitSnapshot?.detail).toContain("시작하고 있습니다");
+        else expect(waitSnapshot?.detail).toContain("Fleet Console is starting.");
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

@@ -819,6 +819,7 @@
   inset: 0;
   z-index: calc(var(--z-overlay) + 1);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: start center;
   padding: max(24px, 12vh) var(--space-6) var(--space-6);
   overflow-y: auto;
@@ -839,7 +840,8 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  width: min(520px, calc(94 * var(--console-vw)));
+  width: min(520px, calc(100 * var(--console-vw) - 2 * var(--space-6)));
+  max-width: 100%;
   border: 0;
   border-radius: var(--dialog-radius);
   background: var(--dialog-face);

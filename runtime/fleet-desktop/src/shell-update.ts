@@ -19,6 +19,14 @@ import semver from "semver";
 
 export type ShellUpdateStage = "idle" | "available" | "downloading" | "ready" | "error";
 
+export type ShellUpdateCheckResult =
+  | { readonly outcome: "up-to-date" }
+  | { readonly outcome: "available"; readonly version: string }
+  | { readonly outcome: "ready"; readonly version: string }
+  | { readonly outcome: "downloading"; readonly version: string | null }
+  | { readonly outcome: "error" }
+  | { readonly outcome: "busy" };
+
 export interface ShellUpdateSnapshot {
   readonly stage: ShellUpdateStage;
   readonly version: string | null;
@@ -29,15 +37,19 @@ export interface ShellUpdateSnapshot {
 export interface ShellUpdater {
   /** 주기 확인과 창에서 온 확인이 같은 길을 쓴다 — 결과를 말하는 자리가 하나여야 한다. */
   check(): Promise<void>;
+  /** 수동 확인(트레이·네이티브 메뉴)이 완료 결과를 받아 사용자에게 응답할 수 있도록 결과를 돌려준다. */
+  checkForResult(): Promise<ShellUpdateCheckResult>;
   download(): Promise<void>;
   restart(): Promise<void>;
   snapshot(): ShellUpdateSnapshot;
+  isChecking(): boolean;
 }
 
 export interface CreateShellUpdaterDeps {
   readonly updater: AppUpdater;
   readonly currentVersion: () => string;
   readonly publish: (snapshot: ShellUpdateSnapshot) => void;
+  readonly onCheckingChange?: (checking: boolean) => void;
   readonly log: (message: string) => void;
   readonly prepareToQuit: () => Promise<void>;
   /**
@@ -68,7 +80,7 @@ export function createShellUpdater(deps: CreateShellUpdaterDeps): ShellUpdater {
   }
 
   let state: ShellUpdateSnapshot = idle();
-  let activeCheck: Promise<void> | null = null;
+  let activeCheck: Promise<ShellUpdateCheckResult> | null = null;
   let activeDownload: Promise<void> | null = null;
   let checking = false;
   let restarting = false;
@@ -122,25 +134,31 @@ export function createShellUpdater(deps: CreateShellUpdaterDeps): ShellUpdater {
     }
   };
 
-  const check = async (): Promise<void> => {
+  const checkForResult = async (): Promise<ShellUpdateCheckResult> => {
     // 재시작 중이거나 이미 내려받는 중이면 확인을 건너뛴다. 받아 둔 상태(ready)에서는 계속
     // 확인하되, 더 새 버전이 나왔을 때만 자동으로 바꿔 받는다.
-    if (restarting || activeDownload !== null || state.stage === "downloading") return;
+    if (restarting) return { outcome: "busy" };
+    if (activeDownload !== null || state.stage === "downloading") {
+      return { outcome: "downloading", version: state.version };
+    }
     if (activeCheck !== null) return activeCheck;
-    const task = (async () => {
+    const task = (async (): Promise<ShellUpdateCheckResult> => {
       let latestVersion: string | null;
       try {
         latestVersion = await queryLatestVersion();
       } catch (error) {
         deps.log(`shell update check failed: ${error instanceof Error ? error.message : String(error)}`);
-        if (restarting || activeDownload !== null) return;
-        if (state.stage === "ready" || state.stage === "available") return;
-        publish(idle());
-        return;
+        if (restarting) return { outcome: "busy" };
+        if (activeDownload !== null) return { outcome: "downloading", version: state.version };
+        if (state.stage !== "ready" && state.stage !== "available") publish(idle());
+        return { outcome: "error" };
       }
-      if (restarting || activeDownload !== null) return;
+      if (restarting) return { outcome: "busy" };
+      if (activeDownload !== null) return { outcome: "downloading", version: state.version };
       if (state.stage === "ready") {
-        if (state.version === null || latestVersion === null || !isNewerVersion(latestVersion, state.version)) return;
+        if (state.version === null || latestVersion === null || !isNewerVersion(latestVersion, state.version)) {
+          return state.version ? { outcome: "ready", version: state.version } : { outcome: "up-to-date" };
+        }
         const replacement = downloadTarget(latestVersion);
         activeDownload = replacement;
         try {
@@ -148,20 +166,29 @@ export function createShellUpdater(deps: CreateShellUpdaterDeps): ShellUpdater {
         } finally {
           if (activeDownload === replacement) activeDownload = null;
         }
-        return;
+        return state.stage === "ready" && state.version
+          ? { outcome: "ready", version: state.version }
+          : { outcome: "error" };
       }
       if (latestVersion === null) {
         publish(idle());
-        return;
+        return { outcome: "up-to-date" };
       }
       publish({ stage: "available", version: latestVersion, percent: null, failure: null });
+      return { outcome: "available", version: latestVersion };
     })();
     activeCheck = task;
+    deps.onCheckingChange?.(true);
     try {
-      await task;
+      return await task;
     } finally {
       if (activeCheck === task) activeCheck = null;
+      deps.onCheckingChange?.(false);
     }
+  };
+
+  const check = async (): Promise<void> => {
+    await checkForResult();
   };
 
   const download = async (): Promise<void> => {
@@ -215,5 +242,5 @@ export function createShellUpdater(deps: CreateShellUpdaterDeps): ShellUpdater {
     else updater.quitAndInstall();
   };
 
-  return { check, download, restart, snapshot: () => state };
+  return { check, checkForResult, download, restart, snapshot: () => state, isChecking: () => activeCheck !== null };
 }

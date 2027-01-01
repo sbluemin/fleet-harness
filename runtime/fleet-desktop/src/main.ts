@@ -61,7 +61,7 @@ import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupRe
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { isMacFullScreenSpace, type MacWindowRow } from "./macos-fullscreen.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
-import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
+import { createDisabledNativeUpdateActions, createNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
 import { createOwnScreenComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
@@ -2991,6 +2991,9 @@ async function boot(): Promise<void> {
         ownScreenUpdateEmitHook?.(toBridgeAppUpdateState(snapshot));
         refreshNativeUpdateActions?.();
       },
+      onCheckingChange: () => {
+        refreshNativeUpdateActions?.();
+      },
       log: (message) => logger.error(message),
       prepareToQuit: () => lifecycle.prepareToQuit(),
       ...(developmentConfigPath ? { developmentConfigPath } : {}),
@@ -2998,14 +3001,23 @@ async function boot(): Promise<void> {
     : null;
   const updates: NativeUpdateActions = shellUpdater === null
     ? createDisabledNativeUpdateActions()
-    : {
-      enabled: () => true,
-      stage: () => shellUpdater?.snapshot().stage ?? "idle",
-      version: () => shellUpdater?.snapshot().version ?? null,
-      check: () => { void shellUpdater?.check(); },
-      download: () => { void shellUpdater?.download(); },
-      restart: () => { void shellUpdater?.restart(); },
-    };
+    : createNativeUpdateActions({
+      updater: shellUpdater,
+      currentVersion: () => app.getVersion(),
+      getLocale: () => desktopState.locale.load() ?? entryLanguage,
+      isQuitting: () => lifecycle.isQuitting(),
+      showMessageBox: (options) => {
+        const parent = window && !window.isDestroyed() && window.base.isVisible() ? window.base : null;
+        const showDialog = () => (
+          parent
+            ? withOwnModal(parent, () => dialog.showMessageBox(parent, { ...options, buttons: [...options.buttons] }))
+            : dialog.showMessageBox({ ...options, buttons: [...options.buttons] })
+        );
+        return companionControllerRef
+          ? companionControllerRef.withNativeDialogFocusGuard(showDialog)
+          : showDialog();
+      },
+    });
   const actions = {
     show: () => { void lifecycle.show(); },
     quit: () => { void lifecycle.quit(); },

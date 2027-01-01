@@ -80,6 +80,7 @@ export interface NativeMenuLabels {
   readonly zoomOut: string;
   readonly actualSize: string;
   readonly downloadingUpdate: string;
+  readonly checkingForUpdates: string;
   readonly restartToUpdate: (version: string) => string;
   readonly downloadUpdate: (version: string) => string;
   readonly checkForUpdates: string;
@@ -133,6 +134,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       zoomOut: "축소",
       actualSize: "실제 크기",
       downloadingUpdate: "업데이트 다운로드 중…",
+      checkingForUpdates: "업데이트 확인 중…",
       restartToUpdate: (version) => `${version} 업데이트 재시작`,
       downloadUpdate: (version) => `${version} 업데이트 다운로드…`,
       checkForUpdates: "업데이트 확인",
@@ -180,6 +182,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     zoomOut: "Zoom Out",
     actualSize: "Actual Size",
     downloadingUpdate: "Downloading Update…",
+    checkingForUpdates: "Checking for Updates…",
     restartToUpdate: (version) => `Restart to Update to ${version}`,
     downloadUpdate: (version) => `Download Update ${version}…`,
     checkForUpdates: "Check for Updates",
@@ -349,7 +352,7 @@ export function installApplicationMenu(MenuCtor: typeof Menu, actions: Applicati
 /**
  * 네이티브 메뉴는 창 안의 알림과 같은 상태를 말한다. 받아 둔 것이 없으면 내려받기를, 받아 두었으면
  * 재시작을 내준다 — 둘을 한 항목으로 합치면 누르는 사람이 무엇이 일어날지 모른 채 누른다.
- * 확인·내려받기는 창을 가리는 대화를 띄우지 않는다. 결과는 언제나 콘솔 화면이 말한다.
+ * 트레이·메뉴에서 직접 확인을 누르면 콘솔이 닫혀 있어도 결과를 알 수 있도록 `update-controller`가 응답한다.
  */
 export function buildUpdateMenuItems(actions: ApplicationMenuActions): MenuItemConstructorOptions[] {
   if (!actions.updates.enabled()) return [];
@@ -357,6 +360,7 @@ export function buildUpdateMenuItems(actions: ApplicationMenuActions): MenuItemC
   const version = actions.updates.version();
   const stage = actions.updates.stage();
   if (stage === "downloading") return [{ label: labels.downloadingUpdate, enabled: false }];
+  if (actions.updates.checking?.()) return [{ label: labels.checkingForUpdates, enabled: false }];
   if (stage === "ready" && version) return [{ label: labels.restartToUpdate(version), click: actions.updates.restart }];
   if (stage === "available" && version) return [{ label: labels.downloadUpdate(version), click: actions.updates.download }];
   return [{ label: labels.checkForUpdates, click: actions.updates.check }];
