@@ -3563,6 +3563,16 @@
   pointer-events: none;
   background: var(--m-fade-up, var(--m-bg));
 }
+:root[data-view-mode="mobile"]:not([data-mobile-gesture-nav]) [data-mobile-surface] .agent-chat-composer::before {
+  background: linear-gradient(
+    to top,
+    var(--m-bg) 0,
+    var(--m-bg) var(--m-safe-bottom, 0px),
+    color-mix(in srgb, var(--m-bg) 72%, transparent) calc(var(--m-safe-bottom, 0px) + 10px),
+    color-mix(in srgb, var(--m-bg) 22%, transparent) calc(var(--m-safe-bottom, 0px) + 26px),
+    transparent calc(var(--m-safe-bottom, 0px) + 46px)
+  );
+}
 
 [data-mobile-surface] .agent-chat-composer-meta {
   max-width: none;

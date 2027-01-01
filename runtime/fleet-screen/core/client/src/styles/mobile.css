@@ -163,7 +163,7 @@
 :root[data-view-mode="mobile"] {
   --m-fade-down: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 80%, transparent) 0, color-mix(in srgb, var(--m-bg) 52%, transparent) 30px, color-mix(in srgb, var(--m-bg) 20%, transparent) 58px, transparent 84px);
   --m-bottom-fade-tail: 28px;
-  --m-fade-up: linear-gradient(to top, var(--m-bg) 0, var(--m-bg) var(--m-safe-bottom, 0px), color-mix(in srgb, var(--m-bg) 40%, transparent) calc(var(--m-safe-bottom, 0px) + 28px), color-mix(in srgb, var(--m-bg) 12%, transparent) calc(var(--m-safe-bottom, 0px) + 54px), transparent 100%);
+  --m-fade-up: linear-gradient(to bottom, transparent 0, color-mix(in srgb, var(--m-bg) 26%, transparent) 12px, color-mix(in srgb, var(--m-bg) 72%, transparent) 26px, var(--m-bg) 40px);
   --m-fade-top: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 52%, transparent) calc(var(--m-safe-top, 0px) + 30px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 58px), transparent calc(var(--m-safe-top, 0px) + 84px));
   --m-fade-top-portrait-h: calc(var(--m-safe-top, 0px) + 132px);
   --m-fade-top-portrait: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 56%, transparent) calc(var(--m-safe-top, 0px) + 48px), color-mix(in srgb, var(--m-bg) 22%, transparent) calc(var(--m-safe-top, 0px) + 96px), transparent calc(var(--m-safe-top, 0px) + 132px));

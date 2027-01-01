@@ -135,10 +135,33 @@
   inset: var(--cm-fade-top, -8px) 0 0 0;
   background: var(--m-fade-up, var(--m-bg));
 }
+/* 비제스처 내비게이션(iOS·웹·3버튼): --m-safe-bottom은 .mobile-shell-content에서 탭 높이를 더해
+   내려오므로 독 자체에서 계산해야 탭 위 경계에서 부드럽게 바탕색으로 사라지고 입력창 뒤는 은은하게 비친다. */
+:root[data-view-mode="mobile"]:not([data-mobile-gesture-nav]) .objectives-cm-conversation .group-chat > .group-chat-dock::before,
+:root[data-view-mode="mobile"]:not([data-mobile-gesture-nav]) .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
+  background: linear-gradient(
+    to top,
+    var(--m-bg) 0,
+    var(--m-bg) var(--m-safe-bottom, 0px),
+    color-mix(in srgb, var(--m-bg) 72%, transparent) calc(var(--m-safe-bottom, 0px) + 10px),
+    color-mix(in srgb, var(--m-bg) 22%, transparent) calc(var(--m-safe-bottom, 0px) + 26px),
+    transparent calc(var(--m-safe-bottom, 0px) + 46px)
+  );
+}
 /* 기록 탭의 독도 기록 위에 떠 있다 — 대화 화면의 독(호스트 대화 화면이 진다)과 같은 페이드이고, 기록이 독 높이(--m-dock-h, 기록 탭이 잰다)만큼
    독 뒤로 늘어나 같은 몫을 아래 여백으로 되돌린다. */
 .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-dock { position: relative; z-index: 1; background: transparent; }
 .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-dock::before { content: ""; position: absolute; inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0; z-index: -1; pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+:root[data-view-mode="mobile"]:not([data-mobile-gesture-nav]) .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-dock::before {
+  background: linear-gradient(
+    to top,
+    var(--m-bg) 0,
+    var(--m-bg) var(--m-safe-bottom, 0px),
+    color-mix(in srgb, var(--m-bg) 72%, transparent) calc(var(--m-safe-bottom, 0px) + 10px),
+    color-mix(in srgb, var(--m-bg) 22%, transparent) calc(var(--m-safe-bottom, 0px) + 26px),
+    transparent calc(var(--m-safe-bottom, 0px) + 46px)
+  );
+}
 .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-chat { margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding-bottom: calc(16px + var(--m-dock-h, 0px)); }
 .objectives-cm-dock .conversation-composer-top { padding: 0; min-width: 0; }
 .objectives-cm-dock .fc-composer-notice { padding-bottom: 0; }
