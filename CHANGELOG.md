@@ -5,6 +5,85 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.394.0] - 2027-01-01
+
+### fleet-console
+
+#### Added
+- Switch Claude and Codex accounts from the phone's Usage screen, and set which subscription to use first at the top of Models.
+
+#### Changed
+- Commodores now condense related memories into principles while keeping every original instruction, and see principle titles in each turn's memory index.
+- Open The World directly from the sidebar without any setup. The switch in Experiments is gone.
+- Supply crates in The World now burst open with light and sound as rewards pop into view. Click to skip straight to the results.
+- Hovering over the Admiral in a Console chat no longer shows a Flow button; open Flow from the sidebar.
+- Trim redundant helper text, duplicate counts, internal diagnostics, and low-value badges across Admiral, context panels, Objectives, Flow, My Turn, search, Models, Usage, Settings, Remote Access, Plugins, Archive, Neural Map, Onboarding, and Mobile screens while keeping safety, permission, and destructive-action warnings intact.
+- Objective lists in a Commodore's panel no longer show a blue dot on each row.
+- Update notices are shorter: they show what is new and add a line only when you need it, such as when running sessions will end.
+- The World shows fewer on-screen shortcuts and status badges. Find the full controls in the guide and expand a supply box to see its contents and odds before opening it.
+- Night lighting in The World uses less graphics memory at the same resolution.
+- The World prepares fewer shaders for hidden objects when you enter.
+- The World prioritizes objects in the opening view when preparing shaders.
+- The World prepares grass, dirt and gravel textures faster when you enter.
+- Shrubs in The World's forest ruins now have arching leaves, and meadow flowers have curved petals among slender blades of grass.
+- In The World, individual leaves now stand out on the signal fort's topiary and shrubs. Meadow stones, Starlight Pond's rim and farm pebbles have rounded edges, and weathered sandstone ledges break up the skyline at the canyon entrance.
+- The autumn woods around the outer pavilion in The World now have layered crowns and deeper red foliage.
+- Cherry trees in The World now have layered sprays of pale pink flowers, with individual blossoms visible up close.
+- At the snowy mountain entrance in The World, snow gathers on separate spruce boughs above layered rocks.
+- The hot spring mushrooms in The World have rounded rims and raised ivory spots. Meadow fences have wood grain, beveled edges and diagonal braces.
+- Leaves now form distinct sprays along the crowns of meadow trees and the giants in The World's forest ruins.
+
+#### Fixed
+- Chrome screenshots taken in a batch are now saved as files, so agents no longer hit the output limit.
+- Messages sent just as a Codex agent finishes or is stopped no longer disappear. The agent gets them in its next turn.
+- Added a direct Sign in button when Admiral messages fail because your provider is not signed in.
+- Kept Flow, Models, and Plugins in the URL and browser history so Back returns to your conversation and reloading preserves the open view, and remembered closed side panels across reloads.
+- Cached and compressed Console assets, deferred What's New release notes until opened, moved quick-search conversation lookup to the server with fallback for older Cores, and batched startup Commodore requests.
+- Distinguished your-turn items from Commodore review items in Flow triage counts, wrapped Commodore map filter chips cleanly, sized triage status badges to their label, and polished search, shortcut, empty-chat, and remote-access copy.
+- Fix slow post-crash quit delays caused by broken stdio pipes when Desktop adopts an existing Console server, and defer heavy unused startup imports to speed up cold starts.
+- Fix horizontal overflow in the Add Machine dialog on narrow Console windows.
+- Flow keeps showing Commodores and their Objectives when a machine's Commodore list fails to load the first time.
+- Messages sent just as a Codex agent starts working no longer disappear, including your own.
+- A member whose session opens slowly no longer holds up the other messages in the same objective.
+- On phones, the plugin menus open above the sheet, light-theme cards stand out from the background, and items handed to you show the reason and the report.
+- On phones, Commodore settings no longer repeat, TaskForce rooms fit the screen, and every screen shows the same number of items waiting for you.
+- Use New Commodore, What's new, Remote access and name and appearance editing as proper phone screens, with nothing cut off on a folded phone.
+- Make phone screens tidier and easier to read: Flow, Models, search, Admiral chat, the neural map and Advanced settings no longer show cut-off, overlapping or desktop-style controls.
+- Show only the checkbox on task lists in conversations, and fade the right edge of wide tables on phones when more columns are hidden.
+- Call TaskForces by one name everywhere instead of mixing in "group chat" and "room".
+- Fix the mobile Models pool intelligence dots stretching into tall bars, and adjust narrow-screen pool distribution and role recommendation layouts so scores and efforts read cleanly without clipping.
+- Double-clicking a Commodore name in the sidebar now stays open for inline renaming instead of closing immediately.
+- Commodores known to the sidebar no longer disappear from The World when their machine's Commodore list fails to load.
+- In The World, pennants by the snowy rest stop and cliff faces no longer block the view of the Admiral on landing.
+- In The World, snow no longer sticks out in shards beside the mountain bridge. Sandstone ledges follow the canyon wall more closely, and cherry blossoms and the wetland pavilion's lotus ornaments have rounder petals.
+- Made TaskForce rooms with many Commodores smoother to open and type in on phones while members review a new message, and fixed the message box hint spilling over or hiding behind the add button.
+
+### fleet-desktop
+
+#### Changed
+- Files and results you open beside the desktop or in Flow now fill the whole screen, and closing them returns you to where you were.
+- Compact Fleet Browser viewport chips and space badges, localize boot failure dialogs, remove duplicate status spinners in Managed Console details, and simplify Companion notifications and quick-input headers.
+- Open the Console window at a comfortable default size centered on screen for first-time launches while preserving remembered positions and sizes.
+- Reopen the Console window on the monitor where it was last placed when activated from the Dock or tray, while opening from the Admiral still uses the Admiral's monitor.
+- Speed up first-run Node extraction on Windows by using the built-in `tar.exe` with safe fallback.
+- Soften the outer edge of the desktop side panel with rounded corners, a subtle border, and layered shadow while keeping clicks on adjacent desktop characters and windows behind the shadow responsive.
+
+#### Fixed
+- Subagents working in separate Chrome tabs for the same Commander no longer interrupt each other. Update Fleet Chrome in **Settings > Browser** to get this fix.
+- Route reload, zoom, find, address bar, new tab, and close tab shortcuts to the active Fleet Browser window on macOS and Windows without interrupting agent-controlled tabs or Console shortcuts.
+- Prevent pressing Escape in the Console window from closing the window while keeping Escape working for quick input, the planning deck, and open popups.
+- Restore macOS Minimize (`Cmd+M`) and Hide (`Cmd+H`) menu actions and shortcuts.
+- Keep desktop Commodores and TaskForces from covering or intercepting clicks on the Console window and Flow popup by stepping overlapping characters aside and restoring them when space clears.
+- Return the Admiral to its previous monitor automatically when a disconnected monitor is reconnected on macOS.
+- Lower idle CPU usage in Still companion motion mode while preserving breathing, eye blinking, and 60fps smooth motion.
+- Prevent maximized normal windows from hiding the Admiral when Windows taskbar auto-hide is enabled, while continuing to hide for true full-screen apps.
+- Widen draggable top-bar space in Windows Fleet Browser windows and remember browser window position and size across reopen and restart.
+- Prewarm the companion renderer during startup so the Admiral appears promptly on the first Console close after install.
+- Localize Console startup wait messages to match the display language and show clear feedback when checking for updates from the tray while the Console window is closed.
+- Show each target's context card rail in desktop side-panel chats for the Admiral, Commodores, Commanders, and Taskforces, keeping cards and chat unobstructed even at the narrowest column width.
+- When Console fails to start on a Mac, a JavaScript error window no longer sometimes appears in place of the one that explains why.
+- Long replies above the desktop quick input widen as well as grow when you point at them, and the replies they pushed aside come back when you move away.
+
 ## [1.393.1] - 2026-12-31
 
 ### fleet-desktop
