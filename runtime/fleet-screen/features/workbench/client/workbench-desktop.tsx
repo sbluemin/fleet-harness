@@ -1,6 +1,6 @@
 import type { CommodoreAliasEditor } from "../shared/console-state.js";
 import { useViewedTheaterId } from "../../../core/client/src/integration/viewed-theater.js";
-import { useDesktopConversationAddress } from "../../../core/client/src/integration/conversation-address.js";
+import { useDesktopConversationAddress, useDesktopViewHistory } from "../../../core/client/src/integration/conversation-address.js";
 import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 
 import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../core/client/src/integration/active-objective-surface.js";
@@ -52,6 +52,7 @@ function objectiveOrderOf(commodoreId: string): readonly string[] {
 
 export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, mutationError, onClose }: ObjectiveRecordsDesktopProps) {
   useDesktopConversationAddress();
+  useDesktopViewHistory();
   const t = useT();
 
   // ── 아레나 인셋 ─────────────────────────────────────────────────────────────

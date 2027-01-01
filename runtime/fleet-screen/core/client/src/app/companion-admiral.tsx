@@ -241,9 +241,9 @@ function CompanionAdmiralStageContent({
     cancelFocus.current = focusPartnerComposer(stage);
   }, [partners, stage]);
   const flowOpen = flowScene.scene === "flow" && chatForm;
-  const heardFlow = useRef(0);
   // 다른 함대로 가면 대화창이 새로 선다. 창에 남아 있는 지난 요청을 다시 따르지 않는다.
   const windowHost = useContext(WindowChatContext)?.host;
+  const heardFlow = useRef(windowHost ? 0 : talk.selectionNonce);
   const handledFlowReq = useRef(windowHost ? followedRequests.get(windowHost) ?? 0 : 0);
   useLayoutEffect(() => {
     if (flowRequest && flowRequest.nonce !== handledFlowReq.current) {
@@ -292,24 +292,33 @@ function CompanionAdmiralStageContent({
   }, [afterComposition, commanderId]);
   // 선택은 창이 접혔거나 월드가 앞에 있어도 서버에 남는다. 채팅을 펼친 뒤 그 본문에만 초점을 준다.
   const target = destination.surface ?? destination.objectiveId;
-  const lastTarget = useRef<typeof target>(null);
+  const lastTarget = useRef<typeof target>(target);
+  const initialFocusDone = useRef(false);
   useLayoutEffect(() => {
     if (!visible) {
       lastTarget.current = target;
       return;
     }
-    if (!chatting || lastTarget.current === target) return;
+    if (!chatting) return;
+    const changed = lastTarget.current !== target;
+    const initialFocus = !initialFocusDone.current;
+    if (!changed && !initialFocus) return;
     lastTarget.current = target;
+    initialFocusDone.current = true;
     if (!target) return;
-    setGoal(null);
-    setNoticeFocus(null);
-    if (isCommandBoardOpen()) {
-      if (commander) setFlowReturn({ objectiveId: commanderId, direct: isCommandBoardDirect() });
-      closeCommandBoard();
+    if (changed) {
+      setGoal(null);
+      setNoticeFocus(null);
+      if (isCommandBoardOpen()) {
+        if (commander) setFlowReturn({ objectiveId: commanderId, direct: isCommandBoardDirect() });
+        closeCommandBoard();
+      }
     }
-    cancelFocus.current();
-    if (commander || !readOnly && params?.focusComposer !== false) cancelFocus.current = focusPartnerComposer(stage, commander);
-  }, [chatting, commander, params, readOnly, stage, target, visible]);
+    if (!isCommandBoardOpen()) {
+      cancelFocus.current();
+      if (commander || !readOnly && params?.focusComposer !== false) cancelFocus.current = focusPartnerComposer(stage, commander);
+    }
+  }, [chatting, commander, commanderId, params, readOnly, stage, target, visible]);
   const returnToAdmiral = useCallback(() => turnTo(null), [turnTo]);
   const returnToFlow = useCallback(() => {
     if (!flowReturn) return;
