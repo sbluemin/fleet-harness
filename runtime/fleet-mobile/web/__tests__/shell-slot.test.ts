@@ -90,6 +90,7 @@ describe("createMobileShellSlots", () => {
     expect(pages).toBeNull();
     expect(updates).toBeNull();
     expect(shell.insets.get()).toEqual({ top: 44, right: 0, bottom: 34, left: 0 });
+    expect(shell.gestureNavigation?.get()).toBe(false);
     expect(fonts.deviceFonts.get()).toBe("unavailable");
     expect(fonts.bundled).toEqual(SCREEN_BUNDLED_FONTS);
     expect(fonts.scale.get()).toBe(1.25);
@@ -175,11 +176,13 @@ describe("createMobileShellSlots", () => {
       { v: 1, type: "open", url: "https://example.com/docs?q=1" },
     ]);
 
-    // Native appearance push updates insets, and fonts.scale
+    // Native appearance push updates insets, gestureNavigation, and fonts.scale
     let insetChanges = 0;
     let fontChanges = 0;
+    let gestureChanges = 0;
     shell.insets.subscribe(() => { insetChanges += 1; });
     fonts.scale.subscribe(() => { fontChanges += 1; });
+    shell.gestureNavigation?.subscribe(() => { gestureChanges += 1; });
     dispatch("fleet-mobile-appearance", {
       v: 1,
       colorMode: "system",
@@ -187,11 +190,25 @@ describe("createMobileShellSlots", () => {
       fontScale: "default",
       systemFontScale: 1.5,
       insets: { top: 48, right: 0, bottom: 0, left: 0 },
+      gestureNavigation: true,
     });
     expect(insetChanges).toBe(1);
     expect(fontChanges).toBe(1);
+    expect(gestureChanges).toBe(1);
     expect(shell.insets.get()).toEqual({ top: 48, right: 0, bottom: 0, left: 0 });
+    expect(shell.gestureNavigation?.get()).toBe(true);
     expect(fonts.scale.get()).toBe(1.5);
+    dispatch("fleet-mobile-appearance", {
+      v: 1,
+      colorMode: "system",
+      systemScheme: "dark",
+      fontScale: "default",
+      systemFontScale: 1.5,
+      insets: { top: 48, right: 0, bottom: 48, left: 0 },
+      gestureNavigation: false,
+    });
+    expect(gestureChanges).toBe(2);
+    expect(shell.gestureNavigation?.get()).toBe(false);
 
     // Same-document popup counting and idempotent release
     const releaseHold = popups.hold();

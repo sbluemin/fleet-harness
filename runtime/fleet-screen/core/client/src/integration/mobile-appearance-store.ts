@@ -38,6 +38,7 @@ export type MobileAppearanceSnapshot = {
   readonly appVersion: string | null;
   readonly chromeScrim: boolean;
   readonly edge: boolean;
+  readonly gestureNavigation: boolean;
   readonly insets: MobileInsets | null;
 };
 
@@ -109,6 +110,7 @@ function computeSnapshot(): MobileAppearanceSnapshot {
   const slots = boundSlots;
   const prefs = slots?.shell.preferences ?? null;
   const systemBars = slots?.shell.systemBars ?? null;
+  const gestureNavigation = slots?.shell.gestureNavigation?.get() === true;
   const rawInsets = slots?.shell.insets.get() ?? null;
   const insets = rawInsets && (systemBars !== null || hasNonZeroInsets(rawInsets)) ? rawInsets : null;
 
@@ -125,6 +127,7 @@ function computeSnapshot(): MobileAppearanceSnapshot {
       appVersion: slots?.shell.appVersion ?? null,
       chromeScrim: systemBars !== null,
       edge: systemBars !== null,
+      gestureNavigation,
       insets,
     };
   }
@@ -140,6 +143,7 @@ function computeSnapshot(): MobileAppearanceSnapshot {
     appVersion: slots?.shell.appVersion ?? null,
     chromeScrim: systemBars !== null,
     edge: systemBars !== null,
+    gestureNavigation,
     insets,
   };
 }
@@ -153,6 +157,7 @@ const DEFAULT_MOBILE_APPEARANCE_SNAPSHOT: MobileAppearanceSnapshot = {
   appVersion: null,
   chromeScrim: false,
   edge: false,
+  gestureNavigation: false,
   insets: null,
 };
 
@@ -163,6 +168,7 @@ function applyToDocument(next: MobileAppearanceSnapshot): void {
   const root = document.documentElement;
   root.setAttribute("data-mobile-scheme", next.scheme);
   root.setAttribute("data-mobile-font-scale", next.fontScale);
+  root.toggleAttribute("data-mobile-gesture-nav", next.gestureNavigation);
   if (next.insets) {
     const { top, right, bottom, left } = next.insets;
     root.style.setProperty("--fleet-shell-inset-top", `${top}px`);
@@ -186,6 +192,7 @@ function setSnapshot(next: MobileAppearanceSnapshot): void {
     && next.appVersion === snapshot.appVersion
     && next.chromeScrim === snapshot.chromeScrim
     && next.edge === snapshot.edge
+    && next.gestureNavigation === snapshot.gestureNavigation
     && next.insets?.top === snapshot.insets?.top
     && next.insets?.right === snapshot.insets?.right
     && next.insets?.bottom === snapshot.insets?.bottom
@@ -216,6 +223,9 @@ export function bindMobileAppearanceSlots(
 
   if (slots) {
     unsubSlotCleanups.push(slots.shell.insets.subscribe(syncFromSources));
+    if (slots.shell.gestureNavigation) {
+      unsubSlotCleanups.push(slots.shell.gestureNavigation.subscribe(syncFromSources));
+    }
     const prefs = slots.shell.preferences;
     if (prefs) {
       unsubSlotCleanups.push(

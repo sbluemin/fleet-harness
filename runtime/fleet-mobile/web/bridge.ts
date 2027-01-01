@@ -36,6 +36,7 @@ export interface NativeAppearanceSnapshot {
   readonly appVersion: string | null;
   readonly insets: SafeAreaInsets;
   readonly foldWindow: { readonly width: number; readonly height: number } | null;
+  readonly gestureNavigation: boolean;
 }
 
 export interface NativeStorageSnapshot {
@@ -184,6 +185,7 @@ export function normalizeAppearanceSnapshot(raw: unknown): NativeAppearanceSnaps
     appVersion,
     foldWindow: width && height ? { width, height } : null,
     insets,
+    gestureNavigation: obj.gestureNavigation === true,
   };
 }
 

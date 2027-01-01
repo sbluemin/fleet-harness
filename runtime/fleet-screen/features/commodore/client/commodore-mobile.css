@@ -60,8 +60,9 @@
 
 /* 기록 탭 — 채팅 문법(S-26·S-27). */
 .objectives-cm-fill { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
-/* 세부와 하위 화면은 하단 끝까지 흐르며 홈처럼 서서히 흐려진다. 대화와 지도는 제 독이 맡는다. */
-.objectives-cm-fill.is-panel::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: 1; height: calc(var(--m-safe-bottom, 0px) + var(--m-bottom-fade-tail, 28px)); pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+/* 세부와 하위 화면은 하단 탭 위에서 홈처럼 서서히 흐려진다. 대화와 지도는 제 독이 맡는다. */
+.objectives-cm-fill.is-panel::after { content: ""; position: absolute; right: 0; bottom: var(--m-safe-bottom, 0px); left: 0; z-index: 1; height: var(--m-bottom-fade-tail, 28px); pointer-events: none; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--m-bg) 72%, transparent) 68%, var(--m-bg)); }
+:root[data-mobile-gesture-nav] .objectives-cm-fill.is-panel::after { bottom: 0; height: calc(var(--m-safe-bottom, 0px) + var(--m-bottom-fade-tail, 28px)); background: var(--m-fade-up, var(--m-bg)); }
 .objectives-cm-chat { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 12px 16px 16px; overflow-y: auto; scrollbar-width: none; }
 .objectives-cm-chat::-webkit-scrollbar { display: none; }
 /* 「지휘관 세션」 — 세션 행은 홈 행 문법 그대로 가장자리까지 선다(행이 자기 안쪽 여백을 가진다). */
@@ -132,6 +133,16 @@
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock::before,
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
   inset: var(--cm-fade-top, -8px) 0 0 0;
+  background: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--m-bg) 28%, transparent) 4px,
+    color-mix(in srgb, var(--m-bg) 78%, transparent) 10px,
+    var(--m-bg) 16px
+  );
+}
+:root[data-view-mode="mobile"][data-mobile-gesture-nav] .objectives-cm-conversation .group-chat > .group-chat-dock::before,
+:root[data-view-mode="mobile"][data-mobile-gesture-nav] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
   background: var(--m-fade-up, var(--m-bg));
 }
 /* 기록 탭의 독도 기록 위에 떠 있다 — 대화 화면의 독(호스트 대화 화면이 진다)과 같은 페이드이고, 기록이 독 높이(--m-dock-h, 기록 탭이 잰다)만큼

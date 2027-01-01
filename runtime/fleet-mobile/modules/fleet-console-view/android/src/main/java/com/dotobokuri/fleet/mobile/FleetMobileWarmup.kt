@@ -543,6 +543,7 @@ internal object FleetMobileWarmup {
       appVersion = appVersion,
       insets = AppearanceInsets.ZERO,
       systemFontScale = initialFontScale,
+      gestureNavigation = resolveGestureNavigation(readAndroidNavigationMode(appContext)),
     )
     val serversScript = ServersBridge.script(
       gateway.origin,

@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -105,6 +106,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   @Volatile private var localeTag: String? = appearanceStore.loadLocale()
   private var systemDark = isSystemDark(resources.configuration)
   private var systemFontScale = readSystemFontScale(resources.configuration)
+  private var gestureNavigation = resolveGestureNavigation(readAndroidNavigationMode(context))
   private val startScripts = WeakHashMap<WebView, ScriptHandler>()
   private var documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
   private var detached = false
@@ -130,8 +132,14 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     FleetLinkInbox.attach(linkReceiver)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyWindowInsets(
-        insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()),
-        insets.getInsets(WindowInsetsCompat.Type.ime()),
+        chrome = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()),
+        ime = insets.getInsets(WindowInsetsCompat.Type.ime()),
+        gestureNav = resolveGestureNavigation(
+          navMode = readAndroidNavigationMode(context),
+          tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement()),
+          mandatoryGestures = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()),
+          navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars()),
+        ),
       )
       insets
     }
@@ -245,22 +253,24 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     republishAppearance()
   }
 
-  private fun applyWindowInsets(chrome: Insets, ime: Insets) {
-    if (chrome == chromeInsets && ime == imeInsets) return
+  private fun applyWindowInsets(chrome: Insets, ime: Insets, gestureNav: Boolean) {
     val chromeChanged = chrome != chromeInsets
+    val gestureChanged = gestureNav != gestureNavigation
+    if (!chromeChanged && ime == imeInsets && !gestureChanged) return
     chromeInsets = chrome
     imeInsets = ime
+    gestureNavigation = gestureNav
     applyEdgePadding()
     if (chromeChanged) {
       emitInsets(chrome)
       updateFoldWindow()
     }
     val next = advertisedInsets()
-    if (next != publishedInsets) {
+    if (next != publishedInsets || gestureChanged) {
       publishedInsets = next
       // Transient IME transitions only need the lightweight live JS appearance update;
-      // avoid reinstalling multi-MiB document-start scripts on the UI thread unless chrome changed.
-      republishAppearance(updateStartScripts = chromeChanged)
+      // avoid reinstalling multi-MiB document-start scripts on the UI thread unless chrome or nav mode changed.
+      republishAppearance(updateStartScripts = chromeChanged || gestureChanged)
     }
   }
 
@@ -478,10 +488,18 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     updateFoldWindow()
     val dark = isSystemDark(newConfig)
     val fontScale = readSystemFontScale(newConfig)
-    if (dark == systemDark && fontScale == systemFontScale) return
+    val nextGesture = readAndroidNavigationMode(context)?.let(::resolveGestureNavigation) ?: gestureNavigation
+    val appearanceChanged = dark != systemDark || fontScale != systemFontScale
+    val gestureChanged = nextGesture != gestureNavigation
+    if (!appearanceChanged && !gestureChanged) return
     systemDark = dark
     systemFontScale = fontScale
-    refreshAppearance()
+    gestureNavigation = nextGesture
+    if (appearanceChanged) {
+      refreshAppearance()
+    } else {
+      republishAppearance()
+    }
   }
 
   override fun onDetachedFromWindow() {
@@ -941,6 +959,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     insets = advertisedInsets(),
     foldWindow = foldWindow,
     systemFontScale = systemFontScale,
+    gestureNavigation = gestureNavigation,
   )
 
   private fun documentStartScript(
@@ -1187,4 +1206,48 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       "(() => { const f = window.__fleetMobileBack; if (typeof f !== \"function\") return \"absent\"; " +
         "try { return f() === true; } catch (_) { return false; } })()"
   }
+}
+
+/**
+ * Reads Android's system navigation interaction mode:
+ * `0` = 3-button, `1` = 2-button, `2` = gesture navigation, `3` = Samsung bottom swipe gesture.
+ * Returns null if neither `Settings.Secure.navigation_mode` nor `config_navBarInteractionMode` is readable.
+ */
+internal fun readAndroidNavigationMode(context: Context): Int? {
+  try {
+    val mode = Settings.Secure.getInt(context.contentResolver, "navigation_mode")
+    if (mode in 0..3) return mode
+  } catch (_: Throwable) {
+    // Fall through to system resource lookup.
+  }
+  return try {
+    val id = context.resources.getIdentifier("config_navBarInteractionMode", "integer", "android")
+    if (id > 0) context.resources.getInteger(id) else null
+  } catch (_: Throwable) {
+    null
+  }
+}
+
+/**
+ * Resolves whether Android is using bottomless gesture navigation (`true`) rather than button navigation (`false`).
+ *
+ * Priority 1: explicit OS navigation mode (`2`/`3` -> true, `0`/`1` -> false).
+ * Priority 2 (fallback when mode is unreadable or unknown):
+ * `tappable.left == 0 && tappable.right == 0 && mandatoryGestures.bottom > navBars.bottom`.
+ * Returns `false` when indeterminate so 3-button navigation keeps opaque bottom chrome.
+ */
+internal fun resolveGestureNavigation(
+  navMode: Int?,
+  tappable: Insets? = null,
+  mandatoryGestures: Insets? = null,
+  navBars: Insets? = null,
+): Boolean = when (navMode) {
+  2, 3 -> true
+  0, 1 -> false
+  else -> tappable != null &&
+    mandatoryGestures != null &&
+    navBars != null &&
+    tappable.left == 0 &&
+    tappable.right == 0 &&
+    mandatoryGestures.bottom > navBars.bottom
 }
