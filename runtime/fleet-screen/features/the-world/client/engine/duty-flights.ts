@@ -72,7 +72,7 @@ export function createDutyFlights(
   function sync(m: LiveActorMotion, initial: boolean) {
     if (m.spec.role === "commander") return watch?.sync(m);
     if (m.spec.role !== "commodore") return;
-    const active = !!m.spec.onDuty;
+    const active = !!m.spec.onDuty || !!m.spec.embarked;
     let duty = deployments.get(m.spec.id);
     if (!duty && !active) return;
     if (!duty) {
@@ -102,7 +102,7 @@ export function createDutyFlights(
     if (watch && m.spec.role === "commander") return watch.update(m, dt, focused, reduced, ground);
     const duty = deployments.get(m.spec.id)!;
     const deck = m.spec.commodoreId && layout.deck?.(m.spec.commodoreId);
-    const active = !!deck || !!m.spec.onDuty || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
+    const active = !!deck || !!m.spec.onDuty || !!m.spec.embarked || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
     m.gazeTargetX = m.gazeTargetZ = null;
     m.carrying = false;
 

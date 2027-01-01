@@ -8142,6 +8142,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <CollectionClueContext.Provider value={clueControl}>
             <WorldStampBook
               play={{
+                onPhoto: () => {
+                  handleCloseStampBook();
+                  handleOpenPhotoFromGazette();
+                },
                 onFleet: snapshot.expeditions?.length ? () => {
                   handleCloseStampBook();
                   handleWarpTo(433, -31, locale === "en" ? "Expeditions" : "목표 원정대",

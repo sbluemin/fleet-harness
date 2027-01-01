@@ -687,6 +687,8 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly workStep?: string | null | undefined;
   /** 사령관은 소속 목표의 작업 여부, 지휘관은 자신의 작업 여부로 근무한다. */
   readonly onDuty?: boolean;
+  /** 시작된 목표가 있어 배에 탄 사령관도 세션 자체는 쉴 수 있다. */
+  readonly embarked?: boolean;
   /** 사령관 본인이 재시도 대기(`run.phase === "retrying"`) 중인지 여부. */
   readonly isRetrying?: boolean | undefined;
   /** 작업 중(`running`)일 때만 채워지는 1줄 현장 작업 티커 메타. */

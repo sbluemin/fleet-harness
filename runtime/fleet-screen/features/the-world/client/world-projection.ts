@@ -875,7 +875,8 @@ export function buildWorldSnapshot(
 
     actors.push({
       ...sharedCommodore,
-      onDuty: hasRunningTeam || embarked.has(row.commodoreId),
+      onDuty: hasRunningTeam,
+      embarked: embarked.has(row.commodoreId),
       ...(offline ? { offlineMachine: row.machine!.label } : {}),
       isRetrying,
       workTicker: commodoreTicker,

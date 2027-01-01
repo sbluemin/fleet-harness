@@ -13,13 +13,14 @@ import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
 import { WorldIcon } from "./world-icons.js";
 
 export interface PlayBookProps {
+  readonly onPhoto?: () => void;
   readonly onFleet?: (() => void) | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly storage: WorldActivityStorage;
   readonly onVisit: (activity: NotebookActivity, label: string, sailingDay?: number) => void;
 }
 
-export function WorldPlayBook({ locale, storage, onVisit, onFleet }: PlayBookProps) {
+export function WorldPlayBook({ locale, storage, onVisit, onFleet, onPhoto }: PlayBookProps) {
   const en = locale === "en";
   const [day, setDay] = useState(() => worldDay());
   useEffect(() => {
@@ -55,6 +56,11 @@ export function WorldPlayBook({ locale, storage, onVisit, onFleet }: PlayBookPro
         </div>
       </section>
       <div className="the-world-play-list">
+        {onPhoto && <button type="button" onClick={onPhoto}>
+          <WorldIcon name="camera" size={18} tone="cerulean" />
+          <strong>{en ? "World album" : "월드 사진첩"}</strong>
+          <span>{en ? "Photo missions" : "사진 미션"}</span>
+        </button>}
         {onFleet && <button type="button" onClick={onFleet}>
           <WorldIcon name="compass" size={18} tone="cerulean" />
           <strong>{en ? "Expeditions" : "목표 원정대"}</strong>
