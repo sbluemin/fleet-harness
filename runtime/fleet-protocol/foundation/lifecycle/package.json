@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/lifecycle",
-  "version": "1.393.1",
+  "version": "1.394.0",
   "private": true,
   "type": "module",
   "exports": {
