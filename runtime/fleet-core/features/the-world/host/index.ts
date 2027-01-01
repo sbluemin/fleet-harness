@@ -1,3 +1,5 @@
+import { WORLD_ALBUM_PATH } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { albumRoute } from "./album.js";
 import { pipeline } from "node:stream/promises";
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
@@ -421,6 +423,14 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       handler: handleState,
       catalog: THE_WORLD_STATE_API_CATALOG,
     });
+  }
+  if (deps.consoleDataDir) {
+    routes.push({ path: WORLD_ALBUM_PATH, handler: albumRoute(deps, deps.consoleDataDir), catalog: [
+      { method: "GET", path: WORLD_ALBUM_PATH, summary: "Read the World album or a saved photograph.",
+        category: "The World", gate: "origin-strict", transport: "http" },
+      { method: "POST", path: WORLD_ALBUM_PATH, summary: "Save, exhibit or remove a photograph in the World album.",
+        category: "The World", gate: "origin-write", transport: "http" },
+    ] });
   }
   if (assetStore) {
     routes.push({ path: THE_WORLD_ASSETS_PATH, handler: handleAssets, catalog: THE_WORLD_ASSETS_API_CATALOG });

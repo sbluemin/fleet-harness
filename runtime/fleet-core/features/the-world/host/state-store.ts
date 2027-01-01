@@ -45,7 +45,7 @@ export interface TheWorldStateStoreOptions {
 
 const KNOWN_FIELD_SET: ReadonlySet<string> = new Set(THE_WORLD_PERSISTED_FIELDS);
 
-function assertContainedDir(consoleDataDir: string, dir: string, filePath: string): string {
+export function assertContainedDir(consoleDataDir: string, dir: string, filePath: string): string {
   const rootStat = fs.lstatSync(consoleDataDir);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw new Error("world_state_path_invalid");
@@ -97,7 +97,7 @@ function assertContainedDir(consoleDataDir: string, dir: string, filePath: strin
   return realDir;
 }
 
-function writeFileAtomicContained(consoleDataDir: string, filePath: string, content: string): void {
+export function writeFileAtomicContained(consoleDataDir: string, filePath: string, content: string): void {
   const dir = path.dirname(filePath);
   const realDir = assertContainedDir(consoleDataDir, dir, filePath);
   const target = path.join(realDir, path.basename(filePath));
@@ -106,7 +106,7 @@ function writeFileAtomicContained(consoleDataDir: string, filePath: string, cont
   fs.renameSync(tmp, target);
 }
 
-function readContainedJsonRecord(consoleDataDir: string, dir: string, filePath: string): Record<string, unknown> | null {
+export function readContainedJsonRecord(consoleDataDir: string, dir: string, filePath: string): Record<string, unknown> | null {
   try {
     const rootStat = fs.lstatSync(consoleDataDir);
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;

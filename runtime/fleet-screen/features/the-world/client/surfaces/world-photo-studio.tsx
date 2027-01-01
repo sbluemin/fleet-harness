@@ -1,6 +1,8 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
+import { usePhotoAlbum } from "./photo-album.js";
+import type { WorldPhotoMission } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { WorldTimeMode, WorldWeatherMode } from "../../shared/world-types.js";
 import {
   playCameraShutter,
@@ -42,6 +44,7 @@ export interface WorldPhotoStudioProps {
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onChangeWeatherMode?: ((mode: WorldWeatherMode) => void) | undefined;
   readonly onGroupPose: () => void;
+  readonly missions?: () => readonly WorldPhotoMission[];
   readonly onCapture: () => string | null;
   readonly onExit: () => void;
   readonly onStatusBanner: (msg: string) => void;
@@ -148,10 +151,12 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
   onChangeWeatherMode,
   onGroupPose,
   onCapture,
+  missions,
   onExit,
   onStatusBanner,
 }: WorldPhotoStudioProps) {
   const store = useWorldStore();
+  const album = usePhotoAlbum(open, locale === "en");
   const activeFov = fovProp ?? store.photoFov;
   const activeTime = timeModeProp ?? store.timeMode;
   const activeWeather = weatherModeProp ?? store.weatherMode;
@@ -218,17 +223,19 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
     onGroupPose();
   }, [onGroupPose]);
 
-  const handleCapture = useCallback(() => {
+  const handleCapture = () => {
+    const hits = missions?.() ?? [];
     triggerShutterFlash();
     void (async () => {
       const finalUrl = await captureFinalImage();
       if (finalUrl) {
         downloadDataUrl(finalUrl);
         showPreview(finalUrl);
+        if (!album.pending) void album.save(finalUrl, zoneLabel ?? "", hits);
       }
-      onStatusBanner(t("theWorld.photo.savedToast"));
+      if (finalUrl) onStatusBanner(t("theWorld.photo.savedToast"));
     })();
-  }, [captureFinalImage, downloadDataUrl, onStatusBanner, showPreview, t, triggerShutterFlash]);
+  };
 
   const handleCopyClipboard = useCallback(() => {
     triggerShutterFlash();
@@ -307,6 +314,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
         </div>
       ) : null}
 
+      {open && album.panel}
       {open ? (
         <div
           className="the-world-photo-studio-bar"
@@ -416,6 +424,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
             <button
               type="button"
               className="the-world-photo-studio-btn is-snap"
+              disabled={album.busy}
               onClick={handleCapture}
             >
               <WorldIcon name="camera" size={14} tone="inherit" />

@@ -8209,6 +8209,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             />
           ) : null}
           <WorldPhotoStudio
+            key={stageServer?.id}
+            missions={() => runtimeRef.current?.photoMissions() ?? []}
             open={store.photoMode}
             locale={locale}
             snapshotPreview={store.photoSnapshotPreview}

@@ -17,6 +17,8 @@ import {
   MAX_ACTIVITY_NOTE_LEN,
   MAX_ACTIVITY_RECORD_ENTRIES,
   THE_WORLD_CHANNEL,
+  WORLD_ALBUM_PATH,
+  WORLD_ALBUM_LIMIT,
   THE_WORLD_STATE_PATH,
   THE_WORLD_STATE_VERSION,
   resolveEffectiveCommodoreHat,
@@ -175,6 +177,28 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     });
     const stateRoute = feature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
     expect(registeredChannels.has(THE_WORLD_CHANNEL)).toBe(true);
+
+    // A full album must keep its first print and wall selection, including after reopening.
+    const photos = feature.routes.find(r => r.path === WORLD_ALBUM_PATH)!;
+    const albumRequest = async (body: unknown) => {
+      nextBody = body;
+      await photos.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: WORLD_ALBUM_PATH });
+      return writes.at(-1)!;
+    };
+    const print = { kind: "save", jpeg: "data:image/jpeg;base64,/9j/2Q==", place: "Pier", missions: ["harbor"] };
+    const first = (await albumRequest(print)).body as { photos: { id: string }[] };
+    const firstId = first.photos[0]!.id;
+    await albumRequest({ kind: "hang", id: firstId });
+    for (let i = 1; i < WORLD_ALBUM_LIMIT; i++) await albumRequest(print);
+    expect((await albumRequest(print)).status).toBe(409);
+    const index = JSON.parse(fs.readFileSync(path.join(tmpBase, "the-world", "album.json"), "utf8"));
+    expect(index.photos).toHaveLength(WORLD_ALBUM_LIMIT);
+    expect(index).toMatchObject({ exhibited: firstId, completed: ["harbor"] });
+    expect((await albumRequest({ kind: "remove", id: firstId })).body).toMatchObject({ exhibited: null });
+    expect(fs.existsSync(path.join(tmpBase, "the-world", `photo-${firstId}.json`))).toBe(false);
+    expect((await albumRequest(print)).status).toBe(200);
+    nextBody = {};
+    writes.length = 0;
 
     // 2. GET returns defaults alongside the persisted fields.
     await stateRoute.handler({ req: fakeReq("GET"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
