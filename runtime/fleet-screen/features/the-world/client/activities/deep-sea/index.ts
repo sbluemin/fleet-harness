@@ -14,8 +14,13 @@ const zones = [
   { ko: "빛나는 심해", en: "Glowing depths" },
 ] as const;
 const banners = zones.map(zone => ({
-  ko: `${zone.ko} · WASD 수영 · Q 하강 · E 상승 · 빛을 따라가세요`,
-  en: `${zone.en} · WASD swim · Q down · E up · Follow the light`,
+  ko: `${zone.ko} · WASD 수영 · Q 하강 · E 상승`,
+  en: `${zone.en} · WASD swim · Q down · E up`,
+}));
+
+const hints = banners.map(text => ({
+  ko: `${text.ko} · 빛을 따라가세요`,
+  en: `${text.en} · Follow the light`,
 }));
 
 function createDiveStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage {
@@ -57,7 +62,7 @@ function createDiveStage(ctx: WorldActivityEngineContext): WorldActivityEngineSt
     const available = [false, false, false];
     const ride: WorldRideHandle = {
       id: "deep-sea",
-      getBannerText: () => banners[zone]!,
+      getBannerText: () => (available.some(Boolean) ? hints : banners)[zone]!,
       step(input) {
         if (error) {
           ctx.pushToast({ ko: "바닷속을 불러오지 못했어요. 부두에서 다시 시도해 주세요.", en: "Could not load the reef. Try again at the pier." });

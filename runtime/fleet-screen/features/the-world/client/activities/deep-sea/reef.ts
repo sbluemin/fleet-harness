@@ -3,6 +3,7 @@ import { brookLifeGeometry } from "../../engine/brook-life-models.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { worldAsset } from "../../world-assets.js";
+import { bubbleMaterial, jellyMaterial } from "./plankton.js";
 
 /** The camera, the swimming lane and the Blender sea floor share the same grade. */
 export const descent = (distance: number) => -.28 * distance;
@@ -66,9 +67,10 @@ export async function createReef() {
     scene.add(body);
     return { body, tail };
   });
+  jelly.material = jellyMaterial(clock);
   const jellies = [jelly, jelly.clone(), jelly.clone(), jelly.clone(), jelly.clone()];
   scene.add(...jellies.slice(1));
-  const bubbles = new InstancedMesh(bubble.geometry, paint, 84);
+  const bubbles = new InstancedMesh(bubble.geometry, bubbleMaterial(), 84);
   bubble.visible = false;
   bubbles.frustumCulled = false;
   scene.add(bubbles);
@@ -91,8 +93,11 @@ export async function createReef() {
       }
       for (const [i, medusa] of jellies.entries()) {
         const z = 47 + i * 4;
-        medusa.position.set(Math.sin(i * 2.54 + .72) * 3.4, descent(z) + 1.38 + Math.cos(t + i) * .58, z);
-        medusa.scale.y = 1.06 + Math.sin(t * 2 + i) * .16;
+        const side = i % 2 ? 1 : -1;
+        const pulse = Math.sin(t * 2 + i);
+        const width = 1 - pulse * .055;
+        medusa.position.set(side * (3.64 + .26 * Math.sin(t * .43 + i)), descent(z) + 1.83 + Math.cos(t + i) * .48, z);
+        medusa.scale.set(width, 1.05 + pulse * .11, width);
       }
       for (let i = 0; i < bubbles.count; ++i) {
         const z = (i * 19.42) % 68;
