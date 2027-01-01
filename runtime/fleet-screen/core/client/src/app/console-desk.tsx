@@ -24,7 +24,7 @@ import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../fe
 import { OwnerPanel, type PanelOwner } from "../../../../features/workbench/client/conversation/owner-panel.js";
 import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { getActiveStageViewId, subscribeStageView, useActiveStageViewId } from "../../../../features/workbench/client/conversation/stage-view-store.js";
-import { SideBarBackdropContext, useSideBarState } from "../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
+import { SideBarBackdropContext, sideBarOccupiedWidth, useSideBarState } from "../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
 import { useOpenObjective } from "../../../../features/workbench/client/sidebar/open-objective.js";
 import { closeUnifiedViewer, getUnifiedViewerState, subscribeUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { useConsoleLocale, useT } from "../i18n/index.js";
@@ -281,9 +281,9 @@ export function ConsoleDesk({ left, center, notices }: {
   // ── 자리 ──
   const width = useSyncExternalStore(subscribeSize, readWidth);
   const height = useSyncExternalStore(subscribeSize, readHeight);
-  const leftWidth = useSideBarState().width + DESK_EDGE;
+  const leftWidth = sideBarOccupiedWidth(useSideBarState());
   const [panelWidth, setPanelWidth] = useState(0);
-  const rightWidth = (panelWidth || RIGHT_WIDTH) + DESK_EDGE;
+  const rightWidth = panelWidth || RIGHT_WIDTH;
   const [wanted, setWanted] = useState(() => readDeskWanted(storage?.get(DESKTOP_CENTER_SIZE_KEY)));
   const space = { width, height, left: leftOpen ? leftWidth : 0, right: rightOpen ? rightWidth : 0 };
   /** 고정한 가운데 칸이 지키는 자리. 끄는 동안에는 비운다. */
@@ -416,8 +416,8 @@ export function ConsoleDesk({ left, center, notices }: {
     };
     const card = dip(at.x, at.y, at.x + at.width, at.y + at.height)[0] ?? null;
     const rects = now.resizing ? dip(0, 0, areaWidth, areaHeight) : [
-      ...now.open.left ? dip(DESK_EDGE, DESK_EDGE, fromLeft, areaHeight - DESK_EDGE) : [],
-      ...now.open.right ? dip(areaWidth - fromRight, DESK_EDGE, areaWidth - DESK_EDGE, areaHeight - DESK_EDGE) : [],
+      ...now.open.left ? dip(0, DESK_EDGE, fromLeft, areaHeight - DESK_EDGE) : [],
+      ...now.open.right ? dip(areaWidth - fromRight, DESK_EDGE, areaWidth, areaHeight - DESK_EDGE) : [],
       ...now.open.center && card ? [card] : [],
       ...DESK_SIDES.flatMap((side) => [...edgeRefs.current[side]?.querySelectorAll("[data-desk-hit]") ?? []]).flatMap(around),
       ...popupSurfaces(popupRoot).flatMap(around),
@@ -791,7 +791,7 @@ export function ConsoleDesk({ left, center, notices }: {
           onClick={() => { if (!popupsAtPress.current) host?.open({ outside: true }); }}
         />
       ) : null}
-      <div ref={leftRef} className="console-left" data-testid={active ? "desk-left" : undefined} inert={active && !leftOpen || undefined} style={active ? { width: leftWidth - DESK_EDGE } : undefined} onPointerDownCapture={active ? holdDivider : undefined}>
+      <div ref={leftRef} className="console-left" data-testid={active ? "desk-left" : undefined} inert={active && !leftOpen || undefined} style={active ? { width: leftWidth } : undefined} onPointerDownCapture={active ? holdDivider : undefined}>
         {/* 월드는 가운데 칸에 선다. 목록 뒤에 비쳐 보일 것이 없다. */}
         <SideBarBackdropContext.Provider value={active ? "console" : null}>{left}</SideBarBackdropContext.Provider>
       </div>

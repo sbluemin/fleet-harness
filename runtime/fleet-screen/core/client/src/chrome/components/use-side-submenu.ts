@@ -372,7 +372,7 @@ export function useSideSubmenu({ enabled, open, setOpen, rootRef, triggerRef, pa
       const target = event.target;
       const root = rootRef.current;
       const parent = triggerRef.current?.closest<HTMLElement>('[role="menu"]');
-      if (!(target instanceof Element) || root === null || !parent || root.contains(target)) return;
+      if (!(target instanceof Element) || root === null || !parent || root.contains(target) || panelRef.current?.contains(target)) return;
       const item = target.closest(ENABLED_MENU_ITEM_SELECTOR);
       if (item !== null && parent.contains(item)) behaviorRef.current.scheduleHoverClose();
     };
@@ -388,7 +388,7 @@ export function useSideSubmenu({ enabled, open, setOpen, rootRef, triggerRef, pa
       const target = event.target;
       if (!(target instanceof Node)) return;
       // 포커스가 이 항목·판 밖으로 나가면 접는다. 부모 메뉴의 다른 항목으로 옮겨 간 것이다.
-      if (!rootRef.current?.contains(target)) setOpen(false);
+      if (!rootRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       const panel = panelRef.current;

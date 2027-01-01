@@ -1,6 +1,7 @@
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getOwnerDocument, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, useViewportFit } from "@fleet-console/ui/react";
 import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/brand";
 import {
@@ -32,6 +33,8 @@ import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCo
 import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/taskforce/state.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
+import { DeskContext } from "../../../../core/client/src/app/console-desk-context.js";
+import { useSideBarContentCompact } from "../sidebar/objective-records-side-bar-store.js";
 import { PresenceDeviceGlyph, SidebarPresenceAvatars, useSidebarPresence, type SidebarPresenceRow } from "../sidebar/sidebar-presence-avatars.js";
 import "./conversation-dock.css";
 
@@ -236,6 +239,8 @@ export function SidebarEmblemMenu() {
   const lead = useLeadConsole();
   const { objectiveRecordSearchOpen: searchOpen } = useChromeState();
   const slots = useOptionalScreenSlots();
+  const onDesk = useContext(DeskContext) !== null;
+  const compact = useSideBarContentCompact();
   const [menu, setMenu] = useState<"emblem" | "devices" | null>(null);
   const open = menu === "emblem";
   const rows = useSidebarPresence(lead.store);
@@ -245,7 +250,44 @@ export function SidebarEmblemMenu() {
   const hostRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const emblemLayerId = usePopupLayerId();
+  const [deskMenuPos, setDeskMenuPos] = useState<{ readonly left: number; readonly top: number } | null>(null);
   useViewportFit(menuRef, open);
+
+  // 바탕화면의 왼쪽 칸은 overflow: hidden과 투명 창 클릭 영역 때문에 좁은 열에서 메뉴가 잘린다.
+  // 팝업 뿌리로 옮겨 두고 닻(넓은 열은 윗줄 오른쪽 끝, 좁은 열은 앰블럼 왼쪽) 아래에 고정 배치한다.
+  useLayoutEffect(() => {
+    if (!open || !onDesk) {
+      setDeskMenuPos(null);
+      return undefined;
+    }
+    const place = () => {
+      const host = hostRef.current;
+      const menuNode = menuRef.current;
+      if (!host || !menuNode) return;
+      const area = getConsoleAreaRect();
+      const origin = getFixedOrigin(menuNode);
+      const anchor = (compact ? host : host.closest<HTMLElement>(".conversation-side-actions") ?? host).getBoundingClientRect();
+      const menuWidth = menuNode.offsetWidth || 236;
+      const menuHeight = menuNode.offsetHeight;
+      const preferredLeft = compact ? anchor.left - 7 : anchor.right - menuWidth;
+      const preferredTop = compact ? anchor.bottom + 6 : anchor.bottom + 5;
+      const winLeft = Math.max(area.left + 8, Math.min(preferredLeft, area.right - menuWidth - 8));
+      const winTop = Math.max(area.top + 8, Math.min(preferredTop, area.bottom - menuHeight - 8));
+      setDeskMenuPos((prev) => (prev && prev.left === winLeft - origin.x && prev.top === winTop - origin.y
+        ? prev
+        : { left: winLeft - origin.x, top: winTop - origin.y }));
+    };
+    place();
+    const unsubResize = subscribeConsoleAreaResize(place);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
+    if (hostRef.current) observer?.observe(hostRef.current);
+    if (menuRef.current) observer?.observe(menuRef.current);
+    return () => {
+      unsubResize();
+      observer?.disconnect();
+    };
+  }, [compact, onDesk, open]);
 
   useEffect(() => {
     if (menu === "devices" && rows.length === 0) setMenu(null);
@@ -260,6 +302,7 @@ export function SidebarEmblemMenu() {
   const anchorRefs = useMemo(() => [hostRef] as const, []);
   usePopupDismiss({
     open,
+    layerId: onDesk ? emblemLayerId : undefined,
     surfaceRef: menuRef,
     anchorRefs,
     outsidePolicy: "topmost",
@@ -276,6 +319,7 @@ export function SidebarEmblemMenu() {
   useEffect(() => {
     if (!open) return;
     const frame = window.requestAnimationFrame(() => {
+      if (menuRef.current?.querySelector('[aria-expanded="true"]')) return;
       menuRef.current?.querySelector<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR)?.focus();
     });
     const doc = getOwnerDocument(menuRef.current) ?? document;
@@ -327,6 +371,59 @@ export function SidebarEmblemMenu() {
     openAddServerModal({ initialStep: "link" });
   };
 
+  const menuStyle = onDesk && open
+    ? {
+        position: "fixed" as const,
+        left: `${deskMenuPos?.left ?? 8}px`,
+        top: `${deskMenuPos?.top ?? 8}px`,
+        right: "auto" as const,
+        bottom: "auto" as const,
+        visibility: deskMenuPos === null ? ("hidden" as const) : undefined,
+      }
+    : undefined;
+
+  const emblemMenuNode = (
+    <div
+      key={String(open)}
+      ref={menuRef}
+      id="sidebar-emblem-menu"
+      className="sidebar-emblem-menu"
+      data-compact={compact || undefined}
+      role={open ? "menu" : undefined}
+      aria-label={menuLabel}
+      hidden={!open}
+      style={menuStyle}
+    >
+      {canConnectFleet ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="sidebar-emblem-menu-item"
+          data-action="connect-fleet"
+          onClick={handleConnectFleet}
+        >
+          <LinkIcon />
+          <span className="conversation-dock-label">{t("fleet.connectMenu")}</span>
+        </button>
+      ) : null}
+      {lead.store ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="sidebar-emblem-menu-item"
+          data-action="manage-console"
+          onClick={handleManage}
+        >
+          <ConsoleManageIcon />
+          <span className="conversation-dock-label">{t("fleet.machines")}</span>
+        </button>
+      ) : null}
+      <div className="sidebar-emblem-menu-sep" role="separator" />
+      <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
+      <div className="sidebar-emblem-settings" onClick={() => setMenu(null)}><SettingsButton menuItem /></div>
+    </div>
+  );
+
   return (
     <>
       {devices && (
@@ -367,36 +464,13 @@ export function SidebarEmblemMenu() {
       </span>
 
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
-          다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
-      <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
-        {canConnectFleet ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="sidebar-emblem-menu-item"
-            data-action="connect-fleet"
-            onClick={handleConnectFleet}
-          >
-            <LinkIcon />
-            <span className="conversation-dock-label">{t("fleet.connectMenu")}</span>
-          </button>
-        ) : null}
-        {lead.store ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="sidebar-emblem-menu-item"
-            data-action="manage-console"
-            onClick={handleManage}
-          >
-            <ConsoleManageIcon />
-            <span className="conversation-dock-label">{t("fleet.machines")}</span>
-          </button>
-        ) : null}
-        <div className="sidebar-emblem-menu-sep" role="separator" />
-        <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
-        <div className="sidebar-emblem-settings" onClick={() => setMenu(null)}><SettingsButton menuItem /></div>
-      </div>
+          다시 열면 자식 메뉴는 닫힌 상태로 시작한다. 바탕화면에서는 열릴 때만 팝업 뿌리로 옮겨 칸 밖 잘림과 클릭 빠짐을 막는다. */}
+      {onDesk ? (
+        <>
+          {!open ? <div id="sidebar-emblem-menu" className="sidebar-emblem-menu" aria-label={menuLabel} hidden /> : null}
+          <PopupPortal open={open} layerId={emblemLayerId} mode="modal">{open ? emblemMenuNode : null}</PopupPortal>
+        </>
+      ) : emblemMenuNode}
     </>
   );
 }

@@ -2815,7 +2815,8 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   pointer-events: none;
 }
 
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .command-band-system-menu {
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .command-band-system-menu,
+.command-band-system-menu.is-side-submenu[data-screen-context="world"] {
   backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   color: var(--text-primary);
@@ -2910,7 +2911,8 @@ html:root .console-body.is-conversation .objective-records-side-bar[data-screen-
     .sidebar-emblem-menu::before,
     .command-band-system-menu,
     .objectives-commodore-mark-badge
-  ) {
+  ),
+  :root[data-the-world-open="true"][data-objective-search-scrim-settled="true"] .command-band-system-menu.is-side-submenu[data-screen-context="world"] {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
