@@ -284,7 +284,7 @@ export function ConsoleDesk({ left, center, notices }: {
   const place = placeCenter({ width, height, left: leftOpen ? leftWidth : 0, right: rightOpen ? rightWidth : 0 }, wide, wanted);
 
   // 폭이 모자라면 나중에 편 것을 남기고 먼저 편 옆 칸을 접는다. 자리가 나면 돌려놓는다.
-  const stash = useRef<{ readonly side: "left" | "right"; readonly by: "left" | "center" | "right" } | null>(null);
+  const stash = useRef<{ readonly sides: readonly ("left" | "right")[]; readonly by: "left" | "center" | "right" } | null>(null);
   const last = useRef<"left" | "center" | "right">("center");
   const was = useRef({ open: CLOSED, view });
   const ownMove = useRef<Partial<DeskOpen> | null>(null);
@@ -305,13 +305,19 @@ export function ConsoleDesk({ left, center, notices }: {
       ownMove.current = patch;
       setOpen(patch);
     };
+    const bring = (sides: readonly ("left" | "right")[]): void => move(Object.fromEntries(sides.map((side) => [side, true])));
+    const tuck = (side: "left" | "right"): void => {
+      const held = stash.current;
+      stash.current = { sides: [...held?.by === last.current ? held.sides : [], side], by: last.current };
+      move({ [side]: false });
+    };
     for (const side of ["left", "right"] as const) {
       if (!byPerson(side)) continue;
       const held = stash.current;
       stash.current = null;
       if (open[side]) last.current = side;
       else if (held && held.by === side) {
-        move({ [held.side]: true });
+        bring(held.sides);
         return;
       }
     }
@@ -319,17 +325,20 @@ export function ConsoleDesk({ left, center, notices }: {
     const fits = (keepsLeft: boolean, keepsRight: boolean): boolean => !open.center
       || centerFits({ width, height, left: keepsLeft ? leftWidth : 0, right: keepsRight ? rightWidth : 0 }, wide);
     if (open.right && !fits(open.left, true)) {
-      const side = last.current !== "right" ? "right" : open.left ? "left" : null;
-      if (side === null) return;
-      stash.current = { side, by: last.current };
-      move({ [side]: false });
+      if (last.current !== "right") tuck("right");
+      else if (open.left) tuck("left");
+    } else if (open.left && last.current === "center" && !fits(true, open.right)) {
+      // 목록만으로도 모자란 좁은 화면이다. 목록을 덮은 채 두지 않고, 사람이 다시 펴면 그때는 위에 겹친다.
+      tuck("left");
     } else if (open.left && !open.right && last.current === "right") {
       last.current = "left";
     } else if (stash.current && !(open.center && wide)) {
-      const { side } = stash.current;
-      if (!fits(open.left || side === "left", open.right || side === "right")) return;
-      stash.current = null;
-      move({ [side]: true });
+      const { sides, by } = stash.current;
+      const back = [sides, ...sides.map((side) => [side])].find((some) => fits(open.left || some.includes("left"), open.right || some.includes("right")));
+      if (!back) return;
+      const rest = sides.filter((side) => !back.includes(side));
+      stash.current = rest.length > 0 ? { sides: rest, by } : null;
+      bring(back);
     }
   }, [active, dismissed, height, leftWidth, open, rightWidth, setOpen, view, wide, width]);
 
@@ -554,8 +563,10 @@ export function ConsoleDesk({ left, center, notices }: {
   useEffect(() => {
     const before = wasOpen.current;
     wasOpen.current = open;
+    // 보던 결과를 콘솔로 가져간 것이면 거기서 이어 본다.
+    if (!active && viewerOpen()) return;
     if (before.left && !open.left || before.center && !open.center || before.right && !open.right) popupLayer?.dismissAllLayers();
-  }, [open, popupLayer]);
+  }, [active, open, popupLayer]);
   const overlaidWas = useRef(overlaid);
   useEffect(() => {
     const before = overlaidWas.current;

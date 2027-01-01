@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expectObjectivePanelReturn } from "./objective-panel.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   CommodoreAsk,
   CommodoreStateView,
@@ -1919,6 +1919,9 @@ describe("mountScreen in a floating window", () => {
         desk: { open: (patch) => handle!.setTarget(away(patch)), report: (shape) => shapes.push(shape) },
       });
     });
+    // Wide enough for the list beside a wide page.
+    act(() => { Object.assign(window, { innerWidth: 1600 }); window.dispatchEvent(new Event("resize")); });
+    onTestFinished(() => { Object.assign(window, { innerWidth: 1024 }); });
     const settled = async (rects: number) => await vi.waitFor(async () => {
       await flushUi(20);
       expect(shapes.at(-1)).toMatchObject({ settled: true });
@@ -1992,6 +1995,24 @@ describe("mountScreen in a floating window", () => {
     act(() => { handle!.setTarget(show({ center: false }, true)); });
     await flushUi();
     expect(desk).toEqual({ left: false, center: false, right: false });
+
+    // On a display too narrow for the list and a wide page, the list makes room as well and comes back after it.
+    act(() => { handle!.setTarget(show({ left: true })); });
+    await flushUi();
+    act(() => { openMachines(); });
+    await flushUi();
+    expect(desk).toEqual({ left: false, center: true, right: false });
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    await flushUi();
+    expect(desk).toEqual({ left: true, center: false, right: false });
+
+    // A result being read in the center goes on in the Console window.
+    act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
+    await flushUi();
+    act(() => { handle!.setTarget({ ...openTarget("home"), carried: true }); });
+    await flushUi();
+    expect(root.querySelector(".media-viewer")?.textContent).toContain("Shared notes");
+    act(() => { resetUnifiedViewer(); });
   });
 
   it("leaves the Console top row draggable and keeps every desktop card clickable", async () => {

@@ -510,8 +510,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     }
     blurFocusedElement(shellRef.current);
   }, [open]);
-  // 세 칸이 모두 물러나면 거기서 연 결과도 걷는다.
-  useEffect(() => onDesk ? () => resetUnifiedViewer() : undefined, [onDesk]);
+  // 세 칸이 모두 물러나면 거기서 연 결과도 걷는다. 보던 그대로 콘솔을 연 것이면 거기서 이어 본다.
+  useEffect(() => onDesk ? () => { if (!uiStore.get().carried) resetUnifiedViewer(); } : undefined, [onDesk, uiStore]);
 
   useEffect(() => {
     if (!open) return undefined;
