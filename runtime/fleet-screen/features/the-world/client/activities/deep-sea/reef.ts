@@ -7,14 +7,38 @@ import { worldAsset } from "../../world-assets.js";
 /** The camera, the swimming lane and the Blender sea floor share the same grade. */
 export const descent = (distance: number) => -.28 * distance;
 export const treasures = [
-  { x: 0, z: 8 },
-  { x: .7, z: 30 },
-  { x: -.8, z: 55 },
+  { x: -1.37, z: 8 },
+  { x: 1.31, z: 30 },
+  { x: -1.33, z: 55 },
 ] as const;
 
 export async function createReef() {
   const { scene } = await loadNavalModel(worldAsset("activities/deep-sea/ocean.glb.gz"));
   const paint = new MeshBasicMaterial({ vertexColors: true, fog: false });
+  // Bake side lighting into the vertex paint, independent of the sky above the water.
+  // Turquoise shafts fade with distance to soften the edges of the submerged room.
+  const clock = { value: 0 };
+  paint.onBeforeCompile = shader => {
+    shader.uniforms.reefTime = clock;
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
+      varying vec3 reefPoint;
+      varying float reefShade;`).replace("#include <project_vertex>", `#include <project_vertex>
+        reefPoint = (modelMatrix * vec4(transformed, 1.)).xyz;
+        vec3 reefNormal = normalize(mat3(modelMatrix) * normal);
+        reefShade = .75 + .35 * dot(reefNormal, vec3(.35, .88, -.31));`);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
+      varying vec3 reefPoint;
+      varying float reefShade;
+      uniform float reefTime;`).replace("#include <color_fragment>", `#include <color_fragment>
+        vec2 p = reefPoint.xz + reefPoint.y * vec2(.28, .15);
+        float swell = sin(p.x * 1.7 + sin(p.y + reefTime)) + sin(p.y * 2. + cos(p.x - reefTime * .68));
+        float ray = 1. - smoothstep(.01, .18, abs(swell));
+        float depth = smoothstep(34., 50., -cameraPosition.y);
+        vec3 haze = mix(vec3(.016,.33,.47),vec3(.052,.065,.26),depth);
+        float fogAmount = smoothstep(8., 44., length(reefPoint - cameraPosition));
+        diffuseColor.rgb *= reefShade + .17 * ray;
+        diffuseColor.rgb = mix(diffuseColor.rgb, haze, .75 * fogAmount);`);
+  };
   scene.traverse(node => {
     if (!(node instanceof Mesh)) return;
     if (!Array.isArray(node.material)) node.material.dispose();
@@ -52,6 +76,7 @@ export async function createReef() {
   return {
     scene,
     update(t: number, available: readonly boolean[]) {
+      clock.value = t;
       for (const [i, gem] of gems.entries()) {
         gem.visible = !!available[i];
         gem.rotation.y = t * 1.66;
@@ -83,6 +108,7 @@ export async function createReef() {
       for (const { body, tail } of shoal) {
         body.traverse(node => { if (node instanceof Mesh) node.geometry.dispose(); });
         tail.removeFromParent();
+        body.removeFromParent();
       }
       bubbles.dispose();
       disposeObjectTree(scene);

@@ -91,7 +91,7 @@ function createDiveStage(ctx: WorldActivityEngineContext): WorldActivityEngineSt
         for (const [i, point] of treasures.entries()) {
           const site = i as 0 | 1 | 2;
           available[i] = (collection?.diveDays?.[site] ?? 0) < day;
-          if (!available[i] || saving || nextTry > clock || Math.hypot(distance - point.z, lane - point.x, height) > 1.68) continue;
+          if (!available[i] || saving || nextTry > clock || Math.hypot(distance - point.z, lane - point.x, height) > 1.96) continue;
           saving = true;
           const prize = DIVE_REWARDS[site];
           const before = collection?.fragments[prize.id] ?? 0;
@@ -116,8 +116,8 @@ function createDiveStage(ctx: WorldActivityEngineContext): WorldActivityEngineSt
         reef.update(reduced ? 0 : clock, available);
         ctx.setCameraOverride({
           id: "deep-sea", snapPosition: true,
-          posX: origin.x + lane * .79, posY: y + 2.7, posZ: z - 5.6,
-          lookAtX: x, lookAtY: y + .02, lookAtZ: z + 2.5, fov: 58,
+          posX: origin.x + lane * .79, posY: y + 3.45, posZ: z - 8.6,
+          lookAtX: x, lookAtY: y + 1.12, lookAtZ: z + 2.5, fov: 55,
         });
         return {
           x, y, z, speed: Math.abs(speed), yaw: -input.turn * .58, pitch: reduced ? 0 : .45 - (input.vertical ?? 0) * .21,

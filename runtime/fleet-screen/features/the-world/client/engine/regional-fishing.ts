@@ -34,8 +34,9 @@ export const FISHING_SPOTS: readonly FishingSpot[] = [
   },
   {
     id: "alpine", ko: "고산 호수", en: "Alpine lake",
-    x: alpine.x + ALPINE_TARN.x - ALPINE_TARN.radius - 2, z: alpine.z + ALPINE_TARN.z,
-    waterX: alpine.x + ALPINE_TARN.x - 7, waterZ: alpine.z + ALPINE_TARN.z, waterY: ALPINE_TARN.level,
+    // Leave the ice pillars on the waterfall side of the tarn in view.
+    x: alpine.x + ALPINE_TARN.x + 9.3, z: alpine.z + ALPINE_TARN.z + 7.8,
+    waterX: alpine.x + ALPINE_TARN.x + 4.5, waterZ: alpine.z + ALPINE_TARN.z + 3.7, waterY: ALPINE_TARN.level,
   },
   {
     id: "harbor", ko: "바다 부두", en: "Ocean pier",
