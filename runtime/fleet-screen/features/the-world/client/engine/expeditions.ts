@@ -28,7 +28,6 @@ const leg = (n: number, total: number) => total ? n / total : 0;
 /** 주 부두 북쪽에 출항 중인 목표를 모은다. 배와 섬은 같은 모델을 공유한다. */
 export function createExpeditions(scene: Scene) {
   const passages = new Map<string, Passage>();
-  const passengers = new Map<string, Passage>();
   const fleet = new Group();
   scene.add(fleet);
   let models: Group | null = null;
@@ -65,7 +64,6 @@ export function createExpeditions(scene: Scene) {
         passages.delete(id);
       }
     }
-    passengers.clear();
     let nextDeparture = 0;
     const lanes = new Set(Array.from(passages.values(), p => p.lane));
     for (const objective of objectives) {
@@ -110,11 +108,6 @@ export function createExpeditions(scene: Scene) {
           p.islands.add(island);
         }
       }
-      // 동시에 여러 목표가 있으면 가장 최근에 출항한 배 한 척에만 태운다.
-      const other = passengers.get(objective.owner)?.objective;
-      if (!other || (!!other.doneAt && !doneAt) || (!!other.doneAt === !!doneAt && objective.started > other.started)) {
-        passengers.set(objective.owner, p);
-      }
     }
   }
   return {
@@ -126,7 +119,6 @@ export function createExpeditions(scene: Scene) {
         if (p.objective.doneAt && now - p.objective.doneAt >= EXPEDITION_MOORING_MS) {
           fleet.remove(p.hull, p.islands);
           passages.delete(id);
-          if (passengers.get(p.objective.owner) === p) passengers.delete(p.objective.owner);
           continue;
         }
         p.time = reduced ? 1 : Math.min(1, p.time + dt / (p.objective.doneAt ? 3 : 1.65));
@@ -135,7 +127,7 @@ export function createExpeditions(scene: Scene) {
         place(p, reduced ? 0 : .057 * Math.sin(seconds * 1.8 + p.lane));
       }
     },
-    deck: (owner: string) => passengers.get(owner)?.deck,
+    deck: (id: string) => passages.get(id)?.deck,
     anchor: (id: string) => passages.get(id)?.hull.position,
     pick(raycaster: Raycaster) {
       let nearest = Infinity;
@@ -154,7 +146,6 @@ export function createExpeditions(scene: Scene) {
       fleet.removeFromParent();
       if (models) disposeObjectTree(models);
       passages.clear();
-      passengers.clear();
     },
   };
 }
