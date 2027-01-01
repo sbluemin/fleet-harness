@@ -846,6 +846,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       },
     },
     routes: apiRoutes,
+    readTranscriptPage: (commodoreId: string, options: { readonly limit?: number; readonly before?: number }) => {
+      if (ownership.isDeleting(commodoreId) || !store.read(commodoreId)) return null;
+      return store.transcriptRead(commodoreId, { ...options, person: true });
+    },
     /** TaskForce 저장소 — 판단·깨움 런타임과 TF 화면이 쓰는 TF 원장의 주인이다. */
     taskforce: taskforce.store,
     rooms: { home, machine },

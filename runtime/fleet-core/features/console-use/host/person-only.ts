@@ -36,7 +36,7 @@ const PERSON_ONLY = `
   desktop/screen-permission desktop/shell updates/apply
 `;
 const ALLOWED = `
-  approvals/list avatars console-use/result console-use/stop conversation-workbench deletions/*/restore events/ticket machines/*/attach
+  approvals/list avatars console-use/result console-use/stop conversation-workbench conversations/history-search deletions/*/restore events/ticket machines/*/attach
   admiral/coordinates admiral/report-level admiral/state admiral/stop admiral/style admiral/task-history admiral/transcript
   agent/attachments agent/attachments/* agent/history-search agent/settings agent/ticket
   agent/sessions/*/chat-coordinates agent/sessions/*/chat-stop
