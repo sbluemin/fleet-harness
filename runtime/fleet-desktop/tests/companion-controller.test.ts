@@ -3138,6 +3138,25 @@ describe("companion.openMainWindow argument validation", () => {
       expect(open()).toBe("left right");
       expect(chat.panel.win.isVisible()).toBe(true);
 
+      // 펴 둔 목록에서 꺼내면 그 줄에서 뛰어나오고, 바탕화면에서 돌려보내면 화면에 자리를 물어 그리로 뛰어든다. 목록이 없으면 바로 들어간다.
+      const listed = { connectionId: "home", commodoreId: "listed" };
+      const seat = { x: 40, y: 300, size: 32 };
+      const flight = () => controller.getState().commodores?.find(({ commodoreId }) => commodoreId === "listed")?.flight;
+      const recalled = () => emit.mock.calls.filter(([topic]) => topic === "companion.commodoreRecalled").map(([, who]) => who as unknown);
+      controller.setCommodoreOut({ ...listed, out: true, seat });
+      expect(flight()).toMatchObject({ way: "out", seat });
+      controller.setCommodoreOut({ ...listed, out: false }, true);
+      expect(recalled()).toEqual([listed]);
+      controller.setCommodoreOut({ ...listed, out: false, seat });
+      expect(flight()).toMatchObject({ way: "in", seat });
+      vi.advanceTimersByTime(4000);
+      controller.openDesk({ left: false });
+      controller.setCommodoreOut({ ...listed, out: true });
+      controller.setCommodoreOut({ ...listed, out: false }, true);
+      expect(recalled()).toHaveLength(1);
+      expect(controller.getState().commodores?.map(({ commodoreId }) => commodoreId)).toEqual(["near", "far"]);
+      controller.openDesk({ left: true });
+
       // 「채팅」은 콘솔 대신 가운데 칸이 받는다. 거기서 읽는 답은 캐릭터 곁에 다시 띄우지 않는다.
       const words = () => controller.getChatTarget().talk.words;
       controller.talk({ event: { type: "press" }, connectionId: "home", anchor: at });
@@ -3222,6 +3241,89 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget().desk).toBeUndefined();
       expect(chat.panel.win.isVisible()).toBe(false);
       controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes only the cards the person has not pinned on a press outside, and hands clicks outside a pinned center to the app behind", async () => {
+    const chat = createFakeScreen();
+    const store = createInMemoryCompanionStore({ enabled: true });
+    const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    let cursor = { x: 1200, y: 800 };
+    let pressed = false;
+    const restoreFrontmostApp = vi.fn();
+    const controller = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: { ...createFakeDisplays(area).source, getCursorScreenPoint: () => cursor },
+      createOverlayWindow: (at) => createFakeOverlayWindow(at).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+      captureFrontmostApp: () => 11,
+      restoreFrontmostApp,
+      isPointerPressed: () => pressed,
+    });
+    const open = () => {
+      const desk = controller.getChatTarget().desk;
+      return desk ? [desk.left && "left", desk.center && "center", desk.right && "right"].filter(Boolean).join(" ") : null;
+    };
+    const draw = () => {
+      const { left, center, right } = controller.getChatTarget().desk!;
+      controller.setDesk({
+        rects: left ? [{ x: 10, y: 10, width: 280, height: 880 }] : [], left: left ? 290 : 0, right: right ? 418 : 0,
+        center: center ? { x: 300, y: 60, width: 700, height: 780 } : null, view: center ? "talk" : null, owner: {}, talking: center ? {} : null, heard: 0, settled: true,
+      });
+    };
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      controller.openDesk({ left: true, center: true, right: true });
+      draw();
+      // A center that is not pinned takes the press itself, so the app behind never sees it.
+      expect(chat.panel.ignoreCalls.at(-1)).not.toBe(true);
+      controller.openDesk({ outside: true });
+      expect(open()).toBe("left right");
+
+      // Pinned, it stays through a press outside and through losing focus, and the press reaches the app behind.
+      controller.openDesk({ center: true, pins: { center: true } });
+      draw();
+      vi.advanceTimersByTime(200);
+      expect(chat.panel.ignoreCalls.at(-1)).toBe(true);
+      controller.openDesk({ outside: true });
+      chat.panel.emit("blur");
+      expect(open()).toBe("left center right");
+
+      // The list let go of closes alone, whether the window loses focus or macOS says nothing about the press.
+      controller.openDesk({ pins: { left: false } });
+      chat.panel.emit("blur");
+      expect(open()).toBe("center right");
+      controller.openDesk({ left: true });
+      draw();
+      vi.advanceTimersByTime(200);
+      cursor = { x: 100, y: 400 };
+      vi.advanceTimersByTime(200);
+      pressed = true;
+      vi.advanceTimersByTime(200);
+      expect(open()).toBe("left center right");
+      pressed = false;
+      cursor = { x: 1200, y: 800 };
+      vi.advanceTimersByTime(200);
+      pressed = true;
+      vi.advanceTimersByTime(200);
+      expect(open()).toBe("center right");
+
+      // Talking to someone goes to the pinned center instead of a quick input, and its own close still works.
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 1200, y: 700, actorSize: 45 } });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, desk: { center: true, ask: { to: "talk" } } });
+      controller.openDesk({ center: false });
+      expect(open()).toBe("right");
+      controller.dispose();
+      expect(store.load().deskPins).toEqual({ left: false, center: true, right: true });
     } finally {
       vi.useRealTimers();
     }

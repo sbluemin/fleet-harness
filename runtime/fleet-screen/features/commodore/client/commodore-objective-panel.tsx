@@ -292,6 +292,7 @@ function ObjectivePanelClose({ buttonRef, label, onClose }: {
   readonly label: string;
   readonly onClose: () => void;
 }) {
+  if (useContext(CommodorePanelHostContext)?.closesOutside) return null;
   return (
     <button
       ref={buttonRef}
@@ -302,7 +303,7 @@ function ObjectivePanelClose({ buttonRef, label, onClose }: {
       title={label}
       onClick={onClose}
     >
-      <SideFoldGlyph side="right" />
+      <SideFoldGlyph />
     </button>
   );
 }

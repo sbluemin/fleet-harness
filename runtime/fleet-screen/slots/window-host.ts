@@ -85,9 +85,15 @@ export interface CompanionDeskTarget {
   /** 가운데 칸이 커지며 나오고 돌아갈 자리(창 왼쪽 위에서 잰 DIP). */
   readonly from: { readonly x: number; readonly y: number } | null;
   readonly ask?: CompanionDeskAsk;
+  /** 칸마다 사람이 고정해 두었는가. 고정하지 않은 칸은 세 칸 밖을 누르면 닫힌다. */
+  readonly pins: CompanionDeskPins;
   /** 한꺼번에 접었다. 좁아서 밀려나 있던 칸도 되돌리지 않는다. */
   readonly dismissed?: boolean;
+  /** 밖을 눌러 접었다. 밀려나 있던 칸 가운데 고정하지 않은 것은 되돌리지 않는다. */
+  readonly outside?: boolean;
 }
+
+export interface CompanionDeskPins { readonly left: boolean; readonly center: boolean; readonly right: boolean }
 
 /** 세 칸에 무엇을 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
 export interface CompanionDeskAsk {
@@ -129,8 +135,8 @@ export interface CompanionDeskShape {
 
 /** 바탕화면에 세 칸을 펼칠 수 있는 창이 주는 손잡이. */
 export interface CompanionDeskHost {
-  /** 칸을 펴거나 접어 달라. 싣지 않은 칸은 그대로 둔다. */
-  readonly open: (patch: { readonly left?: boolean; readonly center?: boolean; readonly right?: boolean }) => void;
+  /** 칸을 펴거나 접거나 고정해 달라. 싣지 않은 칸은 그대로 둔다. `outside`는 세 칸 밖을 눌렀다는 말이다. */
+  readonly open: (patch: { readonly left?: boolean; readonly center?: boolean; readonly right?: boolean; readonly pins?: Partial<CompanionDeskPins>; readonly outside?: true }) => void;
   readonly report: (shape: CompanionDeskShape) => void;
 }
 

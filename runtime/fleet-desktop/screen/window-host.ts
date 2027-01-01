@@ -101,7 +101,8 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
 
 function normalizeDesk(raw: unknown): CompanionChatTarget["desk"] | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { left, center, right, from, ask: rawAsk, dismissed } = raw as Record<string, unknown>;
+  const { left, center, right, from, pins: rawPins, ask: rawAsk, dismissed, outside } = raw as Record<string, unknown>;
+  const pins = (typeof rawPins === "object" && rawPins !== null ? rawPins : {}) as Record<string, unknown>;
   const at = typeof from === "object" && from !== null ? from as Record<string, unknown> : null;
   const ask = normalizeDeskAsk(rawAsk);
   return {
@@ -109,8 +110,10 @@ function normalizeDesk(raw: unknown): CompanionChatTarget["desk"] | null {
     center: center === true,
     right: right === true,
     from: at && typeof at.x === "number" && typeof at.y === "number" ? { x: at.x, y: at.y } : null,
+    pins: { left: pins.left === true, center: pins.center === true, right: pins.right === true },
     ...(ask ? { ask } : {}),
     ...(dismissed === true ? { dismissed } : {}),
+    ...(outside === true ? { outside } : {}),
   };
 }
 

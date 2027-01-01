@@ -14,8 +14,6 @@ export interface DeskControls extends DeskOpen {
   /** 가운데 칸이 펴져 있거나 아직 물러나는 중이다. */
   readonly centerShown: boolean;
   readonly setOpen: (patch: Partial<DeskOpen>) => void;
-  /** 읽던 대화를 그대로 두고 오른쪽 칸에 그 목표를 펼친다. */
-  readonly showDetail: (objectiveId: string) => void;
 }
 
 export const DeskContext = createContext<DeskControls | null>(null);

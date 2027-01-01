@@ -33,7 +33,7 @@
 /* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다.
    창 전체를 덮는 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 세 칸이 접힌 콘솔까지 끌 수 없게 된다. */
 .companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .desk-out, .desk-sides > div),
-.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .console-area-popup-root) * { -webkit-app-region: no-drag !important; }
+.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .desk-edge, .console-area-popup-root) * { -webkit-app-region: no-drag !important; }
 
 .companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view,
 .console-body.is-conversation[data-desk] { background: none; overflow: visible; }
@@ -77,7 +77,6 @@
 .console-body.is-conversation[data-desk] .objective-records-side-bar { border-right-color: transparent; }
 .companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view .objective-records-side-bar:not(.is-compact) .side-bar-top-strip { padding-left: var(--space-3); }
 .companion-chat-shell[data-form="desk"] .companion-flow .command-board-shell-bar { padding: 0 10px 0 var(--space-5); }
-.side-bar-fold svg { width: 15px; height: 15px; }
 
 .console-body[data-desk] > .console-right {
   right: 10px;
@@ -112,7 +111,7 @@
 }
 .desk-page-root > * { pointer-events: auto; }
 
-/* 가운데 칸 밖을 누르는 한 번은 이 투명한 자리가 받아 그 칸만 접는다. 뒤를 어둡게 하지 않는다. */
+/* 고정하지 않은 가운데 칸이 떠 있으면 밖을 누르는 한 번은 이 투명한 자리가 받아 칸만 접는다. 뒤를 어둡게 하지 않는다. */
 .desk-out {
   position: absolute;
   inset: 0;
@@ -141,6 +140,172 @@
 .desk-sides > :is([data-side="e"], [data-side="ne"], [data-side="se"]) { right: -9px; }
 .desk-sides > :is([data-side="w"], [data-side="nw"], [data-side="sw"]) { left: -9px; }
 
+/* 칸 바깥의 손잡이. 가장자리 위의 점 하나에서 모두 잰다. 평소에는 흐린 선만 보이고, 가까이 가면 닫기와 고정이 선의 양끝에서 나온다. */
+.desk-edge {
+  --edge-x: 7px;
+  position: absolute;
+  top: 50%;
+  z-index: 6;
+  width: 0;
+  height: 0;
+  color: var(--text-primary);
+}
+.desk-edge[data-side="right"] { --edge-x: -7px; }
+.desk-edge[data-side="center"] { z-index: 5; }
+.desk-edge[data-near] { z-index: 7; }
+.desk-edge-zone { position: absolute; inset: 0; pointer-events: auto; }
+.desk-edge-zone > * { position: absolute; }
+.desk-edge-hit { left: calc(var(--edge-x) - 11px); top: -38px; width: 22px; height: 76px; }
+.desk-edge[data-near] .desk-edge-hit { left: calc(var(--edge-x) - 14px); top: -52px; width: 28px; height: 104px; }
+/* 모서리 안쪽에는 칸의 단추가 선다. 호가 지나는 자리만 받는다. */
+.desk-edge[data-side="center"] .desk-edge-hit { left: -16px; top: -16px; width: 32px; height: 32px; }
+
+/* 단추와 선이 서는 면. 모서리에서는 두 단추가 저마다 둥근 면을 갖는다. */
+.desk-edge:not([data-side="center"]) .desk-edge-zone::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--edge-x) - 15px);
+  top: -50px;
+  width: 30px;
+  height: 100px;
+  border: 1px solid var(--surface-capsule-rim);
+  border-radius: 15px;
+  box-sizing: border-box;
+  background: var(--surface-capsule);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 28%);
+  opacity: 0;
+  scale: 0.5;
+}
+.desk-edge[data-near]:not([data-side="center"]) .desk-edge-zone::before { opacity: 1; scale: 1; }
+
+.desk-edge-line {
+  left: calc(var(--edge-x) - 11px);
+  top: -26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 22px;
+  height: 52px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.desk-edge-line > i {
+  flex: 1;
+  width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 0 0 0.5px var(--canvas-abyss);
+  opacity: 0.42;
+}
+.desk-edge[data-pinned] .desk-edge-line { gap: 0; }
+.desk-edge[data-pinned] .desk-edge-line > i:first-child { border-radius: 2px 2px 0 0; }
+.desk-edge[data-pinned] .desk-edge-line > i:last-child { border-radius: 0 0 2px 2px; }
+.desk-edge[data-near] .desk-edge-line { top: -14px; height: 28px; }
+.desk-edge .desk-edge-line:hover > i { opacity: 0.95; }
+
+.desk-edge-arc {
+  left: -48px;
+  top: -12px;
+  width: 60px;
+  height: 60px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  cursor: nesw-resize;
+  pointer-events: none;
+  touch-action: none;
+}
+.desk-edge-arc > path { opacity: 0.5; filter: drop-shadow(0 0 0.5px var(--canvas-abyss)); }
+.desk-edge-arc > .desk-edge-arc-hit { stroke: transparent; stroke-width: 16; opacity: 1; filter: none; pointer-events: stroke; }
+.desk-edge-arc > path:nth-child(2) { d: path("M35.6 3.6A27 27 0 0 1 45.9 8.2"); }
+.desk-edge-arc > path:nth-child(3) { d: path("M51.8 14.1A27 27 0 0 1 56.4 24.4"); }
+.desk-edge[data-pinned] .desk-edge-arc > path:nth-child(2) { d: path("M35.6 3.6A27 27 0 0 1 49.1 10.9"); }
+.desk-edge[data-pinned] .desk-edge-arc > path:nth-child(3) { d: path("M49.1 10.9A27 27 0 0 1 56.4 24.4"); }
+.desk-edge[data-near] .desk-edge-arc > path:nth-child(2) { d: path("M44.3 7.1A27 27 0 0 1 52.9 15.7"); opacity: 0.9; }
+.desk-edge[data-near] .desk-edge-arc > path:nth-child(3) { opacity: 0; }
+
+.desk-edge-button {
+  left: calc(var(--edge-x) - 13px);
+  top: -13px;
+  /* 선을 잡는 넓은 자리보다 위에 선다. */
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+  scale: 0.5;
+  pointer-events: none;
+}
+.desk-edge[data-near] .desk-edge-button { opacity: 1; scale: 1; pointer-events: auto; }
+.desk-edge[data-near] .desk-edge-button[data-act="close"] { translate: 0 -33px; }
+.desk-edge[data-near] .desk-edge-button[data-act="pin"] { translate: 0 33px; }
+.desk-edge-button:hover { background: var(--wash-hover); }
+.desk-edge-button:focus-visible { outline: none; background: var(--focus-face); }
+.desk-edge[data-side="center"] { --edge-x: 0px; }
+.desk-edge[data-side="center"] .desk-edge-button {
+  border: 1px solid var(--surface-capsule-rim);
+  background: var(--surface-capsule);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 28%);
+}
+.desk-edge[data-side="center"] .desk-edge-button:hover { background: color-mix(in oklab, var(--text-primary) 14%, var(--surface-capsule)); }
+.desk-edge[data-side="center"] .desk-edge-button:focus-visible { background: color-mix(in oklab, var(--text-primary) 20%, var(--surface-capsule)); }
+.desk-edge[data-side="center"][data-near] .desk-edge-button[data-act="close"] { translate: -20px -9px; }
+.desk-edge[data-side="center"][data-near] .desk-edge-button[data-act="pin"] { translate: 9px 20px; }
+
+.desk-edge-button > svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.desk-edge-button[data-act="pin"] > svg { rotate: 42deg; }
+.desk-edge[data-pinned] .desk-edge-button[data-act="pin"] > svg { rotate: 0deg; }
+.desk-edge[data-pinned] .desk-edge-pin-head { fill: currentColor; }
+
+.desk-edge-label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 7px);
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  white-space: nowrap;
+  translate: 0 -50%;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.desk-edge:is([data-side="right"], [data-side="center"]) .desk-edge-label { left: auto; right: calc(100% + 7px); }
+.desk-edge[data-side="center"] .desk-edge-button[data-act="pin"] > .desk-edge-label { left: calc(100% + 7px); right: auto; }
+.desk-edge-button:is(:hover, :focus-visible) > .desk-edge-label { opacity: 1; visibility: visible; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .desk-edge-zone::before { transition: opacity 140ms ease-out, scale 320ms var(--ease-spring); }
+  :root:not([data-reduce-motion="on"]) .desk-edge-line { transition: gap 300ms var(--ease-spring), top 280ms var(--ease-spring), height 280ms var(--ease-spring); }
+  :root:not([data-reduce-motion="on"]) :is(.desk-edge-line > i, .desk-edge-label) { transition: opacity 140ms ease-out; }
+  :root:not([data-reduce-motion="on"]) .desk-edge-arc > path { transition: d 300ms var(--ease-glide), opacity 140ms ease-out; }
+  :root:not([data-reduce-motion="on"]) .desk-edge-button { transition: opacity 140ms ease-out, scale 340ms var(--ease-spring), translate 340ms var(--ease-spring), background 140ms; }
+  :root:not([data-reduce-motion="on"]) .desk-edge-button > svg { transition: rotate 340ms var(--ease-spring); }
+}
+
 /* 사람이 바뀌는 것은 화면을 옮기는 것이 아니라 내용이 바뀌는 것이다. 앞의 것이 사라지기를 기다리지 않고 함께 겹쳐 바꾼다. */
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduce-motion="on"]) .console-right > .panel-fade-switch > .panel-fade,
@@ -151,4 +316,6 @@
 
 @media (forced-colors: active) {
   .console-body[data-desk] > :is(.console-left, .console-center, .console-right) { border: 1px solid CanvasText; }
+  .desk-edge-line > i { background: CanvasText; }
+  .desk-edge-button:focus-visible { outline: 2px solid Highlight; }
 }

@@ -112,8 +112,10 @@ export function createGlide(parts: readonly GlidePart[], { omega = 20, surface, 
       if (running.length > 0) return;
       paint(value);
       show(true);
-      const element = surface();
-      if (element) element.style.opacity = "0.004";
+      for (const part of parts) {
+        const element = part.element();
+        if (element) element.style.opacity = "0.004";
+      }
     },
     place(value) {
       stop();

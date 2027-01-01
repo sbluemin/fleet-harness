@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { plainRowId, taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { popupSurfaces, usePopupLayer } from "@fleet-console/ui/popup-layer";
-import type { CompanionDeskAsk, CompanionDeskPerson, CompanionDeskView, ScreenWindowHost } from "../../../../slots/index.js";
+import type { CompanionDeskAsk, CompanionDeskPerson, CompanionDeskPins, CompanionDeskView, ScreenWindowHost } from "../../../../slots/index.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { AdmiralNavigationContext, type AdmiralNavigationOverrides } from "../../../../features/admiral/client/admiral-nav-context.js";
 import { focusAdmiralReport, openAdmiralRailOverview, useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
@@ -10,7 +10,7 @@ import { COMMODORE_SURFACE_ID, openCommodoreConversation, revealCommodoreTurn } 
 import { serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { clampUnit } from "../../../../features/commodore/client/commodore-objective-panel-spring.js";
 import { setExpandedObjective } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
-import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
+import { CommodorePanelHostContext, CommodorePanelSeatContext, type CommodorePanelHost, type CommodorePanelSeat } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { useCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { PanelFadeSwitch } from "../../../../features/commodore/client/panel-fade.js";
 import { openTaskforce, TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
@@ -24,24 +24,29 @@ import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../fe
 import { OwnerPanel, type PanelOwner } from "../../../../features/workbench/client/conversation/owner-panel.js";
 import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { getActiveStageViewId, subscribeStageView, useActiveStageViewId } from "../../../../features/workbench/client/conversation/stage-view-store.js";
-import { useSideBarState } from "../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
+import { SideBarBackdropContext, useSideBarState } from "../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
 import { useOpenObjective } from "../../../../features/workbench/client/sidebar/open-objective.js";
 import { closeUnifiedViewer, getUnifiedViewerState, subscribeUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
-import { useConsoleLocale } from "../i18n/index.js";
+import { useConsoleLocale, useT } from "../i18n/index.js";
 import { useFeatureRegistry } from "../integration/feature-registry.js";
 import { findFleetObjective } from "../integration/fleet-read.js";
 import { getChromeState, subscribeChromeState } from "../integration/store.js";
 import { useFleetLead } from "../runtime/fleet.js";
+import { usesAppleCommandKey } from "../runtime/keyboard-convention.js";
 import { MachineScope } from "../runtime/machine-scope.js";
 import { DESKTOP_CENTER_SIZE_KEY, DESKTOP_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import { ConversationPresenceSurface, useOptionalScreenStorage } from "../runtime/screen-context.js";
 import { DeskContext, publishDeskPageRoot, type DeskControls, type DeskOpen } from "./console-desk-context.js";
-import { centerFits, DESK_EDGE, placeCenter, type DeskSize } from "./console-desk-layout.js";
+import { DeskEdge, type DeskSide } from "./console-desk-edge.js";
+import { centerFits, DESK_EDGE, keepCenter, placeCenter, readDeskWanted, scaleCenter, type DeskCenter } from "./console-desk-layout.js";
 import { createGlide, type Glide } from "./desktop-glide.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import "./console-desk.css";
 
 const CLOSED: DeskOpen = { left: false, center: false, right: false };
+/** 사람이 고정을 바꾸기 전의 값. */
+const PINS: CompanionDeskPins = { left: true, center: false, right: true };
+const DESK_SIDES: readonly DeskSide[] = ["left", "center", "right"];
 const ADMIRAL: PanelOwner = { commodoreId: null, taskforceId: null };
 /** 오른쪽 칸을 재기 전에 어림하는 폭. */
 const RIGHT_WIDTH = 388;
@@ -67,12 +72,6 @@ function ownerOf({ commodoreId }: CompanionDeskAsk["person"]): PanelOwner {
   const room = commodoreId === undefined ? undefined : plainRowId(commodoreId);
   return commodoreId === undefined ? ADMIRAL : room === undefined || room === commodoreId
     ? { commodoreId, taskforceId: null } : { commodoreId: null, taskforceId: room };
-}
-
-/** 끌어 정한 적이 없는 쪽은 비어 있다. */
-function readSize(raw: string | null | undefined): Partial<DeskSize> {
-  const [width = 0, height = 0] = (raw ?? "").split("x").map(Number);
-  return { ...width > 0 ? { width } : {}, ...height > 0 ? { height } : {} };
 }
 
 const readWidth = (): number => globalThis.innerWidth;
@@ -134,6 +133,8 @@ export function ConsoleDesk({ left, center, notices }: {
   const shown = active && chat?.deck !== true ? target : CLOSED;
   const { left: leftOpen, center: centerOpen, right: rightOpen } = shown;
   const dismissed = target?.dismissed === true;
+  const outside = target?.outside === true;
+  const pins = target?.pins ?? PINS;
   const open = useMemo<DeskOpen>(() => ({ left: leftOpen, center: centerOpen, right: rightOpen }), [centerOpen, leftOpen, rightOpen]);
   const setOpen = useCallback((patch: Partial<DeskOpen>) => host?.open(patch), [host]);
   const popupRoot = chat?.popupRoot ?? null;
@@ -149,6 +150,9 @@ export function ConsoleDesk({ left, center, notices }: {
   const centerRef = useRef<HTMLDivElement | null>(null);
   const rightRef = useRef<HTMLDivElement | null>(null);
   const noticesRef = useRef<HTMLDivElement | null>(null);
+  const edgeRefs = useRef<Record<DeskSide, HTMLDivElement | null>>({ left: null, center: null, right: null });
+  /** 커서가 가까이 온 손잡이. */
+  const [near, setNear] = useState<DeskSide | null>(null);
 
   // ── 무엇이 서 있나 ──
   /** 가운데 칸이 다 물러날 때까지 보던 것을 그대로 둔다. */
@@ -280,8 +284,12 @@ export function ConsoleDesk({ left, center, notices }: {
   const leftWidth = useSideBarState().width + DESK_EDGE;
   const [panelWidth, setPanelWidth] = useState(0);
   const rightWidth = (panelWidth || RIGHT_WIDTH) + DESK_EDGE;
-  const [wanted, setWanted] = useState(() => readSize(storage?.get(DESKTOP_CENTER_SIZE_KEY)));
-  const place = placeCenter({ width, height, left: leftOpen ? leftWidth : 0, right: rightOpen ? rightWidth : 0 }, wide, wanted);
+  const [wanted, setWanted] = useState(() => readDeskWanted(storage?.get(DESKTOP_CENTER_SIZE_KEY)));
+  const space = { width, height, left: leftOpen ? leftWidth : 0, right: rightOpen ? rightWidth : 0 };
+  /** 고정한 가운데 칸이 지키는 자리. 끄는 동안에는 비운다. */
+  const heldPlace = useRef<DeskCenter | null>(null);
+  const place = (pins.center && centerOpen ? keepCenter(heldPlace.current, space, wide) : null) ?? placeCenter(space, wide, wanted);
+  useLayoutEffect(() => { heldPlace.current = centerOpen ? place : null; });
 
   // 폭이 모자라면 나중에 편 것을 남기고 먼저 편 옆 칸을 접는다. 자리가 나면 돌려놓는다.
   const stash = useRef<{ readonly sides: readonly ("left" | "right")[]; readonly by: "left" | "center" | "right" } | null>(null);
@@ -298,8 +306,13 @@ export function ConsoleDesk({ left, center, notices }: {
       ownMove.current = null;
       return;
     }
+    // 밖을 눌러 접었다. 밀려나 있던 칸은 고정한 것만 돌아온다.
+    if (outside && stash.current) {
+      const sides = stash.current.sides.filter((side) => pins[side]);
+      stash.current = sides.length > 0 ? { ...stash.current, sides } : null;
+    }
     const moved = ownMove.current;
-    const byPerson = (side: "left" | "right"): boolean => open[side] !== before.open[side] && moved?.[side] !== open[side];
+    const byPerson = (side: "left" | "right"): boolean => open[side] !== before.open[side] && moved?.[side] !== open[side] && !(outside && !open[side]);
     if (moved && (moved.left === undefined || moved.left === open.left) && (moved.right === undefined || moved.right === open.right)) ownMove.current = null;
     const move = (patch: Partial<DeskOpen>): void => {
       ownMove.current = patch;
@@ -340,7 +353,7 @@ export function ConsoleDesk({ left, center, notices }: {
       stash.current = rest.length > 0 ? { sides: rest, by } : null;
       bring(back);
     }
-  }, [active, dismissed, height, leftWidth, open, rightWidth, setOpen, view, wide, width]);
+  }, [active, dismissed, height, leftWidth, open, outside, pins, rightWidth, setOpen, view, wide, width]);
 
   // ── 움직임 ──
   const origin = useRef({ x: 0, y: 0 });
@@ -352,13 +365,14 @@ export function ConsoleDesk({ left, center, notices }: {
   const settleRef = useRef<() => void>(() => undefined);
   const [glides] = useState(() => {
     const onSettled = (): void => settleRef.current();
-    const slide = (element: () => HTMLElement | null, away: () => number): Glide => createGlide([{
-      element,
-      at: (value) => ({ transform: value === 1 ? "none" : `translate3d(${(1 - value) * away()}px, 0, 0)`, opacity: clampUnit(value * 3.3) }),
-    }], { surface: element, onSettled });
+    // 손잡이는 칸과 함께 미끄러진다.
+    const slide = (side: "left" | "right", element: () => HTMLElement | null, away: () => number): Glide => createGlide([element, () => edgeRefs.current[side]].map((part) => ({
+      element: part,
+      at: (value: number) => ({ transform: value === 1 ? "none" : `translate3d(${(1 - value) * away()}px, 0, 0)`, opacity: clampUnit(value * 3.3) }),
+    })), { surface: element, onSettled });
     return {
-      left: slide(() => leftRef.current, () => -(geometry.current.leftWidth + 40)),
-      right: slide(() => rightRef.current, () => geometry.current.rightWidth + 40),
+      left: slide("left", () => leftRef.current, () => -(geometry.current.leftWidth + 40)),
+      right: slide("right", () => rightRef.current, () => geometry.current.rightWidth + 40),
       center: createGlide([{
         element: () => centerRef.current,
         at: (value) => {
@@ -371,6 +385,10 @@ export function ConsoleDesk({ left, center, notices }: {
             opacity: Math.min(1, value * 7),
           };
         },
+      }, {
+        // 커지는 칸을 따라다니지 않고, 자리를 거의 잡았을 때 드러난다.
+        element: () => edgeRefs.current.center,
+        at: (value) => ({ opacity: clampUnit((value - 0.75) * 4) }),
       }], { omega: 17, surface: () => centerRef.current, onSettled }),
     };
   });
@@ -401,6 +419,7 @@ export function ConsoleDesk({ left, center, notices }: {
       ...now.open.left ? dip(DESK_EDGE, DESK_EDGE, fromLeft, areaHeight - DESK_EDGE) : [],
       ...now.open.right ? dip(areaWidth - fromRight, DESK_EDGE, areaWidth - DESK_EDGE, areaHeight - DESK_EDGE) : [],
       ...now.open.center && card ? [card] : [],
+      ...DESK_SIDES.flatMap((side) => [...edgeRefs.current[side]?.querySelectorAll("[data-desk-hit]") ?? []]).flatMap(around),
       ...popupSurfaces(popupRoot).flatMap(around),
       ...[...noticesRef.current?.querySelectorAll(".app-toast, .objective-records-mutation-error") ?? []].flatMap(around),
     ];
@@ -510,10 +529,14 @@ export function ConsoleDesk({ left, center, notices }: {
         { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${from.width / place.width}, ${from.height / place.height})` },
         { transform: "none" },
       ], { duration: SHIFT_MS, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+      edgeRefs.current.center?.animate([
+        { transform: `translate3d(${from.x + from.width - place.x - place.width}px, ${from.y - place.y}px, 0)` },
+        { transform: "none" },
+      ], { duration: SHIFT_MS, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
     }
     tell();
   }, [active, centerOpen, glides, place.height, place.width, place.x, place.y, leftWidth, rightWidth, tell]); // eslint-disable-line react-hooks/exhaustive-deps -- `place`는 그릴 때마다 새 객체다.
-  useEffect(() => { tell(); }, [owner, talking, tell, view, zoom]);
+  useLayoutEffect(() => { tell(); }, [near, owner, talking, tell, view, zoom]);
 
   // 오른쪽 칸의 폭은 콘솔에서처럼 사람이 끌어 정한다. 여기서는 재기만 한다.
   useLayoutEffect(() => {
@@ -647,25 +670,24 @@ export function ConsoleDesk({ left, center, notices }: {
   }, [active, centerOpen, view]);
 
   // ── 크기 ──
-  const drag = useRef<{ readonly id: number; readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null>(null);
+  const drag = useRef<{ readonly id: number; readonly x: number; readonly y: number; readonly from: DeskCenter } | null>(null);
   const resize = (event: React.PointerEvent, x: number, y: number): void => {
     const held = drag.current;
     if (!held || held.id !== event.pointerId) return;
-    // 가운데를 지키는 칸은 끄는 변이 커서를 따라오고 반대쪽도 같은 만큼 움직인다.
-    const pulled: Partial<DeskSize> = {
-      ...x === 0 ? {} : { width: held.width + (event.clientX - held.x) * x * (place.centered ? 2 : 1) },
-      ...y === 0 ? {} : { height: held.height + (event.clientY - held.y) * y * 2 },
-    };
-    const fitted = placeCenter({ width, height, left: leftOpen ? leftWidth : 0, right: rightOpen ? rightWidth : 0 }, wide, { ...wanted, ...pulled });
-    if (fitted.width === place.width && fitted.height === place.height) return;
-    // 끈 쪽만 적는다. 옆 칸에 눌려 좁아진 폭이 높이를 바꾸는 사이에 남지 않는다.
-    setWanted({ ...wanted, ...pulled.width === undefined ? {} : { width: fitted.width }, ...pulled.height === undefined ? {} : { height: fitted.height } });
+    // 어느 변을 끌어도 가로와 세로가 같은 비율로 바뀐다. 가운데를 지키는 칸은 반대쪽도 같은 만큼 움직이므로, 끄는 변이나 모서리가 커서를 따라오는 만큼을 잰다.
+    const reachX = x * held.from.width / (held.from.centered ? 2 : 1);
+    const reachY = y * held.from.height / 2;
+    const factor = 1 + ((event.clientX - held.x) * reachX + (event.clientY - held.y) * reachY) / (reachX * reachX + reachY * reachY);
+    const next = scaleCenter(held.from, factor, space, wide);
+    if (next.width === wanted.width && next.squeezed?.width === wanted.squeezed?.width) return;
+    heldPlace.current = null;
+    setWanted(next);
   };
   const beginResize = (event: React.PointerEvent): void => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, width: place.width, height: place.height };
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, from: place };
     latest.current.resizing = true;
     tell();
   };
@@ -675,7 +697,7 @@ export function ConsoleDesk({ left, center, notices }: {
     latest.current.resizing = false;
     tell();
     try {
-      storage?.set(DESKTOP_CENTER_SIZE_KEY, `${wanted.width ?? ""}x${wanted.height ?? ""}`);
+      if (wanted.width !== undefined) storage?.set(DESKTOP_CENTER_SIZE_KEY, String(Math.round(wanted.width)));
     } catch {
       // 저장소가 가득 차도 지금 크기는 바뀐다.
     }
@@ -691,6 +713,28 @@ export function ConsoleDesk({ left, center, notices }: {
       tell();
     };
     for (const type of ["pointerup", "pointercancel", "blur"]) globalThis.addEventListener(type, release);
+  };
+
+  /** 바깥의 선을 잡으면 그 칸의 폭을 바꾸는 콘솔의 손잡이를 잡은 것으로 한다. */
+  const pullDivider = (event: React.PointerEvent, within: HTMLElement | null): void => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const { pointerId, pointerType, isPrimary, clientX, clientY } = event;
+    within?.querySelector('.objective-records-side-bar-resize-handle, .panel-fade-layer[data-hidden="false"] .column-split-divider')
+      ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId, pointerType, isPrimary, clientX, clientY, button: 0, buttons: 1 }));
+  };
+
+  // ── 손잡이 ──
+  const t = useT();
+  const edgeAt: Readonly<Record<DeskSide, React.ComponentProps<typeof DeskEdge>["at"]>> = {
+    left: { left: leftWidth },
+    center: { left: place.x + place.width, top: place.y },
+    right: { right: rightWidth },
+  };
+  const edgeGrip: Readonly<Record<DeskSide, React.ComponentProps<typeof DeskEdge>["grip"]>> = {
+    left: { onPointerDown: (event) => pullDivider(event, leftRef.current) },
+    center: { onPointerDown: beginResize, onPointerMove: (event) => resize(event, 1, -1), onLostPointerCapture: endResize },
+    right: { onPointerDown: (event) => pullDivider(event, rightRef.current) },
   };
 
   // ── 오른쪽 칸의 길 ──
@@ -716,6 +760,7 @@ export function ConsoleDesk({ left, center, notices }: {
     areaWidth: width,
     widthKey: DESKTOP_PANEL_WIDTH_KEY,
     escapesInside: true,
+    closesOutside: true,
     openObjective: (id, commodoreId = ownerCommodoreId ?? "") => openCommanderConversation(commodoreId, id),
     openCommodore: (id) => openCommodoreConversation(id),
     detail,
@@ -725,19 +770,31 @@ export function ConsoleDesk({ left, center, notices }: {
   const machine = useSyncExternalStore(subscribeCommodoreList, readMachine, readMachine);
 
   const centerShown = centerOpen || centerKept;
-  const controls = useMemo<DeskControls | null>(() => active ? { ...open, centerShown, setOpen, showDetail } : null, [active, centerShown, open, setOpen, showDetail]);
+  const controls = useMemo<DeskControls | null>(() => active ? { ...open, centerShown, setOpen } : null, [active, centerShown, open, setOpen]);
+  /** 가운데의 대화는 옆 패널을 제 안에 그리지 않고 오른쪽 칸에 맡긴다. */
+  const seat = useMemo<CommodorePanelSeat | null>(() => active ? {
+    open: rightOpen,
+    setOpen: (right) => setOpen({ right }),
+    toggle: () => setOpen({ right: !rightOpen }),
+    isDrawer: false,
+    openDetail: (request) => showDetail(request.objectiveId),
+    inside: false,
+  } : null, [active, rightOpen, setOpen, showDetail]);
   const bounds = { left: place.x, top: place.y, width: place.width, height: place.height };
   return (
     <DeskContext.Provider value={controls}>
-      {centerOpen ? (
+      {centerOpen && !pins.center ? (
         <div
           className="desk-out"
           data-testid="desk-out"
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => { if (!popupsAtPress.current) setOpen({ center: false }); }}
+          onClick={() => { if (!popupsAtPress.current) host?.open({ outside: true }); }}
         />
       ) : null}
-      <div ref={leftRef} className="console-left" data-testid={active ? "desk-left" : undefined} inert={active && !leftOpen || undefined} style={active ? { width: leftWidth - DESK_EDGE } : undefined} onPointerDownCapture={active ? holdDivider : undefined}>{left}</div>
+      <div ref={leftRef} className="console-left" data-testid={active ? "desk-left" : undefined} inert={active && !leftOpen || undefined} style={active ? { width: leftWidth - DESK_EDGE } : undefined} onPointerDownCapture={active ? holdDivider : undefined}>
+        {/* 월드는 가운데 칸에 선다. 목록 뒤에 비쳐 보일 것이 없다. */}
+        <SideBarBackdropContext.Provider value={active ? "console" : null}>{left}</SideBarBackdropContext.Provider>
+      </div>
       {/* 월드는 대화창 안과 제 밖에서 친 글쇠를 버린다. 월드가 선 동안 이 칸은 대화창이 아니고, 바닥을 눌러도 초점을 받지 않는다. */}
       <div
         ref={centerRef}
@@ -746,7 +803,7 @@ export function ConsoleDesk({ left, center, notices }: {
         style={active ? bounds : undefined}
         {...(active ? { ...view === "world" ? { role: "region" } : { role: "dialog", tabIndex: -1 }, "aria-label": korean ? "가운데 칸" : "Center", "data-view": view, "data-testid": "desk-center" } : {})}
       >
-        {center}
+        <CommodorePanelSeatContext.Provider value={seat}>{center}</CommodorePanelSeatContext.Provider>
         {active ? <div ref={publishDeskPageRoot} className="desk-page-root" data-alone={alone || undefined} /> : null}
       </div>
       {centerOpen ? (
@@ -788,6 +845,26 @@ export function ConsoleDesk({ left, center, notices }: {
           </InPlaceNavigationContext.Provider>
         </ConversationPresenceSurface.Provider>
       ) : null}
+      {active ? DESK_SIDES.map((side) => (
+        <DeskEdge
+          key={side}
+          side={side}
+          open={open[side]}
+          pinned={pins[side]}
+          near={near === side}
+          at={edgeAt[side]}
+          labels={{
+            group: t(`desk.${side}`),
+            close: side === "left" ? t("desk.closeKeys", { keys: usesAppleCommandKey() ? "⌥⌘L" : "Ctrl+Alt+L" }) : t("desk.close"),
+            pin: t(pins[side] ? "desk.unpin" : "desk.pin"),
+          }}
+          grip={edgeGrip[side]}
+          edgeRef={(element) => { edgeRefs.current[side] = element; }}
+          onNear={(next) => setNear((now) => next ? side : now === side ? null : now)}
+          onClose={() => { setNear(null); setOpen({ [side]: false }); }}
+          onPin={() => host?.open({ pins: { [side]: !pins[side] } })}
+        />
+      )) : null}
       <div ref={noticesRef} className="console-notices">{notices}</div>
       {active && answerOf ? <LatestAnswer key={answerOf.seq} commodoreId={answerOf.owner.commodoreId} onSeen={() => setAnswerOf(null)} /> : null}
     </DeskContext.Provider>

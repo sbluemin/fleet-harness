@@ -1,8 +1,6 @@
 import { useCommodoreRecall } from "./commodore-desktop.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { PlusIcon } from "./sidebar-menu-icons.js";
-import { SideFoldGlyph } from "../conversation/side-fold-glyph.js";
-import { usesAppleCommandKey } from "../../../../core/client/src/runtime/keyboard-convention.js";
 import type { SidebarRowActions } from "./sidebar-row-menu.js";
 import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useFleetLead, useFleetMachines } from "../../../../core/client/src/runtime/fleet.js";
@@ -44,10 +42,9 @@ import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
-import { useSideBarState } from "./objective-records-side-bar-store.js";
+import { SideBarBackdropContext, useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
 import { useOpenObjective } from "./open-objective.js";
-import { DeskContext } from "../../../../core/client/src/app/console-desk-context.js";
 import type { TheaterAliasEditing, TheaterAvatarEditing } from "../../../commodore/client/theaters/theater-section-header.js";
 
 /*
@@ -82,7 +79,7 @@ export function ObjectiveRecordsSideBar({
   navTrailing,
 }: ObjectiveRecordsSideBarProps) {
   const t = useT();
-  const desk = useContext(DeskContext);
+  const backdrop = useContext(SideBarBackdropContext);
   const listRef = useRef<HTMLOListElement | null>(null);
   const sideBar = useSideBarState();
   // 좁은 창(대화 화면)에서는 아바타만 남은 열로 물러난다 — 사람이 정한 폭은 그대로 기억된다.
@@ -318,19 +315,13 @@ export function ObjectiveRecordsSideBar({
     <aside
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       data-testid="admiral-commodore-sidebar"
-      // 바탕화면에서는 월드가 옆 칸에 선다. 비쳐 보일 것이 뒤에 없다.
-      data-screen-context={desk ? "console" : screenContext}
+      data-screen-context={backdrop ?? screenContext}
       data-resizing={resizing ? "true" : undefined}
       data-snapping={snapping ? "true" : undefined}
       style={{ "--side-bar-width": `${width}px` } as CSSProperties}
     >
       {machines.map((server) => <MachineScope key={server.id} machine={server}><AvatarClaims /></MachineScope>)}
       <div className="side-bar-top-strip is-compact">
-        {desk ? (
-          <button type="button" className="conversation-round side-bar-fold" aria-label={t("sidebar.fold")} title={t("sidebar.foldHint", { keys: usesAppleCommandKey() ? "⌥⌘L" : "Ctrl+Alt+L" })} data-testid="desk-left-fold" onClick={() => desk.setOpen({ left: false })}>
-            <SideFoldGlyph side="left" />
-          </button>
-        ) : null}
         <span className="side-bar-top-strip-spacer" aria-hidden="true" />
         {compact ? <FleetSwitcher compact /> : null}
         {topStripTrailing}
