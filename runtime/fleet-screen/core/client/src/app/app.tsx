@@ -359,8 +359,10 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
     objectiveRecordsViewVisible: objectiveRecordsViewVisibleRef.current,
   }), []);
 
+  const windowChat = useContext(WindowChatContext);
+  const quickPortalHost = useOptionalSlotValue(windowChat?.host.quickPortalRoot ?? null, null);
   useEffect(() => {
-    return installConsoleGlobalShortcuts({
+    const deps = {
       isBlocked: () => stopOverlayOpenRef.current,
       openObjectiveSearch,
       closeObjectiveSearch,
@@ -379,7 +381,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
         requestTaskforceCreate();
         return true;
       },
-      toggleRailSurface: (entryId) => {
+      toggleRailSurface: (entryId: string) => {
         const outcome = resolvePanelShortcut();
         const entry = railBindings.find((binding) => binding.entry.id === entryId)?.entry;
         if (outcome === "suppress" || entry === undefined) return false;
@@ -409,8 +411,14 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
       },
       canUndoLastClose,
       undoLastClose,
-    });
-  }, [canUndoLastClose, consoleLocale, navigate, railBindings, registry.providers, resolvePanelShortcut, undoLastClose]);
+    };
+    const stops = [installConsoleGlobalShortcuts(deps)];
+    const quickWin = quickPortalHost?.ownerDocument?.defaultView;
+    if (quickWin && quickWin !== window) {
+      stops.push(installConsoleGlobalShortcuts(deps, quickWin));
+    }
+    return () => { for (const stop of stops) stop(); };
+  }, [canUndoLastClose, consoleLocale, navigate, quickPortalHost, railBindings, registry.providers, resolvePanelShortcut, undoLastClose]);
 
   // 「더 월드」 포털 단축키(⌘⇧W / Ctrl+Shift+W). 모바일 배치에서는 비활성.
   useEffect(() => {
@@ -471,7 +479,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
     </div>
   );
 
-  const windowChat = useContext(WindowChatContext);
   const floating = windowChat !== null;
   /** 바탕화면에 세 칸으로 펼쳐져 있다. 화면을 덮는 안내와 스쳐 가는 알림은 콘솔에서만 뜬다. 바탕화면에서는 캐릭터가 알린다. */
   const onDesk = windowChat?.desk != null;

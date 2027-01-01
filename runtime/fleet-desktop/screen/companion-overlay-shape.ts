@@ -90,8 +90,13 @@ export function watchOverlayShape(
           if (getComputedStyle(el).visibility === "hidden") continue;
           const rect = el.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
-          const shadow = el.matches(".companion-overlay-marker, .companion-notice-badge") ? 4 : 12;
-          add((rect.left - shadow) * sx, (rect.top - shadow) * sy, (rect.right + shadow) * sx, (rect.bottom + shadow) * sy);
+          const isMenu = el.matches("[role=menu]");
+          const pad = isMenu
+            ? { top: 20, right: 30, bottom: 40, left: 30 }
+            : el.matches(".companion-overlay-marker, .companion-notice-badge")
+              ? { top: 4, right: 4, bottom: 4, left: 4 }
+              : { top: 12, right: 12, bottom: 12, left: 12 };
+          add((rect.left - pad.left) * sx, (rect.top - pad.top) * sy, (rect.right + pad.right) * sx, (rect.bottom + pad.bottom) * sy);
         }
         for (const el of observed) if (!targets.has(el)) sizes.unobserve(el);
         observed = targets;

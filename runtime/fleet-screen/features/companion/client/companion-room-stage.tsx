@@ -163,7 +163,17 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   const flying = flight !== null;
   const [look, setLook] = useState<CompanionRoomLook | null>(null);
   const [position, setPosition] = useState<CompanionSavedPosition>(() => state.initialPosition ?? { xRatio: 0.915, yRatio: 0.74 });
+  const initialX = state.initialPosition?.xRatio;
+  const initialY = state.initialPosition?.yRatio;
   const [drag, setDrag] = useState<Point | null>(null);
+  const appliedInitialPosRef = useRef<CompanionSavedPosition | undefined>(state.initialPosition);
+  useEffect(() => {
+    if (drag !== null || initialX === undefined || initialY === undefined) return;
+    const prev = appliedInitialPosRef.current;
+    if (prev && Math.abs(prev.xRatio - initialX) < 1e-4 && Math.abs(prev.yRatio - initialY) < 1e-4) return;
+    appliedInitialPosRef.current = { xRatio: initialX, yRatio: initialY };
+    setPosition({ xRatio: initialX, yRatio: initialY });
+  }, [drag, initialX, initialY]);
   const [waysOpen, setWaysOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [menu, setMenu] = useState<{ readonly leftPx: number; readonly topPx: number } | null>(null);

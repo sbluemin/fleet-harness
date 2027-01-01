@@ -38,6 +38,7 @@ import type {
   CompanionChatRequest,
   CompanionNotice,
   CompanionNoticeTarget,
+  CompanionSavedPosition,
   CompanionOverlayHostCallbacks,
   CompanionOverlayMarker,
   CompanionRendererInfoSnapshot,
@@ -293,6 +294,8 @@ export interface Companion3dRuntimeHandle {
   startWalkNow(): boolean;
   triggerBehavior(action: CompanionAutonomousAction): boolean;
   resetPosition(): boolean;
+  /** 사람이 직접 옮기지 않은 기본 자리를 새 비율로 옮긴다(`onPositionChange`를 부르지 않는다). */
+  setPosition(position: CompanionSavedPosition): boolean;
   /** 사람이 여기에 놓은 것처럼 옮겨 선다. 숨어 있어도 옮긴다. */
   dropAt(anchor: { readonly x: number; readonly y: number }): void;
   /** 비켜야 할 자리에 서 있으면 물러난다. */
@@ -2171,6 +2174,18 @@ export function createCompanion3dRuntime(
       if (position && pose) options.callbacks?.onPositionChange?.(position, anchorAt(pose, pose));
       dirty = true;
       ensureFrameScheduled();
+    },
+
+    setPosition(position) {
+      if (disposed) return false;
+      clearRoamTimer();
+      const moved = simulation.setPosition(position);
+      if (moved && isEffectivelyVisible()) {
+        emitActorHit();
+        dirty = true;
+        ensureFrameScheduled();
+      }
+      return moved;
     },
 
     resetPosition() {

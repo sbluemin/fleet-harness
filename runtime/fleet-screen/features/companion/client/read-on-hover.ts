@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { isDomElement, isDomNode } from "@fleet-console/ui/popup-layer";
 
 /** 스쳐 지나가면 움직이지 않는다. */
 export const READ_OPEN_MS = 160;
@@ -32,13 +33,14 @@ export function useReadOnHover(rootRef: RefObject<HTMLElement | null>, options: 
       if (next === latest.current.reading) return;
       timer = setTimeout(() => { if (!pressing) latest.current.onRead(next); }, next === null ? READ_CLOSE_MS : READ_OPEN_MS);
     };
+    const ownerWin = root.ownerDocument?.defaultView ?? window;
     const onOver = (event: PointerEvent): void => {
-      if (event.pointerType === "touch" || !(event.target instanceof Element)) return;
+      if (event.pointerType === "touch" || !isDomElement(event.target)) return;
       const next = latest.current.itemOf(event.target);
       if (next !== over || next !== latest.current.reading) wait(next);
     };
     const onOut = (event: PointerEvent): void => {
-      if (event.pointerType !== "touch" && !(event.relatedTarget instanceof Node && root.contains(event.relatedTarget))) wait(null);
+      if (event.pointerType !== "touch" && !(isDomNode(event.relatedTarget) && root.contains(event.relatedTarget))) wait(null);
     };
     const onDown = (event: PointerEvent): void => { pressing = event.pointerType !== "touch"; };
     const onUp = (): void => {
@@ -47,7 +49,7 @@ export function useReadOnHover(rootRef: RefObject<HTMLElement | null>, options: 
       if (over !== latest.current.reading) wait(over);
     };
     const onClick = (event: MouseEvent): void => {
-      if ((event as PointerEvent).pointerType !== "touch" || !(event.target instanceof Element) || event.target.closest("button, a, input, textarea, select, label, summary")) return;
+      if ((event as PointerEvent).pointerType !== "touch" || !isDomElement(event.target) || event.target.closest("button, a, input, textarea, select, label, summary")) return;
       const next = latest.current.itemOf(event.target);
       if (next) latest.current.onRead(next === latest.current.reading ? null : next);
     };
@@ -55,14 +57,14 @@ export function useReadOnHover(rootRef: RefObject<HTMLElement | null>, options: 
     root.addEventListener("pointerout", onOut);
     root.addEventListener("pointerdown", onDown);
     root.addEventListener("click", onClick);
-    window.addEventListener("pointerup", onUp, true);
+    ownerWin.addEventListener("pointerup", onUp, true);
     return () => {
       clearTimeout(timer);
       root.removeEventListener("pointerover", onOver);
       root.removeEventListener("pointerout", onOut);
       root.removeEventListener("pointerdown", onDown);
       root.removeEventListener("click", onClick);
-      window.removeEventListener("pointerup", onUp, true);
+      ownerWin.removeEventListener("pointerup", onUp, true);
     };
   }, [active, rootRef]);
 }

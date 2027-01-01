@@ -462,6 +462,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [work, setWork] = useState<readonly CompanionWorkKind[]>([]);
   const [tone, setTone] = useState<IdentityTone | null>(null);
   const workChipRef = useRef<HTMLDivElement | null>(null);
+  const lastHitRef = useRef<CompanionActorProjection | null>(null);
+  const [surfaceWidth, setSurfaceWidth] = useState(0);
   const t = useMemo(() => commodore ? getCompanionCommodoreT(locale, commodoreName) : getCompanionT(locale), [commodore, commodoreName, locale]);
   const still = useReducedMotion(reducedMotion);
   const chatOpen = talk.form !== "away";
@@ -567,7 +569,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   /** 방금까지 퀵 입력이 있던 자리. 말은 여기서 줄어들며 나온다. */
   const cameFrom = useRef<CompanionBounds | null>(null);
   /** 화면을 확대하면 CSS 한 픽셀이 작업 영역의 한 픽셀보다 크다. 글이 든 것은 CSS 픽셀로 자리를 잡는다. */
-  const toCss = Math.max(1, surfaceRef.current?.clientWidth || workArea.width) / workArea.width;
+  const toCss = Math.max(1, surfaceWidth || surfaceRef.current?.clientWidth || workArea.width) / workArea.width;
   const toCssRef = useRef(toCss);
   toCssRef.current = toCss;
   const [noteWordsBounds] = useState(() => (bounds: CompanionBounds | null): void => setWordsBounds(bounds && scaled(bounds, 1 / toCssRef.current)));
@@ -660,6 +662,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     width: Math.max(1, surfaceRef.current?.clientWidth || workArea.width),
     height: Math.max(1, surfaceRef.current?.clientHeight || workArea.height),
   });
+
+  const syncWorkChipSeat = (hit: CompanionActorProjection | null = lastHitRef.current): void => {
+    const seat = workChipRef.current;
+    if (!seat || !hit) return;
+    const { width, height } = latestPropsRef.current.workArea;
+    const { width: cssWidth, height: cssHeight } = stageSize();
+    // 깡충거리거나 걸어도 발에 붙어 있는다. 매 장 다시 그리지 않고 자리만 옮긴다.
+    seat.style.transform = `translate(${hit.hitX * cssWidth / width}px, ${(hit.restY ?? hit.hitY) * cssHeight / height}px)`;
+  };
 
   const computeDisplaysPos = (menu: OverlayContextMenuState): { readonly leftPx: number; readonly topPx: number } => {
     const stage = stageSize();
@@ -870,6 +881,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       },
       onOverlayMarkerChange: setMarker,
       onActorHitChange: (hit) => {
+        lastHitRef.current = hit;
         latestPropsRef.current.onActorHitChange?.(hit);
         if (hit) {
           const next: CompanionPlacementAnchor = {
@@ -880,13 +892,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           anchorRef.current = next;
           setAnchor((current) => sameAnchor(current, next, latestPropsRef.current.talk.words ? 18 : 5) ? current : next);
         }
-        const seat = workChipRef.current;
-        if (seat && hit) {
-          const { width, height } = latestPropsRef.current.workArea;
-          const { width: cssWidth, height: cssHeight } = stageSize();
-          // 깡충거리거나 걸어도 발에 붙어 있는다. 매 장 다시 그리지 않고 자리만 옮긴다.
-          seat.style.transform = `translate(${hit.hitX * cssWidth / width}px, ${(hit.restY ?? hit.hitY) * cssHeight / height}px)`;
-        }
+        syncWorkChipSeat(hit);
         const button = hitRef.current;
         if (!actorOnly || !button) return;
         button.hidden = hit === null;
@@ -1369,9 +1375,37 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   // 끄는 동안 창이 옮겨 가면 새 작업 영역과 커서를 같은 순간에 바꿔야 제독이 튀지 않는다.
   useLayoutEffect(() => {
     runtimeRef.current?.setWorkArea(workArea, readDragPointer.current());
+    syncWorkChipSeat();
   }, [workArea]);
-  const { placed } = props;
+
+  // 보조 모니터 해제 등으로 창 크기가 뒤따라 바뀌면 작전 단추와 CSS 비율을 즉시 다시 맞춘다.
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return undefined;
+    const sync = (): void => {
+      const nextWidth = surface.clientWidth;
+      if (nextWidth > 0) setSurfaceWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+      syncWorkChipSeat();
+    };
+    sync();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
+    observer?.observe(surface);
+    window.addEventListener("resize", sync);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+  const { placed, initialPosition } = props;
   useEffect(() => { if (placed) runtimeRef.current?.dropAt(placed); }, [placed]);
+  const appliedInitialPosRef = useRef(initialPosition);
+  useEffect(() => {
+    if (!initialPosition || isDraggingActor) return;
+    const prev = appliedInitialPosRef.current;
+    if (prev && Math.abs(prev.xRatio - initialPosition.xRatio) < 1e-4 && Math.abs(prev.yRatio - initialPosition.yRatio) < 1e-4) return;
+    appliedInitialPosRef.current = initialPosition;
+    runtimeRef.current?.setPosition(initialPosition);
+  }, [initialPosition?.xRatio, initialPosition?.yRatio, isDraggingActor]);
 
   useEffect(() => {
     runtimeRef.current?.setTheme(theme);

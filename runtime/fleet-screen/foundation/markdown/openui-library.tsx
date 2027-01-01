@@ -445,8 +445,13 @@ function EntitySurface({
     const resolved = target ? block.open?.resolve?.(target) ?? null : null;
     const title = resolved?.title || fallbackTitle || (target ? kinds[target.kind] : unavailableLabel);
     const sub = resolved?.subtitle ?? fallbackSubtitle ?? null;
+    const unavailableTooltip = target === null || target.kind === "https"
+      ? rawTarget
+      : sub && sub !== title
+        ? `${title} · ${sub}`
+        : title;
     return (
-      <span className="openui-inert openui-entity is-inert is-unavailable" title={rawTarget}>
+      <span className="openui-inert openui-entity is-inert is-unavailable" title={unavailableTooltip}>
         <span className="openui-entity-avatar is-unavailable" aria-hidden="true"><BanIcon /></span>
         <span className="openui-entity-meta">
           <span className="openui-entity-name-row">
@@ -485,11 +490,16 @@ function EntitySurface({
             : <span className="openui-entity-avatar is-https" aria-hidden="true"><GlobeIcon /></span>;
 
   const safe: SafeAction = { type: "open", url: rawTarget };
+  const tooltip = target.kind === "https"
+    ? rawTarget
+    : subtitle && subtitle !== title
+      ? `${title} · ${subtitle}`
+      : title;
   return (
     <button
       type="button"
       className={`${asButtonClass ? "openui-button " : ""}openui-entity is-${target.kind}`}
-      title={rawTarget}
+      title={tooltip}
       disabled={!block.final}
       onClick={(event) => block.activate(event, safe, key, trigger)}
     >
@@ -533,8 +543,11 @@ function ActionButton({ label, action, variant }: { readonly label: string; read
   }
   if (target && !block.open?.accepts(target)) {
     const resolved = block.open?.resolve?.(target) ?? null;
+    const inertTitle = safe.type === "open"
+      ? (target.kind === "https" ? safe.url : resolved?.title || label)
+      : undefined;
     return (
-      <span className="openui-inert is-inert" title={safe.type === "open" ? safe.url : undefined}>
+      <span className="openui-inert is-inert" title={inertTitle}>
         <BanIcon />
         <span>{resolved?.title || label}</span>
         <span className="openui-tag">{block.labels.unavailable ?? "Unavailable"}</span>
@@ -559,7 +572,7 @@ function ActionButton({ label, action, variant }: { readonly label: string; read
       type="button"
       className={cls}
       aria-pressed={isSent ? true : undefined}
-      title={safe.type === "open" ? safe.url : safe.message}
+      title={safe.type === "open" ? (target && target.kind !== "https" ? visibleLabel : safe.url) : safe.message}
       disabled={!block.final || (safe.type === "send" && block.sent !== null) || (safe.type === "draft" && !block.draft)}
       aria-disabled={(safe.type === "send" && !block.send) || (safe.type === "draft" && !block.draft) ? true : undefined}
       onClick={(event) => block.activate(event, safe, key, trigger)}

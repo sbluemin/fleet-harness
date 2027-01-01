@@ -18,10 +18,12 @@ export function CompanionKeyboardWays({ placement, locale, onTalk }: {
   const t = getCompanionT(locale);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
-  const area = { width: window.innerWidth, height: window.innerHeight };
+  const ownerWin = boxRef.current?.ownerDocument?.defaultView ?? window;
+  const area = { width: ownerWin.innerWidth, height: ownerWin.innerHeight };
 
   useEffect(() => {
     if (!open) return undefined;
+    const targetWin = boxRef.current?.ownerDocument?.defaultView ?? window;
     onTalk({ type: "ways", on: true });
     // 마우스를 잡으면 제독이 있는 창이 맡는다.
     // 팝오버가 펴지며 창 모양이 바뀌면 멈춘 커서에도 움직임이 0인 신호가 온다.
@@ -31,9 +33,9 @@ export function CompanionKeyboardWays({ placement, locale, onTalk }: {
       // 초점이 보이지 않는 차례에 남으면 이어 친 글이 사라진다.
       focusAdmiralComposer();
     };
-    window.addEventListener("pointermove", onMove);
+    targetWin.addEventListener("pointermove", onMove);
     return () => {
-      window.removeEventListener("pointermove", onMove);
+      targetWin.removeEventListener("pointermove", onMove);
       onTalk({ type: "ways", on: false });
     };
   }, [onTalk, open]);

@@ -90,10 +90,32 @@ describe("desktop state", () => {
 
     // Chosen settings survive a restart; one this version does not offer falls back to automatic.
     const sized = { actorSize: 78, motionMode: "calm", hideOnFullScreen: true, stillOnBattery: false } as const;
-    state.companion.save({ enabled: true, preferences: sized });
-    expect(createDesktopState(file).companion.load().preferences).toEqual(sized);
+    state.companion.save({
+      enabled: true,
+      preferences: sized,
+      commodores: [
+        { connectionId: "home", commodoreId: "c-auto", position: { xRatio: 0.915, yRatio: 0.74 }, placedByUser: false },
+        { connectionId: "home", commodoreId: "c-user", position: { xRatio: 0.42, yRatio: 0.55 }, placedByUser: true },
+      ],
+    });
+    const reloaded = createDesktopState(file).companion.load();
+    expect(reloaded.preferences).toEqual(sized);
+    expect(reloaded.commodores).toEqual([
+      { connectionId: "home", commodoreId: "c-auto", position: { xRatio: 0.915, yRatio: 0.74 }, placedByUser: false },
+      { connectionId: "home", commodoreId: "c-user", position: { xRatio: 0.42, yRatio: 0.55 }, placedByUser: true },
+    ]);
     expect(createDesktopState(file).companion.load().legacySmoothMotion).toBeUndefined();
     expect(JSON.parse(fs.readFileSync(file, "utf8")).companion.preferences.smoothMotion).toBeUndefined();
+    // Legacy commodore records without placedByUser stay undefined so controller treats them as user-placed.
+    fs.writeFileSync(file, JSON.stringify({
+      companion: {
+        enabled: true,
+        commodores: [{ connectionId: "home", commodoreId: "c-legacy", position: { xRatio: 0.33, yRatio: 0.44 } }],
+      },
+    }));
+    expect(createDesktopState(file).companion.load().commodores).toEqual([
+      { connectionId: "home", commodoreId: "c-legacy", position: { xRatio: 0.33, yRatio: 0.44 } },
+    ]);
     fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { ...sized, actorSize: 400 } } }));
     expect(state.companion.load().preferences?.actorSize).toBe("auto");
 

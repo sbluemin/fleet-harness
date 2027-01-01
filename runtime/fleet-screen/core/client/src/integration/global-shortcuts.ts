@@ -1,3 +1,4 @@
+import { isDomHTMLElement } from "@fleet-console/ui/popup-layer";
 import { isBlockingDialogOpen } from "./shortcuts.js";
 import { isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
 import { CORE_SHORTCUT_COMMANDS, isShortcutRecording, matchesShortcutCommand } from "./shortcut-bindings.js";
@@ -85,7 +86,7 @@ export function installConsoleGlobalShortcuts(dependencies: ConsoleGlobalShortcu
     }
     if (matches("console.undo-close") && dependencies.canUndoLastClose?.()) {
       const active = windowFor.document.activeElement;
-      if (active instanceof HTMLElement && active.matches("input, textarea, [contenteditable='true']")) return;
+      if (isDomHTMLElement(active) && active.matches("input, textarea, [contenteditable='true']")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       dependencies.undoLastClose?.();

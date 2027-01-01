@@ -763,12 +763,21 @@ function usePanelSeat(open: boolean, isDrawer: boolean): CommodorePanelSeat {
 /** 퀵 입력은 담긴 만큼만 자란다. 창이나 껍데기가 맞출 높이를 알린다. */
 export function useQuickHeight(element: HTMLElement | null, onHeight: ((height: number) => void) | undefined): void {
   useLayoutEffect(() => {
-    if (!element || !onHeight || typeof ResizeObserver === "undefined") return undefined;
+    if (!element || !onHeight) return undefined;
+    const doc = element.ownerDocument;
+    const ownerWin = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const ResizeObserverCtor = ownerWin?.ResizeObserver ?? (typeof ResizeObserver !== "undefined" ? ResizeObserver : undefined);
+    if (typeof ResizeObserverCtor !== "function") return undefined;
     const measure = (): void => onHeight(Math.ceil(element.offsetHeight));
-    const sizes = new ResizeObserver(measure);
+    const sizes = new ResizeObserverCtor(measure);
     sizes.observe(element);
+    const links = doc?.head ? [...doc.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')] : [];
+    for (const link of links) link.addEventListener("load", measure);
     measure();
-    return () => sizes.disconnect();
+    return () => {
+      sizes.disconnect();
+      for (const link of links) link.removeEventListener("load", measure);
+    };
   }, [element, onHeight]);
 }
 
@@ -823,6 +832,6 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
     </>
   );
   // 퀵 입력과 플로우는 같은 대화의 일부다. 퀵 입력은 투명한 창의 카드에 직접 놓아 실제 높이를 잰다.
-  if (props.talk.form === "quick" && quickRoot) return createPortal(content, quickRoot);
+  if (props.talk.form === "quick") return quickRoot ? createPortal(content, quickRoot) : null;
   return content;
 }

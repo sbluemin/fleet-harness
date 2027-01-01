@@ -431,6 +431,8 @@ export interface CompanionRoamSimulation {
   /** 놓은 자리에 그대로 머문다. */
   endDrag(): CompanionSavedPosition | null;
   resetPosition(): boolean;
+  /** 사람이 직접 옮기지 않은 캐릭터의 기본 자리를 새 비율로 옮긴다. */
+  setPosition(position: CompanionSavedPosition): boolean;
   /** 비켜야 할 자리(`keepOut`)에 서 있으면 물러난다. 사람이 놓은 자리에서는 `firm`인 것만 비키고, 걷히면 돌아온다. */
   leaveKeepOut(): boolean;
   /** 지금 서 있거나, 비켜 가는 중이면 가서 설 자리. */
@@ -1044,6 +1046,20 @@ export function createCompanionRoamSimulation(
         yRatio: ratio(admiral.y, workArea.height),
       };
       return savedPosition;
+    },
+
+    setPosition(next) {
+      if (!Number.isFinite(next.xRatio) || !Number.isFinite(next.yRatio)) return false;
+      savedPosition = { xRatio: clamp(next.xRatio, 0, 1), yRatio: clamp(next.yRatio, 0, 1) };
+      if (!admiral || admiral.dragging) return false;
+      const target = restPosition();
+      if (Math.hypot(target.x - admiral.x, target.y - admiral.y) < 1) return false;
+      halt(admiral);
+      place(admiral, target);
+      admiral.placedByPerson = false;
+      admiral.firmReturn = null;
+      sync(admiral);
+      return true;
     },
 
     resetPosition() {

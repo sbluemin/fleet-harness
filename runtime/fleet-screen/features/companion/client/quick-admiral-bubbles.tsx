@@ -608,8 +608,9 @@ export function QuickAdmiralBubbleStack({
     };
 
     measureGeometry();
-    if (!card || typeof ResizeObserver === "undefined") return undefined;
-    const resizeObserver = new ResizeObserver(measureGeometry);
+    const ResizeObserverCtor = ownerWin?.ResizeObserver ?? (typeof ResizeObserver !== "undefined" ? ResizeObserver : undefined);
+    if (!card || typeof ResizeObserverCtor !== "function") return undefined;
+    const resizeObserver = new ResizeObserverCtor(measureGeometry);
     resizeObserver.observe(card);
     if (area) resizeObserver.observe(area);
     const attrObserver = new MutationObserver(measureGeometry);
