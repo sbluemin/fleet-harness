@@ -281,7 +281,9 @@
   position: absolute;
   inset: 0;
   z-index: 30;
-  container-type: inline-size;
+  /* 화면보다 작은 칸에서도 높이 질의와 fixed 팝업의 원점을 월드에 맞춘다. */
+  container: world-stage / size;
+  contain: layout;
   overflow: clip;
   background: var(--canvas-abyss);
   color: var(--text-primary);
@@ -2064,7 +2066,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-dialogue-asks {
   flex: 0 1 auto;
-  max-height: min(320px, 42vh);
+  max-height: min(320px, 42cqh);
   overflow-y: auto;
   padding: var(--space-2) var(--space-4) var(--space-3);
   border-top: 1px solid color-mix(in oklab, var(--world-ink-amber) 24%, var(--world-read-divider));
@@ -2344,7 +2346,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: flex-start;
   justify-content: flex-end;
   gap: 6px;
-  max-height: min(410px, 52vh);
+  max-height: min(410px, 52cqh);
   overflow: visible;
   opacity: 1;
   transform: translateY(0);
@@ -2364,7 +2366,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-ambient-lines,
 .the-world-chat-feed {
   width: 100%;
-  max-height: min(360px, 46vh);
+  max-height: min(360px, 46cqh);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -2549,7 +2551,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat {
   position: relative;
   width: 100%;
-  height: min(360px, calc(100dvh - 110px));
+  height: min(360px, calc(100cqh - 110px));
   display: flex;
   flex-direction: row;
   border-radius: var(--world-radius-sheet);
@@ -2577,11 +2579,11 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat.is-expanded {
-  height: min(480px, calc(100dvh - 110px));
+  height: min(480px, calc(100cqh - 110px));
 }
 
 .the-world-chat.has-custom-height {
-  height: min(var(--world-chat-height, 360px), calc(100dvh - 110px));
+  height: min(var(--world-chat-height, 360px), calc(100cqh - 110px));
 }
 
 .the-world-chat.is-resizing {
@@ -3407,7 +3409,7 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: calc(100% + 6px);
   display: flex;
   flex-direction: column;
-  max-height: min(292px, calc(100dvh - 180px));
+  max-height: min(292px, calc(100cqh - 180px));
   border-radius: var(--radius-md);
   background: oklch(13% 0.014 255 / 95%);
   backdrop-filter: var(--world-glass-blur-sheet);
@@ -3487,7 +3489,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: min(232px, calc(100dvh - 236px));
+  max-height: min(232px, calc(100cqh - 236px));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 5px;
@@ -3947,7 +3949,7 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 12;
   width: min(372px, 100%);
   min-width: 300px;
-  max-height: min(392px, calc(100vh - 404px));
+  max-height: min(392px, calc(100cqh - 404px));
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);
@@ -3962,7 +3964,17 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat.is-expanded .the-world-chat-settings {
-  max-height: min(312px, calc(100vh - 548px));
+  max-height: min(312px, calc(100cqh - 548px));
+}
+
+/* 채팅 위 여백이 부족한 가운데 창에서는 상단 버튼을 비우고 대화 내역 위에 띄운다. */
+@container world-stage (max-height: 860px) and style(--world-sidebar-inset: 0px) {
+  .the-world-chat:is(.is-expanded, .has-custom-height) .the-world-chat-settings {
+    top: 44px;
+    right: var(--space-2);
+    bottom: auto;
+    max-height: min(312px, calc(100% - 56px));
+  }
 }
 
 .the-world-chat-settings-crest {
@@ -4211,7 +4223,7 @@ html[data-window-drag="true"] .the-world-root :is(
   --wash-selected: color-mix(in oklab, var(--world-ink-amber) 20%, oklch(24% 0.022 258 / 92%));
   --commodore-settings-line: oklch(100% 0 none / 14%);
   width: min(820px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(676px, calc(100vh - 114px));
+  max-height: min(676px, calc(100cqh - 114px));
   display: flex;
   flex-direction: column;
   border-radius: var(--world-radius-sheet);
@@ -4727,7 +4739,7 @@ html[data-window-drag="true"] .the-world-root :is(
   left: 10px;
   right: 10px;
   z-index: 20;
-  max-height: min(410px, calc(100vh - 156px));
+  max-height: min(410px, calc(100cqh - 156px));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5515,7 +5527,7 @@ html[data-window-drag="true"] .the-world-root :is(
   right: var(--space-3);
   z-index: 6;
   width: min(344px, calc(100% - var(--world-sidebar-inset, 0px) - var(--space-3) * 2));
-  max-height: min(680px, calc(100vh - var(--district-top) - 32px));
+  max-height: min(680px, calc(100cqh - var(--district-top) - 32px));
   display: flex;
   flex-direction: column;
   border-radius: var(--world-radius-sheet);
@@ -7010,7 +7022,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: min(210px, 27vh);
+  max-height: min(210px, 27cqh);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: oklch(54% 0.018 258 / 60%) transparent;
@@ -7400,7 +7412,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-guide-modal {
   width: min(760px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(676px, calc(100vh - 114px));
+  max-height: min(676px, calc(100cqh - 114px));
 }
 
 .the-world-guide-search-row {
@@ -7772,7 +7784,7 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: calc(100% + 10px);
   transform: translateX(-50%);
   width: min(312px, calc(100 * var(--console-vw) - 40px));
-  max-height: min(340px, 52vh);
+  max-height: min(340px, 52cqh);
   display: flex;
   flex-direction: column;
   padding: 6px;
@@ -8014,7 +8026,7 @@ html[data-window-drag="true"] .the-world-root :is(
 /* 「오늘의 초원 일보 (Fleet Daily Gazette)」 프로스트 글래스 신문형 모달 */
 .the-world-gazette-modal {
   width: min(820px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(640px, calc(100vh - 48px));
+  max-height: min(640px, calc(100cqh - 48px));
 }
 
 .the-world-gazette-head {
@@ -8215,7 +8227,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: min(336px, 42vh);
+  max-height: min(336px, 42cqh);
   overflow-y: auto;
   padding-right: 2px;
   scrollbar-width: thin;
@@ -8636,7 +8648,7 @@ html[data-window-drag="true"] .the-world-root :is(
   --text-secondary: oklch(88% 0.012 255);
   --text-tertiary: oklch(82% 0.012 255);
   width: min(352px, calc(100 * var(--console-vw) - 28px));
-  max-height: min(420px, calc(100vh - 140px));
+  max-height: min(420px, calc(100cqh - 140px));
   display: flex;
   flex-direction: column;
   border-radius: var(--world-radius-sheet);
@@ -9857,11 +9869,21 @@ html[data-window-drag="true"] .the-world-root :is(
 
 @container console-area (max-width: 900px) {
   .the-world-proximity-dock {
-    left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
-    transform: translateX(-50%);
     bottom: 224px;
     max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
-    align-items: center;
+  }
+}
+
+/* 860px부터는 사이드바가 없으면 하단 중앙 독과 왼쪽 채팅이 나란히 들어간다.
+   독이 뜬 동안만 채팅을 독 최대 반폭(160px) + 간격(12px) 앞에서 끊는다. */
+@container world-stage (860px <= width <= 900px) and style(--world-sidebar-inset: 0px) {
+  .the-world-proximity-dock {
+    bottom: 56px;
+    max-width: 320px;
+  }
+
+  .the-world-root:has(.the-world-proximity-dock) .the-world-chat-shell.is-ambient {
+    width: calc(50% - 184px);
   }
 }
 
@@ -10397,7 +10419,7 @@ html[data-window-drag="true"] .the-world-root :is(
 /* 함대 우체통 모달 (WorldMailbox) */
 .the-world-mailbox-modal {
   width: min(640px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(76vh, 680px);
+  max-height: min(76cqh, 680px);
 }
 
 .the-world-mailbox-body {
@@ -12673,7 +12695,7 @@ html[data-window-drag="true"] .the-world-root :is(
   right: 0;
   z-index: 4;
   width: 264px;
-  max-width: calc(100vw - 48px);
+  max-width: calc(100 * var(--console-vw) - 48px);
   border-radius: var(--world-radius-sheet);
   border: 1px solid var(--world-glass-chip-active-border);
   background: oklch(14% 0.018 252 / 96%);
@@ -13138,7 +13160,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* ── 합동 작전 원탁 (Taskforce Roundtable) 팝오버 ── */
 .the-world-roundtable-modal {
   width: min(500px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(76vh, 620px);
+  max-height: min(76cqh, 620px);
 }
 
 .the-world-roundtable-body {
@@ -14720,7 +14742,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   transform: translateX(-50%);
   z-index: 26;
   width: min(680px, calc(100% - var(--world-sidebar-inset, 0px) - 188px));
-  max-height: min(350px, 44vh);
+  max-height: min(350px, 44cqh);
   display: flex;
   flex-direction: column;
   border-radius: var(--world-radius-sheet);
@@ -14734,7 +14756,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   font-family: var(--font-ui);
 }
 
-@media (max-width: 720px) {
+@container world-stage (max-width: 720px) {
   .the-world-standup-dock {
     left: 50%;
     width: calc(100% - 24px);
@@ -20549,7 +20571,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-panel.the-world-gazette-modal {
-  max-height: min(706px, calc(100vh - 48px));
+  max-height: min(706px, calc(100cqh - 48px));
 }
 
 .the-world-root .the-world-gazette-modal .the-world-gazette-col:last-child .the-world-gazette-row.is-digest-row {
@@ -20585,13 +20607,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   scroll-padding-bottom: 40px;
 }
 
-@media (max-height: 620px), (max-width: 780px) {
+@container world-stage (max-height: 620px) or (max-width: 780px) {
   .the-world-root .the-world-gazette-modal .the-world-gazette-body {
     overflow-y: auto;
   }
 
   .the-world-root .the-world-gazette-modal .the-world-gazette-list {
-    max-height: min(336px, 42vh);
+    max-height: min(336px, 42cqh);
   }
 }
 
@@ -22417,8 +22439,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
  * ========================================================================== */
 
 .the-world-root .the-world-routine-modal {
-  width: min(760px, calc(100vw - 44px));
-  max-height: min(82vh, 760px);
+  width: min(760px, calc(100 * var(--console-vw) - 44px));
+  max-height: min(82cqh, 760px);
 }
 
 .the-world-root .the-world-rh-modal-body {
@@ -23071,7 +23093,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   cursor: default;
 }
 
-@media (max-width: 640px) {
+@container world-stage (max-width: 640px) {
   .the-world-root .the-world-rh-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -23482,7 +23504,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: min(520px, calc(100vh - 210px));
+  max-height: min(520px, calc(100cqh - 210px));
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -23840,7 +23862,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   background: var(--world-read-border-subtle);
 }
 
-@media (max-width: 640px) {
+@container world-stage (max-width: 640px) {
   .the-world-root .the-world-memory-compare-grid {
     grid-template-columns: 1fr;
   }
@@ -24303,7 +24325,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --wr-tint-active: 22%;
   --wr-tint-border: 42%;
   width: min(748px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(824px, calc(100vh - 44px));
+  max-height: min(824px, calc(100cqh - 44px));
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-panel.the-world-war-room {
@@ -24513,7 +24535,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 /* 3. 목록 섹션 & 2단 정돈 툴바 (회색 세그먼트 트랙 없음) */
 .the-world-root .the-world-war-room .the-world-wr-list-section {
-  --wr-ranking-height: min(516px, calc(100vh - 308px));
+  --wr-ranking-height: min(516px, calc(100cqh - 308px));
   flex: 1 1 auto;
   min-height: 200px;
   overflow: hidden;

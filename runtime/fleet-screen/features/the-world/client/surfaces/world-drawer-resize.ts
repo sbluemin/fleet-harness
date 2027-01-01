@@ -1,3 +1,4 @@
+import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 import {
   useCallback,
   useEffect,
@@ -30,13 +31,6 @@ function getDrawerStage(el: HTMLElement | null): HTMLElement | null {
   return el?.closest<HTMLElement>(".the-world-root") ?? null;
 }
 
-function getDrawerStageWidth(el: HTMLElement | null): number {
-  const stage = getDrawerStage(el);
-  if (stage && stage.clientWidth > 0) return stage.clientWidth;
-  if (typeof window === "undefined") return 1440;
-  return window.innerWidth || 1440;
-}
-
 /** 슬라이드-인 transform 영향 없이 루트 좌측 기준 드로어 레이아웃 좌표(left)를 구한다. */
 function measureDrawerLeft(el: HTMLElement, stage: HTMLElement): number {
   let left = 0;
@@ -65,8 +59,8 @@ function getDrawerAvailableWidth(el: HTMLElement | null): number | null {
   return stage.clientWidth - measureDrawerLeft(el, stage) - DRAWER_EDGE_GAP_PX - Math.max(0, trailing);
 }
 
-function clampDrawerWidth(width: number, el: HTMLElement | null = null): number {
-  const stageWidth = getDrawerStageWidth(el);
+function clampDrawerWidth(width: number, el: HTMLElement | null): number {
+  const stageWidth = getDrawerStage(el)?.clientWidth || getConsoleAreaWidth() || 1440;
   const available = getDrawerAvailableWidth(el);
   const stageCap = Math.floor(stageWidth * 0.85);
   const viewportCap = available === null ? stageCap : Math.min(stageCap, Math.floor(available));

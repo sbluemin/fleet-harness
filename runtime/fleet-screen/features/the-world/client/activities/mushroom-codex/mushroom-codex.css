@@ -18,7 +18,7 @@
 
 .the-world-mushroom-sheet {
   width: min(620px, 100%);
-  max-height: min(82vh, 660px);
+  max-height: min(82cqh, 660px);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -129,7 +129,7 @@
   gap: var(--space-2);
 }
 
-@media (max-width: 560px) {
+@container world-stage (max-width: 560px) {
   .the-world-mushroom-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -18,7 +18,7 @@
 
 .the-world-bathsalt-sheet {
   width: min(440px, 100%);
-  max-height: min(74vh, 580px);
+  max-height: min(74cqh, 580px);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

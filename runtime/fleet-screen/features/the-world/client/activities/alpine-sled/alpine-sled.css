@@ -13,8 +13,8 @@
 }
 
 .alpine-sled-card {
-  width: min(392px, calc(100vw - 32px));
-  max-height: calc(100vh - 220px);
+  width: min(392px, calc(100 * var(--console-vw) - 32px));
+  max-height: calc(100cqh - 220px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;

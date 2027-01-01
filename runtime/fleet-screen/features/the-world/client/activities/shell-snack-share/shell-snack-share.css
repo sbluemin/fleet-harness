@@ -29,7 +29,7 @@
   max-height: min(580px, calc(100% - 156px));
 }
 
-@media (max-width: 760px) {
+@container world-stage (max-width: 760px) {
   .the-world-shell-snack-sheet {
     top: 60px;
     left: calc(var(--world-sidebar-inset, 0px) + 12px);

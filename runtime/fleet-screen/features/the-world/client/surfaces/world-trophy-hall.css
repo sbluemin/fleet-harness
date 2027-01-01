@@ -955,8 +955,8 @@
 .the-world-th-preview-dialog {
   display: flex;
   flex-direction: column;
-  width: min(920px, 92vw);
-  max-height: 84vh;
+  width: min(920px, calc(92 * var(--console-vw)));
+  max-height: 84cqh;
   border-radius: var(--world-radius-sheet, var(--radius-lg));
   background: var(--th-glass-strong);
   backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
@@ -1144,7 +1144,7 @@
 
 .the-world-th-preview-image {
   max-width: 100%;
-  max-height: 66vh;
+  max-height: 66cqh;
   object-fit: contain;
   border-radius: var(--radius-md);
   border: 1px solid var(--th-border-subtle);

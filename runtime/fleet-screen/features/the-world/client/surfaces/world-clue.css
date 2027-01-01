@@ -12,7 +12,7 @@
   bottom: calc(100% + 20px);
   right: 0;
   width: max-content;
-  max-width: min(258px, 60vw);
+  max-width: min(258px, calc(60 * var(--console-vw)));
   background: var(--world-read-glass, var(--surface-glass));
   border: 1px solid var(--world-hud-border, var(--surface-rim));
   border-radius: var(--radius-lg);
