@@ -1,4 +1,4 @@
-import { AdditiveBlending, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D, ShaderMaterial } from "three";
+import { AdditiveBlending, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, ShaderMaterial } from "three";
 import { createTreeMaterial, mountTreeBatch } from "../../engine/meadow-tree-models.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
@@ -55,18 +55,18 @@ function buildSquare(source: Group, parcel: Object3D) {
   const fullMoon = batch(layers.moon, "Harvest", 1, true);
   const moon = { x: 22, y: 11.6, z: -1.1, radius: 2.46 };
   put(fullMoon, 0, moon.x, moon.y, moon.z, moon.radius, -Math.PI / 2);
-  // 달 원반을 한 겹 더 써서 가장자리만 은은하게 빛나게 한다.
-  const halo = new Mesh(fullMoon.geometry, new ShaderMaterial({
+  // 달 표면의 분화구가 광륜에 비치지 않도록 별도의 빛 효과만 겹친다.
+  const halo = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({
     transparent: true, depthWrite: false, blending: AdditiveBlending,
     vertexShader: `varying vec2 disk;
       void main() {
-        disk = position.xz;
+        disk = uv * 2. - 1.;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `varying vec2 disk;
       void main() {
         float r = length(disk);
-        float glow = smoothstep(.36, .51, r) * pow(max(0., 1. - r), 2.);
+        float glow = smoothstep(.41, .47, r) * pow(max(0., 1. - r), 2.) * .85;
         gl_FragColor = vec4(1., .86, .48, glow);
       }`,
   }));
