@@ -44,7 +44,7 @@ export class RingFlight {
   outcome: Outcome | null = null;
   after = 0;
 
-  constructor(tier: WorldChallengeTier, reduced: boolean, readonly devil = false, readonly canReveal = false) {
+  constructor(tier: WorldChallengeTier, reduced: boolean, readonly devil = false, readonly canReveal = false, readonly headwind = false) {
     this.tier = tier;
     this.course = devil ? DEVIL_COURSES[tier] : COURSES[tier];
     this.reduced = reduced;
@@ -125,7 +125,7 @@ export class RingFlight {
       return null;
     }
     this.speed = approach(this.speed, input.action ? 3 : input.boost ? 18 : 12, ACCELERATION * dt);
-    this.distance += this.speed * dt;
+    this.distance += (this.speed - (this.headwind ? 1.5 : 0)) * dt;
     const storm = this.storm(this.passed);
     if (storm && insideStorm(this.x - storm.x, this.y - storm.y, storm.distance - this.distance)) {
       return this.finish("storm");

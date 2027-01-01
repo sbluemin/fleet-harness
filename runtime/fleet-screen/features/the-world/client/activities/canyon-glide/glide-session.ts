@@ -37,7 +37,7 @@ export function startGlide(tier: WorldChallengeTier, ctx: WorldActivityActionCon
     step(input) {
       const host = engine.current;
       const reduced = host?.isReducedMotion() ?? false;
-      stepGlide(s, course, { forward: input.forward, turn: input.turn, brake: input.action }, input.dt);
+      stepGlide(s, course, { headwind: ctx.challenge.headwind, forward: input.forward, turn: input.turn, brake: input.action }, input.dt);
       const x = ox + s.x;
       const z = oz + s.z;
       const burst = (rise: number, color: number, count: number): void => {

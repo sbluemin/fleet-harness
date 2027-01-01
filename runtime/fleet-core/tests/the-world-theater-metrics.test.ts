@@ -1,3 +1,4 @@
+import { worldDay, worldSailings } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -314,7 +315,18 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     await retryRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(writes.at(-1)?.body).toMatchObject({ activityMutationResult: { applied: false, reason: "stale_collection" } });
     expect((writes.at(-1)!.body as TheWorldStateResponse).state).toEqual(bulk.state);
+    // Two screens finish the same final sailing. Only one box survives a restart.
+    const day = worldDay();
+    const courses = worldSailings(day);
+    for (const id of [...courses, courses[2]!]) {
+      nextBody = { activityMutation: { collection: { kind: "sailing", id, day } } };
+      await retryRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    }
+    expect(writes.at(-1)?.body).toMatchObject({ activityMutationResult: { applied: false, reason: "stale_collection" } });
     restarted.dispose();
+    const sailed = createTheWorldFeature({ consoleDataDir: tmpBase, events, listCommodoreTheaters: () => [], http: httpPort, security });
+    expect(sailed.stateStore!.readState().state.collection).toMatchObject({ boxes: 1, sailings: { day, cleared: courses } });
+    sailed.dispose();
 
     // 5. Completely corrupt the-world/state.json falls back cleanly to defaults on reload.
     fs.writeFileSync(worldStateFile, "{not-valid-json", "utf8");

@@ -1,3 +1,5 @@
+import { worldDay, worldSailings } from "@fleet-console/protocol/features/the-world/shared/world-collection";
+import { sailingSky } from "./sailings.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -13,9 +15,10 @@ import type {
 
 /** 틀이 쓰는 오버레이 세션 값. 놀이의 `Overlay`에는 전달되지 않는다. */
 export type ChallengeScreen =
-  | { readonly challenge: "pick" }
+  | { readonly challenge: "pick"; readonly sailingDay?: number | undefined }
   | {
       readonly challenge: "result";
+      readonly sailingDay?: number | undefined;
       readonly tier: WorldChallengeTier;
       readonly result: WorldChallengeResult;
       readonly rewards: readonly WorldProp[];
@@ -28,6 +31,7 @@ export function challengeScreen(payload: unknown): ChallengeScreen | null {
 }
 
 export interface ChallengeRun {
+  readonly sailingDay?: number | undefined;
   readonly activityId: string;
   readonly tier: WorldChallengeTier;
 }
@@ -93,14 +97,14 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
     if (stop) latest.current.activity(prev.activityId)?.challenge?.stop?.();
   }, []);
 
-  const start = useCallback((activityId: string, tier: WorldChallengeTier) => {
+  const start = useCallback((activityId: string, tier: WorldChallengeTier, sailingDay?: number) => {
     const challenge = latest.current.activity(activityId)?.challenge;
     if (!challenge) return;
     end(true);
     finished.current = null;
     latest.current.show(activityId, null);
     rode.current = false;
-    live.current = { activityId, tier };
+    live.current = { activityId, tier, sailingDay: sailingDay === worldDay() ? sailingDay : undefined };
     feed.push({});
     setRun(live.current);
     if (challenge.start(tier, latest.current.context(activityId)) === false) end(false);
@@ -119,8 +123,12 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
     get tier() {
       return live.current?.activityId === activityId ? live.current.tier : null;
     },
-    open() {
-      if (live.current?.activityId !== activityId) latest.current.show(activityId, { challenge: "pick" });
+    get headwind() {
+      const now = live.current;
+      return now?.activityId === activityId && now.sailingDay !== undefined && worldSailings(now.sailingDay)[0] === activityId;
+    },
+    open(sailingDay) {
+      if (live.current?.activityId !== activityId) latest.current.show(activityId, { challenge: "pick", sailingDay });
     },
     progress(state) {
       if (live.current?.activityId === activityId) feed.push(state);
@@ -128,7 +136,7 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
     finish(result) {
       const now = live.current;
       if (now?.activityId !== activityId) return;
-      const { tier } = now;
+      const { tier, sailingDay } = now;
       const { activityRecords } = getWorldStoreSnapshot();
       const cleared = activityRecords[challengeRecordId(activityId)] ?? 0;
       const perfect = result.success && result.perfect === true;
@@ -137,10 +145,26 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
       end(false);
       finished.current = activityId;
       if (result.success) {
-        void mutateWorldActivityState({ recordOps: challengeRecordOps(activityId, tier, perfect) }).catch(() => {});
+        const saved = mutateWorldActivityState({ recordOps: challengeRecordOps(activityId, tier, perfect) });
+        if (sailingDay !== undefined) {
+          const ctx = latest.current.context(activityId);
+          void saved.then(async () => {
+            const before = getWorldStoreSnapshot().collection?.sailings;
+            if (before?.day === sailingDay && before.cleared.includes(activityId)) return;
+            const response = await ctx.storage.mutate({ collection: { kind: "sailing", day: sailingDay, id: activityId } });
+            const progress = getWorldStoreSnapshot().collection?.sailings;
+            if (!response.applied) {
+              if (progress?.day !== sailingDay || !progress.cleared.includes(activityId)) {
+                ctx.pushToast({ ko: "오늘의 출항 기록을 저장하지 못했어요.", en: "Could not save today's sailing." });
+              }
+            } else if (progress?.cleared.length === 3) {
+              ctx.pushToast({ ko: "오늘의 출항 완료! 보급 상자를 받았어요.", en: "All three sailings complete! You earned a supply box." });
+            }
+          });
+        }
       }
       latest.current.show(activityId, {
-        challenge: "result", tier, result: { ...result, perfect }, rewards, opened: result.success && tier < 3 && cleared < tier,
+        challenge: "result", tier, sailingDay, result: { ...result, perfect }, rewards, opened: result.success && tier < 3 && cleared < tier,
       });
     },
     cancel() {
@@ -170,5 +194,6 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
 
   const atmosphere: WorldChallengeAtmosphere | undefined = run
     ? activity(run.activityId)?.challenge?.tiers[run.tier - 1]?.atmosphere : undefined;
-  return { run, feed, start, leave, controls, atmosphere };
+  return { run, feed, start, leave, controls,
+    atmosphere: run?.sailingDay !== undefined ? sailingSky(run.activityId, run.sailingDay) ?? atmosphere : atmosphere };
 }

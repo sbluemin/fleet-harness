@@ -471,7 +471,8 @@ export interface WorldChallengeResult {
 
 export interface WorldChallengeControls {
   /** 단계 고르기를 연다. */
-  open(): void;
+  open(sailingDay?: number): void;
+  readonly headwind?: boolean;
   progress(state: WorldChallengeProgress): void;
   /** 결과 화면을 연다. 성공이면 기록을 남기고 소품을 준다. 탈것은 그대로 두고 부른다. */
   finish(result: WorldChallengeResult): void;

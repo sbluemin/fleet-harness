@@ -283,7 +283,9 @@ export const WorldStampBook = memo(function WorldStampBook({
             </span>
             <div>
               <h2 className="the-world-dialogue-name">{t("theWorld.stamps.title")}</h2>
-              <p className="the-world-dialogue-role">{t(activeTab === "catalog" ? "theWorld.collection.subtitle" : activeTab === "workshop" ? "theWorld.collection.instructions" : "theWorld.stamps.subtitle")}</p>
+              <p className="the-world-dialogue-role">{activeTab === "play"
+                ? (locale === "en" ? "Pick today's sailings or visit a favorite activity." : "오늘의 출항을 고르거나 좋아하는 놀이로 떠나세요.")
+                : t(activeTab === "catalog" ? "theWorld.collection.subtitle" : activeTab === "workshop" ? "theWorld.collection.instructions" : "theWorld.stamps.subtitle")}</p>
             </div>
           </div>
 
