@@ -252,8 +252,8 @@ export function renderWakeMemoryNote(
     const head = `${renderPrincipleKey(groupByBranchAndTopic(principles).groups)}\n`;
     const others = groupByBranchAndTopic(items.filter((item) => !item.principle)).byBranch;
     const rest = renderBranchSummary(others, maxBytes - utf8Bytes(head));
-    if (rest.exposedBranches.length === others.size) {
-      const text = `${head}${rest.text}`;
+    const text = `${head}${rest.text}`;
+    if (rest.exposedBranches.length === others.size && utf8Bytes(text) <= maxBytes) {
       return { text, tier: "branch_summary", bytes: utf8Bytes(text), totalEntries: items.length, exposedEntries: principles.length + rest.exposedEntries, exposedBranches };
     }
   }

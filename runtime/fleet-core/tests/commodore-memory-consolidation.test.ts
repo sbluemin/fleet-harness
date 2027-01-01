@@ -221,6 +221,10 @@ describe("commodore wake memory index budget", () => {
     expect(withPrinciples.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
     for (const { slug, title } of many.slice(0, 8)) expect(withPrinciples.text).toContain(`${slug} ${title}`);
     for (const branch of MEMORY_BRANCHES) expect(withPrinciples.text).toContain(`- ${branch} (48)`);
+
+    const allPrinciples = renderWakeMemoryNote(many.map((entry) => ({ ...entry, principle: true })));
+    expect(allPrinciples.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
+    for (const branch of MEMORY_BRANCHES) expect(allPrinciples.text).toContain(`- ${branch} (50)`);
   });
 });
 
