@@ -1,6 +1,9 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import type { WorldAssetsProblem } from "./world-assets.js";
+
+export const WORLD_PORTAL_SHORTCUT = usesAppleCommandKey() ? "⌘⇧W" : "Ctrl+Shift+W";
 
 /**
  * 더 월드 진입점(사이드바 버튼 · 지연 로드/오류 베일) 전용 경량 다국어 사전.
@@ -32,11 +35,11 @@ export type TheWorldPortalKey =
 
 const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.label": "The World",
-  "portal.title": "Enter The World (⌘⇧W)",
+  "portal.title": `Enter The World (${WORLD_PORTAL_SHORTCUT})`,
   "portal.aria": "Enter The World",
-  "portal.resumeTitle": "Return to The World (⌘⇧W)",
+  "portal.resumeTitle": `Return to The World (${WORLD_PORTAL_SHORTCUT})`,
   "portal.resumeAria": "Return to The World",
-  "portal.exitTitle": "Switch to Console (⌘⇧W)",
+  "portal.exitTitle": `Switch to Console (${WORLD_PORTAL_SHORTCUT})`,
   "portal.exitAria": "Switch from The World to Fleet Console",
   "portal.restLabel": "Close The World completely",
   "portal.restTitle": "Close The World completely",
@@ -59,11 +62,11 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
 
 const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.label": "더 월드",
-  "portal.title": "더 월드로 들어가기 (⌘⇧W)",
+  "portal.title": `더 월드로 들어가기 (${WORLD_PORTAL_SHORTCUT})`,
   "portal.aria": "더 월드로 들어가기",
-  "portal.resumeTitle": "더 월드로 돌아가기 (⌘⇧W)",
+  "portal.resumeTitle": `더 월드로 돌아가기 (${WORLD_PORTAL_SHORTCUT})`,
   "portal.resumeAria": "더 월드로 돌아가기",
-  "portal.exitTitle": "콘솔로 전환하기 (⌘⇧W)",
+  "portal.exitTitle": `콘솔로 전환하기 (${WORLD_PORTAL_SHORTCUT})`,
   "portal.exitAria": "더 월드에서 플릿 콘솔로 전환하기",
   "portal.restLabel": "월드 완전히 닫기",
   "portal.restTitle": "월드 완전히 닫기",

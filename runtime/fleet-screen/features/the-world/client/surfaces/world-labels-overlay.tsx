@@ -2672,6 +2672,8 @@ export const WorldLabelsOverlay = memo(
 
         // 화면 가장자리(좌측 사이드바 포함) 안전 여백 & 상단 HUD 64px 침범 방지 페이드 (글자 절단 금지)
         const leftSafeEdge = sidebarInsetRef.current + EDGE_SAFE_PADDING_PX;
+        // 제독의 질문·상태·이름은 세로로 쌓인다. 프레임마다 레이아웃을 읽지 않고 한 줄씩 자리를 둔다.
+        const playerLabelHeight = (playerAnchorRef.current?.childElementCount ?? 0) * COLLIDE_Y_THRESHOLD_PX;
         for (let i = 0; i < slotCount; i += 1) {
           const slot = pool[i]!;
           const halfW = slot.boxWidth * 0.5;
@@ -2878,12 +2880,12 @@ export const WorldLabelsOverlay = memo(
             && positions.player.visible
             && slot.opacity > 0.03
             && slot.key.startsWith("actor:")
-            && slot.priority >= 0
+            && (slot.priority >= 0 || (slot.hasSpeech && playerLabelHeight > 0))
           ) {
             // 지상 밀집 시 주변 NPC 이름표·말풍선이 제독 모자·얼굴 실루엣을 덮지 않도록 위로 비키거나 말풍선 접기/숨김 처리 (0-GC)
             const admiralLeft = positions.player.x - 52;
             const admiralRight = positions.player.x + 52;
-            const admiralTop = positions.player.y - 10;
+            const admiralTop = positions.player.y - (slot.hasSpeech ? Math.max(10, playerLabelHeight) : 10);
             const admiralBottom = positions.player.y + 84;
             if (
               slot.x + halfW > admiralLeft
@@ -2898,7 +2900,7 @@ export const WorldLabelsOverlay = memo(
                 && !hasOverlapAtY(slot, clearAboveY, i)
               ) {
                 slot.y = clearAboveY;
-              } else if (slot.hasSpeech && !slot.hideSpeech) {
+              } else if (slot.priority >= 0 && slot.hasSpeech && !slot.hideSpeech) {
                 slot.hideSpeech = true;
                 slot.hasSpeech = false;
                 slot.boxWidth = slot.compactBoxWidth;

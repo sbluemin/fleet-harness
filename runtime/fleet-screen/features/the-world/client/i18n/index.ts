@@ -1,4 +1,5 @@
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
+import { WORLD_PORTAL_SHORTCUT } from "../portal-i18n.js";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 
@@ -99,9 +100,9 @@ export const theWorldEn = {
   "theWorld.collection.boat": "Boat trips",
   "theWorld.collection.skips": "Stone skips",
   "theWorld.portal.label": "The World",
-  "theWorld.portal.title": "The World — Enter 3D meadow village (⌘⇧W)",
+  "theWorld.portal.title": `The World — Enter 3D meadow village (${WORLD_PORTAL_SHORTCUT})`,
   "theWorld.portal.aria": "Enter The World 3D meadow",
-  "theWorld.portal.exitTitle": "The World — Return to Console (⌘⇧W)",
+  "theWorld.portal.exitTitle": `The World — Return to Console (${WORLD_PORTAL_SHORTCUT})`,
   "theWorld.portal.exitAria": "Exit The World and return to Console",
   "theWorld.sidebarFocus.greetingIdle": "Welcome, Admiral! Ready whenever you are.",
   "theWorld.sidebarFocus.greetingWorking": "Admiral! Actively working on our mission!",
@@ -1794,9 +1795,9 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.collection.boat": "나룻배",
   "theWorld.collection.skips": "물수제비",
   "theWorld.portal.label": "더 월드",
-  "theWorld.portal.title": "더 월드 (The World) — 3D 초원 마을로 진입 (⌘⇧W)",
+  "theWorld.portal.title": `더 월드 (The World) — 3D 초원 마을로 진입 (${WORLD_PORTAL_SHORTCUT})`,
   "theWorld.portal.aria": "더 월드 3D 초원 진입",
-  "theWorld.portal.exitTitle": "더 월드 닫고 콘솔로 돌아가기 (⌘⇧W)",
+  "theWorld.portal.exitTitle": `더 월드 닫고 콘솔로 돌아가기 (${WORLD_PORTAL_SHORTCUT})`,
   "theWorld.portal.exitAria": "더 월드 종료하고 콘솔로 돌아가기",
   "theWorld.sidebarFocus.greetingIdle": "제독님 오셨네요! 대기 중이에요.",
   "theWorld.sidebarFocus.greetingWorking": "제독님! 지금 작전을 진행하고 있어요!",
