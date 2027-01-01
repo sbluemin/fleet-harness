@@ -15,7 +15,7 @@ import {
 } from "three";
 import { keepLeafNormals } from "../naval-base/garden/leaf-normals.js";
 import { applySpraysAtlas, applyStorybookAtlas } from "../../storybook.js";
-import { useSolidTreeShadow } from "../../tree-shadow.js";
+import { setSolidTreeShadow } from "../../tree-shadow.js";
 import type { WorldModelSlot } from "../../world-asset-registry.js";
 import { mountLandmarkModel } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
@@ -96,7 +96,7 @@ function instanced(
     }
   });
   mesh.castShadow = shadow;
-  if (shadow && geometry.userData["sprays"]) useSolidTreeShadow(mesh);
+  if (shadow && geometry.userData["sprays"]) setSolidTreeShadow(mesh);
   mesh.receiveShadow = true;
   mesh.computeBoundingSphere();
   return mesh;
@@ -259,7 +259,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     canopy.setColorAt(0, tint.setRGB(1, 1, 1));
     canopy.position.set(TOWER.x, towerY, TOWER.z);
     canopy.castShadow = true;
-    if (leaves.userData["sprays"]) useSolidTreeShadow(canopy, tree.crown?.drawRange.count);
+    if (leaves.userData["sprays"]) setSolidTreeShadow(canopy, tree.crown?.drawRange.count);
     canopy.receiveShadow = true;
     root.add(canopy);
   });

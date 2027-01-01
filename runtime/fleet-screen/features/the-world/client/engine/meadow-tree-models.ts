@@ -17,7 +17,7 @@ import { rangeSpanFor } from "./scene/scene-instance-range.js";
 import { ownMat } from "./scene/scene-materials.js";
 import { keepLeafNormals } from "./regions/naval-base/garden/leaf-normals.js";
 import { applySpraysAtlas, applyStorybookAtlas } from "./storybook.js";
-import { useSolidTreeShadow } from "./tree-shadow.js";
+import { setSolidTreeShadow } from "./tree-shadow.js";
 import { createTreeSilhouetteGeometry } from "./tree-silhouettes.js";
 import type { InstancedSlotTransform } from "./world-asset-registry.js";
 import { worldAssets } from "../world-assets.js";
@@ -203,7 +203,7 @@ export function mountTreeBatch(
     if (disposed) return;
     mesh.geometry.dispose();
     mesh.geometry = geometry.clone();
-    if (SPRAY_TREES.has(kind)) useSolidTreeShadow(mesh);
+    if (SPRAY_TREES.has(kind)) setSolidTreeShadow(mesh);
     if (!span) mesh.computeBoundingSphere();
   }, (error: unknown) => {
     models.delete(kind);
