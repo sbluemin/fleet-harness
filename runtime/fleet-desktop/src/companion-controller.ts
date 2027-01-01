@@ -2379,7 +2379,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       lastEmittedPointer = null;
     }
     // 밖을 눌러 접은 창이나 접힌 칸에 초점이 남아 있다. 쓰던 앱에 돌려준다. 고정하지 않은 칸이 남았으면 쥐고 있어야 밖을 누른 것을 안다.
-    if (returnFocus && !hasLoose() && (was.center && !desk.center || !isDeskOpen() || hadLoose)) giveFocusBack();
+    // 고정한 가운데가 남았으면 거기서 글을 쓰던 중일 수 있어 그대로 둔다.
+    if (returnFocus && !hasLoose() && !desk.center && (was.center || !isDeskOpen() || hadLoose)) giveFocusBack();
     if (talk.form === "quick") placeQuick();
     syncWorldHidden();
     emitChatTargetChanged();

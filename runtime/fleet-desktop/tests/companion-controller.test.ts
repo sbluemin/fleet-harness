@@ -3317,11 +3317,22 @@ describe("companion.openMainWindow argument validation", () => {
       vi.advanceTimersByTime(200);
       expect(open()).toBe("center right");
 
+      // Closing the last card let go of leaves the focus with someone who may be writing in the pinned center.
+      controller.openDesk({ left: true });
+      await vi.advanceTimersByTimeAsync(0);
+      restoreFrontmostApp.mockClear();
+      controller.openDesk({ left: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open()).toBe("center right");
+      expect(restoreFrontmostApp).not.toHaveBeenCalled();
+
       // Talking to someone goes to the pinned center instead of a quick input, and its own close still works.
       controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 1200, y: 700, actorSize: 45 } });
       expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, desk: { center: true, ask: { to: "talk" } } });
       controller.openDesk({ center: false });
+      await vi.advanceTimersByTimeAsync(0);
       expect(open()).toBe("right");
+      expect(restoreFrontmostApp).toHaveBeenCalledWith(11);
       controller.dispose();
       expect(store.load().deskPins).toEqual({ left: false, center: true, right: true });
     } finally {
