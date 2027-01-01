@@ -38,6 +38,7 @@ export const CONSOLE_DATA_FILES = {
   antigravityQuota: "models/quota/antigravity.json",
   settings: "settings.json",
   workbench: "workbench.json",
+  worldAlbum: "the-world/album.json",
   /** The Console's own sidebar as it was before it joined the fleet's. Written once and never read, for a return to an older version. */
   workbenchOldSidebar: "workbench.old-sidebar.json",
   lock: "console.lock",
@@ -46,6 +47,12 @@ export const CONSOLE_DATA_FILES = {
   updateOperation: "update-operation.json",
   updateProgress: "update-progress.json",
 } as const;
+
+/** The image id is issued by the album, never a path supplied by the viewer. */
+export function worldPhotoFile(id: string): string {
+  if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("invalid_world_photo_id");
+  return `${CONSOLE_DATA_DIRECTORIES.theWorld}/photo-${id}.json`;
+}
 
 export type ConsoleDataDirectory = keyof typeof CONSOLE_DATA_DIRECTORIES;
 export type ConsoleDataFile = keyof typeof CONSOLE_DATA_FILES;

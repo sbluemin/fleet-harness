@@ -2,12 +2,22 @@ import { Group } from "three";
 import { getWorldStoreSnapshot } from "../../world-store.js";
 import type { WorldActivityEngineContext, WorldActivityEngineStage, WorldMonggleLease } from "../activity-contract.js";
 import { buildings } from "./exterior.js";
+import { hangPrint } from "./photograph.js";
 import { createDisplay } from "./display.js";
 import { firstPage, galleryPoint, type GallerySite, type GalleryView } from "./layout.js";
 
 function camera(site: GallerySite, y: number, view: GalleryView) {
   // Stay at the walking FOV. Fit the case between the Console rail and the editor by moving the camera.
   const width = Math.max(.2, 1 - view.sidebar - view.left) * view.aspect;
+  if (view.photo) {
+    const height = Math.max(2.96 / (1 - view.bottom), 4.25 / width);
+    const offset = 1.185 + height * view.aspect * (view.sidebar - view.left) / 2;
+    const target = galleryPoint(site, 7.36, offset);
+    const from = galleryPoint(site, 7.36 - height / (2 * Math.tan(22 * Math.PI / 180)), offset);
+    const eye = y + 4.7 - view.bottom * height / 2;
+    return { id: "gallery", hidePlayer: true, posX: from.x, posY: eye, posZ: from.z,
+      lookAtX: target.x, lookAtY: eye, lookAtZ: target.z, fov: 44 };
+  }
   const height = Math.max(2.4 / (1 - view.bottom), (view.wall ? 4.28 : 4.48) / width);
   const distance = height / (2 * Math.tan(22 * Math.PI / 180));
   const offset = height * view.aspect * (view.sidebar - view.left) / 2 * 2.4;
@@ -39,7 +49,10 @@ export function createGalleryStage(ctx: WorldActivityEngineContext, site: Galler
   let leaveAt = 0;
   let previous: ReturnType<typeof getWorldStoreSnapshot>["collection"];
   let lastOwned: readonly string[] | undefined;
+  let removePrint: (() => void) | undefined;
   function leave() {
+    removePrint?.();
+    removePrint = undefined;
     if (root.visible) ctx.setCameraOverride(null);
     root.visible = false;
     view = undefined;
@@ -62,6 +75,10 @@ export function createGalleryStage(ctx: WorldActivityEngineContext, site: Galler
     onCommand(command, payload) {
       if (command === "world-leave") unload();
       if (command === "leave") leave();
+      if (command === "photograph") {
+        removePrint?.();
+        removePrint = typeof payload === "string" ? hangPrint(root, payload) : undefined;
+      }
       if (command === "preview") {
         view = payload as GalleryView;
         if (root.visible) ctx.setCameraOverride(camera(site, roomY, view));

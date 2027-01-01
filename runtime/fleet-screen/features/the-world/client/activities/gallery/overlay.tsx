@@ -5,6 +5,8 @@ import { WorldPanelSelect } from "../../surfaces/world-panel-controls.js";
 import { PropArt } from "../../surfaces/world-prop-art.js";
 import { setWorldExhibits, useWorldStore } from "../../world-store.js";
 import type { WorldActivityOverlayProps } from "../activity-contract.js";
+import { useFleetLead } from "../../../../../core/client/src/runtime/fleet.js";
+import { readAlbum, readPrint } from "../../surfaces/photo-album.js";
 import { CAPACITY, firstPage, wallPages, type GalleryView } from "./layout.js";
 import "./gallery.css";
 
@@ -29,11 +31,28 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
   const [draft, setDraft] = useState<readonly string[]>();
   const [page, setPage] = useState(() => firstPage(owned));
   const [wall, setWall] = useState(false);
+  const [photo, setPhoto] = useState(false);
+  const [hasPhoto, setHasPhoto] = useState(false);
+  const server = useFleetLead();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const panel = useRef<HTMLElement>(null);
   const send = useRef(ctx.sendEngineCommand);
   send.current = ctx.sendEngineCommand;
+  useEffect(() => {
+    if (!server) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readAlbum(server, signal).then(async album => {
+      if (!album.exhibited) return;
+      const jpeg = await readPrint(server, album.exhibited, signal);
+      if (!signal.aborted) {
+        send.current("photograph", jpeg);
+        setHasPhoto(true);
+      }
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [server]);
   const exhibits = draft ?? collection?.exhibits;
   const en = ctx.locale === "en";
   const lang = en ? "en" : "ko";
@@ -49,7 +68,7 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
       if (!width || !height) return;
       const stacked = sidebar.offsetWidth > width * .65;
       send.current("preview", {
-        page, wall, exhibits, aspect: width / height,
+        page, wall, photo, exhibits, aspect: width / height,
         left: (Number.parseFloat(getComputedStyle(stage).getPropertyValue("--world-sidebar-inset")) || 0) / width,
         sidebar: stacked ? 0 : (width - sidebar.offsetLeft) / width,
         bottom: stacked ? (height - sidebar.offsetTop) / height : 0,
@@ -60,7 +79,7 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
     observer.observe(sidebar);
     frame();
     return () => observer.disconnect();
-  }, [page, wall, exhibits]);
+  }, [page, wall, photo, exhibits]);
   useEffect(() => () => send.current("leave"), []);
   useEffect(() => {
     if (!collection) onClose();
@@ -108,9 +127,11 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
           <button onClick={onClose} aria-label={en ? "Close" : "닫기"}>×</button>
         </header>
         <nav>
-          <button aria-pressed={!wall} onClick={() => setWall(false)}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
-          <button aria-pressed={wall} onClick={() => setWall(true)}>{en ? "Set wall" : "세트 벽"}</button>
+          <button aria-pressed={!wall && !photo} onClick={() => { setPhoto(false); setWall(false); }}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
+          <button aria-pressed={wall && !photo} onClick={() => { setPhoto(false); setWall(true); }}>{en ? "Set wall" : "세트 벽"}</button>
+          {hasPhoto && <button aria-pressed={photo} onClick={() => setPhoto(true)}>{en ? "Photo" : "사진 벽"}</button>}
         </nav>
+        {photo ? <p>{en ? "Choose another photo from the album in Photo Mode." : "사진 모드의 사진첩에서 다른 사진으로 바꿀 수 있어요."}</p> : <>
         <div className="gallery-scroll">
           {!wall && <div className="gallery-slots">
             {Array.from({ length: CAPACITY }, (_, i) => {
@@ -155,6 +176,7 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
           <button disabled={!changed || saving} onClick={() => { setDraft(undefined); setMessage(""); }}>{en ? "Undo" : "되돌리기"}</button>
           <button disabled={!changed || saving} onClick={save}>{saving ? (en ? "Saving…" : "저장 중…") : (en ? "Save display" : "진열 저장")}</button>
         </footer>
+        </>}
       </section>
     </div>
   );

@@ -896,3 +896,24 @@ export function resolveEffectiveCommodoreHat(
   }
   return weatherMode === "snow" ? "santa" : null;
 }
+
+/** 사진 원본은 내려받고 보관용 JPEG만 요청할 때 읽는다. */
+export const WORLD_ALBUM_PATH = "/api/v1/the-world/photos" as const;
+export const WORLD_ALBUM_LIMIT = 24;
+export const WORLD_PHOTO_MISSIONS = ["maple", "harbor", "campfire"] as const;
+export type WorldPhotoMission = (typeof WORLD_PHOTO_MISSIONS)[number];
+export interface WorldPhoto {
+  readonly id: string;
+  readonly at: number;
+  readonly place: string;
+  readonly missions: readonly WorldPhotoMission[];
+}
+export interface WorldAlbum {
+  readonly photos: readonly WorldPhoto[];
+  readonly exhibited: string | null;
+  readonly completed: readonly WorldPhotoMission[];
+}
+export type WorldAlbumAction =
+  | { readonly kind: "save"; readonly jpeg: string; readonly place: string; readonly missions: readonly WorldPhotoMission[] }
+  | { readonly kind: "hang"; readonly id: string | null }
+  | { readonly kind: "remove"; readonly id: string };

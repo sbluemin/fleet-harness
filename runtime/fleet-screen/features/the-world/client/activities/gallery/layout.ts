@@ -27,6 +27,7 @@ export function firstPage(owned: readonly string[]) {
 
 export interface GalleryView {
   readonly wall: boolean;
+  readonly photo?: boolean;
   readonly page: number;
   readonly exhibits: readonly string[];
   readonly aspect: number;

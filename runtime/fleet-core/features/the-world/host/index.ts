@@ -1,3 +1,5 @@
+import { WORLD_ALBUM_PATH } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { albumRoute, type AlbumPaths } from "./album.js";
 import { pipeline } from "node:stream/promises";
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
@@ -109,6 +111,7 @@ export const THE_WORLD_ASSETS_API_CATALOG: readonly ApiCatalogEntry[] = [
 export interface TheWorldFeatureDeps {
   /** Console 데이터 디렉터리(`<consoleDataDir>/the-world/state.json` 영속화용). */
   readonly consoleDataDir?: string;
+  readonly album?: AlbumPaths;
   /** 실시간 동기화 이벤트 버스(`the-world` 채널 방송용). */
   readonly events?: EventPort;
   readonly now?: () => number;
@@ -421,6 +424,16 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       handler: handleState,
       catalog: THE_WORLD_STATE_API_CATALOG,
     });
+  }
+  if (deps.album) {
+    routes.push({ path: WORLD_ALBUM_PATH, handler: albumRoute(deps, deps.album), catalog: [
+      { method: "GET", path: WORLD_ALBUM_PATH, summary: "Read the World album or a saved photograph.",
+        category: "The World", gate: "origin-strict", transport: "http" },
+      { method: "POST", path: WORLD_ALBUM_PATH, summary: "Save or exhibit a photograph in the World album.",
+        category: "The World", gate: "origin-write", transport: "http" },
+      { method: "DELETE", path: WORLD_ALBUM_PATH, summary: "Permanently remove a photograph from the World album.",
+        category: "The World", gate: "origin-write", transport: "http" },
+    ] });
   }
   if (assetStore) {
     routes.push({ path: THE_WORLD_ASSETS_PATH, handler: handleAssets, catalog: THE_WORLD_ASSETS_API_CATALOG });

@@ -1,3 +1,4 @@
+import { framedSubjects } from "./photo-missions.js";
 import { createPlaceOcclusionTest, type PlaceAnchor, type PlaceProjection } from "./place-projection.js";
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
 import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, ROUNDTABLE_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
@@ -532,6 +533,7 @@ export interface WorldRuntimeHandle {
   ): void;
   triggerPhotoGroupPose(): void;
   triggerAdmiralEmote(emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit"): void;
+  photoMissions(): ReturnType<typeof framedSubjects>;
   captureSnapshotDataUrl(): string | null;
   /** 지금 장면을 한 장 그려 돌려준다. 첫 프레임 전이거나 그릴 수 없으면 null. */
   captureFrame(): HTMLCanvasElement | null;
@@ -6871,6 +6873,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         return null;
       }
     },
+    photoMissions: () => framedSubjects(camera, meadow.getGroundHeight),
     captureSnapshotDataUrl() {
       if (disposed || contextLost || rendererDisposedForContextLoss) return null;
       try {

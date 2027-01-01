@@ -143,7 +143,7 @@ import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
 import { createConsoleDataPaths } from "./paths.js";
 import { createConsoleFailureLog } from "./failure-log.js";
 import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js";
-import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
+import { CONSOLE_DATA_DIRECTORIES, worldPhotoFile } from "@fleet-console/protocol/lifecycle/console-data";
 import { SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { FLEET_SIDEBAR_PATH } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { upgradeConsoleData } from "./data-upgrade.js";
@@ -3756,6 +3756,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       let knownTheWorldTheaterPaths = collectTheWorldTheaterPaths();
       const theWorldFeature = createTheWorldFeature({
         consoleDataDir: durablePaths.dir,
+        album: {
+          index: durablePaths.file("worldAlbum"),
+          photo: id => path.join(durablePaths.dir, worldPhotoFile(id)),
+        },
         events: consoleFeaturePorts.events,
         listCommodoreTheaters: (commodoreId) => {
           if (!ownership) return [];

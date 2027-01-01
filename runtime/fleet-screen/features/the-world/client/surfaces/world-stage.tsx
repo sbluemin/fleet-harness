@@ -268,6 +268,7 @@ import { CollectionClueContext } from "./world-collection-clue.js";
 import { useCollectionClue } from "./use-collection-clue.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
 import { guardDrawerDraft, WorldPanelModal } from "./world-panel-modal.js";
+import { GALLERY_SITE } from "../activities/gallery/site.js";
 import { WorldPhotoStudio } from "./world-photo-studio.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRoutineBoardModal } from "./world-routine-board.js";
@@ -8236,6 +8237,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             />
           ) : null}
           <WorldPhotoStudio
+            key={stageServer?.id}
+            missions={() => runtimeRef.current?.photoMissions() ?? []}
             open={store.photoMode}
             locale={locale}
             snapshotPreview={store.photoSnapshotPreview}
@@ -8250,6 +8253,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onChangeWeatherMode={handleSelectWeather}
             onGroupPose={handlePhotoGroupPose}
             onCapture={handlePhotoCapture}
+            onVisitGallery={() => {
+              handlePhotoExit();
+              handleWarpTo(GALLERY_SITE.approach.x, GALLERY_SITE.approach.z,
+                locale === "en" ? "Gallery" : "소품 전시관",
+                { exactLanding: true, lookAtX: GALLERY_SITE.door.x, lookAtZ: GALLERY_SITE.door.z });
+            }}
             onExit={handlePhotoExit}
             onStatusBanner={pushToast}
           />

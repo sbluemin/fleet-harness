@@ -9,6 +9,7 @@ import { ACTOR_HEADER, AGENT_ACTOR, COMMAND_TRUST_IS_PERSON_ONLY, PERSON_ONLY_ER
  * two meanings. An unlisted write is refused, and `tests/console-use.test.ts` fails until a new route is listed.
  */
 const PERSON_ONLY = `
+  DELETE:the-world/photos
   approvals/answer
   admiral/advance admiral/answer-ask admiral/approval admiral/command admiral/message admiral/message-receipt
   admiral/plan-close admiral/plan-edit admiral/plan-launch admiral/plan-say admiral/plan-undo
@@ -60,7 +61,7 @@ const ALLOWED = `
   objectives/records/*/access objectives/records/*/archive objectives/records/*/restore
   objectives/records/archive/purge-preview objectives/records/archive/purge-undo objectives/records/archive/restore objectives/records/archive/undo
   quota/*/cancel quota/*/refresh quota/*/select settings/global settings/quota
-  the-world/assets the-world/state theaters/chat-file-preview theaters/folder-grants theaters/folder-listings updates/check
+  the-world/assets the-world/state POST:the-world/photos theaters/chat-file-preview theaters/folder-grants theaters/folder-listings updates/check
 `;
 
 const compile = (list: string) => list.trim().split(/\s+/u).map((entry) => {
