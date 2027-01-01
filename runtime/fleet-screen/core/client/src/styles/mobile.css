@@ -163,7 +163,7 @@
 :root[data-view-mode="mobile"] {
   --m-fade-down: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 80%, transparent) 0, color-mix(in srgb, var(--m-bg) 52%, transparent) 30px, color-mix(in srgb, var(--m-bg) 20%, transparent) 58px, transparent 84px);
   --m-bottom-fade-tail: 28px;
-  --m-fade-up: linear-gradient(to bottom, transparent 0, color-mix(in srgb, var(--m-bg) 26%, transparent) 12px, color-mix(in srgb, var(--m-bg) 72%, transparent) 26px, var(--m-bg) 40px);
+  --m-fade-up: linear-gradient(to top, var(--m-bg) 0, var(--m-bg) var(--m-safe-bottom, 0px), color-mix(in srgb, var(--m-bg) 40%, transparent) calc(var(--m-safe-bottom, 0px) + 28px), color-mix(in srgb, var(--m-bg) 12%, transparent) calc(var(--m-safe-bottom, 0px) + 54px), transparent 100%);
   --m-fade-top: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 52%, transparent) calc(var(--m-safe-top, 0px) + 30px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 58px), transparent calc(var(--m-safe-top, 0px) + 84px));
   --m-fade-top-portrait-h: calc(var(--m-safe-top, 0px) + 132px);
   --m-fade-top-portrait: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 56%, transparent) calc(var(--m-safe-top, 0px) + 48px), color-mix(in srgb, var(--m-bg) 22%, transparent) calc(var(--m-safe-top, 0px) + 96px), transparent calc(var(--m-safe-top, 0px) + 132px));
@@ -1583,9 +1583,24 @@ html[data-view-mode="mobile"] .app-toast-action {
 /* 폰의 입력 원은 기존 엄지 크기와 글리프를 유지한다. */
 :root[data-view-mode="mobile"] .fc-composer-capsule { --fc-composer-circle: 34px; }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-circle svg { width: 16px; height: 16px; }
-/* 떠 있는 입력 캡슐은 비활성이어도 면이 불투명하다 — 뒤로 흐르는 본문이 비치지 않게 면은 그대로 두고 안의 내용만 흐리게 한다. */
+/* 떠 있는 입력 캡슐은 비활성이어도 캡슐 면의 투명도를 중복으로 낮추지 않고 안의 내용만 흐리게 한다. */
 :root[data-view-mode="mobile"] .fc-composer-capsule.is-disabled { opacity: 1; }
 :root[data-view-mode="mobile"] .fc-composer-capsule.is-disabled > * { opacity: var(--control-disabled-opacity); }
+/* 휴대폰 입력창 면: 키보드가 내려가 있을 때는 반투명 + 뒤 흐림으로 본문이 은은하게 비치고,
+   실제 소프트 키보드가 올라오면([data-mobile-soft-keyboard]) 불투명 면으로 바뀐다. */
+:root[data-view-mode="mobile"] {
+  --m-composer-surface: color-mix(in srgb, var(--m-surface) 76%, transparent);
+  --m-composer-blur: blur(18px) saturate(1.35);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-view-mode="mobile"] {
+    --m-composer-surface: color-mix(in srgb, var(--m-surface) 96%, transparent);
+  }
+}
+:root[data-view-mode="mobile"][data-mobile-soft-keyboard] {
+  --m-composer-surface: var(--m-surface);
+  --m-composer-blur: none;
+}
 /* 추가·입력·보내기를 하나의 떠 있는 캡슐에 둔다. 첨부나 여러 줄 입력은 위로 자란다. */
 :root[data-view-mode="mobile"] .fc-composer-capsule {
   --fc-composer-outer: calc(var(--fc-composer-circle) + 16px);
@@ -1603,8 +1618,15 @@ html[data-view-mode="mobile"] .app-toast-action {
   z-index: -1;
   border: 1px solid var(--m-hairline-strong);
   border-radius: inherit;
-  background: var(--m-surface);
-  transition: border-color var(--duration-fast);
+  background-color: var(--m-composer-surface);
+  backdrop-filter: var(--m-composer-blur);
+  -webkit-backdrop-filter: var(--m-composer-blur);
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-view-mode="mobile"] .fc-composer-capsule::before {
+    transition: none;
+  }
 }
 :root[data-view-mode="mobile"] .fc-composer-capsule:focus-within::before { border-color: var(--hairline-strong); }
 :root[data-view-mode="mobile"] .fc-composer-capsule.is-dragover::before { border-color: var(--brass); }
