@@ -61,10 +61,17 @@
   aspect-ratio: 1;
   position: relative;
   margin: -18px 0 16px;
+}
+.the-world-supply-art::before, .the-world-supply-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.the-world-supply-art::before {
   background: url("../../../../assets/icons/supply-crate.webp") no-repeat left center / 1100% 100%;
   filter: drop-shadow(0 10px 6px rgb(0 0 0 / 16%));
 }
-.the-world-supply-art[data-open=true] { background-position: right center; }
+.the-world-supply-art[data-open=true]::before { background-position: right center; }
 .the-world-supply-hero strong { font-size: var(--t-lg); }
 .the-world-supply-totals {
   display: grid;
@@ -131,6 +138,13 @@
 }
 .the-world-supply footer button { padding: 10px 22px; background: var(--world-read-chip, var(--surface-glass)); }
 .the-world-supply footer .is-primary { color: var(--world-ink-teal, var(--positive)); background: var(--world-read-bubble-mine-bg, var(--wash-selected)); }
+.the-world-supply-summary {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 @keyframes world-supply-lift {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -140,14 +154,99 @@
   from { background-position: left center; }
   to { background-position: right center; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .the-world-supply[data-reduced=false] .the-world-supply-art[data-open=true] {
-    animation: world-supply-open 400ms steps(10) both;
-  }
-  .the-world-supply[data-reduced=false] .the-world-supply-list[role=status] {
-    animation: world-supply-lift 240ms 200ms ease-out both;
-  }
+@keyframes world-supply-rattle {
+  0%, 30%, 62% { transform: none; }
+  8% { transform: translate(-3px, -4px) rotate(-6deg); }
+  21% { transform: translate(3px, -1px) rotate(5deg); }
+  41% { transform: translate(5px, -8px) rotate(10deg); }
+  54% { transform: translate(-5px, -3px) rotate(-9deg); }
+  73% { transform: translate(-6px, -10px) rotate(-13deg); }
+  85% { transform: translate(6px, -3px) rotate(10deg); }
+  100% { transform: scale(1.09, .86); }
 }
+@keyframes world-supply-leak {
+  from { opacity: .15; transform: rotate(7deg) scaleX(.3); }
+  to { opacity: 1; transform: rotate(7deg) scaleX(1); }
+}
+@keyframes world-supply-flash {
+  0% { transform: scale(.12); opacity: 0; }
+  25% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1.25) rotate(12deg); opacity: 0; }
+}
+@keyframes world-supply-star {
+  0% { transform: translateY(0) scale(0); opacity: 0; }
+  32% { opacity: 1; }
+  60% { transform: translateY(var(--travel)) scale(1.15) rotate(80deg); opacity: 1; }
+  100% { transform: translateY(calc(1.22 * var(--travel))) scale(0) rotate(145deg); opacity: 0; }
+}
+.the-world-supply[data-opening] {
+  --shine: var(--world-night-ink-gold);
+  --edge: var(--world-day-ink-amber);
+  cursor: pointer;
+}
+.the-world-supply[data-opening] footer { justify-content: center; }
+.the-world-supply[data-opening] .the-world-supply-body { overflow: hidden; }
+.the-world-supply[data-opening=reveal] .the-world-supply-list { overflow: visible; min-height: 0; }
+.the-world-supply[data-opening=reveal] li > :first-child { position: relative; z-index: 2; }
+.the-world-supply[data-opening=rattle] .the-world-supply-art {
+  transform-origin: 50% 83%;
+  animation: world-supply-rattle 450ms ease-in-out infinite;
+}
+.the-world-supply[data-opening=rattle] .the-world-supply-art::after {
+  inset: 58% 30% 39% 17%;
+  background: white;
+  box-shadow: 0 0 5px 2px var(--shine), 0 0 12px 4px var(--world-night-warn);
+  animation: world-supply-leak 450ms ease-in-out infinite;
+}
+.the-world-supply[data-opening=reveal] .the-world-supply-art { z-index: 1; }
+.the-world-supply[data-opening=reveal] .the-world-supply-art::before {
+  animation: world-supply-open 300ms steps(10) both;
+}
+.the-world-supply[data-opening=reveal] .the-world-supply-art::after {
+  inset: 18% 2%;
+  background: radial-gradient(ellipse, white 8%, var(--shine) 23%, transparent 68%);
+  animation: world-supply-flash 440ms 90ms ease-out both;
+}
+.the-world-supply[data-opening=reveal] .the-world-supply-hero > :not(.the-world-supply-art),
+.the-world-supply[data-opening=reveal] :is(h3, li > :not(:first-child), .the-world-supply-dust) {
+  animation: world-supply-lift 215ms 865ms ease-out both;
+}
+.the-world-supply-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.the-world-supply-burst::before, .the-world-supply-burst::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -90%;
+  background: radial-gradient(circle, white 8%, var(--shine) 24%, color-mix(in oklab, var(--world-night-crest) 48%, transparent) 42%, transparent 66%);
+  animation: world-supply-flash 880ms 65ms ease-out both;
+}
+.the-world-supply-burst::after {
+  inset: -45%;
+  background: repeating-conic-gradient(from 3deg, var(--world-night-warn) 0deg, white 7deg, transparent 8deg 24deg);
+  mask-image: radial-gradient(circle, transparent 5%, black 24%, transparent 68%);
+  animation-duration: 685ms;
+}
+.the-world-supply-burst i {
+  --travel: -575%;
+  position: absolute;
+  inset: 44% 45% 46%;
+  filter: drop-shadow(0 1px 1px var(--edge)) drop-shadow(0 0 4px var(--shine));
+  animation: world-supply-star 750ms ease-out both;
+}
+.the-world-supply-burst i:nth-child(even) { inset: 46% 47% 48%; --travel: -790%; color: var(--world-night-ink-teal); }
+.the-world-supply-burst i:nth-child(6n) { color: var(--world-night-crest); }
+.the-world-supply-burst i::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(white 5%, var(--shine) 30%, var(--world-night-warn) 70%);
+  clip-path: polygon(50% 0, 64% 35%, 100% 50%, 64% 65%, 50% 100%, 36% 65%, 0 50%, 36% 35%);
+}
+.the-world-supply-burst i:nth-child(even)::before { background: currentColor; }
 .the-world-root .the-world-supply[data-reduced=true] { animation: none; }
 @container supply (width > 610px) {
   .the-world-supply-list { overflow-y: auto; }
