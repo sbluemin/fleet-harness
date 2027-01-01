@@ -16,7 +16,7 @@ For user-facing changes, including fixes, check `.changelog.d/AGENTS.md` and pen
 
 Before the first push, the [path lookup](../../git-worktree/references/create.md#before-the-first-edit) also covers the committed diff. Replace its first line with `git diff --name-only -z --no-renames origin/canary...HEAD |` to include both sides of moves. Apply the root `AGENTS.md` test admission policy to new tests. In [#3359](https://github.com/sbluemin/fleet-harness/pull/3359#discussion_r4937231724), trimming 12 tests to two storage-integrity cases after review cost another commit and CI run.
 
-For `fleet-screen` changes, try `pnpm check:package-boundary` (about 9 seconds on macOS) before running full PR Impact. It catches direct `fetch()` calls, undefined CSS variables and violations of the font-size and border-radius rules.
+For `runtime/` changes, try `pnpm check:boundaries` (about 10 seconds on macOS) before running full PR Impact. It catches conditional hooks, missing `windowsHide: true`, direct `fetch()` calls, undefined CSS variables and violations of the font-size and border-radius rules.
 
 For The World's naval base GLBs, use `const { scene } = await loadNavalModel(url)` from `runtime/fleet-screen/features/the-world/client/engine/regions/naval-base/load-model.ts`. For CSS, use existing theme tokens such as `var(--t-md)` and `var(--radius-md)`.
 

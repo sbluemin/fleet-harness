@@ -11,7 +11,7 @@ For targets other than `canary`, PR Target Guard comments and closes same-reposi
 
 Start where the work is:
 
-- **New change:** [publish](references/publishing.md) the staged scope. Write release notes for user-facing changes, including noticeable fixes to released behavior. Corrections to unreleased features and internal changes need no new note. For `fleet-screen` edits, try the [quick screen check](references/publishing.md#publish-the-actual-diff) before the first push. Check [defaults and resume inputs](references/inputs.md) when the branch or PR already exists.
+- **New change:** [publish](references/publishing.md) the staged scope. Write release notes for user-facing changes, including noticeable fixes to released behavior. Corrections to unreleased features and internal changes need no new note. For `runtime/` edits, try the [Core Boundary checks](references/publishing.md#publish-the-actual-diff) before the first push. Check [defaults and resume inputs](references/inputs.md) when the branch or PR already exists.
 - **Open PR:** [read the review signals](references/review-wait.md). Documentation alone and [completed measured Objective verification](references/review-wait.md#measured-verification-route) skip the wait. Otherwise observe one automatic pass. Read existing findings on every route.
 - **Feedback:** [test the claim](references/judgment.md) against the original job. A reviewer's suggested policy can undo the requested behavior even if all tests pass.
 - **Ready to land:** [check the combined change, merge and clean up](references/merge-and-cleanup.md#compare-the-final-diff). A clean Git merge says nothing about a removed export. Verify required PR checks for this head and use `gh pr merge`, not a direct push to a shared branch.
