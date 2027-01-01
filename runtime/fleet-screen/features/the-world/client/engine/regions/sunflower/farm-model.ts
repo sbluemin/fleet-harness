@@ -96,8 +96,11 @@ function add(
 /** Thin blades take the light of the ground they grow from, like the meadow grass. */
 function liftNormals(geometry: BufferGeometry): void {
   const normal = geometry.getAttribute("normal");
+  const uv = geometry.getAttribute("uv");
   const n = new Vector3();
   for (let i = 0; i < normal.count; i++) {
+    // Verge shares a draw call with the pebbles. Only the plant band needs lifted normals.
+    if (Math.floor((1 - uv.getY(i)) / 100) !== 2) continue;
     n.fromBufferAttribute(normal, i).multiplyScalar(0.3);
     n.y = Math.abs(n.y) + 0.8;
     n.normalize();
