@@ -200,7 +200,6 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
     return t("objectives.members.idle");
   };
 
-  const commanderBrief = t(objective.executionMode === "solo" ? "objectives.commander.soloBrief" : "objectives.commander.brief");
   const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
   const commanderState = objectiveRecordOwnState(objective.id);
   const commanderHasSession = objective.commander.started || objective.hasSession === true;
@@ -216,11 +215,10 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
   return <div data-person-only="" ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}`}>
     <div id="objectives-sec-members">
     <div className="objectives-member-slot">
-      <div className="objectives-member is-commander" {...(readOnly ? { "data-toolbar-tip": "", "data-tip": commanderBrief } : {})}>
+      <div className="objectives-member is-commander">
           <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} />
         <div className="objectives-member-body">
           <span className="objectives-member-name"><span className="objectives-member-role-fit">{t("objectives.commander.title")}</span></span>
-          {readOnly ? <span className="objectives-sr">{commanderBrief}</span> : <span className="objectives-member-brief">{commanderBrief}</span>}
         </div>
         <div className="objectives-member-meta">
           {commanderHasSession ? <CommanderLaunchControl t={t} commander={objective.commander} state={commanderState} rows={rows} touchable={touchable} onPick={pickCommander} /> : null}
@@ -232,7 +230,6 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
       {commanderHasSession && commanderNext?.failed && commanderNext.cause ? <NextFailureDetails cause={commanderNext.cause} t={t} /> : null}
       {fault?.id === COMMANDER_SLOT_ID && !commanderPicked ? <p className="objectives-member-note is-error" role="alert">{hasLaunchReason(fault.code) ? launchReason(t, fault.code) : t("objectives.toast.failed", { code: fault.code })}</p> : null}
     </div>
-    {objective.members.length === 0 && !readOnly && objective.executionMode !== "solo" ? <p className="objectives-members-empty">{t("objectives.members.empty")}</p> : null}
     {objective.members.map((member, index) => {
       const state = member.sessionName !== null ? objectiveRecordState(member.id) : "closed";
       const launched = memberLaunched(member, objectiveRecordState);
@@ -260,7 +257,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
               </span>
               {member.by === "commander" && !readOnly ? <span className="objectives-member-by">{t("objectives.members.proposed")}</span> : null}
             </span>
-            {readOnly ? (member.brief ? <span className="objectives-sr">{member.brief}</span> : null) : <WrapText key={`brief:${member.brief ?? ""}`} className="objectives-member-brief" label={t("objectives.members.briefAria", { role: member.role })} editLabel={t("objectives.link.edit")} value={member.brief ?? ""} placeholder={readOnly ? "" : touchable ? t("objectives.members.briefPlaceholder") : t("objectives.members.noBrief")} readOnly={!touchable} maxLength={300}
+            {readOnly ? (member.brief ? <span className="objectives-sr">{member.brief}</span> : null) : <WrapText key={`brief:${member.brief ?? ""}`} className="objectives-member-brief" label={t("objectives.members.briefAria", { role: member.role })} editLabel={t("objectives.link.edit")} value={member.brief ?? ""} placeholder={t("objectives.members.briefPlaceholder")} readOnly={!touchable} maxLength={300}
               onCommit={(value) => { if (value !== (member.brief ?? "")) void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { brief: value || null } }); return true; }} />}
           </div>
           <div className="objectives-member-meta">
@@ -278,7 +275,6 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
         <SubagentLines role={member.role} subagents={member.subagents} t={t} />
         {member.failure && !(status === "stopped" && member.failure.error === "cancelled") ? <details data-turn-failure="" className={`objectives-member-note objectives-member-failure${status === "failed" ? " is-error" : ""}`}>
           <summary>{status === "failed" ? noteOf("failure")?.text : t("objectives.members.previousFailure")}</summary>
-          <p>{t("objectives.members.failureData")}</p>
           <pre>{[member.failure.error, member.failure.error_details, member.failure.last_assistant_message].filter((value) => value !== undefined).join("\n")}</pre>
         </details> : status === "failed" ? <p className="objectives-member-note">{t("objectives.members.noReason")}</p> : null}
         {touchable && onRequest && member.sessionName && (status === "failed" || status === "stopped") ?

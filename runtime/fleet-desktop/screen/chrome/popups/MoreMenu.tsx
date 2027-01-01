@@ -159,7 +159,6 @@ export function MoreMenu({
           </span>
           <span className="fc-menu-body">
             <strong>{t(`viewerQuality.${quality}`)}</strong>
-            <span className="fc-help">{t(`viewerQuality.${quality}Help`)}</span>
           </span>
         </button>
       ))}
@@ -502,7 +501,7 @@ export function MoreMenu({
               </button>
             ))}
 
-            {viewportPreset !== "responsive" && activeViewport && (
+            {activeViewport && (
               <>
                 <div className="fc-menu-sep" role="separator" />
                 {(["fit", "actual"] as const).map((displayScale) => (

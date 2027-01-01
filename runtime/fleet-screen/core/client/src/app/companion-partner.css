@@ -138,7 +138,6 @@
 .companion-partner-host .companion-partner > .avatar-context-trigger,
 .companion-partner-side { transition: opacity 160ms var(--ease-glide), box-shadow var(--duration-fast); }
 .companion-partner-host[data-list] :is(.companion-partner > .avatar-context-trigger, .companion-partner-side) { opacity: 0; pointer-events: none; }
-.companion-partner-host[data-list] .avatar-context-hint { display: none; }
 .companion-partner:has(> .avatar-context-trigger[aria-expanded="true"]) .companion-partner-side { opacity: 0; pointer-events: none; }
 
 .companion-partner-flight {

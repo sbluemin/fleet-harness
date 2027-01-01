@@ -66,11 +66,11 @@ function UsageList() {
             <h3 className="quota-m-head">
               <span className={`quota-m-mark quota-provider__mark quota-provider__mark--${id}`} aria-hidden="true">{providerGlyph(id)}</span>
               <span className="quota-m-head-name">{name}</span>
-              {accounts ? (
+              {accounts && accounts.rows.length > 1 ? (
                 <span className="quota-m-plan">
-                  {t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}
+                  {t("quota.accounts.shortCount", { n: accounts.rows.length })}
                 </span>
-              ) : provider.plan ? (
+              ) : !accounts && provider.plan ? (
                 <span className="quota-m-plan">{displayPlanName(id, provider.plan)}</span>
               ) : null}
             </h3>
@@ -231,7 +231,7 @@ function AccountList({ provider, accounts, now, locale, t }: {
                   {t("quota.login.action.again")}
                 </button>
               ) : selected ? (
-                <span className="quota-m-using"><span aria-hidden="true">✓</span> {t("quota.accounts.using")}</span>
+                accounts.rows.length > 1 ? <span className="quota-m-using"><span aria-hidden="true">✓</span> {t("quota.accounts.using")}</span> : null
               ) : (
                 <button
                   type="button"

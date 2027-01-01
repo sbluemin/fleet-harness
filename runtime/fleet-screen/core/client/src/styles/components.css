@@ -5990,13 +5990,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .objective-search-result.is-danger:hover { background: var(--wash-hover); }
 .objective-search-result.is-danger.is-active { background: var(--wash-selected); }
 
-.objective-search-undoable {
-  flex: none;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-}
-
 .objective-search-shortcut {
   display: inline-flex;
   flex: none;
@@ -10316,11 +10309,6 @@ button.fc-inline-ref:focus-visible {
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
 }
-.archive-retention-current {
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  font-variant-numeric: tabular-nums;
-}
 .archive-retention-presets {
   display: flex;
   flex-wrap: wrap;
@@ -10398,25 +10386,6 @@ button.fc-inline-ref:focus-visible {
   color: var(--text-secondary);
   font-size: var(--t-xs);
 }
-.archive-retention-quick {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: auto;
-}
-.archive-retention-quick-chip {
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
-}
-.archive-retention-quick-chip:hover:not(:disabled),
 .archive-retention-cancel:hover:not([aria-disabled]) {
   color: var(--text-primary);
   background: var(--wash-hover);

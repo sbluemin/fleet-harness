@@ -277,9 +277,9 @@ describe("P3 popup-layer migration (whatsnew, link-open-card, feature-cards, fle
       const headPress = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
       act(() => { glanceDialog!.querySelector(".glance-head")!.dispatchEvent(headPress); });
       expect(headPress.defaultPrevented).toBe(false);
-      const countBefore = glanceDialog!.querySelector(".glance-count")!.textContent;
+      const activeBefore = glanceDialog!.querySelector(".glance-seg[aria-current='step']")!.getAttribute("aria-label");
       act(() => { glanceDialog!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
-      expect(glanceDialog!.querySelector(".glance-count")!.textContent).not.toBe(countBefore);
+      expect(glanceDialog!.querySelector(".glance-seg[aria-current='step']")!.getAttribute("aria-label")).not.toBe(activeBefore);
 
       pressEscape();
       expect(closeGlance).toHaveBeenCalledTimes(1);

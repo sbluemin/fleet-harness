@@ -20,7 +20,7 @@ export function createTheaterSettingsInboxSection({ icon }: { readonly icon: The
     // 표식은 합성 쪽이 넘긴다(사이드바 Theater 머리와 같은 모노그램) — 이 feature 는 다른 feature 를 가져오지 않는다.
     icon,
     pages: [
-      { id: THEATER_MEMBERSHIP_PAGE_ID, title: (language) => getT(language)("theaterInbox.theaters.page"), applies: (language) => getT(language)("theaterInbox.theaters.applies") },
+      { id: THEATER_MEMBERSHIP_PAGE_ID, title: (language) => getT(language)("theaterInbox.theaters.page") },
     ],
     read: (_theater, language) => {
       const cached = sectionStates.get(language);

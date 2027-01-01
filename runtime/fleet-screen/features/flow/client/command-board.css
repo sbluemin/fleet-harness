@@ -687,6 +687,10 @@
   gap: 6px;
 }
 
+.command-board-active-entry:first-child > .command-board-active-sep {
+  display: none;
+}
+
 .command-board-active-sep {
   font-size: var(--t-xs);
   color: var(--text-tertiary);
@@ -3188,12 +3192,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-
-.command-board-modal-eyebrow {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-secondary);
 }
 
 .command-board-modal-title {

@@ -251,8 +251,7 @@
   background: var(--m-selected);
   border-color: var(--m-hairline-strong);
 }
-.mobile-more-rail-row:disabled,
-.mobile-more-rail-row.is-dim {
+.mobile-more-rail-row:disabled {
   opacity: 0.48;
 }
 .mobile-more-rail-row-icon {

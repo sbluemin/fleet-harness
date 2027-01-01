@@ -46,7 +46,7 @@ import { admiralAccent } from "./admiral-accent.js";
 import { AdmiralGoalLine, AdmiralOperationLine, admiralLineLabel, useAdmiralLines, useOpenOperation, type AdmiralLineLookup } from "./admiral-lines.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { AdmiralComposer, AdmiralComposerNotices, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
-import { readAdmiralDraft, useAdmiralDraft, useAdmiralDraftLinks } from "./admiral-draft.js";
+import { useAdmiralDraftLinks } from "./admiral-draft.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import {
@@ -447,7 +447,6 @@ export function AdmiralApprovalDeck({
                 <strong>{approval.title}</strong>
                 {approval.description ? <p>{approval.description}</p> : null}
               </div>
-              <span className="admiral-approval-badge">{t("admiral.approval.badge")}</span>
             </header>
             <ul className="admiral-approval-items">
               {approval.items.map((item, idx) => {
@@ -526,7 +525,7 @@ function AdmiralRecallResultBanner({
       ? t("admiral.recall.summaryCancelled", { cancelled })
       : stopped > 0
         ? t("admiral.recall.summaryStopped", { stopped })
-        : t("admiral.recall.summaryNone");
+        : null;
 
   return (
     <div className="admiral-recall-banner" role="status" data-testid="admiral-recall-result">
@@ -541,7 +540,7 @@ function AdmiralRecallResultBanner({
           ×
         </button>
       </div>
-      <p className="admiral-recall-summary">{summaryText}</p>
+      {summaryText ? <p className="admiral-recall-summary">{summaryText}</p> : null}
       {posted.length > 0 ? (
         <p className="admiral-recall-posted">{t("admiral.recall.posted", { names: posted.join(", ") })}</p>
       ) : null}
@@ -613,13 +612,6 @@ function AdmiralClearButton({
   );
 }
 
-/** 예시로 바꾸기 전에 보여 주는, 지금 쓰던 글. */
-function AdmiralDraftPreview() {
-  const { value } = useAdmiralDraft();
-  let index = 0;
-  return <p>{value.text.replaceAll(CONVERSATION_REFERENCE_MARK, () => value.references[index++]?.title ?? "")}</p>;
-}
-
 /** 퀵 입력에서는 질문과 입력창을 한 번에 맞바꾸고, 두 상태의 실제 높이 사이만 움직인다. */
 function useQuickQuestionMotion(dock: RefObject<HTMLElement | null>, quick: boolean, expandedKey: string | null): void {
   const height = useRef(0);
@@ -675,7 +667,7 @@ function ConversationBody({ language, directAsks, composerOnly = false, compact 
   const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
-  const { draft, sending: draftSending, report: linkedReport } = useAdmiralDraftLinks();
+  const { sending: draftSending, report: linkedReport } = useAdmiralDraftLinks();
   const sending = snap.sending || draftSending;
   const composer = useAdmiralComposer(language);
   const { inputRef } = composer;
@@ -1009,36 +1001,6 @@ function ConversationBody({ language, directAsks, composerOnly = false, compact 
     fillAdmiralComposerDraft(text);
   }, []);
 
-  const promptDialog = useRef<HTMLDialogElement>(null);
-  const [choice, setChoice] = useState<{ draft: typeof draft; prompt: string } | null>(null);
-  const pendingPrompt = choice?.draft === draft ? choice.prompt : null;
-  useEffect(() => {
-    if (pendingPrompt && !sending) promptDialog.current?.showModal();
-    else setChoice(null);
-  }, [pendingPrompt, sending]);
-
-  const applyPrompt = useCallback((prompt: string, prepend: boolean) => {
-    const current = draft.read();
-    if (current.sending || draft !== readAdmiralDraft()) return;
-    promptDialog.current?.close();
-    draft.set(prepend
-      ? { text: prompt.trimEnd() + "\n" + current.text, references: current.references }
-      : { text: prompt, references: [] });
-    draft.attachments.clearNotice();
-    inputRef.current?.focus({ preventScroll: true });
-  }, [draft, inputRef]);
-
-  const handleSelectWelcomePrompt = useCallback(async (prompt: string) => {
-    if (sending) return;
-    // 조합 중에는 화면의 마지막 글자가 아직 초안에 없을 수 있다.
-    await draft.compositionSettled();
-    if (!inputRef.current || draft !== readAdmiralDraft() || draft.read().sending) return;
-    inputRef.current.flush();
-    const safeText = prompt.replaceAll(CONVERSATION_REFERENCE_MARK, "");
-    if (draft.read().text.length > 0) setChoice({ draft, prompt: safeText });
-    else applyPrompt(safeText, false);
-  }, [applyPrompt, draft, inputRef, sending]);
-
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
 
@@ -1115,20 +1077,6 @@ function ConversationBody({ language, directAsks, composerOnly = false, compact 
       data-compact={compact || undefined}
       data-testid="admiral-shell"
     >
-      {pendingPrompt && !sending ? (
-        <dialog className="admiral-prompt-dialog" ref={promptDialog} aria-label={t("admiral.welcome.choose")} onClose={() => setChoice(null)}>
-          <header>
-            <strong>{t("admiral.welcome.choose")}</strong>
-            <button type="button" onClick={() => promptDialog.current?.close()}>{t("admiral.welcome.cancel")}</button>
-          </header>
-          <div>{t("admiral.welcome.draft")}</div>
-          <AdmiralDraftPreview />
-          <div>{t("admiral.welcome.example")}</div>
-          <p>{pendingPrompt}</p>
-          <button type="button" className="admiral-prompt-insert" onClick={() => applyPrompt(pendingPrompt, true)}>{t("admiral.welcome.prepend")}</button>
-          <button type="button" onClick={() => applyPrompt(pendingPrompt, false)}>{t("admiral.welcome.replace")}</button>
-        </dialog>
-      ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
           <div ref={logRef} className="objectives-commodore-conversation-log" onClick={onLinkClick}>
@@ -1150,7 +1098,6 @@ function ConversationBody({ language, directAsks, composerOnly = false, compact 
                     language={language}
                     starState={starState}
                     attentionTone={starAttentionTone}
-                    onSelectPrompt={handleSelectWelcomePrompt}
                   />
                 )}
                 older={snap.hasMoreTranscript ? {

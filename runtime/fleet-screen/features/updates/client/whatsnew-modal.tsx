@@ -118,6 +118,7 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
   }, [desktopOpen]);
 
   if (!open) return null;
+  const showRefresh = Boolean(state.releaseNotesStale || state.releaseNotesError);
   const handleRefresh = () => {
     void requestReleaseNotes({ force: true, locale });
   };
@@ -270,17 +271,19 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
             </button>
           ) : null}
           {languagePicker}
-          <button
-            type="button"
-            className="whatsnew-sheet-refresh"
-            onClick={handleRefresh}
-            disabled={state.releaseNotesLoading}
-            aria-label={state.releaseNotesLoading ? t("chrome.whatsnew.refreshing") : t("common.refresh")}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15" />
-            </svg>
-          </button>
+          {showRefresh ? (
+            <button
+              type="button"
+              className="whatsnew-sheet-refresh"
+              onClick={handleRefresh}
+              disabled={state.releaseNotesLoading}
+              aria-label={state.releaseNotesLoading ? t("chrome.whatsnew.refreshing") : t("common.refresh")}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15" />
+              </svg>
+            </button>
+          ) : null}
         </div>
         {tabList}
         <div className="whatsnew-sheet-notes" key={`${selectedValue}:${activeTab}`}>{notes}</div>
@@ -322,20 +325,17 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
               </div>
             ) : null}
             {languagePicker}
-            <button type="button" className="whatsnew-refresh" onClick={handleRefresh} disabled={state.releaseNotesLoading}>
-              {state.releaseNotesLoading ? t("chrome.whatsnew.refreshing") : t("common.refresh")}
-            </button>
+            {showRefresh ? (
+              <button type="button" className="whatsnew-refresh" onClick={handleRefresh} disabled={state.releaseNotesLoading}>
+                {state.releaseNotesLoading ? t("chrome.whatsnew.refreshing") : t("common.refresh")}
+              </button>
+            ) : null}
           </div>
           {tabList}
         </header>
         <div className="whatsnew-body" key={`${selectedValue}:${activeTab}`}>
           {notes}
         </div>
-        <footer className="whatsnew-footer">
-          <button type="button" className="whatsnew-done" onClick={closeWhatsNew}>
-            {t("common.close")}
-          </button>
-        </footer>
         </section>
       </div>
     </PopupPortal>
@@ -377,12 +377,7 @@ function ReleaseNoteSectionView({
 }
 
 function ReleaseNoteItemView({ item, contentLanguage }: { readonly item: ReleaseNoteItem; readonly contentLanguage: "en" | "ko" }) {
-  return (
-    <>
-      {item.packageTags.length > 0 ? <span className="whatsnew-package">{item.packageTags.join(" · ")} </span> : null}
-      <span lang={contentLanguage}>{item.text}</span>
-    </>
-  );
+  return <span lang={contentLanguage}>{item.text}</span>;
 }
 
 function releaseNoteKey(version: string, index: number): string {

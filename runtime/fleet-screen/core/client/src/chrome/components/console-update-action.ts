@@ -14,16 +14,16 @@ const messages = new Map<string, CoreMessageKey>([
   ["shell_update_required", "chrome.target.shellRequired"], ["managed_runtime_update_requires_relaunch", "chrome.target.shellRequired"],
   ["target_changed", "chrome.target.changed"], ["registry_unreachable", "chrome.target.registry"],
   ["update_not_available", "chrome.system.version.upToDate"], ["update_already_in_progress", "chrome.system.update.busyTitle"],
-  ["invalid_update_response", "chrome.target.invalid"], ["update_worker_unavailable", "chrome.target.worker"],
+  ["invalid_update_response", "chrome.target.invalid"], ["update_worker_unavailable", "chrome.target.installFailed"],
   ["network_error", "chrome.target.network"], ["console_not_ready", "chrome.system.update.blockedTitle"],
-  ["download_failed", "chrome.system.update.downloadFailedTitle"], ["checksum_mismatch", "chrome.system.update.checksumTitle"],
+  ["download_failed", "chrome.system.update.downloadFailedTitle"], ["checksum_mismatch", "chrome.system.update.downloadFailedTitle"],
   ["version_mismatch", "chrome.target.versionMismatch"], ["result_unconfirmed", "chrome.target.silent"],
   ["install_failed", "chrome.target.installFailed"], ["restart_failed", "chrome.target.restartFailed"],
-  ["handoff_aborted", "chrome.target.handoff"], ["handoff-aborted", "chrome.target.handoff"],
-  ["preflight-failed", "chrome.target.preflight"], ["preflight-timeout", "chrome.target.preflightTimeout"],
-  ["lifecycle-runtime-mismatch", "chrome.target.runtimeMismatch"], ["worker-lost", "chrome.target.workerLost"],
-  ["old-console-unverified", "chrome.target.oldUnverified"], ["old-console-replaced", "chrome.target.oldReplaced"],
-  ["old-console-still-running", "chrome.target.oldRunning"], ["old-console-kill-failed", "chrome.target.oldRunning"],
+  ["handoff_aborted", "chrome.target.installFailed"], ["handoff-aborted", "chrome.target.installFailed"],
+  ["preflight-failed", "chrome.target.installFailed"], ["preflight-timeout", "chrome.target.installFailed"],
+  ["lifecycle-runtime-mismatch", "chrome.target.installFailed"], ["worker-lost", "chrome.target.installFailed"],
+  ["old-console-unverified", "chrome.target.installFailed"], ["old-console-replaced", "chrome.target.installFailed"],
+  ["old-console-still-running", "chrome.target.installFailed"], ["old-console-kill-failed", "chrome.target.installFailed"],
   ["new-console-not-started", "chrome.target.restartFailed"], ["new-console-unhealthy", "chrome.target.restartFailed"],
   ["install-failed", "chrome.target.installFailed"],
 ]);
@@ -47,13 +47,11 @@ export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): stri
   if (error || outcome === "failed" || outcome === "unconfirmed") {
     const reason = outcome === "unconfirmed" ? error ?? "result_unconfirmed" : progress?.reason ?? op?.reason ?? error ?? "unknown";
     if (mode === "legacy" && profile.store.connection.accessPath === "remote" && reason === "preflight-failed" && progress?.failureStage === "preflight") {
-      return `${t("chrome.target.preflight")} · ${t("chrome.target.legacyHelp")}`;
+      return t("chrome.target.legacyHelp");
     }
     const message = messages.get(reason);
-    const detail = reason === "lifecycle-runtime-mismatch" && progress?.failureStage === "preflight" ? t("chrome.target.preflight")
-      : t(message ?? (outcome === "failed" ? "chrome.update.outcomeFailedTitle" : "chrome.target.unknown"));
-    return [detail, progress?.oldConsoleOutcome && t(`chrome.target.ending.${progress.oldConsoleOutcome}`),
-      progress?.endpointChanged && t("chrome.update.addressMoved")].filter(Boolean).join(" · ");
+    const detail = t(message ?? (outcome === "failed" ? "chrome.update.outcomeFailedTitle" : "chrome.target.unknown"));
+    return [detail, progress?.endpointChanged && t("chrome.update.addressMoved")].filter(Boolean).join(" · ");
   }
   if (update.watching) {
     switch (op?.step) {

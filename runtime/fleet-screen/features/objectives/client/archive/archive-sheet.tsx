@@ -28,7 +28,6 @@ const RETENTION_HOUR_MS = 60 * 60 * 1000;
 const EXIT_MOTION_FALLBACK_MS = 180;
 const RETENTION_PRESETS = ["off", "1", "3", "7", "30", "90", "custom"] as const;
 const RETENTION_PRESET_NUMBERS = new Set([1, 3, 7, 30, 90]);
-const RETENTION_QUICK_EXAMPLES = [2, 14, 60, 180] as const;
 type RetentionMode = typeof RETENTION_PRESETS[number];
 type AgeFilter = "all" | "expiring" | "old30";
 
@@ -209,7 +208,6 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   const summary = saving ? t("archive.retention.saving")
     : uncertain ? t("archive.retention.summaryUncertain")
     : saved === null ? t("archive.retention.summaryOff") : t("archive.retention.summaryOn", { days: saved });
-  const currentValueText = saved === null ? t("archive.retention.off") : t("archive.retention.days", { days: saved });
   const isShort = !saving && !uncertain && saved !== null && saved <= 3;
   const isOn = !saving && !uncertain && saved !== null;
   const applyLabel = saving ? t("archive.retention.saving")
@@ -228,7 +226,6 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
           aria-expanded={open}
           aria-controls={panelId}
           aria-disabled={saving || undefined}
-          title={t("archive.retention.helpScope")}
           onClick={() => { if (!saving) { setResult(null); onOpenChange(!open); } }}
         >
           <span className="archive-retention-dot" aria-hidden="true" />
@@ -251,7 +248,6 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
     >
       <div className="archive-retention-panel-head">
         <strong className="archive-retention-label">{t("archive.retention.label")} · {t("archive.retention.scopeAll")}</strong>
-        <span className="archive-retention-current">{t("archive.retention.current", { value: currentValueText })}</span>
       </div>
       <div className="archive-retention-presets" role="group" aria-label={t("archive.retention.choiceAria")}>
         {RETENTION_PRESETS.map((choice) => {
@@ -288,40 +284,21 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
           <label htmlFor={customInputId} className="archive-retention-custom-suffix">{t("archive.retention.customSuffix")}</label>
         </div>
         <span className="archive-retention-custom-hint">{t("archive.retention.customHint")}</span>
-        <div className="archive-retention-quick">
-          {RETENTION_QUICK_EXAMPLES.map((days) => (
-            <button
-              key={days}
-              type="button"
-              className="archive-retention-quick-chip"
-              disabled={saving}
-              onClick={() => { setCustomText(String(days)); setConfirmImmediate(false); setResult(null); }}
-            >{t("archive.retention.days", { days })}</button>
-          ))}
-        </div>
       </div> : null}
       {!parsed.valid ? (
         <div className="archive-retention-impact is-danger" role="alert">
           <strong>{t(parsed.errorKey)}</strong>
         </div>
-      ) : draftDays === null ? (
-        <div className="archive-retention-impact is-safe">
-          <span>{t("archive.retention.impactOff")}</span>
-        </div>
       ) : impactUnknown ? (
         <div className="archive-retention-impact is-warn" role="status">
           <span>{t("archive.retention.impactUnknown")}</span>
         </div>
-      ) : expired > 0 ? (
+      ) : draftDays !== null && expired > 0 ? (
         <div className="archive-retention-impact is-danger" role="status">
           <strong>{t("archive.retention.expiredTitle", { count: expired, total: archivedAts.length, days: draftDays })}</strong>
           <span>{t("archive.retention.expiredNow", { count: expired })}</span>
         </div>
-      ) : (
-        <div className="archive-retention-impact is-warn" role="status">
-          <span>{t("archive.retention.impactSafe", { days: draftDays })}</span>
-        </div>
-      )}
+      ) : null}
       {needsConfirm ? (
         <label htmlFor={confirmId} className="archive-retention-confirm">
           <input
@@ -334,12 +311,11 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
           <span>{t("archive.retention.confirmImmediate", { count: expired })}</span>
         </label>
       ) : null}
-      <ul className="archive-retention-help">
-        <li className="is-warning">{t("archive.retention.helpPermanent")}</li>
-        <li>{t("archive.retention.helpScope")}</li>
-        <li>{t("archive.retention.helpAge")}</li>
-        <li>{t("archive.retention.helpOff")}</li>
-      </ul>
+      {mode !== "off" ? (
+        <ul className="archive-retention-help">
+          <li className="is-warning">{t("archive.retention.helpPermanent")}</li>
+        </ul>
+      ) : null}
       <div className="archive-retention-actions">
         <button
           type="button"
@@ -584,7 +560,6 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     && !restoredIds.has(cluster.rootId) && !pendingOf(cluster.rootId) && matchesText(cluster));
   const old = scopedActive.filter((cluster) => cluster.archivedAt < clock - 30 * RETENTION_DAY_MS);
   const expiringCount = !retentionOn ? 0 : scopedActive.filter((cluster) => expiryBadgeOf(cluster.archivedAt, clock, retentionOf(cluster.server)) !== null).length;
-  const selectedOwners = groups.map((group) => ({ label: group.owner.label, count: group.clusters.filter((cluster) => selectedIds.includes(cluster.rootId)).length })).filter((group) => group.count > 0);
   // 자동 정리는 화면의 검색·범위와 무관하게 그 머신의 모든 보관 루트가 대상이다(삭제 보류 중인 묶음은 서버도 건너뛴다).
   const retentionTargets = (snapshot: ObjectiveArchiveSnapshot | null) => (snapshot?.entries ?? [])
     .filter((entry) => !restoredIds.has(entry.objectiveRecord.id) && !pendingOf(entry.objectiveRecord.id)).map((entry) => entry.archivedAt ?? Number.NaN);
@@ -772,7 +747,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const countDisplay = hasFilter ? `${matchingCount} / ${total}` : String(total);
   const selectionOpen = selectedIds.length > 0;
   const selectionPresence = usePresence(selectionOpen);
-  const selectionSummaryText = [t("archive.selected", { count: selectedIds.length }), ...selectedOwners.map((owner) => `${owner.label} ${owner.count}`)].join(" · ");
+  const selectionSummaryText = t("archive.selected", { count: selectedIds.length });
   const lastSelectionRef = useRef({ summary: selectionSummaryText, count: selectedIds.length });
   if (selectionOpen) {
     lastSelectionRef.current = { summary: selectionSummaryText, count: selectedIds.length };
@@ -845,7 +820,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
         {clusters.length === 0 && sections.length === 0 ? <div className="archive-sheet-empty" role="status">
           {loading ? t("archive.loading") : failed ? t("archive.loadFailed") : query.trim() ?
             <p>{t("archive.noMatches", { query })}</p> : ageFilter !== "all" ?
-            <p>{t("archive.noFilterMatches")}</p> : <><strong>{t("archive.emptyTitle")}</strong><p>{t("archive.emptyGuide")}</p><p>{t("archive.emptyDormant")}</p></>}
+            <p>{t("archive.noFilterMatches")}</p> : <><strong>{t("archive.emptyTitle")}</strong><p>{t("archive.emptyGuide")}</p></>}
         </div> : null}
         <div>
           {visibleGroups.map(({ owner, clusters: ownedClusters, count, showTheater }) => <section key={owner.commodoreId} className="archive-sheet-commodore" aria-labelledby={`archive-sheet-owner-${owner.commodoreId}`}>
@@ -876,7 +851,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
                   <span className="archive-sheet-item-title" title={node.title}><SwarmGlyph mode={cluster.root.executionMode} /><Highlight text={node.title} query={query} /></span>
                   <span className="archive-sheet-item-meta" id={"archive-meta-" + cluster.rootId}>
                     <time title={fullDateFormat.format(archived)}>{day} {timeFormat.format(archived)}</time>
-                    <span title={cluster.members.join(", ")}>{t(cluster.members.length === 1 ? "archive.oneSession" : "archive.sessionCount", { count: cluster.members.length })}</span>
+                    {cluster.members.length > 1 ? <span title={cluster.members.join(", ")}>{t("archive.sessionCount", { count: cluster.members.length })}</span> : null}
                     {theaterLabel ? <span><Highlight text={theaterLabel} query={query} /></span> : null}
                     <MachineChip server={cluster.server} lead />
                     {badge ? <span className={badge.kind === "due" ? "is-due" : "is-soon"}>{badge.kind === "due" ? t("archive.expiryDue") : t("archive.expiryHours", { hours: badge.hours })}</span> : null}

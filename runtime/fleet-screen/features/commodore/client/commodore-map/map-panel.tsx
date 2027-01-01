@@ -8,7 +8,6 @@ import { isDefaultMemoryBranch, memoryBranches, MEMORY_STALE_MS, type MemoryBran
 import type { CommodoreRunStatus, CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   MAP_RECENT_MS,
-  countMapExplicitLinks,
   matchMapQuery,
   type MapDisplayLabels,
   type MapGraph,
@@ -233,9 +232,6 @@ function CommanderSummary({
   commodoreId,
   state,
   entries,
-  graph,
-  fullGraph,
-  facts,
   branchName,
   onSelect,
   onQuickEdit,
@@ -246,39 +242,25 @@ function CommanderSummary({
   onStatusFilter,
 }: Omit<MapPanelProps, "node" | "onClose"> & { readonly compact?: boolean }) {
   const now = Date.now();
-  const statsGraph = fullGraph ?? graph;
   const stale = entries.filter((entry) => isMemoryStale(entry, now)).length;
   const fresh = entries.filter((entry) => isMemoryFresh(entry, now)).length;
-  // 갈래 필터 칩을 골라도 명시 링크 수는 항상 전체 그래프 기준을 유지한다.
-  const links = fullGraph
-    ? fullGraph.edges.filter((edge) => edge.kind === "link").length
-    : countMapExplicitLinks(entries);
-  const objectives = statsGraph.nodes.filter((node) => node.kind === "objective").length;
   const filteredEntries = statusFilter ? entries.filter((entry) => matchesStatusFilter(entry, statusFilter, now)) : entries;
   const branches = memoryBranches(entries);
   const max = Math.max(1, ...branches.map((branch) => filteredEntries.filter((entry) => entry.branch === branch).length));
   const name = (state.alias ?? "").trim() || "commodore";
-  const metaLine = [
-    facts.model,
-    facts.session !== null ? t("commodore.drawer.session", { n: facts.session }) : null,
-    facts.actions !== null ? t("commodore.meta.handled", { n: facts.actions }) : null,
-  ].filter((part) => part !== null).join(" · ");
   const stats: readonly { readonly key: string; readonly label: string; readonly value: number; readonly filter?: MapStatusFilter }[] = [
     { key: "memory", label: t("commodore.map.stat.memory"), value: entries.length },
-    { key: "objectives", label: t("commodore.map.stat.objectives"), value: objectives },
-    { key: "links", label: t("commodore.map.stat.links"), value: links },
     { key: "stale", label: t("commodore.map.stat.stale"), value: stale, filter: "stale" },
     { key: "fresh", label: t("commodore.map.stat.fresh"), value: fresh, filter: "fresh" },
-    { key: "rev", label: t("commodore.map.stat.rev"), value: state.description.rev },
   ];
   const firstDescLine = state.description.text.split("\n")[0] ?? "";
   return (
     <>
       {compact ? (
-        metaLine || onDismiss ? (
+        onDismiss ? (
           <div className="commodore-map-panel-nav">
-            {metaLine ? <div className="commodore-map-panel-meta">{metaLine}</div> : <span />}
-            {onDismiss ? <button type="button" className="commodore-map-icon-btn commodore-map-panel-close" aria-label={t("commodore.map.closePanel")} title={t("commodore.map.closePanel")} onClick={onDismiss}>✕</button> : null}
+            <span />
+            <button type="button" className="commodore-map-icon-btn commodore-map-panel-close" aria-label={t("commodore.map.closePanel")} title={t("commodore.map.closePanel")} onClick={onDismiss}>✕</button>
           </div>
         ) : null
       ) : (
@@ -286,7 +268,6 @@ function CommanderSummary({
           <CommodoreAvatar commodoreId={commodoreId} state="idle" size={52} label="" decorative />
           <div className="commodore-map-soma-copy">
             <h2>{name}</h2>
-            {metaLine ? <div className="commodore-map-panel-meta">{metaLine}</div> : null}
           </div>
           {onDismiss ? <button type="button" className="commodore-map-icon-btn commodore-map-panel-close" aria-label={t("commodore.map.closePanel")} title={t("commodore.map.closePanel")} onClick={onDismiss}>✕</button> : null}
         </div>
@@ -353,14 +334,6 @@ function CommanderSummary({
             );
           })}
         </div>
-      </section>
-      <section className="commodore-map-sec" aria-label={t("commodore.map.summary.tour")}>
-        <h3>{t("commodore.map.summary.tour")}</h3>
-        <ol className="commodore-map-howto">
-          <li>{t("commodore.map.tour.hover")}</li>
-          <li>{t("commodore.map.tour.select")}</li>
-          <li>{t("commodore.map.tour.chips")}</li>
-        </ol>
       </section>
     </>
   );
@@ -524,7 +497,6 @@ function MemoryDetail({
   const visibleShared = showAllShared ? shared : shared.slice(0, SHARED_INITIAL_LIMIT);
   const remainingShared = Math.max(0, shared.length - SHARED_INITIAL_LIMIT);
   const stale = isMemoryStale(entry, now);
-  const fresh = isMemoryFresh(entry, now);
   return (
     <>
       <PanelNav
@@ -541,9 +513,7 @@ function MemoryDetail({
       {entry.description ? <p><MemoryHighlight text={entry.description} query={query} markClassName="commodore-map-search-mark" /></p> : null}
       <div className="commodore-map-panel-meta">
         <span>{t("commodore.memory.updated", { date: memoryDay(entry.updated) })}</span>
-        <span>{t("commodore.memory.verified", { date: memoryDay(entry.verified) })}</span>
         {stale ? <span className="is-stale">● {t("commodore.memory.stale")}</span> : null}
-        {fresh ? <span className="is-fresh">● {t("commodore.map.detail.fresh")}</span> : null}
       </div>
       {onRequestReview ? (
         <div className="commodore-map-panel-actions">
@@ -569,7 +539,7 @@ function MemoryDetail({
           <h3>{t("commodore.memory.sources")}</h3>
           <ul className="commodore-map-lst">
             {entry.sources.map((source) => (
-              <EntryRow key={source.objectiveId} objectiveId={source.objectiveId} t={t} title={source.title} sub={t("commodore.tasks.goals")} branch={null} shape="ring" onOpen={() => onSelect(`obj:${source.objectiveId}`)} />
+              <EntryRow key={source.objectiveId} objectiveId={source.objectiveId} t={t} title={source.title} branch={null} shape="ring" onOpen={() => onSelect(`obj:${source.objectiveId}`)} />
             ))}
           </ul>
         </section>
@@ -620,9 +590,6 @@ function MemoryDetail({
           ) : null}
         </section>
       ) : null}
-      <p className="commodore-map-ref">
-        <MemoryHighlight text={`commodore/memory/${entry.ref}.md`} query={query} markClassName="commodore-map-search-mark" />
-      </p>
     </>
   );
 }
@@ -774,26 +741,19 @@ export function MapPanel({
     );
   } else if (node?.kind === "description") {
     title = t("commodore.description.label");
-    // 편집 조각이 있으면 설명 섹션(개정·눌러 고치기·저장)이 읽기 전용 글을 대신한다 — 제목은 그 섹션 머리가 진다.
+    // 편집 조각이 있으면 설명 섹션(눌러 고치기·저장)이 읽기 전용 글을 대신한다 — 제목은 그 섹션 머리가 진다.
     body = editors ? (
       <>
         <PanelNav trail={[crumbTop, { label: t("commodore.description.label") }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
         {editors.description}
-        <p className="commodore-map-panel-note">{t("commodore.map.detail.descNote")}</p>
       </>
     ) : (
       <>
         <PanelNav trail={[crumbTop, { label: t("commodore.description.label") }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
         <h2>{t("commodore.description.label")}</h2>
-        {state.description.text ? (
-          <div className="commodore-map-panel-meta">
-            <span>{t("commodore.description.rev", { rev: state.description.rev, time: memoryDay(state.description.updatedAt) })}</span>
-          </div>
-        ) : null}
         <section className="commodore-map-sec" aria-label={t("commodore.description.label")}>
           {state.description.text ? <p>{state.description.text}</p> : <p className="commodore-map-panel-lead">{t("commodore.description.placeholder")}</p>}
         </section>
-        <p className="commodore-map-panel-note">{t("commodore.map.detail.descNote")}</p>
       </>
     );
   } else if (node?.kind === "objective" && node.objectiveId) {

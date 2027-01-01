@@ -55,7 +55,6 @@ interface LanguageOption {
 interface ThemeOption {
   readonly id: ThemeId;
   readonly label: string;
-  readonly polarity?: string;
   readonly swatch: readonly [string, string, string];
 }
 
@@ -137,12 +136,11 @@ type T = Translate<CoreMessageKey>;
 
 // 테마는 다크와 라이트 둘뿐이다. 카드의 3톤 스와치는 그 테마의 ground/brass/aurora 시그니처를 미리 보여 준다
 // (콘텐츠 색이라 역할색 규칙과 무관). 데스크톱 대화 중심 화면의 다크는 「대화 다크」 한 벌(theme.css)이라
-// 그 화면에서는 다크 스와치도 그 값을 보여 주고, 아래 줄에 화면 이름을 단다.
+// 그 화면에서는 다크 스와치도 그 값을 보여 준다.
 function buildThemeOptions(t: T, desktop: boolean): readonly ThemeOption[] {
-  const polarity = desktop ? t("settings.theme.conversationLayout") : undefined;
   return [
-    { id: "dark", label: t("settings.theme.group.dark"), polarity, swatch: desktop ? ["oklch(12.9% 0 0)", "oklch(26.9% 0 0)", "oklch(77% 0.085 64)"] : ["oklch(16.5% 0.016 245)", "oklch(80% 0.085 78)", "oklch(77% 0.085 200)"] },
-    { id: "light", label: t("settings.theme.group.light"), polarity, swatch: ["oklch(99.1% 0 0)", "oklch(56% 0.125 82)", "oklch(50% 0.1 210)"] },
+    { id: "dark", label: t("settings.theme.group.dark"), swatch: desktop ? ["oklch(12.9% 0 0)", "oklch(26.9% 0 0)", "oklch(77% 0.085 64)"] : ["oklch(16.5% 0.016 245)", "oklch(80% 0.085 78)", "oklch(77% 0.085 200)"] },
+    { id: "light", label: t("settings.theme.group.light"), swatch: ["oklch(99.1% 0 0)", "oklch(56% 0.125 82)", "oklch(50% 0.1 210)"] },
   ];
 }
 
@@ -481,12 +479,6 @@ export function ThemeCard({
       </h3>
       <div className="appearance-controls">
           <div className="global-settings-row is-stack" data-settings-item="appearance-theme">
-            <div className="global-settings-row-text">
-              <p className="global-settings-resp-title">
-                {t("settings.theme.label")}
-                <SettingsHelp title={t("settings.theme.label")}>{t("settings.theme.help")}</SettingsHelp>
-              </p>
-            </div>
             <div className="theme-grid" role="group" aria-label={t("settings.theme.aria")}>
               {themes.map((theme) => {
                 const isActive = theme.id === activeTheme;
@@ -506,7 +498,6 @@ export function ThemeCard({
                       <span className="theme-card-label">{theme.label}</span>
                       <span className="theme-card-check" aria-hidden="true">{isActive ? <CheckIcon /> : null}</span>
                     </span>
-                    {theme.polarity ? <span className="theme-card-polarity">{theme.polarity}</span> : null}
                   </button>
                 );
               })}
@@ -561,7 +552,6 @@ export function SidebarCard({
           <div className="global-settings-row-text">
             <p className="global-settings-resp-title">
               {t("settings.sidebar.hideCommanders")}
-              <SettingsHelp title={t("settings.sidebar.hideCommanders")}>{t("settings.sidebar.hideCommandersHelp")}</SettingsHelp>
             </p>
           </div>
           <SettingsToggle
@@ -617,7 +607,6 @@ export function AvatarCard({
           <div className="global-settings-row-text">
             <p className="global-settings-resp-title">
               {t("settings.avatar.sidebarCommander")}
-              <SettingsHelp title={t("settings.avatar.sidebarCommander")}>{t("settings.avatar.sidebarCommanderHelp")}</SettingsHelp>
             </p>
           </div>
           <SettingsToggle

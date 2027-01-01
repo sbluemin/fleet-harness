@@ -1100,18 +1100,24 @@ export function TaskforceBody({ id, language, chatWidth, composerPlaceholder, re
     // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관·제독 말은 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
     const showAdmiralRecipients = entry.speaker.kind === "admiral" && entry.mentions.length > 0 && (!state?.members.length || entry.mentions.length < state.members.length);
     const delivery = deliveries.get(entry.seq);
-    const recipients = delivery ? (
-      <div className="taskforce-status-list" role="group" aria-label={t("taskforce.recipients")}>
-        {[...STATUS_KIND_ORDER, undefined].map((kind) => {
+    const targetedPerson = entry.speaker.kind === "person" && entry.mentions.length > 0 && (!state?.members.length || entry.mentions.length < state.members.length);
+    const visibleKinds: readonly (TaskforceMemberStatusKind | undefined)[] = targetedPerson
+      ? [...STATUS_KIND_ORDER, undefined]
+      : ["reviewing", "waiting", "failed"];
+    const statusItems = delivery
+      ? visibleKinds.flatMap((kind) => {
           const ids = delivery.get(kind);
-          if (!ids) return null;
-          return (
-            <span key={kind ?? "sent"} className="taskforce-status-item" data-status={kind}>
-              <span className="taskforce-status-names">{ids.map((id) => memberName(id, language)).join(", ")}</span>
-              {kind ? <span className="taskforce-status-label"> · {t(`taskforce.status.${kind}`)}</span> : null}
-            </span>
-          );
-        })}
+          return ids ? [{ kind, ids }] : [];
+        })
+      : [];
+    const recipients = statusItems.length > 0 ? (
+      <div className="taskforce-status-list" role="group" aria-label={t("taskforce.recipients")}>
+        {statusItems.map(({ kind, ids }) => (
+          <span key={kind ?? "sent"} className="taskforce-status-item" data-status={kind}>
+            <span className="taskforce-status-names">{ids.map((id) => memberName(id, language)).join(", ")}</span>
+            {kind ? <span className="taskforce-status-label"> · {t(`taskforce.status.${kind}`)}</span> : null}
+          </span>
+        ))}
       </div>
     ) : ((owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members)) || showAdmiralRecipients)
       ? <TaskforceRecipients mentions={entry.mentions} language={language} />
@@ -1161,12 +1167,13 @@ export function TaskforceBody({ id, language, chatWidth, composerPlaceholder, re
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
       topSlot={(references, recipientAction, pendingName) => {
         const mentions = taskforceMentions(references, state.members);
-        const names = mentions.length === 0 || mentions.length === state.members.length
+        const targeted = mentions.length > 0 && mentions.length < state.members.length;
+        const names = !targeted
           ? t("taskforce.allRecipients", { count: state.members.length })
           : mentions.map((id) => memberCaption(id, memberName(id, language), state.members, language)).join(", ");
         const prompt = pendingName ? t("taskforce.chooseName", { name: pendingName }) : null;
         return {
-          tray: <TaskforceComposerTray content={{ ...trayContent, recipientAction, recipients: prompt ?? t("taskforce.to", { names }) }} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />,
+          tray: <TaskforceComposerTray content={{ ...trayContent, recipientAction, recipients: prompt ?? (targeted ? t("taskforce.to", { names }) : "") }} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />,
           sendTitle: prompt ?? t("taskforce.sendTo", { names }),
         };
       }}

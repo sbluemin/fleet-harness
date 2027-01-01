@@ -213,7 +213,7 @@ function ConversationSearch({
           <span className="mobile-conv-row-top">
             <span className="mobile-conv-row-title">{name}</span>
             <MachineChip server={server} />
-            <span className="mobile-conv-kind">{t("mobile.search.label.commodore")}</span>
+            {preview ? <span className="mobile-conv-kind">{t("mobile.search.label.commodore")}</span> : null}
           </span>
           <span className="mobile-conv-row-sub">{sub}</span>
         </span>
@@ -327,7 +327,6 @@ function ConversationSearch({
                   <span className="mobile-conv-row-copy">
                     <span className="mobile-conv-row-top">
                       <span className="mobile-conv-row-title"><SwarmGlyph mode={cluster.executionMode} />{cluster.title}</span>
-                      <span className="mobile-conv-kind">{t("mobile.search.label.fresh")}</span>
                     </span>
                     <span className="mobile-conv-row-sub">{[ownerLabel, t("mobile.search.state.fresh")].filter(Boolean).join(" · ")} <MachineChip server={server} /></span>
                   </span>

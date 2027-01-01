@@ -20,13 +20,11 @@
 
 /* ── 본문 ── */
 .cli-runtimes { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.cli-runtimes-checked { font-variant-numeric: tabular-nums; }
-.cli-runtimes-note, .cli-runtimes-remote { margin: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.55; text-wrap: pretty; }
-.cli-runtimes-remote { color: var(--text-tertiary); }
+.cli-runtimes-remote { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); line-height: 1.55; text-wrap: pretty; }
 .cli-runtimes-loading { animation: cli-runtimes-breathe 1.6s var(--ease-soft) infinite alternate; }
 @keyframes cli-runtimes-breathe { from { opacity: 0.55; } to { opacity: 1; } }
 
-.cli-runtimes-list { display: flex; flex-direction: column; margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.cli-runtimes-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .cli-runtime-row { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 16px 2px; }
 .cli-runtime-row + .cli-runtime-row { border-top: 1px solid var(--hairline); }
 .cli-runtime-main { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(150px, auto) minmax(0, auto); align-items: center; gap: 6px 14px; min-width: 0; }
@@ -34,9 +32,7 @@
 .cli-runtime-ident { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .cli-runtime-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
 .cli-runtime-title b { color: var(--text-primary); font-size: var(--t-md); font-weight: var(--weight-bold); }
-.cli-runtime-command { color: var(--text-tertiary); font-family: var(--font-code); font-size: var(--t-xs); }
-.cli-runtime-role { display: flex; flex-direction: column; gap: 1px; margin: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.45; }
-.cli-runtime-role-sub { color: var(--text-tertiary); font-size: var(--t-xs); }
+.cli-runtime-role-sub { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
 
 .cli-runtime-state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; text-align: right; }
 .cli-runtime-version { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-primary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -120,9 +116,6 @@
 :root[data-view-mode="mobile"] .cli-runtime-main { grid-template-columns: auto minmax(0, 1fr); }
 :root[data-view-mode="mobile"] .cli-runtime-state { grid-column: 2; align-items: flex-start; text-align: left; }
 :root[data-view-mode="mobile"] .cli-runtime-actions { grid-column: 2; justify-content: flex-start; }
-/* 폰은 상태와 동작이 위아래로 서므로 상태 점이 이미 말한 「최신」을 되풀이하지 않는다. 방금 끝난 체크만 남긴다. */
-:root[data-view-mode="mobile"] .cli-runtime-latest:not(.is-fresh),
-:root[data-view-mode="mobile"] .cli-runtime-actions:has(> .cli-runtime-latest:only-child:not(.is-fresh)) { display: none; }
 :root[data-view-mode="mobile"] .cli-runtime-toggle:first-child { margin-inline-start: -8px; }
 :root[data-view-mode="mobile"] :is(.cli-runtime-toggle, .cli-runtime-run, .cli-runtime-retry) { border-radius: var(--radius-pill); }
 :root[data-view-mode="mobile"] :is(.cli-runtime-run, .cli-runtime-retry) { padding: 0 18px; }

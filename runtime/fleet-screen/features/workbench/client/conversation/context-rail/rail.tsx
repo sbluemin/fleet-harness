@@ -989,7 +989,7 @@ function ContextBody({ sessionId, measure, footnote, state, t }: {
       <FileDetail sessionId={sessionId} rows={measure.memoryFiles} state={state} t={t} />
       <McpDetail sessionId={sessionId} rows={measure.mcpTools} state={state} t={t} />
       <SkillDetail sessionId={sessionId} rows={measure.skills} state={state} t={t} />
-      <p className="context-rail-foot">{footnote ?? t(hasBreakdown ? "conversation.rail.foot" : "conversation.rail.footTotalOnly")}</p>
+      {footnote ? <p className="context-rail-foot">{footnote}</p> : null}
     </>
   );
 }
@@ -1022,19 +1022,15 @@ function FileDetail({ sessionId, rows, state, t }: { readonly sessionId: string;
   );
 }
 
-type OriginSection = ContextRowOrigin | "other";
-type OriginIconKind = "fleet" | "plugin" | "home" | "account" | "project" | "managed" | "builtin" | "other";
-
 interface ResolvedGroupMeta {
-  readonly section: OriginSection;
   readonly id: string;
   readonly label: string;
   readonly title: string;
   readonly icon: OriginIconKind;
-  readonly hint?: string;
 }
 
-const ORIGIN_SECTION_ORDER: readonly OriginSection[] = ["fleet", "fleet_plugin", "home", "project", "managed", "builtin", "other"];
+type OriginSection = ContextRowOrigin | "other";
+type OriginIconKind = "fleet" | "plugin" | "home" | "account" | "project" | "managed" | "builtin" | "other";
 
 const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-commodore",
@@ -1048,18 +1044,6 @@ const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-models",
 ]);
 
-function originSectionLabel(section: OriginSection, t: Translate): string {
-  switch (section) {
-    case "fleet": return t("conversation.rail.origin.fleet");
-    case "fleet_plugin": return t("conversation.rail.origin.fleet_plugin");
-    case "home": return t("conversation.rail.origin.home");
-    case "project": return t("conversation.rail.origin.project");
-    case "managed": return t("conversation.rail.origin.managed");
-    case "builtin": return t("conversation.rail.origin.builtin");
-    default: return t("conversation.rail.origin.other");
-  }
-}
-
 function originIconOf(section: OriginSection, originKind: ContextRailRow["originKind"]): OriginIconKind {
   if (section === "home") {
     if (originKind === "account") return "account";
@@ -1069,13 +1053,6 @@ function originIconOf(section: OriginSection, originKind: ContextRailRow["origin
   if (section === "fleet_plugin") return "plugin";
   if (section === "other" && originKind === "plugin") return "plugin";
   return section;
-}
-
-function originHintOf(section: OriginSection, originKind: ContextRailRow["originKind"], t: Translate): string | undefined {
-  if (section === "home" && originKind === "plugin") return t("conversation.rail.originHint.homePlugin");
-  if (section === "home" && originKind === "account") return t("conversation.rail.originHint.account");
-  if (section === "project" && originKind === "local") return t("conversation.rail.originHint.local");
-  return undefined;
 }
 
 /** 구버전 저널·서버 폴백용 MCP 서버 표시명 정리(`claude_ai_*`, `plugin_<X>_<X>`). */
@@ -1114,15 +1091,12 @@ function McpDetail({ sessionId, rows, state, t }: { readonly sessionId: string; 
         const section: OriginSection = row.origin ?? fallback.section;
         const originKind = row.originKind ?? fallback.originKind;
         const label = row.groupLabel || fallback.label || "—";
-        const hint = originHintOf(section, originKind, t);
         const title = rawServer && rawServer !== label ? `${label} (${rawServer})` : label;
         return {
-          section,
           id: `${section}:${rawServer || label}`,
           label,
           title,
           icon: originIconOf(section, originKind),
-          ...(hint ? { hint } : {}),
         };
       }}
       rowLabel={(row) => toolLabel(row.name, row.server ?? "")}
@@ -1145,14 +1119,11 @@ function SkillDetail({ sessionId, rows, state, t }: { readonly sessionId: string
       rows={rows}
       groupOf={(row): ResolvedGroupMeta => {
         const { section, originKind, id, label } = resolveSkillGroup(row, t);
-        const hint = originHintOf(section, originKind, t);
         return {
-          section,
           id: `${section}:${id}`,
           label: label || "—",
           title: label || "—",
           icon: originIconOf(section, originKind),
-          ...(hint ? { hint } : {}),
         };
       }}
       rowLabel={(row) => row.name}
@@ -1216,10 +1187,9 @@ function resolveSkillGroup(row: ContextRailRow, t: Translate): { readonly sectio
 }
 
 /**
- * 출처 섹션이 있는 접는 줄 — 머리 줄 아래에 비어 있지 않은 출처 섹션(고정 체계 순, 소계 포함)이 서고,
- * 각 섹션 안에서 묶음(의미 아이콘·이름·토큰·개수)을 접고 편다. 섹션 안의 묶음과 행은 토큰이 큰 순서다.
+ * 접는 상세 목록 — 출처 7분류 중첩 대신 토큰이 큰 순서대로 묶음(서버·스킬 그룹)을 바로 펼친다.
  */
-function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, state, t }: {
+function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, state }: {
   readonly detailKey: string;
   readonly label: string;
   readonly rows: readonly ContextRailRow[];
@@ -1232,64 +1202,46 @@ function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, 
   const server = useMachine();
   const spent = spentRows(rows);
   if (spent.length === 0) return null;
-  const bySection = new Map<OriginSection, Map<string, ResolvedGroupMeta & { rows: ContextRailRow[] }>>();
+  const groupsMap = new Map<string, ResolvedGroupMeta & { rows: ContextRailRow[] }>();
   for (const row of spent) {
     const meta = groupOf(row);
-    let groupsMap = bySection.get(meta.section);
-    if (!groupsMap) { groupsMap = new Map(); bySection.set(meta.section, groupsMap); }
     const held = groupsMap.get(meta.id);
     if (held) held.rows.push(row);
     else groupsMap.set(meta.id, { ...meta, rows: [row] });
   }
-  const sections = ORIGIN_SECTION_ORDER.flatMap((origin) => {
-    const groupsMap = bySection.get(origin);
-    if (!groupsMap || groupsMap.size === 0) return [];
-    const groups = [...groupsMap.values()]
-      .map((group) => ({ ...group, tokens: group.rows.reduce((sum, row) => sum + row.tokens, 0) }))
-      .sort((left, right) => right.tokens - left.tokens);
-    const tokens = groups.reduce((sum, group) => sum + group.tokens, 0);
-    const count = groups.reduce((sum, group) => sum + group.rows.length, 0);
-    return [{ origin, groups, tokens, count }];
-  });
-  const totalTokens = sections.reduce((sum, section) => sum + section.tokens, 0);
+  const groups = [...groupsMap.values()]
+    .map((group) => ({ ...group, tokens: group.rows.reduce((sum, row) => sum + row.tokens, 0) }))
+    .sort((left, right) => right.tokens - left.tokens);
+  const totalTokens = groups.reduce((sum, group) => sum + group.tokens, 0);
   const open = state.details.has(detailKey);
   return (
     <div className="context-rail-detail">
       <DetailHead open={open} label={label} tokens={totalTokens} count={spent.length} onToggle={() => toggleContextDetail(detailKey, server)} />
-      {open ? sections.map((section) => (
-        <div className="context-rail-origin-section" key={section.origin}>
-          <div className="context-rail-origin-head">
-            <span className="context-rail-origin-label">{originSectionLabel(section.origin, t)}</span>
-            <span className="context-rail-origin-sub">{formatTokens(section.tokens)} · {section.count}</span>
+      {open ? groups.map((group) => {
+        const groupKey = `${detailKey}:${group.id}`;
+        const groupOpen = state.details.has(groupKey);
+        return (
+          <div className="context-rail-server" key={group.id}>
+            <button type="button" className="context-rail-detail-head is-server" aria-expanded={groupOpen} onClick={() => toggleContextDetail(groupKey, server)}>
+              <RailChevron open={groupOpen} />
+              <OriginGlyph kind={group.icon} />
+              <span className="context-rail-name" title={group.title}>{group.label}</span>
+              <span className="context-rail-tokens">{formatTokens(group.tokens)}</span>
+              <span className="context-rail-count" title={countTitle(group.rows.length)}>{group.rows.length}</span>
+            </button>
+            {groupOpen ? (
+              <ul className="context-rail-rows is-sub">
+                {group.rows.map((row) => (
+                  <li key={row.name}>
+                    <span className="context-rail-name" title={row.name}>{rowLabel(row)}</span>
+                    <span className="context-rail-tokens">{formatTokens(row.tokens)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
-          {section.groups.map((group) => {
-            const groupKey = `${detailKey}:${group.id}`;
-            const groupOpen = state.details.has(groupKey);
-            return (
-              <div className="context-rail-server" key={group.id}>
-                <button type="button" className="context-rail-detail-head is-server" aria-expanded={groupOpen} onClick={() => toggleContextDetail(groupKey, server)}>
-                  <RailChevron open={groupOpen} />
-                  <OriginGlyph kind={group.icon} />
-                  <span className="context-rail-name" title={group.title}>{group.label}</span>
-                  {group.hint ? <span className="context-rail-origin-hint">{group.hint}</span> : null}
-                  <span className="context-rail-tokens">{formatTokens(group.tokens)}</span>
-                  <span className="context-rail-count" title={countTitle(group.rows.length)}>{group.rows.length}</span>
-                </button>
-                {groupOpen ? (
-                  <ul className="context-rail-rows is-sub">
-                    {group.rows.map((row) => (
-                      <li key={row.name}>
-                        <span className="context-rail-name" title={row.name}>{rowLabel(row)}</span>
-                        <span className="context-rail-tokens">{formatTokens(row.tokens)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      )) : null}
+        );
+      }) : null}
     </div>
   );
 }

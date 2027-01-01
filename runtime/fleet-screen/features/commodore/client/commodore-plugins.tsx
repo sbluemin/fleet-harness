@@ -22,7 +22,7 @@ import { openStageView, useStageViewOpen } from "../../workbench/client/conversa
 import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import { MachineHeading, MachineNeeds, MachineStage } from "../../models/client/components/machine-list.js";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
-import { CUSTOM_MCP_MARKETPLACE, isCustomMcp, marketplaceIconPath, pluginIconPath, splitPluginId, type CustomMcpCheck, type CustomMcpInput, type CustomMcpSaved, type CommodorePluginAuthView, type GlobalPluginReach, type GlobalPluginsView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { CUSTOM_MCP_MARKETPLACE, isCustomMcp, marketplaceIconPath, pluginIconPath, splitPluginId, type CustomMcpCheck, type CustomMcpInput, type CustomMcpSaved, type CommodorePluginAuthView, type GlobalPluginReach, type GlobalPluginsView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { COMMODORE_CHANNEL, postCommodorePlugins, useCommodoreEnabled } from "./commodore-state.js";
 import { loadPluginAuth, serverNeedsAttention, trackPluginAuth, usePluginAuthNeeded, usePluginAuthState } from "./plugin-auth.js";
@@ -311,14 +311,6 @@ function errorWord(t: T, code: string): string {
   return ERROR_CODES.has(code as MarketplaceErrorCode) ? t(`commodore.plugins.error.${code as MarketplaceErrorCode}`) : t("commodore.plugins.error.unknown", { code });
 }
 
-const COMPONENT_KEYS: readonly (readonly [keyof PluginComponents, CommodoreMessageKey])[] = [
-  ["skills", "commodore.plugins.comp.skills"],
-  ["agents", "commodore.plugins.comp.agents"],
-  ["commands", "commodore.plugins.comp.commands"],
-  ["hooks", "commodore.plugins.comp.hooks"],
-  ["mcp", "commodore.plugins.comp.mcp"],
-];
-
 /* ── 머리 타일 ────────────────────────────────────────────────────────── */
 
 /** 이니셜에서 빼는 낱말 — 마켓플레이스·플러그인 이름에 흔해 구별을 주지 못한다. */
@@ -458,8 +450,7 @@ export function GlobalPluginsEntry() {
     <button ref={trigger} type="button" className={`commodore-plugins-nav${open ? " is-active" : ""}`} aria-label={label} aria-current={open ? "page" : undefined} onClick={() => { setTip(null); openStageView(GLOBAL_PLUGINS_STAGE_ID); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
       <svg className="commodore-plugins-nav-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       <span className="commodore-plugins-nav-label">{t("commodore.plugins.global.title")}</span>
-      {many ? (need ? <span className="machine-need-dot" aria-hidden="true" /> : null)
-        : <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>}
+      {many && need ? <span className="machine-need-dot" aria-hidden="true" /> : null}
     </button>
     <PopupPortal open={Boolean(tip)} mode="passive">
       {tip ? <span className="commodore-plugins-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
@@ -533,12 +524,6 @@ function MarketplaceSettings({ onBrowseMarketplace, stage }: {
   );
 }
 
-function updatedWord(at: number): string {
-  const date = new Date(at);
-  const sameDay = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString([], { ...(sameDay ? {} : { month: "short", day: "numeric" }), hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
 type Act = (work: () => Promise<void>) => void;
 
 /** 받는 중 표시 — 도는 고리 + 「받는 중…」. 갱신 요청 비행 중과 서버 동기화 중을 같은 자리에서 말한다. 평상시에는 세우지 않는다. */
@@ -561,9 +546,7 @@ function useMarketplaceControls(t: T, marketplace: MarketplaceView, act: Act, re
     ? <SyncingMark t={t} />
     : !marketplace.enabled
       ? <span>{marketplace.pluginCount === 0 && !marketplace.updatedAt ? t("commodore.marketplaces.offUnsynced") : t("commodore.marketplaces.off", { n: marketplace.pluginCount })}</span>
-      : failed
-        ? <span>{t("commodore.marketplaces.count", { n: marketplace.pluginCount })}</span>
-        : <span>{t("commodore.marketplaces.count", { n: marketplace.pluginCount })}{marketplace.updatedAt ? <> · {t("commodore.marketplaces.updatedAt", { time: updatedWord(marketplace.updatedAt) })}</> : null}</span>;
+      : <span>{t("commodore.marketplaces.count", { n: marketplace.pluginCount })}</span>;
   const confirm = confirming ? (
     <span className="commodore-marketplaces-confirm" role="alert">
       <span>{t("commodore.marketplaces.removeConfirm", { name: marketplace.name })}</span>
@@ -604,14 +587,14 @@ function MarketplaceRow({ t, marketplace, act, refreshing, onRefresh, onBrowse }
   );
 }
 
-/** 출처 표기를 알아본다 — 안내 한 줄용이다. 받을 수 있는지는 서버가 정한다(`invalid_source`). */
-function sourceKind(value: string): { readonly key: CommodoreMessageKey; readonly ref: boolean } | "bad" | null {
+/** 출처 표기를 알아본다 — 브랜치/태그 입력 가능 여부와 형식 오류 판정용이다. 받을 수 있는지는 서버가 정한다(`invalid_source`). */
+function sourceKind(value: string): { readonly ref: boolean } | "bad" | null {
   const source = value.trim();
   if (!source) return null;
-  if (/^(?:[\w.-]+@[\w.-]+:(?!\/\/)|ssh:\/\/[\w.-]+@[\w.-]+\/)\S+$/.test(source)) return { key: "commodore.marketplaces.kind.ssh", ref: true };
-  if (/^https?:\/\/\S+\.json(?:\?\S*)?$/.test(source)) return { key: "commodore.marketplaces.kind.url", ref: false };
-  if (/^https?:\/\/[\w.-]+\/\S+$/.test(source)) return { key: "commodore.marketplaces.kind.https", ref: true };
-  if (/^[\w.-]+\/[\w.-]+(?:@[\w./-]+)?$/.test(source)) return { key: "commodore.marketplaces.kind.github", ref: true };
+  if (/^(?:[\w.-]+@[\w.-]+:(?!\/\/)|ssh:\/\/[\w.-]+@[\w.-]+\/)\S+$/.test(source)) return { ref: true };
+  if (/^https?:\/\/\S+\.json(?:\?\S*)?$/.test(source)) return { ref: false };
+  if (/^https?:\/\/[\w.-]+\/\S+$/.test(source)) return { ref: true };
+  if (/^[\w.-]+\/[\w.-]+(?:@[\w./-]+)?$/.test(source)) return { ref: true };
   return "bad";
 }
 
@@ -640,7 +623,7 @@ function MarketplaceAdd({ t, onCancel }: { readonly t: T; readonly onCancel?: ()
     : state.kind === "failed" ? <span className="commodore-plugins-state is-failed" role="alert">{errorWord(t, state.code)}</span>
       : state.kind === "done" ? <span className="commodore-plugins-state is-done" role="status">{t("commodore.marketplaces.add.done", { name: state.name })}</span>
         : kind === "bad" ? <span className="commodore-plugins-state is-failed">{t("commodore.marketplaces.kind.bad")}</span>
-          : kind ? <span>{t("commodore.marketplaces.kind.detected", { kind: t(kind.key) })}</span> : null;
+          : null;
   return (
     <form className="commodore-marketplaces-add" onSubmit={submit} noValidate>
       <div className="commodore-marketplaces-add-line">
@@ -1506,7 +1489,7 @@ function StageDetailView({
               </button>
             )}
           </div>
-          <p className="commodore-stage-session-note">{t("commodore.plugins.stage.appliesWhen")}</p>
+          {installed || custom ? <p className="commodore-stage-session-note">{t("commodore.plugins.stage.appliesWhen")}</p> : null}
         </div>
       </header>
 
@@ -1616,12 +1599,9 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
 }): ReactNode {
   const t = getT(useConsoleLocale());
-  const ct = useT();
   const machine = useMachine();
   // 폰은 목록에 하는 일(거르기·모두 갱신)을 추가 단추와 한 줄에 모아 탭이 한 줄을 온전히 쓴다.
   const phone = useViewMode().effective === "mobile";
-  const isLead = useFleetLead() === machine;
-  const machineLabel = useShownMachineLabel(machine);
   const { view, error } = useLiveCatalog(true);
   const global = useGlobalPlugins();
   const [openedId, setOpenedId] = useState<string | null>(null);
@@ -1741,7 +1721,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
       entry.marketplace,
       entry.license,
       entry.keywords?.join(" "),
-      ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [key, t(label, { n: entry.components[key] })] : []),
+      ...DETAIL_PARTS.flatMap(([key, label]) => entry.components?.[key] ? [key, t(label)] : []),
     ].some((value) => value?.toLowerCase().includes(needle) ?? false))
   );
 
@@ -1977,9 +1957,6 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
     }
   };
 
-  const lede = machineLabel === null
-    ? t(marketTab ? "commodore.marketplaces.lede" : installedTab ? "commodore.plugins.stage.installedLede" : "commodore.plugins.global.lede")
-    : ct(marketTab ? "chrome.machines.marketplacesLede" : !installedTab ? "chrome.machines.catalogLede" : isLead ? "chrome.machines.installedLede" : "chrome.machines.installedLedeNoAdmiral", { machine: machineLabel });
   const marketCount = view?.marketplaces.length ?? 0;
 
   const entryOf = (pluginId: string): PluginCatalogEntry => {
@@ -2026,7 +2003,12 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
         : null;
     const openKey = `my-open:${pluginId}`;
     const viewKey = `my-view:${pluginId}`;
-    const metadata = custom ? [t("commodore.plugins.custom.source"), customMcpTarget(custom)] : [isCustomMcp(pluginId) ? t("commodore.plugins.custom.source") : entry.marketplace, ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [t(label, { n: entry.components[key] })] : [])];
+    const metadata = custom
+      ? [t("commodore.plugins.custom.source"), customMcpTarget(custom)]
+      : [
+          isCustomMcp(pluginId) ? t("commodore.plugins.custom.source") : entry.marketplace,
+          ...(entry.components?.mcp ? [t("commodore.plugins.stage.typeMcp")] : []),
+        ];
 
     return (
       <article key={pluginId} className="commodore-stage-my-row">
@@ -2132,7 +2114,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
             type="search"
             className="commodore-palette-input"
             value={searchDraft}
-            placeholder={searchLabel ?? t("commodore.plugins.palette.search", { n: total })}
+            placeholder={searchLabel ?? t("commodore.plugins.palette.search")}
             aria-label={searchLabel ?? t("commodore.plugins.palette.searchAria")}
             autoComplete="off"
             spellCheck={false}
@@ -2254,7 +2236,6 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
               <div className="commodore-stage-head-main">
                 {/* 폰은 시트 제목이 화면 이름을 말한다. 읽어 주는 이름만 남긴다. */}
                 <MachineHeading id={headingId} title={t("commodore.plugins.title")} />
-                <p className="commodore-stage-lede">{lede}</p>
               </div>
               {toolbar}
             </header>
@@ -2327,11 +2308,6 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
                               {filtering ? t("commodore.plugins.palette.found", { n: totalMatched }) : t("commodore.marketplaces.count", { n: marketplace.pluginCount })}
                             </span>
                           </h3>
-                          {remaining > 0 ? (
-                            <button type="button" className="commodore-plugins-text" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
-                              {t("commodore.plugins.palette.showAll", { n: totalMatched })}
-                            </button>
-                          ) : null}
                         </div>
                         <div className="commodore-stage-grid">
                           {items.map((entry) => (
@@ -2352,7 +2328,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
                         </div>
                         {remaining > 0 ? (
                           <button type="button" className="commodore-palette-more" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
-                            {t("commodore.plugins.palette.showMore", { marketplace: marketplace.name, n: remaining })}
+                            {t("commodore.plugins.palette.showMore", { n: remaining })}
                           </button>
                         ) : null}
                       </div>

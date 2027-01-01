@@ -18,7 +18,7 @@ import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
-import { bytesLabel, groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
+import { groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
@@ -1235,7 +1235,7 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
             {objective.results.map((entry) => {
               const title = entry.label ?? (entry.kind === "evidence" ? entry.name : entry.kind === "pr" ? `${entry.owner}/${entry.repo} #${entry.number}` : t("objectives.results.artifact.untitled"));
               const sub = entry.kind === "evidence"
-                ? [entry.label ? entry.name : null, bytesLabel(entry.bytes)].filter(Boolean).join(" · ")
+                ? (entry.label ? entry.name : "")
                 : entry.kind === "pr"
                   ? `${entry.owner}/${entry.repo} #${entry.number} · ${t(`objectives.results.pr.${entry.observation.state}`)}`
                   : (entry.note ?? entry.url);
@@ -1271,14 +1271,13 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                 const slash = entry.path.lastIndexOf("/");
                 const name = slash >= 0 ? entry.path.slice(slash + 1) : entry.path;
                 const dir = slash > 0 ? entry.path.slice(0, slash) : "";
-                const meta = [dir || null, bytesLabel(entry.bytes)].filter(Boolean).join(" · ");
                 const isImage = entry.kind === "image";
                 const thumbSrc = isImage ? resolveMedia(sharedFileUrl(objective.id, entry.path)) : null;
                 const body = <>
                   <ArtifactThumb src={thumbSrc} fallback={isImage ? <ImageIcon /> : <ResultsIcon />} />
                   <span className="objectives-m-tx">
                     <span className="objectives-m-row-title">{name}</span>
-                    {meta ? <span className="objectives-m-detail is-mono">{meta}</span> : null}
+                    {dir ? <span className="objectives-m-detail is-mono">{dir}</span> : null}
                   </span>
                 </>;
                 if (!sharedFolderPreviewable(entry)) return (

@@ -476,16 +476,12 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(popupRoot.querySelector("[data-testid='rtui-managed-takeover-callout']")?.textContent).toContain("터미널에서 켠 콘솔이에요");
       expect(popupRoot.querySelector("[data-testid='rtui-action-takeover']")?.textContent).toBe("Desktop 관리로 전환");
 
-      // 6) Busy phases + elapsed timer ticking every second (fake timers).
-      vi.useFakeTimers();
-      const baseNow = new Date("2026-12-11T00:00:10.000Z").getTime();
-      vi.setSystemTime(baseNow);
-
+      // 6) Busy phases show status in one place without duplicate spinners or elapsed timers.
       await act(async () => {
         fake.emitManagedDetails("wsl-ubuntu", makeDetails({
           lifecycle: "stopped",
           phase: "installing",
-          phaseStartedAt: baseNow - 5_000,
+          phaseStartedAt: Date.now() - 5_000,
           revision: 8,
           failure: null,
           takeover: false,
@@ -493,32 +489,30 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
           unmanage: "stop-first",
         }));
       });
-      expect(popupRoot.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("설치 중");
+      // Multi-step installing phase shows progress steps in body without duplicating header spinner.
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-lifecycle']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-progress']")?.textContent).toContain("설치 중");
+      expect(popupRoot.querySelectorAll(".rtui-spin")).toHaveLength(1);
       expect(popupRoot.querySelector("[data-testid='rtui-managed-actions']")).toBeNull();
       // During busy phase, unmanage is disabled WITHOUT stop-first explanation text.
       expect((popupRoot.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement).disabled).toBe(true);
       expect(popupRoot.querySelector("[data-testid='rtui-unmanage-why']")).toBeNull();
-      expect(popupRoot.querySelector("[data-testid='rtui-progress-elapsed']")?.textContent).toBe("경과 0:05");
+      expect(popupRoot.querySelector("[data-testid='rtui-progress-elapsed']")).toBeNull();
 
-      await act(async () => {
-        vi.advanceTimersByTime(1_000);
-      });
-      expect(popupRoot.querySelector("[data-testid='rtui-progress-elapsed']")?.textContent).toBe("경과 0:06");
-
-      // Restarting phase -> single progress row with '재시작 중'.
+      // Restarting phase -> single header spinner with '재시작 중', no duplicate body progress list.
       await act(async () => {
         fake.emitManagedDetails("wsl-ubuntu", makeDetails({
           lifecycle: "running",
           phase: "restarting",
-          phaseStartedAt: baseNow,
+          phaseStartedAt: Date.now(),
           revision: 9,
           actions: [],
           unmanage: "stop-first",
         }));
       });
       expect(popupRoot.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("재시작 중");
-      expect(popupRoot.querySelectorAll("[data-testid='rtui-managed-progress'] li")).toHaveLength(1);
-      vi.useRealTimers();
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-progress']")).toBeNull();
+      expect(popupRoot.querySelectorAll(".rtui-spin")).toHaveLength(1);
 
       // 7) Home console (unmanage: null, loopback on win32 -> Windows tag, no unmanage button).
       fake.setManagedDetails("home", makeDetails({

@@ -448,17 +448,10 @@ export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine
 
 function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
   const t = useT();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [job.step]);
   // 이미 쓰던 콘솔은 확인과 설치를 거치지 않는다.
   const steps = STEPS[job.via].filter((step) => !job.data?.inUse || step === "start" || step === "tunnel")
     .flatMap((step): readonly ServerSetupStep[] => step === "start" && job.data?.choice === "move" ? ["move", "start"] : [step]);
   const at = steps.indexOf(job.step);
-  const seconds = Math.max(0, Math.floor((now - job.stepStartedAt) / 1000));
   return (
     <ol className="add-host-steps">
       {steps.map((step, index) => {
@@ -469,7 +462,6 @@ function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
               {state === "done" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5l3 3 6-7" /></svg> : <i />}
             </span>
             <span>{t(worded(job.via, `screen.addDialog.step.${step}${state === "on" ? ".on" : ""}` as CoreMessageKey))}</span>
-            {state === "on" ? <time>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</time> : null}
             {step === "move" && state === "on" ? <SetupMoveProgress job={job} /> : null}
           </li>
         );

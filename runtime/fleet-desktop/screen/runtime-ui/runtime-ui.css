@@ -189,13 +189,6 @@
   color: var(--text-secondary);
 }
 
-.rtui-progress-elapsed {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  font-size: var(--t-sm);
-}
-
 .rtui-progress-mark {
   width: 18px;
   height: 18px;

@@ -20,7 +20,7 @@ export interface TaskforceTrayContent {
 }
 
 export function taskforceTrayHasContent(content: TaskforceTrayContent): boolean {
-  return content.recipients.length > 0 || content.unread !== null || content.supersede !== null;
+  return content.recipients.length > 0 || Boolean(content.recipientAction) || content.unread !== null || content.supersede !== null;
 }
 
 function prefersReducedMotion(): boolean {

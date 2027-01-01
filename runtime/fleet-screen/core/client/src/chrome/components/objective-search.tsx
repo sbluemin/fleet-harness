@@ -366,7 +366,6 @@ function Palette({
   const activeOptionId = selectedResultKey === undefined ? undefined : resultOptionId(selectedResultKey);
   // 힌트의 조합 표기는 등록부의 현재 값이다 — 재배정이 바뀌면 함께 바뀐다.
   useShortcutOverrides();
-  const undoShortcut = shortcutCommandLabel("console.undo-close");
 
   // 패널 내용 검색은 팔레트가 열려 있고 질의가 있을 때만 — 빈 입력에는 명령 홈만 보인다.
   useEffect(() => {
@@ -951,9 +950,7 @@ function Palette({
           />
         </div>
         <div className="palette-scope">
-          <span>{many
-            ? language === "ko" ? "함대 전체에서 찾아요" : "Searches the whole fleet"
-            : language === "ko" ? "사령관 · 파일 · 명령 · 대화 내용 · 보관함" : "Commodores · Files · Commands · Chats · Archive"}</span>
+          {many ? <span>{language === "ko" ? "함대 전체" : "All machines"}</span> : <span />}
           <button type="button" className="palette-switch" onClick={() => {
             previousFocusRef.current = null;
             closeObjectiveSearch();
@@ -1144,7 +1141,6 @@ function Palette({
                       <strong>{highlightIndices(command.label, row.scored.matchedIndices)}</strong>
                     </span>
                     {command.current ? <span className="objective-search-theater">{t("chrome.objectiveRecordSearch.current")}</span> : null}
-                    {command.undoable ? <span className="objective-search-undoable">{t("chrome.objectiveRecordSearch.undoable", { shortcut: undoShortcut })}</span> : null}
                     {command.shortcut ? <span className="objective-search-shortcut">{chordKeyLabels(resolveShortcutChords(command.shortcut)[0] ?? "").map((key, keyIndex) => <kbd key={`${keyIndex}:${key}`}>{key}</kbd>)}</span> : null}
                   </button>
                 );

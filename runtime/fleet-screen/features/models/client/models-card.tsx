@@ -144,7 +144,7 @@ function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, bu
           <ProviderMark provider={provider.id} />
           <span className="models-codex-heading">
             <span className="models-provider-name">{name} <span aria-hidden="true" className="quota-account-chevron" /></span>
-            <span className="models-transport">{quotaT("quota.accounts.count", { n: accounts.rows.length })}</span>
+            {accounts.rows.length > 1 && <span className="models-transport">{quotaT("quota.accounts.count", { n: accounts.rows.length })}</span>}
           </span>
           {!expanded && <CurrentAccount accounts={accounts} t={quotaT} />}
         </button>

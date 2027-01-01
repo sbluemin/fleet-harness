@@ -6,10 +6,13 @@ import { SidecarLockConflictError } from "../src/sidecar-supervisor.js";
 const LOCK_FILE = "/fleet/console/runtime/console.lock";
 const TOKEN = "lock-token-that-must-stay-private";
 
-async function shownDialog(error: unknown): Promise<{ readonly options: ConsoleConflictDialogOptions; readonly quit: ReturnType<typeof vi.fn> }> {
+async function shownDialog(
+  error: unknown,
+  lang: "ko" | "en" = "en",
+): Promise<{ readonly options: ConsoleConflictDialogOptions; readonly quit: ReturnType<typeof vi.fn> }> {
   const showMessageBox = vi.fn(async (_options: ConsoleConflictDialogOptions) => undefined);
   const quit = vi.fn();
-  await showConsoleConflictAndQuit(error, { showMessageBox, quit, logDirectory: "/fleet/logs" });
+  await showConsoleConflictAndQuit(error, { showMessageBox, quit, logDirectory: "/fleet/logs", lang });
   expect(showMessageBox).toHaveBeenCalledOnce();
   expect(quit).toHaveBeenCalledOnce();
   return { options: showMessageBox.mock.calls[0]![0], quit };
@@ -24,27 +27,32 @@ describe("Console conflict handling", () => {
     expect(isConsoleConflict(error)).toBe(false);
   });
 
-  it("names the lock holder in the dialog and never shows the lock token", async () => {
+  it("shows concise localized conflict guidance, keeps diagnostic log path, and never leaks the lock token or raw pid dump", async () => {
     const error = new SidecarLockConflictError("console_lock_process_unverified", { pid: 4242, lockFile: LOCK_FILE, observed: "unverified", reason: "it did not prove it is the Console" });
     // The supervisor keeps lock payloads nearby; nothing beyond the four diagnostic fields may reach the dialog.
     Object.assign(error, { lock: { pid: 4242, token: TOKEN } });
     Object.assign(error.diagnostic, { token: TOKEN });
 
-    const { options } = await shownDialog(error);
+    const { options } = await shownDialog(error, "en");
 
     expect(options.buttons).toEqual(["OK"]);
-    expect(options.detail).toContain("4242");
-    expect(options.detail).toContain(LOCK_FILE);
+    expect(options.detail).toContain("/fleet/logs");
+    expect(options.detail).not.toMatch(/pid 4242|observed:|Lock file:/i);
     expect(JSON.stringify(options)).not.toContain(TOKEN);
+
+    const { options: koOptions } = await shownDialog(error, "ko");
+    expect(koOptions.buttons).toEqual(["확인"]);
+    expect(koOptions.title).toMatch(/[가-힣]/);
+    expect(koOptions.detail).toContain("/fleet/logs");
+    expect(koOptions.detail).not.toMatch(/pid|observed|Lock file/i);
   });
 
-  it("explains a Console that outlived SIGKILL with its pid and lock, not as a reinstall", async () => {
+  it("explains a Console that outlived SIGKILL as a restart-if-stuck case, not as a reinstall", async () => {
     const error = new SidecarLockConflictError("console_lock_process_unhealthy", { pid: 5151, lockFile: LOCK_FILE, observed: "stopping", reason: "it outlived SIGKILL" });
 
     const { options } = await shownDialog(error);
 
-    expect(options.detail).toContain("5151");
-    expect(options.detail).toContain(LOCK_FILE);
+    expect(options.detail).toContain("/fleet/logs");
     expect(options.detail).not.toMatch(/reinstall/i);
   });
 
@@ -62,16 +70,14 @@ describe("Console conflict handling", () => {
     expect(offeredKo?.buttons).toEqual(["잠금 정리 후 다시 시작", "취소"]);
     expect(offeredKo?.cancelId).toBe(1);
     expect(offeredKo?.defaultId).toBe(1);
-    expect(offeredKo?.title).toBe("Fleet Console 잠금이 사용 중입니다");
+    expect(offeredKo?.title).toBe("Fleet Console 잠금이 사용 중이에요");
     expect(offeredKo?.message).toMatch(/[가-힣]/);
-    expect(offeredKo?.detail).toContain("4242");
-    expect(offeredKo?.detail).toContain(LOCK_FILE);
     expect(offeredKo?.detail).toContain("/fleet/logs");
-    expect(offeredKo?.detail).not.toMatch(/delete|ps -A|left untouched/i);
+    expect(offeredKo?.detail).not.toMatch(/pid|delete|ps -A|left untouched/i);
     expect(JSON.stringify(offeredKo)).not.toContain(TOKEN);
 
     const ownerlessKo = describeConsoleLockRecoverDialog(new Error("console_lock_ownerless"), "/fleet/logs", "ko");
-    expect(ownerlessKo?.title).toBe("Fleet Console을 시작할 수 없습니다");
+    expect(ownerlessKo?.title).toBe("Fleet Console을 시작하지 못했어요");
     expect(ownerlessKo?.message).toMatch(/[가-힣]/);
     expect(ownerlessKo?.detail).not.toMatch(/delete|ps -A|left untouched/i);
 
@@ -90,17 +96,17 @@ describe("Console conflict handling", () => {
     expect(symlinkRefused.message).toContain("심볼릭 링크");
     expect(changedRefused.message).toContain("바뀌어");
     expect(liveRefused.message).toContain("실행 중인 Console");
-    expect(liveRefused.detail).toContain("실행 중인 Fleet Console을 종료한 뒤 다시 시작하세요.");
+    expect(liveRefused.detail).toContain("실행 중인 Fleet Console을 종료한 뒤 다시 시작해 주세요.");
     expect(foreignRefused.message).toContain("다른 사용자");
     for (const refused of [symlinkRefused, changedRefused, liveRefused, foreignRefused]) {
       expect(refused.detail).toMatch(/[가-힣]/);
-      expect(refused.detail).toContain(LOCK_FILE);
       expect(refused.detail).not.toMatch(/Refusing|still running|while recovery|owned by/i);
     }
     expect(new Set([symlinkRefused.message, changedRefused.message, liveRefused.message, foreignRefused.message]).size).toBe(4);
     expect(symlinkRefused.buttons).toEqual(["확인"]);
     const symlinkRefusedEn = describeConsoleLockRecoverRefusedDialog({ code: "symlink", reason: "Refusing /fleet/console.lock: it is a symbolic link." }, "en", LOCK_FILE);
-    expect(symlinkRefusedEn.detail).toBe("Refusing /fleet/console.lock: it is a symbolic link.");
+    expect(symlinkRefusedEn.message).toContain("symbolic link");
+    expect(symlinkRefusedEn.detail).not.toContain("/fleet/console.lock");
   });
 
   it("quits even when Electron cannot show the acknowledgement dialog", async () => {

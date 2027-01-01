@@ -146,10 +146,6 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     const objectiveTitle = urgentObjective?.title;
     const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
-  } else if (pending > 0) {
-    summary = decisions.items.some((item) => item.kind === "ask" || "objective" in item)
-      ? t("approval.turnSummary", { count: String(pending) })
-      : t("approval.headCount", { count: String(pending) });
   }
 
   return (
@@ -177,11 +173,6 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
             <span className="approval-entry-bar" style={{ width: `${(portion * 100).toFixed(1)}%` }} />
           </span>
         </>
-      ) : (collapsedBrowserCountdown ? items.length + decisions.items.length > 0 : pending > 0) ? (
-        <span className="approval-entry-sub">
-          <span className="approval-entry-summary">{summary}</span>
-          <span className="approval-entry-status">{t("approval.sidebarNeedsReview")}</span>
-        </span>
       ) : null}
     </button>
   );
@@ -320,15 +311,6 @@ function ApprovalList() {
   const now = useClock(items.some(({ item }) => item.expiresAt !== undefined) || handoffs.some(({ item }) => item.expiresAt !== undefined));
   const urgent = items.filter(isTimedComputer).sort(bySoonest);
   const waiting = waitingRows(items, decisions);
-  const counts = { criteria: 0, review: 0, followup: 0, ask: 0, other: items.length + handoffs.length };
-  for (const { kind } of decisions) {
-    if (kind === "ask") counts.ask++;
-    else if (kind === "criteria" || kind === "review" || kind === "followup") counts[kind]++;
-    else counts.other++;
-  }
-  const summary = (["criteria", "review", "followup", "ask", "other"] as const)
-    .filter((kind) => counts[kind] > 0)
-    .map((kind) => `${t(`approval.turn.${kind}`)} ${counts[kind]}`).join(" · ");
 
   // 직접 접은 상태(null)는 유지한다. 펼친 결정이 사라지면 남은 것 중 가장 오래 기다린 결정을 연다.
   const [chosen, setChosen] = useState<string | null>();
@@ -367,11 +349,11 @@ function ApprovalList() {
         <span ref={nibRef} className="approval-nib" aria-hidden="true" />
         <header className="approval-surface-head">
           <h2 id="approval-surface-title">{t("approval.title")}</h2>
-          {totalCount > 0 ? <p className="approval-surface-sub">{summary}</p> : null}
+          {totalCount > 0 ? <p className="approval-surface-sub">{t("approval.headCount", { count: String(totalCount) })}</p> : null}
           <button type="button" className="approval-close" aria-label={t("approval.close")} onClick={() => closeApprovalList()}>✕</button>
         </header>
         <div className="approval-surface-scroll">
-          {urgent.length === 0 && handoffs.length === 0 && waiting.length === 0 ? <div className="approval-empty"><strong>{t("approval.empty")}</strong><p>{t("approval.emptyMore")}</p></div> : null}
+          {urgent.length === 0 && handoffs.length === 0 && waiting.length === 0 ? <div className="approval-empty"><strong>{t("approval.empty")}</strong></div> : null}
           {urgent.length > 0 || handoffs.length > 0 ? (
             <section>
               <h3 className="approval-group">{t("approval.now")}<span>{t("approval.nowNote")}</span></h3>

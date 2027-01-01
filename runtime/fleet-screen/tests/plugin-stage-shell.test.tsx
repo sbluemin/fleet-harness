@@ -374,7 +374,7 @@ describe("plugin stage shell integration", () => {
     act(() => { trigger.click(); });
     const detail = mountNode!.querySelector<HTMLButtonElement>(".context-rail-detail-head")!;
     act(() => { detail.click(); });
-    expect(mountNode!.querySelector(".context-rail-origin-section")).not.toBeNull();
+    expect(mountNode!.querySelector(".context-rail-server")).not.toBeNull();
     act(() => { detail.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.activeElement).toBe(trigger);
     expect(getContextRailState(store).flyout).toBeNull();

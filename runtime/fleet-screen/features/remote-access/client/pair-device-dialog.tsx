@@ -173,11 +173,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
         </div>
 
         <div className="pair-side">
-          <ol className="pair-steps">
-            <li><span className="pair-step-index">1</span><span>{t("settings.remote.pair.step1")}</span></li>
-            <li><span className="pair-step-index">2</span><span>{t("settings.remote.pair.step2")}</span></li>
-            <li><span className="pair-step-index">3</span><span>{t("settings.remote.pair.step3")}</span></li>
-          </ol>
+          <p className="pair-guide">{t("settings.remote.pair.guide")}</p>
 
           {phase === "waiting" ? <PairExpiry remainingMs={remainingMs} /> : null}
 
@@ -190,7 +186,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
           </p>
 
           {link.access === "full" && phase === "waiting"
-            ? <p className="pair-warning">{t("settings.remote.warning")}</p>
+            ? <p className="pair-warning">{t("settings.remote.danger.lead")}</p>
             : null}
         </div>
       </div>

@@ -576,11 +576,6 @@ p.admiral-line-body { margin: 0; }
   border-top: 1px solid var(--hairline);
 }
 
-.admiral-older-footer-note {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-}
-
 .admiral-history-search-btn {
   padding: 3px 6px;
   margin-left: -6px;
@@ -618,8 +613,7 @@ p.admiral-line-body { margin: 0; }
   .admiral-task-decide-btn:focus-visible,
   .admiral-task-report-link:focus-visible,
   .admiral-history-search-btn:focus-visible,
-  .admiral-report-decide:focus-visible,
-  .admiral-thought-bubble:focus-visible {
+  .admiral-report-decide:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
@@ -645,164 +639,6 @@ p.admiral-line-body { margin: 0; }
   flex-direction: column;
   align-items: center;
   width: 100%;
-}
-
-.admiral-thought-wrap {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform: translateX(-22px);
-  transition: transform 200ms ease;
-}
-
-:root[data-theme="light"]:not(:where([data-view-mode="mobile"][data-mobile-scheme])) .admiral-thought-wrap,
-:root:where([data-view-mode="mobile"])[data-mobile-scheme="light"] .admiral-thought-wrap {
-  --admiral-thought-face: var(--surface-panel-raised);
-}
-
-.admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 80%, var(--text-primary) 20%);
-}
-
-:root[data-theme="light"]:not(:where([data-view-mode="mobile"][data-mobile-scheme])) .admiral-thought-wrap:has(.admiral-thought-bubble:hover),
-:root:where([data-view-mode="mobile"])[data-mobile-scheme="light"] .admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 92%, var(--text-primary) 8%);
-}
-
-.admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 76%, var(--text-primary) 24%);
-}
-
-:root[data-theme="light"]:not(:where([data-view-mode="mobile"][data-mobile-scheme])) .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible),
-:root:where([data-view-mode="mobile"])[data-mobile-scheme="light"] .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
-}
-
-/* 안 보이는 말풍선은 투명도를 0보다 조금 크게 둔다. 0이면 층을 비워 두었다가 보일 때 새로 그린다. 투명도는 면과 글자에
-   따로 건다. 둘을 묶어 걸면 그 묶음을 매번 다시 합성한다. */
-.admiral-thought-stack {
-  --admiral-thought-off: 0.002;
-  display: grid;
-  place-items: center;
-}
-
-.admiral-thought-bubble {
-  position: relative;
-  grid-area: 1 / 1;
-  pointer-events: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  max-width: min(300px, calc(100 * var(--console-vw) - 64px));
-  min-height: 46px;
-  padding: 11px 18px;
-  border: 0;
-  border-radius: var(--radius-xl);
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-medium);
-  line-height: 1.45;
-  text-align: center;
-  text-wrap: balance;
-  word-break: keep-all;
-  cursor: pointer;
-  outline: none;
-  transition: transform 180ms ease;
-}
-
-.admiral-thought-bubble::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--admiral-thought-face);
-  opacity: var(--admiral-thought-off);
-  transition: background 180ms ease;
-  will-change: opacity;
-}
-
-.admiral-thought-bubble.is-current {
-  pointer-events: auto;
-}
-
-.admiral-thought-bubble.is-current::before {
-  opacity: 1;
-}
-
-.admiral-thought-bubble:active {
-  transform: scale(0.985);
-}
-
-.admiral-thought-text {
-  position: relative;
-  display: inline-block;
-  opacity: var(--admiral-thought-off);
-  transform: translateY(2px);
-  transition: opacity 280ms ease, transform 280ms ease;
-  will-change: opacity, transform;
-}
-
-.admiral-thought-bubble.is-current:not(.is-swapping) .admiral-thought-text:not(.is-blurred) {
-  opacity: 1;
-  transform: none;
-}
-
-/* 흐려졌다 또렷해지는 글자. filter는 바뀌는 동안 화면 전체를 다시 합성하게 하므로, 그림자로 미리 흐려 둔 글자를 겹쳐 투명도만 바꾼다. */
-.admiral-thought-text.is-blurred {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: inherit;
-  color: transparent;
-  text-shadow: 0 0 5px var(--text-primary);
-  pointer-events: none;
-}
-
-.admiral-thought-bubble.is-current .admiral-thought-text.is-blurred {
-  animation: admiral-thought-blur-in 280ms ease;
-}
-
-.admiral-thought-bubble.is-swapping .admiral-thought-text.is-blurred {
-  animation: admiral-thought-blur-out 240ms ease;
-}
-
-@keyframes admiral-thought-blur-in {
-  35% {
-    opacity: 0.55;
-  }
-}
-
-@keyframes admiral-thought-blur-out {
-  65% {
-    opacity: 0.55;
-  }
-}
-
-.admiral-thought-lobe,
-.admiral-thought-bead {
-  display: block;
-  border-radius: 50%;
-  background: var(--admiral-thought-face);
-  pointer-events: none;
-  transition: background 180ms ease;
-}
-
-.admiral-thought-lobe {
-  width: 18px;
-  height: 18px;
-  margin-top: -9px;
-  margin-left: 34px;
-}
-
-.admiral-thought-bead {
-  width: 10px;
-  height: 10px;
-  margin-top: 4px;
-  margin-left: 50px;
 }
 
 .admiral-welcome-avatar-slot {
@@ -870,19 +706,6 @@ p.admiral-line-body { margin: 0; }
   word-break: keep-all;
 }
 
-.admiral-welcome-body {
-  margin: 10px 0 0;
-  max-width: 38ch;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-base);
-  font-weight: var(--weight-regular);
-  line-height: 1.6;
-  text-wrap: balance;
-  word-break: keep-all;
-  white-space: pre-line;
-}
-
 /* 하던 준비를 잇는 단추. 준비가 남은 첫 화면에만 선다. */
 .admiral-welcome-create {
   height: 40px;
@@ -906,25 +729,6 @@ p.admiral-line-body { margin: 0; }
     padding: var(--space-4) var(--space-3) var(--space-5);
   }
 
-  .admiral-thought-wrap {
-    transform: none;
-  }
-
-  .admiral-thought-bubble {
-    max-width: min(268px, 100%);
-    min-height: 40px;
-    padding: 9px 15px;
-    font-size: var(--t-sm);
-  }
-
-  .admiral-thought-lobe {
-    margin-left: 10px;
-  }
-
-  .admiral-thought-bead {
-    margin-left: 22px;
-  }
-
   /* transform으로 소수 배율을 걸면 안의 제독이 움직이는 동안 창 전체를 계속 다시 합성한다. zoom으로 줄이고 자리는 여백으로 지킨다. */
   .admiral-welcome-avatar-slot {
     zoom: 0.82;
@@ -935,11 +739,6 @@ p.admiral-line-body { margin: 0; }
     margin-top: 10px;
     font-size: var(--t-lg);
   }
-
-  .admiral-welcome-body {
-    margin-top: 8px;
-    font-size: var(--t-sm);
-  }
 }
 
 /* 펼친 휴대폰에서 초안 앞에 예시를 넣어도 이름표가 예시 말풍선을 덮지 않게 한다. */
@@ -949,29 +748,13 @@ p.admiral-line-body { margin: 0; }
   :root[data-view-mode="mobile"] .admiral-welcome-title { margin-top: 6px; }
 }
 
-@container companion-chat (max-width: 640px) {
-  .admiral-thought-wrap {
-    transform: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .admiral-welcome-avatar-float {
-    animation: none;
-  }
-
-  .admiral-thought-text {
-    transition: none;
     animation: none;
   }
 }
 
 .admiral-welcome[data-reduced-motion="true"] .admiral-welcome-avatar-float {
-  animation: none;
-}
-
-.admiral-welcome[data-reduced-motion="true"] .admiral-thought-text {
-  transition: none;
   animation: none;
 }
 
@@ -1656,17 +1439,6 @@ p.admiral-line-body { margin: 0; }
   line-height: 1.45;
 }
 
-.admiral-approval-badge {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-glow);
-  color: var(--warn-ink);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-}
-
 .admiral-approval-items {
   list-style: none;
   margin: 0;
@@ -1980,7 +1752,6 @@ p.admiral-line-body { margin: 0; }
 :is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-card { flex: none; overflow-wrap: anywhere; }
 :is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-head { flex-wrap: wrap; }
 :is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-titles { flex-basis: 75%; }
-:is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-badge { white-space: normal; }
 :is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-items { max-height: none; overflow: visible; }
 :is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-item { flex-direction: column; gap: 2px; }
 :is(.admiral-mobile-approval-flow, .admiral-mobile-approvals) .admiral-approval-target { white-space: normal; }
@@ -2052,64 +1823,3 @@ p.admiral-line-body { margin: 0; }
   }
   .admiral-conversation-shell[data-compact] .admiral-plan-resume { margin-block: 0; }
 }
-
-.admiral-prompt-dialog {
-  width: min(440px, calc(100% - 16px));
-  max-height: 90dvh;
-  margin: auto;
-  padding: 16px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  background: var(--surface-panel-raised);
-  color: var(--text-secondary);
-  font-size: var(--t-sm);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-:root[data-view-mode="mobile"] .admiral-prompt-dialog {
-  margin-bottom: calc(16px + var(--m-system-bottom, 0px));
-  max-height: calc(100dvh - var(--m-system-bottom, 0px) - var(--m-safe-top, 0px) - 32px);
-}
-.admiral-prompt-dialog::backdrop { background: rgb(0 0 0 / 32%); }
-.admiral-prompt-dialog header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-primary);
-  font-size: var(--m-fs-list, var(--t-lg));
-}
-.admiral-prompt-dialog p {
-  max-height: 18dvh;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 6px 0 14px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  font-size: var(--t-md);
-  color: var(--text-primary);
-  background: var(--wash-hover);
-}
-.admiral-prompt-dialog button {
-  min-height: 44px;
-  min-width: 44px;
-  border: 0;
-  border-radius: 24px;
-  font-size: var(--m-fs-meta, var(--t-base));
-  text-align: center;
-  color: var(--text-primary);
-  background: transparent;
-  cursor: pointer;
-}
-.admiral-prompt-dialog > button {
-  width: 100%;
-  font-weight: var(--weight-bold);
-  background: var(--wash-hover);
-}
-.admiral-prompt-dialog > .admiral-prompt-insert {
-  margin-bottom: 8px;
-  color: var(--conversation-human-ink);
-  background: var(--conversation-accent-body);
-}
-.admiral-prompt-dialog button:is(:hover, :focus-visible) { box-shadow: inset 0 0 0 100px var(--wash-hover); }

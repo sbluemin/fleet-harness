@@ -84,7 +84,6 @@ import {
   writeObjective,
 } from "../../objectives/client/objectives-state.js";
 import {
-  bytesLabel,
   fileExtBadge,
   groupSharedFolderEntries,
   PrRow,
@@ -420,8 +419,8 @@ function ObjectiveFlowFooter({ timeline, commodoreId, objectiveId, language, onO
  * 달성 기준 한 줄 행. 보조 내용(근거·제안자)이 있거나 문구가 실제로 잘린 행만 눌러 펼친다.
  * 잘리지 않고 보조 내용도 없는 행은 반응하지 않는다. 펼친 동안에는 잘림을 잴 수 없으므로 마지막 판정을 유지한다.
  */
-function CriterionRow({ met, sealed = false, index, text, stateLabel, notice, secondary, open, onToggle, detailId }: {
-  met: boolean; sealed?: boolean; index: number; text: string; stateLabel: string;
+function CriterionRow({ met, sealed = false, index, text, stateLabel, metLabel, notice, secondary, open, onToggle, detailId }: {
+  met: boolean; sealed?: boolean; index: number; text: string; stateLabel?: string; metLabel?: string;
   /** 접혀 있어도 줄 아래에 보이는 말 — 항해의 돌려보낸 이유. */
   notice?: ReactNode; secondary: ReactNode;
   open: boolean; onToggle: () => void; detailId: string;
@@ -442,11 +441,11 @@ function CriterionRow({ met, sealed = false, index, text, stateLabel, notice, se
   }, [shownOpen, text]);
   const inner = (
     <>
-      <span className="command-board-sheet-criterion-num" aria-hidden="true">
+      <span className="command-board-sheet-criterion-num" {...(met && metLabel ? { role: "img", "aria-label": metLabel } : { "aria-hidden": true })}>
         {met ? <CheckMarkGlyph /> : index + 1}
       </span>
       <span ref={textRef} className="command-board-sheet-criterion-text"><LinkText text={text} /></span>
-      <span className="command-board-sheet-criterion-state">{stateLabel}</span>
+      {stateLabel ? <span className="command-board-sheet-criterion-state">{stateLabel}</span> : null}
     </>
   );
   const cls = `command-board-sheet-criterion${met ? " is-met" : sealed ? " is-sealed" : ""}${shownOpen ? " is-open" : ""}${expandable ? "" : " is-static"}`;
@@ -764,9 +763,7 @@ function ObjectiveDetailBody({
   // 항해는 기준이 곧 진척이다. 봉인은 증거가 담겼다는 뜻이고, 충족 표시는 사령관이 완료했을 때 선다.
   const voyage = objective.executionMode === "voyage";
   const metCriteriaCount = criteria.filter((criterion) => voyage ? criterionSealed(criterion) : Boolean(criterion.met)).length;
-  const criteriaPct = criteria.length > 0 ? Math.round((metCriteriaCount / criteria.length) * 100) : 0;
   const doneMissionsCount = missions.filter((mission) => mission.done).length;
-  const missionsPct = missions.length > 0 ? Math.round((doneMissionsCount / missions.length) * 100) : 0;
   const evidenceTotalCount = (voyage ? 0 : results.length) + sharedEntries.length;
 
   const statusLabel = objectiveStatusLabel(objective, mobile && criteriaHold ? ot("objectives.review.approval") : ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
@@ -1094,13 +1091,15 @@ function ObjectiveDetailBody({
         <button type="button" className="command-board-sheet-mission-top" aria-expanded={open} aria-controls={detailId}
           ref={mission.id === visitedMissionId ? visitedMissionRef : undefined}
           onClick={() => toggleFold(foldKey, rowDefault)}>
-          <span className={`command-board-sheet-mission-check${mission.done ? " is-done" : ""}`} aria-hidden="true">
+          <span className={`command-board-sheet-mission-check${mission.done ? " is-done" : ""}`} {...(mission.done ? { role: "img", "aria-label": ot("objectives.graph.state.done") } : { "aria-hidden": true })}>
             {mission.done ? <CheckMarkGlyph /> : <span>{index + 1}</span>}
           </span>
           <span className="command-board-sheet-mission-title">{title}</span>
-          <span className={`command-board-sheet-mission-state is-${state}`}>
-            {ot(`objectives.graph.state.${state}` as ObjectiveMessageKey)}
-          </span>
+          {state !== "done" ? (
+            <span className={`command-board-sheet-mission-state is-${state}`}>
+              {ot(`objectives.graph.state.${state}` as ObjectiveMessageKey)}
+            </span>
+          ) : null}
         </button>
 
         <div className="command-board-sheet-fold" id={detailId} data-open={open} inert={!open}>
@@ -1209,7 +1208,7 @@ function ObjectiveDetailBody({
     readonly key: string;
     readonly fileName: string;
     readonly title?: string;
-    readonly sub: string;
+    readonly sub?: string | null;
     readonly thumb: string | null;
     readonly open: ((opener: HTMLElement) => void) | null;
     readonly download?: string;
@@ -1223,7 +1222,7 @@ function ObjectiveDetailBody({
         )}
         <span className="command-board-sheet-file-info">
           <span className="command-board-sheet-file-name">{title}</span>
-          <span className="command-board-sheet-file-sub">{sub}</span>
+          {sub ? <span className="command-board-sheet-file-sub">{sub}</span> : null}
         </span>
       </>
     );
@@ -1243,26 +1242,32 @@ function ObjectiveDetailBody({
     );
   };
 
-  const renderEvidenceRow = (result: Extract<ObjectiveResult, { kind: "evidence" }>, missionTag: string) => renderFileRow({
-    key: `result:${result.id}`,
-    fileName: result.name,
-    title: resultDisplayName(result, ot("objectives.results.artifact.untitled")),
-    sub: `${bytesLabel(result.bytes)}${missionTag}${result.note ? ` · ${result.note}` : ""}`,
-    thumb: result.mediaType === "text/plain" ? null : resolveObjectiveMediaUrl(resultFileUrl(objective.id, result), server),
-    open: (opener) => openResultViewer(objective.id, result.id, opener, viewerCallbacks),
-  });
+  const renderEvidenceRow = (result: Extract<ObjectiveResult, { kind: "evidence" }>, missionTag: string) => {
+    const sub = [missionTag.replace(/^ · /, ""), result.note].filter(Boolean).join(" · ");
+    return renderFileRow({
+      key: `result:${result.id}`,
+      fileName: result.name,
+      title: resultDisplayName(result, ot("objectives.results.artifact.untitled")),
+      sub: sub || null,
+      thumb: result.mediaType === "text/plain" ? null : resolveObjectiveMediaUrl(resultFileUrl(objective.id, result), server),
+      open: (opener) => openResultViewer(objective.id, result.id, opener, viewerCallbacks),
+    });
+  };
 
   const renderSharedEntryRow = (entry: SharedFolderEntry) => {
-    const fileName = entry.path.split("/").at(-1) ?? entry.path;
+    const slash = entry.path.lastIndexOf("/");
+    const fileName = slash >= 0 ? entry.path.slice(slash + 1) : entry.path;
+    const parentDir = slash > 0 ? entry.path.slice(0, slash) : "";
+    const previewable = sharedFolderPreviewable(entry);
     return renderFileRow({
       key: `shared:${entry.path}`,
       fileName,
-      sub: `${entry.path !== fileName ? `${entry.path} · ` : ""}${bytesLabel(entry.bytes)}`,
+      sub: parentDir || null,
       thumb: entry.kind === "image" ? resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), server) : null,
-      open: sharedFolderPreviewable(entry)
+      open: previewable
         ? (opener) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, opener, viewerCallbacks)
         : null,
-      download: resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path, true), server),
+      download: previewable ? undefined : resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path, true), server),
     });
   };
 
@@ -1586,51 +1591,46 @@ function ObjectiveDetailBody({
               </div>
             ) : undefined}>
             {criteria.length > 0 ? (
-              <>
-                <div className="command-board-sheet-progress" aria-hidden="true">
-                  <span className="command-board-sheet-progress-pct">{criteriaPct}%</span>
-                  <div className="command-board-sheet-progress-track">
-                    <div
-                      className={`command-board-sheet-progress-fill${criteriaPct === 100 ? " is-complete" : ""}`}
-                      style={{ width: `${criteriaPct}%` }}
-                    />
-                  </div>
-                </div>
-                <ul className="command-board-sheet-criteria-list">
-                  {criteria.map((criterion, index) => {
-                    const foldKey = criterionFoldKey(criterion.id);
-                    if (voyage) return (
-                      <CriterionRow key={criterion.id} met={!!objective.done && criterionSealed(criterion)} sealed={criterionSealed(criterion)} index={index} text={criterion.text}
-                        stateLabel={voyageStateLabel(criterion, ot)}
+              <ul className="command-board-sheet-criteria-list">
+                {criteria.map((criterion, index) => {
+                  const foldKey = criterionFoldKey(criterion.id);
+                  if (voyage) {
+                    const voyageMet = !!objective.done && criterionSealed(criterion);
+                    const voyageLabel = voyageStateLabel(criterion, ot);
+                    return (
+                      <CriterionRow key={criterion.id} met={voyageMet} sealed={criterionSealed(criterion)} index={index} text={criterion.text}
+                        stateLabel={voyageMet ? undefined : voyageLabel}
+                        metLabel={voyageLabel}
                         notice={criterion.returned ? <VoyageReturnedReason criterion={criterion} t={ot} /> : undefined}
                         secondary={<VoyageCriterionDetail objectiveId={objective.id} criterion={criterion} t={ot} renderResult={(id) => resultRows[results.findIndex((result) => result.id === id)] ?? null} />}
                         open={foldOpen(foldKey, false)} onToggle={() => toggleFold(foldKey, false)}
                         detailId={`${foldIdBase}-criterion-${index}`} />
                     );
-                    const met = Boolean(criterion.met);
-                    const approvedBy = !met && criterion.by === "commander"
-                      ? actorDid(ot, criterionApproval(objective, criterion), "approved")
-                      : null;
-                    const secondary = criterion.met ? (
-                      <p className="command-board-sheet-criterion-ev">
-                        <LinkText text={ot("objectives.criteria.evidence", { evidence: criterion.met })} />
-                      </p>
-                    ) : criterion.by === "commander" ? (
-                      <p className="command-board-sheet-sub">
-                        {approvedBy
-                          ? ot("objectives.criteria.proposedBy", { did: approvedBy })
-                          : ot("objectives.criteria.proposed")}
-                      </p>
-                    ) : null;
-                    return (
-                      <CriterionRow key={criterion.id} met={met} index={index} text={criterion.text}
-                        stateLabel={ot(met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
-                        secondary={secondary} open={foldOpen(foldKey, false)} onToggle={() => toggleFold(foldKey, false)}
-                        detailId={`${foldIdBase}-criterion-${index}`} />
-                    );
-                  })}
-                </ul>
-              </>
+                  }
+                  const met = Boolean(criterion.met);
+                  const approvedBy = !met && criterion.by === "commander"
+                    ? actorDid(ot, criterionApproval(objective, criterion), "approved")
+                    : null;
+                  const secondary = criterion.met ? (
+                    <p className="command-board-sheet-criterion-ev">
+                      <LinkText text={ot("objectives.criteria.evidence", { evidence: criterion.met })} />
+                    </p>
+                  ) : criterion.by === "commander" ? (
+                    <p className="command-board-sheet-sub">
+                      {approvedBy
+                        ? ot("objectives.criteria.proposedBy", { did: approvedBy })
+                        : ot("objectives.criteria.proposed")}
+                    </p>
+                  ) : null;
+                  return (
+                    <CriterionRow key={criterion.id} met={met} index={index} text={criterion.text}
+                      stateLabel={met ? undefined : ot("objectives.criteria.unchecked")}
+                      metLabel={ot("objectives.criteria.met")}
+                      secondary={secondary} open={foldOpen(foldKey, false)} onToggle={() => toggleFold(foldKey, false)}
+                      detailId={`${foldIdBase}-criterion-${index}`} />
+                  );
+                })}
+              </ul>
             ) : null}
           </FoldSection>
           )}
@@ -1644,15 +1644,6 @@ function ObjectiveDetailBody({
               </span>
             ) : undefined}
             empty={missions.length === 0} noneLabel={noneLabel} open={sectionOpen("missions")} onToggle={() => toggleSection("missions")}>
-            <div className="command-board-sheet-progress" aria-hidden="true">
-              <span className="command-board-sheet-progress-pct">{missionsPct}%</span>
-              <div className="command-board-sheet-progress-track">
-                <div
-                  className={`command-board-sheet-progress-fill${missionsPct === 100 ? " is-complete" : ""}`}
-                  style={{ width: `${missionsPct}%` }}
-                />
-              </div>
-            </div>
             <ul className="command-board-sheet-mission-list">
               {missions.map(renderMissionCard)}
             </ul>
@@ -1672,41 +1663,26 @@ function ObjectiveDetailBody({
                 {objective.swarmReport.files.length > 0 ? <p className="command-board-sheet-sub">{objective.swarmReport.files.join(" · ")}</p> : null}
               </div>
             ) : null}
-            {sharedOnly ? null : (
-            <div className="command-board-sheet-subblock">
-              {results.length > 0 ? (
-                <>
-                  <div className="command-board-sheet-subhead">
-                    {ot("objectives.results.title")} ({results.length})
-                  </div>
-                  {renderLimited("evidence", resultRows)}
-                </>
-              ) : (
-                <div className="command-board-sheet-subhead is-none">
-                  <span>{ot("objectives.results.title")}</span>
-                  <span className="command-board-sheet-subhead-none">{noneLabel}</span>
+            {!sharedOnly && results.length > 0 ? (
+              <div className="command-board-sheet-subblock">
+                <div className="command-board-sheet-subhead">
+                  {ot("objectives.results.title")} ({results.length})
                 </div>
-              )}
-            </div>
-            )}
+                {renderLimited("evidence", resultRows)}
+              </div>
+            ) : null}
 
             {/* 공유 폴더 */}
+            {sharedFolder.failed || sharedFolder.list === null || sharedGroups.length > 0 ? (
             <div className="command-board-sheet-subblock">
-              {sharedOnly && !(voyage && objective.swarmReport) ? (
-                sharedFolder.list?.truncated ? (
-                  <div className="command-board-sheet-subhead">{ot("objectives.shared.truncated")}</div>
-                ) : null
-              ) : sharedFolder.list !== null && !sharedFolder.failed && sharedGroups.length === 0 ? (
-                <div className="command-board-sheet-subhead is-none">
-                  <span>{ot("objectives.shared.title")}</span>
-                  <span className="command-board-sheet-subhead-none">{noneLabel}</span>
-                </div>
-              ) : (
+              {(!sharedOnly && results.length > 0) || (voyage && objective.swarmReport) ? (
                 <div className="command-board-sheet-subhead">
                   {ot("objectives.shared.title")}{sharedEntries.length > 0 ? ` (${sharedEntries.length})` : ""}
                   {sharedFolder.list?.truncated ? ` · ${ot("objectives.shared.truncated")}` : ""}
                 </div>
-              )}
+              ) : sharedFolder.list?.truncated ? (
+                <div className="command-board-sheet-subhead">{ot("objectives.shared.truncated")}</div>
+              ) : null}
               {sharedFolder.failed ? (
                 <p className="command-board-sheet-empty">{ot("objectives.shared.failed")}</p>
               ) : sharedFolder.list === null ? (
@@ -1724,6 +1700,7 @@ function ObjectiveDetailBody({
                 </div>
               )}
             </div>
+            ) : null}
           </FoldSection>
 
           {/* ⑦ 후속 — 사람 차례 후속 상자는 접혀도 보인다. */}

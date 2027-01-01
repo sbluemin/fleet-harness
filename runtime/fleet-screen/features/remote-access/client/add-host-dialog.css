@@ -32,7 +32,6 @@
 .add-host-steps li { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; min-height: 28px; color: var(--text-tertiary); font-size: var(--t-md); }
 .add-host-steps li[data-state="on"] { color: var(--text-primary); }
 .add-host-steps li[data-state="done"] { color: var(--text-secondary); }
-.add-host-steps time { color: var(--text-tertiary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
 .add-host-mark { display: grid; width: 14px; height: 14px; place-items: center; }
 .add-host-mark svg { width: 14px; height: 14px; }
 .add-host-mark i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .55; }

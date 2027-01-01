@@ -11,6 +11,7 @@
 
 .objectives-crew-group > .objectives-members { border-top: 0; padding-top: 0; }
 /* 지휘관 이름은 입력칸이 아니라 글자다 — 숨은 복제(::after)가 첫 칸을 차지하면 글자가 둘째 줄로 밀려 표식과 어긋난다. */
+.objectives-member.is-commander { grid-template-areas: "mark name meta"; min-height: 38px; }
 .objectives-member.is-commander .objectives-member-role-fit { color: var(--text-primary); }
 .objectives-member.is-commander .objectives-member-role-fit::after { content: none; }
 
@@ -202,7 +203,6 @@ span.objectives-row-main { cursor: default; }
 
 /* 지휘관 바로 아래의 구성원 명단 — 역할·설명, 오른쪽 선택 방식과 Objective 상태. */
 .objectives-members { padding: 5px 0 8px; border-top: 1px solid var(--surface-rim); }
-.objectives-members-empty { margin: 0; padding: 5px 20px 9px 62px; color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary)); font-size: var(--t-sm); line-height: 1.5; }
 @keyframes objectives-balloon-in { from { opacity: 0; transform: translateY(-3px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 /* 윗줄은 역할 · 모델·상태 · 삭제, 설명은 아랫줄에서 역할 칸부터 오른쪽 끝까지 — 모델명 길이가 설명 폭을 깎지 않는다. */
 .objectives-member { display: grid; grid-template-columns: 28px minmax(0, 1fr) fit-content(55%); grid-template-areas: "mark name meta" "mark brief brief"; align-items: center; gap: 2px 12px; min-height: 50px; padding: 6px 14px 6px 22px; border-radius: var(--radius-xs); transition: background var(--duration-fast); }
@@ -713,7 +713,6 @@ del.objectives-fresh-proposal-text.is-old { color: var(--text-tertiary); }
 .objectives-fresh-member-launch > .objectives-launch-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .objectives-fresh-member-launch.is-routing > .objectives-launch-model { color: var(--text-tertiary); }
 .objectives-fresh-member-brief { margin: 0; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.objectives-fresh-empty { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); line-height: 1.55; }
 .objectives-fresh-foot { flex: none; padding: 12px clamp(16px, 4cqi, 48px) 16px; }
 .objectives-fresh-composer { display: flex; align-items: center; min-height: 48px; box-sizing: border-box; padding: 7px var(--space-4); border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: var(--surface-panel-raised); color: var(--text-tertiary); font-size: var(--t-md); opacity: 0.6; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
@@ -1379,13 +1378,6 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   border-top: 1px solid var(--hairline);
 }
 
-.objectives-packet-action-hint {
-  margin: 0;
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
 .objectives-packet-fallback-actions {
   display: flex;
   flex-direction: column;
@@ -1482,13 +1474,6 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   border-color: var(--warn);
 }
 
-.objectives-packet-ask-heading {
-  margin: 0;
-  font-size: var(--t-base);
-  font-weight: var(--weight-bold);
-  color: var(--text-primary);
-}
-
 .objectives-packet-ask-summary {
   margin: 0;
   padding: var(--space-3);
@@ -1550,14 +1535,6 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   font-size: var(--t-base);
   font-weight: var(--weight-bold);
   color: var(--text-primary);
-}
-
-.objectives-packet-done-desc {
-  margin: 0;
-  max-width: 420px;
-  font-size: var(--t-sm);
-  color: var(--text-secondary);
-  line-height: 1.5;
 }
 
 .objectives-packet-done-count {

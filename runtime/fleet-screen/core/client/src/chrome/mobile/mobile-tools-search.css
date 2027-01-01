@@ -58,7 +58,6 @@
 .mobile-tool-card:active { background: var(--m-selected); transition: none; }
 .mobile-tool-card:focus-visible { outline: none; box-shadow: var(--focus-face); }
 .mobile-tool-card:disabled { opacity: 0.48; }
-.mobile-tool-card.is-dim { opacity: 0.5; }
 
 .mobile-tool-card-top {
   display: flex;

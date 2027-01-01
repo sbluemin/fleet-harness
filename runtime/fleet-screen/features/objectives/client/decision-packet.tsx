@@ -50,8 +50,9 @@ import {
   useObjectiveSummaries,
   writeObjective,
 } from "./objectives-state.js";
-import { bytesLabel, PrRow, safeExternalResultUrl, useNow } from "./result-content.js";
+import { PrRow, safeExternalResultUrl, useNow } from "./result-content.js";
 import { openResultViewer } from "./evidence-viewer.js";
+import { useSharedFolder } from "./shared-folder-count.js";
 
 export interface DecisionPacketObjectiveEntry {
   readonly id: string;
@@ -378,9 +379,7 @@ export function DirectReviewAction({ objective, language, summaryShown = false }
 
   return (
     <div data-person-only="" className="commodore-person-inbox-detail">
-      {review.compact
-        ? !summaryShown && <ReviewSummary objective={objective} t={t} />
-        : <p className="objectives-packet-action-hint">{t("objectives.packet.directReviewHint")}</p>}
+      {review.compact && !summaryShown ? <ReviewSummary objective={objective} t={t} /> : null}
       {selectable && candidates.length > 0 ? (
         <>
           <FollowupCandidateList
@@ -711,6 +710,16 @@ export function DecisionPacket({
     () => liveObjective?.missions?.length ? graphMissionStates(liveObjective, objectiveRecordOwnState) : new Map<string, string>(),
     [liveObjective, objectiveRecordOwnState],
   );
+  const sharedFolder = useSharedFolder(
+    currentStep?.kind === "objective" ? liveObjective : null,
+    Boolean(
+      currentStep?.kind === "objective"
+      && liveObjective
+      && !reviewInfo(liveObjective).compact
+      && (liveObjective.results?.length ?? 0) === 0,
+    ),
+    stepServer,
+  );
 
   // 모두 처리 완료 상태
   if (!currentStep) {
@@ -724,7 +733,6 @@ export function DecisionPacket({
           <CheckGlyph />
         </div>
         <h4 className="objectives-packet-done-title">{t("objectives.packet.doneTitle")}</h4>
-        <p className="objectives-packet-done-desc">{t("objectives.packet.doneDesc")}</p>
         {resolvedCount > 0 ? (
           <p className="objectives-packet-done-count">{t("objectives.packet.doneResolved", { n: resolvedCount })}</p>
         ) : null}
@@ -824,8 +832,6 @@ export function DecisionPacket({
             ) : null}
             <span className="objectives-packet-age">{formatRelativeAge(ask.at, language)}</span>
           </div>
-
-          <h4 className="objectives-packet-ask-heading">{t("objectives.packet.askHeading")}</h4>
 
           <p className="objectives-packet-ask-summary">
             <LinkText text={summary} />
@@ -934,8 +940,13 @@ export function DecisionPacket({
 
   const hasDirectCriteriaAction = Boolean(objective && !criteriaHold && !objective.done && criteriaProposals.length > 0);
   const hasDirectReviewAction = Boolean(objective && !reviewHold && !followupHold && !objective.done && objective.awaitingReview);
-  const compactReview = objective && reviewInfo(objective).compact;
+  const compactReview = Boolean(objective && reviewInfo(objective).compact);
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
+  const hasMissionsBlock = !voyage && visibleMissions.length > 0;
+  const hasCriteriaBlock = criteria.length > 0 || criteriaProposals.length > 0;
+  const hasResultsBlock = Boolean(results.length > 0 && objective);
+  const hasSharedReviewFiles = Boolean(objective && results.length === 0 && (sharedFolder.list?.entries.length || sharedFolder.failed || sharedFolder.list?.truncated));
+  const hasContextSection = hasMissionsBlock || hasCriteriaBlock || hasResultsBlock || hasSharedReviewFiles;
 
   return (
     <MachineScope machine={stepServer}><section
@@ -1008,7 +1019,7 @@ export function DecisionPacket({
           className={`objectives-packet-sec objectives-packet-reason-sec${activeHolds.length > 0 ? (reviewHold ? " is-review" : "") : fallbackBadgeKey === "objectives.packet.kind.review" ? " is-review" : ""}`}
           data-packet-section="reason"
         >
-          {compactReview ? (
+          {compactReview && objective ? (
             <>
               <h5 className="objectives-packet-sec-title">{t("objectives.packet.kind.review")}</h5>
               <ReviewSummary objective={objective} t={t} />
@@ -1035,22 +1046,24 @@ export function DecisionPacket({
           </div>
 
           {activeHolds.length > 0 ? (
-            <div className="objectives-packet-hold-list">
-              {activeHolds.map((hold) => (
-                <div key={hold.target} className="objectives-packet-hold-row">
-                  <div className="objectives-packet-hold-row-meta">
-                    <span className={`objectives-packet-hold-target${hold.target === "review" ? " is-review" : ""}`}>{t(holdKindKey(hold.target))}</span>
-                    <span className="objectives-packet-age">{formatRelativeAge(hold.at, language)}</span>
-                  </div>
-                  {hold.reason ? (
+            activeHolds.some((hold) => hold.reason) ? (
+              <div className="objectives-packet-hold-list">
+                {activeHolds.map((hold) => hold.reason ? (
+                  <div key={hold.target} className="objectives-packet-hold-row">
+                    {activeHolds.length > 1 ? (
+                      <div className="objectives-packet-hold-row-meta">
+                        <span className={`objectives-packet-hold-target${hold.target === "review" ? " is-review" : ""}`}>{t(holdKindKey(hold.target))}</span>
+                        <span className="objectives-packet-age">{formatRelativeAge(hold.at, language)}</span>
+                      </div>
+                    ) : null}
                     <p className="objectives-packet-hold-text"><LinkText text={hold.reason} /></p>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : (
+                  </div>
+                ) : null)}
+              </div>
+            ) : null
+          ) : fallbackReason !== t(fallbackBadgeKey) ? (
             <p className="objectives-packet-hold-text"><LinkText text={fallbackReason} /></p>
-          )}
+          ) : null}
 
           </>}
 
@@ -1073,7 +1086,8 @@ export function DecisionPacket({
         </section>
 
         {!compactReview && <>
-        {/* ② 관련 임무 · 기준 · 봉인 증거 요약 */}
+        {/* ② 관련 임무 · 기준 · 봉인 증거 요약 (비어 있는 블록은 숨김) */}
+        {hasContextSection ? (
         <section className="objectives-packet-sec" data-packet-section="context">
           <div className="objectives-packet-sec-head">
             <h5 className="objectives-packet-sec-title">{t("objectives.packet.sec.context")}</h5>
@@ -1101,58 +1115,53 @@ export function DecisionPacket({
             </div>
           </div>
 
+          {hasMissionsBlock || hasCriteriaBlock ? (
           <div className="objectives-packet-context-grid">
             {/* 임무 요약 — 항해에는 임무가 없다. */}
-            {voyage ? null : <div className="objectives-packet-subblock">
+            {hasMissionsBlock ? <div className="objectives-packet-subblock">
               <div className="objectives-packet-subhead">
                 <span>{t("objectives.missions.title")}</span>
-                {missions.length > 0 ? <span className="objectives-packet-sec-meta">{doneMissionsCount}/{missions.length}</span> : null}
+                <span className="objectives-packet-sec-meta">{doneMissionsCount}/{missions.length}</span>
               </div>
-              {visibleMissions.length > 0 ? (
-                <>
-                  <ul className="objectives-packet-mission-list">
-                    {visibleMissions.map((mission) => {
-                      const state = missionStates.get(mission.id) ?? (mission.done ? "done" : "ready");
-                      const latestLine = mission.records?.at(-1)?.lines[0] ?? null;
-                      return (
-                        <li key={mission.id} className={`objectives-packet-mission${mission.done ? " is-done" : ""}`}>
-                          <span className={`objectives-packet-check${mission.done ? " is-done" : ""}`} aria-hidden="true">
-                            {mission.done ? <CheckGlyph /> : <span>{missionIndexById.get(mission.id) ?? "·"}</span>}
+              <ul className="objectives-packet-mission-list">
+                {visibleMissions.map((mission) => {
+                  const state = missionStates.get(mission.id) ?? (mission.done ? "done" : "ready");
+                  const latestLine = mission.records?.at(-1)?.lines[0] ?? null;
+                  return (
+                    <li key={mission.id} className={`objectives-packet-mission${mission.done ? " is-done" : ""}`}>
+                      <span className={`objectives-packet-check${mission.done ? " is-done" : ""}`} aria-hidden="true">
+                        {mission.done ? <CheckGlyph /> : <span>{missionIndexById.get(mission.id) ?? "·"}</span>}
+                      </span>
+                      <div className="objectives-packet-mission-main">
+                        <div className="objectives-packet-mission-top">
+                          <span className="objectives-packet-mission-title">{missionTitle(mission)}</span>
+                          <span className={`objectives-packet-badge is-mission-${state}`}>
+                            {t(`objectives.graph.state.${state}` as ObjectiveMessageKey)}
                           </span>
-                          <div className="objectives-packet-mission-main">
-                            <div className="objectives-packet-mission-top">
-                              <span className="objectives-packet-mission-title">{missionTitle(mission)}</span>
-                              <span className={`objectives-packet-badge is-mission-${state}`}>
-                                {t(`objectives.graph.state.${state}` as ObjectiveMessageKey)}
-                              </span>
-                            </div>
-                            {latestLine ? (
-                              <p className="objectives-packet-mission-rec"><LinkText text={latestLine} /></p>
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {orderedMissions.length > MAX_COMPACT_MISSIONS ? (
-                    <button
-                      type="button"
-                      className="objectives-packet-link-btn is-start"
-                      onClick={() => setShowAllMissions((v) => !v)}
-                    >
-                      {showAllMissions
-                        ? t("objectives.packet.missionsLess")
-                        : t("objectives.packet.missionsMore", { n: orderedMissions.length })}
-                    </button>
-                  ) : null}
-                </>
-              ) : (
-                <p className="objectives-packet-empty">{t("objectives.packet.missionsEmpty")}</p>
-              )}
-            </div>}
+                        </div>
+                        {latestLine ? (
+                          <p className="objectives-packet-mission-rec"><LinkText text={latestLine} /></p>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {orderedMissions.length > MAX_COMPACT_MISSIONS ? (
+                <button
+                  type="button"
+                  className="objectives-packet-link-btn is-start"
+                  onClick={() => setShowAllMissions((v) => !v)}
+                >
+                  {showAllMissions
+                    ? t("objectives.packet.missionsLess")
+                    : t("objectives.packet.missionsMore", { n: orderedMissions.length })}
+                </button>
+              ) : null}
+            </div> : null}
 
             {/* 달성 기준 요약 */}
-            <div className="objectives-packet-subblock">
+            {hasCriteriaBlock ? <div className="objectives-packet-subblock">
               <div className="objectives-packet-subhead">
                 <span>{t("objectives.criteria.title")}</span>
                 {criteriaProposals.length > 0 ? (
@@ -1188,85 +1197,83 @@ export function DecisionPacket({
                     );
                   })}
                 </ul>
-              ) : (
-                <p className="objectives-packet-empty">{t("objectives.packet.criteriaEmpty")}</p>
-              )}
-            </div>
+              ) : null}
+            </div> : null}
           </div>
+          ) : null}
 
           {/* 봉인 증거 · 결과물 */}
+          {hasResultsBlock && objective ? (
           <div className="objectives-packet-subblock">
             <div className="objectives-packet-subhead">
               <span>{t("objectives.packet.evidenceSummary", { n: results.length })}</span>
             </div>
-            {results.length > 0 && objective ? (
-              <div className="objectives-packet-evidence-list">
-                {results.map((result) => {
-                  const missionNum = result.sourceMissionId ? missionIndexById.get(result.sourceMissionId) ?? 0 : 0;
-                  const mission = result.sourceMissionId ? missionById.get(result.sourceMissionId) : undefined;
-                  const missionTag = missionNum > 0 && mission ? ` · #${missionNum} ${missionTitle(mission)}` : "";
+            <div className="objectives-packet-evidence-list">
+              {results.map((result) => {
+                const missionNum = result.sourceMissionId ? missionIndexById.get(result.sourceMissionId) ?? 0 : 0;
+                const mission = result.sourceMissionId ? missionById.get(result.sourceMissionId) : undefined;
+                const missionTag = missionNum > 0 && mission ? ` · #${missionNum} ${missionTitle(mission)}` : "";
 
-                  if (result.kind === "pr") {
-                    return (
-                      <PrRow
-                        key={result.id}
-                        result={result}
-                        t={t}
-                        language={language}
-                        now={now}
-                        missionTag={missionTag}
-                      />
-                    );
-                  }
+                if (result.kind === "pr") {
+                  return (
+                    <PrRow
+                      key={result.id}
+                      result={result}
+                      t={t}
+                      language={language}
+                      now={now}
+                      missionTag={missionTag}
+                    />
+                  );
+                }
 
-                  if (result.kind === "artifact") {
-                    const safeUrl = safeExternalResultUrl(result.url);
-                    const title = resultDisplayName(result, t("objectives.results.artifact.untitled"));
-                    return (
-                      <div key={result.id} className="objectives-packet-evidence-row">
-                        <div className="objectives-packet-evidence-info">
-                          <span className="objectives-packet-evidence-name">{title}</span>
-                          <span className="objectives-packet-evidence-sub">
-                            {result.note ? `${result.note}${missionTag}` : missionTag.replace(/^ · /, "") || "artifact"}
-                          </span>
-                        </div>
-                        {safeUrl ? (
-                          <a className="objectives-packet-link-btn" href={safeUrl} target="_blank" rel="noopener noreferrer">
-                            <span>{t("objectives.results.artifact.newTab")}</span>
-                            <ExternalGlyph />
-                          </a>
-                        ) : null}
-                      </div>
-                    );
-                  }
-
+                if (result.kind === "artifact") {
+                  const safeUrl = safeExternalResultUrl(result.url);
                   const title = resultDisplayName(result, t("objectives.results.artifact.untitled"));
                   return (
-                    <button
-                      key={result.id}
-                      type="button"
-                      className="objectives-packet-evidence-btn"
-                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: stepServer })}
-                    >
-                      <span className="objectives-packet-evidence-info">
+                    <div key={result.id} className="objectives-packet-evidence-row">
+                      <div className="objectives-packet-evidence-info">
                         <span className="objectives-packet-evidence-name">{title}</span>
                         <span className="objectives-packet-evidence-sub">
-                          {bytesLabel(result.bytes)}{missionTag}{result.note ? ` · ${result.note}` : ""}
+                          {result.note ? `${result.note}${missionTag}` : missionTag.replace(/^ · /, "") || "artifact"}
                         </span>
-                      </span>
-                      <ExternalGlyph />
-                    </button>
+                      </div>
+                      {safeUrl ? (
+                        <a className="objectives-packet-link-btn" href={safeUrl} target="_blank" rel="noopener noreferrer">
+                          <span>{t("objectives.results.artifact.newTab")}</span>
+                          <ExternalGlyph />
+                        </a>
+                      ) : null}
+                    </div>
                   );
-                })}
-              </div>
-            ) : (
-              <p className="objectives-packet-empty">{t("objectives.packet.evidenceEmpty")}</p>
-            )}
+                }
+
+                const title = resultDisplayName(result, t("objectives.results.artifact.untitled"));
+                const evidenceSub = [missionTag.replace(/^ · /, ""), result.note].filter(Boolean).join(" · ");
+                return (
+                  <button
+                    key={result.id}
+                    type="button"
+                    className="objectives-packet-evidence-btn"
+                    onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: stepServer })}
+                  >
+                    <span className="objectives-packet-evidence-info">
+                      <span className="objectives-packet-evidence-name">{title}</span>
+                      {evidenceSub ? <span className="objectives-packet-evidence-sub">{evidenceSub}</span> : null}
+                    </span>
+                    <ExternalGlyph />
+                  </button>
+                );
+              })}
+            </div>
           </div>
+          ) : null}
           {objective && !results.length && <ReviewFiles objective={objective} t={t} />}
         </section>
+        ) : null}
 
         {/* ③ 자문 · 결정 맥락 */}
+        {consultations.length > 0 || decisions.length > 0 ? (
         <section className="objectives-packet-sec" data-packet-section="decisions">
           <div className="objectives-packet-sec-head">
             <h5 className="objectives-packet-sec-title">{t("objectives.packet.sec.decisions")}</h5>
@@ -1361,11 +1368,8 @@ export function DecisionPacket({
               ) : null}
             </div>
           ) : null}
-
-          {consultations.length === 0 && decisions.length === 0 ? (
-            <p className="objectives-packet-empty">{t("objectives.packet.decisionsEmpty")}</p>
-          ) : null}
         </section>
+        ) : null}
 
         </>}
 
@@ -1427,15 +1431,8 @@ export function DecisionPacket({
 
           {!hasInlineAction ? (
             <div className="objectives-packet-fallback-actions">
-              <p className="objectives-packet-action-hint">{t("objectives.packet.nonHoldHint")}</p>
               <div className="objectives-packet-fallback-btns">
-                <button type="button" className="objectives-packet-btn is-primary" onClick={() => onOpenCardSheet(entry.id)}>
-                  {t("objectives.packet.openSheet")}
-                </button>
-                <button type="button" className="objectives-packet-btn" onClick={() => onOpenObjectiveChat(entry.commodoreId, entry.id)}>
-                  {t("objectives.packet.openChat")}
-                </button>
-                <button type="button" className="objectives-packet-btn" onClick={() => openCommodoreChat(entry.commodoreId)}>
+                <button type="button" className="objectives-packet-btn is-primary" onClick={() => openCommodoreChat(entry.commodoreId)}>
                   {t("objectives.packet.openCommodore")}
                 </button>
                 {steps.length > 1 ? (

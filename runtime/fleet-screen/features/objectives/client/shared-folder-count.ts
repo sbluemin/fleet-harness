@@ -87,8 +87,13 @@ function sameList(previous: SharedFolderList, next: SharedFolderList): boolean {
  * 파일 쓰기는 보드에 기록되지 않으므로 펼칠 때와 그 목표의 실제 방송·재연결 때 다시 읽는다.
  * boardUpdatedAt 이 그대로인 방송도 있고, 같은 변경의 HTTP 응답도 목표 객체를 교체한다.
  */
-export function useSharedFolder(objective: Objective | null, open: boolean): { readonly list: SharedFolderList | null; readonly failed: boolean } {
-  const server = useMachine();
+export function useSharedFolder(
+  objective: Objective | null,
+  open: boolean,
+  serverOverride?: ServerStore | null,
+): { readonly list: SharedFolderList | null; readonly failed: boolean } {
+  const ambient = useMachine();
+  const server = serverOverride === undefined ? ambient : serverOverride;
   const objectiveId = objective?.id;
   const [load, setLoad] = useState<Load | null>(null);
   useEffect(() => {

@@ -149,8 +149,6 @@
 /* 시트의 구성원 줄은 좌우 여백이 달라 글자 축도 다르다 — 표식 칸과 그 사이만큼 들인다. */
 .command-board-sheet .objectives-subagents { padding: 0 0 7px 40px; }
 .command-board-sheet .objectives-members.is-compact .objectives-subagents { padding: 0 0 4px 34px; }
-/* 폰에서는 구성원이 없다는 안내도 같은 글자 축에서 시작한다. */
-:root[data-view-mode="mobile"] .command-board-sheet .objectives-members-empty { padding: 0 0 7px 40px; }
 /* 폰의 모델 선택 단추 — 공용 선택 칸의 윗선 음영과 면을 걷고, 값 상자 안의 아이콘과 글자 사이를 띄운다. */
 .command-board-sheet .fc-select--mobile.objectives-launch {
   gap: 5px;
@@ -561,40 +559,6 @@
 .command-board-sheet-btn:disabled {
   opacity: var(--control-disabled-opacity);
   cursor: default;
-}
-
-/* ── 체크리스트 진행 막대 (트렐로 체크리스트 문법) ── */
-.command-board-sheet-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.command-board-sheet-progress-pct {
-  min-width: 30px;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.command-board-sheet-progress-track {
-  flex: 1;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-  overflow: hidden;
-}
-
-.command-board-sheet-progress-fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--text-secondary);
-  transition: width var(--duration-base) var(--ease-spring), background var(--duration-fast);
-}
-
-.command-board-sheet-progress-fill.is-complete {
-  background: var(--positive);
 }
 
 /* ── ① 브리핑 (설명) ── */

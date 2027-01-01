@@ -404,6 +404,8 @@ export interface QuickAdmiralBubbleStackProps extends QuickBubbleSource {
   readonly messages: readonly QuickAdmiralBubbleMessage[];
   /** 말한 이. 없으면 제독이다. */
   readonly speaker?: string | undefined;
+  /** 현재 대화 대상. 말한 이와 같으면 말풍선 머리의 화자 이름을 생략한다. */
+  readonly target?: string | undefined;
   readonly tone: "dark" | "light";
   readonly side?: "left" | "right" | "center";
   readonly closing?: boolean;
@@ -515,6 +517,7 @@ function useExpandMotion(rootRef: RefObject<HTMLDivElement | null>, active: bool
 export function QuickAdmiralBubbleStack({
   messages,
   speaker,
+  target,
   language,
   tone,
   side = "left",
@@ -526,6 +529,11 @@ export function QuickAdmiralBubbleStack({
   onOpenReportObjective,
   reply,
 }: QuickAdmiralBubbleStackProps) {
+  const t = getAdmiralT(language);
+  const admiralName = t("admiral.name");
+  const speakerName = speaker ?? admiralName;
+  const currentTarget = target ?? admiralName;
+  const showSpeakerHeading = speakerName !== currentTarget;
   const systemReduced = useReducedMotion();
   const calm = reducedMotion ?? systemReduced;
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -724,7 +732,7 @@ export function QuickAdmiralBubbleStack({
           left: el.offsetLeft,
           width: el.offsetWidth,
           maxLines,
-          showSpeaker: meta.index === 0,
+          showSpeaker: showSpeakerHeading && meta.index === 0,
           bottom: nextStackHeight - nextTop - el.offsetHeight,
         });
 
@@ -795,13 +803,11 @@ export function QuickAdmiralBubbleStack({
     }
     prevSnapshotsRef.current = nextSnapshots;
     mountedRef.current = true;
-  }, [calm, closing, expandMotion, geometry, layout.compact, measuring, placement, messages, visible]);
+  }, [calm, closing, expandMotion, geometry, layout.compact, measuring, placement, messages, showSpeakerHeading, visible]);
 
   if (messages.length === 0) return null;
 
-  const t = getAdmiralT(language);
   const source: QuickBubbleSource = { language, messageContent, onOpenReportObjective, reply };
-  const speakerName = speaker ?? t("admiral.name");
   // 흐림은 묶음의 폭 안에서만 그려져, 옆으로 넓힌 말풍선을 자른다.
   const fade = !expansion && visible.length > 0 && visible.length < messages.length;
   const alreadyMounted = mountedRef.current;
@@ -855,7 +861,7 @@ export function QuickAdmiralBubbleStack({
             item={item}
             index={index}
             total={visible.length}
-            showSpeaker={index === 0}
+            showSpeaker={showSpeakerHeading && index === 0}
             speakerName={speakerName}
             maxLines={maxLines}
             delayMs={delayMs}

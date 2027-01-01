@@ -273,7 +273,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
           directAliases: ["원격 접속", "페어링", "QR", "Tailscale", "remote access", "pairing"],
           keywords: [t("settings.core.connectivity.remoteKeywords"), "lan share 허용 공유"],
         }),
-        connectivityItem("connectivity-remote-advanced", t("settings.remote.step1.badgeAdvanced"), {
+        connectivityItem("connectivity-remote-advanced", t("settings.core.advanced.label"), {
           label: t("settings.remote.advanced.title"),
           revealKey: "remote-advanced",
           directAliases: ["인증서 신원", "수신 포트", "수신 주소", "certificate fingerprint", "listen port"],

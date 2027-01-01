@@ -67,37 +67,35 @@ export function useRetryCards(
     const card = !readOnly && (waiting || (running && failure)) ? (
       <div className="objectives-commodore-retry commodore-retry-card" role="status" aria-live="polite">
         <strong>{t(running ? "commodore.retry.running" : "commodore.retry.failed")}</strong>
-        <div className="commodore-retry-body">
-          <span>{running ? t("commodore.retry.progress") : failureWord(t, run?.reason, failure?.detail)}
-            {!running && run?.nextWakeAt ? ` · ${t("commodore.drawer.retryAt", { time: clockTime(run.nextWakeAt) })}` : null}
-          </span>
-          <button type="button" className="fc-btn fc-btn--secondary" disabled={!!running || !!recovery} onClick={() => act(retryCommodore)}>
-            {t(running ? "commodore.retry.running" : "commodore.retry.action")}
-          </button>
-        </div>
-        {!running ? <div className="objectives-commodore-retry-actions">
-          <button type="button" className="objectives-commodore-text-button" disabled={!!recovery} onClick={() => act(retryCommodoreNewSession)}>
-            {t("commodore.drawer.retryNewSession")}
-          </button>
-          {run?.failedMessage ? <button type="button" className="objectives-commodore-text-button" disabled={!!recovery} onClick={() => act(skipCommodoreFailed)}>
-            {t("commodore.drawer.skipFailed")}
-          </button> : null}
-        </div> : null}
+        {!running ? <>
+          <div className="commodore-retry-body">
+            <span>{failureWord(t, run?.reason, failure?.detail)}
+              {run?.nextWakeAt ? ` · ${t("commodore.drawer.retryAt", { time: clockTime(run.nextWakeAt) })}` : null}
+            </span>
+            <button type="button" className="fc-btn fc-btn--secondary" disabled={!!recovery} onClick={() => act(retryCommodore)}>
+              {t("commodore.retry.action")}
+            </button>
+          </div>
+          <div className="objectives-commodore-retry-actions">
+            <button type="button" className="objectives-commodore-text-button" disabled={!!recovery} onClick={() => act(retryCommodoreNewSession)}>
+              {t("commodore.drawer.retryNewSession")}
+            </button>
+            {run?.failedMessage ? <button type="button" className="objectives-commodore-text-button" disabled={!!recovery} onClick={() => act(skipCommodoreFailed)}>
+              {t("commodore.drawer.skipFailed")}
+            </button> : null}
+          </div>
+        </> : null}
       </div>
     ) : null;
     let inline = false;
-    const rows = completed.size > 0 || (card && failure) ? items.map(item => {
-      if (item.kind !== "note" || item.tone !== "warn") return item;
+    const rows = completed.size > 0 || (card && failure) ? items.flatMap(item => {
+      if (item.kind !== "note" || item.tone !== "warn") return [item];
       if (card && item.id === anchor) {
         inline = true;
-        return { ...item, render: card };
+        return [{ ...item, render: card }];
       }
-      if (!completed.has(item.id)) return item;
-      const text = t("commodore.retry.done");
-      return { ...item, text, render: <div className="commodore-retry-card is-complete" role="status">
-        <strong>{t("commodore.retry.result")}</strong>
-        <span>{text}</span>
-      </div> };
+      if (completed.has(item.id)) return [];
+      return [item];
     }) : items;
     return { rows, card, inline };
   }, [id, t, items, history, run, recovery, readOnly, clearFailure, fail]);
