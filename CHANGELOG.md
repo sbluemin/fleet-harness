@@ -5,6 +5,22 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.395.0] - 2027-01-01
+
+### fleet-console
+
+#### Changed
+- Manage machines in the center of the Console instead of a small popover, and fold the goal panel with a button that mirrors the sidebar's.
+
+#### Fixed
+- Let mobile content flow edge-to-edge through the bottom gesture area with a soft fade while keeping tabs, input bars, and 3-button navigation spacing clear.
+
+### fleet-desktop
+
+#### Changed
+- Run Fleet from the desktop: the Console's sidebar opens on the left, every chat, Flow and The World in 3D open in the center, and goals and activity open on the right. Click anywhere else to close the center.
+- Open the list, Flow or the Console window from three buttons beside the Admiral.
+
 ## [1.394.0] - 2027-01-01
 
 ### fleet-console
