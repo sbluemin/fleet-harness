@@ -1,9 +1,29 @@
-import type { MongleShape } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { WORLD_PROP_SLOTS, type WorldOutfit, type WorldWardrobe } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type { AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { MongleShape, WorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { WORLD_PROP_SLOTS, worldBasicProp, type WorldOutfit, type WorldWardrobe } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { getWorldPropLevel, type WorldCollection, type WorldPropLevel } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 
 export type PropFinish = { level: WorldPropLevel; color: number };
 export type RenderOutfit = WorldOutfit & { readonly finishes?: Readonly<Record<string, PropFinish>> };
+
+// A full outfit replaces even the empty slots. Older outfits cover the saved basics.
+export function outfitHat(outfit: WorldOutfit | undefined, fallback: WorldAdmiralHat | null) {
+  if (!outfit?.full) return fallback;
+  const hat = worldBasicProp(outfit.head);
+  return hat?.slot === "head" ? hat.value : null;
+}
+
+export function outfitAdmiralStyle(style: AdmiralStyle, outfit: WorldOutfit | null | undefined): AdmiralStyle {
+  if (!outfit?.full) return style;
+  const cape = worldBasicProp(outfit.back);
+  const trail = worldBasicProp(outfit.trail);
+  return {
+    tone: style.tone,
+    hat: outfitHat(outfit, null) ?? "none",
+    cape: cape?.slot === "back" ? cape.value : "none",
+    trail: trail?.slot === "trail" ? trail.value : "none",
+  };
+}
 
 // Only equipped upgrades enter the portrait cache key. Never persist this projection.
 export function renderOutfit(outfit: WorldOutfit | undefined, collection?: WorldCollection): RenderOutfit | undefined {

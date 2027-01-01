@@ -23,7 +23,7 @@ import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/event
 import { MACHINES_PATH, machineConnectionId, parseMachines } from "@fleet-console/protocol/remote/machines";
 
 import type { SocketLike } from "../../../slots/index.js";
-import { renderOutfits } from "../../character/props/prop-outfit.js";
+import { outfitHat, renderOutfits } from "../../character/props/prop-outfit.js";
 import { projectWorldCommodoreActor } from "../../the-world/shared/world-actor-identity.js";
 import type { AdmiralSpeech } from "./admiral-speech.js";
 import type { CompanionAdmiralSource } from "./companion-admiral-source.js";
@@ -506,7 +506,7 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
     if (!row || !feed.book()) return;
     const asks = feed.asks(commodoreId);
     const outfit = world.outfit(commodoreId);
-    const hat = row.world?.giftHat;
+    const hat = outfitHat(outfit, row.world?.giftHat ?? null);
     actor = {
       ...projectWorldCommodoreActor({
         commodore: row,

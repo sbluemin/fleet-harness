@@ -88,6 +88,28 @@
 }
 .the-world-outfit .the-world-qb-select-text { margin-right: auto; }
 
+.the-world-outfit-actions {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 41px;
+}
+.the-world-outfit-actions .the-world-qb-select-wrap { min-width: 0; }
+.the-world-root .the-world-outfit-actions .the-world-btn {
+  min-height: 33px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  border: 1px solid var(--world-read-border, var(--surface-rim));
+  background: var(--world-read-chip, var(--surface-glass));
+}
+.the-world-root .the-world-outfit-actions button:is(:hover, :focus-visible):enabled {
+  background: var(--wash-hover);
+}
+.the-world-outfit-actions button:disabled { opacity: .5; cursor: default; }
 .the-world-outfit [role=alert] { color: var(--world-ink-rose, var(--coral)); }
 .the-world-admiral-swatches {
   display: grid;

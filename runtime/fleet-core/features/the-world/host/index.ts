@@ -153,6 +153,11 @@ const activityMutationSchema = z.object({
     z.object({ acquire: z.array(propId).min(1).max(MAX_ACTIVITY_MUTATION_OPS) }).strict(),
     z.object({
       target: z.string().regex(WORLD_OUTFIT_TARGET),
+      replace: z.partialRecord(z.enum(WORLD_PROP_SLOTS), propId),
+      undo: z.literal(true).optional(),
+    }).strict(),
+    z.object({
+      target: z.string().regex(WORLD_OUTFIT_TARGET),
       slot: z.enum(WORLD_PROP_SLOTS),
       id: propId.nullable(),
     }).strict(),

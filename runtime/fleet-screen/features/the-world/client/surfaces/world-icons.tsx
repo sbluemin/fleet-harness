@@ -27,6 +27,7 @@ export type WorldIconName =
   | "greet"
   | "cheer"
   | "highfive"
+  | "shuffle"
   | "wheelBack"
   | "close"
   | "crown"
@@ -256,6 +257,11 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
     <>
       <path d="M12 3.5l2 5.4 5.5 2-5.5 2-2 5.6-2-5.6-5.5-2 5.5-2 2-5.4Z" fill="currentColor" fillOpacity="0.28" />
       <path d="M6 5.5l1.4 1.4M18 5.5l-1.4 1.4M6 17.5l1.4-1.4M18 17.5l-1.4-1.4" />
+    </>
+  ),
+  shuffle: () => (
+    <>
+      <path d="M3 6h2.5c5 0 7 12 12 12H21m-3-3 3 3-3 3M3 18h2.5c1.7 0 3.1-1.5 4.4-3.5m4.2-5C15.4 7.5 16.8 6 18.5 6H21m-3-3 3 3-3 3" />
     </>
   ),
   wheelBack: () => (

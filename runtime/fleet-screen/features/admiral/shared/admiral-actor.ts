@@ -10,6 +10,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
+import { outfitAdmiralStyle } from "../../character/props/prop-outfit.js";
 import { resolveAdmiralWorkKind } from "../../character/motion/admiral-work-motion.js";
 
 export { DEFAULT_ADMIRAL_STYLE };
@@ -126,6 +127,7 @@ const STAR_STATES: Record<AdmiralStarState, MongleState> = {
 };
 
 export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot, outfit?: WorldOutfit) {
+  const style = outfitAdmiralStyle(snapshot.style, outfit);
   let count = 0;
   for (const item of snapshot.questions.values()) count += item.count;
   const star = count > 0 ? "attention" : snapshot.star;
@@ -136,9 +138,9 @@ export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot, outfit?
     baseId: 0,
     shape: "egg",
     quaker: null,
-    tone: snapshot.style.tone,
-    hat: snapshot.style.hat,
-    admiralStyle: snapshot.style,
+    tone: style.tone,
+    hat: style.hat,
+    admiralStyle: style,
     ...(outfit ? { outfit } : {}),
     admiralStarState: star,
     state: STAR_STATES[star],

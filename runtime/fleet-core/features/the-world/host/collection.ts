@@ -142,7 +142,12 @@ export function afterWardrobeChange(
   const key = op.target.slice("commodore:".length);
   if (!owner.safeParse(key).success) return collection;
   const reactions = { ...collection.reactions };
-  if (op.id && !worldBasicProp(op.id)) reactions[key] = op.id;
+  // A replacement leaves at most one gift to acknowledge, even for a busy Commodore.
+  if ("replace" in op) {
+    const gift = !op.undo && Object.values(op.replace).find(id => !worldBasicProp(id));
+    if (gift) reactions[key] = gift;
+    else delete reactions[key];
+  } else if (op.id && !worldBasicProp(op.id)) reactions[key] = op.id;
   else if (!Object.values(wardrobe.outfits[op.target] ?? {}).includes(reactions[key]!)) delete reactions[key];
   return { ...collection, reactions };
 }

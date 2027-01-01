@@ -154,13 +154,15 @@ export interface WorldActivityNoteOp {
 
 export const WORLD_PROP_SLOTS = ["head", "face", "neck", "back", "hand", "buddy", "halo", "trail"] as const;
 export type WorldPropSlot = typeof WORLD_PROP_SLOTS[number];
-export type WorldOutfit = Readonly<Partial<Record<WorldPropSlot, string>>>;
+export type WorldOutfitSlots = Readonly<Partial<Record<WorldPropSlot, string>>>;
+/** 전체 차림은 빈자리도 지정한다. 이전 차림만 style과 giftHat 위에 겹쳐 입는다. */
+export type WorldOutfit = WorldOutfitSlots & { readonly full?: true };
 export interface WorldWardrobe {
   readonly owned: readonly string[];
   readonly outfits: Readonly<Record<string, WorldOutfit>>;
 }
 
-// 기본 소품은 수집·제작 수량과 무관하다. 기존에 저장하던 자리는 style과 giftHat에 둔다.
+// 기본 소품은 수집·제작 수량과 무관하다.
 export const WORLD_BASIC_PROPS = [
   { id: "basic-hat-admiral", slot: "head", value: "admiral" },
   { id: "basic-hat-crown", slot: "head", value: "crown" },
@@ -187,8 +189,8 @@ export function worldBasicProp(id: string | undefined | null): WorldBasicProp | 
   return id ? basics.get(id) : undefined;
 }
 
-function storesBasic(target: string, slot: WorldPropSlot, item: WorldBasicProp): boolean {
-  return item.slot === slot && (target.startsWith("commanders:") || (target.startsWith("commodore:") && slot !== "head"));
+function storesBasic(target: string, slot: WorldPropSlot, item: WorldBasicProp, full: boolean): boolean {
+  return item.slot === slot && (full || target.startsWith("commanders:") || (target.startsWith("commodore:") && slot !== "head"));
 }
 
 export const WORLD_PROP_ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -207,13 +209,15 @@ export function sanitizeWorldWardrobe(raw: unknown): WorldWardrobe {
     if ("outfits" in raw && raw.outfits && typeof raw.outfits === "object") {
       for (const [target, value] of Object.entries(raw.outfits)) {
         if (!WORLD_OUTFIT_TARGET.test(target) || !value || typeof value !== "object") continue;
+        const full = "full" in value && value.full === true;
         const outfit: Partial<Record<WorldPropSlot, string>> = {};
         for (const slot of WORLD_PROP_SLOTS) {
           const id = value[slot];
           const item = worldBasicProp(id);
-          if (item ? storesBasic(target, slot, item) : owned.has(id)) outfit[slot] = id;
+          if (item ? storesBasic(target, slot, item, full) : owned.has(id)) outfit[slot] = id;
         }
-        if (Object.keys(outfit).length) outfits[target] = outfit;
+        if (full) outfits[target] = { full: true, ...outfit };
+        else if (Object.keys(outfit).length) outfits[target] = outfit;
         if (Object.keys(outfits).length >= MAX_OUTFITS) break;
       }
     }
@@ -224,6 +228,7 @@ export function sanitizeWorldWardrobe(raw: unknown): WorldWardrobe {
 export interface WorldActivityMutation {
   readonly collection?: WorldCollectionAction | undefined;
   readonly wardrobe?: { readonly acquire: readonly string[] }
+    | { readonly target: string; readonly replace: WorldOutfitSlots; readonly undo?: true }
     | { readonly target: string; readonly slot: WorldPropSlot; readonly id: string | null } | undefined;
   readonly itemDeltas?: readonly WorldActivityItemDelta[] | undefined;
   readonly recordOps?: readonly WorldActivityRecordOp[] | undefined;
@@ -581,16 +586,22 @@ export function applyWorldActivityMutation(
     if (owned.size > MAX_OWNED_PROPS) return { ok: false, reason: "wardrobe_full" };
     wardrobe = { ...wardrobe, owned: [...owned] };
   } else if (op) {
-    const basic = worldBasicProp(op.id);
-    if (basic) {
-      if (!storesBasic(op.target, op.slot, basic) || stampCount < requiredWorldStamps(basic.value)) {
-        return { ok: false, reason: "collection_locked" };
-      }
-    } else if (op.id !== null && !wardrobe.owned.includes(op.id)) return { ok: false, reason: "not_owned" };
     const outfits = { ...wardrobe.outfits };
-    const outfit = { ...outfits[op.target] };
-    if (op.id === null) delete outfit[op.slot];
-    else outfit[op.slot] = op.id;
+    const outfit = "replace" in op ? { full: true as const, ...op.replace } : { ...outfits[op.target] };
+    if ("slot" in op) {
+      if (op.id === null) delete outfit[op.slot];
+      else outfit[op.slot] = op.id;
+    }
+    for (const slot of "slot" in op ? [op.slot] : WORLD_PROP_SLOTS) {
+      const id = outfit[slot];
+      if (id === undefined) continue;
+      const basic = worldBasicProp(id);
+      if (basic) {
+        if (!storesBasic(op.target, slot, basic, !!outfit.full) || stampCount < requiredWorldStamps(basic.value)) {
+          return { ok: false, reason: "collection_locked" };
+        }
+      } else if (!wardrobe.owned.includes(id)) return { ok: false, reason: "not_owned" };
+    }
     if (Object.keys(outfit).length) outfits[op.target] = outfit;
     else delete outfits[op.target];
     if (Object.keys(outfits).length > MAX_OUTFITS) return { ok: false, reason: "wardrobe_full" };

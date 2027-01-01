@@ -286,7 +286,7 @@ import {
   type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
-import { renderOutfits } from "../../../character/props/prop-outfit.js";
+import { outfitAdmiralStyle, renderOutfits } from "../../../character/props/prop-outfit.js";
 import type { WorldProp } from "../props/contract.js";
 import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { WorldSupplyBox } from "./world-supply-box.js";
@@ -2346,7 +2346,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const initial = getWorldStoreSnapshot();
     runtime.setWeather(initial.weatherMode);
     runtime.setOutfits(renderOutfits(initial.wardrobe, initial.collection));
-    runtime.setAdmiralStyle(initial.admiralStyle);
+    runtime.setAdmiralStyle(outfitAdmiralStyle(initial.admiralStyle, initial.wardrobe.outfits.admiral));
     runtime.setCommodoreGifts(initial.commodoreGifts);
     runtime.setCinemaMode(initial.cinemaMode);
     runtime.setCinemaPaused(initial.cinemaPaused);
