@@ -2,7 +2,7 @@ import { DoubleSide, type Material, type MeshStandardMaterial, SRGBColorSpace, t
 import { worldAsset } from "../world-assets.js";
 
 // glTF의 UV 원점은 왼쪽 위다. 그림마다 마지막 재질이 사라질 때까지 한 장만 쓴다.
-function sharedAtlas(path: string): (material: Material) => Texture {
+function sharedAtlas(path: string, anisotropy: number): (material: Material) => Texture {
   let atlas: Texture | undefined;
   let users = 0;
   return (material) => {
@@ -10,7 +10,7 @@ function sharedAtlas(path: string): (material: Material) => Texture {
       atlas = new TextureLoader().load(worldAsset(path));
       atlas.colorSpace = SRGBColorSpace;
       atlas.flipY = false;
-      atlas.anisotropy = 4;
+      atlas.anisotropy = anisotropy;
     }
     users++;
     function release(): void {
@@ -26,8 +26,8 @@ function sharedAtlas(path: string): (material: Material) => Texture {
 }
 
 /** 정점 색 위에 목재·돌·천 등의 결을 더한다. */
-const acquireStorybookAtlas = sharedAtlas("scene/storybook.jpg");
-export const acquireSpraysAtlas = sharedAtlas("scene/sprays.webp");
+const acquireStorybookAtlas = sharedAtlas("scene/storybook.jpg", 4);
+export const acquireSpraysAtlas = sharedAtlas("scene/sprays.webp", 1);
 
 export function applyStorybookAtlas(material: MeshStandardMaterial): void {
   material.map = acquireStorybookAtlas(material);

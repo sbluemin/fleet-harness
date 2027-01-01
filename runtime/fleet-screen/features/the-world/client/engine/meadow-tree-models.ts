@@ -17,13 +17,14 @@ import { rangeSpanFor } from "./scene/scene-instance-range.js";
 import { ownMat } from "./scene/scene-materials.js";
 import { keepLeafNormals } from "./regions/naval-base/garden/leaf-normals.js";
 import { applySpraysAtlas, applyStorybookAtlas } from "./storybook.js";
+import { setSolidTreeShadow } from "./tree-shadow.js";
 import { createTreeSilhouetteGeometry } from "./tree-silhouettes.js";
 import type { InstancedSlotTransform } from "./world-asset-registry.js";
 import { worldAssets } from "../world-assets.js";
 
 type TreeKind = "oak" | "pine" | "blossom" | "autumn" | "snow-pine" | "birch" | "cypress" | "willow" | "christmas";
 // 같은 수종의 모든 배치는 한 재질을 공유한다.
-const SPRAY_TREES = new Set<TreeKind>(["blossom"]);
+const SPRAY_TREES = new Set<TreeKind>(["blossom", "oak", "birch", "pine", "cypress"]);
 const urls = worldAssets("common/tree-");
 const models = new Map<TreeKind, Promise<BufferGeometry>>();
 const loader = new GLTFLoader();
@@ -202,6 +203,7 @@ export function mountTreeBatch(
     if (disposed) return;
     mesh.geometry.dispose();
     mesh.geometry = geometry.clone();
+    if (SPRAY_TREES.has(kind)) setSolidTreeShadow(mesh);
     if (!span) mesh.computeBoundingSphere();
   }, (error: unknown) => {
     models.delete(kind);
