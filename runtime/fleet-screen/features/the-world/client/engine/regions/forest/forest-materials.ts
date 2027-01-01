@@ -1,5 +1,5 @@
-import { DoubleSide, MeshStandardMaterial, RepeatWrapping, TextureLoader, type Texture } from "three";
-import { applyStorybookAtlas } from "../../storybook.js";
+import { MeshStandardMaterial, RepeatWrapping, TextureLoader, type Texture } from "three";
+import { applySpraysAtlas } from "../../storybook.js";
 import type { RegionStageContext } from "../region-contract.js";
 import { worldAssets } from "../../../world-assets.js";
 
@@ -101,8 +101,7 @@ export function createForestMaterial(ctx: RegionStageContext, surface: ForestSur
     // glTF의 UV는 그림 위쪽에서 시작한다.
     material.normalScale.set(0.9, -0.9);
   } else if (surface === "leaf") {
-    material.side = DoubleSide;
-    applyStorybookAtlas(material);
+    applySpraysAtlas(material);
   }
   // 눈과 밤 유니폼, 월드 좌표는 공유 지붕 셰이더의 것을 그대로 쓴다.
   const source = ctx.materials.roof;
