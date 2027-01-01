@@ -353,9 +353,9 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
         if (patch.workArea || patch.behaviorPreferences) present(member);
       }
     },
-    invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void {
+    invalidateAppearance(kind: CompanionAppearanceInvalidationKind, connectionId?: string): void {
       if (kind === "avatarFuzz") void readFuzz();
-      else for (const { mount } of members.values()) mount.invalidateAppearance(kind);
+      else feeds.refreshAvatars(connectionId);
     },
     syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void {
       for (const { mount } of members.values()) mount.syncExternalPointer(pointer);

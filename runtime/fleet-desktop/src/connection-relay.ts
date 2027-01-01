@@ -6,11 +6,14 @@ import tls from "node:tls";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import {
+  AVATARS_API_PATH,
   COMPANION_APPEARANCE_INVALIDATED_HEADER,
+  isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { ACTOR_HEADER } from "@fleet-console/protocol/features/console-use/shared/contract";
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
+import { machineConnectionId, parseMachineTarget } from "@fleet-console/protocol/remote/machines";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
 import { HOME_CONNECTION_ID, type ConnectionRegistry, type RegisteredConnection } from "./connection-registry.js";
@@ -107,10 +110,14 @@ export interface ConnectionRelayDeps {
    */
   readonly onManagedRelayEvent?: (event: ManagedRelayLifecycleEvent) => void;
   /**
-   * 집 서버(`home`)에서 컴패니언이 소비하는 솜결(`avatarFuzz`) 쓰기가 2xx로 성공했을 때만 알린다.
+   * 컴패니언이 소비하는 외형 원천 쓰기가 2xx로 성공했을 때만 알린다.
+   * `avatarFuzz`는 집 서버(`home`)만, `avatars`는 어느 연결(그 뒤의 머신 포함)이든 알린다.
    * 수정된 값이나 전체 설정은 싣지 않고, 열린 오버레이가 해당 원천만 다시 읽게 하는 좁은 무효화 신호다.
    */
-  readonly onHomeCompanionAppearanceInvalidated?: (kind: CompanionAppearanceInvalidationKind) => void;
+  readonly onCompanionAppearanceInvalidated?: (
+    kind: CompanionAppearanceInvalidationKind,
+    connectionId?: string,
+  ) => void;
   readonly requestTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -831,17 +838,36 @@ interface ActiveRelayEntry {
   abortUpstream: () => void;
 }
 
-export function readHomeCompanionAppearanceInvalidation(
+export interface CompanionAppearanceInvalidation {
+  readonly kind: CompanionAppearanceInvalidationKind;
+  readonly connectionId?: string;
+}
+
+export function readCompanionAppearanceInvalidation(
+  connectionId: string,
   contractPath: string,
   method: string,
   status: number,
   headers: http.IncomingHttpHeaders,
-): CompanionAppearanceInvalidationKind | null {
+): CompanionAppearanceInvalidation | null {
   if (method.toUpperCase() !== "PUT" || status < 200 || status >= 300) return null;
-  if (contractPath !== GLOBAL_SETTINGS_API_PATH) return null;
   const raw = headers[COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase()];
   const marker = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : null) : raw;
-  return marker?.trim() === "avatarFuzz" ? "avatarFuzz" : null;
+  const trimmed = typeof marker === "string" ? marker.trim() : "";
+  if (!isCompanionAppearanceInvalidationKind(trimmed)) return null;
+  if (contractPath === GLOBAL_SETTINGS_API_PATH) {
+    return connectionId === HOME_CONNECTION_ID && trimmed === "avatarFuzz"
+      ? { kind: "avatarFuzz" }
+      : null;
+  }
+  if (contractPath === AVATARS_API_PATH) {
+    return trimmed === "avatars" ? { kind: "avatars", connectionId } : null;
+  }
+  const machine = parseMachineTarget(contractPath);
+  if (machine?.inner === AVATARS_API_PATH && trimmed === "avatars") {
+    return { kind: "avatars", connectionId: machineConnectionId(connectionId, machine.id) };
+  }
+  return null;
 }
 
 export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRelay {
@@ -1152,15 +1178,16 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         return createRelayErrorResponse("unreachable");
       }
 
-      if (connection.id === HOME_CONNECTION_ID && !disposed) {
-        const invalidatedKind = readHomeCompanionAppearanceInvalidation(
+      if (!disposed) {
+        const invalidated = readCompanionAppearanceInvalidation(
+          connection.id,
           validated.contractPath,
           method,
           upstream.status,
           upstream.headers,
         );
-        if (invalidatedKind !== null) {
-          deps.onHomeCompanionAppearanceInvalidated?.(invalidatedKind);
+        if (invalidated !== null) {
+          deps.onCompanionAppearanceInvalidated?.(invalidated.kind, invalidated.connectionId);
         }
       }
 

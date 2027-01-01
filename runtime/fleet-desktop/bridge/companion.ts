@@ -1402,7 +1402,7 @@ export const COMPANION_BRIDGE_EVENTS = {
   } as BridgeEventSpec<
     "companion.appearanceInvalidated",
     "companionAppearanceInvalidated",
-    { readonly kind: CompanionAppearanceInvalidationKind }
+    { readonly kind: CompanionAppearanceInvalidationKind; readonly connectionId?: string }
   >,
   "companion.pointerChanged": {
     topic: "companion.pointerChanged",

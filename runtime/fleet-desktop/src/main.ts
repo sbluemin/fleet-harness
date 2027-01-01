@@ -1269,8 +1269,8 @@ async function boot(): Promise<void> {
       resolveProxy: (url) => ownScreenSession.resolveProxy(url),
       onHomeRelayEvent: handleHomeRelayEvent,
       onManagedRelayEvent: handleManagedRelayEvent,
-      onHomeCompanionAppearanceInvalidated: (kind) => {
-        companionControllerRef?.invalidateAppearance(kind);
+      onCompanionAppearanceInvalidated: (kind, connectionId) => {
+        companionControllerRef?.invalidateAppearance(kind, connectionId);
       },
       log: (message) => logger.info(message),
     });

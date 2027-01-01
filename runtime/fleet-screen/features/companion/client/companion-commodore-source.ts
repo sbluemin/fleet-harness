@@ -264,9 +264,11 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     touched.set(event.objectiveId, version);
     if (owner) notify(owner);
   };
+  let avatarSeq = 0;
   const refreshAvatars = async (): Promise<void> => {
+    const seq = ++avatarSeq;
     const payload = await request(AVATARS_API_PATH);
-    if (closed || !isRecord(payload)) return;
+    if (closed || seq !== avatarSeq || !isRecord(payload)) return;
     avatarBook = sanitizeAvatarBook(payload.avatars);
     notify();
   };
@@ -304,7 +306,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     const [list, world] = await Promise.all([
       request(COMMODORE_ROUTES.list, {}) as Promise<CommodoreListResponse | null>,
       request(THE_WORLD_STATE_PATH),
-      avatarBook ? null : refreshAvatars(),
+      refreshAvatars(),
     ]);
     if (closed) return;
     if (isRecord(world)) readWorld(world.state);
@@ -426,9 +428,11 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) connect();
-      else if (listener.commodoreId !== null && rows.has(listener.commodoreId)) void Promise.all([readState(listener.commodoreId), readObjectives(listener.commodoreId)]);
-      else if (listener.commodoreId !== null && socket) void refresh();
-      else if (listener.roomId !== undefined && socket) void readRooms();
+      else if (listener.commodoreId !== null && rows.has(listener.commodoreId)) {
+        void Promise.all([readState(listener.commodoreId), readObjectives(listener.commodoreId), refreshAvatars()]);
+      } else if (listener.commodoreId !== null && socket) void refresh();
+      else if (listener.roomId !== undefined && socket) void Promise.all([readRooms(), refreshAvatars()]);
+      else if (socket) void refreshAvatars();
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return;
         closed = true;
@@ -453,10 +457,16 @@ export interface CommodoreFeeds {
   readonly leadOf: (connectionId: string) => string;
   /** 대표 말고 그 함대에 든 머신들. 단체방의 구성원은 어느 머신에나 산다. */
   readonly othersOf: (leadId: string) => Promise<readonly string[]>;
+  /** 열려 있는 피드의 모습표를 다시 읽는다. 연결을 지정하면 그 연결만 읽는다. */
+  readonly refreshAvatars: (connectionId?: string) => void;
 }
 
 export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: (connectionId: string) => string = (id) => id, listed: (leadId: string) => readonly string[] = () => []): CommodoreFeeds {
   const feeds = new Map<string, CommodoreFeed>();
+  const refreshAvatars = (connectionId?: string): void => {
+    if (connectionId !== undefined) feeds.get(connectionId)?.refreshAvatars();
+    else for (const feed of feeds.values()) feed.refreshAvatars();
+  };
   const othersOf = async (leadId: string): Promise<readonly string[]> => {
     const known = listed(leadId);
     if (known.length > 0) return known;
@@ -476,7 +486,7 @@ export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: 
       feeds.set(connectionId, feed = created);
     }
     return feed;
-  }, { leadOf, othersOf });
+  }, { leadOf, othersOf, refreshAvatars });
 }
 
 export function createCompanionCommodoreSource({ feeds, connectionId, commodoreId, locale: initialLocale, onAdmiralChanged, onNoticesChanged, onWorkChanged, onSpeech, onGone }: {
