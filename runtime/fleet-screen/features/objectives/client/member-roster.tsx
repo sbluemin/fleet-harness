@@ -102,7 +102,7 @@ function NextFailureDetails({ cause, summary, t }: { readonly cause: NonNullable
 }
 
 /** 구성원 탭의 명단 — 머리(셈) 아래 첫 줄에 지휘관 실행 설정이 같은 줄 문법으로 서고, 이어서 구성원 줄이다. 탭이 접힘을 대신하므로 머리는 접지 않는다. */
-export function MemberRoster({ objective, t, call, request, objectiveRecordState, objectiveRecordOwnState, touchable, onRequest }: {
+export function MemberRoster({ objective, t, call, request, objectiveRecordState, objectiveRecordOwnState, touchable, showAvatar = true, onRequest }: {
   onRequest?: (member: ObjectiveMember) => void;
   objective: Objective;
   t: T;
@@ -111,6 +111,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
   objectiveRecordState: (objectiveId: string) => string;
   objectiveRecordOwnState: (objectiveId: string) => string;
   touchable: boolean;
+  showAvatar?: boolean;
 }) {
   const rows = useLaunchRows();
   const readOnly = !touchable;
@@ -212,11 +213,11 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
     : commanderNext?.failed ? { model: commanderNext.model, effort: commanderNext.effort, code: commanderNext.failed, cause: commanderNext.cause?.message, dismiss: cancelCommanderNext } : null;
 
   const rosterRef = useRef<HTMLDivElement | null>(null);
-  return <div data-person-only="" ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}`}>
+  return <div data-person-only="" ref={rosterRef} className={`objectives-members${readOnly ? " is-compact" : ""}${!showAvatar ? " is-no-avatar" : ""}`}>
     <div id="objectives-sec-members">
     <div className="objectives-member-slot">
       <div className="objectives-member is-commander">
-          <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} />
+          {showAvatar ? <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} /> : null}
         <div className="objectives-member-body">
           <span className="objectives-member-name"><span className="objectives-member-role-fit">{t("objectives.commander.title")}</span></span>
         </div>
@@ -246,7 +247,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
       return (
         <div key={member.id} className="objectives-member-slot" data-member-id={member.id}>
         <div className="objectives-member" {...(readOnly ? { "data-toolbar-tip": "", ...(member.brief ? { "data-tip": member.brief } : {}) } : {})}>
-            <MemberMark objective={objective} member={member} objectiveRecordState={objectiveRecordState} still={false} size={28} />
+            {showAvatar ? <MemberMark objective={objective} member={member} objectiveRecordState={objectiveRecordState} still={false} size={28} /> : null}
           <div className="objectives-member-body">
             <span className="objectives-member-name">
               {/* 너비는 글자 수가 아니라 실제 글자 폭으로 — 숨은 복제(data-value)가 칸을 잡는다(한글처럼 넓은 글자도 잘리지 않게). */}

@@ -260,6 +260,15 @@ span.objectives-row-main { cursor: default; }
 .objectives-members.is-compact .objectives-member-meta { flex-wrap: nowrap; white-space: nowrap; }
 /* 모델 변경 말풍선(예약·실패·적용)은 컴팩트 줄에서도 칩 아래 둘째 줄의 제 칸에 선다 — 이 칸이 없으면 말풍선이 묵시 트랙으로 밀려 줄이 옆으로 늘어난다. */
 .objectives-members.is-compact .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "mark name meta" ". . bubble"; }
+/* 지휘관 3D 아바타 숨김 — 표식 열을 접어 이름·설명·서브에이전트 줄이 빈칸 없이 왼쪽 축에 붙는다. */
+.objectives-members.is-no-avatar .objectives-member { grid-template-columns: minmax(0, 1fr) fit-content(55%); grid-template-areas: "name meta" "brief brief"; }
+.objectives-members.is-no-avatar .objectives-member.is-commander { grid-template-areas: "name meta"; }
+.objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-remove) { grid-template-columns: minmax(0, 1fr) fit-content(55%) auto; grid-template-areas: "name meta remove" "brief brief brief"; }
+.objectives-members.is-compact.is-no-avatar .objectives-member { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); grid-template-areas: "name meta"; }
+.objectives-members.is-compact.is-no-avatar .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "name meta" ". bubble"; }
+.objectives-members.is-no-avatar .objectives-subagents { padding-left: 22px; }
+.objectives-members.is-compact.is-no-avatar .objectives-subagents { padding-left: 10px; }
+.objectives-members.is-no-avatar .objectives-member-note, .objectives-members.is-no-avatar .objectives-member-request { margin-left: 22px; }
 .objectives-member-note { margin: 0 14px 6px 62px; padding: 6px 10px; border: 1px solid color-mix(in oklch, var(--aurora) 35%, transparent); border-radius: var(--radius-xs); background: color-mix(in oklch, var(--aurora) 8%, transparent); color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.45; }
 .objectives-member-note.is-error { border-color: color-mix(in oklch, var(--coral) 35%, transparent); background: color-mix(in oklch, var(--coral) 8%, transparent); }
 .objectives-member-note.is-warn { border-color: color-mix(in oklch, var(--warn) 35%, transparent); background: color-mix(in oklch, var(--warn) 8%, transparent); }
@@ -284,6 +293,8 @@ span.objectives-row-main { cursor: default; }
 @container objectives-detail (width < 340px) {
   .objectives-member { grid-template-columns: 28px minmax(0, 1fr); grid-template-areas: "mark name" "mark brief" ". meta"; }
   .objectives-member:has(> .objectives-member-remove) { grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: "mark name remove" "mark brief brief" ". meta meta"; }
+  .objectives-members.is-no-avatar .objectives-member { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "brief" "meta"; }
+  .objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-remove) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name remove" "brief brief" "meta meta"; }
   .objectives-member > .objectives-member-meta { justify-content: flex-start; flex-wrap: wrap; gap: 2px 8px; }
   .objectives-row:has(> .objectives-launch) { flex-wrap: wrap; row-gap: 0; padding-bottom: 6px; }
   .objectives-row:has(> .objectives-launch) > .objectives-row-main { flex: 1 0 100%; min-height: 36px; }
@@ -618,6 +629,8 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
    레일 밖으로 넘치지 않는다. 서 있는 동안 설명은 이름 칸 폭으로 접힌다. */
 .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "mark name meta" "mark brief bubble"; }
 .objectives-member:has(> .objectives-member-remove):has(> .objectives-member-bubble) { grid-template-areas: "mark name meta remove" "mark brief bubble bubble"; }
+.objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "name meta" "brief bubble"; }
+.objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-remove):has(> .objectives-member-bubble) { grid-template-areas: "name meta remove" "brief bubble bubble"; }
 .objectives-member > .objectives-member-bubble { grid-area: bubble; justify-self: end; align-self: start; max-width: 100%; }
 .objectives-member-bubble { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 16px; padding: 0 1px 0 7px; border: 1px solid color-mix(in oklab, var(--brass) 40%, var(--surface-rim-strong)); border-radius: var(--radius-xs); background: var(--surface-panel-raised); color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1 var(--font-ui); white-space: nowrap; animation: objectives-balloon-in var(--duration-fast) var(--ease-spring); }
 /* 꼬리 — 위의 칩을 가리킨다. 바탕이 불투명이라 꼬리가 테두리를 비치지 않는다. */
@@ -636,6 +649,8 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 @container objectives-detail (width < 340px) {
   .objectives-member:has(> .objectives-member-bubble) { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: "mark name name" ". brief brief" ". meta bubble"; }
   .objectives-member:has(> .objectives-member-remove):has(> .objectives-member-bubble) { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: "mark name remove" ". brief brief" ". meta bubble"; }
+  .objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-bubble) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "brief brief" "meta bubble"; }
+  .objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-remove):has(> .objectives-member-bubble) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name remove" "brief brief" "meta bubble"; }
   .objectives-member > .objectives-member-bubble { align-self: center; }
   /* 칩과 말풍선이 한 줄에 서도록 그동안 상태 낱말은 물러난다(말풍선이 그 경과를 말한다) — 감싸면 행이 자란다. 지우기는 말풍선 칸 폭과
      무관하게 오른쪽 끝을 지킨다. */

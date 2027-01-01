@@ -186,8 +186,8 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
       }),
       appearanceItem("appearance-sidebar-commander-avatar", avatarTitle, {
         label: t("settings.avatar.sidebarCommander"),
-        directAliases: ["지휘관 아바타", "사이드바 지휘관 아바타", "sidebar commander avatar", "commander avatar"],
-        keywords: ["avatar 3d sidebar commander 아바타 몽글 사이드바 지휘관 좌측"],
+        directAliases: ["지휘관 아바타", "지휘관 3D 아바타", "목표 상세 아바타", "commander avatar", "3d commander avatar"],
+        keywords: [t("settings.avatar.sidebarCommanderHelp"), "avatar 3d sidebar right panel detail commander 아바타 몽글 사이드바 우측 오른쪽 목표 상세 지휘관 좌측 왼쪽"],
       }),
       appearanceItem("appearance-font-ui", fontsTitle, {
         label: `${t("settings.fonts.ui")} · ${fontsTitle}`,

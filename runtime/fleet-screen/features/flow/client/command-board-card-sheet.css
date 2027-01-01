@@ -149,6 +149,10 @@
 /* 시트의 구성원 줄은 좌우 여백이 달라 글자 축도 다르다 — 표식 칸과 그 사이만큼 들인다. */
 .command-board-sheet .objectives-subagents { padding: 0 0 7px 40px; }
 .command-board-sheet .objectives-members.is-compact .objectives-subagents { padding: 0 0 4px 34px; }
+.command-board-sheet .objectives-members.is-no-avatar .objectives-subagents { padding: 0 0 7px 0; }
+.command-board-sheet .objectives-members.is-compact.is-no-avatar .objectives-subagents { padding: 0 0 4px 0; }
+.command-board-sheet .objectives-members.is-no-avatar .objectives-member-note,
+.command-board-sheet .objectives-members.is-no-avatar .objectives-member-request { margin-left: 0; }
 /* 폰의 모델 선택 단추 — 공용 선택 칸의 윗선 음영과 면을 걷고, 값 상자 안의 아이콘과 글자 사이를 띄운다. */
 .command-board-sheet .fc-select--mobile.objectives-launch {
   gap: 5px;
