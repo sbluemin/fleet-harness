@@ -772,14 +772,20 @@ interface SurfaceEntry {
   noticeFromNavError: boolean;
   info: ChromeInfoNotice | null;
   suggest: ChromeSuggestSettings | null;
-  readonly drafts: Map<string, string>;
+  readonly drafts: Map<string, { readonly value: string; readonly forUrl: string }>;
   viewerQuality: ViewerCaptureQuality;
 }
 
-function activeTabIdInSpace(chrome: DesktopBrowserChrome | null, spaceId: string): string | null {
+type ChromeTabEntry = DesktopBrowserChrome["tabs"][number];
+
+function activeTabInSpace(chrome: DesktopBrowserChrome | null, spaceId: string): ChromeTabEntry | null {
   if (!chrome || chrome.activeTabId === null) return null;
   const tab = chrome.tabs.find((item) => item.id === chrome.activeTabId);
-  return tab && tab.spaceId === spaceId ? tab.id : null;
+  return tab && tab.spaceId === spaceId ? tab : null;
+}
+
+function normalizedDraftUrl(tab: ChromeTabEntry | null): string {
+  return tab?.url === "about:blank" ? "" : (tab?.url ?? "");
 }
 
 function draftScopeKey(spaceId: string, activeTabId: string | null): string {
@@ -981,16 +987,28 @@ export function createOwnScreenChromeController(
     }
 
     const currentSpaceId = entry.spaces.current();
-    const currentActiveTabId = activeTabIdInSpace(effectiveChrome, currentSpaceId);
+    const currentActiveTab = activeTabInSpace(effectiveChrome, currentSpaceId);
     if (effectiveChrome) {
-      const liveTabIds = new Set(effectiveChrome.tabs.map((tab) => tab.id));
-      for (const key of entry.drafts.keys()) {
+      const liveTabUrls = new Map(
+        effectiveChrome.tabs.map((tab) => [tab.id, normalizedDraftUrl(tab)]),
+      );
+      for (const [key, stored] of entry.drafts.entries()) {
         const sep = key.indexOf("\0");
         const tabId = sep >= 0 ? key.slice(sep + 1) : "";
-        if (tabId && !liveTabIds.has(tabId)) entry.drafts.delete(key);
+        if (tabId) {
+          const liveUrl = liveTabUrls.get(tabId);
+          if (liveUrl === undefined || liveUrl !== stored.forUrl) {
+            entry.drafts.delete(key);
+          }
+        }
       }
     }
-    const currentDraft = entry.drafts.get(draftScopeKey(currentSpaceId, currentActiveTabId)) ?? null;
+    const currentDraftKey = draftScopeKey(currentSpaceId, currentActiveTab?.id ?? null);
+    const storedDraft = entry.drafts.get(currentDraftKey);
+    const currentDraft =
+      storedDraft && storedDraft.forUrl === normalizedDraftUrl(currentActiveTab)
+        ? storedDraft.value
+        : null;
 
     const projected = projectChromeSnapshot({
       surface: entry.ref,
@@ -1231,11 +1249,12 @@ export function createOwnScreenChromeController(
           if (change.busy !== undefined) entry.busy = change.busy;
           if (change.draft !== undefined) {
             const spaceId = entry.spaces.current();
-            const draftKey = draftScopeKey(spaceId, activeTabIdInSpace(derivedChromeFor(entry), spaceId));
+            const activeTab = activeTabInSpace(derivedChromeFor(entry), spaceId);
+            const draftKey = draftScopeKey(spaceId, activeTab?.id ?? null);
             if (change.draft === null) {
               entry.drafts.delete(draftKey);
             } else {
-              entry.drafts.set(draftKey, change.draft);
+              entry.drafts.set(draftKey, { value: change.draft, forUrl: normalizedDraftUrl(activeTab) });
             }
           }
           if (change.suggest !== undefined) entry.suggest = change.suggest;
