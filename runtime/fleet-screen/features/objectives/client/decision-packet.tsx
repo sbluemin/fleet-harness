@@ -710,6 +710,16 @@ export function DecisionPacket({
     () => liveObjective?.missions?.length ? graphMissionStates(liveObjective, objectiveRecordOwnState) : new Map<string, string>(),
     [liveObjective, objectiveRecordOwnState],
   );
+  const sharedFolder = useSharedFolder(
+    currentStep?.kind === "objective" ? liveObjective : null,
+    Boolean(
+      currentStep?.kind === "objective"
+      && liveObjective
+      && !reviewInfo(liveObjective).compact
+      && (liveObjective.results?.length ?? 0) === 0,
+    ),
+    stepServer,
+  );
 
   // 모두 처리 완료 상태
   if (!currentStep) {
@@ -932,7 +942,6 @@ export function DecisionPacket({
   const hasDirectReviewAction = Boolean(objective && !reviewHold && !followupHold && !objective.done && objective.awaitingReview);
   const compactReview = Boolean(objective && reviewInfo(objective).compact);
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
-  const sharedFolder = useSharedFolder(objective ?? null, Boolean(objective && !compactReview && results.length === 0));
   const hasMissionsBlock = !voyage && visibleMissions.length > 0;
   const hasCriteriaBlock = criteria.length > 0 || criteriaProposals.length > 0;
   const hasResultsBlock = Boolean(results.length > 0 && objective);
