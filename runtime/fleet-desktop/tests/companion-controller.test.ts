@@ -3196,11 +3196,20 @@ describe("companion.openMainWindow argument validation", () => {
       const told = emit.mock.calls.filter(([topic]) => topic === "companion.chatTargetChanged").map(([, target]) => target as CompanionChatTarget);
       expect(told.filter((target) => target.talk.form === "away" && !target.desk && !target.chatClosing)).toEqual([]);
 
-      // 마지막 칸까지 접으면 마지막에 쓰던 앱이 초점을 돌려받고 창이 숨는다.
+      // 가운데만 접어도 마지막에 쓰던 앱이 초점을 돌려받는다. macOS의 blur는 창을 내렸다 올려 남은 칸이 깜빡인다.
       await vi.advanceTimersByTimeAsync(0);
       restoreFrontmostApp.mockClear();
+      chat.panel.blurCalls.mockClear();
       lastApp = 22;
       focused = true;
+      controller.openDesk({ center: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open()).toBe("left right");
+      expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);
+      expect(chat.panel.blurCalls).not.toHaveBeenCalled();
+
+      // 마지막 칸까지 접으면 창도 숨는다.
+      restoreFrontmostApp.mockClear();
       controller.openDesk({ left: false, center: false, right: false });
       await vi.advanceTimersByTimeAsync(0);
       expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);

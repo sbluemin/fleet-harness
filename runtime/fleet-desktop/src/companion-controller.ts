@@ -2308,7 +2308,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 투명한 창에 초점이 남아 있고 더 말할 것이 없으면 쓰던 앱에 돌려준다. */
   const giveFocusBack = (): void => {
     if (chatOpen || !chatWindow || chatWindow.isDestroyed() || !chatWindow.isFocused()) return;
-    if (!passChatFocusBelow()) releaseChatFocus();
+    // macOS의 blur는 창을 내렸다가 다시 올려 남은 칸과 물러나는 칸이 깜빡인다. 쓰던 앱만 앞으로 부르면 초점은 따라간다.
+    if (platform !== "darwin" && !passChatFocusBelow()) releaseChatFocus();
     returnToLastApp();
   };
 
