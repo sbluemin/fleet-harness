@@ -36,7 +36,9 @@ import type { CompanionActorSpec, CompanionHostTransport, CompanionNotice } from
  */
 
 const COMMODORE_STATE_PATH = "/api/v1/commodore/state";
+const COMMODORE_STATES_PATH = "/api/v1/commodore/states";
 const OBJECTIVES_STATE_PATH = "/api/v1/objectives/state";
+const OBJECTIVES_STATES_PATH = "/api/v1/objectives/states";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
 const EMPTY_LIST_READS = 5;
@@ -268,6 +270,34 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     avatarBook = sanitizeAvatarBook(payload.avatars);
     notify();
   };
+  const readStatesBatch = async (ids: readonly string[]): Promise<boolean> => {
+    const at = version;
+    const batch = await request(COMMODORE_STATES_PATH, { commodoreIds: ids });
+    if (closed) return true;
+    if (!isRecord(batch) || !isRecord(batch.views)) return false;
+    for (const commodoreId of ids) {
+      const view = batch.views[commodoreId] as CommodoreStateView | undefined;
+      if (!isRecord(view?.state) || (touched.get(commodoreId) ?? 0) > at) continue;
+      setAsks(commodoreId, view.state.asks);
+      notify(commodoreId);
+    }
+    return true;
+  };
+  const readObjectivesBatch = async (ids: readonly string[]): Promise<boolean> => {
+    const at = version;
+    const batch = await request(OBJECTIVES_STATES_PATH, { commodoreIds: ids });
+    if (closed) return true;
+    if (!isRecord(batch) || !isRecord(batch.boards)) return false;
+    const fresh = (id: string): boolean => (touched.get(id) ?? 0) <= at;
+    for (const commodoreId of ids) {
+      const list = batch.boards[commodoreId];
+      if (!Array.isArray(list)) continue;
+      for (const [id, objective] of [...objectives]) if (objective.commodoreId === commodoreId && fresh(id)) objectives.delete(id);
+      for (const objective of list as readonly Objective[]) if (fresh(objective.id)) objectives.set(objective.id, objective);
+      notify(commodoreId);
+    }
+    return true;
+  };
   const refresh = async (): Promise<void> => {
     void readRooms();
     const at = version;
@@ -301,7 +331,18 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       }
     }
     notify();
-    await Promise.all([...watched()].flatMap((id) => [readState(id), readObjectives(id)]));
+    const targets = [...watched()];
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      await Promise.all([readState(targets[0]!), readObjectives(targets[0]!)]);
+      return;
+    }
+    const [statesOk, objectivesOk] = await Promise.all([readStatesBatch(targets), readObjectivesBatch(targets)]);
+    if (closed) return;
+    const fallback: Promise<void>[] = [];
+    if (!statesOk) fallback.push(...targets.map((id) => readState(id)));
+    if (!objectivesOk) fallback.push(...targets.map((id) => readObjectives(id)));
+    if (fallback.length > 0) await Promise.all(fallback);
   };
 
   const readEvent = (event: CommodoreEvent): void => {

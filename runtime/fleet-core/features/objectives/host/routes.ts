@@ -272,8 +272,29 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
 
   return [
     { name: "state", method: "POST", summary: "Read the objectives of a Commodore.", handler: json(z.object({ commodoreId: ids, language }), ({ commodoreId }) => { prStatus?.refresh(); return { objectives: store.list(commodoreId), launch: launch.describe() }; }) },
+    { name: "states", method: "POST", summary: "Read the objectives of multiple Commodores in one batch.", handler: json(z.object({ commodoreIds: z.array(ids).min(1).max(200), language }).strict(), ({ commodoreIds }) => {
+      prStatus?.refresh();
+      const boards: Record<string, readonly Objective[]> = {};
+      for (const commodoreId of new Set(commodoreIds)) {
+        boards[commodoreId] = store.list(commodoreId);
+      }
+      return { boards, launch: launch.describe() };
+    }) },
     // 완료는 보관하지 않는다 — 완료 목표 중 사람이 따로 보관해 /state 에서 빠진 것만 담는다. 폰 지휘관 목록 끝의 「보관한 완료 N」 접기가 그 목표들을 읽기 전용으로 다시 연다.
     { name: "finished", method: "POST", summary: "Read the completed objectives of a Commodore that a person archived (completion itself does not archive), most recent first (the phone's archived completed section).", handler: json(z.object({ commodoreId: ids, language }), ({ commodoreId }) => ({ objectives: store.all().filter((item) => item.commodoreId === commodoreId && item.archived === true && !!item.done && !item.removed && item.recorded !== false).sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0)) })) },
+    { name: "finished-batch", method: "POST", summary: "Read the archived completed objectives of multiple Commodores in one batch, most recent first per Commodore.", handler: json(z.object({ commodoreIds: z.array(ids).min(1).max(200), language }).strict(), ({ commodoreIds }) => {
+      const requested = new Set(commodoreIds);
+      const finishedByOwner: Record<string, Objective[]> = {};
+      for (const commodoreId of requested) finishedByOwner[commodoreId] = [];
+      for (const item of store.all()) {
+        if (!requested.has(item.commodoreId) || item.archived !== true || !item.done || item.removed || item.recorded === false) continue;
+        finishedByOwner[item.commodoreId]!.push(item);
+      }
+      for (const list of Object.values(finishedByOwner)) {
+        list.sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0));
+      }
+      return { finishedByOwner };
+    }) },
     // 따로 만든 Objective 도 목표다 — 화면이 처음 보는 에이전트 Objective 을 목표 모양으로 받아 간다.
     { name: "objective/get", method: "POST", summary: "Read one objective (any agent Objective of the Theater).", handler: json(objectiveRef, ({ objectiveId }) => { prStatus?.refresh(objectiveId); const found = store.find(objectiveId); if (!found) throw new ObjectiveStoreError("unknown_objective"); return objective(found); }) },
     // 라우팅 확인 스위치는 사람의 개시 방식이라 지휘관이 일하는 동안에도 받고, 지휘관에게 알릴 편집도 아니다.

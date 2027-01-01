@@ -79,7 +79,7 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     state.onboardingOpen ||
     state.objectiveRecordSearchOpen ||
     state.keyboardShortcutsOpen;
-  const open = state.whatsNewOpen && !whatsNewSuppressed && selected !== undefined;
+  const open = state.whatsNewOpen && !whatsNewSuppressed;
   const desktopOpen = open && !mobileLayout;
   useMobileOverlayBack(open && mobileLayout, closeWhatsNew);
   if (desktopOpen && returnFocusRef.current === null) {
@@ -117,7 +117,7 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     };
   }, [desktopOpen]);
 
-  if (!open || selected === undefined) return null;
+  if (!open) return null;
   const handleRefresh = () => {
     void requestReleaseNotes({ force: true, locale });
   };
@@ -173,7 +173,7 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
       ))}
     </div>
   );
-  const tabList = (
+  const tabList = selected ? (
     <div
       className="whatsnew-tabs"
       role="tablist"
@@ -206,8 +206,8 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
         </button>
       ))}
     </div>
-  );
-  const notes = (
+  ) : null;
+  const notes = selected ? (
     <>
       {state.releaseNotesStale ? <p className="whatsnew-stale">{t("chrome.whatsnew.stale")}</p> : null}
       {locale === "ko" && selected.localizationFallback ? <p className="whatsnew-fallback">{t("chrome.whatsnew.englishFallback")}</p> : null}
@@ -239,6 +239,11 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
         ))}
       </div>
     </>
+  ) : (
+    <>
+      {state.releaseNotesError ? <p className="whatsnew-error" role="alert">{t("chrome.whatsnew.refreshError")}</p> : null}
+      {state.releaseNotesLoading || !state.releaseNotesError ? <p className="whatsnew-stale" role="status">{t("chrome.whatsnew.refreshing")}</p> : null}
+    </>
   );
 
   // 폰은 아래에서 올라오는 시트다. 큰 버전 제목이 곧 버전 고르기이고(모든 버전이 한 목록), 언어와 새로고침이 같은 줄 오른쪽에 선다. 닫기는 시트 머리 하나다.
@@ -246,22 +251,24 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     return (
       <MobileSheet title={t("mobile.whatsnew.title")} onClose={closeWhatsNew} className="whatsnew-sheet">
         <div className="whatsnew-sheet-head">
-          <button
-            type="button"
-            className="whatsnew-sheet-version"
-            aria-haspopup="listbox"
-            aria-label={`${t("chrome.whatsnew.releaseVersion")}: ${versionLabelOf(selected.version)}`}
-            onClick={(event) => openMobileChoice({
-              title: t("chrome.whatsnew.releaseVersion"),
-              value: selectedValue,
-              options: state.releaseNotes.map(versionOption),
-              onSelect: selectReleaseNote,
-              anchor: event.currentTarget.getBoundingClientRect(),
-            })}
-          >
-            <span className="mobile-whatsnew-version">{selected.version === "Unreleased" ? t("chrome.whatsnew.versionUnreleased") : selected.version}</span>
-            <ChevronGlyph direction="down" />
-          </button>
+          {selected ? (
+            <button
+              type="button"
+              className="whatsnew-sheet-version"
+              aria-haspopup="listbox"
+              aria-label={`${t("chrome.whatsnew.releaseVersion")}: ${versionLabelOf(selected.version)}`}
+              onClick={(event) => openMobileChoice({
+                title: t("chrome.whatsnew.releaseVersion"),
+                value: selectedValue,
+                options: state.releaseNotes.map(versionOption),
+                onSelect: selectReleaseNote,
+                anchor: event.currentTarget.getBoundingClientRect(),
+              })}
+            >
+              <span className="mobile-whatsnew-version">{selected.version === "Unreleased" ? t("chrome.whatsnew.versionUnreleased") : selected.version}</span>
+              <ChevronGlyph direction="down" />
+            </button>
+          ) : null}
           {languagePicker}
           <button
             type="button"
@@ -294,14 +301,16 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
             </button>
           </div>
           <div className="whatsnew-version-selector">
-            <Select
-              label={t("chrome.whatsnew.releaseVersion")}
-              className="whatsnew-version-select"
-              value={selectedValue}
-              onChange={selectReleaseNote}
-              options={pageNotes.map((note, localIndex) => versionOption(note, pageStart + localIndex))}
-            />
-            {pageCount > 1 ? (
+            {selected ? (
+              <Select
+                label={t("chrome.whatsnew.releaseVersion")}
+                className="whatsnew-version-select"
+                value={selectedValue}
+                onChange={selectReleaseNote}
+                options={pageNotes.map((note, localIndex) => versionOption(note, pageStart + localIndex))}
+              />
+            ) : null}
+            {selected && pageCount > 1 ? (
               <div className="whatsnew-pagination">
                 <button type="button" className="whatsnew-page-button" onClick={() => goToReleasePage(-1)} disabled={currentPage === 0} aria-label={t("chrome.whatsnew.newerVersions")}>
                   <ChevronGlyph direction="left" />

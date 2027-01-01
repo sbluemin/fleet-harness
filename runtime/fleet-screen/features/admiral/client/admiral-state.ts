@@ -45,6 +45,7 @@ import {
   subscribeScreenRuntimeHost,
 } from "../../../core/client/src/runtime/screen-runtime.js";
 import {
+  ADMIRAL_ACTIVITY_PANEL_OPEN_KEY,
   ADMIRAL_ACTIVITY_SECTIONS_KEY,
   type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
@@ -218,15 +219,20 @@ interface AdmiralBucket {
 let models: ClientModelsCapability | null = null;
 const listeners = new Set<() => void>();
 let boundDevice: SubscribableKeyValueStore | null = null;
-let activitySectionsUnsubscribe: (() => void) | null = null;
-/** 접은 섹션은 이 기기의 것이라 어느 함대에서나 같다. */
+let devicePrefUnsubscribes: (() => void)[] = [];
+/** 접은 섹션과 도킹 패널 열림 여부는 이 기기의 것이라 어느 함대에서나 같다. */
 let collapsedSections = DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+let dockedRailOpen = true;
 
 const admirals = createServerBucket<AdmiralBucket>({
   key: "admiral:state",
   create: (server) => ({
     server,
-    snapshot: { ...INITIAL_SNAPSHOT, activitySectionCollapsed: collapsedSections },
+    snapshot: {
+      ...INITIAL_SNAPSHOT,
+      railOpen: boundDevice ? dockedRailOpen : INITIAL_SNAPSHOT.railOpen,
+      activitySectionCollapsed: boundDevice ? collapsedSections : DEFAULT_ACTIVITY_SECTION_COLLAPSED,
+    },
     settled: null,
     transcriptRevision: 0,
     styleMutationSeq: 0,
@@ -239,7 +245,11 @@ const admirals = createServerBucket<AdmiralBucket>({
   dispose: (admiral) => {
     clearAutoSettle(admiral);
     admiral.transcriptRevision += 1;
-    admiral.snapshot = INITIAL_SNAPSHOT;
+    admiral.snapshot = {
+      ...INITIAL_SNAPSHOT,
+      railOpen: boundDevice ? dockedRailOpen : INITIAL_SNAPSHOT.railOpen,
+      activitySectionCollapsed: boundDevice ? collapsedSections : DEFAULT_ACTIVITY_SECTION_COLLAPSED,
+    };
   },
 });
 /** 지금 보는 함대의 제독. */
@@ -279,31 +289,57 @@ function parseActivitySectionCollapsed(raw: string | null): AdmiralActivitySecti
   }
 }
 
-function syncActivitySectionsFromDevice(device: SubscribableKeyValueStore | null, notify: boolean): void {
-  const next = device
+function parseDockedRailOpen(raw: string | null): boolean {
+  return raw === "0" ? false : true;
+}
+
+function syncDevicePrefsFromDevice(device: SubscribableKeyValueStore | null, notify: boolean): void {
+  const nextSections = device
     ? parseActivitySectionCollapsed(device.get(ADMIRAL_ACTIVITY_SECTIONS_KEY))
     : DEFAULT_ACTIVITY_SECTION_COLLAPSED;
-  collapsedSections = next;
+  const nextRailOpen = device
+    ? parseDockedRailOpen(device.get(ADMIRAL_ACTIVITY_PANEL_OPEN_KEY))
+    : INITIAL_SNAPSHOT.railOpen;
+  collapsedSections = nextSections;
+  dockedRailOpen = nextRailOpen;
   const admiral = leadAdmiral();
   const current = admiral.snapshot.activitySectionCollapsed;
-  if (current.attention === next.attention && current.active === next.active && current.recent === next.recent) return;
-  admiral.snapshot = { ...admiral.snapshot, activitySectionCollapsed: next };
+  const sectionsSame = current.attention === nextSections.attention
+    && current.active === nextSections.active
+    && current.recent === nextSections.recent;
+  const railSame = admiral.snapshot.railOpen === nextRailOpen;
+  if (sectionsSame && railSame) return;
+  admiral.snapshot = {
+    ...admiral.snapshot,
+    activitySectionCollapsed: nextSections,
+    railOpen: nextRailOpen,
+  };
   if (notify) emit();
 }
 
-function hydrateActivitySectionsIfNeeded(notify = false): void {
+function hydrateDevicePrefsIfNeeded(notify = false): void {
   const device = readDeviceStorage();
   if (device === boundDevice) return;
-  activitySectionsUnsubscribe?.();
-  activitySectionsUnsubscribe = null;
+  while (devicePrefUnsubscribes.length > 0) devicePrefUnsubscribes.pop()?.();
   boundDevice = device;
-  syncActivitySectionsFromDevice(device, notify);
+  syncDevicePrefsFromDevice(device, notify);
   if (device) {
-    activitySectionsUnsubscribe = device.subscribe(ADMIRAL_ACTIVITY_SECTIONS_KEY, () => {
+    const onDeviceChange = () => {
       if (boundDevice !== device) return;
-      syncActivitySectionsFromDevice(device, true);
-    });
+      syncDevicePrefsFromDevice(device, true);
+    };
+    devicePrefUnsubscribes = [
+      device.subscribe(ADMIRAL_ACTIVITY_SECTIONS_KEY, onDeviceChange),
+      device.subscribe(ADMIRAL_ACTIVITY_PANEL_OPEN_KEY, onDeviceChange),
+    ];
   }
+}
+
+function writeDockedRailOpen(open: boolean): void {
+  const device = readDeviceStorage();
+  if (!device) return;
+  dockedRailOpen = open;
+  device.set(ADMIRAL_ACTIVITY_PANEL_OPEN_KEY, open ? "1" : "0");
 }
 
 const MAX_LIVE_RECEIVED_AT_ENTRIES = 500;
@@ -379,7 +415,7 @@ export function setAdmiralActivitySectionCollapsed(
   collapsed: boolean,
 ): void {
   const admiral = leadAdmiral();
-  hydrateActivitySectionsIfNeeded(false);
+  hydrateDevicePrefsIfNeeded(false);
   if (admiral.snapshot.activitySectionCollapsed[section] === collapsed) return;
   const nextSections: AdmiralActivitySectionCollapsed = {
     ...admiral.snapshot.activitySectionCollapsed,
@@ -392,7 +428,7 @@ export function setAdmiralActivitySectionCollapsed(
 
 export function toggleAdmiralActivitySectionCollapsed(section: AdmiralActivitySectionKey): void {
   const admiral = leadAdmiral();
-  hydrateActivitySectionsIfNeeded(false);
+  hydrateDevicePrefsIfNeeded(false);
   setAdmiralActivitySectionCollapsed(section, !admiral.snapshot.activitySectionCollapsed[section]);
 }
 
@@ -1566,8 +1602,10 @@ export function setAdmiralRailOpen(
     update(admiral, { railDrawerOpen: open });
     return;
   }
+  hydrateDevicePrefsIfNeeded(false);
   if (admiral.snapshot.railOpen === open) return;
   update(admiral, { railOpen: open });
+  writeDockedRailOpen(open);
 }
 
 export function closeAdmiralRailDrawer(): void {
@@ -1583,8 +1621,14 @@ export function toggleAdmiralRail(
   if (canSettleResponse(admiral.snapshot.state)) {
     void acknowledge(admiral);
   }
-  const visible = isAdmiralRailVisible(admiral.snapshot, isDrawerViewport);
-  update(admiral, isDrawerViewport ? { railDrawerOpen: !visible } : { railOpen: !visible });
+  if (isDrawerViewport) {
+    update(admiral, { railDrawerOpen: !admiral.snapshot.railDrawerOpen });
+    return;
+  }
+  hydrateDevicePrefsIfNeeded(false);
+  const nextOpen = !admiral.snapshot.railOpen;
+  update(admiral, { railOpen: nextOpen });
+  writeDockedRailOpen(nextOpen);
 }
 
 export function openAdmiralRailOverview(
@@ -1595,11 +1639,21 @@ export function openAdmiralRailOverview(
   if (canSettleResponse(admiral.snapshot.state)) {
     void acknowledge(admiral);
   }
+  if (isDrawerViewport) {
+    update(admiral, {
+      railDrawerOpen: true,
+      railOpenRequestNonce: admiral.snapshot.railOpenRequestNonce + 1,
+      revealTaskId: expandTaskId ?? null,
+    });
+    return;
+  }
+  hydrateDevicePrefsIfNeeded(false);
   update(admiral, {
-    ...(isDrawerViewport ? { railDrawerOpen: true } : { railOpen: true }),
+    railOpen: true,
     railOpenRequestNonce: admiral.snapshot.railOpenRequestNonce + 1,
     revealTaskId: expandTaskId ?? null,
   });
+  writeDockedRailOpen(true);
 }
 
 export function openAdmiralDelegationInRail(
@@ -1695,13 +1749,14 @@ export function useServerAdmiralStyle(server: ServerStore): AdmiralStyle {
   return style;
 }
 
-hydrateActivitySectionsIfNeeded(false);
-subscribeScreenRuntimeHost(() => hydrateActivitySectionsIfNeeded(true));
+hydrateDevicePrefsIfNeeded(false);
+subscribeScreenRuntimeHost(() => hydrateDevicePrefsIfNeeded(true));
 // 다른 함대로 가면 그 함대의 제독을 읽는다. 돌아오면 마지막 모습부터 보이므로 흐르던 글과 화면이 부른 것은 남기지 않는다.
-subscribeFleetLead((_lead, previous) => {
+subscribeFleetLead((lead, previous) => {
   if (previous) update(admirals.of(previous), {
     live: EMPTY_LIVE, error: null, requestedAsk: null, requestedReport: null, revealTaskId: null, lastRecall: null, pendingDraft: null,
     focusComposerNonce: 0, railOpenRequestNonce: 0,
   });
+  if (lead && boundDevice) syncDevicePrefsFromDevice(boundDevice, false);
   emit();
 });

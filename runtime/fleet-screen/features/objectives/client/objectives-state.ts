@@ -125,6 +125,8 @@ interface ObjectivesStateBucket {
   readonly finishedFailed: Set<string>;
   /** 읽는 사이 다시 낡은 Theater — 그 읽기가 끝나면 한 번 더 읽는다(읽는 중의 응답은 바뀌기 전 목록일 수 있다). */
   readonly finishedDirty: Set<string>;
+  readonly finishedPendingBatch: Set<string>;
+  finishedBatchQueued: boolean;
   readonly finishedStartedReconnectGen: Map<string, number>;
   mobileFinishedRoster: string;
   finishedRevision: number;
@@ -192,6 +194,8 @@ function createBucket(): ObjectivesStateBucket {
     finishedInflight: new Set(),
     finishedFailed: new Set(),
     finishedDirty: new Set(),
+    finishedPendingBatch: new Set(),
+    finishedBatchQueued: false,
     finishedStartedReconnectGen: new Map(),
     mobileFinishedRoster: "",
     finishedRevision: 0,
@@ -241,6 +245,8 @@ function disposeBucket(bucket: ObjectivesStateBucket): void {
   bucket.finishedInflight.clear();
   bucket.finishedFailed.clear();
   bucket.finishedDirty.clear();
+  bucket.finishedPendingBatch.clear();
+  bucket.finishedBatchQueued = false;
   bucket.finishedStartedReconnectGen.clear();
   bucket.mobileFinishedRoster = "";
   bucket.finishedRevision += 1;
@@ -644,12 +650,8 @@ function loadRegisteredTheaters(store: ServerStore | null, allowedOwners?: Reado
     if (probe) void loadBoard(probe, store, true);
     return;
   }
-  const [first, ...rest] = ids;
-  const capturedGeneration = bucket.generation;
-  void (first ? loadBoard(first, store, bucket.refreshAfterReconnect.has(first)) : Promise.resolve()).then(() => {
-    if (installed === null || capturedGeneration !== bucket.generation || bucket.degraded) return;
-    for (const id of rest) void loadBoard(id, store, bucket.refreshAfterReconnect.has(id));
-  });
+  if (ids.length === 0) return;
+  void loadBoardsBatch(ids, store, bucket.refreshAfterReconnect);
 }
 
 export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: CommodoreClientHost): () => void {
@@ -794,13 +796,15 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       }
       loadRegisteredTheaters(server, liveIds ?? undefined);
       // 이미 펼쳐 둔 끝난 목표 목록도 단절 중 변경을 놓치지 않게 함께 다시 읽는다.
+      const reconnectFinishedIds: string[] = [];
       for (const commodoreId of cachedFinishedIds) {
         if (liveIds && !liveIds.has(commodoreId)) continue;
         if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || !bucket.finishedByOwner.has(commodoreId)) continue;
         if (bucket.finishedStartedReconnectGen.get(commodoreId) === reconnectGen) continue;
         if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
-        else loadFinishedObjectives(commodoreId, server);
+        else reconnectFinishedIds.push(commodoreId);
       }
+      if (reconnectFinishedIds.length > 0) loadFinishedObjectivesBatch(reconnectFinishedIds, server);
       // 단건 조회해 둔 보관 목표도 단절 중 영구 삭제·복원 여부를 다시 맞춘다.
       for (const [objectiveId, cached] of cachedArchivedEntries) {
         if (liveIds && !liveIds.has(cached.commodoreId)) continue;
@@ -992,6 +996,147 @@ function apiErrorCode(error: unknown): string | null {
   return typeof code === "string" && /^[a-z_]{1,64}$/.test(code) ? code : null;
 }
 
+const OBJECTIVES_BATCH_LIMIT = 200;
+
+function isUnsupportedBatchRoute(error: unknown): boolean {
+  const status = typeof error === "object" && error !== null ? (error as { readonly status?: unknown }).status : undefined;
+  return status === 404 || status === 405 || status === 501;
+}
+
+/** 여러 사령관의 보드를 한 요청(`/objectives/states`)으로 묶어 읽는다. 옛 코어(404)에서는 단건 `/state`로 자동 폴백한다. */
+export function loadBoardsBatch(
+  commodoreIds: readonly string[],
+  store: ServerStore | null,
+  forceIds?: ReadonlySet<string>,
+): Promise<void> {
+  if (!isStoreAllowedToRequest(store)) return Promise.resolve();
+  const bucket = getBucket(store);
+  const now = Date.now();
+  const targets: string[] = [];
+  const seen = new Set<string>();
+  const joined: Promise<void>[] = [];
+  for (const commodoreId of commodoreIds) {
+    if (!commodoreId || seen.has(commodoreId) || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) continue;
+    seen.add(commodoreId);
+    const force = forceIds?.has(commodoreId) === true;
+    const current = bucket.boards.get(commodoreId);
+    if (current?.loaded && !force) continue;
+    const pending = bucket.inflight.get(commodoreId);
+    if (pending) { joined.push(pending); continue; }
+    const retry = bucket.loadRetries.get(commodoreId);
+    if (retry && !force && now < retry.nextAt) continue;
+    targets.push(commodoreId);
+  }
+  if (targets.length === 0) return joined.length ? Promise.all(joined).then(() => undefined) : Promise.resolve();
+  if (targets.length === 1) {
+    const single = loadBoard(targets[0]!, store, forceIds?.has(targets[0]!) ?? false);
+    return joined.length ? Promise.all([...joined, single]).then(() => undefined) : single;
+  }
+
+  const capturedGeneration = bucket.generation;
+  const isCurrent = () => capturedGeneration === bucket.generation;
+  const chunks: Promise<void>[] = [];
+  for (let i = 0; i < targets.length; i += OBJECTIVES_BATCH_LIMIT) {
+    const chunk = targets.slice(i, i + OBJECTIVES_BATCH_LIMIT);
+    const failChunk = (permanent: boolean) => {
+      if (!permanent) noteTransient(bucket, store);
+      let anyUpdated = false;
+      const failedAt = Date.now();
+      for (const commodoreId of chunk) {
+        if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) continue;
+        if (permanent) bucket.refreshAfterReconnect.delete(commodoreId);
+        if (bucket.boards.get(commodoreId)?.loaded) continue;
+        if (permanent) {
+          bucket.loadRetries.set(commodoreId, { permanent: true, failures: 0, failedAt, nextAt: Number.POSITIVE_INFINITY });
+          bucket.boards.set(commodoreId, { ...(bucket.boards.get(commodoreId) ?? EMPTY), loaded: true });
+          anyUpdated = true;
+        } else {
+          const previous = bucket.loadRetries.get(commodoreId);
+          const failures = (previous?.failures ?? 0) + 1;
+          bucket.loadRetries.set(commodoreId, { permanent: false, failures, failedAt, nextAt: failedAt + retryDelay(failures) });
+          anyUpdated = true;
+        }
+      }
+      if (anyUpdated) {
+        bucket.boardsRevision += 1;
+        notify();
+      }
+    };
+    let resolveTask!: () => void;
+    const task = new Promise<void>((resolve) => { resolveTask = resolve; });
+    for (const id of chunk) bucket.inflight.set(id, task);
+    void (async () => {
+      let fallbackToSingle = false;
+      try {
+        const state = await post<{ boards: Readonly<Record<string, Objective[]>>; launch: { available: boolean } }>(
+          store,
+          "/states",
+          { commodoreIds: chunk },
+        );
+        if (!isCurrent()) return;
+        if (typeof state?.boards !== "object" || state.boards === null || Array.isArray(state.boards)
+          || typeof state.launch !== "object" || state.launch === null) {
+          failChunk(true);
+          return;
+        }
+        let changed = false;
+        for (const commodoreId of chunk) {
+          if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) continue;
+          const raw = state.boards[commodoreId];
+          const objectives = Array.isArray(raw)
+            ? raw.filter((objective) => !objective.archived && !isClosedObjective(bucket, objective.id))
+            : [];
+          bucket.loadRetries.delete(commodoreId);
+          bucket.refreshAfterReconnect.delete(commodoreId);
+          bucket.boards.set(commodoreId, {
+            ...(bucket.boards.get(commodoreId) ?? EMPTY),
+            objectives,
+            loaded: true,
+            launchAvailable: state.launch.available,
+          });
+          changed = true;
+        }
+        if (changed) {
+          bucket.boardsRevision += 1;
+          notify();
+          describeMissingObjectiveRecords(store);
+          if (installed) {
+            bucket.objectiveRecordsSnapshot = recordsOf(store);
+            reconcileObjectiveRecords(store);
+          }
+        }
+      } catch (error: unknown) {
+        if (!isCurrent() || isConnectionGoneError(error)) return;
+        if (isUnsupportedBatchRoute(error)) {
+          fallbackToSingle = true;
+        } else {
+          failChunk(!isTransient(error));
+        }
+      } finally {
+        if (capturedGeneration === bucket.generation) {
+          for (const id of chunk) {
+            if (bucket.inflight.get(id) === task) bucket.inflight.delete(id);
+          }
+          if (fallbackToSingle) {
+            const [first, ...rest] = chunk;
+            if (first) {
+              await loadBoard(first, store, forceIds?.has(first) ?? false);
+              if (installed !== null && isCurrent() && !bucket.degraded) {
+                await Promise.all(rest.map((id) => loadBoard(id, store, forceIds?.has(id) ?? false)));
+              }
+            }
+          } else if (installed) {
+            scheduleRetry(bucket, store);
+          }
+        }
+        resolveTask();
+      }
+    })();
+    chunks.push(task);
+  }
+  return Promise.all([...joined, ...chunks]).then(() => undefined);
+}
+
 /** `force` 는 읽은 여부와 일시 실패 기한을 무시하고 지금 묻는다 — 게이트의 탐침과 재연결 뒤 다시 읽기가 쓴다. */
 export function loadBoard(commodoreId: string, store: ServerStore | null, force = false): Promise<void> {
   if (!isStoreAllowedToRequest(store)) return Promise.resolve();
@@ -1079,8 +1224,79 @@ function invalidateFinishedFor(commodoreId: string, objectiveId: string, objecti
   else loadFinishedObjectives(commodoreId, store);
 }
 
-/** 그 Theater 의 끝난 목표를 (다시) 읽는다. 같은 Theater 를 읽는 중이면 겹쳐 보내지 않는다. */
-export function loadFinishedObjectives(commodoreId: string, store: ServerStore | null): void {
+/** 여러 사령관의 끝난 목표를 한 요청(`/objectives/finished-batch`)으로 묶어 읽는다. 옛 코어(404)에서는 단건 `/finished`로 자동 폴백한다. */
+export function loadFinishedObjectivesBatch(commodoreIds: readonly string[], store: ServerStore | null): void {
+  if (!installed || !isStoreAllowedToRequest(store)) return;
+  const bucket = getBucket(store);
+  const targets: string[] = [];
+  const seen = new Set<string>();
+  for (const commodoreId of commodoreIds) {
+    if (!commodoreId || seen.has(commodoreId)) continue;
+    seen.add(commodoreId);
+    if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || bucket.finishedInflight.has(commodoreId)) continue;
+    targets.push(commodoreId);
+  }
+  if (targets.length === 0) return;
+  if (targets.length === 1) {
+    loadFinishedObjectivesDirect(targets[0]!, store);
+    return;
+  }
+  const capturedGeneration = bucket.generation;
+  const isCurrent = () => capturedGeneration === bucket.generation;
+  for (let i = 0; i < targets.length; i += OBJECTIVES_BATCH_LIMIT) {
+    const chunk = targets.slice(i, i + OBJECTIVES_BATCH_LIMIT);
+    for (const id of chunk) {
+      bucket.finishedInflight.add(id);
+      bucket.finishedStartedReconnectGen.set(id, bucket.reconnectGeneration);
+      bucket.finishedFailed.delete(id);
+    }
+    noteFinished();
+    let fallbackToSingle = false;
+    void post<{ finishedByOwner: Readonly<Record<string, Objective[]>> }>(store, "/finished-batch", { commodoreIds: chunk })
+      .then((result) => {
+        if (!isCurrent()) return;
+        const map = result?.finishedByOwner;
+        if (typeof map !== "object" || map === null || Array.isArray(map)) throw new Error("finished_unreadable");
+        let changed = false;
+        for (const id of chunk) {
+          if (bucket.removedOwners.has(id) || bucket.prunedOwners.has(id)) continue;
+          const list = map[id];
+          bucket.finishedByOwner.set(id, Array.isArray(list) ? list : []);
+          changed = true;
+        }
+        if (changed) bucket.finishedRevision += 1;
+      })
+      .catch((error: unknown) => {
+        if (!isCurrent() || isConnectionGoneError(error)) return;
+        if (isUnsupportedBatchRoute(error)) {
+          fallbackToSingle = true;
+          return;
+        }
+        for (const id of chunk) {
+          if (!bucket.removedOwners.has(id) && !bucket.prunedOwners.has(id)) {
+            bucket.finishedFailed.add(id);
+          }
+        }
+      })
+      .finally(() => {
+        if (!isCurrent()) return;
+        const dirty: string[] = [];
+        for (const id of chunk) {
+          bucket.finishedInflight.delete(id);
+          if (bucket.finishedDirty.delete(id)) dirty.push(id);
+        }
+        noteFinished();
+        if (fallbackToSingle) {
+          for (const id of chunk) loadFinishedObjectivesDirect(id, store);
+        } else if (dirty.length > 0) {
+          loadFinishedObjectivesBatch(dirty, store);
+        }
+      });
+  }
+}
+
+/** 단건 `/finished` 요청을 즉시 보낸다(1건 배치 또는 구 코어 404 폴백 전용). */
+function loadFinishedObjectivesDirect(commodoreId: string, store: ServerStore | null): void {
   if (!installed || !commodoreId || !isStoreAllowedToRequest(store)) return;
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || bucket.finishedInflight.has(commodoreId)) return;
@@ -1106,18 +1322,40 @@ export function loadFinishedObjectives(commodoreId: string, store: ServerStore |
       if (capturedGeneration !== bucket.generation) return;
       bucket.finishedInflight.delete(commodoreId);
       noteFinished();
-      if (bucket.finishedDirty.delete(commodoreId)) loadFinishedObjectives(commodoreId, store);
+      if (bucket.finishedDirty.delete(commodoreId)) loadFinishedObjectivesDirect(commodoreId, store);
     });
 }
 
-/** 아직 읽지 않은 Theater 면 읽는다. */
+/** 그 Theater 의 끝난 목표를 (다시) 읽는다. 같은 틱의 여러 호출은 한 배치(`/finished-batch`)로 합친다. */
+export function loadFinishedObjectives(commodoreId: string, store: ServerStore | null): void {
+  if (!installed || !commodoreId || !isStoreAllowedToRequest(store)) return;
+  const bucket = getBucket(store);
+  if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || bucket.finishedInflight.has(commodoreId)) return;
+  bucket.finishedPendingBatch.add(commodoreId);
+  if (bucket.finishedBatchQueued) return;
+  bucket.finishedBatchQueued = true;
+  const capturedGeneration = bucket.generation;
+  queueMicrotask(() => {
+    bucket.finishedBatchQueued = false;
+    if (capturedGeneration !== bucket.generation || bucket.finishedPendingBatch.size === 0) {
+      bucket.finishedPendingBatch.clear();
+      return;
+    }
+    const ids = [...bucket.finishedPendingBatch];
+    bucket.finishedPendingBatch.clear();
+    loadFinishedObjectivesBatch(ids, store);
+  });
+}
+
+/** 아직 읽지 않은 Theater 면 읽는다. 같은 틱에 여러 사령관이 요청되면 한 배치(`/finished-batch`)로 묶는다. */
 export function ensureFinishedObjectives(commodoreId: string | null, store: ServerStore | null): void {
   if (commodoreId && !getBucket(store).finishedByOwner.has(commodoreId)) loadFinishedObjectives(commodoreId, store);
 }
 
 /** 그 Theater 의 끝난 목표를 지금 읽는 중이다. */
 export function finishedObjectivesLoading(commodoreId: string, store: ServerStore | null): boolean {
-  return getBucket(store).finishedInflight.has(commodoreId);
+  const bucket = getBucket(store);
+  return bucket.finishedInflight.has(commodoreId) || bucket.finishedPendingBatch.has(commodoreId);
 }
 
 /** 그 Theater 의 끝난 목표를 한 번이라도 읽었다. */

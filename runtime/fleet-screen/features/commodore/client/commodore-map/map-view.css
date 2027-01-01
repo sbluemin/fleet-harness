@@ -259,10 +259,10 @@
   pointer-events: none;
 }
 
-/* 위쪽 줄 — 왼쪽 검색 고정, 가운데 한 줄 가로 스크롤 칩, 오른쪽 끝 동작 단추. */
+/* 위쪽 줄 — 왼쪽 검색 고정, 가운데 분류 칩(좁으면 줄바꿈), 오른쪽 끝 동작 단추. */
 .commodore-map-top-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   min-width: 0;
 }
@@ -271,21 +271,12 @@
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
-  touch-action: pan-x;
-  pointer-events: auto;
+  pointer-events: none;
   padding: 2px;
   margin: -2px;
-}
-
-.commodore-map-chips::-webkit-scrollbar {
-  display: none;
 }
 
 .commodore-map-chip {

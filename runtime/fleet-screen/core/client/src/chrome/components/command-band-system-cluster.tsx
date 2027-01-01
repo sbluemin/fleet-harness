@@ -9,7 +9,6 @@ import { useOptionalScreenSlots } from "../../runtime/screen-context.js";
 import type { ServerStore } from "../../runtime/server-store.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useFleetUpdates, useUpdateSignals } from "./update-notice-bubble.js";
-import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { FEATURE_CARDS } from "../../../../../features/onboarding/client/feature-cards.js";
 import { openFeatureCardsReplay, openFleetAtAGlance, openWhatsNew } from "../../integration/store.js";
@@ -30,24 +29,19 @@ const GITHUB_LATEST_RELEASE_URL = "https://github.com/sbluemin/fleet-harness/rel
 
 /** 도움말 메뉴 — 도구모음의 한 칸이다. 상단 바에서는 아래로, 독의 메뉴 항목에서는 호스트와 같이 옆으로 열린다. */
 export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readonly menuItem?: boolean; readonly sideSubmenuGroup?: SideSubmenuGroup } = {}) {
-  const state = useConsoleState();
   const updates = useFleetUpdates();
   return (
     <HelpMenu
       menuItem={menuItem}
       sideSubmenuGroup={sideSubmenuGroup}
       updateAvailable={updates.some((entry) => entry.state.updateAvailable)}
-      // 새로고침/언어 전환 실패는 이미 표시 중인 노트를 버리지 않는다. 남은 노트가 있으면
-      // Help 진입도 열어 두어 inline 오류를 보고 다시 시도할 수 있어야 한다.
-      releaseDisabled={state.releaseNotesLoading || state.releaseNotes.length === 0}
     />
   );
 }
 
-function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup }: {
+function HelpMenu({ updateAvailable, menuItem, sideSubmenuGroup }: {
   readonly menuItem?: boolean;
   readonly sideSubmenuGroup?: SideSubmenuGroup;
-  readonly releaseDisabled: boolean;
   readonly updateAvailable: boolean;
 }) {
   const t = useT();
@@ -100,7 +94,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup
       {updateReady ? <span className="command-band-update-dot" aria-hidden="true" /> : null}
     </button>
     {open ? <div ref={menuRef} className="command-band-system-menu" role="menu" aria-label={t("chrome.system.help")} onPointerEnter={side.onPanelPointerEnter} onPointerLeave={side.onPanelPointerLeave}>
-      <button type="button" role="menuitem" disabled={releaseDisabled} onClick={() => { setOpen(false); openWhatsNew(); }}><WhatsNewGlyph /><span>{t("chrome.system.whatsNew")}</span></button>
+      <button type="button" role="menuitem" onClick={() => { setOpen(false); openWhatsNew(); }}><WhatsNewGlyph /><span>{t("chrome.system.whatsNew")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setShortcutsOpen(true); }}><KeyboardGlyph /><span>{t("chrome.system.keyboardShortcuts")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFleetAtAGlance(); }}><FleetGlanceGlyph /><span>{t("chrome.system.fleetAtAGlance")}</span></button>
       {FEATURE_CARDS.length > 0 ? <button type="button" role="menuitem" onClick={() => { setOpen(false); openFeatureCardsReplay(); }}><FeatureCardsGlyph /><span>{t("chrome.system.featureCardsReplay")}</span></button> : null}

@@ -1170,11 +1170,16 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   }, [boardServer, selectedDoneKey, selectedInTail]);
 
   const showFilteredDockBadge = isFiltered && filteredTriageTotal !== unfilteredTriageTotal;
+  const triageBadgeSummary = personTotal > 0 && commodoreItems.length > 0
+    ? t("commandBoard.triage.badgeSplit", { person: personTotal, commodore: commodoreItems.length })
+    : personTotal > 0
+      ? t("commandBoard.triage.badgeYourTurn", { n: personTotal })
+      : commodoreItems.length > 0
+        ? String(commodoreItems.length)
+        : null;
   const dockBadgeText = showFilteredDockBadge
     ? `${filteredTriageTotal}/${unfilteredTriageTotal}`
-    : filteredTriageTotal > 0
-      ? String(filteredTriageTotal)
-      : null;
+    : triageBadgeSummary;
 
   const clearAllFilters = useCallback(() => {
     clearCommandBoardFilters();
@@ -2400,7 +2405,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                             {t("commandBoard.triage.modePacket")}
                           </button>
                         </div>
-                        <span className="command-board-triage-badge">{filteredTriageTotal}</span>
+                        <span className="command-board-triage-badge">{triageBadgeSummary ?? 0}</span>
                       </div>
                     </div>
 

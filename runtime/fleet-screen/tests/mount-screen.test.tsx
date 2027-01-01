@@ -1139,17 +1139,14 @@ describe("mountScreen thin vertical slice", () => {
     // 3) Flush App's post-mount requests (/api/v1/commodore/list, /api/v1/updates/release-notes, etc.).
     await flushUi();
 
-    // Every boot-time serverRequest fired and state.bootstrapped is true
+    // Every boot-time serverRequest fired and state.bootstrapped is true; release notes stay lazy until What's New opens
     expect(getServerConsoleState(getFleetLead()).bootstrapped).toBe(true);
     expect(getServerConsoleState(getFleetLead()).objectiveRecordsHydrated).toBe(true);
     expect(getServerConsoleState(getFleetLead()).releaseNotesLoading).toBe(false);
-    expect(getServerConsoleState(getFleetLead()).releaseNotes).toHaveLength(1);
+    expect(getServerConsoleState(getFleetLead()).releaseNotes).toHaveLength(0);
     expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
 
-    const releaseNotesCalls = requestedPaths.filter((p) => p.startsWith("/api/v1/updates/release-notes"));
-    // In StrictMode, mount -> cleanup (abort) -> mount runs twice, but EVERY request must use the hydrated "ko" locale (zero premature "en" calls).
-    expect(releaseNotesCalls.length).toBeGreaterThanOrEqual(1);
-    expect([...new Set(releaseNotesCalls)]).toEqual(["/api/v1/updates/release-notes?locale=ko"]);
+    expect(requestedPaths.filter((p) => p.startsWith("/api/v1/updates/release-notes"))).toEqual([]);
     expect(requestedPaths).toContain("/api/v1/settings/global");
     expect(requestedPaths).toContain("/api/v1/objectives/records");
     expect(requestedPaths).toContain("/api/v1/status");
@@ -1164,7 +1161,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(webLayoutFrame).not.toBeNull();
     expect(webLayoutFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
 
-    // Open Help menu -> verify "새 소식" is enabled -> click -> What's New dialog opens
+    // Open Help menu -> verify "새 소식" is enabled -> click -> lazily fetches release notes with hydrated "ko" locale -> What's New dialog renders
     const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
     expect(helpBtn).not.toBeNull();
     act(() => { helpBtn!.click(); });
@@ -1177,6 +1174,10 @@ describe("mountScreen thin vertical slice", () => {
 
     act(() => { whatsNewBtn!.click(); });
     await flushUi();
+
+    const releaseNotesCalls = requestedPaths.filter((p) => p.startsWith("/api/v1/updates/release-notes"));
+    expect(releaseNotesCalls.length).toBeGreaterThanOrEqual(1);
+    expect([...new Set(releaseNotesCalls)]).toEqual(["/api/v1/updates/release-notes?locale=ko"]);
 
     const whatsNewDialog = root.querySelector<HTMLElement>('.whatsnew-overlay[role="dialog"]');
     expect(whatsNewDialog).not.toBeNull();

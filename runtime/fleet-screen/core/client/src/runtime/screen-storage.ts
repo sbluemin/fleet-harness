@@ -12,6 +12,8 @@ export const TASKFORCE_ACTIVITY_PANEL_OPEN_KEY = "fleet-console.taskforce.activi
 export const OBJECTIVE_PANEL_SECTIONS_KEY = "fleet-console.commodore.objectivePanelSections";
 /** 제독 활동 패널 섹션 접힘 상태 기기 키 (JSON `{ attention?: boolean, active?: boolean, recent?: boolean }`). */
 export const ADMIRAL_ACTIVITY_SECTIONS_KEY = "fleet-console.admiral.activityPanelSections";
+/** 제독·통합 대화 우측 패널 도킹 열림 여부 기기 키 (`"1" | "0"`). 미설정 시 기본 펼침(`true`). */
+export const ADMIRAL_ACTIVITY_PANEL_OPEN_KEY = "fleet-console.admiral.activityPanelOpen";
 /** 제독 활동 패널 폭 기기 키 (CSS px 정수 문자열). 사령관 목표 패널 폭과 따로 기억한다. */
 export const ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY = "fleet-console.admiral.activityPanelWidth";
 /** 바탕화면 옆 패널의 오른쪽 칸과 왼쪽 칸의 폭 (CSS px 정수 문자열). 콘솔 패널의 폭과 따로 기억한다. */

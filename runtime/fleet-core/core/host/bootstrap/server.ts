@@ -138,6 +138,7 @@ import { CONSOLE_SECURITY_HEADERS, encodeSseData, isLoopbackRemoteAddress, start
 import { RouteRegistry, UpgradeRegistry } from "../transport/route-registry/registry.js";
 import { createRemoteSessionBindings } from "../transport/remote-session-bindings.js";
 import { createStaticConsoleHandler, hasStaticConsoleAssets } from "../transport/static-console.js";
+import { CONVERSATION_HISTORY_SEARCH_PATH, createConversationHistorySearchHandler } from "../transport/conversation-history-search.js";
 import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
 import { createConsoleDataPaths } from "./paths.js";
 import { createConsoleFailureLog } from "./failure-log.js";
@@ -363,6 +364,10 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   observerPost(
     "/api/v1/theaters/folder-grants",
     "Theater 폴더 접근 grant를 발급합니다.",
+  ),
+  observerPost(
+    CONVERSATION_HISTORY_SEARCH_PATH,
+    "Search saved Commodore, Admiral, and TaskForce conversation lines without resuming sessions.",
   ),
   updateGet(
     "/api/v1/updates/progress",
@@ -3860,6 +3865,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);
       }
+      const conversationHistorySearchHandler = createConversationHistorySearchHandler({
+        readCommodorePage: (commodoreId, options) => commodore?.readTranscriptPage(commodoreId, options) ?? null,
+        readAdmiralPage: (options) => admiralFeature.store.transcriptRead(options),
+        readTaskforcePage: (taskforceId, options) => {
+          const tf = commodore?.taskforce;
+          if (!tf || !tf.read(taskforceId)) return null;
+          return tf.readLedger(taskforceId, options);
+        },
+      }, { http: consoleFeaturePorts.http, security: consoleFeaturePorts.security });
+      routeRegistry.register(CONVERSATION_HISTORY_SEARCH_PATH, (context) =>
+        context.pathname === CONVERSATION_HISTORY_SEARCH_PATH ? conversationHistorySearchHandler(context) : false);
       // 플러그인이 붙은 뒤에 복원 사실을 알린다 — 부팅 순서상 이보다 앞서 알리면
       // 아직 구독하지 않은 플러그인이 그 Theater들을 영영 못 본다.
         commodore.sync();

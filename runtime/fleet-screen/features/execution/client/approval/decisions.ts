@@ -5,7 +5,7 @@ import { answerableMachines, createFleetRows, subscribeMachineReach } from "../.
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { browserHandoffsOf, subscribeBrowserHandoffsOf, type BrowserHandoffItem } from "../../../browser/client/browser-surface.js";
 import { myTurnItems, type MyTurnItem, type MyTurnSource } from "../../../objectives/client/my-turn.js";
-import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readBoard, subscribeFinishedObjectivesStore, subscribeObjective } from "../../../objectives/client/objectives-state.js";
+import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectivesBatch, readBoard, subscribeFinishedObjectivesStore, subscribeObjective } from "../../../objectives/client/objectives-state.js";
 import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { openAsks, readCommodore, readCommodoreExperiment, subscribeCommodore } from "../../../commodore/client/commodore-state.js";
 import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/taskforce/state.js";
@@ -84,7 +84,10 @@ function readPersonDecisions(): PersonDecisions {
 }
 
 const loadFinished = (server: ServerStore): void => {
-  for (const { commodoreId } of readCommodoreList(server)) if (!finishedObjectivesLoaded(commodoreId, server)) loadFinishedObjectives(commodoreId, server);
+  const unloaded = readCommodoreList(server)
+    .map(({ commodoreId }) => commodoreId)
+    .filter((commodoreId) => !finishedObjectivesLoaded(commodoreId, server));
+  if (unloaded.length > 0) loadFinishedObjectivesBatch(unloaded, server);
 };
 
 /** 목록이 그대로면 같은 객체를 돌려준다 — 대화 글자가 흐를 때마다 다시 그리지 않는다. */

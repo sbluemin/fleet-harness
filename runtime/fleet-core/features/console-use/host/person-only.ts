@@ -36,7 +36,7 @@ const PERSON_ONLY = `
   desktop/screen-permission desktop/shell updates/apply
 `;
 const ALLOWED = `
-  approvals/list avatars console-use/result console-use/stop conversation-workbench deletions/*/restore events/ticket machines/*/attach
+  approvals/list avatars console-use/result console-use/stop conversation-workbench conversations/history-search deletions/*/restore events/ticket machines/*/attach
   admiral/coordinates admiral/report-level admiral/state admiral/stop admiral/style admiral/task-history admiral/transcript
   agent/attachments agent/attachments/* agent/history-search agent/settings agent/ticket
   agent/sessions/*/chat-coordinates agent/sessions/*/chat-stop
@@ -45,7 +45,7 @@ const ALLOWED = `
   browser/objectives/*/tabs browser/objectives/*/viewport
   commodore/alias commodore/cli-status commodore/commander commodore/coordinates commodore/create commodore/delete-preview commodore/list
   commodore/marketplaces/add commodore/marketplaces/enable commodore/marketplaces/list commodore/marketplaces/remove commodore/marketplaces/update
-  commodore/memory commodore/memory/consolidate commodore/order commodore/sidebar commodore/state commodore/stop commodore/transcript commodore/world
+  commodore/memory commodore/memory/consolidate commodore/order commodore/sidebar commodore/state commodore/states commodore/stop commodore/transcript commodore/world
   commodore/plugins/auth/status commodore/plugins/custom/check commodore/plugins/custom/enable commodore/plugins/custom/save
   commodore/plugins/detail commodore/plugins/global/list commodore/plugins/global/set commodore/plugins/inspect
   commodore/plugins/update commodore/plugins/updates
@@ -55,8 +55,8 @@ const ALLOWED = `
   remote-hosts/*/probes remote-stream/ticket fleet-sidebar desktop/unified-sidebar
   models/cli-runtimes/action models/oauth/*/cancel models/oauth/*/select models/routing-assign models/routing-session/dispose
   objectives/attachment/remove objectives/commander/compact objectives/commander/next-cancel objectives/commander/stop
-  objectives/finished objectives/objective/archive objectives/objective/get objectives/palette-search
-  objectives/phone-handoff/send objectives/phone-handoff/targets objectives/state
+  objectives/finished objectives/finished-batch objectives/objective/archive objectives/objective/get objectives/palette-search
+  objectives/phone-handoff/send objectives/phone-handoff/targets objectives/state objectives/states
   objectives/records/*/access objectives/records/*/archive objectives/records/*/restore
   objectives/records/archive/purge-preview objectives/records/archive/purge-undo objectives/records/archive/restore objectives/records/archive/undo
   quota/*/cancel quota/*/refresh quota/*/select settings/global settings/quota

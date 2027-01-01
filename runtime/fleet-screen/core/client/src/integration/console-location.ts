@@ -85,7 +85,8 @@ export function applySearchParams(
   // 라우터가 아직 안 붙은 부팅 구간에서만 절대 경로로 직접 맞춘다(그때는 basename을
   // 붙일 라우터가 없으므로 pathname이 정확하다).
   if (navigate) navigate({ search }, { replace });
-  else window.history.replaceState(null, "", `${window.location.pathname}${search}`);
+  else if (replace) window.history.replaceState(null, "", `${window.location.pathname}${search}`);
+  else window.history.pushState(null, "", `${window.location.pathname}${search}`);
   notifyConsoleLocationChanged();
 }
 

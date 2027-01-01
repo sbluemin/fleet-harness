@@ -41,20 +41,31 @@ function displayLines(page: Page, group: boolean): Line[] {
   });
 }
 
+interface ServerHistoryHit extends Line {
+  id: string;
+  kind: "admiral" | "commodore" | "taskforce";
+}
+
+function isUnsupportedRouteStatus(status: number): boolean {
+  return status === 404 || status === 405 || status === 501;
+}
+
 /** Search one machine. Keep it transient and never resume a session. Only the fleet lead keeps Admiral history. */
 export async function searchPaletteHistory(
   server: ServerStore, query: string, admiral: string, signal: AbortSignal, publish: (hits: HistoryHit[]) => void, limit = 16,
 ) {
   const current = () => !signal.aborted && isServerBootAuthorized(server);
-  const post = async <T>(path: string, body: unknown): Promise<T | null> => {
-    if (!current()) return null;
+  const postWithStatus = async <T>(path: string, body: unknown): Promise<{ status: number; data: T | null }> => {
+    if (!current()) return { status: 0, data: null };
     try {
       const response = await server.request("/api/v1/" + path, {
         method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
-      return response.ok && current() ? await response.json() as T : null;
-    } catch { return null; }
+      if (!response.ok || !current()) return { status: response.status, data: null };
+      return { status: response.status, data: await response.json() as T };
+    } catch { return { status: 0, data: null }; }
   };
+  const post = async <T>(path: string, body: unknown): Promise<T | null> => (await postWithStatus<T>(path, body)).data;
   const hits: HistoryHit[] = [];
   const needle = query.toLowerCase();
   const records = objectiveRecordsIncludingNested(getServerConsoleState(server));
@@ -73,18 +84,27 @@ export async function searchPaletteHistory(
       if (result.hits.length) publish([...hits]);
     }
   };
-  // Visit recent pages in every room before walking older pages. One page request at a time.
-  const rooms: { id: string; kind: HistoryHit["kind"]; label: string; path: string; body: object; before?: number }[] = [
-    ...readCommodoreList(server).map((row) => ({
-      id: row.commodoreId, kind: "commodore" as const, label: row.alias || row.label,
-      path: "commodore/transcript", body: { commodoreId: row.commodoreId },
-    })),
-    ...(server === getFleetLead() ? [{ id: "admiral", kind: "admiral" as const, label: admiral, path: "admiral/transcript", body: {} }] : []),
-    ...readTaskforces(server).map((row) => ({
-      id: row.id, kind: "taskforce" as const, label: row.name, path: "taskforce/read", body: { taskforceId: row.id },
-    })),
-  ];
-  const searchRooms = async () => {
+  const commodores = readCommodoreList(server);
+  const taskforces = readTaskforces(server);
+  const includeAdmiral = server === getFleetLead();
+  const labels = new Map<string, string>([
+    ...commodores.map((row): [string, string] => [`commodore:${row.commodoreId}`, row.alias || row.label]),
+    ...(includeAdmiral ? [["admiral:admiral", admiral] as [string, string]] : []),
+    ...taskforces.map((row): [string, string] => [`taskforce:${row.id}`, row.name]),
+  ]);
+
+  const searchRoomsLegacy = async () => {
+    // Visit recent pages in every room before walking older pages. One page request at a time.
+    const rooms: { id: string; kind: HistoryHit["kind"]; label: string; path: string; body: object; before?: number }[] = [
+      ...commodores.map((row) => ({
+        id: row.commodoreId, kind: "commodore" as const, label: row.alias || row.label,
+        path: "commodore/transcript", body: { commodoreId: row.commodoreId },
+      })),
+      ...(includeAdmiral ? [{ id: "admiral", kind: "admiral" as const, label: admiral, path: "admiral/transcript", body: {} }] : []),
+      ...taskforces.map((row) => ({
+        id: row.id, kind: "taskforce" as const, label: row.name, path: "taskforce/read", body: { taskforceId: row.id },
+      })),
+    ];
     while (current() && rooms.length && hits.length < limit) {
       const room = rooms.shift()!;
       const page = await post<Page>(room.path, { ...room.body, before: room.before, limit: room.kind === "admiral" ? 100 : 250 });
@@ -104,6 +124,33 @@ export async function searchPaletteHistory(
         });
       }
       if (count !== hits.length) publish([...hits]);
+    }
+  };
+
+  const searchRooms = async () => {
+    if (commodores.length === 0 && taskforces.length === 0 && !includeAdmiral) return;
+    const { status, data } = await postWithStatus<{ hits: ServerHistoryHit[] }>("conversations/history-search", {
+      query,
+      limit,
+      commodoreIds: commodores.map((row) => row.commodoreId),
+      taskforceIds: taskforces.map((row) => row.id),
+      includeAdmiral,
+    });
+    if (!current()) return;
+    if (data && Array.isArray(data.hits)) {
+      const count = hits.length;
+      for (const hit of data.hits) {
+        if (hits.length >= limit) break;
+        const label = labels.get(`${hit.kind}:${hit.id}`);
+        if (!label) continue;
+        hits.push({ ...hit, server, label });
+      }
+      if (count !== hits.length) publish([...hits]);
+      return;
+    }
+    // Older SSH/WSL Cores lack conversations/history-search; fall back transparently to client-side paging.
+    if (isUnsupportedRouteStatus(status)) {
+      await searchRoomsLegacy();
     }
   };
   await Promise.all([searchObjectives(), searchRooms()]);

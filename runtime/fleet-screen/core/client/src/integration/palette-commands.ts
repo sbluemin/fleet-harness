@@ -246,9 +246,7 @@ export function buildPaletteCommands(
   push({ commandId: "open-keyboard-shortcuts", label: t("palette.openKeyboardShortcuts"), aliasLabel: alias("palette.openKeyboardShortcuts"), action: { kind: "open-keyboard-shortcuts" }, group: "console", glyph: "console-shortcuts" });
   // 취역 가이드는 첫 부팅에 한 번 뜨고 닫히면 사라진다 — 팔레트가 그 뒤의 유일한 재진입로다.
   push({ commandId: "open-commissioning", label: t("palette.openCommissioning"), aliasLabel: alias("palette.openCommissioning"), action: { kind: "open-commissioning" }, group: "console", glyph: "console-commissioning" });
-  if (current.releaseNotes.length > 0) {
-    push({ commandId: "whats-new", label: t("palette.whatsNew"), aliasLabel: alias("palette.whatsNew"), action: { kind: "whats-new" }, group: "console", glyph: "console-whats-new" });
-  }
+  push({ commandId: "whats-new", label: t("palette.whatsNew"), aliasLabel: alias("palette.whatsNew"), action: { kind: "whats-new" }, group: "console", glyph: "console-whats-new" });
   return commands;
 }
 
