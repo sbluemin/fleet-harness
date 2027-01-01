@@ -77,6 +77,7 @@ import {
   type WorldRideHandle,
   type WorldSeatSpec,
 } from "../activities/activity-contract.js";
+import { relayId } from "../activities/village/relay-race.js";
 import { ANGEL_RINGS_ID } from "../activities/angel-rings/course.js";
 import { ringEntryName } from "../activities/angel-rings/index.js";
 import { WorldActivityHost } from "../activities/activity-host.js";
@@ -2510,6 +2511,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!store.collection || store.lifecycle !== "open") setSupplyOpen(false);
   }, [supplyCount, store.collection, store.lifecycle]);
 
+  const relayRunning = activeActivitySession?.activityId === relayId && activeActivityRideId === relayId;
   const overlayInputLocked = supplyOpen || store.questBoardOpen
     || store.mailboxOpen
     || store.warRoomOpen
@@ -2527,7 +2529,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.debugPopoverOpen
     || store.selectedDistrictId !== null
     || pondViewOpen
-    || (activeActivitySession !== null && activeActivityRideId !== "village-relay");
+    || (activeActivitySession !== null && !relayRunning);
 
   const standupChatActive = store.standupOpen && store.interactionMode !== "closed";
   useEffect(() => {
@@ -7328,21 +7330,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 </button>
               ) : activeInteractTarget === "paradeBell" ? (
                 <>
-                <button
-                  type="button"
-                  className="the-world-field-review-chip is-ask"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={handleRingParadeBell}
-                >
-                  <WorldIcon name="bell" size={12} tone="amber" />
-                  <span className="the-world-field-review-chip-label">{t("theWorld.bell.prompt")}</span>
-                </button>
-                <button type="button" className="the-world-field-review-chip is-review"
-                  onPointerDown={e => e.stopPropagation()}
-                  onClick={() => buildActivityActionContext("village-relay", "bell").openOverlay()}>
-                  <WorldIcon name="baton" size={13} tone="cerulean" />
-                  <span>{locale === "en" ? "Relay" : "이어달리기"}</span>
-                </button>
+                  <button
+                    type="button"
+                    className="the-world-field-review-chip is-ask"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={handleRingParadeBell}
+                  >
+                    <WorldIcon name="bell" size={12} tone="amber" />
+                    <span className="the-world-field-review-chip-label">{t("theWorld.bell.prompt")}</span>
+                  </button>
+                  <button type="button" className="the-world-field-review-chip is-review"
+                    onPointerDown={e => e.stopPropagation()}
+                    onClick={() => buildActivityActionContext(relayId, "bell").openOverlay()}>
+                    <WorldIcon name="baton" size={13} tone="cerulean" />
+                    <span>{locale === "en" ? "Relay" : "이어달리기"}</span>
+                  </button>
                 </>
               ) : activeInteractTarget === "guildHall" ? (
                 <button
@@ -7586,7 +7588,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             actionCtx={activeOverlayActionCtx}
             activeSeat={effectiveSeat}
             seatActions={activeSeatActions}
-            activeRideId={activeActivityRideId}
+            activeRideId={relayRunning ? null : activeActivityRideId}
             rideBannerText={activityRideBannerText}
             campfireBanner={
               store.sittingAtCampfire ? (

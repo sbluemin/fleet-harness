@@ -23,7 +23,7 @@ export const animalFriends: WorldActivityDefinition = {
   getDynamicSpots({ nearbyAnimal: a, storage }) {
     if (!a) return [];
     const name = storage.getNote(bond(a.species));
-    return [{ id: a.species, x: a.x, z: a.z, radius: 4.5, icon: "leaf", priority: "ambient",
+    return [{ id: name ? `${a.species}:friend` : a.species, x: a.x, z: a.z, radius: 4.5, icon: "leaf", priority: "ambient",
       prompt: { ko: name ?? `${pets[a.species][0]} 먹이 주기`, en: name ?? `Feed ${pets[a.species][1]}` } }];
   },
   onInteract({ spot }, ctx) {
@@ -39,7 +39,7 @@ export const animalFriends: WorldActivityDefinition = {
         ctx.pushToast({ ko: "들꽃 +3 · 도구에서 동물 친구를 찾아보세요.", en: "Wildflowers +3 · Find Animal friends in Tools." });
         ctx.sendEngineCommand("picked");
       });
-    } else ctx.openOverlay(spot.id);
+    } else ctx.openOverlay(spot.id.split(":")[0]);
   },
   createStage(ctx) {
     const models = fairModels();

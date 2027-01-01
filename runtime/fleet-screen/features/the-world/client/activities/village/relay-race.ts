@@ -65,13 +65,17 @@ export function relayStage(ctx: WorldActivityEngineContext): WorldActivityEngine
     notify = undefined;
   }
 
+  const available = () => ctx.getRestingMonggles({
+    roles: ["commodore"], includeCompanions: false, includeLeased: false,
+  });
+
   function recruit() {
     // 자리가 비면 응원석의 선수가 바로 이어받는다. 일이 생긴 배우는 틀이 먼저 회수한다.
     if (crowd.length) {
       for (const guest of crowd) guest.release();
       crowd.length = 0;
     }
-    const resting = ctx.getRestingMonggles({ roles: ["commodore"] });
+    const resting = available();
     let index = 0;
     for (let id = 0; id < legCount * 2; id++) {
       if (id === userSlot || runners.get(id)?.lease.active) continue;
@@ -92,7 +96,7 @@ export function relayStage(ctx: WorldActivityEngineContext): WorldActivityEngine
   }
 
   function inviteCrowd() {
-    for (const candidate of ctx.getRestingMonggles({ roles: ["commodore"] }).slice(0, 6)) {
+    for (const candidate of available().slice(0, 6)) {
       const lease = ctx.borrowMonggle(candidate.id);
       if (!lease) continue;
       const home = { x: candidate.x, z: candidate.z };
@@ -123,7 +127,7 @@ export function relayStage(ctx: WorldActivityEngineContext): WorldActivityEngine
     notify = panel;
     ctx.village?.ring();
     ctx.playSfx("drum");
-    legCount = Math.min(4, Math.floor(ctx.getRestingMonggles({ roles: ["commodore"] }).length / 2));
+    legCount = Math.min(4, Math.floor(available().length / 2));
     distance[0] = distance[1] = clock = tally = nextUpdate = boost = 0;
     lastBeat = -1;
     finished = null;
@@ -131,8 +135,8 @@ export function relayStage(ctx: WorldActivityEngineContext): WorldActivityEngine
       recruit();
       inviteCrowd();
       props.root.visible = true;
-      ctx.setCameraOverride({ id: relayId, posX: 351.2, posY: 12.5, posZ: -32,
-        lookAtX: 335, lookAtY: .4, lookAtZ: -33.5, fov: 55 });
+      ctx.setCameraOverride({ id: relayId, posX: 356.2, posY: 17.8, posZ: -28.6,
+        lookAtX: 337.8, lookAtY: .5, lookAtZ: -29.2, fov: 55 });
     }
     publish();
   }

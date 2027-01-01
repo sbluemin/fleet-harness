@@ -68,7 +68,11 @@ function RelayPanel({ ctx, onClose }: WorldActivityOverlayProps) {
               </div>
             ) : (
               <button type="button" className="the-world-fair-beat" aria-pressed={view.pulse <= .5}
-                onClick={() => send.current("cheer")}>
+                onClick={event => {
+                  // 대화상자 버튼에 포커스가 남으면 플레이어가 다음 W 입력을 받지 않는다.
+                  event.currentTarget.blur();
+                  send.current("cheer");
+                }}>
                 <span style={{ transform: `scale(${1 + (1 - view.pulse) * .55})` }}>●</span>
                 {view.direct && view.progress[0]! < 1 ? en ? "Run with W" : "W로 뛰기" : en ? "Cheer" : "응원하기"}
                 {en ? " · Tap or Space on blue" : " · 파랄 때 누르기 또는 Space"} · {view.tally}
