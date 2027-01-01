@@ -206,14 +206,16 @@ const FAR_INSET = 0.9;
 // 근경의 경사로 윗단. 각 줄은 앞쪽 돌출 거리(m), 단의 높이 비율, 밝기다.
 const RAMP_STEP_HEIGHT = 2.54;
 const RAMP_LIP = [
-  [0.32, 0.05, 1.03],
-  [0.08, 0.14, 0.64],
-  [0.28, 0.37, 0.94],
-  [0.17, 0.46, 0.82],
-  [0.25, 0.54, 1.13],
-  [-0.11, 0.61, 0.55],
-  [-0.18, 0.72, 0.98],
-  [-0.53, 0.87, 1.05],
+  [-0.34, 0.06, 1.03],
+  [-0.61, 0.22, 0.70],
+  [-0.51, 0.32, 1.02],
+  [-0.62, 0.48, 0.83],
+  [-0.71, 0.62, 0.72],
+  [-0.51, 0.73, 0.99],
+  [-0.29, 0.80, 1.05],
+  [-0.70, 0.90, 1.10],
+  [-0.42, 0.94, 0.70],
+  [-0.47, 1.0, 1.08],
 ] as const;
 
 /**
@@ -404,9 +406,9 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
       const [depth, height, light] = RAMP_LIP[row - 1]!;
       const rib = Math.sin(p.z * 2.61 + p.x * 0.92 + height * 2.2);
       const breakage = coordRandom(wrap(c), 6, 47) - 0.5;
-      const relief = 0.17 * rib + 0.22 * breakage;
+      const relief = 0.145 * rib + 0.16 * breakage;
       const off = -0.15 + ledge * (depth + 0.15 + relief) / RAMP_STEP_HEIGHT;
-      const y = top + ledge * height * (1 + 0.073 * rib + 0.11 * breakage);
+      const y = top + ledge * height * (1 + 0.058 * rib + 0.08 * breakage);
       put(c, off, y, light * (1 + relief * 0.32));
     }
   };
