@@ -811,8 +811,8 @@ export const WorldLabelsOverlay = memo(
       let observedDock: HTMLElement | null = null;
       const measureDock = () => {
         const rootEl = labelsRootRef.current;
-        const stageRoot = rootEl?.closest(".the-world-root") ?? document;
-        const dockEl = stageRoot.querySelector<HTMLElement>(".the-world-standup-dock");
+        if (!rootEl) return;
+        const dockEl = rootEl.closest(".the-world-root")?.querySelector<HTMLElement>(".the-world-standup-dock");
         if (!dockEl) {
           standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
           return;
@@ -824,7 +824,7 @@ export const WorldLabelsOverlay = memo(
           observedDock = dockEl;
         }
         const dockRect = dockEl.getBoundingClientRect();
-        const areaBottom = rootEl ? rootEl.getBoundingClientRect().bottom : window.innerHeight;
+        const areaBottom = rootEl.getBoundingClientRect().bottom;
         if (dockRect.height > 0 && areaBottom > 0) {
           const clearance = Math.ceil(areaBottom - dockRect.top) + STANDUP_DOCK_TOP_BUFFER_PX;
           standupDockClearanceRef.current = Math.max(STANDUP_DOCK_CLEARANCE_H_PX, clearance);

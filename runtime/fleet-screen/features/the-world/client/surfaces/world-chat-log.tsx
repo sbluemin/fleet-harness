@@ -2,6 +2,7 @@ import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   Fragment,
@@ -124,22 +125,22 @@ function getStageSize(el: HTMLElement | null): {
       sidebarInset: Number.isFinite(parsedInset) && parsedInset > 0 ? parsedInset : 0,
     };
   }
-  if (typeof window === "undefined") return { width: 1440, height: 900, sidebarInset: 0 };
+  const area = getConsoleAreaRect();
   return {
-    width: window.innerWidth || 1440,
-    height: window.innerHeight || 900,
+    width: area.width || 1440,
+    height: area.height || 900,
     sidebarInset: 0,
   };
 }
 
 /** 좌하단 고정 채팅 폭 상한: 사이드바 우측 + 12px에서 시작해 우하단 미니맵 앞까지. */
-function clampChatWidth(width: number, stageWidth = getStageSize(null).width, sidebarInset = 0): number {
+function clampChatWidth(width: number, stageWidth: number, sidebarInset: number): number {
   const available = stageWidth - sidebarInset - CHAT_SHELL_LEFT_GAP - CHAT_MINIMAP_RESERVE;
   const maxAllowed = Math.min(CHAT_MAX_WIDTH, Math.max(CHAT_MIN_WIDTH, available));
   return Math.round(Math.max(CHAT_MIN_WIDTH, Math.min(maxAllowed, width)));
 }
 
-function clampChatHeight(height: number, stageHeight = getStageSize(null).height): number {
+function clampChatHeight(height: number, stageHeight: number): number {
   const maxAllowed = Math.min(CHAT_MAX_HEIGHT, Math.max(CHAT_MIN_HEIGHT, stageHeight - 110));
   return Math.round(Math.max(CHAT_MIN_HEIGHT, Math.min(maxAllowed, height)));
 }
@@ -3550,7 +3551,7 @@ export const WorldChatLog = memo(function WorldChatLog({
               />
             </div>
 
-            {/* 채팅창 상단에 정확히 도킹되는 AAA MMORPG 스타일 「채팅 설정」 팝오버 (활성 패널 위, 미니맵 비충돌) */}
+            {/* 채팅 위 또는 상단 버튼 아래에 열리는 설정 팝오버 */}
             {chatActive && settingsOpen ? (
               <section
                 ref={settingsRef}

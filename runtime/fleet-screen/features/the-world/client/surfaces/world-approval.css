@@ -5,13 +5,17 @@
  * 낮·노을·밤 전 시간대에서 대비와 가독성을 유지하고, `the-world.css` 기존 규칙은 건드리지 않는다.
  */
 
+.the-world-root {
+  --world-approval-width: 356px;
+}
+
 .the-world-approval-card {
   position: absolute;
   right: var(--space-3);
   bottom: 184px;
   /* 우상단 사령관 말풍선·상태 배지, 중앙 하단 앰비언트 채팅 피드, 우하단 원형 미니맵과 겹치지 않게 미니맵 위 우측 여백에 배치 */
   z-index: 8;
-  width: min(356px, calc(100% - 24px));
+  width: min(var(--world-approval-width), calc(100% - 24px));
   max-height: min(360px, calc(100% - 244px));
   display: flex;
   flex-direction: column;
@@ -74,7 +78,7 @@
   overflow-y: auto;
 }
 
-@media (max-height: 620px) {
+@container world-stage (max-height: 620px) {
   .the-world-approval-card {
     bottom: 162px;
     max-height: calc(100% - 256px);
@@ -98,6 +102,13 @@
   bottom: auto;
   left: auto;
   max-height: min(360px, calc(100% - 76px));
+}
+
+/* 가운데 창에서는 좌우 여백과 카드 앞 간격을 남긴다. 전술 지도의 폭 제한이 더 좁다. */
+@container world-stage (min-width: 860px) and style(--world-sidebar-inset: 0px) {
+  .the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell.is-active {
+    max-width: calc(100% - var(--world-approval-width) - 3 * var(--space-3));
+  }
 }
 
 .the-world-approval-card-header {
@@ -857,7 +868,7 @@
   left: 10px;
   right: 10px;
   width: auto;
-  max-height: min(460px, calc(100vh - 140px));
+  max-height: min(460px, calc(100cqh - 140px));
   z-index: 20;
 }
 

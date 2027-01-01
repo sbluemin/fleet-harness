@@ -8,7 +8,7 @@
 }
 
 .the-world-landmark-thoughts-card {
-  width: min(420px, calc(100vw - 32px));
+  width: min(420px, calc(100 * var(--console-vw) - 32px));
   padding: 16px 18px;
   border-radius: var(--world-radius-sheet, var(--radius-lg));
   background: var(--surface-panel);

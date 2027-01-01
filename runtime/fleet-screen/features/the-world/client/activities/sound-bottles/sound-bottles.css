@@ -18,7 +18,7 @@
 
 .the-world-soundbottle-sheet {
   width: min(580px, 100%);
-  max-height: min(84vh, 680px);
+  max-height: min(84cqh, 680px);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);

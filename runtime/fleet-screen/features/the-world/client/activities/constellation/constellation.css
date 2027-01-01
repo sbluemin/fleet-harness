@@ -36,7 +36,7 @@
 }
 
 .the-world-constellation-scope-ring {
-  width: min(400px, calc(100vh - 200px), 100%);
+  width: min(400px, calc(100cqh - 200px), 100%);
   min-width: 180px;
   aspect-ratio: 1;
   border-radius: 50%;
@@ -172,7 +172,7 @@
   width: min(332px, 44%);
   min-width: 260px;
   flex-shrink: 0;
-  max-height: calc(100vh - 120px);
+  max-height: calc(100cqh - 120px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -479,7 +479,7 @@
   background: var(--wash-hover);
 }
 
-@media (max-width: 900px) {
+@container world-stage (max-width: 900px) {
   .the-world-constellation-layout {
     flex-direction: column;
     justify-content: flex-start;
@@ -493,7 +493,7 @@
   }
 
   .the-world-constellation-scope-ring {
-    width: min(280px, calc(100vh - 380px), 100%);
+    width: min(280px, calc(100cqh - 380px), 100%);
     min-width: 180px;
   }
 
