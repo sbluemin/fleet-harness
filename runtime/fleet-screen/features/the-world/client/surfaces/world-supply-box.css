@@ -249,6 +249,8 @@
 .the-world-supply-burst i:nth-child(even)::before { background: currentColor; }
 .the-world-root .the-world-supply[data-reduced=true] { animation: none; }
 @container supply (width > 610px) {
+  /* 스크롤 막대가 나타나도 길게 줄바꿈한 보상의 착지점은 그대로 둔다. */
+  .the-world-supply-body:has(.the-world-supply-art[data-open=true]) { scrollbar-gutter: stable; }
   .the-world-supply-list { overflow-y: auto; }
 }
 @container supply (max-width: 610px) {
