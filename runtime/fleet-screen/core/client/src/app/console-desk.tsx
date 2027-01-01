@@ -861,6 +861,7 @@ export function ConsoleDesk({ left, center, notices }: {
           grip={edgeGrip[side]}
           edgeRef={(element) => { edgeRefs.current[side] = element; }}
           onNear={(next) => setNear((now) => next ? side : now === side ? null : now)}
+          onSettled={tell}
           onClose={() => { setNear(null); setOpen({ [side]: false }); }}
           onPin={() => host?.open({ pins: { [side]: !pins[side] } })}
         />

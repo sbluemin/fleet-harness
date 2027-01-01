@@ -159,6 +159,8 @@
 .desk-edge[data-near] .desk-edge-hit { left: calc(var(--edge-x) - 14px); top: -52px; width: 28px; height: 104px; }
 /* 모서리 안쪽에는 칸의 단추가 선다. 호가 지나는 자리만 받는다. */
 .desk-edge[data-side="center"] .desk-edge-hit { left: -16px; top: -16px; width: 32px; height: 32px; }
+/* 두 단추가 튀어나와 설 자리. 아직 나오는 중에 눌러도 뒤 앱으로 넘어가지 않게 창이 미리 받는다. */
+.desk-edge-reach { left: -34px; top: -23px; width: 57px; height: 57px; pointer-events: none; }
 
 /* 단추와 선이 서는 면. 모서리에서는 두 단추가 저마다 둥근 면을 갖는다. */
 .desk-edge:not([data-side="center"]) .desk-edge-zone::before {

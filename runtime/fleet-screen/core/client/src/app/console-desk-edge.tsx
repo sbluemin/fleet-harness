@@ -17,7 +17,7 @@ const ARROWS: Readonly<Record<DeskSide, string>> = {
  * 칸 바깥의 손잡이. 평소에는 흐린 선 하나이고, 커서가 가까이 오면 닫기와 고정이 나온다. 선을 끌면 크기가 바뀐다.
  * 고정한 칸은 선이 이어지고, 풀면 가운데가 벌어진다. 칸 안에는 아무것도 더하지 않는다.
  */
-export function DeskEdge({ side, open, pinned, near, at, labels, grip, edgeRef, onNear, onClose, onPin }: {
+export function DeskEdge({ side, open, pinned, near, at, labels, grip, edgeRef, onNear, onSettled, onClose, onPin }: {
   readonly side: DeskSide;
   readonly open: boolean;
   readonly pinned: boolean;
@@ -33,6 +33,8 @@ export function DeskEdge({ side, open, pinned, near, at, labels, grip, edgeRef, 
   };
   readonly edgeRef: Ref<HTMLDivElement>;
   readonly onNear: (near: boolean) => void;
+  /** 단추가 튀어나와 자리를 잡았다. 누를 수 있는 자리를 다시 잰다. */
+  readonly onSettled: () => void;
   readonly onClose: () => void;
   readonly onPin: () => void;
 }) {
@@ -105,8 +107,10 @@ export function DeskEdge({ side, open, pinned, near, at, labels, grip, edgeRef, 
         onPointerDownCapture={() => { pressed.current = null; stay(); }}
         onFocus={(event) => { if (event.target.matches(":focus-visible")) stay(); }}
         onBlur={leave}
+        onTransitionEnd={(event) => { if (event.propertyName === "translate") onSettled(); }}
       >
         <span className="desk-edge-hit" {...(open ? { "data-desk-hit": "" } : {})} />
+        {side === "center" && near && <span className="desk-edge-reach" data-desk-hit="" />}
         {button("close", labels.close, onClose, <svg viewBox="0 0 16 16" aria-hidden="true"><path d={ARROWS[side]} /></svg>)}
         {side === "center" ? (
           <svg className="desk-edge-arc" viewBox="0 0 60 60" aria-hidden="true" {...grip}>

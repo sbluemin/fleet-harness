@@ -1964,7 +1964,13 @@ describe("mountScreen in a floating window", () => {
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-center-pin"]')!.click(); });
     expect(pins).toEqual({ left: true, center: true, right: true });
     expect(root.querySelector('[data-testid="desk-out"]')).toBeNull();
-    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-center-close"]')!.click(); });
+    // Its buttons slide out from the corner. The place they come to rest takes the press, not the one they left.
+    const close = root.querySelector<HTMLElement>('[data-testid="desk-center-close"]')!;
+    act(() => { close.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); });
+    vi.spyOn(close, "getBoundingClientRect").mockReturnValue(new DOMRect(1_400, 30, 26, 26));
+    act(() => { close.dispatchEvent(Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "translate" })); });
+    expect(shapes.at(-1)!.rects).toContainEqual({ x: 1_400, y: 30, width: 26, height: 26 });
+    act(() => { close.click(); });
     await settled(1);
     act(() => { handle!.setTarget(away({ pins: { center: false } })); });
 
