@@ -45,6 +45,7 @@ import {
 import { holdQuotaSummary, providerDtoOf, useQuotaSummary } from "./summary-store.js";
 import { chooseMachine } from "../../../core/client/src/runtime/machine-choice.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { setQuotaProviderOrder, useQuotaToolbarSetting } from "./toolbar-setting.js";
 
 /** 사용량 요약 — 데스크톱 사령관·지휘관 대화의 입력창 위 한 줄 오른쪽 끝에 선다. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
@@ -360,8 +361,8 @@ function currentLocale(): ConsoleLocale {
 
 export const QUOTA_PANEL_OPEN_EVENT = "fleet:quota-panel-open";
 
-function openProviderConnections(win: Window): void {
-  win.dispatchEvent(new CustomEvent("fleet:open-models-page", { detail: { section: "providers" } }));
+export function openProviderConnections(win: Window, server?: ServerStore | null): void {
+  win.dispatchEvent(new CustomEvent("fleet:open-models-page", { detail: { section: "providers", server } }));
 }
 
 /** 채팅에서 시작한 로그인은 공급자 연결에서 이어간다. 요약이 없는 창은 상주 로그인 패널을 쓴다. */
