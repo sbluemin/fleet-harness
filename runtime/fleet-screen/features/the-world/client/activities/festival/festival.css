@@ -24,7 +24,6 @@
 .the-world-festival-panel header,
 .the-world-festival-panel form,
 .the-world-festival-actions,
-.the-world-festival-petals,
 .the-world-star-trail-panel header {
   display: flex;
   align-items: center;
@@ -38,8 +37,23 @@
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--hairline);
 }
-.the-world-festival-panel header .the-world-btn[aria-pressed="true"] {
-  background: var(--world-modal-pill-active-bg, var(--wash-selected));
+.the-world-festival-panel header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: var(--weight-bold) var(--t-sm)/1.4 var(--font-ui);
+  cursor: pointer;
+}
+.the-world-festival-panel header button:is(:hover, :focus-visible) { background: var(--wash-hover); }
+.the-world-festival-panel header button[aria-pressed="true"] {
+  color: var(--surface-panel);
+  background: var(--text-primary);
 }
 .the-world-festival-panel input {
   min-height: 36px;
@@ -59,19 +73,60 @@
   color: var(--text-secondary);
   font-size: var(--t-sm);
 }
-.the-world-festival-petals {
-  min-height: 64px;
-  gap: var(--space-4);
+.the-world-festival {
+  position: absolute;
+  inset: 0 0 0 var(--world-sidebar-inset, 0px);
+  pointer-events: none;
+  z-index: var(--z-overlay);
+  overflow: hidden;
 }
-.the-world-festival-petals button:disabled { opacity: 0.24; }
+.the-world-festival .the-world-festival-panel {
+  left: 50%;
+  width: min(606px, calc(100% - 24px));
+  gap: var(--space-2);
+  pointer-events: auto;
+}
+.the-world-festival-sky, .the-world-festival-sky canvas, .the-world-festival-petals {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.the-world-festival-sky, .the-world-festival-petals button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.the-world-festival-petals { height: 70%; }
+.the-world-festival-petals button {
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  translate: -50% -50%;
+  cursor: pointer;
+}
+.the-world-festival-petals button img {
+  width: 46px;
+  filter: drop-shadow(0 0 2px var(--surface-panel)) drop-shadow(0 4px 8px oklch(0% 0 0 / 32%));
+}
+.the-world-festival-petals button:is(:hover, :focus-visible) img { scale: 1.14; }
 @media (prefers-reduced-motion: no-preference) {
-  .the-world-festival-petals button:not(:disabled) { animation: the-world-blossom-drift 1.65s ease-in-out infinite alternate; }
-  .the-world-festival-petals button:nth-child(2n) { animation-delay: -1.3s; }
-  .the-world-festival-petals button:nth-child(3n) { animation-delay: -0.64s; }
+  .the-world-root:not(.is-reduced-motion) .the-world-festival-petals button {
+    animation-name: the-world-blossom-drift;
+    animation-iteration-count: infinite;
+    animation-timing-function: linear;
+  }
+  .the-world-festival-petals button:is(:hover, :focus-visible) { animation-play-state: paused; }
 }
 @keyframes the-world-blossom-drift {
-  from { translate: -5px -9px; rotate: -16deg; }
-  to { translate: 5px 9px; rotate: 12deg; }
+  0% { top: -6%; transform: translateX(-12px) rotate(14deg); opacity: 0; }
+  12% { opacity: 1; }
+  33% { transform: translateX(23px) rotate(125deg); }
+  66% { transform: translateX(-21px) rotate(241deg); }
+  88% { opacity: 1; }
+  100% { top: 103%; transform: translateX(9px) rotate(366deg); opacity: 0; }
 }
 .the-world-star-trail-panel {
   width: min(464px, calc(100% - var(--world-sidebar-inset, 0px) - 28px));
