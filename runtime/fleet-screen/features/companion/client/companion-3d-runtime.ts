@@ -383,7 +383,13 @@ function createThreeCompanionRendererAdapter(
   renderer.shadowMap.enabled = false;
   renderer.info.autoReset = false;
 
-  acquireSharedMongleRigResources();
+  const shared = acquireSharedMongleRigResources();
+  // 공용 재질에 남은 dispose 리스너가 돌아간 사령관의 렌더러를 붙잡는다.
+  // 크기를 바꿔 리그를 갈 때도 같은 렌더러 안에서는 두 재질을 계속 쓴다.
+  const rendererMaterials = {
+    shadowMat: shared.shadowMat.clone(),
+    crateMat: shared.crateMat.clone(),
+  };
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(
@@ -449,6 +455,7 @@ function createThreeCompanionRendererAdapter(
         tone: spec.tone,
         quaker: spec.quaker,
         ...(spec.actorKind === "admiral" ? { starlight: true, consoleAura: true } : {}),
+        rendererMaterials,
         onPropsReady,
         role: "commodore",
         scale: actorScale,
@@ -643,6 +650,8 @@ function createThreeCompanionRendererAdapter(
       adapterDisposed = true;
       tapeParts?.screen.dispose();
       releaseRig();
+      rendererMaterials.shadowMat.dispose();
+      rendererMaterials.crateMat.dispose();
       releaseSharedMongleRigResources();
       renderer.dispose();
       try {
