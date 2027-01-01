@@ -460,8 +460,14 @@ export function ConsoleDesk({ left, center, notices }: {
   /** 안쪽이 그려지고 창이 화면에 오른 뒤에 나온다. 접는 것은 기다리지 않는다. */
   const drive = useCallback((glide: Glide, goesOut: boolean, ready: boolean): (() => void) | undefined => {
     if (!goesOut) {
-      if (glide.target() === 1 || glide.moving()) glide.to(0);
-      tell();
+      if (glide.target() === 1 || glide.moving()) {
+        glide.to(0);
+        tell();
+      } else {
+        // 나오기를 기다리던 중에 접었다. 움직일 것이 없으니 바로 다 물러난 것으로 친다.
+        glide.place(0);
+        settleRef.current();
+      }
       return undefined;
     }
     const start = (): void => {
@@ -584,6 +590,17 @@ export function ConsoleDesk({ left, center, notices }: {
     window.addEventListener("pointerdown", note, true);
     return () => window.removeEventListener("pointerdown", note, true);
   }, [active, popupRoot]);
+
+  // 가운데 칸이 물러나는 사이에 무엇을 누르면 보던 것을 먼저 걷는다. 남겨 두면 같은 화면을 다시 고른 것이 이미 열린 것으로 읽혀 칸이 올라오지 않는다.
+  useEffect(() => {
+    if (!active || centerOpen || !centerKept) return undefined;
+    const finish = (): void => {
+      glides.center.place(0);
+      clearCenter();
+    };
+    window.addEventListener("click", finish, true);
+    return () => window.removeEventListener("click", finish, true);
+  }, [active, centerKept, centerOpen, clearCenter, glides]);
 
   useEffect(() => {
     if (!active) return undefined;

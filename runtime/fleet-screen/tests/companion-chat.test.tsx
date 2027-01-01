@@ -26,6 +26,7 @@ import { openCommodoreConversation } from "../features/commodore/client/commodor
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/flow/client/command-board-store.js";
 import { openMachines } from "../features/workbench/client/machines/open-machines.js";
+import { getActiveStageViewId } from "../features/workbench/client/conversation/stage-view-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { mountScreen } from "../index.js";
 import type { CompanionChatHandle, CompanionChatTarget, CompanionDeskShape, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
@@ -1981,15 +1982,26 @@ describe("mountScreen in a floating window", () => {
         desk: { open: (patch) => handle!.setTarget(show(patch)), report: vi.fn() },
       });
     });
+    const press = () => act(() => { root.click(); openMachines(); });
     await flushUi();
-    act(() => { openMachines(); });
+    // A card folded before it came out is let go at once. The right card has no width here, so it never starts out.
+    expect(root.querySelector('[data-testid="desk-right"]')).toBeTruthy();
+    act(() => { handle!.setTarget(show({ right: false })); });
+    expect(root.querySelector('[data-testid="desk-right"]')).toBeNull();
+    act(() => { handle!.setTarget(show({ right: true })); });
+    await flushUi();
+    // The center lets go of its page as well, so the same page opens again. Nothing waits between the two presses.
+    press();
+    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
+    expect(getActiveStageViewId()).toBeNull();
+    press();
     await flushUi();
     expect(desk).toEqual({ left: false, center: true, right: false });
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
     await flushUi();
     expect(desk).toEqual({ left: false, center: false, right: true });
 
-    act(() => { openMachines(); });
+    press();
     await flushUi();
     expect(desk).toEqual({ left: false, center: true, right: false });
     act(() => { handle!.setTarget(show({ center: false }, true)); });
@@ -1999,7 +2011,7 @@ describe("mountScreen in a floating window", () => {
     // On a display too narrow for the list and a wide page, the list makes room as well and comes back after it.
     act(() => { handle!.setTarget(show({ left: true })); });
     await flushUi();
-    act(() => { openMachines(); });
+    press();
     await flushUi();
     expect(desk).toEqual({ left: false, center: true, right: false });
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
