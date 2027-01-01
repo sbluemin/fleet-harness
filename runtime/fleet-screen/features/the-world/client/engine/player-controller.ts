@@ -3554,6 +3554,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (activeRide !== null) {
           rideElapsed += opts.dt;
           const rideInput: WorldRideInput = {
+            vertical: Number(keys.has("KeyE")) - Number(keys.has("KeyQ")),
             forward: -iz,
             turn: ix,
             boost: player.sprinting,

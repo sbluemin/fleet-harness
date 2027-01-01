@@ -26466,3 +26466,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   left: 70%;
   top: -4px;
 }
+
+.the-world-fishing-trips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.the-world-fish-pond-btn:disabled {
+  opacity: .52;
+  cursor: default;
+}

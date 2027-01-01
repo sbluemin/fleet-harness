@@ -130,6 +130,8 @@ export const CAMPFIRE_SEAT_SPEC: WorldSeatSpec = {
 };
 
 export interface WorldRideInput {
+  /** 상승 E · 하강 Q. */
+  readonly vertical?: number;
   /** -1(후진: S/Down) .. +1(전진: W/Up). */
   readonly forward: number;
   /** -1(좌회전: A/Left) .. +1(우회전: D/Right). */

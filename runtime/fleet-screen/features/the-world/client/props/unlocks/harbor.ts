@@ -63,7 +63,7 @@ export default {
     unlock: { kind: "all", conditions: [{ kind: "record", id: "boat:trips", min: 3 }, { kind: "record", id: "stone_skip:best", min: 8 }] },
   },
   "harbor-captain": {
-    hint: { ko: "낚시 도감 8종을 모두 채워요.", en: "Log all eight species in the fishing guide." },
+    hint: { ko: "도감에 물고기와 수집품 8종을 기록해요.", en: "Log eight catches of different kinds in the fishing guide." },
     unlock: { kind: "record", source: "fish", id: "species", min: 8 },
   },
   "harbor-wake": {

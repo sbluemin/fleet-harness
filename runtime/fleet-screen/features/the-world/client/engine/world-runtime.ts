@@ -104,6 +104,7 @@ import {
 } from "../../../character/motion/actor-presentation-policy.js";
 import { trackBootPrograms } from "./boot-programs.js";
 import { createShaderPace, takeSubmittable } from "./boot-shader-pace.js";
+import { fishingSpotAt } from "./regional-fishing.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import {
   createActivityStorageReader,
@@ -1991,8 +1992,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       } else if (anchor.fishing) {
         if (!prevNearFishingWater) return false;
         const x = playerCtrl.player.x;
-        const profile = brookProfile(x);
-        tempPos.set(x, 1.1, profile.centerZ);
+        const spot = fishingSpotAt(x, playerCtrl.player.z);
+        if (spot) tempPos.set(spot.waterX, spot.waterY + 1.1, spot.waterZ);
+        else tempPos.set(x, 1.1, brookProfile(x).centerZ);
       } else {
         const mounted = anchor.trophyVillageId ? meadow.getVillageTrophyStatuePos(anchor.trophyVillageId) : null;
         let x = mounted?.x ?? anchor.x;
@@ -3555,7 +3557,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     framePositions.nearActorDist = nearMotion
       ? Math.hypot(nearMotion.x - playerCtrl.player.x, nearMotion.z - playerCtrl.player.z)
       : Number.POSITIVE_INFINITY;
-    framePositions.brookEdgeDist = distanceToBrookEdge(playerCtrl.player.x, playerCtrl.player.z);
+    const fishingSpot = fishingSpotAt(playerCtrl.player.x, playerCtrl.player.z);
+    framePositions.brookEdgeDist = fishingSpot
+      ? Math.hypot(fishingSpot.x - playerCtrl.player.x, fishingSpot.z - playerCtrl.player.z)
+      : distanceToBrookEdge(playerCtrl.player.x, playerCtrl.player.z);
     config.onNearActorChanged(nearId);
 
     // 리빙 워크플로우 3D 비주얼 FX (긴급 비콘 기둥 · 별빛 전령 구슬 · 마을 목표 진행 크리스탈 · 하늘 별빛 링 · 합동 아치 · 정문 결재 비콘)
@@ -3669,6 +3674,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const nearWaterNow =
       onGroundOpen
       && !playerCtrl.isSittingAtCampfire()
+      && !playerCtrl.getActiveRide()
       && fishing.isNearWater(playerCtrl.player.x, playerCtrl.player.z);
     if (nearWaterNow !== prevNearFishingWater) {
       prevNearFishingWater = nearWaterNow;

@@ -274,7 +274,7 @@ import { WorldPhotoStudio } from "./world-photo-studio.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRoutineBoardModal } from "./world-routine-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
-import type { WorldFishId, WorldFishRarity } from "../engine/fishing-controller.js";
+import { WORLD_FISH_IDS, type WorldFishId, type WorldFishRarity } from "../../shared/world-fish-catalog.js";
 import {
   createDefaultStandupChoreographyHook,
   type StandupActorPresentationState,
@@ -479,28 +479,6 @@ interface WorldLiveEventChip {
   readonly village: WorldVillageSpec;
 }
 
-const FISH_TITLE_KEYS: Readonly<Record<WorldFishId, TheWorldMessageKey>> = {
-  meadow_minnow: "theWorld.fishing.fish.meadow_minnow.title",
-  golden_koi: "theWorld.fishing.fish.golden_koi.title",
-  starlight_trout: "theWorld.fishing.fish.starlight_trout.title",
-  cherry_loach: "theWorld.fishing.fish.cherry_loach.title",
-  moon_jelly: "theWorld.fishing.fish.moon_jelly.title",
-  rainbow_carp: "theWorld.fishing.fish.rainbow_carp.title",
-  star_shell: "theWorld.fishing.fish.star_shell.title",
-  message_bottle: "theWorld.fishing.fish.message_bottle.title",
-};
-
-const FISH_DESC_KEYS: Readonly<Record<WorldFishId, TheWorldMessageKey>> = {
-  meadow_minnow: "theWorld.fishing.fish.meadow_minnow.desc",
-  golden_koi: "theWorld.fishing.fish.golden_koi.desc",
-  starlight_trout: "theWorld.fishing.fish.starlight_trout.desc",
-  cherry_loach: "theWorld.fishing.fish.cherry_loach.desc",
-  moon_jelly: "theWorld.fishing.fish.moon_jelly.desc",
-  rainbow_carp: "theWorld.fishing.fish.rainbow_carp.desc",
-  star_shell: "theWorld.fishing.fish.star_shell.desc",
-  message_bottle: "theWorld.fishing.fish.message_bottle.desc",
-};
-
 const FISH_RARITY_KEYS: Readonly<Record<WorldFishRarity, TheWorldMessageKey>> = {
   common: "theWorld.fishing.rarityCommon",
   rare: "theWorld.fishing.rarityRare",
@@ -655,11 +633,11 @@ export const WorldPondCard = memo(function WorldPondCard({
       ) : (
         <div className="the-world-pond-species-list">
           {releasedFishIds.map((fid) => {
-            const titleKey = FISH_TITLE_KEYS[fid as WorldFishId];
+            const titleKey = `theWorld.fishing.fish.${fid as WorldFishId}.title` as const;
             return (
               <span key={fid} className="the-world-pond-species-chip">
                 <WorldIcon name="sparkle" size={11} tone="teal" />
-                <span>{titleKey ? t(titleKey) : fid}</span>
+                <span>{t(titleKey)}</span>
               </span>
             );
           })}
@@ -4298,6 +4276,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     activityOverlayOpenRef,
     activitySeatActiveRef,
     activityRideActiveRef,
+    swimming: activeActivityRideId === "deep-sea",
     challengeRunningRef,
     activityCameraOverrideActiveRef,
     onToggleControlsGuide: handleToggleControlsGuide,
@@ -7529,12 +7508,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 </span>
               </div>
               <h4 className="the-world-fish-catch-name">
-                {t(FISH_TITLE_KEYS[store.lastFishCatch.fishId])}
+                {t(`theWorld.fishing.fish.${store.lastFishCatch.fishId}.title`)}
+                {store.lastFishCatch.cm && ` · ${store.lastFishCatch.cm} cm`}
               </h4>
               <p className="the-world-fish-catch-desc">
                 {store.lastFishCatch.fishId === "message_bottle" && store.lastFishCatch.senderName
                   ? t("theWorld.fishing.bottleMessage", { name: store.lastFishCatch.senderName })
-                  : t(FISH_DESC_KEYS[store.lastFishCatch.fishId])}
+                  : t(`theWorld.fishing.fish.${store.lastFishCatch.fishId}.desc`)}
               </p>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <button
@@ -7570,7 +7550,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <span>
                     {t("theWorld.fishing.tabFish", {
                       count: Object.keys(store.caughtFishCounts).filter((k) => (store.caughtFishCounts[k] ?? 0) > 0).length,
-                      total: 8,
+                      total: WORLD_FISH_IDS.length,
                     })}
                   </span>
                 </button>
@@ -8121,6 +8101,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           {store.stampBookOpen ? (
             <CollectionClueContext.Provider value={clueControl}>
             <WorldStampBook
+              onFishTrip={spot => {
+                handleCloseStampBook();
+                handleWarpTo(spot.x, spot.z, locale === "en" ? spot.en : spot.ko, {
+                  exactLanding: true, lookAtX: spot.waterX, lookAtZ: spot.waterZ, interactTarget: "fishing",
+                });
+              }}
               play={{
                 locale,
                 storage: activityStorage,

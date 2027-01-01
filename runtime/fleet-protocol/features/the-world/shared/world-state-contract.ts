@@ -52,6 +52,22 @@ export const WORLD_FISH_IDS = [
   "moon_jelly",
   "rainbow_carp",
   "message_bottle",
+  "lotus_bream",
+  "jade_dace",
+  "lantern_catfish",
+  "firefly_perch",
+  "sand_goby",
+  "copper_dace",
+  "mesa_perch",
+  "echo_eel",
+  "ice_minnow",
+  "frost_char",
+  "snow_trout",
+  "glacier_salmon",
+  "sail_damsel",
+  "foam_snapper",
+  "anchor_tuna",
+  "sailfish",
 ] as const;
 
 export type WorldFishId = (typeof WORLD_FISH_IDS)[number];

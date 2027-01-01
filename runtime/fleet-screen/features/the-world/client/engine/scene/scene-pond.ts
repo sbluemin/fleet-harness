@@ -15,6 +15,7 @@ import {
   ShaderMaterial,
 } from "three";
 
+import { isWorldFishId } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { type BrookLifePart, brookLifeGeometry, createBrookLifeMaterial } from "../brook-life-models.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
@@ -325,8 +326,10 @@ export function syncPondFish(ctx: SceneContext, speciesIds: readonly string[]): 
       continue;
     }
     const requested = speciesIds[i]!;
-    const speciesId = (requested in POND_SPECIES_VISUALS ? requested : "meadow_minnow") as keyof typeof POND_SPECIES_VISUALS;
-    const vis = POND_SPECIES_VISUALS[speciesId];
+    const speciesId = isWorldFishId(requested) ? requested : "meadow_minnow";
+    const vis = speciesId in POND_SPECIES_VISUALS
+      ? POND_SPECIES_VISUALS[speciesId as keyof typeof POND_SPECIES_VISUALS]
+      : { kind: "fish" as const, scale: 1 };
     slot.kind = vis.kind;
     slot.isRainbow = speciesId === "rainbow_carp";
     slot.root.visible = true;

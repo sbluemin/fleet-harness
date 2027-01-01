@@ -12,6 +12,7 @@ import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { canyonGlideActivity } from "./canyon-glide/index.js";
 import { constellationActivity } from "./constellation/index.js";
 import { festivalActivity } from "./festival/index.js";
+import { deepSeaActivity } from "./deep-sea/index.js";
 import { forestSwingActivity } from "./forest-swing/index.js";
 import { galleryAt } from "./gallery/index.js";
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
@@ -60,6 +61,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   stoneTowerActivity,
   alpineSledActivity,
   harborSurfActivity,
+  ...(NAVAL_BASE_ENABLED ? [deepSeaActivity] : []),
   mushroomCodexActivity,
   bathSaltsActivity,
   soundBottlesActivity,

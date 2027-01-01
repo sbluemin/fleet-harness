@@ -194,6 +194,7 @@ export interface UseWorldShortcutsOptions {
   readonly activityOverlayOpenRef?: RefObject<boolean> | undefined;
   readonly activitySeatActiveRef?: RefObject<boolean> | undefined;
   readonly activityRideActiveRef?: RefObject<boolean> | undefined;
+  readonly swimming?: boolean;
   readonly challengeRunningRef?: RefObject<boolean> | undefined;
   readonly activityCameraOverrideActiveRef?: RefObject<boolean> | undefined;
   readonly onToggleControlsGuide: () => void;
@@ -363,6 +364,7 @@ export function useWorldShortcuts({
   activityOverlayOpenRef,
   activitySeatActiveRef,
   activityRideActiveRef,
+  swimming,
   challengeRunningRef,
   activityCameraOverrideActiveRef,
   onToggleControlsGuide,
@@ -741,6 +743,7 @@ export function useWorldShortcuts({
       // 주의: 비행 중(`snap.overviewMode === true`)에는 `player-controller.ts`가 `KeyE`(상승)/`KeyQ`(하강)를 소유하므로 지상 상호작용 완전 차단.
       if (
         event.code === "KeyE"
+        && !swimming
         && isPlainShortcut(event)
         && !anyModalOpen
         && !snap.photoMode
@@ -978,6 +981,7 @@ export function useWorldShortcuts({
     activityOverlayOpenRef,
     activitySeatActiveRef,
     activityRideActiveRef,
+    swimming,
     challengeRunningRef,
     activityCameraOverrideActiveRef,
     controlsGuideOpenRef,

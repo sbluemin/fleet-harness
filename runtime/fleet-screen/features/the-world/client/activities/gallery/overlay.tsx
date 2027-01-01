@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { WorldProp } from "../../props/contract.js";
 import { getWorldProp, getWorldPropLevel, getWorldSetProgress } from "../../props/index.js";
+import { largestFish } from "../../../shared/world-fish-catalog.js";
+import { getWorldT } from "../../i18n/index.js";
 import { WorldPanelSelect } from "../../surfaces/world-panel-controls.js";
 import { PropArt } from "../../surfaces/world-prop-art.js";
 import { setWorldExhibits, useWorldStore } from "../../world-store.js";
@@ -34,6 +36,8 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
   const [photo, setPhoto] = useState(false);
   const [hasPhoto, setHasPhoto] = useState(false);
   const server = useFleetLead();
+  const [tank, setTank] = useState(false);
+  const fish = largestFish(ctx.storage.records);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const panel = useRef<HTMLElement>(null);
@@ -68,7 +72,7 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
       if (!width || !height) return;
       const stacked = sidebar.offsetWidth > width * .65;
       send.current("preview", {
-        page, wall, photo, exhibits, aspect: width / height,
+        page, wall, photo, tank, exhibits, aspect: width / height,
         left: (Number.parseFloat(getComputedStyle(stage).getPropertyValue("--world-sidebar-inset")) || 0) / width,
         sidebar: stacked ? 0 : (width - sidebar.offsetLeft) / width,
         bottom: stacked ? (height - sidebar.offsetTop) / height : 0,
@@ -79,7 +83,7 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
     observer.observe(sidebar);
     frame();
     return () => observer.disconnect();
-  }, [page, wall, photo, exhibits]);
+  }, [page, wall, photo, tank, exhibits]);
   useEffect(() => () => send.current("leave"), []);
   useEffect(() => {
     if (!collection) onClose();
@@ -127,11 +131,16 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
           <button onClick={onClose} aria-label={en ? "Close" : "닫기"}>×</button>
         </header>
         <nav>
-          <button aria-pressed={!wall && !photo} onClick={() => { setPhoto(false); setWall(false); }}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
-          <button aria-pressed={wall && !photo} onClick={() => { setPhoto(false); setWall(true); }}>{en ? "Set wall" : "세트 벽"}</button>
-          {hasPhoto && <button aria-pressed={photo} onClick={() => setPhoto(true)}>{en ? "Photo" : "사진 벽"}</button>}
+          <button aria-pressed={tank} onClick={() => { setPhoto(false); setTank(true); }}>{en ? "Aquarium" : "수조"}</button>
+          <button aria-pressed={!wall && !tank && !photo} onClick={() => { setPhoto(false); setTank(false); setWall(false); }}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
+          <button aria-pressed={wall && !tank && !photo} onClick={() => { setPhoto(false); setTank(false); setWall(true); }}>{en ? "Set wall" : "세트 벽"}</button>
+          {hasPhoto && <button aria-pressed={photo} onClick={() => { setTank(false); setPhoto(true); }}>{en ? "Photo" : "사진 벽"}</button>}
         </nav>
-        {photo ? <p>{en ? "Choose another photo from the album in Photo Mode." : "사진 모드의 사진첩에서 다른 사진으로 바꿀 수 있어요."}</p> : <>
+        {tank ? (
+          <p>{fish
+            ? <>{getWorldT(ctx.locale)(`theWorld.fishing.fish.${fish.id}.title`)} · {fish.length} cm</>
+            : en ? "The biggest fish you catch swims here." : "낚시로 잡은 가장 큰 물고기가 여기서 헤엄쳐요."}</p>
+        ) : photo ? <p>{en ? "Choose another photo from the album in Photo Mode." : "사진 모드의 사진첩에서 다른 사진으로 바꿀 수 있어요."}</p> : <>
         <div className="gallery-scroll">
           {!wall && <div className="gallery-slots">
             {Array.from({ length: CAPACITY }, (_, i) => {

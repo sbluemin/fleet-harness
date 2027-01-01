@@ -54,7 +54,7 @@ export function buildWorldPlaces(
   facility("mailbox", PLAZA.mailbox, 2.2, 7, t("theWorld.mailbox.title"), "mail", "cerulean", unread);
   facility("bell", PLAZA.paradeBell, 3.1, 7, en ? "Muster Bell" : "소집 종", "bell", "amber");
   facility("pond", STARLIGHT_POND_POS, 1.6, 7, t("theWorld.pond.title"), "rain", "teal");
-  facility("fishing", PLAZA.warp, 1.1, 8, en ? "Fishing" : "시냇가 낚시", "rain", "cerulean");
+  facility("fishing", PLAZA.warp, 1.1, 8, en ? "Fishing" : "낚시", "rain", "cerulean");
   if (boxes > 0) facility("supply", NAVAL_BASE_ENABLED ? NAVAL_BASE_LAYOUT.supplyCrate : { x: 2.45, z: -1.45 },
     1.44, 15, t("theWorld.supply.title"), "crate", "amber", boxes);
 

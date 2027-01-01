@@ -3,10 +3,12 @@ import { getWorldStoreSnapshot } from "../../world-store.js";
 import type { WorldActivityEngineContext, WorldActivityEngineStage, WorldMonggleLease } from "../activity-contract.js";
 import { buildings } from "./exterior.js";
 import { hangPrint } from "./photograph.js";
+import { aquariumCamera, createAquarium } from "./aquarium.js";
 import { createDisplay } from "./display.js";
 import { firstPage, galleryPoint, type GallerySite, type GalleryView } from "./layout.js";
 
 function camera(site: GallerySite, y: number, view: GalleryView) {
+  if (view.tank) return aquariumCamera(site, y, view);
   // Stay at the walking FOV. Fit the case between the Console rail and the editor by moving the camera.
   const width = Math.max(.2, 1 - view.sidebar - view.left) * view.aspect;
   if (view.photo) {
@@ -38,6 +40,7 @@ export function createGalleryStage(ctx: WorldActivityEngineContext, site: Galler
   // The inspection camera can back out beyond the portal on narrow screens.
   // Keep the closed interior and its camera above plaza traffic while the facade is hidden.
   const roomY = site.y + 16;
+  let aquarium: ReturnType<typeof createAquarium> | undefined;
   root.rotation.y = site.yaw;
   root.position.set(site.x, roomY, site.z);
   root.visible = false;
@@ -61,6 +64,8 @@ export function createGalleryStage(ctx: WorldActivityEngineContext, site: Galler
     visitor = undefined;
   }
   function removeRoom() {
+    aquarium?.dispose();
+    aquarium = undefined;
     display?.dispose();
     display = undefined;
     previous = undefined;
@@ -115,7 +120,14 @@ export function createGalleryStage(ctx: WorldActivityEngineContext, site: Galler
           previous = collection;
           lastOwned = owned;
         }
-        if (root.visible) display.update(night, elapsed, ctx.isReducedMotion());
+        if (root.visible) {
+          display.update(night, elapsed, ctx.isReducedMotion());
+          if (view?.tank) {
+            aquarium ??= createAquarium(root);
+            aquarium.update(ctx.getStorage().records, elapsed, ctx.isReducedMotion());
+          }
+          if (aquarium) aquarium.root.visible = !!view?.tank;
+        }
       } else if (display) {
         removeRoom();
       }
