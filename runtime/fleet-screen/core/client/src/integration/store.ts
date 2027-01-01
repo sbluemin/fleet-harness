@@ -920,11 +920,13 @@ export function setObjectiveSearchMode(mode: ConsoleState["objectiveRecordSearch
 }
 
 export function openWhatsNew(): void {
+  if (sharedState.whatsNewOpen) return;
   const bucket = getBucket(getFleetLead());
-  if (bucket.serverState.releaseNotes.length === 0 || sharedState.whatsNewOpen) return;
   applyPatchToBucket(bucket, {
     whatsNewOpen: true,
-    selectedReleaseNoteKey: bucket.serverState.selectedReleaseNoteKey ?? firstReleaseNoteKey(bucket.serverState.releaseNotes),
+    ...(bucket.serverState.releaseNotes.length > 0
+      ? { selectedReleaseNoteKey: bucket.serverState.selectedReleaseNoteKey ?? firstReleaseNoteKey(bucket.serverState.releaseNotes) }
+      : {}),
   });
 }
 

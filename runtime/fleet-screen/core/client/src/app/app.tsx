@@ -323,10 +323,12 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, "open");
   const leadReachable = leadStatus === "open" || leadStatus === "reconnecting";
   useEffect(() => {
-    if (!leadReachable) return undefined;
+    if (!state.whatsNewOpen || !leadReachable) return undefined;
+    const current = getServerConsoleState(lead);
+    if (current.releaseNotes.length > 0 && current.releaseNotesLocale === releaseNotesLocale) return undefined;
     void requestReleaseNotes({ locale: releaseNotesLocale });
     return abortReleaseNotesFetch;
-  }, [leadReachable, releaseNotesLocale]);
+  }, [lead, leadReachable, releaseNotesLocale, state.whatsNewOpen]);
 
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
 
