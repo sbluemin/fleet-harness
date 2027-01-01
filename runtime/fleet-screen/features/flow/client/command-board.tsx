@@ -3337,7 +3337,7 @@ function FleetMobileCommandBoard({
   );
 }
 
-/** 카드 퀵 액션·상세 모달에서 공용으로 쓰는 '상태 이동 →' 드롭다운 메뉴. */
+/** 카드 퀵 액션·상세 모달에서 공용으로 쓰는 '상태 이동' 드롭다운 메뉴. */
 function MoveStatusMenu({
   from,
   open,
