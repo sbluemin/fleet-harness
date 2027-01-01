@@ -636,11 +636,14 @@ export function ConsoleDesk({ left, center, notices }: {
     };
   }, [active, popupRoot, setOpen]);
 
-  // 목록의 단추에 초점이 남으면 월드와 플로우가 글쇠를 받지 못한다.
+  // 목록의 단추에 초점이 남으면 월드와 플로우가 글쇠를 받지 못한다. 월드는 콘솔에서처럼 아무것도 초점을 쥐지 않아야 걷는다.
   useEffect(() => {
     if (!active || !centerOpen || view === "talk") return;
     const element = centerRef.current;
-    if (element && !element.contains(document.activeElement)) element.focus({ preventScroll: true });
+    const focused = document.activeElement;
+    if (!element || focused !== element && element.contains(focused)) return;
+    if (view !== "world") element.focus({ preventScroll: true });
+    else if (focused instanceof HTMLElement) focused.blur();
   }, [active, centerOpen, view]);
 
   // ── 크기 ──
@@ -735,12 +738,13 @@ export function ConsoleDesk({ left, center, notices }: {
         />
       ) : null}
       <div ref={leftRef} className="console-left" data-testid={active ? "desk-left" : undefined} inert={active && !leftOpen || undefined} style={active ? { width: leftWidth - DESK_EDGE } : undefined} onPointerDownCapture={active ? holdDivider : undefined}>{left}</div>
+      {/* 월드는 대화창 안과 제 밖에서 친 글쇠를 버린다. 월드가 선 동안 이 칸은 대화창이 아니고, 바닥을 눌러도 초점을 받지 않는다. */}
       <div
         ref={centerRef}
         className="console-center"
         inert={active && !centerOpen || undefined}
         style={active ? bounds : undefined}
-        {...(active ? { role: "dialog", tabIndex: -1, "aria-label": korean ? "가운데 칸" : "Center", "data-view": view, "data-testid": "desk-center" } : {})}
+        {...(active ? { ...view === "world" ? { role: "region" } : { role: "dialog", tabIndex: -1 }, "aria-label": korean ? "가운데 칸" : "Center", "data-view": view, "data-testid": "desk-center" } : {})}
       >
         {center}
         {active ? <div ref={publishDeskPageRoot} className="desk-page-root" data-alone={alone || undefined} /> : null}
