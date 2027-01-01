@@ -63,6 +63,8 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "core/client/src/app/companion-admiral.tsx",
   // 팝업 아님: 바탕화면에 꺼낸 사령관의 퀵 입력을 투명한 창의 카드에 놓음.
   "core/client/src/app/companion-commodore-quick.tsx",
+  // 팝업 아님: 콘솔 창이 열려 있는 동안 투명 패널의 자식 문서(`popup.html?slot=quick`)에 퀵 입력 셸을 놓음.
+  "core/client/src/app/screen-window-frame.tsx",
   // 팝업 아님: 바탕화면에서는 설정이 떠 있는 창이 아니라 가운데 칸을 채움.
   "features/settings/client/settings-modal.tsx",
   // 팝업 아님: 바탕화면에서는 결과 보기가 가운데 칸을 채움.

@@ -329,7 +329,9 @@ export interface CompanionFlowRequest extends CompanionOpenFlowInput {
 /** 제독과 말하는 자리의 지금 상태. 규칙은 메인 프로세스가 콘솔과 같은 `stepAdmiralTalk`으로 돌린다. */
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
-  /** 퀵 입력이 꺼낸 사령관의 것이면 그 사령관. `talk`도 그 사령관과의 상태다. */
+  /** 콘솔 창(`talk.form === "chat"`)이 열려 있는 동안 투명 패널에 함께 띄운 퀵 입력의 상태. */
+  readonly quickTalk?: AdmiralTalk;
+  /** 퀵 입력이 꺼낸 사령관의 것이면 그 사령관. 콘솔이 닫혀 있으면 `talk`가, 열려 있으면 `quickTalk`가 그 사령관과의 상태다. */
   readonly commodore?: CompanionCommodoreRef;
   /** 퀵 입력이 사령관의 것인 동안 제독 곁에 남은 말. */
   readonly admiralWords?: AdmiralTalk["words"];
@@ -465,6 +467,8 @@ export interface CompanionTalkInput {
   readonly commodoreId?: string;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
+  /** 콘솔 창과 동시에 띄운 퀵 입력에서 일어난 일이다. */
+  readonly surface?: "quick";
 }
 
 /**
@@ -836,9 +840,10 @@ function validateReportAnchorArgs(raw: unknown): CompanionReportAnchorInput | nu
 
 function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { connectionId, commodoreId } = raw;
+  const { connectionId, commodoreId, surface } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
   if (commodoreId !== undefined && (connectionId === undefined || !isValidCompanionOutId(commodoreId))) return null;
+  if (surface !== undefined && surface !== "quick") return null;
   const event = readAdmiralTalkEvent(raw.event);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (event === null || anchor === null) return null;
@@ -847,6 +852,7 @@ function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(commodoreId !== undefined ? { commodoreId } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
+    ...(surface !== undefined ? { surface } : {}),
   };
 }
 

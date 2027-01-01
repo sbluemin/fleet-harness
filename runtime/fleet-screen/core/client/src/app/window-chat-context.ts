@@ -1,12 +1,14 @@
 import { createContext } from "react";
-import type { AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { CompanionDeskTarget, ScreenWindowHost } from "../../../../slots/index.js";
 
 export const WindowChatContext = createContext<{
   /** 콘솔 창과 바탕화면의 가운데 칸이 함께 쓰는 대화. 두 창을 오가도 새로 고른 것이 없으면 같은 값이다. */
   readonly main: AdmiralTalk | null;
-  /** 퀵 입력이 떠 있거나 물러나는 중이다. 세 칸과 함께 떠 있을 수 있다. */
+  /** 퀵 입력이 떠 있거나 물러나는 중이다. 콘솔 창이나 세 칸과 함께 떠 있을 수 있다. */
   readonly quick: AdmiralTalk | null;
+  /** 퀵 입력에서 일어난 일을 보낸다. 콘솔 창과 동시에 열렸으면 퀵 입력 경로로 보낸다. */
+  readonly onQuickTalk: (event: AdmiralTalkEvent) => void;
   /** 퀵 입력이 사령관의 것이면 그 사령관. */
   readonly commodoreId: string | null;
   readonly host: ScreenWindowHost;

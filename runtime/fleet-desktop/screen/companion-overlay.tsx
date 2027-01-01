@@ -122,6 +122,7 @@ export interface CompanionDisplayChangedPayload {
 
 export interface CompanionChatTargetChangedPayload {
   readonly talk: AdmiralTalk;
+  readonly quickTalk?: AdmiralTalk | undefined;
   readonly quickBounds?: CompanionBounds | undefined;
   readonly quickOccupied?: CompanionBounds | undefined;
   readonly commodore?: CompanionCommodoreRef | undefined;
@@ -609,8 +610,9 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionChatTargetChanged((payload) => {
         crew.followTalk(payload);
+        const activeTalk = payload.quickTalk ?? payload.talk;
         speaksWithCommodore = payload.commodore !== undefined;
-        talk = readAdmiralTalk(speaksWithCommodore ? { words: payload.admiralWords } : payload.talk);
+        talk = readAdmiralTalk(speaksWithCommodore ? { words: payload.admiralWords } : activeTalk);
         quickBounds = speaksWithCommodore ? null : payload.quickBounds ?? null;
         mount.update({
           talk: shownTalk(),

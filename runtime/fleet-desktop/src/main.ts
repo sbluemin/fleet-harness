@@ -176,6 +176,7 @@ import {
   createPopupLayerPoolRegistry,
   type PopupLayerPool,
 } from "./popup-layer-pool.js";
+import { createCompanionQuickSlot, type CompanionQuickSlot } from "./companion-quick-slot.js";
 import { createScreenBridge, type BridgeTopicPolicy, type BridgeWebContents, type ScreenBridge } from "./screen-bridge.js";
 import { withOwnModal } from "./native-modal-guard.js";
 import { createThemeMemory } from "./theme-memory.js";
@@ -380,6 +381,7 @@ async function boot(): Promise<void> {
   let homeConsoleExited: () => void = () => {};
   let window: DesktopShellWindow | null = null;
   let quickPanel: BaseWindow | null = null;
+  let companionQuickSlot: CompanionQuickSlot | null = null;
   let startupEntry: WebContentsView | null = null;
   /** 콘솔 줌, 띠 높이나 시작 안내가 바뀌면 OS 창 버튼을 맨 위 줄에 다시 맞춘다. */
   let placeWindowButtons: () => void = () => {};
@@ -2388,7 +2390,7 @@ async function boot(): Promise<void> {
       },
       getScreen: () => {
         if (!window || window.isDestroyed() || !quickPanel) throw new Error("companion_screen_unavailable");
-        return companionScreen(window, quickPanel);
+        return companionScreen(window, quickPanel, companionQuickSlot);
       },
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
@@ -2768,6 +2770,8 @@ async function boot(): Promise<void> {
           unregisterMainPopupPool = null;
           ownScreenMainPopupPool?.dispose();
           ownScreenMainPopupPool = null;
+          companionQuickSlot?.dispose();
+          companionQuickSlot = null;
           ownScreenController.dispose();
           // BaseWindow closed does not destroy child WebContentsView renderers — close explicitly.
           dismissStartupEntry();
@@ -2801,9 +2805,20 @@ async function boot(): Promise<void> {
           log: (message) => logger.info(message),
         });
         unregisterMainPopupPool = ownScreenPopupPools.register(ownScreenMainWindowId, ownScreenMainPopupPool);
+        companionQuickSlot?.dispose();
+        companionQuickSlot = createCompanionQuickSlot({
+          openerContents: createdWindow.consoleContents,
+          panel,
+          getZoomFactor: () =>
+            (createdWindow.consoleContents.isDestroyed() ? 1 : createdWindow.consoleContents.getZoomFactor()),
+          createView: (opts, sanitized) =>
+            createElectronPopupSlotView(WebContentsView, opts, sanitized),
+          log: (message) => logger.info(message),
+        });
         applyOwnScreenWindowPolicy(createdWindow.consoleContents, {
           role: "main",
-          allowPopupWindowOpen: (details) => ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
+          allowPopupWindowOpen: (details) =>
+            companionQuickSlot?.handleWindowOpen(details) ?? ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
           isCaptureReservationActive: () => ownScreenComputerCapture.isReservationActive(),
           onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
         });
@@ -2832,7 +2847,9 @@ async function boot(): Promise<void> {
         createdWindow.consoleContents.on("zoom-changed", (_event, zoomDirection) => {
           controls.zoomChanged(createdWindow.consoleContents, zoomDirection);
           ownScreenController.notifyCutoutsChanged();
-          ownScreenMainPopupPool?.syncZoom(createdWindow.consoleContents.getZoomFactor());
+          const zoom = createdWindow.consoleContents.getZoomFactor();
+          ownScreenMainPopupPool?.syncZoom(zoom);
+          companionQuickSlot?.syncZoom(zoom);
         });
         createdWindow.base.on("resize", () => {
           const bounds = createdWindow.stack.layoutConsole();

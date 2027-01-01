@@ -242,7 +242,7 @@ function CompanionAdmiralStageContent({
     onReport: (id) => {
       if (quick) {
         setReportId(id);
-        focusAdmiralComposer();
+        stage?.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')?.focus({ preventScroll: true });
       } else openAdmiralDelegationInRail(id);
     },
   });
@@ -427,12 +427,35 @@ function CompanionAdmiralStageContent({
 
   // 한 번 따른 요청은 채팅이 다른 화면 뒤에서 다시 나와도 되풀이하지 않는다. 되풀이하면 새로 고른 상대 대신 제독이 열린다.
   const composerOwner = windowHost ?? server;
+  const quickFocusedRef = useRef(0);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready) return undefined;
+    if (quick) {
+      const quickDoc = stage?.ownerDocument ?? document;
+      if (composerNonce) {
+        if (!stage || quickFocusedRef.current === composerNonce) return undefined;
+        const quickWin = quickDoc.defaultView ?? window;
+        let frame = 0;
+        let left = COMPOSER_FRAMES;
+        const look = (): void => {
+          const field = stage.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]');
+          if (field) {
+            quickFocusedRef.current = composerNonce;
+            field.focus({ preventScroll: true });
+          } else if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
+        };
+        look();
+        return () => quickWin.cancelAnimationFrame(frame);
+      }
+      if (!planNonce && quickDoc.activeElement?.matches('[data-testid="admiral-composer-input"]')) {
+        (quickDoc.activeElement as HTMLElement).blur();
+      }
+      return undefined;
+    }
     // 새로고침 전에 따른 요청은 창에 남아 있다. 되살린 대화를 제독으로 덮지 않는다.
     if (composerNonce && wasConversationRestored() && !composedRequests.has(composerOwner)) composedRequests.set(composerOwner, composerNonce);
     if (composerNonce) {
-      if (composedRequests.get(composerOwner) === composerNonce) return;
+      if (composedRequests.get(composerOwner) === composerNonce) return undefined;
       composedRequests.set(composerOwner, composerNonce);
       focusAdmiralComposer();
     }
@@ -440,23 +463,27 @@ function CompanionAdmiralStageContent({
     else if (!planNonce && document.activeElement?.matches('[data-testid="admiral-composer-input"]')) {
       (document.activeElement as HTMLElement).blur();
     }
-  }, [askNonce, composerNonce, composerOwner, planNonce, ready]);
+    return undefined;
+  }, [askNonce, composerNonce, composerOwner, planNonce, quick, ready, stage]);
 
   useEffect(() => {
     if (!ready || !composerNonce || !askNonce) return undefined;
+    const ownerDoc = stage?.ownerDocument ?? document;
     // 말을 걸려고 열어도 기다리던 질문은 펼쳐지며 초점을 갖는다. 그때 한 번만 입력창으로 돌려준다.
     const done = new AbortController();
     const listen = { capture: true, signal: done.signal };
-    document.addEventListener("focusin", (event) => {
-      if (!(event.target instanceof Element) || !event.target.matches('[data-testid="admiral-decision-card"]')) return;
+    ownerDoc.addEventListener("focusin", (event) => {
+      const target = event.target as Element | null;
+      if (!target || typeof target.matches !== "function" || !target.matches('[data-testid="admiral-decision-card"]')) return;
       done.abort();
-      focusAdmiralComposer();
+      if (quick) stage?.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')?.focus({ preventScroll: true });
+      else focusAdmiralComposer();
     }, listen);
     // 사람이 직접 옮긴 초점은 되돌리지 않는다.
-    document.addEventListener("pointerdown", () => done.abort(), listen);
-    document.addEventListener("keydown", (event) => { if (event.key === "Tab") done.abort(); }, listen);
+    ownerDoc.addEventListener("pointerdown", () => done.abort(), listen);
+    ownerDoc.addEventListener("keydown", (event) => { if (event.key === "Tab") done.abort(); }, listen);
     return () => done.abort();
-  }, [askNonce, composerNonce, ready]);
+  }, [askNonce, composerNonce, quick, ready, stage]);
 
   useEffect(() => {
     // 퀵 입력이나 사령관과 말하는 동안에는 보고가 보이지 않으므로 본 것으로 치지 않는다.

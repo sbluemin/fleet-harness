@@ -1240,8 +1240,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.chatReady({ drawn: target().veil! });
       expect(state()).toMatchObject(outOnDesktop);
 
-      // Pressing the desktop Admiral while Console is open opens the Admiral conversation in Console (matching Commodores).
+      // Pressing the desktop Admiral while Console is open opens Quick Input without closing or switching Console.
       controller.talk({ event: { type: "press" }, anchor: near });
+      expect(showMainWindow).not.toHaveBeenCalled();
+      expect(target()).toMatchObject({ talk: { form: "chat" }, quickTalk: { form: "quick" } });
+      // Double-clicking the desktop Admiral still switches Console to the Admiral conversation.
+      controller.talk({ event: { type: "toggle-chat" }, anchor: near });
       expect(showMainWindow).toHaveBeenLastCalledWith(undefined, undefined, "home", { surface: "admiral" });
 
       // Putting the Admiral back in from Console flies it into the header seat, then clears admiralAway and retires the overlay.
@@ -2995,9 +2999,35 @@ describe("companion.openMainWindow argument validation", () => {
       controller.talk({ event: { type: "console" }, ...room, anchor });
       expect(showMainWindow).toHaveBeenLastCalledWith(undefined, undefined, "home", { surface: "taskforce", taskforceId });
 
-      // With the Console open, a press goes to the conversation there instead.
+      // With the Console open, pressing a taken-out Commodore or Admiral opens Quick Input in the transparent panel without closing or switching Console.
       controller.revealScreen();
+      showMainWindow.mockClear();
       controller.talk({ event: { type: "press" }, ...a, anchor });
+      expect(showMainWindow).not.toHaveBeenCalled();
+      expect(controller.getChatTarget()).toMatchObject({
+        talk: { form: "chat" },
+        quickTalk: { form: "quick" },
+        commodore: a,
+      });
+      // Switching directly to another Commodore or the Admiral moves Quick Input while keeping Console untouched.
+      controller.talk({ event: { type: "press" }, ...b, anchor });
+      expect(controller.getChatTarget()).toMatchObject({
+        talk: { form: "chat" },
+        quickTalk: { form: "quick" },
+        commodore: b,
+      });
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor });
+      expect(controller.getChatTarget()).toMatchObject({
+        talk: { form: "chat" },
+        quickTalk: { form: "quick" },
+      });
+      expect(controller.getChatTarget().commodore).toBeUndefined();
+      // Sending from concurrent Quick Input closes Quick Input with sent-word handoff while keeping Console open.
+      controller.talk({ event: { type: "sent" }, surface: "quick" }, true);
+      expect(controller.getChatTarget().talk.form).toBe("chat");
+      expect(controller.getChatTarget().quickTalk).toBeUndefined();
+      // Explicit Console navigation (toggle-chat) still switches Console to that Commodore.
+      controller.talk({ event: { type: "toggle-chat" }, ...a, anchor });
       expect(showMainWindow).toHaveBeenLastCalledWith("a", undefined, "home");
       expect(controller.getChatTarget().talk.form).toBe("chat");
 
@@ -3270,9 +3300,11 @@ describe("companion.openMainWindow argument validation", () => {
       expect(open()).toBe("center right");
       expect(restoreFrontmostApp).not.toHaveBeenCalled();
 
-      // Talking to someone goes to the pinned center instead of a quick input, and its own close still works.
+      // Pressing the Admiral while a pinned center is open opens Quick Input beside it without closing the center, and closing Quick Input keeps the center open.
       controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 1200, y: 700, actorSize: 45 } });
-      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, desk: { center: true, ask: { to: "talk" } } });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "quick" }, desk: { center: true } });
+      controller.talk({ event: { type: "close" } }, true);
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, desk: { center: true } });
       controller.openDesk({ center: false });
       await vi.advanceTimersByTimeAsync(0);
       expect(open()).toBe("right");

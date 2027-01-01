@@ -118,6 +118,7 @@ function CommodoreQuick({ commodoreId, root, talk, onTalk, onQuickHeight, langua
   const usable = view?.boardReady === true && view.enabled;
   useLayoutEffect(() => {
     if (!stage || !usable || !openComposer || focused.current === selectionNonce) return undefined;
+    const quickWin = stage.ownerDocument.defaultView ?? window;
     let frame = 0;
     let left = 30;
     const look = (): void => {
@@ -125,10 +126,10 @@ function CommodoreQuick({ commodoreId, root, talk, onTalk, onQuickHeight, langua
       if (field) {
         focused.current = selectionNonce;
         field.focus({ preventScroll: true });
-      } else if ((left -= 1) > 0) frame = requestAnimationFrame(look);
+      } else if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
     };
     look();
-    return () => cancelAnimationFrame(frame);
+    return () => quickWin.cancelAnimationFrame(frame);
   }, [openComposer, selectionNonce, stage, usable]);
 
   const index = useCommodoreObjectiveIndex(commodoreId);

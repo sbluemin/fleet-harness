@@ -76,8 +76,9 @@ const edges = (rects: readonly DOMRect[]): string => [
 ].map((value) => value.toFixed(1)).join(",");
 
 function readCurrentTranslateY(el: HTMLElement): number {
-  if (typeof window === "undefined") return 0;
-  const raw = window.getComputedStyle(el).transform;
+  const win = el.ownerDocument.defaultView ?? (typeof window !== "undefined" ? window : null);
+  if (!win) return 0;
+  const raw = win.getComputedStyle(el).transform;
   if (!raw || raw === "none") return 0;
   if (typeof DOMMatrixReadOnly === "function") {
     try {
@@ -343,9 +344,10 @@ function QuickBubbleItem({
   }, [expanded, markMore, size]);
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
-    const target = event.target;
-    if (target instanceof Element && target.closest("button, a, input, textarea, select, label, summary")) return;
-    const selection = typeof window !== "undefined" ? window.getSelection() : null;
+    const target = event.target as Element | null;
+    if (target && typeof target.closest === "function" && target.closest("button, a, input, textarea, select, label, summary")) return;
+    const ownerWin = bubbleRef.current?.ownerDocument.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const selection = ownerWin?.getSelection() ?? null;
     if (selection && !selection.isCollapsed && selection.toString().length > 0) return;
     const card = bubbleRef.current?.closest<HTMLElement>(".companion-chat-card");
     const question = card?.querySelector<HTMLElement>('.commodore-decision-detail.is-open [data-admiral-ask-id]');
@@ -579,11 +581,12 @@ export function QuickAdmiralBubbleStack({
     if (!hasMessages) return undefined;
     const root = rootRef.current;
     if (!root) return undefined;
+    const ownerWin = root.ownerDocument.defaultView ?? (typeof window !== "undefined" ? window : null);
     const card = root.closest<HTMLElement>(".companion-chat-card") ?? root.parentElement;
-    const area = card?.offsetParent instanceof HTMLElement ? card.offsetParent : null;
+    const area = card?.offsetParent as HTMLElement | null;
 
     const measureGeometry = (): void => {
-      const areaHeight = area?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 0);
+      const areaHeight = area?.clientHeight || (ownerWin ? ownerWin.innerHeight : 0);
       if (!card || areaHeight <= 0) {
         setGeometry((prev) => (prev === null ? prev : null));
         return;
@@ -591,7 +594,7 @@ export function QuickAdmiralBubbleStack({
       const next: StackGeometry = {
         cardLeft: card.offsetLeft,
         cardRight: card.offsetLeft + card.offsetWidth,
-        areaWidth: area?.clientWidth || window.innerWidth,
+        areaWidth: area?.clientWidth || (ownerWin ? ownerWin.innerWidth : 0),
         cardTop: card.offsetTop,
         cardBottom: card.offsetTop + card.offsetHeight,
         areaHeight,
@@ -611,11 +614,11 @@ export function QuickAdmiralBubbleStack({
     if (area) resizeObserver.observe(area);
     const attrObserver = new MutationObserver(measureGeometry);
     attrObserver.observe(card, { attributes: true, attributeFilter: ["style", "data-placed"] });
-    window.addEventListener("resize", measureGeometry);
+    ownerWin?.addEventListener("resize", measureGeometry);
     return () => {
       resizeObserver.disconnect();
       attrObserver.disconnect();
-      window.removeEventListener("resize", measureGeometry);
+      ownerWin?.removeEventListener("resize", measureGeometry);
     };
   }, [hasMessages]);
 

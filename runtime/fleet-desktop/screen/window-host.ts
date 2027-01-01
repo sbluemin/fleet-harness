@@ -15,6 +15,7 @@ import type {
 } from "../bridge/companion.js";
 import { readCompanionCommodoreRef } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
+import { createQuickPortalSlot, type QuickPortalSlot } from "./slots/quick-portal.js";
 
 /** Window events and geometry are independent of the document's connection and shell permissions. */
 export interface DesktopWindowBridge {
@@ -25,7 +26,7 @@ export interface DesktopWindowBridge {
     readonly locale: string;
   };
   readonly companion: {
-    talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string }): Promise<unknown>;
+    talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string; readonly surface?: "quick" }): Promise<unknown>;
     readonly setQuickSize?: (args: CompanionQuickSizeInput) => Promise<unknown>;
     readonly setDeck?: (args: CompanionDeckInput) => Promise<unknown>;
     readonly openDesk?: (args: CompanionDeskPatch) => Promise<unknown>;
@@ -77,8 +78,10 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
   const commodore = readCompanionCommodoreRef(rec.commodore);
   const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
+  const quickTalk = rec.quickTalk !== undefined && rec.quickTalk !== null ? readAdmiralTalk(rec.quickTalk) : undefined;
   return {
     talk: readAdmiralTalk(rec.talk),
+    ...(quickTalk ? { quickTalk } : {}),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     ...(commodore ? { commodore } : {}),
     card: normalizeCard(rec.card),
@@ -160,24 +163,26 @@ function normalizeWays(raw: unknown): AdmiralWaysPlacement | null {
  * macOS는 창에 붙은 고르기 창을 띄우면 투명한 창 전체를 회색으로 덮는다. 입력칸이 부르는 고르기 창을 창에 붙지 않은 것으로 바꾼다.
  * 고른 뒤의 일은 입력칸이 원래 하던 그대로다.
  */
-function replaceImagePicker(pick: () => Promise<CompanionPickedImages>): () => void {
+function replaceImagePicker(pick: () => Promise<CompanionPickedImages>, targetDoc: Document = document): () => void {
   const onClick = (event: MouseEvent): void => {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
+    const input = event.target as HTMLInputElement | null;
+    if (!input || typeof input !== "object" || input.tagName !== "INPUT" || input.type !== "file") return;
     event.preventDefault();
+    const doc = input.ownerDocument ?? targetDoc;
+    const win = doc.defaultView ?? window;
     void pick().then(({ files }) => {
       if (files.length === 0) {
-        input.dispatchEvent(new Event("cancel", { bubbles: true }));
+        input.dispatchEvent(new win.Event("cancel", { bubbles: true }));
         return;
       }
-      const chosen = new DataTransfer();
-      for (const { name, type, data } of files) chosen.items.add(new File([data as Uint8Array<ArrayBuffer>], name, { type }));
+      const chosen = new win.DataTransfer();
+      for (const { name, type, data } of files) chosen.items.add(new win.File([data as Uint8Array<ArrayBuffer>], name, { type }));
       input.files = chosen.files;
-      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.dispatchEvent(new win.Event("change", { bubbles: true }));
     }).catch(() => undefined);
   };
-  document.addEventListener("click", onClick, true);
-  return () => document.removeEventListener("click", onClick, true);
+  targetDoc.addEventListener("click", onClick, true);
+  return () => targetDoc.removeEventListener("click", onClick, true);
 }
 
 function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
@@ -187,20 +192,33 @@ function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
   document.documentElement.style.colorScheme = resolved;
 }
 
-export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections: ConnectionSlot) {
+export function createDesktopWindowHost(
+  bridge: DesktopWindowBridge,
+  connections: ConnectionSlot,
+  options?: { readonly quickPortal?: QuickPortalSlot | null },
+) {
   const { bootstrap, companion, on } = bridge;
   const { setQuickSize, setDeck, openDesk, setDesk, chatSeat, pickImages, reportFlowOpen } = companion;
   const allowed = (id: string | null) =>
     isValidConnectionId(id) && connections.all.get().some((connection) => connection.id === id);
+  const quickPortal = options?.quickPortal !== undefined
+    ? options.quickPortal
+    : createQuickPortalSlot({
+        onDocumentReady: pickImages && bootstrap.platform === "darwin"
+          ? (popupDoc) => replaceImagePicker(pickImages, popupDoc)
+          : undefined,
+      });
 
   // Use the live registry for each event, including after servers have been removed.
   const toTarget = (target: CompanionChatTarget): ScreenWindowHost["initialTarget"] => {
-    const { connectionId, talk, flowRequest, commodore, ...placement } = target;
+    const { connectionId, talk, quickTalk, flowRequest, commodore, ...placement } = target;
     const accepted = allowed(connectionId);
+    const commodoreAccepted = commodore !== undefined && allowed(commodore.connectionId);
     return {
       ...placement,
-      ...(accepted && commodore ? { commodoreId: commodore.commodoreId } : {}),
+      ...(commodore && (accepted || commodoreAccepted) ? { commodoreId: commodore.commodoreId } : {}),
       talk: accepted ? talk : { ...talk, notice: null },
+      ...(quickTalk ? { quickTalk } : {}),
       connectionId: accepted ? connectionId : connections.home?.id ?? null,
       ...(accepted && flowRequest && (!flowRequest.connectionId || flowRequest.connectionId === connectionId)
         ? { flowRequest } : {}),
@@ -216,6 +234,10 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     onTalk: (event) => {
       void companion.talk({ event }).catch(() => undefined);
     },
+    onQuickTalk: (event) => {
+      void companion.talk({ event, surface: "quick" }).catch(() => undefined);
+    },
+    ...(quickPortal ? { quickPortalRoot: quickPortal.root } : {}),
     ...(setQuickSize ? { onQuickSize: (size: CompanionQuickSizeInput) => { void setQuickSize(size).catch(() => undefined); } } : {}),
     ...(setDeck ? { onDeck: (input: CompanionDeckInput) => { void setDeck(input).catch(() => undefined); } } : {}),
     ...(openDesk && setDesk ? {
@@ -239,8 +261,11 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
 
   function bind(handle: CompanionChatHandle): () => void {
     const releasePicker = pickImages && bootstrap.platform === "darwin" ? replaceImagePicker(pickImages) : undefined;
+    if (bootstrap.quickTalk) quickPortal?.ensure();
+    else quickPortal?.warmUp();
     const unsubTarget = on.companionChatTargetChanged((rawPayload) => {
       const next = normalizeTargetPayload(rawPayload);
+      if (next.quickTalk) quickPortal?.ensure();
       if (next.talk.form !== "away" && next.connectionId !== null && !allowed(next.connectionId)) return;
       handle.setTarget(toTarget(next));
     });
@@ -260,6 +285,7 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
       unsubTheme();
       unsubLocale();
       releasePicker?.();
+      quickPortal?.dispose();
     };
   }
 

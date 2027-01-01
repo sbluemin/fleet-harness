@@ -56,6 +56,7 @@
 }
 
 .companion-admiral-ways[data-open] {
+  pointer-events: auto;
   opacity: 1;
   visibility: visible;
   clip-path: inset(-30px round 17px);
