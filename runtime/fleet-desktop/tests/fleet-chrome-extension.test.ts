@@ -99,7 +99,9 @@ async function worker() {
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
   const visibility = (visible: boolean) => emit({ tabId: next }, "Page.screencastVisibilityChanged", { visible });
   const frame = (tabId: number, data: string) => emit({ tabId }, "Page.screencastFrame", { sessionId: 7, data });
-  return { handoff, groupRemoved: (id: number) => removed({ id }), visibility, frame, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  const dialogOpening = (tabId: number, type = "alert") => emit({ tabId }, "Page.javascriptDialogOpening", { type });
+  const dialogClosed = (tabId: number) => emit({ tabId }, "Page.javascriptDialogClosed", {});
+  return { handoff, groupRemoved: (id: number) => removed({ id }), visibility, frame, dialogOpening, dialogClosed, as, tabs, addTab, groups, executeScript, reload, call, create, preview, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
 it("protects a person's tab across worker restart until control is returned and edits are reviewed", async () => {
@@ -687,4 +689,75 @@ it("evaluates javascript_tool with fleet-browser parity for top-level await, ret
   } finally {
     await session.close();
   }
+});
+
+it("unblocks the tab queue on javascript_tool timeouts and dialogs while preserving slow normal evaluations", async () => {
+  const w = await worker();
+  await w.create();
+  vi.useFakeTimers();
+
+  // 1. Background hang releases the tab queue after 25s, cleans up late objectId, and allows subsequent calls.
+  const stuckBg = deferred<{ result?: { objectId?: string; value?: unknown } }>();
+  const baseSend = w.sendCommand.getMockImplementation()!;
+  w.sendCommand.mockImplementation(async (target, method, params) => {
+    if (method === "Runtime.evaluate") {
+      if (params?.expression === "stuck_bg") return stuckBg.promise;
+      if (params?.expression === "slow_ok") {
+        await new Promise((resolve) => setTimeout(resolve, 20_000));
+        return { result: { type: "string", value: "done-20s" } };
+      }
+      if (params?.expression === "stuck_thenable") {
+        return { result: { type: "object", objectId: "obj-thenable" } };
+      }
+      if (params?.expression === "opens_dialog") {
+        return new Promise(() => {});
+      }
+      return { result: { type: "number", value: 2 } };
+    }
+    if (method === "Runtime.callFunctionOn") return new Promise(() => {});
+    return baseSend(target, method, params);
+  });
+
+  const bgPending = w.call("javascript_tool", { code: "stuck_bg" });
+  const bgError = expect(bgPending).rejects.toThrow(/^chrome_eval_timeout_background:/);
+  await vi.advanceTimersByTimeAsync(25_000);
+  await bgError;
+  expect(w.sendCommand.mock.calls.some(([, method]) => method === "Emulation.setFocusEmulationEnabled")).toBe(false);
+
+  // Subsequent sync JS and capture(render:true) succeed immediately on the same tab.
+  expect(await w.call("javascript_tool", { code: "1 + 1" })).toEqual({ value: 2 });
+  expect(await w.call("capture", { render: true })).toMatchObject({ data: "/9j/2Q==" });
+
+  // Late settlement of the timed-out evaluation releases its remote object without side effects.
+  stuckBg.resolve({ result: { objectId: "obj-late" } });
+  await vi.waitFor(() => {
+    expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Runtime.releaseObject", { objectId: "obj-late" });
+  });
+
+  // 2. Long-running normal evaluation (20s) completes normally without focus emulation.
+  w.sendCommand.mockClear();
+  const slowPending = w.call("javascript_tool", { code: "slow_ok" });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(await slowPending).toEqual({ value: "done-20s" });
+  expect(w.sendCommand.mock.calls.some(([, method]) => method === "Emulation.setFocusEmulationEnabled")).toBe(false);
+
+  // 3. Foreground never-resolving thenable (Runtime.callFunctionOn) times out with chrome_eval_timeout and unblocks.
+  w.tab.active = true;
+  w.tab.hidden = false;
+  const fgPending = w.call("javascript_tool", { code: "stuck_thenable" });
+  const fgError = expect(fgPending).rejects.toThrow(/^chrome_eval_timeout:/);
+  await vi.advanceTimersByTimeAsync(25_000);
+  await fgError;
+  expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Runtime.releaseObject", { objectId: "obj-thenable" });
+  expect(await w.call("javascript_tool", { code: "1 + 1" })).toEqual({ value: 2 });
+
+  // 4. A dialog opened during javascript_tool immediately returns pendingDialog without wedging the queue.
+  const dialogPending = w.call("javascript_tool", { code: "opens_dialog" });
+  await vi.waitFor(() => {
+    expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Runtime.evaluate", expect.objectContaining({ expression: "opens_dialog" }));
+  });
+  w.dialogOpening(1, "alert");
+  expect(await dialogPending).toMatchObject({ dialog: { type: "alert", status: "pending" }, retryInput: false });
+  w.dialogClosed(1);
+  expect(await w.call("javascript_tool", { code: "1 + 1" })).toEqual({ value: 2 });
 });

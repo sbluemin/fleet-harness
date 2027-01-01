@@ -36,7 +36,7 @@ describe("Chrome for a Console on another machine", () => {
 
     const ran: FleetChromeCommand[] = [];
     const chrome = connectFleetChrome({
-      status: () => ({ installed: true, connected: true, version: "0.1.16", availableVersion: "0.1.16", platform: "darwin", error: null, activeGroup: null }),
+      status: () => ({ installed: true, connected: true, version: "0.1.17", availableVersion: "0.1.17", platform: "darwin", error: null, activeGroup: null }),
       run: async (command) => {
         ran.push(command);
         if (command.action === "tabs_context") return { value: { currentTabId: "t0" } };

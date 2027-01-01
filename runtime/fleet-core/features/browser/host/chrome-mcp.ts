@@ -267,7 +267,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "javascript_tool",
-    description: "Same as fleet-browser javascript_tool on Chrome tab.",
+    description: "Same as fleet-browser javascript_tool on Chrome tab. Background tabs pause requestAnimationFrame; avoid awaiting paint frames here.",
     parameters: closedObject({
       code: { type: "string", minLength: 1, maxLength: 20_000 },
       tabId: TAB_ID,
@@ -345,7 +345,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
 ];
 
-type ChromeRefusal = "tab_in_use" | "tab_discarded" | "chrome_restricted_url" | "chrome_dialog_closed" | "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
+type ChromeRefusal = "tab_in_use" | "tab_discarded" | "chrome_restricted_url" | "chrome_dialog_closed" | "chrome_eval_timeout" | "chrome_eval_timeout_background" | "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required" | "chrome_shared_in_use" | "chrome_shared_lost";
 type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
 type ToolResult = { content: ContentBlock[]; isError?: boolean };
 type BatchStep = { readonly index: number; readonly name: string; readonly value?: unknown };
@@ -355,6 +355,8 @@ const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   tab_discarded: "Ask the user to open the sleeping tab. After loading, call tabs_context, confirm the intended tab, reselect it and verify earlier results before continuing.",
   chrome_restricted_url: "Chrome blocks access to this page. Ask the user to check the relevant information directly. Do not retry or bypass the restriction.",
   chrome_dialog_closed: "The dialog is already closed. Check the page for the outcome. Do not repeat the click.",
+  chrome_eval_timeout: "JavaScript evaluation timed out before its promise settled. The tab is still usable, but the timed-out script was not cancelled in the page and may still finish later and overlap with subsequent calls. Check current page state before retrying so side effects are not repeated, and avoid awaiting unbounded promises (add a timeout or wait with wait_for instead).",
+  chrome_eval_timeout_background: "JavaScript evaluation timed out in a background tab. The tab is still usable, but the timed-out script was not cancelled in the page and may still finish later and overlap with subsequent calls. Background tabs pause requestAnimationFrame and throttle timers; do not await requestAnimationFrame or paint ticks in javascript_tool. Use observe, wait_for, or capture with render:true instead, or bound async waits with a timeout. Check current page state before retrying so side effects are not repeated.",
   chrome_disconnected: "Fleet Chrome is not connected. Do NOT switch to fleet-browser or retry automatically; show the user the setup or reconnection instructions in message.",
   tab_in_use: "Another participant is using this tab. Wait until tabs_context shows busy:false for that tab, then retry tabs_select. Do not repeat earlier actions.",
   tab_closed: "The tab closed during the call; Chrome is still connected. The action may already have run. Call tabs_context, confirm the intended target and the earlier result, and do not repeat the action in another tab.",
@@ -369,6 +371,8 @@ const DISCONNECT_CODES: ReadonlySet<string> = new Set(["chrome_disconnected", "d
 
 function refusalForError(error: string): ChromeRefusal | null {
   if (DISCONNECT_CODES.has(error)) return "chrome_disconnected";
+  if (error === "chrome_eval_timeout_background" || error.startsWith("chrome_eval_timeout_background:")) return "chrome_eval_timeout_background";
+  if (error === "chrome_eval_timeout" || error.startsWith("chrome_eval_timeout:")) return "chrome_eval_timeout";
   if (error === "tab_discarded" || error === "chrome_restricted_url" || error === "chrome_dialog_closed") return error;
   return error === "tab_in_use" || error === "tab_closed" || error === "tab_not_found" || error === "tab_required" ? error : null;
 }
@@ -393,6 +397,14 @@ const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
   chrome_dialog_closed: {
     en: "The dialog has already closed. Check the page for the result before continuing.",
     ko: "대화 상자가 이미 닫혔습니다. 다시 누르지 말고 페이지에서 결과를 확인하세요.",
+  },
+  chrome_eval_timeout: {
+    en: "JavaScript evaluation timed out. The tab is still usable, though the earlier script may still finish in the page.",
+    ko: "JavaScript 실행이 시간 초과되었습니다. 탭은 계속 사용할 수 있지만, 이전 스크립트가 페이지 안에서 늦게 끝날 수 있습니다.",
+  },
+  chrome_eval_timeout_background: {
+    en: "JavaScript evaluation timed out in a background tab. The tab is still usable, though the earlier script may still finish in the page.",
+    ko: "배경 탭에서 JavaScript 실행이 시간 초과되었습니다. 탭은 계속 사용할 수 있지만, 이전 스크립트가 페이지 안에서 늦게 끝날 수 있습니다.",
   },
   tab_in_use: {
     en: "Another participant is using this tab. Select it again when the busy indicator clears in the tab list.",
