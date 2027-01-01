@@ -12,7 +12,7 @@ import type { WorldRebuildPass } from "./scene-rebuild.js";
 import { minRoadDistance } from "./scene-road-query.js";
 import { sphereInFrustum } from "./scene-sight.js";
 import { hitsStaticCollider, isInsideAnyVillage } from "./scene-spatial.js";
-import { getGroundHeight, isOnDeck, isWalkable, isWaterBlocked } from "./scene-terrain.js";
+import { getGroundHeight, isOnDeck, isWalkable, isWaterBlocked, resolveMovement } from "./scene-terrain.js";
 import type { SceneFrame } from "./scene-update.js";
 
 interface Resident extends Animal {
@@ -29,6 +29,9 @@ interface Resident extends Animal {
 
 export interface FaunaState {
   animals: Resident[];
+  nearby: Resident | null;
+  friend: Resident | null;
+  rider: boolean;
   batch: FaunaBatch | null;
   villages: WorldRebuildPass["villages"];
   resting: boolean;
@@ -52,6 +55,8 @@ export function initFaunaState(ctx: SceneContext): void {
   ctx.fauna.batch = null;
   ctx.fauna.villages = [];
   ctx.fauna.resting = false;
+  ctx.fauna.nearby = ctx.fauna.friend = null;
+  ctx.fauna.rider = false;
 }
 
 export function setupFauna(ctx: SceneContext): void {
@@ -124,6 +129,8 @@ function placeGroup(ctx: SceneContext, pass: WorldRebuildPass, species: Species,
 
 export function rebuildFauna(ctx: SceneContext, pass: WorldRebuildPass): void {
   const state = ctx.fauna;
+  const companion = state.friend?.species;
+  state.nearby = state.friend = null;
   state.animals.length = 0;
   state.villages = pass.villages;
   // 광장의 지상·비행 카메라에 들어오지 않는 중간 목초지부터 바깥 고리까지 분산한다.
@@ -157,6 +164,7 @@ export function rebuildFauna(ctx: SceneContext, pass: WorldRebuildPass): void {
     const rock = BOULDERS[i]!;
     placeGroup(ctx, pass, "lizard", canyon.x + rock.x, canyon.z + rock.z, 1, 4.8);
   }
+  if (companion) state.friend = state.animals.find(a => a.species === companion) ?? null;
   state.batch?.begin();
   state.batch?.end();
 }
@@ -209,6 +217,38 @@ function advance(ctx: SceneContext, a: Resident, dt: number): void {
   if (a.remaining <= 0) pause(a);
 }
 
+function walkWithPlayer(ctx: SceneContext, a: Resident, frame: SceneFrame): void {
+  if (!frame.player || ctx.fauna.rider) return;
+  const player = frame.player;
+  const dx = player.x - a.x;
+  const dz = player.z - a.z;
+  const distance = Math.hypot(dx, dz);
+  const dt = Math.min(frame.dt, .06);
+  a.time += dt;
+  a.moving = distance > 2.1;
+  a.graze = 0;
+  if (!a.moving) return;
+  a.yaw = Math.atan2(dx, dz);
+  if (distance > 14) {
+    // 순간 이동하거나 멀리 날아간 뒤엔 발을 디딜 수 있는 자리로 따라온다.
+    for (let i = 0; i < 12; i++) {
+      const x = player.x + Math.sin(i * Math.PI / 6) * 2;
+      const z = player.z + Math.cos(i * Math.PI / 6) * 2;
+      if (!isWalkable(ctx, x, z, .6)) continue;
+      a.x = x;
+      a.z = z;
+      break;
+    }
+  } else {
+    const step = Math.min(distance - 2, dt * Math.min(13, distance * 2));
+    const p = resolveMovement(ctx, a.x, a.z, a.x + dx * step / distance, a.z + dz * step / distance, .45);
+    a.stride += Math.hypot(a.x - p.x, a.z - p.z) * 3.7;
+    a.x = p.x;
+    a.z = p.z;
+  }
+  settleAnimal(ctx, a);
+}
+
 export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
   const { batch, animals } = ctx.fauna;
   if (!batch) return;
@@ -218,10 +258,20 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
   let repack = rest !== ctx.fauna.resting;
   let animated = false;
   ctx.fauna.resting = rest;
+  const player = frame.player;
+  const friend = ctx.fauna.friend;
+  if (friend) walkWithPlayer(ctx, friend, frame);
+  let closest = 4.5 ** 2;
+  ctx.fauna.nearby = null;
   for (let i = 0; i < animals.length; i++) {
     const a = animals[i]!;
+    const nearby = player ? (player.x - a.x) ** 2 + (player.z - a.z) ** 2 : Infinity;
+    if (nearby < closest) {
+      ctx.fauna.nearby = a;
+      closest = nearby;
+    }
     let visible = false;
-    let frozen = rest;
+    let frozen = rest && a !== friend;
     if (camera) {
       const dx = a.x - camera.x;
       const dy = a.y - camera.y;
@@ -237,7 +287,14 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
     a.visible = visible;
     a.frozen = frozen;
     if (!visible || frozen) continue;
-    advance(ctx, a, Math.min(0.06, frame.dt));
+    if (a !== friend) {
+      if (player && nearby < 4.5 ** 2) {
+        if (a.moving) pause(a);
+        a.time += frame.dt;
+        a.yaw = Math.atan2(player.x - a.x, player.z - a.z);
+        a.graze = 0;
+      } else advance(ctx, a, Math.min(0.06, frame.dt));
+    }
     animated = true;
   }
   if (!repack && !animated) return;

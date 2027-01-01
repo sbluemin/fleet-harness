@@ -3,6 +3,10 @@ import { createWorldActivityRegistry } from "./activity-registry.js";
 import { alpineSledActivity } from "./alpine-sled/index.js";
 import { angelRingsActivity, devilRingsActivity } from "./angel-rings/index.js";
 import { bathSaltsActivity } from "./bath-salts/index.js";
+import { animalFriends } from "./village/friends.js";
+import { villageDecor } from "./village/decor.js";
+import { villageRelay } from "./village/relay.js";
+import "./village/fair.css";
 import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { canyonGlideActivity } from "./canyon-glide/index.js";
@@ -61,6 +65,9 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   snowmanActivity,
   constellationActivity,
   ...(NAVAL_BASE_ENABLED ? [galleryAt(GALLERY_SITE), navalSaluteActivity] : []),
+  animalFriends,
+  villageDecor,
+  villageRelay,
   bubblePlayActivity,
   sunflowerBalloonActivity,
   stoneSkipActivity,

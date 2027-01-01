@@ -56,6 +56,7 @@ interface ActivityStageSlot {
 }
 
 export interface WorldActivityRuntimeBridge {
+  readonly village?: WorldActivityEngineContext["village"];
   readonly parent: Group;
   readonly assets: WorldAssetRegistry;
   readonly director: ChoreographyDirector;
@@ -321,6 +322,7 @@ export function createWorldActivityRuntime(
     const engineCtx: WorldActivityEngineContext = {
       activityId: act.id,
       challenge: bridge.getChallenge?.(act.id) ?? idleChallenge,
+      village: bridge.village,
       assets: bridge.assets,
       getGroundHeight: bridge.getGroundHeight,
       getWaterLevel: bridge.getWaterLevel,

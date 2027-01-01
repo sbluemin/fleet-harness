@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState } from "react";
+import { WorldIcon } from "../../surfaces/world-icons.js";
+import { type WorldActivityDefinition, type WorldActivityOverlayProps } from "../activity-contract.js";
+import { decorStage } from "./decor-stage.js";
+import { capacity, fits, lots, placed, plans, updateLot, type Placed } from "./furniture.js";
+
+export const villageDecor: WorldActivityDefinition = {
+  id: "village-decor",
+  onInteract: (_, ctx) => ctx.openOverlay(),
+  createStage: decorStage,
+  Overlay: Decor,
+};
+
+function Decor({ ctx, onClose }: WorldActivityOverlayProps) {
+  const { village, storage, setCameraOverride } = ctx;
+  const en = ctx.locale === "en";
+  const areas = lots(village?.field.villages ?? [], en);
+  const [lotId, setLotId] = useState(() => areas.reduce((a, b) =>
+    Math.hypot(ctx.playerX - a.x, ctx.playerZ - a.z) < Math.hypot(ctx.playerX - b.x, ctx.playerZ - b.z) ? a : b).id);
+  const lot = areas.find(a => a.id === lotId) ?? areas[0]!;
+  const [kind, setKind] = useState(0);
+  const [turn, setTurn] = useState(0);
+  const [note, setNote] = useState("");
+  const [menu, setMenu] = useState<"lot" | "take" | null>(null);
+  const busy = useRef(false);
+  const items = placed(lot, storage);
+  const [origin] = useState({ x: ctx.playerX, z: ctx.playerZ });
+  const distance = Math.hypot(lot.x - origin.x, lot.z - origin.z);
+  const here = distance < lot.radius + 8;
+  const x = lot.id === "village:plaza" && here ? origin.x : lot.x;
+  const z = lot.id === "village:plaza" && here ? origin.z : lot.z;
+  useEffect(() => {
+    if (!here) return;
+    const height = Math.min(22, Math.max(13, lot.radius * 1.7));
+    setCameraOverride({ id: "village-decor", posX: x, posY: height, posZ: z + height * .62,
+      lookAtX: x, lookAtY: 0, lookAtZ: z + 1.6, fov: 53 });
+    return () => setCameraOverride(null);
+  }, [here, x, z, lot.radius, setCameraOverride]);
+
+  async function save(next: Placed[], edit: Placed, refund: boolean) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const result = await updateLot(lot, storage, next, [edit], refund);
+      if (!result.applied) {
+        setNote(result.reason === "item_stack_cap" ? en ? "Make room in your bag." : "가방을 조금 비워 주세요." :
+          en ? "Could not save. Try again." : "저장하지 못했어요. 다시 시도해 주세요.");
+        return;
+      }
+      ctx.playSfx(refund ? "pop" : "chime");
+      setNote(refund ? en ? "Materials returned." : "재료를 돌려받았어요." : "");
+    } finally { busy.current = false; }
+  }
+  function put(clientX: number, clientY: number) {
+    if (!village || !items || !here) return;
+    if (menu === "take") {
+      const p = village.pick(clientX, clientY);
+      if (!p) return;
+      const i = items.findIndex(item => Math.hypot(p.x - item.x, p.z - item.z) < plans[item.kind]!.radius + .3);
+      if (i >= 0) { setMenu(null); remove(i); }
+      return;
+    }
+    if (menu) return;
+    if (items.length >= capacity) return setNote(en ? "Remove a piece to make room." : "먼저 가구 하나를 거둬 주세요.");
+    const plan = plans[kind]!;
+    if (!storage.getItemCount(plan.item)) return setNote(en ? "Gather materials or open a supply box." : "재료를 줍거나 보급 상자를 열어 보세요.");
+    const hit = village.pick(clientX, clientY);
+    const p = hit ? { x: lot.x + Math.round((hit.x - lot.x) * 10) / 10,
+      z: lot.z + Math.round((hit.z - lot.z) * 10) / 10, kind, turn } : null;
+    if (!p || !fits(village.field, lot, p) || Math.hypot(p.x - origin.x, p.z - origin.z) < plan.radius + .7
+      || items.some(other => Math.hypot(p.x - other.x, p.z - other.z) < plan.radius + plans[other.kind]!.radius)) {
+      return setNote(en ? "Choose open ground inside the village." : "마을 안의 빈 땅을 눌러 주세요.");
+    }
+    void save([...items, p], p, false);
+  }
+  function remove(i: number) {
+    if (items?.[i]) void save(items.filter((_, j) => j !== i), items[i]!, true);
+  }
+  return (
+    <div className="the-world-fair is-decor" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+      <button type="button" aria-label={en ? "Place on ground" : "가구를 놓을 땅"} className="the-world-decor-ground"
+        onClick={e => put(e.clientX, e.clientY)} />
+      <section className="the-world-panel the-world-fair-sheet" role="dialog" aria-label={en ? "Village decor" : "마을 꾸미기"}>
+        <header>
+          <button type="button" aria-expanded={menu === "lot"} onClick={() => setMenu(menu === "lot" ? null : "lot")}>
+            {lot.label} ▾
+          </button>
+          <span>{items?.length ?? 0}/{capacity}</span>
+          <button type="button" aria-label={en ? "Close" : "닫기"} onClick={onClose}><WorldIcon name="close" size={15} /></button>
+        </header>
+        {menu === "lot" ? (
+          <div className="the-world-fair-options">
+            {areas.map(a => <button type="button" key={a.id} aria-pressed={a.id === lot.id}
+              onClick={() => { setLotId(a.id); setNote(""); setMenu(null); }}>{a.label}</button>)}
+          </div>
+        ) : menu === "take" ? (
+          <>
+            <p>{en ? "Pick a piece on the ground or in the list." : "땅이나 목록에서 거둘 가구를 눌러 주세요."}</p>
+            <button type="button" onClick={() => setMenu(null)}>{en ? "Back" : "돌아가기"}</button>
+            {items?.map((p, i) => (
+              <button type="button" key={i} onClick={() => { setMenu(null); remove(i); }}>
+                {i + 1} · {en ? plans[p.kind]!.en : plans[p.kind]!.ko} · {en ? "Reclaim" : "거두기"}
+              </button>
+            ))}
+          </>
+        ) : !here ? (
+          <button type="button" onClick={() => {
+            const p = village?.field.approach(lot, lot.radius - 1.4);
+            if (p) village?.visit(p, lot.label, lot);
+            else setNote(en ? "No landing spot." : "착지할 곳을 찾지 못했어요.");
+          }}>{en ? "Visit village" : "마을로 이동"}</button>
+        ) : (
+          <>
+            <div className="the-world-fair-options">
+              {plans.map((p, i) => (
+                <button type="button" key={p.model} aria-pressed={i === kind} onClick={() => { setKind(i); setNote(""); }}>
+                  <strong>{en ? p.en : p.ko}</strong>
+                  <small>{p.material[en ? 1 : 0]} {storage.getItemCount(p.item)}/1</small>
+                </button>
+              ))}
+            </div>
+            <div className="the-world-fair-row">
+              <button type="button" onClick={() => setTurn((turn + 1) % 4)}>{en ? "Turn" : "돌리기"} {["↓", "→", "↑", "←"][turn]}</button>
+              <button type="button" disabled={!items?.length} onClick={() => remove(items!.length - 1)}>{en ? "Undo" : "되돌리기"}</button>
+              {!!items?.length && <button type="button" onClick={() => setMenu("take")}>{en ? "Reclaim" : "거두기"}</button>}
+            </div>
+          </>
+        )}
+        {!menu && <p role="status">{note || (here ? en ? "Pick a piece and click open ground." : "가구를 고르고 빈 땅을 누르세요." : lot.label)}</p>}
+      </section>
+    </div>
+  );
+}

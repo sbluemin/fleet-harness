@@ -488,6 +488,8 @@ export interface WorldRuntimeHandle {
   getCameraOverride(): WorldCameraOverrideSpec | null;
   getRestingMonggles(filter?: WorldRestingMonggleQuery): readonly WorldRestingMonggleSnapshot[];
   sendActivityCommand(activityId: string, command: string, payload?: unknown): void;
+  readonly village: import("./scene/village-field.js").VillageField;
+  pickVillageGround(x: number, y: number): { x: number; z: number } | null;
   getCurrentRegionId(): WorldRegionId | null;
   getNightFactor(): number;
   isRainbowActive(): boolean;
@@ -1215,6 +1217,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
   const activityRuntime = createWorldActivityRuntime(WORLD_ACTIVITIES, {
     parent: scene as unknown as Group,
+    village: meadow.village,
     assets: meadow.getAssetRegistry(),
     director,
     getGroundHeight: meadow.getGroundHeight,
@@ -6436,6 +6439,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     sendActivityCommand(activityId, command, payload) {
       activityRuntime.sendCommand(activityId, command, payload);
     },
+    village: meadow.village,
+    pickVillageGround: pickGroundPointAt,
     getCurrentRegionId() {
       return meadow.getRegionAt(playerCtrl.player.x, playerCtrl.player.z);
     },

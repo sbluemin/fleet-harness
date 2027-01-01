@@ -71,6 +71,7 @@ export interface StreetlampPoleAnchor {
 }
 
 export interface MeadowSceneHandle {
+  readonly village: import("./village-field.js").VillageField;
   readonly group: Group;
   readonly nightEffects: readonly Object3D[];
   readonly streetlampAnchors: readonly Vector3[];
