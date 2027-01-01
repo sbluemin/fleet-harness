@@ -439,7 +439,7 @@ export interface CompanionController {
   /** OS 네이티브 확인 대화상자 표시 중 컴패니언 채팅 창의 alwaysOnTop을 일시 낮춰 가림을 방지한다. */
   withNativeDialogFocusGuard<T>(work: () => Promise<T>): Promise<T>;
   /** 열린 컴패니언 오버레이가 해당 홈 원천(`avatarFuzz` 또는 `avatars`)만 다시 읽도록 무효화 신호를 보낸다. */
-  invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
+  invalidateAppearance(kind: CompanionAppearanceInvalidationKind, connectionId?: string): void;
   /** 명시적 종료·업데이트 재시작 직전에 호출한다. 모든 컴패니언 창을 close guard 없이 즉시 파기한다. */
   prepareForQuit(): void;
   /** 종료 준비가 실패해 앱이 살아남았을 때 `quitting` 표식을 풀고 필요 시 오버레이를 복원한다. */
@@ -4371,10 +4371,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
     },
 
-    invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void {
+    invalidateAppearance(kind: CompanionAppearanceInvalidationKind, connectionId?: string): void {
       if (disposed || quitting || !enabled) return;
       if (!overlayVisible || !overlayWindow || overlayWindow.isDestroyed()) return;
-      deps.getBridge()?.emit("companion.appearanceInvalidated", { kind });
+      deps.getBridge()?.emit(
+        "companion.appearanceInvalidated",
+        connectionId ? { kind, connectionId } : { kind },
+      );
     },
 
     prepareForQuit(): void {

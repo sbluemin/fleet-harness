@@ -19,6 +19,7 @@ import {
   encodeConsoleEventFrame,
 } from "@fleet-console/protocol/foundation/events/contract";
 import { encodeAccessLink } from "@fleet-console/protocol/remote";
+import { machineConnectionId } from "@fleet-console/protocol/remote/machines";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket as WsSocket } from "ws";
 
@@ -4250,7 +4251,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
     }
   });
 
-  it("emits narrow companion appearance invalidation ONLY on 2xx home exact-PUT responses carrying the matching marker header", async () => {
+  it("emits narrow companion appearance invalidation ONLY on 2xx exact-PUT responses carrying the matching marker header", async () => {
     const dir = makeTempDir();
     let nextHomePlan: { readonly status: number; readonly marker?: string | undefined } = { status: 200 };
     const receivedHomeBodies: Array<{ readonly url: string; readonly method: string; readonly byteLength: number; readonly body: string }> = [];
@@ -4287,7 +4288,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       void readBody(req).then(() => {
         res.writeHead(200, {
           "Content-Type": "application/json",
-          [COMPANION_APPEARANCE_INVALIDATED_HEADER]: req.url === "/api/v1/avatars" ? "avatars" : "avatarFuzz",
+          [COMPANION_APPEARANCE_INVALIDATED_HEADER]: req.url?.endsWith("/api/v1/avatars") ? "avatars" : "avatarFuzz",
         });
         res.end(JSON.stringify({ ok: true }));
       });
@@ -4305,10 +4306,10 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
     ]);
     const secondaryId = registry.findByManagedKey("wsl:secondary")!.id;
 
-    const invalidations: CompanionAppearanceInvalidationKind[] = [];
+    const invalidations: Array<{ readonly kind: CompanionAppearanceInvalidationKind; readonly connectionId: string | undefined }> = [];
     const relay = createConnectionRelay({
       registry,
-      onHomeCompanionAppearanceInvalidated: (kind) => invalidations.push(kind),
+      onCompanionAppearanceInvalidated: (kind, connectionId) => invalidations.push({ kind, connectionId }),
     });
     const protocolHandler = createDesktopAppProtocolHandler({
       screenDistDir: dir,
@@ -4336,11 +4337,11 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       const fuzzOk = await sendJson(HOME_CONNECTION_ID, "/api/v1/settings/global", "PUT", largePayload);
       expect(fuzzOk.status).toBe(200);
       expect(fuzzOk.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
-      expect(invalidations).toEqual(["avatarFuzz"]);
+      expect(invalidations).toEqual([{ kind: "avatarFuzz", connectionId: undefined }]);
       expect(receivedHomeBodies.at(-1)!.byteLength).toBeGreaterThan(128 * 1024);
       expect(JSON.parse(receivedHomeBodies.at(-1)!.body)).toEqual(largePayload);
 
-      // 2. The Companion shows only the Admiral: a Commodore avatar write redraws nothing, and its marker is still stripped.
+      // 2. Successful home commodore avatar PUT with matching marker header invalidates "avatars" for home and strips the marker.
       nextHomePlan = { status: 200, marker: "avatars" };
       const avatarsOk = await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "PUT", {
         mode: "set",
@@ -4350,7 +4351,10 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       });
       expect(avatarsOk.status).toBe(200);
       expect(avatarsOk.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
-      expect(invalidations).toEqual(["avatarFuzz"]);
+      expect(invalidations).toEqual([
+        { kind: "avatarFuzz", connectionId: undefined },
+        { kind: "avatars", connectionId: HOME_CONNECTION_ID },
+      ]);
 
       // 3. Excluded: 2xx home PUT WITHOUT marker header (same value / filtered claim / unrelated settings / non-commodore).
       nextHomePlan = { status: 200 };
@@ -4372,7 +4376,7 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       nextHomePlan = { status: 200, marker: "avatarFuzz" };
       expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/objectives/records", "PUT", { ok: true })).status).toBe(200);
 
-      // 6. Excluded: successful 2xx PUT on non-home connection even with matching marker header.
+      // 6. Non-home connections: avatarFuzz stays home-only, while commodore avatars (direct and behind a machine tunnel) invalidate that connection.
       const remoteFuzz = await sendJson(secondaryId, "/api/v1/settings/global", "PUT", { avatarFuzz: 0.3 });
       expect(remoteFuzz.status).toBe(200);
       expect(remoteFuzz.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
@@ -4385,6 +4389,14 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       });
       expect(remoteAvatars.status).toBe(200);
       expect(remoteAvatars.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
+      const machineAvatars = await sendJson(secondaryId, "/api/v1/machines/m1/api/v1/avatars", "PUT", {
+        mode: "set",
+        key: "theater:commodore:cmd-2",
+        base: 16,
+        tone: null,
+      });
+      expect(machineAvatars.status).toBe(200);
+      expect(machineAvatars.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
 
       // 7. Excluded: GET reads on home even if marker header is present.
       nextHomePlan = { status: 200, marker: "avatarFuzz" };
@@ -4392,7 +4404,12 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       nextHomePlan = { status: 200, marker: "avatars" };
       expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "GET")).status).toBe(200);
 
-      expect(invalidations).toEqual(["avatarFuzz"]);
+      expect(invalidations).toEqual([
+        { kind: "avatarFuzz", connectionId: undefined },
+        { kind: "avatars", connectionId: HOME_CONNECTION_ID },
+        { kind: "avatars", connectionId: secondaryId },
+        { kind: "avatars", connectionId: machineConnectionId(secondaryId, "m1") },
+      ]);
     } finally {
       relay.dispose();
     }

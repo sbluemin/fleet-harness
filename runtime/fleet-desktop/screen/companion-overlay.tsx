@@ -170,7 +170,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionChatTargetChanged?: ((listener: (payload: CompanionChatTargetChangedPayload) => void) => () => void) | undefined;
     readonly companionThemeChanged?: ((listener: (payload: { readonly theme: "dark" | "light" } | "dark" | "light") => void) => () => void) | undefined;
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
-    readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
+    readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind; readonly connectionId?: string }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
     readonly companionSummonRequested?: ((listener: (request?: { readonly openMode?: "plan" }) => void) => () => void) | undefined;
     readonly companionPositionReset?: ((listener: () => void) => () => void) | undefined;
@@ -654,7 +654,8 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionAppearanceInvalidated((payload) => {
         if (!isRecord(payload) || !isCompanionAppearanceInvalidationKind(payload.kind)) return;
-        crew.invalidateAppearance(payload.kind);
+        const connectionId = typeof payload.connectionId === "string" && payload.connectionId.length > 0 ? payload.connectionId : undefined;
+        crew.invalidateAppearance(payload.kind, connectionId);
         mount.invalidateAppearance(payload.kind);
       }),
     );
