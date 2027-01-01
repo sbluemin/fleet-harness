@@ -2,31 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
-import { Agent, fetch as undiciFetch } from "undici";
 
-import {
-  buildDiscoveryUrls,
-  discoverAuthorizationServerMetadata,
-  discoverOAuthProtectedResourceMetadata,
-  exchangeAuthorization,
-  extractWWWAuthenticateParams,
-  refreshAuthorization,
-  registerClient,
-  selectClientAuthMethod,
-  startAuthorization,
-} from "@modelcontextprotocol/sdk/client/auth.js";
-import {
-  AccessDeniedError,
-  InvalidClientError,
-  InvalidClientMetadataError,
-  InvalidGrantError,
-  OAuthError,
-  ServerError,
-  TemporarilyUnavailableError,
-  TooManyRequestsError,
-  UnauthorizedClientError,
-} from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import { OAuthMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type {
   AuthorizationServerMetadata,
   OAuthClientInformationMixed,
@@ -34,8 +10,47 @@ import type {
   OAuthProtectedResourceMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { resourceUrlFromServerUrl } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+
+// undici와 @modelcontextprotocol/sdk(zod·ajv·hono 포함 ~200개 파일)는 실제로 원격 MCP OAuth가
+// 실행될 때만 동적으로 불러와 Console 콜드 스타트 시 불필요한 파일 I/O를 줄인다.
+interface McpOAuthSdkModules {
+  readonly clientAuth: typeof import("@modelcontextprotocol/sdk/client/auth.js");
+  readonly authErrors: typeof import("@modelcontextprotocol/sdk/server/auth/errors.js");
+  readonly sharedAuth: typeof import("@modelcontextprotocol/sdk/shared/auth.js");
+  readonly authUtils: typeof import("@modelcontextprotocol/sdk/shared/auth-utils.js");
+  readonly revocationMetadataSchema: { parse(value: unknown): Record<string, unknown> };
+}
+
+let mcpOAuthSdkPromise: Promise<McpOAuthSdkModules> | null = null;
+let loadedMcpOAuthSdk: McpOAuthSdkModules | null = null;
+let undiciModulePromise: Promise<typeof import("undici")> | null = null;
+
+function loadMcpOAuthSdk(): Promise<McpOAuthSdkModules> {
+  if (!mcpOAuthSdkPromise) {
+    mcpOAuthSdkPromise = Promise.all([
+      import("@modelcontextprotocol/sdk/client/auth.js"),
+      import("@modelcontextprotocol/sdk/server/auth/errors.js"),
+      import("@modelcontextprotocol/sdk/shared/auth.js"),
+      import("@modelcontextprotocol/sdk/shared/auth-utils.js"),
+    ]).then(([clientAuth, authErrors, sharedAuth, authUtils]) => {
+      // SDK의 OIDC 스키마가 제외하는 폐기 정보만 OAuth와 같은 규칙으로 검증한다.
+      const revocationMetadataSchema = sharedAuth.OAuthMetadataSchema.pick({
+        revocation_endpoint: true,
+        revocation_endpoint_auth_methods_supported: true,
+      }).strip();
+      const loaded: McpOAuthSdkModules = { clientAuth, authErrors, sharedAuth, authUtils, revocationMetadataSchema };
+      loadedMcpOAuthSdk = loaded;
+      return loaded;
+    });
+  }
+  return mcpOAuthSdkPromise;
+}
+
+function loadUndici(): Promise<typeof import("undici")> {
+  undiciModulePromise ??= import("undici");
+  return undiciModulePromise;
+}
 
 /**
  * 일반 원격 MCP 서버용 OAuth 2.1 클라이언트 서비스.
@@ -546,10 +561,16 @@ function isTimeoutError(error: unknown): boolean {
 }
 
 function isPermanentTokenRejection(error: unknown): boolean {
-  if (error instanceof InvalidGrantError || error instanceof InvalidClientError || error instanceof UnauthorizedClientError) {
+  const authErrors = loadedMcpOAuthSdk?.authErrors;
+  if (!authErrors) return false;
+  if (
+    error instanceof authErrors.InvalidGrantError ||
+    error instanceof authErrors.InvalidClientError ||
+    error instanceof authErrors.UnauthorizedClientError
+  ) {
     return true;
   }
-  if (error instanceof OAuthError) {
+  if (error instanceof authErrors.OAuthError) {
     return ["invalid_grant", "invalid_client", "unauthorized_client", "bad_verification_code", "expired_token"].includes(
       error.errorCode,
     );
@@ -561,10 +582,13 @@ function isTransientError(error: unknown): boolean {
   if (error instanceof McpOAuthError) {
     return error.code === "timeout" || error.code === "unreachable";
   }
+  const authErrors = loadedMcpOAuthSdk?.authErrors;
   if (
-    error instanceof ServerError ||
-    error instanceof TemporarilyUnavailableError ||
-    error instanceof TooManyRequestsError
+    authErrors && (
+      error instanceof authErrors.ServerError ||
+      error instanceof authErrors.TemporarilyUnavailableError ||
+      error instanceof authErrors.TooManyRequestsError
+    )
   ) {
     return true;
   }
@@ -598,7 +622,8 @@ function classifyOAuthFailure(
   if (isNetworkError(error)) {
     return new McpOAuthError("unreachable", "Unable to reach the OAuth server.", { cause: error, secrets });
   }
-  if (error instanceof AccessDeniedError) {
+  const authErrors = loadedMcpOAuthSdk?.authErrors;
+  if (authErrors && error instanceof authErrors.AccessDeniedError) {
     return new McpOAuthError("callback", error.message || "Authorization was denied.", {
       cause: error,
       reason: "denied",
@@ -606,7 +631,7 @@ function classifyOAuthFailure(
       secrets,
     });
   }
-  if (error instanceof InvalidGrantError) {
+  if (authErrors && error instanceof authErrors.InvalidGrantError) {
     return new McpOAuthError("expired", error.message || "OAuth grant was rejected.", {
       cause: error,
       oauthError: error.errorCode,
@@ -614,9 +639,11 @@ function classifyOAuthFailure(
     });
   }
   if (
-    error instanceof InvalidClientMetadataError ||
-    error instanceof InvalidClientError ||
-    error instanceof UnauthorizedClientError
+    authErrors && (
+      error instanceof authErrors.InvalidClientMetadataError ||
+      error instanceof authErrors.InvalidClientError ||
+      error instanceof authErrors.UnauthorizedClientError
+    )
   ) {
     return new McpOAuthError(
       stage === "refresh" ? "expired" : "registration",
@@ -624,7 +651,7 @@ function classifyOAuthFailure(
       { cause: error, oauthError: error.errorCode, secrets },
     );
   }
-  if (error instanceof OAuthError) {
+  if (authErrors && error instanceof authErrors.OAuthError) {
     const statusMatch = /^HTTP\s+(\d{3}):/i.exec(error.message);
     const status = statusMatch ? Number(statusMatch[1]) : undefined;
     if (stage === "registration" && (status === 403 || status === 400 || status === 401)) {
@@ -673,16 +700,11 @@ function writeCallbackResponse(res: ServerResponse, status: number, title: strin
   res.end(callbackHtml(title, body));
 }
 
-// SDK의 OIDC 스키마가 제외하는 폐기 정보만 OAuth와 같은 규칙으로 검증한다.
-const revocationMetadataSchema = OAuthMetadataSchema.pick({
-  revocation_endpoint: true,
-  revocation_endpoint_auth_methods_supported: true,
-}).strip();
-
 async function discoverServerMetadata(issuer: URL, fetchFn: FetchLike): Promise<AuthorizationServerMetadata | undefined> {
-  const oidcUrls = buildDiscoveryUrls(issuer).filter(entry => entry.type === "oidc");
+  const { clientAuth, revocationMetadataSchema } = await loadMcpOAuthSdk();
+  const oidcUrls = clientAuth.buildDiscoveryUrls(issuer).filter(entry => entry.type === "oidc");
   let oidcDocument: unknown;
-  const metadata = await discoverAuthorizationServerMetadata(issuer, {
+  const metadata = await clientAuth.discoverAuthorizationServerMetadata(issuer, {
     fetchFn: async (input, init) => {
       const response = await fetchFn(input, init);
       // SDK가 채택하는 첫 성공 응답을 그대로 사용해 다른 탐색 후보의 정보가 섞이지 않게 한다.
@@ -910,7 +932,8 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         const combinedSignal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals);
 
         // 연결 시 DNS를 다시 조회하지 않고 검증한 주소만 쓴다. URL과 TLS 서버 이름은 그대로 둔다.
-        const dispatcher = usesDefaultFetch && addresses.length ? new Agent({
+        const undici = usesDefaultFetch && addresses.length ? await loadUndici() : undefined;
+        const dispatcher = undici ? new undici.Agent({
           connect: {
             lookup(_host, opts, callback) {
               if (opts.all) callback(null, addresses);
@@ -922,8 +945,8 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         try {
           // Node 내장 fetch와 다른 버전의 Agent를 섞으면 WWW-Authenticate 등 응답 헤더가 유실될 수 있다.
           const request: RequestInit = { ...init, method, headers, redirect: "manual", signal: combinedSignal };
-          response = dispatcher
-            ? await undiciFetch(currentUrl, { ...request, dispatcher } as Parameters<typeof undiciFetch>[1]) as Response
+          response = dispatcher && undici
+            ? await undici.fetch(currentUrl, { ...request, dispatcher } as Parameters<typeof undici.fetch>[1]) as Response
             : await baseFetch(currentUrl, request);
         } catch (error) {
           if (cfg.signal?.aborted) {
@@ -1044,12 +1067,13 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
     network: OAuthNetwork,
     stored: StoredMcpOAuthRecord | null,
   ): Promise<DiscoveryResult> => {
+    const { clientAuth, authUtils } = await loadMcpOAuthSdk();
     const safeFetch = makeSafeFetch(network, { allowRedirects: true });
     const discover = async (resourceMetadataUrl?: URL) => {
       const resourceNetwork = resourceMetadataUrl ? await advertisedNetwork(resourceMetadataUrl, network) : network;
       let resourceMetadata: OAuthProtectedResourceMetadata | undefined;
       try {
-        resourceMetadata = await discoverOAuthProtectedResourceMetadata(
+        resourceMetadata = await clientAuth.discoverOAuthProtectedResourceMetadata(
           serverUrl, { resourceMetadataUrl }, makeSafeFetch(resourceNetwork, { allowRedirects: true }),
         );
       } catch (error) {
@@ -1065,7 +1089,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
             reason: "unsafe_url",
           });
         }
-        resource = resourceUrlFromServerUrl(resourceMetadata.resource);
+        resource = authUtils.resourceUrlFromServerUrl(resourceMetadata.resource);
       }
 
       const issuer = resourceMetadata?.authorization_servers?.[0];
@@ -1113,7 +1137,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         });
         await probe.body?.cancel().catch(() => undefined);
         if (probe.status === 401) {
-          const params = extractWWWAuthenticateParams(probe);
+          const params = clientAuth.extractWWWAuthenticateParams(probe);
           wwwAuthScope = params.scope;
           if (params.resourceMetadataUrl) {
             info = await discover(params.resourceMetadataUrl);
@@ -1206,9 +1230,10 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           secrets,
         });
 
+        const { clientAuth, authErrors } = await loadMcpOAuthSdk();
         let tokens: OAuthTokens;
         try {
-          tokens = await exchangeAuthorization(flow.discovery.authorizationServerUrl, {
+          tokens = await clientAuth.exchangeAuthorization(flow.discovery.authorizationServerUrl, {
             metadata: flow.discovery.metadata,
             clientInformation: flow.client as OAuthClientInformationMixed,
             authorizationCode: code,
@@ -1221,7 +1246,7 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
           const classified = classifyOAuthFailure(error, "exchange", secrets);
           if (
             flow.clientSource === "dcr" &&
-            (error instanceof InvalidClientError || error instanceof UnauthorizedClientError)
+            (error instanceof authErrors.InvalidClientError || error instanceof authErrors.UnauthorizedClientError)
           ) {
             await removeVault(flow.id).catch(() => undefined);
           }
@@ -1433,7 +1458,8 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
       Array.isArray(record.metadata.revocation_endpoint_auth_methods_supported)
         ? record.metadata.revocation_endpoint_auth_methods_supported
         : record.metadata?.token_endpoint_auth_methods_supported) ?? [];
-    const authMethod = selectClientAuthMethod(record.client as OAuthClientInformationMixed, supportedMethods);
+    const { clientAuth } = await loadMcpOAuthSdk();
+    const authMethod = clientAuth.selectClientAuthMethod(record.client as OAuthClientInformationMixed, supportedMethods);
 
     const targets: readonly { readonly token: string; readonly hint: "refresh_token" | "access_token" }[] = [
       ...(record.tokens.refresh_token ? [{ token: record.tokens.refresh_token, hint: "refresh_token" as const }] : []),
@@ -1626,9 +1652,10 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
               token_endpoint_auth_method: selectRegistrationAuthMethod(discovery.metadata),
               ...(discovery.scope ? { scope: discovery.scope } : {}),
             };
+            const { clientAuth } = await loadMcpOAuthSdk();
             const safeRegFetch = makeSafeFetch(discovery.authNetwork, { allowRedirects: false });
             try {
-              const registered = await registerClient(discovery.authorizationServerUrl, {
+              const registered = await clientAuth.registerClient(discovery.authorizationServerUrl, {
                 metadata: discovery.metadata,
                 clientMetadata,
                 scope: discovery.scope,
@@ -1664,8 +1691,9 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
         const state = randomBytes(32).toString("base64url");
         let authorizationUrl: URL;
         let codeVerifier: string;
+        const { clientAuth } = await loadMcpOAuthSdk();
         try {
-          const started = await startAuthorization(discovery.authorizationServerUrl, {
+          const started = await clientAuth.startAuthorization(discovery.authorizationServerUrl, {
             metadata: discovery.metadata,
             clientInformation: client as OAuthClientInformationMixed,
             redirectUrl: listener.redirectUri,
@@ -1866,7 +1894,8 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
             normalizeTokenErrors: true,
             secrets,
           });
-          const refreshed = await refreshAuthorization(latest.authorizationServerUrl, {
+          const { clientAuth } = await loadMcpOAuthSdk();
+          const refreshed = await clientAuth.refreshAuthorization(latest.authorizationServerUrl, {
             metadata: latest.metadata,
             clientInformation: latest.client as OAuthClientInformationMixed,
             refreshToken: latest.tokens.refresh_token,
@@ -1928,9 +1957,10 @@ export function createMcpOAuth(vault: McpOAuthVault, options: McpOAuthOptions = 
 
           if (isPermanentTokenRejection(error)) {
             log("warn", `mcp-oauth refresh rejected id=${id} code=${classified.code}: ${classified.message}`, secrets);
+            const authErrors = loadedMcpOAuthSdk?.authErrors;
             const invalidateClient =
               latest.clientSource === "dcr" &&
-              (error instanceof InvalidClientError || error instanceof UnauthorizedClientError);
+              Boolean(authErrors && (error instanceof authErrors.InvalidClientError || error instanceof authErrors.UnauthorizedClientError));
             await withVaultLock(id, async () => {
               if (generationOf(id) !== startGen) return;
               await writeVault(id, {

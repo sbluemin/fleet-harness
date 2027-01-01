@@ -10,13 +10,22 @@ const MAX_FIELD_CHARS = 16 * 1024;
  */
 export function createConsoleFailureLog(locate: () => string, options: { readonly echo?: boolean } = {}): (kind: string, error: unknown) => void {
   const echo = options.echo ?? true;
+  let stderrBroken = false;
   return (kind, error) => {
     try {
       const file = locate();
       const message = error instanceof Error ? error.message : String(error);
       const stack = error instanceof Error ? error.stack ?? null : null;
       const line = `${JSON.stringify({ ts: new Date().toISOString(), kind, message: message.slice(0, MAX_FIELD_CHARS), stack: stack?.slice(0, MAX_FIELD_CHARS) ?? null })}\n`;
-      if (echo) try { process.stderr.write(line); } catch { /* Detached daemons have no stderr. */ }
+      if (echo && !stderrBroken && process.stderr.writable && !process.stderr.destroyed) {
+        try {
+          process.stderr.write(line, (writeError) => {
+            if (writeError) stderrBroken = true;
+          });
+        } catch {
+          stderrBroken = true;
+        }
+      }
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       try {
         if (fs.statSync(file).size + Buffer.byteLength(line) > MAX_LOG_BYTES) fs.renameSync(file, `${file}.1`);

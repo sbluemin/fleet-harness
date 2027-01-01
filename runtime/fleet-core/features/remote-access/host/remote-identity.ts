@@ -1,8 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 
-import selfsigned from "selfsigned";
-
 import { normalizeFingerprint } from "./access-link.js";
 import { createRemoteStorage, type RemoteStorageDeps } from "./remote-storage.js";
 
@@ -107,6 +105,8 @@ export function fingerprintsMatch(left: string, right: string): boolean {
 }
 
 async function generateSelfSignedCertificate(host: string): Promise<{ readonly certificatePem: string; readonly privateKeyPem: string }> {
+  // selfsigned와 하위 암호화·ASN.1 의존성(~150개 파일)은 원격 신원을 처음 만들거나 갱신할 때만 읽어 콜드 스타트 비용을 줄인다.
+  const { default: selfsigned } = await import("selfsigned");
   // 클라이언트는 SAN으로만 호스트를 검증한다. IP 주소는 CN이 아니라 IP SAN에 들어가야 한다.
   const isIpAddress = /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(host);
   const notBeforeDate = new Date();
