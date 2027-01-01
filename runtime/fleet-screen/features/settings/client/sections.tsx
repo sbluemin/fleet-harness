@@ -986,6 +986,7 @@ function ConsolePortSettings({
   const [draftPort, setDraftPort] = useState(state.consoleStaticPort?.toString() ?? "");
   const isFocusedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPortRef = useRef<number | null>(null);
   const effectivePort = consoleState.effectivePort;
   const fallbackActive = consoleState.portMode === "static" && !consoleState.portHonored;
   // runtimeRequestedPort는 마지막 기동에서 실제로 시도한 포트(런타임 사실)이고,
@@ -998,19 +999,49 @@ function ConsolePortSettings({
   const draftIsValid = draftHasValue && isValidConsoleStaticPort(parsedPort);
   const draftIsInvalid = state.consolePortMode === "static" && !draftIsValid && (draftHasValue || state.consoleStaticPort !== null);
 
+  const savePort = useCallback((nextPort: number) => {
+    if (nextPort === state.consoleStaticPort) {
+      pendingPortRef.current = null;
+      return;
+    }
+    if (saving) {
+      pendingPortRef.current = nextPort;
+      return;
+    }
+    pendingPortRef.current = null;
+    void setGlobalSettingsField("consoleStaticPort", nextPort, machine).then((accepted) => {
+      if (!accepted) pendingPortRef.current = nextPort;
+    });
+  }, [machine, saving, state.consoleStaticPort]);
+
   const commitPort = useCallback((raw: string) => {
     if (saveTimerRef.current !== null) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    const nextPort = Number(raw.trim());
-    if (raw.trim().length > 0 && isValidConsoleStaticPort(nextPort) && nextPort !== state.consoleStaticPort) {
-      void setGlobalSettingsField("consoleStaticPort", nextPort, machine);
+    const trimmed = raw.trim();
+    const nextPort = Number(trimmed);
+    if (trimmed.length > 0 && isValidConsoleStaticPort(nextPort)) {
+      savePort(nextPort);
+    } else {
+      pendingPortRef.current = null;
     }
-  }, [machine, state.consoleStaticPort]);
+  }, [savePort]);
 
   useEffect(() => {
-    if (!isFocusedRef.current) {
+    if (!saving && pendingPortRef.current !== null) {
+      const queued = pendingPortRef.current;
+      pendingPortRef.current = null;
+      if (queued !== state.consoleStaticPort) {
+        void setGlobalSettingsField("consoleStaticPort", queued, machine).then((accepted) => {
+          if (!accepted) pendingPortRef.current = queued;
+        });
+      }
+    }
+  }, [saving, state.consoleStaticPort, machine]);
+
+  useEffect(() => {
+    if (!isFocusedRef.current && pendingPortRef.current === null) {
       setDraftPort(state.consoleStaticPort?.toString() ?? "");
     }
   }, [state.consoleStaticPort]);
@@ -1078,8 +1109,10 @@ function ConsolePortSettings({
                 if (trimmed.length > 0 && isValidConsoleStaticPort(nextPort)) {
                   saveTimerRef.current = setTimeout(() => {
                     saveTimerRef.current = null;
-                    void setGlobalSettingsField("consoleStaticPort", nextPort, machine);
+                    savePort(nextPort);
                   }, 400);
+                } else {
+                  pendingPortRef.current = null;
                 }
               }}
             />

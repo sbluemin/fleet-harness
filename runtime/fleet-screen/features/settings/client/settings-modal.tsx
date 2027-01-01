@@ -202,7 +202,7 @@ function SettingsModal({ section, reveal, returnConversationId }: {
 
   const hasRemoteAccess = state === null || state.remoteAccess !== undefined;
   const hasCompanion = slots?.shell.companion != null;
-  const { status: computerUseStatus } = useComputerUseStatus(getFleetLead(), 0);
+  const { status: computerUseStatus } = useComputerUseStatus(getFleetLead(), 5000);
   const computerUseNoticeKey = computerUseNotice(computerUseStatus);
   const hasComputerUse = computerUseNoticeKey !== "unmanaged" && computerUseNoticeKey !== "unsupported";
 

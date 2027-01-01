@@ -1,5 +1,5 @@
-import { conversationSearchPlainText } from "@fleet-console/openui/prune";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { openUIPlainText } from "@fleet-console/openui/prune";
+import { conversationSearchPlainText, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { readTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { getFleetLead } from "../runtime/fleet.js";
@@ -37,7 +37,7 @@ function displayLines(page: Page, group: boolean): Line[] {
   return page.entries.flatMap((entry) => {
     const text = entry.kind === "ask" ? entry.questions?.map((q) => [q.text, ...q.options].join(" · ")).join("\n")
       : group || entry.kind === "message" || entry.kind === "text"
-        ? entry.text && conversationSearchPlainText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title })))) : undefined;
+        ? entry.text && conversationSearchPlainText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))), openUIPlainText) : undefined;
     return text ? [{ seq: entry.seq, at: entry.at, text, person: entry.kind === "message" || entry.speaker?.kind === "person" }] : [];
   });
 }

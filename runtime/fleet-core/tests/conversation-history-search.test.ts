@@ -96,4 +96,43 @@ describe("conversation history search", () => {
       { status: 400, body: { error: "invalid_search" } },
     ]);
   });
+
+  it("renders markdown tables and OpenUI cards as readable text while preserving non-table pipes and code blocks", async () => {
+    const richEntry = [
+      "| 구간 | 항목 | 상태 |",
+      "| --- | --- | --- |",
+      "| 1구간 | 표지판 점검 | 완료 |",
+      "",
+      "```openui-lang",
+      'root = Card("현장 점검", [Progress("표지판", 38, 48)])',
+      "```",
+    ].join("\n");
+    const pipeProse = "파이프 명령은 ps | grep a | wc 로 확인하세요.";
+    const pipeCode = "```sh\nps | grep a | wc\n```";
+
+    const deps = {
+      readCommodorePage: () => ({
+        entries: [
+          { seq: 1, at: 100, kind: "text", text: richEntry },
+          { seq: 2, at: 200, kind: "message", text: pipeProse },
+          { seq: 3, at: 300, kind: "text", text: pipeCode },
+        ],
+        hasMore: false,
+      }),
+      readAdmiralPage: () => null,
+      readTaskforcePage: () => null,
+    };
+
+    const cardHits = await searchConversationHistory({ query: "표지판", commodoreIds: ["c1"] }, deps);
+    expect(cardHits).toHaveLength(1);
+    expect(cardHits[0]!.text).toContain("1구간 · 표지판 점검 · 완료");
+    expect(cardHits[0]!.text).toContain("현장 점검 · 표지판 38/48");
+    expect(cardHits[0]!.text).not.toContain("root = Card");
+    expect(cardHits[0]!.text).not.toContain("| --- |");
+
+    const pipeHits = await searchConversationHistory({ query: "ps | grep a | wc", commodoreIds: ["c1"] }, deps);
+    expect(pipeHits.map((h) => h.seq)).toEqual([3, 2]);
+    expect(pipeHits[0]!.text).toContain("ps | grep a | wc");
+    expect(pipeHits[1]!.text).toContain("ps | grep a | wc");
+  });
 });

@@ -2,8 +2,8 @@ import type http from "node:http";
 
 import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { conversationSearchPlainText } from "@fleet-console/openui/prune";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { openUIPlainText } from "@fleet-console/openui/prune";
+import { conversationSearchPlainText, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { z } from "zod";
 
 export const CONVERSATION_HISTORY_SEARCH_PATH = "/api/v1/conversations/history-search";
@@ -84,7 +84,7 @@ function displayLines(entries: readonly ConversationSearchEntry[], group: boolea
       text = entry.questions?.map((q) => [q.text, ...q.options].join(" · ")).join("\n");
     } else if (group || entry.kind === "message" || entry.kind === "text") {
       text = entry.text
-        ? conversationSearchPlainText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))))
+        ? conversationSearchPlainText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))), openUIPlainText)
         : undefined;
     }
     if (!text) continue;
