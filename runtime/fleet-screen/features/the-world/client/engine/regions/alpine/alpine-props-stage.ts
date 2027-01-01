@@ -12,6 +12,7 @@ import {
   type Material,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { useSolidTreeShadow } from "../../tree-shadow.js";
 import { landmark, mountLandmarkModel, paintedLandmark } from "../landmark-model.js";
 import { preloadTrees, treeCrown, treeMaterials, withTree } from "../region-tree-loader.js";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
@@ -407,6 +408,7 @@ function spruceBatch(ctx: RegionStageContext, root: Group, id: "a" | "b" | "far"
       if (!geometry) continue;
       const mesh = new InstancedMesh(geometry, geometry === trunk ? materials.bark : needles, ALPINE_TREES.length);
       mesh.castShadow = id !== "far";
+      if (id === "a" && geometry !== trunk) useSolidTreeShadow(mesh);
       mesh.receiveShadow = true;
       root.add(freeze(mesh));
       meshes.push({ mesh, poses });
