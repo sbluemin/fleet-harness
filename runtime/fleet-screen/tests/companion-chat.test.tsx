@@ -3126,4 +3126,82 @@ describe("Desktop window and The World", () => {
     expect([...homeConn.requests, ...remoteConn.requests].filter(({ path, init }) =>
       path === "/api/v1/settings/global" && init?.method === "PUT")).toEqual([]);
   });
+
+  it("never falls back inline when quick portal root is absent and settles clamped quick cards as placed (W7)", async () => {
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Home",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") return jsonResponse({ star: { state: "idle" }, run: { phase: "idle" } });
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [conn], home: conn, preferred: "home", withStorage: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 1285 });
+    // Simulate the reported 352x1261 max-height-clamped card measurement with 0 bubbles (offsetHeight >= maxCardDip 1261).
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.closest?.('.companion-chat-card[data-form="quick"]')) return 1300;
+        return origOffsetHeight?.get ? origOffsetHeight.get.call(this) : 0;
+      },
+    });
+    cleanups.push(() => {
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight);
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: origInnerHeight });
+    });
+
+    const drawnVeils: number[] = [];
+    let chatHandle: CompanionChatHandle | null = null;
+    const baseTarget = {
+      ...openTarget("home"),
+      talk: { form: "quick", notice: null, words: null, selectionNonce: 0, openComposer: true, pendingDraft: null },
+      card: { x: 2525, y: 12, width: 352, height: 121 },
+      room: { x: 0, y: 0, width: 3200, height: 1285, scaleFactor: 1 },
+      measured: false,
+      veil: 7,
+    } as never;
+    act(() => {
+      chatHandle = mountScreen(host, slots, {
+        initialTarget: baseTarget,
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: () => undefined,
+        onQuickSize: (size) => {
+          const clampedHeight = Math.min(size.height, 1261);
+          chatHandle?.setTarget({
+            ...(baseTarget as object),
+            measured: true,
+            card: { x: 2525, y: 12, width: 352, height: clampedHeight },
+          } as never);
+        },
+        onDrawn: (veil) => { drawnVeils.push(veil); },
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+
+    await vi.waitFor(async () => {
+      await flushUi(30);
+      const card = host.querySelector<HTMLElement>('.companion-chat-card[data-form="quick"]');
+      expect(card).toBeTruthy();
+      expect(card?.dataset.placed).toBe("true");
+      expect(drawnVeils).toContain(7);
+    });
+    // Quick composer must live inside the dedicated quick-card portal root, never fallen back inline outside it.
+    const quickCard = host.querySelector<HTMLElement>('.companion-chat-card[data-form="quick"]');
+    const quickComposer = host.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]');
+    expect(quickComposer).toBeTruthy();
+    expect(quickComposer?.closest('.companion-chat-card[data-form="quick"]')).toBe(quickCard);
+  });
 });

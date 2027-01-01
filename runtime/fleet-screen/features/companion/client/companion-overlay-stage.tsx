@@ -1400,10 +1400,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   useEffect(() => { if (placed) runtimeRef.current?.dropAt(placed); }, [placed]);
   const appliedInitialPosRef = useRef(initialPosition);
   useEffect(() => {
-    const prev = appliedInitialPosRef.current;
-    appliedInitialPosRef.current = initialPosition;
     if (!initialPosition || isDraggingActor) return;
+    const prev = appliedInitialPosRef.current;
     if (prev && Math.abs(prev.xRatio - initialPosition.xRatio) < 1e-4 && Math.abs(prev.yRatio - initialPosition.yRatio) < 1e-4) return;
+    appliedInitialPosRef.current = initialPosition;
     runtimeRef.current?.setPosition(initialPosition);
   }, [initialPosition?.xRatio, initialPosition?.yRatio, isDraggingActor]);
 

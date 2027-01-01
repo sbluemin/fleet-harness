@@ -3754,4 +3754,102 @@ describe("companion.openMainWindow argument validation", () => {
       vi.useRealTimers();
     }
   });
+
+  it("preserves legacy and user-dragged commodore positions across size changes while respacing auto-placed entries", () => {
+    const area: CompanionWorkArea = { x: 0, y: 0, width: 1600, height: 1080, scaleFactor: 1 };
+    const { source: displays } = createFakeDisplays(area);
+    const chat = createFakeScreen();
+    const legacyPos = { xRatio: 0.42, yRatio: 0.55 };
+    const draggedPos = { xRatio: 0.25, yRatio: 0.62 };
+    const store = createInMemoryCompanionStore({
+      enabled: true,
+      // Legacy record written before placedByUser existed must be treated as user-placed.
+      commodores: [{ connectionId: "home", commodoreId: "c-legacy", position: legacyPos }],
+    });
+    const controller = createCompanionController({
+      platform: "win32",
+      store,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+    try {
+      controller.start();
+      controller.prepareScreen();
+      controller.setCommodoreOut({ connectionId: "home", commodoreId: "c-auto", out: true });
+      controller.setCommodoreOut({ connectionId: "home", commodoreId: "taskforce:11111111-1111-4111-8111-111111111111", out: true });
+      controller.setCommodoreOut({ connectionId: "home", commodoreId: "c-dragged", out: true });
+      controller.savePosition({ ...draggedPos, commodore: { connectionId: "home", commodoreId: "c-dragged" } });
+
+      // Auto-placed entries explicitly persist placedByUser: false; legacy and dragged persist true.
+      const savedBefore = store.load().commodores ?? [];
+      expect(savedBefore.find((c) => c.commodoreId === "c-legacy")?.placedByUser).toBe(true);
+      expect(savedBefore.find((c) => c.commodoreId === "c-dragged")?.placedByUser).toBe(true);
+      expect(savedBefore.find((c) => c.commodoreId === "c-auto")?.placedByUser).toBe(false);
+      expect(savedBefore.find((c) => c.commodoreId === "taskforce:11111111-1111-4111-8111-111111111111")?.placedByUser).toBe(false);
+
+      // Enlarging to Large (112px) respaces auto-placed entries without moving legacy or dragged ones.
+      controller.setPreferences({ actorSize: 112 });
+      const byId = (id: string) => controller.getState().commodores?.find((c) => c.commodoreId === id)?.position;
+      expect(byId("c-legacy")).toEqual(legacyPos);
+      expect(byId("c-dragged")).toEqual(draggedPos);
+
+      const autoPos = byId("c-auto")!;
+      const roomPos = byId("taskforce:11111111-1111-4111-8111-111111111111")!;
+      const sameColumn = Math.abs(autoPos.xRatio - roomPos.xRatio) < 0.1;
+      if (sameColumn) {
+        expect(Math.abs(autoPos.yRatio - roomPos.yRatio) * area.height).toBeGreaterThanOrEqual(112 * 2.25);
+      } else {
+        expect(Math.abs(autoPos.xRatio - roomPos.xRatio) * area.width).toBeGreaterThanOrEqual(112 * 1.9);
+      }
+
+      // Returning to default "auto" restores COMMODORE_SLOTS for auto-placed entries only.
+      controller.setPreferences({ actorSize: "auto" });
+      expect(byId("c-legacy")).toEqual(legacyPos);
+      expect(byId("c-dragged")).toEqual(draggedPos);
+      expect(byId("c-auto")).toEqual({ xRatio: 0.915, yRatio: 0.74 });
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it("forces quick input visible when chatReady never arrives within timeout (W7 recovery)", () => {
+    vi.useFakeTimers();
+    const area: CompanionWorkArea = { x: 0, y: 0, width: 3200, height: 1285, scaleFactor: 1 };
+    const { source: displays } = createFakeDisplays(area);
+    const chat = createFakeScreen();
+    const controller = createCompanionController({
+      platform: "win32",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+    try {
+      controller.start();
+      controller.prepareScreen();
+      controller.talk({ event: { type: "close" } });
+      chat.panel.win.setOpacity.mockClear();
+      // Open quick input at 100% scale bottom-right without ever receiving drawn/chatReady.
+      controller.talk({ event: { type: "press" }, anchor: { x: 2925, y: 1068, actorSize: 45 } });
+      chat.webContents.emit("did-finish-load");
+      expect(chat.panel.win.setOpacity).toHaveBeenCalledWith(0);
+      vi.advanceTimersByTime(1600);
+      expect(chat.panel.win.setOpacity).toHaveBeenLastCalledWith(1);
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
 });

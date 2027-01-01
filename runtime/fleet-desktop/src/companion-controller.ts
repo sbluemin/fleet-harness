@@ -565,7 +565,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let motion: ConsoleMotionLevel = deps.initialMotion ?? (legacySmoothMotion ? "smooth" : DEFAULT_CONSOLE_MOTION_LEVEL);
   const outCommodores = new Map<string, OutCommodore>();
   for (const { connectionId, commodoreId, position, placedByUser } of prefs.commodores ?? []) {
-    const out: OutCommodore = { connectionId, commodoreId, position, placedByUser: placedByUser === true, words: null, flight: null, away: true, reached: false, timer: null };
+    // 값이 없는 옛 기록은 사람이 직접 옮긴 자리로 보아 업데이트 후 크기 변경에도 건드리지 않는다.
+    const out: OutCommodore = { connectionId, commodoreId, position, placedByUser: placedByUser !== false, words: null, flight: null, away: true, reached: false, timer: null };
     outCommodores.set(commodoreKey(out), out);
   }
   let commodoreSeq = 0;
@@ -584,7 +585,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           connectionId,
           commodoreId,
           position,
-          ...(placedByUser ? { placedByUser: true } : {}),
+          placedByUser,
         })),
       } : {}),
       ...(snoozed ? { snoozed: true } : {}),
@@ -3552,18 +3553,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitStateChanged();
   };
 
-  /** 현재 작업 영역과 크기 설정에 따른 캐릭터 높이(DIP). `resolveCompanionActorSizePx`와 같은 규칙을 따른다. */
-  const resolveActorSizePx = (sizeSetting = behaviorPreferences.actorSize): number => {
+  /** 기본 크기(`auto` 이하)에서는 기존 `COMMODORE_SLOTS`를 유지하고, 키운 크기에서만 동적 간격을 쓴다. */
+  const resolveSlotActorSizePx = (sizeSetting = behaviorPreferences.actorSize): number | undefined => {
     const shortEdge = Math.min(Math.max(120, workArea.width), Math.max(120, workArea.height));
+    const defaultPx = Math.max(32, Math.min(45, Math.round(shortEdge * 0.044)));
+    if (sizeSetting === "auto") return undefined;
     const maxPx = Math.max(32, Math.min(112, Math.floor(shortEdge * 0.16)));
-    if (sizeSetting === "auto") return Math.max(32, Math.min(45, Math.round(shortEdge * 0.044)));
-    return Math.max(32, Math.min(maxPx, sizeSetting));
+    const resolved = Math.max(32, Math.min(maxPx, sizeSetting));
+    return resolved > defaultPx ? resolved : undefined;
   };
 
   /** 아무도 처음 서지 않은 자리. 콘솔 창과 겹치지 않는 자리를 우선 고르고, 다 찼으면 첫 자리를 다시 쓴다. */
   const freeCommodorePosition = (
     extraTaken: readonly CompanionSavedPosition[] = [],
-    actorSizePx = resolveActorSizePx(),
+    actorSizePx = resolveSlotActorSizePx(),
   ): CompanionSavedPosition => {
     const taken = [...extraTaken];
     if (lastAdmiralAnchor) taken.push({ xRatio: lastAdmiralAnchor.x / workArea.width, yRatio: lastAdmiralAnchor.y / workArea.height });
@@ -3571,7 +3574,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   /** 사람이 직접 옮기지 않은 사령관·단체방의 기본 자리를 새 크기에 맞게 다시 벌린다. */
-  const respaceAutoCommodores = (actorSizePx: number): void => {
+  const respaceAutoCommodores = (actorSizePx: number | undefined): void => {
     const autoList = [...outCommodores.values()].filter((out) => !out.placedByUser);
     if (autoList.length === 0) return;
     const taken: CompanionSavedPosition[] = [...outCommodores.values()]
@@ -3746,7 +3749,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       behaviorPreferences = next;
       batteryStillOverride = nextBatteryStillOverride;
       if (actorSizeChanged) {
-        respaceAutoCommodores(resolveActorSizePx(next.actorSize));
+        respaceAutoCommodores(resolveSlotActorSizePx(next.actorSize));
       }
       if (changed) {
         savePrefs();

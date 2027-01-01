@@ -259,7 +259,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   const commodores = Array.isArray(record.commodores) ? record.commodores.flatMap((entry: unknown) => {
     if (!isRecord(entry) || !isValidConnectionId(entry.connectionId) || !isValidCompanionOutId(entry.commodoreId)) return [];
     const at = parsePosition(entry.position);
-    return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at, ...(entry.placedByUser === true ? { placedByUser: true } : {}) }] : [];
+    return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at, ...(typeof entry.placedByUser === "boolean" ? { placedByUser: entry.placedByUser } : {}) }] : [];
   }) : [];
   const pins = record.deskPins;
   const deskPins = isRecord(pins) && typeof pins.left === "boolean" && typeof pins.center === "boolean" && typeof pins.right === "boolean"
