@@ -13,7 +13,7 @@ import {
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { landmark, mountLandmarkModel, paintedLandmark } from "../landmark-model.js";
-import { preloadTrees, treeMaterials, withTree } from "../region-tree-loader.js";
+import { preloadTrees, treeCrown, treeMaterials, withTree } from "../region-tree-loader.js";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import meltwater from "./meltwater.json";
 import { PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
@@ -386,7 +386,7 @@ function sprucePose(tree: (typeof ALPINE_TREES)[number], y: number): Matrix4 {
   return transformOf(x, y, z, yaw, width, height, width, 0, lean);
 }
 
-function spruceBatch(root: Group, id: "a" | "b" | "far", materials: ReturnType<typeof treeMaterials>) {
+function spruceBatch(ctx: RegionStageContext, root: Group, id: "a" | "b" | "far", materials: ReturnType<typeof treeMaterials>) {
   const trunks: Matrix4[] = [];
   const tall: Matrix4[] = [];
   const broad: Matrix4[] = [];
@@ -400,10 +400,12 @@ function spruceBatch(root: Group, id: "a" | "b" | "far", materials: ReturnType<t
     }
   }
   withTree(root, `alpine-spruce-${id}`, ({ trunk, crown, alpineBroadCrown }) => {
+    // 모델이 도착한 뒤에만 아틀라스를 잡아 지역을 먼저 떠났을 때에도 참조가 남지 않는다.
+    const needles = id === "a" ? treeCrown(ctx, true) : materials.crown;
     // 두 수형은 줄기를 공유하고, 눈이 덮이지 않은 가지와 눈의 양이 다르다.
     for (const [geometry, poses] of [[trunk, trunks], [crown, tall], [alpineBroadCrown, broad]] as const) {
       if (!geometry) continue;
-      const mesh = new InstancedMesh(geometry, geometry === trunk ? materials.bark : materials.crown, ALPINE_TREES.length);
+      const mesh = new InstancedMesh(geometry, geometry === trunk ? materials.bark : needles, ALPINE_TREES.length);
       mesh.castShadow = id !== "far";
       mesh.receiveShadow = true;
       root.add(freeze(mesh));
@@ -427,7 +429,7 @@ function spruceBatch(root: Group, id: "a" | "b" | "far", materials: ReturnType<t
 export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFrame) => void {
   const materials = treeMaterials(ctx);
   // a는 잔가지와 둥근 눈턱, b는 큰 가지와 눈덩이, far는 둘의 윤곽만 남긴다.
-  const batches = (["a", "b", "far"] as const).map((id) => spruceBatch(root, id, materials));
+  const batches = (["a", "b", "far"] as const).map((id) => spruceBatch(ctx, root, id, materials));
   const trees = ALPINE_TREES.map((tree) => {
     const { x, z } = tree;
     const y = ctx.groundHeight(x, z) - 0.25;
@@ -512,7 +514,7 @@ export function addProps(root: Group, ctx: RegionStageContext, solid: Material) 
 export function addFarTrees(root: Group, ctx: RegionStageContext): Group {
   preloadTrees("alpine-spruce-a", "alpine-spruce-b");
   const spruces = new Group();
-  const batch = spruceBatch(spruces, "far", treeMaterials(ctx));
+  const batch = spruceBatch(ctx, spruces, "far", treeMaterials(ctx));
   for (const [i, tree] of ALPINE_TREES.entries()) {
     if (i % 3 === 0) batch.add(sprucePose(tree, ctx.groundHeight(tree.x, tree.z) - 0.25), tree.variant);
   }

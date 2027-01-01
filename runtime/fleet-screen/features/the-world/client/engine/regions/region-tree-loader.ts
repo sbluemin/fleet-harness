@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
 import type { RegionStageContext } from "./region-contract.js";
 import { worldAssets } from "../../world-assets.js";
+import { applySpraysAtlas } from "../storybook.js";
 
 type TreeId =
   | `forest-${"broad" | "conifer"}-${"giant" | "young" | "far"}`
@@ -112,6 +113,11 @@ export function treeMaterials(ctx: RegionStageContext) {
   const bark = ctx.materials.treeBark.clone();
   bark.userData = {};
   bark.color.setHex(0xffffff);
+  return { bark, crown: treeCrown(ctx) };
+}
+
+/** 고산 근경은 가느다란 잎 무리와 불투명한 가지·눈을 한 장의 그림에 나눠 담는다. */
+export function treeCrown(ctx: RegionStageContext, spruceSprays = false) {
   const source = ctx.materials.crown;
   const crown = source.clone();
   crown.userData = {};
@@ -119,10 +125,16 @@ export function treeMaterials(ctx: RegionStageContext) {
   const alpine = ctx.placement.id === "alpine";
   // 눈과 전나무 잎의 경계는 모델의 닫힌 면과 정점색이 정한다. 잎의 요철은 눈에 새기지 않는다.
   if (alpine) crown.bumpMap = null;
-  crown.customProgramCacheKey = () => source.customProgramCacheKey() + (alpine ? "-spruce-v4" : "-region");
+  if (spruceSprays) applySpraysAtlas(crown);
+  crown.customProgramCacheKey = () => source.customProgramCacheKey()
+    + (spruceSprays ? "-spruce-sprays" : alpine ? "-spruce-v4" : "-region");
   crown.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
-    if (alpine) {
+    if (spruceSprays) {
+      // 잎 뒷면을 바라봐도 바깥을 향해 구운 법선을 쓴다.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);");
+    } else if (alpine) {
       // 가지 방향을 따라 칠한 짧은 붓결. 눈에는 넓고 옅은 명도 차이만 남긴다.
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <map_fragment>",
@@ -141,7 +153,7 @@ export function treeMaterials(ctx: RegionStageContext) {
        ${alpine ? "totalEmissiveRadiance += vec3(0.10, 0.17, 0.26) * uNight * smoothstep(0.14, 0.75, vColor.r);" : ""}`,
     );
   };
-  return { bark, crown };
+  return crown;
 }
 
 interface TreePlacement {
