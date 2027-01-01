@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import {
   WORLD_ALBUM_LIMIT, WORLD_ALBUM_PATH, WORLD_PHOTO_MISSIONS,
   type WorldAlbum, type WorldAlbumAction,
@@ -26,10 +25,15 @@ const actionSchema = z.discriminatedUnion("kind", [
 ]);
 
 // 사진 파일은 호스트가 만든 이름만 쓴다. 전역 상태 방송에는 싣지 않는다.
-export function albumRoute(deps: TheWorldFeatureDeps, root: string): RouteHandler {
-  const dir = path.join(root, CONSOLE_DATA_DIRECTORIES.theWorld);
-  const index = path.join(dir, "album.json");
-  const file = (key: string) => path.join(dir, `photo-${key}.json`);
+export interface AlbumPaths {
+  readonly index: string;
+  readonly photo: (id: string) => string;
+}
+
+export function albumRoute(deps: TheWorldFeatureDeps, paths: AlbumPaths): RouteHandler {
+  const { index, photo: file } = paths;
+  const dir = path.dirname(index);
+  const root = path.dirname(dir);
   function read(): WorldAlbum {
     assertContainedDir(root, dir, index);
     if (!fs.existsSync(index)) return { photos: [], exhibited: null, completed: [] };
@@ -66,9 +70,11 @@ export function albumRoute(deps: TheWorldFeatureDeps, root: string): RouteHandle
     if (pathname !== WORLD_ALBUM_PATH) return false;
     const send = (code: number, data: unknown) => { deps.http.writeJson(res, code, data); return true; };
     if (!deps.security.isTerminalAuthorized(req)) return send(401, { error: "unauthorized" });
-    if (req.method !== "GET" && req.method !== "POST") return send(405, { error: "method_not_allowed" });
-    const input = req.method === "POST" ? actionSchema.safeParse(await deps.http.readJsonBody(req)) : null;
-    if (input && !input.success) return send(400, { error: "invalid_request" });
+    if (req.method !== "GET" && req.method !== "POST" && req.method !== "DELETE") return send(405, { error: "method_not_allowed" });
+    const input = req.method !== "GET" ? actionSchema.safeParse(await deps.http.readJsonBody(req)) : null;
+    if (input && (!input.success || (input.data.kind === "remove") !== (req.method === "DELETE"))) {
+      return send(400, { error: "invalid_request" });
+    }
     try {
       // 요청 본문을 다 받은 뒤 읽기부터 교체까지 다른 요청에 양보하지 않는다.
       const album = read();

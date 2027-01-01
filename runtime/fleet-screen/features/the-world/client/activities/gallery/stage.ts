@@ -10,11 +10,11 @@ function camera(site: GallerySite, y: number, view: GalleryView) {
   // Stay at the walking FOV. Fit the case between the Console rail and the editor by moving the camera.
   const width = Math.max(.2, 1 - view.sidebar - view.left) * view.aspect;
   if (view.photo) {
-    const height = Math.max(4.4 / (1 - view.bottom), 6.3 / width);
-    const offset = height * view.aspect * (view.sidebar - view.left) / 2;
-    const target = galleryPoint(site, 7.2, offset);
-    const from = galleryPoint(site, 7.2 - height / (2 * Math.tan(22 * Math.PI / 180)), offset);
-    const eye = y + 4.35 - view.bottom * height / 2;
+    const height = Math.max(2.96 / (1 - view.bottom), 4.25 / width);
+    const offset = 1.185 + height * view.aspect * (view.sidebar - view.left) / 2;
+    const target = galleryPoint(site, 7.36, offset);
+    const from = galleryPoint(site, 7.36 - height / (2 * Math.tan(22 * Math.PI / 180)), offset);
+    const eye = y + 4.7 - view.bottom * height / 2;
     return { id: "gallery", hidePlayer: true, posX: from.x, posY: eye, posZ: from.z,
       lookAtX: target.x, lookAtY: eye, lookAtZ: target.z, fov: 44 };
   }

@@ -1,5 +1,5 @@
 import { worldDay, worldSailings } from "@fleet-console/protocol/features/the-world/shared/world-collection";
-import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
+import { CONSOLE_DATA_FILES, worldPhotoFile } from "@fleet-console/protocol/lifecycle/console-data";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import type http from "node:http";
@@ -169,6 +169,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     fs.writeFileSync(worldStateFile, JSON.stringify({ version: 1, auroraEnabled: false, stamps: ["first_dive"] }), "utf8");
 
     const feature = createTheWorldFeature({
+      album: { index: path.join(tmpBase, CONSOLE_DATA_FILES.worldAlbum), photo: id => path.join(tmpBase, worldPhotoFile(id)) },
       consoleDataDir: tmpBase,
       events,
       listCommodoreTheaters: () => [],
@@ -178,11 +179,11 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const stateRoute = feature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
     expect(registeredChannels.has(THE_WORLD_CHANNEL)).toBe(true);
 
-    // A full album must keep its first print and wall selection, including after reopening.
+    // A full album must keep its first print and wall selection until a separate delete request.
     const photos = feature.routes.find(r => r.path === WORLD_ALBUM_PATH)!;
-    const albumRequest = async (body: unknown) => {
+    const albumRequest = async (body: unknown, method = "POST") => {
       nextBody = body;
-      await photos.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: WORLD_ALBUM_PATH });
+      await photos.handler({ req: fakeReq(method), res: fakeRes(), pathname: WORLD_ALBUM_PATH });
       return writes.at(-1)!;
     };
     const print = { kind: "save", jpeg: "data:image/jpeg;base64,/9j/2Q==", place: "Pier", missions: ["harbor"] };
@@ -194,7 +195,8 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const index = JSON.parse(fs.readFileSync(path.join(tmpBase, "the-world", "album.json"), "utf8"));
     expect(index.photos).toHaveLength(WORLD_ALBUM_LIMIT);
     expect(index).toMatchObject({ exhibited: firstId, completed: ["harbor"] });
-    expect((await albumRequest({ kind: "remove", id: firstId })).body).toMatchObject({ exhibited: null });
+    expect((await albumRequest({ kind: "remove", id: firstId })).status).toBe(400);
+    expect((await albumRequest({ kind: "remove", id: firstId }, "DELETE")).body).toMatchObject({ exhibited: null });
     expect(fs.existsSync(path.join(tmpBase, "the-world", `photo-${firstId}.json`))).toBe(false);
     expect((await albumRequest(print)).status).toBe(200);
     nextBody = {};

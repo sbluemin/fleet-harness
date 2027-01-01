@@ -79,7 +79,7 @@ export function usePhotoAlbum(active: boolean, en: boolean, onVisitGallery?: () 
     if (!server || server.isReadOnly()) throw new Error("no_console");
     const at = ++generation.current;
     const response = await server.request(WORLD_ALBUM_PATH, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
+      method: action.kind === "remove" ? "DELETE" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
     });
     if (!response.ok && response.status !== 409) throw new Error("album_write");
     const next: WorldAlbum = await response.json();

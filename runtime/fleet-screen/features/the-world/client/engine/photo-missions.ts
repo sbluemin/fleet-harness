@@ -14,7 +14,7 @@ export function framedSubjects(camera: Camera, ground: (x: number, z: number) =>
     return point.z >= -1 && point.z <= 1 && Math.abs(point.x) < .96 && Math.abs(point.y) < .96;
   }
   const { headquarters, campfire, benchEast, benchSouth } = NAVAL_BASE_LAYOUT;
-  if (visible(headquarters.door, 1, 90) && visible(headquarters.door, 8, 90)) hits.push("harbor");
+  if (visible(headquarters.door, 1, 90) && visible(headquarters.door, 6.65, 90)) hits.push("harbor");
   if (visible(campfire, .5, 24) && (visible(benchEast, .4, 24) || visible(benchSouth, .4, 24))) hits.push("campfire");
   const local = (p: { x: number; z: number }) =>
     ({ x: REGION_PLACEMENTS.maple.x + p.x, z: REGION_PLACEMENTS.maple.z + p.z });

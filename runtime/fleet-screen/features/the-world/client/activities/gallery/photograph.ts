@@ -23,7 +23,8 @@ export function hangPrint(root: Group, src: string) {
     print.addEventListener("dispose", () => texture.dispose());
     paper.material = print;
     scene.rotation.y = -Math.PI / 2;
-    scene.position.set(7.2, 4.35, 0);
+    scene.scale.setScalar(.57);
+    scene.position.set(7.36, 4.7, 1.185);
     root.add(scene);
   }).catch(() => undefined);
   return () => {
