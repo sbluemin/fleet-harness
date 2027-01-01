@@ -145,20 +145,17 @@ interface Props {
   readonly meters?: (row: Row) => ReactNode;
 }
 
-export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spotlightAccount, onOpenProviderModels }: Props) {
+/** 계정 선택·로그아웃 요청 하나. 데스크톱 목록과 폰의 사용량 화면이 같은 요청과 오류 처리를 쓴다. */
+export function useAccountActions(provider: AccountProvider, locked = false) {
   const machine = useMachine();
-  const tipId = useId();
-  const [tip, setTip] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<{ id: string; revision: number } | null>(null);
-  const [error, setError] = useState<QuotaMessageKey | null>(null);
-  const disabled = busy || signingIn;
+  const [failure, setFailure] = useState<{ readonly id: string; readonly message: QuotaMessageKey } | null>(null);
+  const disabled = busy || locked;
   async function mutate(action: "select" | "logout", id: string) {
     if (disabled) return;
     const revision = getAntigravityRevision(machine);
     setBusy(true);
-    setError(null);
-    setConfirm(null);
+    setFailure(null);
     try {
       const response = await requestQuota(machine, `${provider}/${action}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
@@ -168,13 +165,27 @@ export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spo
       if (!providerAccounts(data, provider) || !data.providers?.[provider]) throw new Error("invalid_summary");
       publishQuotaSummary(machine, reconcileSummaryWithAntigravity(machine, data, revision), Date.now());
       if (data.revalidating) void refreshAccountSummary(machine, false);
-    } catch (failure) {
-      const code = (failure as { body?: { error?: string } } | null)?.body?.error;
-      setError(code === "account_conflict" || code === "account_not_found" ? "quota.accounts.changed" : "quota.accounts.failed");
+    } catch (cause) {
+      const code = (cause as { body?: { error?: string } } | null)?.body?.error;
+      setFailure({ id, message: code === "account_conflict" || code === "account_not_found" ? "quota.accounts.changed" : "quota.accounts.failed" });
       void refreshAccountSummary(machine);
     } finally {
       setBusy(false);
     }
+  }
+  return { disabled, failure, mutate };
+}
+
+export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spotlightAccount, onOpenProviderModels }: Props) {
+  const machine = useMachine();
+  const tipId = useId();
+  const [tip, setTip] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; revision: number } | null>(null);
+  const { disabled, failure, mutate: request } = useAccountActions(provider, signingIn);
+  function mutate(action: "select" | "logout", id: string) {
+    if (disabled) return;
+    setConfirm(null);
+    void request(action, id);
   }
   return (
     <div className="quota-accounts" data-layout={meters ? "quota" : "models"}>
@@ -215,7 +226,7 @@ export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spo
                 if (event.currentTarget.matches(":focus-visible")) setTip({ id: row.id, anchor: event.currentTarget });
               }}
               onBlur={() => setTip(null)}
-              onClick={() => { setTip(null); void mutate("select", row.id); }}>
+              onClick={() => { setTip(null); mutate("select", row.id); }}>
               {selected && <span aria-hidden="true">✓ </span>}{choice}
             </button>}
           </div>
@@ -232,11 +243,11 @@ export function ProviderAccounts({ provider, accounts, t, signingIn, meters, spo
           {!meters && confirm?.id === row.id && confirm.revision === accounts.revision && <div className="quota-account-confirm">
             <span>{t("quota.accounts.confirm", { name })} {selected && t("quota.accounts.unselect")}</span>
             <button type="button" className="quota-account-link" onClick={() => setConfirm(null)}>{t("quota.login.cancel")}</button>
-            <button type="button" className="quota-account-choice" disabled={disabled} onClick={() => void mutate("logout", row.id)}>{t("quota.accounts.disconnect")}</button>
+            <button type="button" className="quota-account-choice" disabled={disabled} onClick={() => mutate("logout", row.id)}>{t("quota.accounts.disconnect")}</button>
           </div>}
         </div>;
       })}
-      {error && <p className="quota-account-error" role="alert">{t(error)}</p>}
+      {failure && <p className="quota-account-error" role="alert">{t(failure.message)}</p>}
       {accounts.rows.length > 0 && accounts.selectedId === null && <p className="quota-account-notice" role="status">{t("quota.accounts.none")}</p>}
     </div>
   );

@@ -16,6 +16,7 @@ import { ProviderAccounts } from "./codex-accounts.js";
 import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
 import { connectQuotaSummary, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, mergeAntigravityDto, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
+import { quotaSettingsSection } from "./mobile-settings.js";
 import { ringPresentationOf, toolbarReadings } from "./toolbar-summary.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -453,6 +454,40 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       ["quota/claude/logout", { id: row.id }],
     ]);
     expect(getQuotaSummarySnapshot(machine).data).toMatchObject({ codexAccounts, claudeAccounts: { rows: [] } });
+  });
+
+  it("switches accounts from the phone usage screen and sends an expired one to provider connections", async () => {
+    const { providers } = baseSummary({ status: "not_connected" });
+    const quota: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent: 8 }] };
+    const rows = [
+      { id: "one", primary: true, shortTag: "ABC2", email: "one@example.test", quota: providers.claude },
+      { id: "two", primary: false, shortTag: "DEF3", email: "two@example.test", quota },
+      { id: "old", primary: false, shortTag: "GHI4", email: "old@example.test", quota: { status: "signed_out" as const } },
+    ];
+    const data = (selectedId: string, revision: number) => ({ providers, claudeAccounts: { revision, selectedId, rows } });
+    const posts: [string, unknown][] = [];
+    const machine = serve(async (path, init) => {
+      if (init?.method !== "POST") return jsonResponse(data("one", 1));
+      posts.push([path, JSON.parse(String(init.body))]);
+      return posts.length === 1 ? jsonResponse({ error: "account_conflict" }, false, 409) : jsonResponse(data("two", 2));
+    });
+    const mounted = mount(quotaSettingsSection.render!());
+    root = mounted.root;
+    await flushMicrotasks();
+    const button = (name: string) => mounted.host.querySelector<HTMLButtonElement>(`button[aria-label^="${name}@example.test"]`);
+    expect(button("one")).toBeNull();
+    act(() => button("two")!.click());
+    await flushMicrotasks();
+    expect(mounted.host.querySelector('[data-account-id="two"] [role="alert"]')?.textContent).toBe(getT("en")("quota.accounts.changed"));
+    act(() => button("two")!.click());
+    await flushMicrotasks();
+    expect(posts).toEqual([["quota/claude/select", { id: "two" }], ["quota/claude/select", { id: "two" }]]);
+    expect(mounted.host.querySelector("[data-selected]")?.getAttribute("data-account-id")).toBe("two");
+    const opened = vi.fn();
+    window.addEventListener("fleet:open-models-page", (event) => opened((event as CustomEvent).detail), { once: true });
+    act(() => button("old")!.click());
+    expect(opened).toHaveBeenCalledWith({ section: "providers", server: machine });
+    expect(posts).toHaveLength(2);
   });
 
   it("keeps the new Codex selection and refreshed Antigravity value when an older summary arrives last", async () => {

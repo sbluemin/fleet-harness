@@ -386,7 +386,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider, roles, touch = 
           >
             <header className="models-section-head">
               <h2 id="models-pool-head">{t("models.poolHead")} <span className="models-count">{visible.length}</span></h2>
-              {pool.priority.length > 0 && <span>{ct("commodore.pool.pin")} {pool.priority.map((id, i) => `${i + 1} ${launchProviderCaption(id)}`).join(" · ")}</span>}
+              {!touch && pool.priority.length > 0 && <span>{ct("commodore.pool.pin")} {pool.priority.map((id, i) => `${i + 1} ${launchProviderCaption(id)}`).join(" · ")}</span>}
             </header>
             {visible.length === 0 ? (
               <div className={`models-empty${dropIndex === 0 ? " is-drop-target" : ""}`}>
@@ -779,6 +779,34 @@ export function MobileModelsScreen() {
   );
 }
 
+/** 폰의 구독 우선순위 — 아래 「모델 담기」의 「먼저 쓰기」와 같은 값을 풀 맨 위에서 보고 바꾼다. */
+function MobilePriority({ t, ct, pool }: { readonly t: MT; readonly ct: CT; readonly pool: RoutingPoolData }) {
+  const headingId = useId();
+  // 구독이 하나뿐이면 정할 순서가 없다.
+  if (pool.poolProviders.length < 2) return null;
+  return (
+    <section className="models-priority" aria-labelledby={headingId}>
+      <h2 id={headingId}>{t("models.priority")}</h2>
+      <div className="models-priority-list">
+        {pool.poolProviders.map(({ id }) => {
+          const order = pool.priority.indexOf(id) + 1;
+          return (
+            <button key={id} type="button" aria-pressed={order > 0} disabled={pool.saving} onClick={() => pool.togglePriority(id)}>
+              <ProviderMark provider={id} />
+              <span className="models-priority-name">{launchProviderCaption(id)}</span>
+              <span className="models-priority-pin">
+                {order > 0 ? <span className="commodore-pool-pin-n">{order}</span> : null}
+                {ct("commodore.pool.pin")}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p>{ct("commodore.pool.pinHint")}</p>
+    </section>
+  );
+}
+
 function MobileMachineModels({ tab, setTab }: { readonly tab: ModelsPageSection; readonly setTab: (next: ModelsPageSection) => void }) {
   const locale = useConsoleLocale();
   const t = getModelsT(locale);
@@ -803,7 +831,10 @@ function MobileMachineModels({ tab, setTab }: { readonly tab: ModelsPageSection;
       </div>
       <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`}>
         {tab === "pool"
-          ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={pool.entries} query="" provider="all" roles={visibleRoles} touch />
+          ? <>
+            <MobilePriority t={t} ct={ct} pool={pool} />
+            <ModelsPoolView t={t} ct={ct} pool={pool} visible={pool.entries} query="" provider="all" roles={visibleRoles} touch />
+          </>
           : tab === "providers"
             ? <ModelProviderList title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
             : <CliRuntimesPanel query="" />}

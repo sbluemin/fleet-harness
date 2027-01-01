@@ -308,6 +308,61 @@
   color: var(--m-text-muted);
 }
 
+/* 구독 우선순위 — 탭 바로 아래의 묶음 카드. 행 전체가 「먼저 쓰기」 단추다. */
+.models-priority { margin-bottom: 22px; }
+.models-priority h2 {
+  margin: 0;
+  padding: 0 0 10px;
+  color: var(--m-text);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-bold);
+}
+.models-priority > p {
+  margin: 8px 0 0;
+  padding: 0 8px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  line-height: 1.4;
+}
+.models-priority-list {
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 24px;
+}
+.models-priority-list > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px 8px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--m-text);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+.models-priority-list > button + button { border-top: 1px solid var(--m-hairline); }
+.models-priority-list > button:active:not(:disabled) { background: var(--m-selected); }
+.models-priority-list > button:focus-visible { box-shadow: inset 0 0 0 100vmax var(--wash-hover); }
+.models-priority-name { flex: 1; min-width: 0; }
+.models-priority-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--m-chip);
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-meta);
+}
+.models-priority-list > button[aria-pressed="true"] .models-priority-pin { background: var(--m-inverse); color: var(--m-on-inverse); font-weight: var(--weight-bold); }
+.models-priority-pin .commodore-pool-pin-n { width: 18px; height: 18px; background: var(--m-on-inverse); color: var(--m-inverse); font-size: var(--t-2xs); }
+
 /* 공급자 연결 & 모델 게이트웨이 안내 행 (모바일 전용 스코프) */
 :root[data-view-mode="mobile"] .models-login-row {
   min-height: 60px;

@@ -240,7 +240,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Codex 계정별 조회 목록 — 기존 묶음 카드 안에서 계정 구획·식별·요금제·사용 중·한도·크레딧을 비교한다. */
+/* Claude·Codex 계정 목록 — 기존 묶음 카드 안에서 계정별 요금제·한도·크레딧을 비교하고 골라 바꾼다. */
 .quota-m-account-banner {
   min-height: 0;
   padding: 12px 16px;
@@ -256,7 +256,8 @@
 
 .quota-m-account + .quota-m-account,
 .quota-m-row + .quota-m-account,
-.quota-m-account-banner + .quota-m-account {
+.quota-m-account-banner + .quota-m-account,
+.quota-m-account + .quota-m-action {
   border-top: 1px solid var(--m-hairline-strong, var(--hairline-strong));
 }
 
@@ -264,9 +265,11 @@
   background: var(--m-selected, var(--wash-selected));
 }
 
+/* 선택 단추와 「사용 중」이 자리를 바꿔도 행 높이가 흔들리지 않는다. */
 .quota-m-account-head {
   display: flex;
-  align-items: flex-start;
+  min-height: 44px;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
@@ -296,21 +299,29 @@
   overflow-wrap: anywhere;
 }
 
-.quota-m-account-badges {
-  display: flex;
+/* 계정 선택·다시 로그인 — 글자는 작아도 누르는 면은 44px을 지킨다. */
+.quota-m-choice {
   flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  max-width: 55%;
+  min-width: 68px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--m-chip, var(--control-rest));
+  color: var(--m-text, var(--text-primary));
+  font-size: var(--m-fs-secondary, var(--t-md));
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.quota-m-account-badges .quota-m-plan {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.quota-m-choice:focus-visible {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
+}
+
+.quota-m-choice:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .quota-m-using {
@@ -367,6 +378,18 @@
   font-size: var(--m-fs-caption, var(--t-sm));
   font-weight: var(--weight-regular);
   line-height: 1.4;
+}
+
+.quota-m-scope {
+  margin: 8px 0 0;
+  padding: 0 10px;
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-caption, var(--t-sm));
+  line-height: 1.4;
+}
+
+.quota-m-account-note.is-error {
+  color: var(--m-danger, var(--coral-ink));
 }
 
 @media (prefers-reduced-motion: reduce) {

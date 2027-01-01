@@ -4,7 +4,7 @@ import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { followFleetLead, getFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
-import { accountLabels } from "./codex-accounts.js";
+import { accountLabels, needsAccountLogin, providerAccounts, useAccountActions, type AccountProvider } from "./codex-accounts.js";
 import { clampPercent, displayPercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting, useQuotaToolbarSetting } from "./toolbar-setting.js";
@@ -17,7 +17,7 @@ import { isHostQuotaProvider, type ProviderId } from "@fleet-console/protocol/fe
 import "./mobile.css";
 import { getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaSummary } from "./summary-store.js";
 import { QUOTA_USAGE_SECTION_ID } from "./section-id.js";
-import { summaryLines } from "./toolbar-summary.js";
+import { openProviderConnections, summaryLines } from "./toolbar-summary.js";
 
 /**
  * 폰의 「설정 › 사용량」 — 데스크톱에는 이미 도구모음 요약과 팝업이 있어 이 섹션은 폰에서만 선다(`mobile.only`).
@@ -42,7 +42,7 @@ function MobileSpendRows({ provider, spend, block, locale, t, saveBudget }: {
 
 function UsageList() {
   const locale: ConsoleLocale = document.documentElement.lang === "ko" ? "ko" : "en";
-  const t = getT(locale, true);
+  const t = getT(locale);
   const { data, now, requestError, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData();
   const { providerOrder } = useQuotaToolbarSetting();
   if (requestError && data === null) return <p className="quota-m-note">{t(requestError)}</p>;
@@ -53,45 +53,35 @@ function UsageList() {
       {providerOrder.map((id) => {
         const hostRead = isHostQuotaProvider(id);
         const provider = providerDtoOf(data, id) ?? (hostRead ? UNQUERIED_HOST_PROVIDER : UNREPORTED_PROVIDER);
-        const codexAccounts = id === "codex" && data.codexAccounts && data.codexAccounts.rows.length > 0
-          ? data.codexAccounts
-          : null;
+        const accountProvider = id === "claude" || id === "codex" ? id : null;
+        const roster = accountProvider ? providerAccounts(data, accountProvider) : undefined;
+        const accounts = roster && roster.rows.length > 0 ? roster : null;
         const name = providerName(id);
         const readable = hasReadableWindows(provider);
         const unqueried = isUnqueriedHostProvider(id, provider);
         const login = needsConsoleLogin(id, provider.status);
-        // 기존 모바일 로그인(intent 없는 legacy start/logout)은 계정이 없거나 선택된 계정이 1번(primary)일 때만 동작한다.
-        // 계정 목록이 있어도 선택된 1번 계정이 만료·로그아웃 상태면 기존 재로그인/로그아웃 경로를 보존한다.
-        const showLegacyCodexLogin = id === "codex" && login && (
-          !codexAccounts || codexAccounts.rows.some((row) => row.id === codexAccounts.selectedId && row.primary)
-        );
         const windows = readable ? provider.windows ?? [] : [];
         return (
           <section className="quota-m-provider" key={id} data-provider={id}>
             <h3 className="quota-m-head">
               <span className={`quota-m-mark quota-provider__mark quota-provider__mark--${id}`} aria-hidden="true">{providerGlyph(id)}</span>
               <span className="quota-m-head-name">{name}</span>
-              {codexAccounts ? (
+              {accounts ? (
                 <span className="quota-m-plan">
-                  {t(codexAccounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: codexAccounts.rows.length })}
+                  {t(accounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: accounts.rows.length })}
                 </span>
               ) : provider.plan ? (
                 <span className="quota-m-plan">{displayPlanName(id, provider.plan)}</span>
               ) : null}
             </h3>
             <div className="quota-m-group">
-              {codexAccounts ? (
-                <>
-                  {showLegacyCodexLogin ? (
-                    <LoginRows expired={provider.status === "expired"} now={now} locale={locale} t={t} />
-                  ) : null}
-                  <CodexAccountList accounts={codexAccounts} now={now} locale={locale} t={t} />
-                </>
+              {accountProvider && accounts ? (
+                <AccountList provider={accountProvider} accounts={accounts} now={now} locale={locale} t={t} />
               ) : (
                 <>
                   {id === "claude" || id === "antigravity" ? (
                     <CliAuthControls provider={id} status={provider.status} t={t} now={now} />
-                  ) : showLegacyCodexLogin ? (
+                  ) : id === "codex" && login ? (
                     <LoginRows expired={provider.status === "expired"} now={now} locale={locale} t={t} />
                   ) : null}
                   {readable && isSpendProvider(id) && provider.spend !== undefined ? (
@@ -152,6 +142,7 @@ function UsageList() {
                 </>
               )}
             </div>
+            {accounts && accounts.rows.length > 1 ? <p className="quota-m-scope">{t("quota.accounts.scope")}</p> : null}
           </section>
         );
       })}
@@ -191,15 +182,20 @@ function WindowMeterContent({ window, now, locale, t }: {
 }
 
 /**
- * 폰의 Codex 계정별 조회 목록 — 기존 Codex 묶음 카드 안에서 계정 식별·요금제·사용 중 표시와
- * 계정별 한도·초기화·크레딧을 읽기 전용으로 나란히 비교한다(계정 전환·추가·해제 조작은 두지 않는다).
+ * 폰의 Claude·Codex 계정 목록 — 계정마다 한도·초기화·크레딧을 비교하고 바로 골라 바꾼다.
+ * 추가·로그아웃·다시 로그인은 모델 › 공급자 연결이 한다.
  */
-function CodexAccountList({ accounts, now, locale, t }: {
+function AccountList({ provider, accounts, now, locale, t }: {
+  readonly provider: AccountProvider;
   readonly accounts: CodexAccountsDto;
   readonly now: number;
   readonly locale: ConsoleLocale;
   readonly t: ReturnType<typeof getT>;
 }) {
+  const machine = useMachine();
+  const signingIn = useLoginStates()[provider].phase !== "idle";
+  const { disabled, failure, mutate } = useAccountActions(provider, signingIn);
+  const manage = () => openProviderConnections(window, machine);
   return (
     <>
       {accounts.selectedId === null ? (
@@ -211,7 +207,9 @@ function CodexAccountList({ accounts, now, locale, t }: {
       ) : null}
       {accounts.rows.map((row) => {
         const selected = row.id === accounts.selectedId;
-        const { label, meta } = accountLabels(row, t, accounts.rows);
+        const { label, meta: identity, name } = accountLabels(row, t, accounts.rows);
+        const meta = [identity, row.quota.plan && displayPlanName(provider, row.quota.plan)].filter(Boolean).join(" · ");
+        const signIn = needsAccountLogin(provider, row);
         const readable = hasReadableWindows(row.quota);
         const windows = readable ? row.quota.windows ?? [] : [];
         const balance = readable ? row.quota.creditBalance : undefined;
@@ -228,13 +226,27 @@ function CodexAccountList({ accounts, now, locale, t }: {
                 <span className="quota-m-account-name"><bdi>{label}</bdi></span>
                 {meta !== "" ? <small className="quota-m-account-meta"><bdi>{meta}</bdi></small> : null}
               </span>
-              {row.quota.plan || selected ? (
-                <span className="quota-m-account-badges">
-                  {row.quota.plan ? <span className="quota-m-plan">{displayPlanName("codex", row.quota.plan)}</span> : null}
-                  {selected ? <span className="quota-m-using"><span aria-hidden="true">✓</span> {t("quota.accounts.using")}</span> : null}
-                </span>
-              ) : null}
+              {signIn ? (
+                <button type="button" className="quota-m-choice" data-press="r3" aria-label={`${name} · ${t("quota.login.action.again")}`} onClick={manage}>
+                  {t("quota.login.action.again")}
+                </button>
+              ) : selected ? (
+                <span className="quota-m-using"><span aria-hidden="true">✓</span> {t("quota.accounts.using")}</span>
+              ) : (
+                <button
+                  type="button"
+                  className="quota-m-choice"
+                  data-press="r3"
+                  data-person-only=""
+                  aria-label={`${name} · ${t("quota.accounts.select")}`}
+                  disabled={disabled}
+                  onClick={() => void mutate("select", row.id)}
+                >
+                  {t("quota.accounts.select")}
+                </button>
+              )}
             </header>
+            {failure?.id === row.id ? <p className="quota-m-account-note is-error" role="alert">{t(failure.message)}</p> : null}
             {windows.length > 0 ? (
               <div className="quota-m-account-metrics">
                 {windows.map((window, index) => (
@@ -267,14 +279,18 @@ function CodexAccountList({ accounts, now, locale, t }: {
             ) : null}
             {row.refreshing ? (
               <p className="quota-m-account-note" role="status">{t("quota.accounts.loading")}</p>
-            ) : !readable ? (
-              <p className="quota-m-account-note">{statusLine("codex", row.quota.status, t)}</p>
+            ) : signIn ? null : !readable ? (
+              <p className="quota-m-account-note">{statusLine(provider, row.quota.status, t)}</p>
             ) : row.quota.status === "stale" ? (
-              <p className="quota-m-account-note">{t("quota.stale", { provider: "Codex", t: elapsed(row.quota.fetchedAt, now) })}</p>
+              <p className="quota-m-account-note">{t("quota.stale", { provider: providerName(provider), t: elapsed(row.quota.fetchedAt, now) })}</p>
             ) : null}
           </article>
         );
       })}
+      <button type="button" className="quota-m-row quota-m-action" onClick={manage}>
+        <span className="quota-m-copy">{t("quota.accounts.manage")}</span>
+        <ChevronGlyph direction="right" className="quota-m-caret" />
+      </button>
     </>
   );
 }
@@ -374,7 +390,7 @@ function summary(locale: ConsoleLocale): string | null {
   const lead = getFleetLead();
   const { data } = getQuotaSummarySnapshot(lead);
   if (data === null) return null;
-  const t = getT(locale, true);
+  const t = getT(locale);
   for (const id of getQuotaToolbarSetting(lead).providerOrder) {
     const provider = providerDtoOf(data, id);
     if (!hasReadableWindows(provider)) continue;
@@ -395,7 +411,7 @@ function subscribe(listener: () => void): () => void {
 export const quotaSettingsSection: SettingsSectionDescriptor = {
   id: QUOTA_USAGE_SECTION_ID,
   // 시안·명세의 행·상세 제목은 「사용량」이다(데스크톱 팝업의 「사용 한도」와 다른 자리).
-  title: (locale) => getT(locale, true)("mobile.usage.title"),
+  title: (locale) => getT(locale)("mobile.usage.title"),
   group: "work",
   render: () => <UsageList />,
   // 폰의 「플러그인」 화면에도 한 행으로 선다(S-46 「사용량 / 구독 한도 요약」) — 누르면 설정 › 사용량.
@@ -403,7 +419,7 @@ export const quotaSettingsSection: SettingsSectionDescriptor = {
     only: true, group: "use", order: -1, summary, subscribe,
     pluginRow: {
       icon: <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 4v16h16" /><path d="M8 15l3-4 3 2 5-6" /></svg>,
-      subtitle: (locale) => getT(locale, true)("mobile.usage.subtitle"),
+      subtitle: (locale) => getT(locale)("mobile.usage.subtitle"),
     },
   },
 };
