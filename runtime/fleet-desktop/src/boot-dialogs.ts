@@ -139,24 +139,24 @@ const CONFLICT_COPY: Readonly<Record<ConflictKind, Readonly<Record<ConsoleLockRe
     ko: {
       title: "Fleet Console이 이미 실행 중이에요",
       message: "다른 Fleet Console이 이미 실행 중이에요.",
-      detail: "실행 중인 Console을 종료한 뒤 다시 열어 주세요.",
+      detail: "실행 중인 Console을 종료(창이 없으면 터미널에서 fleet console stop)한 뒤 다시 열어 주세요.",
     },
     en: {
       title: "Fleet Console is already running",
       message: "Another Fleet Console is already running.",
-      detail: "Close that Console, then open Fleet Console Desktop again.",
+      detail: "Close that Console (if it has no window, run fleet console stop in a terminal), then open Fleet Console Desktop again.",
     },
   },
   "not-responding": {
     ko: {
       title: "Fleet Console이 응답하지 않아요",
       message: "다른 Fleet Console이 실행 중이지만 응답하지 않아요.",
-      detail: "응답하지 않는 Console을 종료한 뒤 다시 열어 주세요.",
+      detail: "응답하지 않는 Console을 종료(창이 없으면 터미널에서 fleet console stop)한 뒤 다시 열어 주세요.",
     },
     en: {
       title: "Fleet Console is not responding",
       message: "Another Fleet Console is running but not responding.",
-      detail: "Close the unresponsive Console, then open Fleet Console Desktop again.",
+      detail: "Close the unresponsive Console (if it has no window, run fleet console stop in a terminal), then open Fleet Console Desktop again.",
     },
   },
   "untrusted": {
@@ -175,12 +175,12 @@ const CONFLICT_COPY: Readonly<Record<ConflictKind, Readonly<Record<ConsoleLockRe
     ko: {
       title: "Fleet Console 잠금이 사용 중이에요",
       message: "다른 프로세스가 잠금 파일을 잡고 있어 시작하지 않았어요.",
-      detail: "실행 중인 Fleet Console을 종료한 뒤 다시 열어 주세요.",
+      detail: "실행 중인 Fleet Console을 종료(창이 없으면 터미널에서 fleet console stop)한 뒤 다시 열어 주세요.",
     },
     en: {
       title: "Fleet Console's lock is in use",
       message: "Another process is holding the Fleet Console lock, so startup stopped.",
-      detail: "Close any running Fleet Console, then open Fleet Console Desktop again.",
+      detail: "Close any running Fleet Console (if it has no window, run fleet console stop in a terminal), then open Fleet Console Desktop again.",
     },
   },
   "starting": {
@@ -311,11 +311,11 @@ const RECOVER_REFUSAL_COPY: Readonly<Record<ConsoleLockRecoverRefusalCode, Reado
   live_console: {
     ko: {
       message: "실행 중인 Console이 있어 잠금을 그대로 뒀어요.",
-      detail: "실행 중인 Fleet Console을 종료한 뒤 다시 시작해 주세요.",
+      detail: "실행 중인 Fleet Console을 종료(창이 없으면 터미널에서 fleet console stop)한 뒤 다시 시작해 주세요.",
     },
     en: {
       message: "A Fleet Console is still running, so the lock was left in place.",
-      detail: "Close the running Fleet Console and try again.",
+      detail: "Close the running Fleet Console (if it has no window, run fleet console stop in a terminal) and try again.",
     },
   },
   active_update: {
@@ -380,19 +380,28 @@ const RECOVER_REFUSAL_COPY: Readonly<Record<ConsoleLockRecoverRefusalCode, Reado
   },
 };
 
+const PATH_INSPECTION_REFUSALS: ReadonlySet<ConsoleLockRecoverRefusalCode> = new Set([
+  "symlink",
+  "foreign_owner",
+  "not_regular_file",
+]);
+
 export function describeConsoleLockRecoverRefusedDialog(
   result: { readonly code?: ConsoleLockRecoverRefusalCode; readonly reason: string },
   lang: ConsoleLockRecoverLanguage = "en",
-  _lockFile?: string | null,
+  lockFile?: string | null,
 ): ConsoleConflictDialogOptions {
   const korean = lang === "ko";
   const code = result.code ?? "unreadable";
   const copy = RECOVER_REFUSAL_COPY[code][lang];
+  const pathLine = lockFile && PATH_INSPECTION_REFUSALS.has(code)
+    ? (korean ? `\n\n잠금 파일: ${lockFile}` : `\n\nLock file: ${lockFile}`)
+    : "";
   return {
     type: "warning",
     title: korean ? "잠금을 지우지 않았어요" : "The lock was left in place",
     message: copy.message,
-    detail: copy.detail,
+    detail: `${copy.detail}${pathLine}`,
     buttons: [korean ? "확인" : "OK"],
     defaultId: 0,
     cancelId: 0,

@@ -56,12 +56,16 @@ describe("Console conflict handling", () => {
     expect(options.detail).not.toMatch(/reinstall/i);
   });
 
-  it("still shows an acknowledgement when a conflict carries no diagnostic", async () => {
-    const { options } = await shownDialog(new Error("cli_daemon_requires_confirmation"));
-
+  it("still shows an acknowledgement with fleet console stop when a conflict carries no diagnostic", async () => {
+    const { options } = await shownDialog(new Error("cli_daemon_requires_confirmation"), "en");
     expect(options.buttons).toEqual(["OK"]);
     expect(options.title.length).toBeGreaterThan(0);
+    expect(options.detail).toContain("fleet console stop");
     expect(options.detail).not.toContain("pid");
+
+    const { options: koOptions } = await shownDialog(new Error("cli_daemon_requires_confirmation"), "ko");
+    expect(koOptions.detail).toContain("fleet console stop");
+    expect(koOptions.detail).not.toContain("pid");
   });
 
   it("offers to clear a stuck lock with matching language, no manual delete guidance, and specific refusal messages", () => {
@@ -93,19 +97,26 @@ describe("Console conflict handling", () => {
     const changedRefused = describeConsoleLockRecoverRefusedDialog({ code: "lock_changed", reason: "the lock changed while recovery was checking it" }, "ko", LOCK_FILE);
     const liveRefused = describeConsoleLockRecoverRefusedDialog({ code: "live_console", reason: "pid 4242 is still running" }, "ko", LOCK_FILE);
     const foreignRefused = describeConsoleLockRecoverRefusedDialog({ code: "foreign_owner", reason: "owned by uid 0" }, "ko", LOCK_FILE);
+    const notRegularRefused = describeConsoleLockRecoverRefusedDialog({ code: "not_regular_file", reason: "not a regular file" }, "ko", LOCK_FILE);
     expect(symlinkRefused.message).toContain("심볼릭 링크");
+    expect(symlinkRefused.detail).toContain(LOCK_FILE);
+    expect(foreignRefused.detail).toContain(LOCK_FILE);
+    expect(notRegularRefused.detail).toContain(LOCK_FILE);
     expect(changedRefused.message).toContain("바뀌어");
+    expect(changedRefused.detail).not.toContain(LOCK_FILE);
     expect(liveRefused.message).toContain("실행 중인 Console");
-    expect(liveRefused.detail).toContain("실행 중인 Fleet Console을 종료한 뒤 다시 시작해 주세요.");
+    expect(liveRefused.detail).toContain("fleet console stop");
+    expect(liveRefused.detail).not.toContain(LOCK_FILE);
     expect(foreignRefused.message).toContain("다른 사용자");
-    for (const refused of [symlinkRefused, changedRefused, liveRefused, foreignRefused]) {
+    for (const refused of [symlinkRefused, changedRefused, liveRefused, foreignRefused, notRegularRefused]) {
       expect(refused.detail).toMatch(/[가-힣]/);
       expect(refused.detail).not.toMatch(/Refusing|still running|while recovery|owned by/i);
     }
-    expect(new Set([symlinkRefused.message, changedRefused.message, liveRefused.message, foreignRefused.message]).size).toBe(4);
+    expect(new Set([symlinkRefused.message, changedRefused.message, liveRefused.message, foreignRefused.message, notRegularRefused.message]).size).toBe(5);
     expect(symlinkRefused.buttons).toEqual(["확인"]);
     const symlinkRefusedEn = describeConsoleLockRecoverRefusedDialog({ code: "symlink", reason: "Refusing /fleet/console.lock: it is a symbolic link." }, "en", LOCK_FILE);
     expect(symlinkRefusedEn.message).toContain("symbolic link");
+    expect(symlinkRefusedEn.detail).toContain(`Lock file: ${LOCK_FILE}`);
     expect(symlinkRefusedEn.detail).not.toContain("/fleet/console.lock");
   });
 
