@@ -20,6 +20,7 @@ const CEILING = 62;
 
 export interface GlideInput {
   /** +1 코 숙이기, -1 코 들기. */
+  readonly headwind?: boolean | undefined;
   readonly forward: number;
   /** +1 오른쪽. */
   readonly turn: number;
@@ -215,7 +216,7 @@ function walk(s: GlideState, course: GlideCourse, input: GlideInput, dt: number)
   }
   s.mist += (mist - s.mist) * ease(3, dt);
 
-  const flat = Math.cos(s.slope) * s.speed;
+  const flat = Math.cos(s.slope) * s.speed - (input.headwind ? 0.85 : 0);
   const ox = s.x;
   const oy = s.y;
   const oz = s.z;

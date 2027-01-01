@@ -835,6 +835,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const flightAreaLabelRef = useRef<string | null>(null);
   const flightNavTimerRef = useRef<number | null>(null);
   const pendingFlightNavRef = useRef<{
+    readonly sailing?: { id: string; day: number } | undefined;
     readonly originLabel: string | null;
     readonly destinationLabel: string;
     readonly fromSky: boolean;
@@ -1099,6 +1100,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const showTravelingFlightNav = useCallback((info: {
+    readonly sailing?: { id: string; day: number } | undefined;
     readonly originLabel: string | null;
     readonly destinationLabel: string;
     readonly fromSky: boolean;
@@ -2260,6 +2262,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             const landedFromSky = fromSky || Boolean(pendingNav?.fromSky);
             const originLabel = pendingNav?.originLabel ?? (landedFromSky ? takeoffOriginLabelRef.current : null);
             showLandedFlightNav({ originLabel, destinationLabel, fromSky: landedFromSky });
+            if (pendingNav?.sailing) challengeControlsRef.current(pendingNav.sailing.id).open(pendingNav.sailing.day);
           }
           const pending = pendingDiveArrivalRef.current;
           if (pending) {
@@ -2937,8 +2940,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
       : undefined;
     const startedDive = runtimeRef.current?.teleport(req.x, req.z, opts) ?? false;
+    const sailing = pendingNav?.sailing;
+    if (!startedDive && sailing) challengeControlsRef.current(sailing.id).open(sailing.day);
     if (startedDive) {
-      showTravelingFlightNav({ originLabel, destinationLabel, fromSky });
+      showTravelingFlightNav({ originLabel, destinationLabel, fromSky, sailing });
     } else if (fromSky || travelDist > 3.5) {
       showLandedFlightNav({ originLabel, destinationLabel, fromSky });
     } else {
@@ -8088,10 +8093,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               play={{
                 locale,
                 storage: activityStorage,
-                onVisit: ({ destination, id }, label) => {
+                onVisit: ({ destination, id }, label, sailingDay) => {
                   handleCloseStampBook();
-                  if (destination) handleWarpTo(destination.worldX, destination.worldZ, label, { exactLanding: true });
-                  else challenge.controls(id).open();
+                  if (!destination) {
+                    challenge.controls(id).open(sailingDay);
+                    return;
+                  }
+                  handleWarpTo(destination.worldX, destination.worldZ, label, { exactLanding: true });
+                  if (sailingDay !== undefined && pendingFlightNavRef.current) {
+                    pendingFlightNavRef.current = { ...pendingFlightNavRef.current, sailing: { id, day: sailingDay } };
+                  }
                 },
               }}
               collection={{

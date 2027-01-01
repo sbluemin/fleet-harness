@@ -1,3 +1,7 @@
+import { useEffect, useState } from "react";
+import { worldDay, worldSailings } from "@fleet-console/protocol/features/the-world/shared/world-collection";
+import { sailingRule } from "../activities/sailings.js";
+import { useWorldCollection } from "../world-store.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { challengeRecordId } from "../../shared/world-challenge.js";
 import { pickActivityText, type WorldActivityStorage } from "../activities/activity-contract.js";
@@ -8,13 +12,44 @@ import { WorldIcon } from "./world-icons.js";
 export interface PlayBookProps {
   readonly locale: ConsoleLocale | undefined;
   readonly storage: WorldActivityStorage;
-  readonly onVisit: (activity: NotebookActivity, label: string) => void;
+  readonly onVisit: (activity: NotebookActivity, label: string, sailingDay?: number) => void;
 }
 
 export function WorldPlayBook({ locale, storage, onVisit }: PlayBookProps) {
   const en = locale === "en";
+  const [day, setDay] = useState(() => worldDay());
+  useEffect(() => {
+    const timer = window.setInterval(() => setDay(worldDay()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const progress = useWorldCollection()?.sailings;
+  const cleared = progress?.day === day ? progress.cleared : [];
   return (
     <div className="the-world-panel-body the-world-stamp-body">
+      <section className="the-world-sailings">
+        <header>
+          <WorldIcon name="compass" size={20} tone="cerulean" />
+          <strong>{en ? "Today's sailings" : "오늘의 출항"}</strong>
+          <span>{cleared.length}/3</span>
+          <WorldIcon name="crate" size={16} tone="amber" />
+          {cleared.length === 3 ? (en ? "Box earned" : "보급 상자 획득") : (en ? "Clear all three for a box" : "셋 다 성공하면 보급 상자")}
+        </header>
+        <div>
+          {worldSailings(day).map(id => {
+            const activity = WORLD_ACTIVITY_REGISTRY.notebook.find(item => item.id === id);
+            if (!activity) return null;
+            const name = pickActivityText(activity.entry.name, locale);
+            const done = cleared.includes(id);
+            return (
+              <button key={id} type="button" onClick={() => onVisit(activity, name, day)}>
+                <WorldIcon name={done ? "trophy" : activity.entry.icon ?? "flag"} size={20} tone={done ? "amber" : "cerulean"} />
+                <strong>{name}</strong>
+                <span>{done ? (en ? "Cleared" : "완료") : pickActivityText(sailingRule(id, day), locale)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
       <div className="the-world-play-list">
         {WORLD_ACTIVITY_REGISTRY.notebook.map(activity => {
           const { id, entry, challenge, destination } = activity;

@@ -102,12 +102,12 @@ export const WorldActivityHost = memo(function WorldActivityHost({
   return (
     <>
       {challenge && screen && activeActivity && !suppressed ? (screen.challenge === "pick"
-        ? <ChallengePicker key={activeActivity.id} activity={activeActivity} locale={locale} resting={challenge.resting}
+        ? <ChallengePicker sailingDay={screen.sailingDay} key={activeActivity.id} activity={activeActivity} locale={locale} resting={challenge.resting}
             alternate={other} onAlternate={() => alternate && challenge.state.controls(alternate.id).open()}
-            onStart={tier => challenge.state.start(activeActivity.id, tier)} onClose={onCloseOverlay} onWear={challenge.onWear} />
+            onStart={tier => challenge.state.start(activeActivity.id, tier, screen.sailingDay)} onClose={onCloseOverlay} onWear={challenge.onWear} />
         : <ChallengeResult activity={activeActivity} screen={screen} locale={locale} reducedMotion={challenge.reducedMotion}
             alternate={other} onAlternate={() => alternate && challenge.state.start(alternate.id, 1)}
-            onStart={tier => challenge.state.start(activeActivity.id, tier)} onClose={onCloseOverlay} onWear={challenge.onWear} />
+            onStart={tier => challenge.state.start(activeActivity.id, tier, screen.sailingDay)} onClose={onCloseOverlay} onWear={challenge.onWear} />
       ) : null}
       {challenge?.state.run && running?.challenge && !suppressed ? (
         <ChallengeProgress run={challenge.state.run} feed={challenge.state.feed} activity={running} locale={locale}

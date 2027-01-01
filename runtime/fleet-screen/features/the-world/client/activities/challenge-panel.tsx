@@ -1,3 +1,4 @@
+import { sailingRule } from "./sailings.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
@@ -69,7 +70,8 @@ function rewardsOf(activityId: string, tier: WorldChallengeTier) {
   return { clear: find(challengeRecordId(activityId)), perfect: find(challengePerfectRecordId(activityId)) };
 }
 
-export function ChallengePicker({ activity, alternate, onAlternate, locale, onStart, onClose, resting }: ChallengeActions & {
+export function ChallengePicker({ sailingDay, activity, alternate, onAlternate, locale, onStart, onClose, resting }: ChallengeActions & {
+  readonly sailingDay?: number | undefined;
   readonly resting: () => readonly WorldRestingMonggleSnapshot[];
 }) {
   const { activityRecords, wardrobe, companionActorIds } = useWorldStore();
@@ -106,6 +108,7 @@ export function ChallengePicker({ activity, alternate, onAlternate, locale, onSt
           <WorldIcon name="close" size={16} />
         </button>
       </header>
+      {sailingDay !== undefined && <p>{say(sailingRule(activity.id, sailingDay))}</p>}
       {need && (
         <div className="the-world-challenge-company" data-ready={!missing} role="status">
           <WorldIcon name="commodore" size={20} tone={missing ? "amber" : "teal"} />

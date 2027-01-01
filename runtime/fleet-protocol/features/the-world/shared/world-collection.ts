@@ -48,7 +48,21 @@ export function summarizeWorldBoxes(drops: Iterable<WorldBoxDrop>): WorldBoxRece
   return { count, materials, fragments, duplicates, overflow, dust };
 }
 
+// A single Korean calendar day for a remote Console and all of its screens.
+export const worldDay = (now = Date.now()) => Math.floor((now + 9 * 3_600_000) / 86_400_000);
+
+export function worldSailings(day: number) {
+  // Only the third course can require companions. Each day has three distinct activities.
+  const pick = (ids: readonly string[]) => ids[day % ids.length]!;
+  return [
+    pick(["canyon-glide", "angel-rings"]),
+    pick(["alpine-sled", "harbor-surf", "naval-salute"]),
+    pick(["wetland-dragonboat", "forest-swing", "maple-seesaw", "sunflower-balloon"]),
+  ];
+}
+
 export interface WorldCollection {
+  readonly sailings?: { readonly day: number; readonly cleared: readonly string[] } | undefined;
   readonly boxes: number;
   readonly opened: number;
   readonly lastDrops: readonly WorldBoxDrop[];
@@ -66,6 +80,7 @@ export interface WorldCollection {
 }
 
 export type WorldCollectionAction =
+  | { kind: "sailing"; day: number; id: string }
   | { kind: "open"; count: number; opened: number }
   | { kind: "openAll"; count: number; opened: number }
   | { kind: "craft"; id: string }

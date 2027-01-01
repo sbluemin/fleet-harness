@@ -2,7 +2,7 @@ import { randomInt } from "node:crypto";
 import { z } from "zod";
 
 import {
-  getWorldBlueprintPool, getWorldCollectionCost, getWorldPropLevel, summarizeWorldBoxes,
+  worldDay, worldSailings, getWorldBlueprintPool, getWorldCollectionCost, getWorldPropLevel, summarizeWorldBoxes,
   WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
   type WorldBoxDrop, type WorldBoxReceipt, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";
@@ -20,6 +20,7 @@ const color = count.max(2);
 const exhibits = z.array(prop).max(8).refine(ids => new Set(ids).size === ids.length);
 
 export const collectionActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sailing"), day: count, id: prop }).strict(),
   z.object({ kind: z.literal("open"), count: count.min(1).max(WORLD_BOX_BATCH), opened: count }).strict(),
   z.object({ kind: z.literal("openAll"), count: count.min(1), opened: count }).strict(),
   z.object({ kind: z.literal("craft"), id: prop }).strict(),
@@ -55,6 +56,9 @@ const savedDrops = z.array(z.object({
 })).max(MAX_ACTIVITY_MUTATION_OPS);
 
 export const collectionSchema = z.object({
+  sailings: z.object({ day: count, cleared: z.array(prop).max(3) }).refine(({ day, cleared }) =>
+    new Set(cleared).size === cleared.length && cleared.every(id => worldSailings(day).includes(id))
+  ).optional().catch(undefined),
   boxes: count.catch(0).default(0), opened: count.catch(0).default(0), dust: count.catch(0).default(0),
   crafted: count.catch(0).default(0), collected: count.catch(0).default(0),
   lastDrops: savedDrops.catch([]).default([]),
@@ -155,6 +159,16 @@ export function afterWardrobeChange(
 export function changeCollection(state: Snapshot, action: WorldCollectionAction): Change {
   const { wardrobe, activityItems, collection } = state;
   switch (action.kind) {
+    case "sailing": {
+      const { day, id } = action;
+      const courses = worldSailings(day);
+      if (day !== worldDay() || !courses.includes(id)) return { reason: "stale_collection" };
+      const cleared = collection.sailings?.day === day ? collection.sailings.cleared : [];
+      if (cleared.includes(id)) return { reason: "stale_collection" };
+      // The third success and its box share the same atomic state write.
+      const boxes = collection.boxes + Number(cleared.length + 1 === courses.length);
+      return { collection: { ...collection, boxes, sailings: { day, cleared: [...cleared, id] } } };
+    }
     case "openAll":
     case "open":
       if (action.opened !== collection.opened) return { reason: "stale_collection" };

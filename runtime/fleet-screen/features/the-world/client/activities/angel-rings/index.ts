@@ -93,7 +93,7 @@ function start(tier: WorldChallengeTier, ctx: WorldActivityActionContext, devil 
   if (devil && !unlocked) return false;
   // 이번 성공으로 마지막 소품을 받더라도 다음 비행부터 문이 바뀐다.
   const canReveal = !devil && tier === 3 && !unlocked && hasAngelSet(getWorldStoreSnapshot().wardrobe.owned);
-  const s = new RingFlight(tier, view.reduced(), devil, canReveal);
+  const s = new RingFlight(tier, view.reduced(), devil, canReveal, ctx.challenge.headwind);
   // 재도전할 때는 이전 비행에서 내리며 저장해 둔 귀환 지점을 이어받는다.
   const retry = ctx.activeRideId === ANGEL_RINGS_ID || ctx.activeRideId === DEVIL_RINGS_ID;
   const landing = retry ? null : view.landing(ctx.playerX, ctx.playerZ);
