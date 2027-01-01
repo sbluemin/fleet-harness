@@ -1,6 +1,6 @@
 /* 머신 추가와 함대 연결 창의 본문. 카드·머리·발의 틀은 components.css의 .add-host-*가 소유한다. */
-/* 단계마다 글 길이가 달라도 카드가 들썩이지 않게 본문 높이의 바닥을 둔다. */
-.add-host-card .add-host-body { min-height: 194px; align-content: start; padding-top: var(--space-4); }
+/* 카드 높이는 내용을 따른다. 카드 위쪽이 고정이라 단계가 바뀌면 아래로만 늘고 준다. */
+.add-host-card .add-host-body { padding-top: var(--space-4); }
 .add-host-input {
   width: 100%; min-width: 0; height: 40px; padding: 0 var(--space-3);
   border: 1px solid var(--surface-rim-strong); border-radius: var(--radius-xs);
