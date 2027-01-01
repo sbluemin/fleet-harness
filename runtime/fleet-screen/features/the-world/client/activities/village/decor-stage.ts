@@ -1,4 +1,5 @@
 import type { Object3D } from "three";
+import type { WorldVillageSpec } from "../../../shared/world-types.js";
 import type { WorldActivityEngineContext, WorldActivityEngineStage, WorldMonggleLease } from "../activity-contract.js";
 import { fairModels } from "./fair.js";
 import { fits, lots, placed, plans, updateLot, type Placed } from "./furniture.js";
@@ -13,6 +14,9 @@ export function decorStage(ctx: WorldActivityEngineContext): WorldActivityEngine
   let notes: Readonly<Record<string, string>> | undefined;
   let previousSupplies: Readonly<Record<string, number>> | undefined;
   let waitingForSpace = false;
+  let verifyAfter = Infinity;
+  const blockedByVillage = new Map<string, Placed[]>();
+  const confirmed = new Map<string, { note: string; districts: WorldVillageSpec["districts"] }>();
   let nextCheck = 0;
   let occupied: Site | undefined;
   const guests: WorldMonggleLease[] = [];
@@ -57,29 +61,52 @@ export function decorStage(ctx: WorldActivityEngineContext): WorldActivityEngine
         previousSupplies = storage.items;
         waitingForSpace = false;
         revision = field.version;
+        blockedByVillage.clear();
+        verifyAfter = frame.elapsed + 2;
         field.replaceFurniture([]);
         models.root.clear();
         sites.length = 0;
         for (const lot of lots(field.villages, ctx.getLocale() === "en")) {
           const pieces = placed(lot, storage);
           if (!pieces?.length) continue;
-          const kept: Placed[] = [];
           const blocked: Placed[] = [];
           for (const p of pieces) {
             if (!fits(field, lot, p)) { blocked.push(p); continue; }
-            kept.push(p);
             sites.push({ ...p, r: plans[p.kind]!.radius });
           }
-          if (blocked.length) {
-            // 성장한 건물이 차지한 자리만 걷는다. 가방이 가득 차면 원래 기록과 재료를 보존한다.
-            void updateLot(lot, storage, kept, blocked, true).then(result => {
-              if (!result.applied) waitingForSpace = true;
-              else ctx.pushToast({ ko: `${lot.label}에 건물이 들어서 가구 재료를 돌려받았어요.`,
-                en: `Furniture materials returned after construction in ${lot.label}.` });
-            });
-          }
+          if (blocked.length) blockedByVillage.set(lot.id, blocked);
         }
         field.replaceFurniture(sites);
+      }
+      // 첫 장면의 빈 구역, 지연된 명단, 임시 충돌은 숨기기만 한다. 마지막으로
+      // 온전하게 배치된 기록과 구역들을 알아야 건물 성장으로 판정할 수 있다.
+      if (frame.elapsed >= verifyAfter) {
+        verifyAfter = Infinity;
+        for (const village of field.villages) {
+          const { id, districts } = village;
+          const note = storage.getNote(id);
+          if (!note) { confirmed.delete(id); continue; }
+          if (village.offlineMachine || !districts.length ||
+              districts.some(d => !d.metricsLoaded || d.status !== "available")) {
+            verifyAfter = frame.elapsed + 2;
+            continue;
+          }
+          const pieces = placed(village, storage);
+          if (!pieces) continue;
+          const blocked = blockedByVillage.get(id);
+          if (!blocked) { confirmed.set(id, { note, districts }); continue; }
+          const before = confirmed.get(id);
+          if (!before || before.note !== note) continue;
+          const grew = districts.length > before.districts.length
+            || districts.some(d => before.districts.some(old => old.id === d.id && d.tier > old.tier));
+          if (!grew || !before.districts.every(old => districts.some(d => d.id === old.id))) continue;
+          const kept = pieces.filter(p => !blocked.some(b => b.x === p.x && b.z === p.z));
+          void updateLot(village, storage, kept, blocked, true).then(result => {
+            if (!result.applied) waitingForSpace = true;
+            else ctx.pushToast({ ko: `${village.label}에 건물이 들어서 가구 재료를 돌려받았어요.`,
+              en: `Furniture materials returned after construction in ${village.label}.` });
+          });
+        }
       }
       let nearest: Site | undefined;
       let distance = 12;

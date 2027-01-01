@@ -302,6 +302,14 @@ import { WorldWarRoom } from "./world-war-room.js";
 import { resolveWorldHudSkyPhase, type WorldHudSkyPhase } from "../world-sky-palette.js";
 import { startWormholeCanvas, type WormholeCanvasMode } from "../wormhole-canvas.js";
 
+interface FlightNavigation {
+  readonly sailing?: { id: string; day: number } | undefined;
+  readonly decorLot?: string | undefined;
+  readonly originLabel: string | null;
+  readonly destinationLabel: string;
+  readonly fromSky: boolean;
+}
+
 const findActivity = (id: string) => WORLD_ACTIVITY_REGISTRY.byId.get(id);
 
 const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();
@@ -837,12 +845,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const takeoffOriginLabelRef = useRef<string | null>(null);
   const flightAreaLabelRef = useRef<string | null>(null);
   const flightNavTimerRef = useRef<number | null>(null);
-  const pendingFlightNavRef = useRef<{
-    readonly sailing?: { id: string; day: number } | undefined;
-    readonly originLabel: string | null;
-    readonly destinationLabel: string;
-    readonly fromSky: boolean;
-  } | null>(null);
+  const pendingFlightNavRef = useRef<FlightNavigation | null>(null);
   const prevFlightBannerOverviewRef = useRef(store.overviewMode);
   const overviewModeRef = useRef(store.overviewMode);
   overviewModeRef.current = store.overviewMode;
@@ -1102,12 +1105,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setFlightNavBanner(null);
   }, []);
 
-  const showTravelingFlightNav = useCallback((info: {
-    readonly sailing?: { id: string; day: number } | undefined;
-    readonly originLabel: string | null;
-    readonly destinationLabel: string;
-    readonly fromSky: boolean;
-  }) => {
+  const showTravelingFlightNav = useCallback((info: FlightNavigation) => {
     if (flightNavTimerRef.current !== null) {
       window.clearTimeout(flightNavTimerRef.current);
       flightNavTimerRef.current = null;
@@ -2267,6 +2265,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             const originLabel = pendingNav?.originLabel ?? (landedFromSky ? takeoffOriginLabelRef.current : null);
             showLandedFlightNav({ originLabel, destinationLabel, fromSky: landedFromSky });
             if (pendingNav?.sailing) challengeControlsRef.current(pendingNav.sailing.id).open(pendingNav.sailing.day);
+            if (pendingNav?.decorLot) {
+              setActiveActivitySession({ activityId: "village-decor", spotId: pendingNav.decorLot, payload: { x: ix, z: iz } });
+            }
           }
           const pending = pendingDiveArrivalRef.current;
           if (pending) {
@@ -2947,8 +2948,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const startedDive = runtimeRef.current?.teleport(req.x, req.z, opts) ?? false;
     const sailing = pendingNav?.sailing;
     if (!startedDive && sailing) challengeControlsRef.current(sailing.id).open(sailing.day);
+    const decorLot = pendingNav?.decorLot;
+    if (!startedDive && decorLot && runtimeRef.current) {
+      setActiveActivitySession({ activityId: "village-decor", spotId: decorLot, payload: { x: req.x, z: req.z } });
+    }
     if (startedDive) {
-      showTravelingFlightNav({ originLabel, destinationLabel, fromSky, sailing });
+      showTravelingFlightNav({ originLabel, destinationLabel, fromSky, sailing, decorLot });
     } else if (fromSky || travelDist > 3.5) {
       showLandedFlightNav({ originLabel, destinationLabel, fromSky });
     } else {
@@ -4140,9 +4145,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         village: rt?.village ? {
           field: rt.village,
           pick: rt.pickVillageGround,
-          visit: (point, label, target) => {
+          visit: (point, label, target, decorLot) => {
             handleCloseActivityOverlay();
             handleWarpTo(point.x, point.z, label, { exactLanding: true, lookAtX: target.x, lookAtZ: target.z });
+            if (decorLot && pendingFlightNavRef.current) {
+              pendingFlightNavRef.current = { ...pendingFlightNavRef.current, decorLot };
+            }
           },
         } : undefined,
         currentRegionId: rt?.getCurrentRegionId() ?? null,

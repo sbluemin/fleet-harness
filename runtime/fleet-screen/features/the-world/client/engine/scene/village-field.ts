@@ -11,7 +11,7 @@ type Point = { readonly x: number; readonly z: number };
 export interface VillageActions {
   readonly field: VillageField;
   readonly pick: (clientX: number, clientY: number) => Point | null;
-  readonly visit: (point: Point, label: string, lookAt: Point) => void;
+  readonly visit: (point: Point, label: string, lookAt: Point, decorLot?: string) => void;
 }
 
 /** 마을의 동물과 가구는 현재 씬에서만 참조한다. */
