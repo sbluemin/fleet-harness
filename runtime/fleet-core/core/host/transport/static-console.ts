@@ -323,7 +323,7 @@ function isImmutableAsset(relativePath: string): boolean {
 }
 
 function negotiateEncoding(header: string | readonly string[] | undefined): ContentEncoding | null {
-  const raw = Array.isArray(header) ? header.join(",") : header;
+  const raw = typeof header === "string" ? header : header?.join(",");
   if (!raw) return null;
   let brQ = -1;
   let gzipQ = -1;
@@ -348,7 +348,7 @@ function negotiateEncoding(header: string | readonly string[] | undefined): Cont
 }
 
 function matchesIfNoneMatch(header: string | readonly string[] | undefined, etag: string): boolean {
-  const raw = Array.isArray(header) ? header.join(",") : header;
+  const raw = typeof header === "string" ? header : header?.join(",");
   if (!raw) return false;
   const trimmed = raw.trim();
   if (trimmed === "*") return true;

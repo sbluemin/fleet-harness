@@ -274,7 +274,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "state", method: "POST", summary: "Read the objectives of a Commodore.", handler: json(z.object({ commodoreId: ids, language }), ({ commodoreId }) => { prStatus?.refresh(); return { objectives: store.list(commodoreId), launch: launch.describe() }; }) },
     { name: "states", method: "POST", summary: "Read the objectives of multiple Commodores in one batch.", handler: json(z.object({ commodoreIds: z.array(ids).min(1).max(200), language }).strict(), ({ commodoreIds }) => {
       prStatus?.refresh();
-      const boards: Record<string, Objective[]> = {};
+      const boards: Record<string, readonly Objective[]> = {};
       for (const commodoreId of new Set(commodoreIds)) {
         boards[commodoreId] = store.list(commodoreId);
       }
