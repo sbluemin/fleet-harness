@@ -340,7 +340,8 @@ export function TheaterSectionHeader({
                 toolUsing={rowTool !== null}
                 titleClassName={`side-bar-theater-name${live && !rowTool ? " is-live" : ""}`}
                 waveKey={`theater:${theater.id}`}
-                onClick={select}
+                onMouseDown={(event) => { if (event.button === 0 && event.detail >= 2) event.preventDefault(); }}
+                onClick={(event) => { if (event.detail <= 1) select(event); }}
                 onDoubleClick={(event) => { event.stopPropagation(); onStartAliasEdit(theater.id); }}
               />
               {browserHandoff ? (

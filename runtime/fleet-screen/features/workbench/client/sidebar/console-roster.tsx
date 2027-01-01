@@ -16,7 +16,7 @@ import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { layoutCluster } from "../../../objectives/client/objective-clusters.js";
 import { rosterActivityVisual } from "./objective-records-side-bar-store.js";
 import { ClusterAvatarComposite, type ClusterRowPresentation, type SideBarRowItem } from "./side-bar-cluster-row.js";
-import { TheaterSectionHeader } from "../../../commodore/client/theaters/theater-section-header.js";
+import { TheaterSectionHeader, type TheaterAliasEditing } from "../../../commodore/client/theaters/theater-section-header.js";
 
 /**
  * 명부(`/api/v1/commodore/roster`)를 사이드바의 공용 줄이 받는 값으로 옮긴다. 줄을 그리는 컴포넌트는 여기 없다 —
@@ -110,10 +110,18 @@ export function RosterFaces({ roster, children }: { readonly roster: ConsoleRost
 
 type HeaderFrame = Pick<ComponentProps<typeof TheaterSectionHeader>, "accessory" | "active" | "dragging" | "dropTarget" | "dragOffsetY" | "menuTarget" | "onContextMenu" | "onPointerDragStart" | "unavailable" | "editingAvatar" | "avatarEditRequest" | "onFinishAvatarEdit">;
 
-/** 명부로 그리는 머리. 이름 변경은 그 머신의 목록을 읽은 뒤에 한다. */
-export function rosterHeader({ commodoreId, name, preview, look, board, run, taskforce, hat, outfit, language, frame, onOpen }: {
+const NO_ALIAS_EDIT: TheaterAliasEditing = {
+  editingAlias: false,
+  clampAlias: (value: string) => value,
+  onStartAliasEdit: () => undefined,
+  onFinishAliasEdit: () => undefined,
+};
+
+/** 명부로 그리는 머리. 머신이 살아 있으면 보드를 다 읽기 전에도 이름을 바꿀 수 있다. */
+export function rosterHeader({ commodoreId, name, alias, preview, look, board, run, taskforce, hat, outfit, language, frame, aliasEditing, onOpen }: {
   readonly commodoreId: string;
   readonly name: string;
+  readonly alias?: string;
   readonly preview: string | undefined;
   readonly look: ConsoleRosterLook | null;
   readonly board: ConsoleRosterBoard | null;
@@ -123,15 +131,15 @@ export function rosterHeader({ commodoreId, name, preview, look, board, run, tas
   readonly outfit: ComponentProps<typeof MongleAvatar>["outfit"];
   readonly language: "en" | "ko";
   readonly frame: HeaderFrame;
+  readonly aliasEditing?: TheaterAliasEditing;
   readonly onOpen: () => void;
 }): ReactNode {
   const shared = {
-    ...frame, selectedOverride: frame.active, editingAlias: false, clampAlias: (value: string) => value,
-    onStartAliasEdit: () => undefined, onFinishAliasEdit: () => undefined, onOpenInbox: onOpen, onReselect: undefined,
+    ...frame, selectedOverride: frame.active, onOpenInbox: onOpen, onReselect: undefined,
   };
   const head = { label: name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 };
   if (commodoreId.startsWith("taskforce:")) {
-    return <TheaterSectionHeader {...shared} theater={{ ...head, id: commodoreId }} lastResponse={taskforce ? taskforce.preview || taskforce.topic : preview} showStatusLiveTick={false}
+    return <TheaterSectionHeader {...shared} {...NO_ALIAS_EDIT} theater={{ ...head, id: commodoreId }} lastResponse={taskforce ? taskforce.preview || taskforce.topic : preview} showStatusLiveTick={false}
       {...(taskforce ? { taskforce } : {})}
       presentation={{ live: !!taskforce && taskforce.judging.length > 0 && !taskforce.chainPaused, mark: null, needsRetry: false, handoff: null }}
       avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce?.members ?? []} /></span>} />;
@@ -145,7 +153,7 @@ export function rosterHeader({ commodoreId, name, preview, look, board, run, tas
     label={[open, waiting].filter(Boolean).join(", ")} title={[name, waiting, open].filter(Boolean).join("\n")}
     glyph={<MongleAvatar base={baseOf(look, commodoreAvatarKey(commodoreId))} tone={toneOf(look)} role="commodore" state={state}
       activity={state === "running" ? board?.step ?? null : null} hat={hat} outfit={outfit} size={18} label={name} decorative className="objectives-commodore-mark-glyph" figure />} />;
-  return <TheaterSectionHeader {...shared} theater={{ ...head, id: commodoreId, commodore: { id: commodoreId } }} lastResponse={preview}
+  return <TheaterSectionHeader {...shared} {...(aliasEditing ?? NO_ALIAS_EDIT)} theater={{ ...head, id: commodoreId, commodore: { id: commodoreId, ...(alias ? { alias } : {}) } }} lastResponse={preview}
     showStatusLiveTick={board?.rows.some((row) => row.activity === "awaiting") ?? false}
     presentation={{ live: board ? board.face === "running" : run === "working", mark, needsRetry: board?.needsRetry === true, handoff: board?.handoff ? { reason: board.handoff, onOpen } : null }} />;
 }
