@@ -186,7 +186,6 @@ export function createDutyFlights(
       settle(m, deck.x, deck.z);
       m.seatYOffset = deck.y - Math.max(-.05, ground(deck.x, deck.z));
       m.yaw = Math.PI * .60;
-      m.expression = "happy";
       return;
     }
     const post = berth(duty.slot, layout.pier);

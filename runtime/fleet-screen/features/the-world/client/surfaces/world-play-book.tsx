@@ -13,9 +13,9 @@ import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
 import { WorldIcon } from "./world-icons.js";
 
 export interface PlayBookProps {
+  readonly onFleet?: (() => void) | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly storage: WorldActivityStorage;
-  readonly onFleet?: (() => void) | undefined;
   readonly onVisit: (activity: NotebookActivity, label: string, sailingDay?: number) => void;
 }
 
