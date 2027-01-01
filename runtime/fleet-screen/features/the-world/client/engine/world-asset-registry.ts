@@ -32,7 +32,8 @@ import {
   ensurePlanarClothAttributes,
   takePaintedGeometry,
 } from "./world-prop-geometry.js";
-import { applyStorybookAtlas } from "./storybook.js";
+import { keepLeafNormals } from "./regions/naval-base/garden/leaf-normals.js";
+import { applySpraysAtlas, applyStorybookAtlas } from "./storybook.js";
 import { worldAssets } from "../world-assets.js";
 
 /**
@@ -2048,7 +2049,12 @@ export function createWorldAssetRegistry(
         if (mat === mergedOrganicPropMaterial || mat === paintedOrganic) continue;
         if (mat instanceof MeshStandardMaterial) {
           if (mat.userData["storybook"] === true && !mat.map) {
-            applyStorybookAtlas(mat);
+            if (mat.userData["sprays"] === true) {
+              applySpraysAtlas(mat);
+              mat.onBeforeCompile = keepLeafNormals;
+            } else {
+              applyStorybookAtlas(mat);
+            }
             // 아틀라스로 이미 합쳐진 무광 면에도 기존 눈·서리·받침 조명을 입힌다.
             if (mat.metalness < 0.35) {
               if (slot === "fishing-dock") {

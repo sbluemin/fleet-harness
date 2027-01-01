@@ -515,7 +515,7 @@ export function plantHorizonForest(ctx: SceneContext): void {
 /** 단순 모델로 바뀔 때 윤곽과 색이 튀지 않도록 `addTree`가 만드는 수관의 높이와 가운데 색에 맞춘다. */
 const FAR_TREE_LOOKS = {
   oak: { shape: "round", height: 3.56, color: 0x62a958 },
-  blossom: { shape: "round", height: 3.35, color: 0xf2a1bd },
+  blossom: { shape: "round", height: 3.35, color: 0xffc2d5 },
   autumn: { shape: "round", height: 3.4, color: 0xe98736 },
   birch: { shape: "round", height: 3.88, color: 0x8cbe64 },
   willow: { shape: "round", height: 3.3, color: 0x83ba61 },
@@ -549,7 +549,7 @@ export function addTree(
     fullness: 0.92 + 0.16 * hash2(tz + 4.1, tx - 8.8),
     tiltX: crownTiltX, tiltZ: crownTiltZ, toneSeed,
   });
-  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: rootY, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
+  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], blossom: kind === "blossom", x: tx, y: rootY, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
 
   // 높은 그림자 평면이 돌출된 뿌리를 가로질러 검게 자르지 않도록 지면에 붙인다.
   addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale, 0, 0.004);
