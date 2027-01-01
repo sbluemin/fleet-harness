@@ -1,3 +1,4 @@
+import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { worldDay, worldSailings } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import { sailingSky } from "./sailings.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -137,7 +138,8 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
       const now = live.current;
       if (now?.activityId !== activityId) return;
       const { tier, sailingDay } = now;
-      const { activityRecords } = getWorldStoreSnapshot();
+      const server = getFleetLead();
+      const { activityRecords, collection } = getWorldStoreSnapshot(server);
       const cleared = activityRecords[challengeRecordId(activityId)] ?? 0;
       const perfect = result.success && result.perfect === true;
       const rewards = result.success
@@ -145,14 +147,14 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
       end(false);
       finished.current = activityId;
       if (result.success) {
-        const saved = mutateWorldActivityState({ recordOps: challengeRecordOps(activityId, tier, perfect) });
-        if (sailingDay !== undefined) {
+        void mutateWorldActivityState({ recordOps: challengeRecordOps(activityId, tier, perfect) }, server);
+        const before = collection?.sailings;
+        if (server && sailingDay !== undefined && !(before?.day === sailingDay && before.cleared.includes(activityId))) {
           const ctx = latest.current.context(activityId);
-          void saved.then(async () => {
-            const before = getWorldStoreSnapshot().collection?.sailings;
-            if (before?.day === sailingDay && before.cleared.includes(activityId)) return;
-            const response = await ctx.storage.mutate({ collection: { kind: "sailing", day: sailingDay, id: activityId } });
-            const progress = getWorldStoreSnapshot().collection?.sailings;
+          // 두 요청은 같은 콘솔의 쓰기 큐에 차례로 넣는다. 전환 후 다른 월드에 알림을 띄우지 않는다.
+          void mutateWorldActivityState({ collection: { kind: "sailing", day: sailingDay, id: activityId } }, server).then(response => {
+            if (server !== getFleetLead()) return;
+            const progress = getWorldStoreSnapshot(server).collection?.sailings;
             if (!response.applied) {
               if (progress?.day !== sailingDay || !progress.cleared.includes(activityId)) {
                 ctx.pushToast({ ko: "오늘의 출항 기록을 저장하지 못했어요.", en: "Could not save today's sailing." });
