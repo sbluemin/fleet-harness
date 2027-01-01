@@ -55,7 +55,7 @@ function Print({ server, id, label }: { server: ServerStore; id: string; label: 
   return src ? <img src={src} alt={label} /> : <WorldIcon name="camera" size={24} />;
 }
 
-export function usePhotoAlbum(active: boolean, en: boolean) {
+export function usePhotoAlbum(active: boolean, en: boolean, onVisitGallery?: () => void) {
   const server = useFleetLead();
   const [album, setAlbum] = useState<WorldAlbum>();
   const [visible, setVisible] = useState(false);
@@ -123,6 +123,8 @@ export function usePhotoAlbum(active: boolean, en: boolean) {
           <header>{en ? "Photo missions" : "사진 미션"} · {album?.completed.length ?? 0}/3</header>
           {WORLD_PHOTO_MISSIONS.map(id =>
             <div key={id}>{album?.completed.includes(id) ? "✓" : "○"} {tasks[id][en ? 1 : 0]}</div>)}
+          {selected && onVisitGallery && <button disabled={busy} onClick={onVisitGallery}>
+            {en ? "Visit the gallery" : "전시관으로 이동"} →</button>}
           {pending && <div className="album-pending">
             <img src={pending.jpeg} alt={en ? "New photo" : "새 사진"} />
             <button disabled={busy || album?.photos.length === WORLD_ALBUM_LIMIT} onClick={() => void run(() => change(pending))}>

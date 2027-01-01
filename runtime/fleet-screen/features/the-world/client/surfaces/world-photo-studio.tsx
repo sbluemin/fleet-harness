@@ -44,6 +44,7 @@ export interface WorldPhotoStudioProps {
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onChangeWeatherMode?: ((mode: WorldWeatherMode) => void) | undefined;
   readonly onGroupPose: () => void;
+  readonly onVisitGallery?: () => void;
   readonly missions?: () => readonly WorldPhotoMission[];
   readonly onCapture: () => string | null;
   readonly onExit: () => void;
@@ -152,11 +153,12 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
   onGroupPose,
   onCapture,
   missions,
+  onVisitGallery,
   onExit,
   onStatusBanner,
 }: WorldPhotoStudioProps) {
   const store = useWorldStore();
-  const album = usePhotoAlbum(open, locale === "en");
+  const album = usePhotoAlbum(open, locale === "en", onVisitGallery);
   const activeFov = fovProp ?? store.photoFov;
   const activeTime = timeModeProp ?? store.timeMode;
   const activeWeather = weatherModeProp ?? store.weatherMode;
