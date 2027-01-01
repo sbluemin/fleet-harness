@@ -110,10 +110,10 @@ function collectSightEntries(ctx: SceneContext): void {
   for (const child of ctx.core.dynamicWorldGroup.children) if (child !== ctx.architecture.districtHitGroup) visit(child);
   visit(ctx.wildlife.duckFamilyGroup);
 
-  // 구획으로 추린 꽃덤불도 대부분 카메라 옆이나 뒤에 있다. 비어 있는 묶음도 다음 이동에 채워질 수 있다.
-  const { bushFar, floretsFar } = ctx.core.unitGeos;
+  // 구획으로 추린 꽃띠도 대부분 카메라 옆이나 뒤에 있다. 비어 있는 묶음도 다음 이동에 채워질 수 있다.
+  const { moundNear, sprayNear } = ctx.core.unitGeos;
   for (const { mesh } of ctx.range.ranged) {
-    if (mesh.geometry !== bushFar && mesh.geometry !== floretsFar) continue;
+    if (mesh.geometry !== moundNear && mesh.geometry !== sprayNear) continue;
     ctx.sightCulling.sightEntries.push({
       mesh, subset: new StaticInstanceView(mesh), sizeCullable: false, lastHit: 0,
       spheres: new Float32Array(mesh.instanceMatrix.count * 4), rangeVersion: -1,
@@ -127,7 +127,7 @@ function instanceSpheres(ctx: SceneContext, mesh: InstancedMesh, spheres: Float3
   const cleared = ctx.customizer.customizerHiddenGlbMatrices.get(mesh);
   if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
   // 잎의 셰이더 변위(X축 0.036, Z축 0.036 × 0.72)를 로컬 경계에 포함한다.
-  const sway = mesh.geometry === ctx.core.unitGeos.bushFar ? 0.05 : 0;
+  const sway = mesh.geometry === ctx.core.unitGeos.moundNear ? 0.05 : 0;
   for (let i = 0; i < mesh.count; i += 1) {
     const original = underCamp?.get(i) ?? cleared?.get(i);
     if (original) tmpMatrix.fromArray(original);
