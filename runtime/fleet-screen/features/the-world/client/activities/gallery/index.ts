@@ -7,6 +7,7 @@ import { createGalleryStage } from "./stage.js";
 export function galleryAt(site: GallerySite): WorldActivityDefinition {
   return {
     id: "gallery",
+    notebook: { name: { ko: "소품 전시관", en: "Gallery" }, icon: "hat" },
     spots: [{
       id: "gallery-entrance",
       ...site.approach,

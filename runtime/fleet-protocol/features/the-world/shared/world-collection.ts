@@ -61,8 +61,15 @@ export function worldSailings(day: number) {
   ];
 }
 
+export const DIVE_REWARDS = [
+  { id: "harbor-scallop", count: 1 },
+  { id: "harbor-anchor", count: 2 },
+  { id: "harbor-pearl", count: 3 },
+] as const;
+
 export interface WorldCollection {
   readonly sailings?: { readonly day: number; readonly cleared: readonly string[] } | undefined;
+  readonly diveDays?: Readonly<Record<string, number>> | undefined;
   readonly boxes: number;
   readonly opened: number;
   readonly lastDrops: readonly WorldBoxDrop[];
@@ -86,6 +93,7 @@ export type WorldCollectionAction =
   | { kind: "craft"; id: string }
   | { kind: "upgrade"; id: string; level: WorldPropLevel }
   | { kind: "color"; id: string; color: number }
+  | { kind: "dive"; site: 0 | 1 | 2; day: number }
   | { kind: "exhibit"; ids: readonly string[] }
   | { kind: "reaction"; commodoreId: string; id: string | null; baseId?: number | undefined; pending?: string | undefined };
 

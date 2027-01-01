@@ -2,8 +2,9 @@
 import { BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial, type MeshStandardMaterialParameters } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
-import type { WorldFishId } from "../../shared/world-fish-catalog.js";
+import { WORLD_FISH_SPECS, type WorldFishId } from "../../shared/world-fish-catalog.js";
 import { markSharedGeometry } from "./instanced-buckets.js";
+import { loadNavalModel } from "./regions/naval-base/load-model.js";
 import { worldAsset } from "../world-assets.js";
 
 type SwimmingFish = Exclude<WorldFishId, "moon_jelly" | "star_shell" | "message_bottle">;
@@ -15,10 +16,17 @@ export type BrookLifePart =
   | "rod-grip" | "rod-lower" | "rod-mid" | "rod-top" | "rod-mini" | "rod-eye" | "bobber" | "bobber-pin"
   | "ice-water" | "ice-rim";
 
-let model: Promise<Map<string, BufferGeometry>> | null = null;
+const regionalParts = new Set(WORLD_FISH_SPECS.flatMap(({ id, region }) => region ? [`fish-${id}`, `tail-${id}`] : []));
+const libraries = new Map<boolean, Promise<Map<string, BufferGeometry>>>();
 
-function loadParts(): Promise<Map<string, BufferGeometry>> {
-  model ??= new GLTFLoader().loadAsync(worldAsset("common/brook/brook-life.glb")).then(({ scene }) => {
+function loadParts(name: BrookLifePart): Promise<Map<string, BufferGeometry>> {
+  const regional = regionalParts.has(name);
+  const cached = libraries.get(regional);
+  if (cached) return cached;
+  const source = regional
+    ? loadNavalModel(worldAsset("activities/fishing/reef.glb.gz"))
+    : new GLTFLoader().loadAsync(worldAsset("common/brook/brook-life.glb"));
+  const model = source.then(({ scene }) => {
     const parts = new Map<string, BufferGeometry>();
     scene.traverse((node) => {
       if (!(node instanceof Mesh)) return;
@@ -27,9 +35,10 @@ function loadParts(): Promise<Map<string, BufferGeometry>> {
     });
     return parts;
   }).catch((error: unknown) => {
-    model = null;
+    libraries.delete(regional);
     throw error;
   });
+  libraries.set(regional, model);
   return model;
 }
 
@@ -40,7 +49,7 @@ export function brookLifeGeometry(part: BrookLifePart, scale = 1): BufferGeometr
   let disposed = false;
   geo.addEventListener("dispose", () => { disposed = true; });
   if (typeof window === "undefined") return geo;
-  void loadParts().then((parts) => {
+  void loadParts(part).then((parts) => {
     if (disposed) return;
     const source = parts.get(part);
     if (!source) throw new Error(`Missing ${part}`);

@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import {
   worldDay, worldSailings, getWorldBlueprintPool, getWorldCollectionCost, getWorldPropLevel, summarizeWorldBoxes,
-  WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
+  DIVE_REWARDS, WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
   type WorldBoxDrop, type WorldBoxReceipt, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import {
@@ -26,6 +26,7 @@ export const collectionActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("craft"), id: prop }).strict(),
   z.object({ kind: z.literal("upgrade"), id: prop, level }).strict(),
   z.object({ kind: z.literal("color"), id: prop, color }).strict(),
+  z.object({ kind: z.literal("dive"), site: z.union([z.literal(0), z.literal(1), z.literal(2)]), day: count }).strict(),
   z.object({ kind: z.literal("exhibit"), ids: exhibits }).strict(),
   z.object({
     kind: z.literal("reaction"), commodoreId: owner, id: prop.nullable(),
@@ -67,6 +68,7 @@ export const collectionSchema = z.object({
     materials: z.record(material, count), overflow: z.record(material, count),
     fragments: z.record(prop, count), duplicates: z.record(prop, count),
   }).nullable().catch(null).default(null),
+  diveDays: z.partialRecord(z.enum(["0", "1", "2"]), count).optional().catch(undefined),
   fragments: savedMap(prop, count.max(MAX_ACTIVITY_ITEM_STACK)),
   levels: savedMap(prop, level), colors: savedMap(prop, color), exhibits: exhibits.catch([]).default([]),
   reactions: savedMap(owner, prop),
@@ -175,6 +177,19 @@ export function changeCollection(state: Snapshot, action: WorldCollectionAction)
       if (action.kind === "openAll" && action.count !== collection.boxes) return { reason: "stale_collection" };
       if (action.count > collection.boxes) return { reason: "insufficient_items" };
       return openBoxes(state, action.count, action.kind === "openAll");
+    case "dive": {
+      const { site, day } = action;
+      if (day !== worldDay() || (collection.diveDays?.[site] ?? 0) >= day) return { reason: "stale_collection" };
+      const { id, count: amount } = DIVE_REWARDS[site];
+      const held = collection.fragments[id] ?? 0;
+      const gained = wardrobe.owned.includes(id) ? 0 : Math.max(0, Math.min(amount, WORLD_WORKSHOP.fragments - held));
+      return { collection: {
+        ...collection,
+        diveDays: { ...collection.diveDays, [site]: day },
+        fragments: gained ? { ...collection.fragments, [id]: held + gained } : collection.fragments,
+        dust: collection.dust + amount - gained,
+      } };
+    }
     case "exhibit":
       if (action.ids.some(id => !wardrobe.owned.includes(id))) return { reason: "not_owned" };
       return { collection: { ...collection, exhibits: action.ids } };

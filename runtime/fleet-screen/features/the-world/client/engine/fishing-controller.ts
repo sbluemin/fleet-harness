@@ -1,3 +1,5 @@
+import { fishingSpotAt, type FishingSpot } from "./regional-fishing.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
 import {
   AdditiveBlending,
   BufferAttribute,
@@ -157,14 +159,16 @@ function computeFishWeight(s: WorldFishSpec, isNight: boolean, env?: FishingEnvC
   return w;
 }
 
-function pickWeightedFish(isNight: boolean, env?: FishingEnvContext): WorldFishSpec {
+function pickWeightedFish(region: FishingSpot["id"] | undefined, isNight: boolean, env?: FishingEnvContext): WorldFishSpec {
   let total = 0;
   for (let i = 0; i < WORLD_FISH_SPECS.length; i += 1) {
-    total += computeFishWeight(WORLD_FISH_SPECS[i]!, isNight, env);
+    const spec = WORLD_FISH_SPECS[i]!;
+    if (spec.region === region) total += computeFishWeight(spec, isNight, env);
   }
   let roll = Math.random() * total;
   for (let i = 0; i < WORLD_FISH_SPECS.length; i += 1) {
     const s = WORLD_FISH_SPECS[i]!;
+    if (s.region !== region) continue;
     roll -= computeFishWeight(s, isNight, env);
     if (roll <= 0) return s;
   }
@@ -430,19 +434,22 @@ export function createFishingController(scene: Scene): FishingController {
   let bobberZ = 14.0;
   let bobberBaseY = -0.06;
   let activeCatchKind: "fish" | "bottle" | "jelly" | "shell" = "fish";
+  let site: FishingSpot | undefined;
   let activeEnvContext: FishingEnvContext | undefined;
   let frozenWaterOverride: boolean | null = null;
 
   function isWaterFrozen(): boolean {
-    return frozenWaterOverride !== null ? frozenWaterOverride : activeEnvContext?.weather === "snow";
+    return !site && (frozenWaterOverride !== null ? frozenWaterOverride : activeEnvContext?.weather === "snow");
   }
 
   function setFrozenWater(frozen: boolean): void {
     frozenWaterOverride = frozen;
-    bobberIceHoleGroup.visible = frozen && phase !== "idle";
+    bobberIceHoleGroup.visible = isWaterFrozen() && phase !== "idle";
   }
 
   function isNearWater(px: number, pz: number): boolean {
+    if (fishingSpotAt(px, pz)) return true;
+    if (NAVAL_BASE_ENABLED && px >= NAVAL_BASE_LAYOUT.gate.x) return false;
     if (distanceToBrookEdge(px, pz) <= 4.4) return true;
     if (Math.abs(px) <= BROOK_SPAN_HALF_X) {
       const bp = brookProfile(px);
@@ -484,13 +491,18 @@ export function createFishingController(scene: Scene): FishingController {
       targetZ = bp.centerZ;
     }
 
+    site = fishingSpotAt(px, pz);
+    if (site) {
+      targetX = site.waterX;
+      targetZ = site.waterZ;
+    }
     castPlayerX = px;
     castPlayerY = groundY;
     castPlayerZ = pz;
     castPlayerYaw = Math.atan2(targetX - px, targetZ - pz);
     bobberX = targetX;
     bobberZ = targetZ;
-    bobberBaseY = -0.06;
+    bobberBaseY = site?.waterY ?? -0.06;
 
     phase = "casting";
     phaseTimer = CAST_DURATION_SEC;
@@ -555,7 +567,7 @@ export function createFishingController(scene: Scene): FishingController {
       return { outcome: "missed" };
     }
     if (phase === "bite") {
-      const fish = pickWeightedFish(isNight, env ?? activeEnvContext);
+      const fish = pickWeightedFish(site?.id, isNight, env ?? activeEnvContext);
       const senderName = fish.id === "message_bottle" && commodoreNames.length > 0
         ? commodoreNames[Math.floor(Math.random() * commodoreNames.length)]
         : undefined;

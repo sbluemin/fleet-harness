@@ -134,6 +134,7 @@ import type {
   WorldVillageSpec,
 } from "../shared/world-types.js";
 import {
+  fishLengthKey,
   WORLD_FISH_SPECS,
   type WorldFishingPhase,
   type WorldFishRarity,
@@ -159,6 +160,7 @@ export {
 };
 
 export interface WorldFishCatchRecord {
+  readonly cm?: number;
   readonly fishId: WorldFishId;
   readonly rarity: WorldFishRarity;
   readonly isNew: boolean;
@@ -5031,7 +5033,9 @@ export function recordFishCatch(
   if (!bucket.worldStateServerAvailable) {
     persistCaughtFishCounts(nextCounts, server);
   }
+  const cm = spec?.cm && spec.cm[0] + Math.floor(Math.random() * (spec.cm[1] - spec.cm[0] + 1));
   const record: WorldFishCatchRecord = {
+    ...(cm && { cm }),
     fishId,
     rarity,
     isNew: prevCount === 0,
@@ -5064,6 +5068,7 @@ export function recordFishCatch(
       ...(releasedChanged ? { releasedFishIds: nextReleased } : {}),
     };
     void persistWorldStatePatchToServer(server, bucket, patch);
+    if (cm) void mutateWorldActivityState({ recordOps: [{ id: fishLengthKey(fishId), mode: "max", value: cm }] }, server);
   }
   return record;
 }
