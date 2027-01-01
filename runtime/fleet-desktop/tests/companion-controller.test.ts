@@ -12,6 +12,7 @@ import {
   type DesktopBootstrapData,
   type CompanionChatTarget,
   type CompanionOverlayBootstrapData,
+  type CompanionStateSnapshot,
   type CompanionWorkArea,
 } from "../bridge/index.js";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
@@ -3276,6 +3277,78 @@ describe("companion.openMainWindow argument validation", () => {
       controller.talk({ event: { type: "console" } });
       expect(targets.at(-1)!.seat).toMatchObject(arriving);
       controller.talk({ event: { type: "close" } });
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports console and flow obstacles for out commodores, picks non-overlapping initial slots, and stays safe after close", () => {
+    vi.useFakeTimers();
+    const area = { x: 0, y: 0, width: 1600, height: 1200, scaleFactor: 1 };
+    const displays: CompanionDisplaySource = {
+      getPrimaryWorkArea: () => area,
+      getAllDisplays: () => [{ id: 1, primary: true, workArea: area, bounds: area }],
+      getDisplayMatching: () => ({ id: 1, primary: true, workArea: area, bounds: area }),
+      subscribe: () => () => undefined,
+    };
+    const chat = createFakeScreen();
+    const states: CompanionStateSnapshot[] = [];
+    const fakeBridge = {
+      attach: () => () => undefined,
+      emit: (topic: string, payload: unknown) => {
+        if (topic === "companion.stateChanged") states.push(payload as CompanionStateSnapshot);
+      },
+    } as unknown as ScreenBridge;
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore(),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    try {
+      controller.start();
+      controller.prepareScreen();
+      // 콘솔이 오른쪽을 덮고 있을 때 처음 꺼낸 사령관은 겹치지 않는 빈자리를 우선 고른다.
+      chat.console.win.setBounds({ x: 800, y: 120, width: 760, height: 960 });
+      chat.console.win.show();
+      controller.setMainWindowVisible(true);
+      controller.setCommodoreOut({ connectionId: "home", commodoreId: "c-1", out: true });
+      const firstPos = controller.getState().commodores?.[0]?.position;
+      expect(firstPos).toBeDefined();
+      expect(firstPos!.xRatio * area.width).toBeLessThan(800);
+      expect(controller.getState().consoleObstacle).toEqual({ x: 800, y: 120, width: 760, height: 960 });
+
+      // 콘솔을 최대화·이동하면 consoleObstacle이 갱신되고, 최소화·닫기 시 비워진다.
+      chat.console.win.setBounds({ x: 0, y: 0, width: 1600, height: 1200 });
+      chat.console.emit("maximize");
+      expect(states.at(-1)?.consoleObstacle).toEqual({ x: 0, y: 0, width: 1600, height: 1200 });
+      controller.setMainWindowMinimized(true);
+      expect(controller.getState().consoleObstacle).toBeUndefined();
+      controller.setMainWindowMinimized(false);
+      expect(controller.getState().consoleObstacle).toEqual({ x: 0, y: 0, width: 1600, height: 1200 });
+
+      // 콘솔을 닫고 플로우 팝업을 열면 flowObstacle이 보고되고, 크기 보고와 닫기가 반영된다.
+      controller.closeScreen();
+      expect(controller.getState().consoleObstacle).toBeUndefined();
+      controller.openFlow({});
+      expect(controller.getState().flowObstacle).toBeDefined();
+      controller.setSidePanel({ rects: [], width: 0, flowBounds: { x: 100, y: 150, width: 1200, height: 700 } });
+      expect(controller.getState().flowObstacle).toEqual({ x: 100, y: 150, width: 1200, height: 700 });
+      controller.closeFlow();
+      expect(controller.getState().flowObstacle).toBeUndefined();
+
+      // 창이 닫혀 파기된 뒤 늦은 창 이벤트가 와도 예외 없이 무시한다(#4410).
+      chat.console.emit("closed");
+      chat.console.emit("move");
+      chat.console.emit("resize");
+      vi.advanceTimersByTime(100);
     } finally {
       controller.dispose();
       vi.useRealTimers();

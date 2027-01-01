@@ -382,6 +382,14 @@ export function resolveClearPosition(bounds: SafeRoamBounds, rects: readonly Com
   return clearPosition(bounds, expandKeepOut(bounds, rects), from);
 }
 
+/** `firm` 구역을 모두 피해 설 수 있는 자리가 작업 영역 안에 하나라도 있는지. 없으면 임시로 숨긴다. */
+export function hasClearKeepOutPosition(bounds: SafeRoamBounds, rects: readonly CompanionKeepOutRect[], from: Point): boolean {
+  const zones = expandKeepOut(bounds, rects).filter((zone) => zone.firm);
+  if (zones.length === 0) return true;
+  const candidate = clearPosition(bounds, zones, from);
+  return !zones.some((zone) => isInZone(zone, candidate));
+}
+
 export function resolveClearDefaultPosition(bounds: SafeRoamBounds, rects: readonly CompanionKeepOutRect[]): Point {
   return resolveClearPosition(bounds, rects, resolveDefaultPosition(bounds));
 }
@@ -1088,11 +1096,18 @@ export function createCompanionRoamSimulation(
         sync(a);
         return true;
       };
-      // 새로 가려진 곳으로 걸어가던 중이면 거기서 멈춘다.
-      if (config.glideFromFirm && a.moving && !firm && [{ x: a.targetX, y: a.targetY }, ...a.legs].some((leg) => zones.some((zone) => zone.firm && isInZone(zone, leg)))) {
-        halt(a);
-        sync(a);
-        return true;
+      // 새로 가려진 곳으로 걸어가거나 그 위를 가로지르는 중이면 거기서 멈춘다.
+      if (config.glideFromFirm && a.moving && !firm) {
+        const route: readonly Point[] = [{ x: a.targetX, y: a.targetY }, ...a.legs];
+        const blocked = route.some((leg, index) => {
+          const prev = index === 0 ? at : route[index - 1]!;
+          return zones.some((zone) => zone.firm && (isInZone(zone, leg) || crossesZone(zone, prev, leg)));
+        });
+        if (blocked) {
+          halt(a);
+          sync(a);
+          return true;
+        }
       }
       // 방금 열린 것 위에서는 걸어 나갈 틈이 없다. 누르려는 곳을 가리지 않게 바로 비킨다.
       if (firm) {

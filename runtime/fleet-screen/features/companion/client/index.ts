@@ -20,7 +20,9 @@ export {
 
 export {
   computeSafeRoamBounds,
+  hasClearKeepOutPosition,
   resolveDefaultPosition,
+  type CompanionKeepOutRect,
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 

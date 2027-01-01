@@ -54,6 +54,8 @@ import {
   COMPANION_DRAG_THRESHOLD_PX,
   COMPANION_IDLE_FRAME_INTERVAL_MS,
   COMPANION_IDLE_TARGET_FPS,
+  COMPANION_STILL_FRAME_INTERVAL_MS,
+  COMPANION_STILL_TARGET_FPS,
   createCompanion3dRuntime,
   type Companion3dRuntimeHandle,
   type CompanionSceneRendererAdapter,
@@ -62,7 +64,11 @@ import { readAdmiralBerth } from "../client/admiral-berth.js";
 import { createAdmiralSpeechReader } from "../client/admiral-speech.js";
 import { createCompanionAdmiralSource } from "../client/companion-admiral-source.js";
 import { mountCompanionOverlay } from "../client/companion-overlay-stage.js";
-import { createCompanionRoamSimulation } from "../client/companion-roam-simulation.js";
+import {
+  computeSafeRoamBounds,
+  createCompanionRoamSimulation,
+  hasClearKeepOutPosition,
+} from "../client/companion-roam-simulation.js";
 import type {
   CompanionAdmiralSpec,
   CompanionChatRequest,
@@ -1585,5 +1591,70 @@ describe("desktop companion Admiral", () => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
       container.remove();
     }
+  });
+
+  it("prewarms shaders while hidden, lowers idle cadence in still mode while preserving 60fps smoothMotion, and detects covered keepOut", async () => {
+    const clock = createFakeClock();
+    const rigTimes: number[] = [];
+    let prewarmCalls = 0;
+    const adapter: CompanionSceneRendererAdapter = {
+      resize() {},
+      prewarmAsync() {
+        prewarmCalls += 1;
+        return Promise.resolve(true);
+      },
+      render(pose, ctx) {
+        if (pose) rigTimes.push(ctx.elapsedSec);
+        return {
+          info: { calls: pose ? 1 : 0, triangles: pose ? 12 : 0, geometries: 1, textures: 0, programs: 1 },
+          projection: pose ? { hitX: pose.hitX, hitY: pose.hitY, hitRadius: pose.hitRadius } : null,
+        };
+      },
+      dispose() {},
+    };
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+      visible: false,
+      behaviorPreferences: { actorSize: "auto", motionMode: "still", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: false },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+    });
+
+    // 16번: 콘솔이 열려 숨어 있는 동안에도 셰이더 예열은 시작하되 프레임은 그리지 않는다.
+    runtime.syncAdmiral(makeAdmiral());
+    await Promise.resolve();
+    expect(prewarmCalls).toBe(1);
+    expect(runtime.getPerfStats().compileAsyncDone).toBe(true);
+    expect(runtime.getPerfStats().framesRendered).toBe(0);
+
+    // 9번: 「가만히」 순수 유휴에서는 4Hz로 그리면서도 숨쉬기·눈 깜빡임 시계는 실제 속도로 흐른다.
+    runtime.setVisible(true);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().targetFps).toBe(COMPANION_STILL_TARGET_FPS);
+    const beforeStill = runtime.getPerfStats().framesRendered;
+    for (let i = 0; i < 4; i += 1) {
+      clock.advanceTimers(COMPANION_STILL_FRAME_INTERVAL_MS);
+      clock.flushRaf(0);
+    }
+    expect(runtime.getPerfStats().framesRendered - beforeStill).toBeGreaterThanOrEqual(4);
+    expect(rigTimes.at(-1)! - rigTimes[0]!).toBeGreaterThan(0.8);
+
+    // 「부드럽게 움직이기」를 켜면 「가만히」에서도 예외 없이 60fps다.
+    runtime.setBehaviorPreferences({ actorSize: "auto", motionMode: "still", hideOnFullScreen: true, stillOnBattery: false, smoothMotion: true });
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().targetFps).toBe(COMPANION_ACTIVE_TARGET_FPS);
+    runtime.dispose();
+
+    // 6번: 보통 크기 콘솔은 비켜 설 빈자리가 있고, 최대화 콘솔은 빈자리가 없다.
+    const bounds = computeSafeRoamBounds(1600, 1200, "auto");
+    expect(hasClearKeepOutPosition(bounds, [{ left: 300, top: 200, right: 1200, bottom: 900, firm: true }], { x: 800, y: 600 })).toBe(true);
+    expect(hasClearKeepOutPosition(bounds, [{ left: -8, top: -8, right: 1608, bottom: 1208, firm: true }], { x: 800, y: 600 })).toBe(false);
   });
 });

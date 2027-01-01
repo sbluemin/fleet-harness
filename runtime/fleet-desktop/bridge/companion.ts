@@ -203,6 +203,10 @@ export interface CompanionStateSnapshot {
   readonly commodores?: readonly CompanionOutCommodore[];
   /** 바탕화면 오른쪽 끝에 켜 둔 패널. 닫혀 있으면 싣지 않는다. */
   readonly sidePanel?: CompanionSidePanelState;
+  /** 같은 모니터에 떠 있는 콘솔 창이 덮는 자리(작업 영역 기준 DIP). 꺼낸 사령관·단체방이 비켜 서거나 숨는 데 쓴다. */
+  readonly consoleObstacle?: CompanionBounds;
+  /** 바탕화면 플로우 팝업이 덮는 자리(작업 영역 기준 DIP). */
+  readonly flowObstacle?: CompanionBounds;
   /** 가운데에 플로우 팝업이 떠 있다. */
   readonly flowPopup?: true;
 }
@@ -234,6 +238,8 @@ export interface CompanionSidePanelShape {
   readonly talking?: CompanionSidePanelInput | null;
   /** 플로우 팝업을 사람이 닫았거나(`close`), 칩으로 다 돌아갔다(`gone`). */
   readonly flow?: "close" | "gone";
+  /** 바탕화면 플로우 팝업 카드의 자리(작업 영역 기준 DIP). */
+  readonly flowBounds?: CompanionBounds;
 }
 
 /** 왼쪽 칸에 패널 주인과의 대화를 세우라는 말. `seq`가 늘 때마다 한 번 따른다. */
@@ -497,6 +503,10 @@ export interface CompanionOverlayBootstrapData {
   readonly batteryStillActive?: boolean;
   readonly shortcut?: CompanionShortcutState;
   readonly commodores?: readonly CompanionOutCommodore[];
+  readonly sidePanel?: CompanionSidePanelState;
+  readonly consoleObstacle?: CompanionBounds;
+  readonly flowObstacle?: CompanionBounds;
+  readonly flowPopup?: true;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -719,8 +729,10 @@ function validateSidePanelShapeArgs(raw: unknown): CompanionSidePanelShape | nul
   if (!rects || (raw.close !== undefined && raw.close !== true) || (raw.gone !== undefined && raw.gone !== true)) return null;
   const owner = raw.owner === undefined ? undefined : validateSidePanelArgs(raw.owner);
   const talking = raw.talking === undefined || raw.talking === null ? raw.talking : validateSidePanelArgs(raw.talking);
-  if (owner === null || (talking === null && raw.talking !== null) || (raw.flow !== undefined && raw.flow !== "close" && raw.flow !== "gone")) return null;
-  return { rects, width: raw.width, ...(owner ? { owner } : {}), ...(talking !== undefined ? { talking } : {}), ...(raw.flow ? { flow: raw.flow } : {}), ...(raw.close ? { close: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+  const flowBoundsList = raw.flowBounds === undefined ? undefined : readShape([raw.flowBounds], 1);
+  if (owner === null || (talking === null && raw.talking !== null) || (raw.flow !== undefined && raw.flow !== "close" && raw.flow !== "gone") || flowBoundsList === null) return null;
+  const flowBounds = flowBoundsList?.[0];
+  return { rects, width: raw.width, ...(owner ? { owner } : {}), ...(talking !== undefined ? { talking } : {}), ...(raw.flow ? { flow: raw.flow } : {}), ...(flowBounds ? { flowBounds } : {}), ...(raw.close ? { close: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {

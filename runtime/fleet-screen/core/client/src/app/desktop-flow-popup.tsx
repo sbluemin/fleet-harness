@@ -168,6 +168,19 @@ function FlowPopup({ host, open, veiled, from, request }: {
   const left = Math.round((width - size.width) / 2);
   const top = Math.round((height - size.height) / 2);
 
+  useEffect(() => {
+    if (!open || size.width <= 0 || size.height <= 0) return;
+    host.onSidePanel?.({
+      ...SHAPE,
+      flowBounds: {
+        x: Math.max(0, Math.round(left * zoom)),
+        y: Math.max(0, Math.round(top * zoom)),
+        width: Math.max(1, Math.round(size.width * zoom)),
+        height: Math.max(1, Math.round(size.height * zoom)),
+      },
+    });
+  }, [host, left, open, size.height, size.width, top, zoom]);
+
   return (
     <ConversationPresenceSurface.Provider value={open ? "flow" : null}>
       {open ? <div className="desktop-flow-out" data-testid="desktop-flow-out" onPointerDown={(event) => event.preventDefault()} onClick={close} /> : null}

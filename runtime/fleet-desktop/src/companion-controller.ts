@@ -75,6 +75,13 @@ import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionDisplayRef, CompanionStateStore } from "./desktop-state.js";
 import { chatHitBounds, containsBounds, growBounds, NO_CHAT_OVERFLOW, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
+import {
+  bindConsoleObstacleWatch,
+  pickFreeCommodorePosition,
+  resolveConsoleObstacle,
+  resolveFlowObstacle,
+  sameOptionalBounds,
+} from "./companion-commodore-avoidance.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
@@ -764,7 +771,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let sideTalking: string | null = null;
   /** 가운데에 뜬 플로우. 말하는 상태와 따로라 두 칸이 그대로 남는다. */
   let flowPopup = false;
+  let flowBounds: CompanionBounds | null = null;
   let flowPopupGoneTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastConsoleObstacle: CompanionBounds | null = null;
+  let stopConsoleObstacleWatch: (() => void) | null = null;
   let chatPlanning = false;
   /** 닫히는 중이다. 제독이 떠난 뒤에 창을 거둔다. */
   let chatClosing: { readonly connectionId: string | null; readonly releases: boolean } | null = null;
@@ -1182,12 +1192,33 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     connectionId, commodoreId, position, ...(flight ? { flight } : {}), ...(away ? { away: true as const } : {}), ...(unread ? { unread: true as const } : {}),
   }));
 
+  const currentConsoleObstacle = (): CompanionBounds | null =>
+    resolveConsoleObstacle(screen?.console, workArea, {
+      talkForm: talk.form,
+      mainWindowVisible,
+      mainWindowMinimized,
+      quitting,
+    });
+  const currentFlowObstacle = (): CompanionBounds | null =>
+    resolveFlowObstacle(flowPopup, flowBounds, workArea);
+  const syncConsoleObstacle = (): void => {
+    const next = currentConsoleObstacle();
+    if (sameOptionalBounds(lastConsoleObstacle, next)) return;
+    lastConsoleObstacle = next;
+    if (outCommodores.size > 0 && overlayVisible && !quitting && !disposed) emitStateChanged();
+  };
+
   const currentState = (): CompanionStateSnapshot => {
     const commodores = commodoreStates();
+    const consoleObstacle = currentConsoleObstacle();
+    const flowObstacle = currentFlowObstacle();
+    lastConsoleObstacle = consoleObstacle;
     return {
       ...(commodores.length > 0 ? { commodores } : {}),
       ...(sidePanel ? { sidePanel: { ...sidePanel, left: workArea.width - sidePanelWidth } }
         : sidePanelLeaving > 0 ? { sidePanel: { left: workArea.width - sidePanelLeaving, closing: true as const } } : {}),
+      ...(consoleObstacle ? { consoleObstacle } : {}),
+      ...(flowObstacle ? { flowObstacle } : {}),
       ...(flowPopup ? { flowPopup: true as const } : {}),
       enabled,
       overlayVisible: !snoozed && !hiddenByWorld && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
@@ -1920,6 +1951,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const stopChat = (): void => {
+    stopConsoleObstacleWatch?.();
+    stopConsoleObstacleWatch = null;
+    lastConsoleObstacle = null;
     resetAvatar();
     leaveDeck = null;
     chatPresentPending = false;
@@ -2334,11 +2368,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const dropFlowPopup = (): void => {
     clearFlowPopupGone();
     flowPopup = false;
+    flowBounds = null;
   };
 
   const finishFlowPopupClose = (): void => {
     if (flowPopupGoneTimer === null) return;
     clearFlowPopupGone();
+    flowBounds = null;
     emitChatTargetChanged();
     settlePanel();
   };
@@ -2674,6 +2710,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const { x, y } = bound.panel.getBounds();
       if (platform === "darwin" && talk.form === "deck" && (x !== workArea.x || y !== workArea.y)) placeDeck();
       else applyChatHits();
+    });
+    stopConsoleObstacleWatch?.();
+    stopConsoleObstacleWatch = bindConsoleObstacleWatch(bound.console, () => {
+      if (screen !== bound || quitting || disposed) return;
+      syncConsoleObstacle();
     });
     for (const created of [bound.console, bound.panel]) {
       // 파일 선택 등 창에 딸린 시트(macOS)나 부모를 비활성화하는 모달은 외부 전환이 아니다.
@@ -3109,12 +3150,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitStateChanged();
   };
 
-  /** 아무도 처음 서지 않은 자리. 다 찼으면 첫 자리를 다시 쓴다. */
+  /** 아무도 처음 서지 않은 자리. 콘솔 창과 겹치지 않는 자리를 우선 고르고, 다 찼으면 첫 자리를 다시 쓴다. */
   const freeCommodorePosition = (): CompanionSavedPosition => {
     const taken = [...outCommodores.values()].map(({ position }) => position);
     if (lastAdmiralAnchor) taken.push({ xRatio: lastAdmiralAnchor.x / workArea.width, yRatio: lastAdmiralAnchor.y / workArea.height });
-    return COMMODORE_SLOTS.find((slot) => !taken.some((at) => Math.abs(at.xRatio - slot.xRatio) < 0.06 && Math.abs(at.yRatio - slot.yRatio) < 0.1))
-      ?? COMMODORE_SLOTS[0]!;
+    return pickFreeCommodorePosition(COMMODORE_SLOTS, taken, workArea, currentConsoleObstacle());
   };
 
   /** 바탕화면에 설 이가 없으면 창을 거둔다. 꺼낸 사령관이 있으면 창은 남고 제독만 내려간다. */
@@ -3318,6 +3358,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
       const commodores = commodoreStates();
+      const consoleObstacle = currentConsoleObstacle();
+      const flowObstacle = currentFlowObstacle();
+      lastConsoleObstacle = consoleObstacle;
       const visible = enabled && !snoozed && !hiddenByWorld && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
       return {
         schemaVersion: 1,
@@ -3345,6 +3388,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         batteryStillActive: isBatteryStillActive(),
         shortcut: currentShortcutState(),
         ...(commodores.length > 0 ? { commodores } : {}),
+        ...(sidePanel ? { sidePanel: { ...sidePanel, left: workArea.width - sidePanelWidth } }
+          : sidePanelLeaving > 0 ? { sidePanel: { left: workArea.width - sidePanelLeaving, closing: true as const } } : {}),
+        ...(consoleObstacle ? { consoleObstacle } : {}),
+        ...(flowObstacle ? { flowObstacle } : {}),
+        ...(flowPopup ? { flowPopup: true as const } : {}),
       };
     },
 
@@ -3865,10 +3913,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setSidePanel({ rects, width, close, gone, owner, talking, flow }: CompanionSidePanelShape): { readonly ok: true } {
+    setSidePanel({ rects, width, close, gone, owner, talking, flow, flowBounds: nextFlowBounds }: CompanionSidePanelShape): { readonly ok: true } {
       if (flow) {
         if (flow === "close") closeFlowPopup();
         else finishFlowPopupClose();
+        return { ok: true };
+      }
+      if (nextFlowBounds) {
+        if (flowPopup && !sameOptionalBounds(flowBounds, nextFlowBounds)) {
+          flowBounds = nextFlowBounds;
+          if (outCommodores.size > 0) emitStateChanged();
+        }
         return { ok: true };
       }
       if (talking !== undefined) {

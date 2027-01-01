@@ -95,6 +95,8 @@ export interface CompanionSidePanelShape {
   readonly talking?: SidePanelPerson | null;
   /** 플로우 팝업을 사람이 닫았거나, 칩으로 다 돌아갔다. */
   readonly flow?: "close" | "gone";
+  /** 바탕화면 플로우 팝업 카드의 자리(작업 영역 기준 DIP). */
+  readonly flowBounds?: CompanionBounds;
 }
 
 interface SidePanelPerson {

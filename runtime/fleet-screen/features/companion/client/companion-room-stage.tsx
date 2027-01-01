@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import type { CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 
 import "../../character/portrait/mongle-avatar.css";
@@ -51,7 +52,10 @@ export interface CompanionRoomHit {
 }
 
 export type CompanionRoomMountState = Pick<CompanionOverlayMountState,
-  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition">;
+  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition"> & {
+  /** 같은 모니터에서 가리면 안 되는 콘솔·플로우 영역(작업 영역 기준 DIP). */
+  readonly obstacles?: readonly CompanionBounds[] | undefined;
+};
 
 export interface CompanionRoomMountOptions {
   readonly feeds: CommodoreFeeds;
@@ -75,6 +79,76 @@ interface StageHandle {
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(Math.max(min, max), value));
+const OBSTACLE_GAP_PX = 8;
+
+interface RoomZone {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+const inRoomZone = (zone: RoomZone, point: Point): boolean =>
+  point.x > zone.minX && point.x < zone.maxX && point.y > zone.minY && point.y < zone.maxY;
+
+/** 옆 패널과 콘솔·플로우 영역을 피한 자리. 같은 모니터에 비켜 설 빈자리가 없으면 `covered: true`다. */
+function placeRoomAvoidingObstacles(
+  home: Point,
+  workArea: Pick<CompanionWorkArea, "width" | "height">,
+  size: number,
+  foot: number,
+  sidePanel: CompanionRoomMountState["sidePanel"],
+  obstacles: readonly CompanionBounds[] | undefined,
+): { readonly at: Point; readonly covered: boolean } {
+  const minX = size / 2 + EDGE_PX;
+  const maxX = Math.max(minX, workArea.width - size / 2 - EDGE_PX);
+  const minY = size - foot + EDGE_PX;
+  const maxY = Math.max(minY, workArea.height - foot - EDGE_PX);
+  const zones: RoomZone[] = [];
+  if (sidePanel) {
+    zones.push({
+      minX: sidePanel.left - PANEL_GAP_PX - size / 2,
+      maxX: Number.POSITIVE_INFINITY,
+      minY: Number.NEGATIVE_INFINITY,
+      maxY: Number.POSITIVE_INFINITY,
+    });
+  }
+  for (const rect of obstacles ?? []) {
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    zones.push({
+      minX: rect.x - OBSTACLE_GAP_PX - size / 2,
+      maxX: rect.x + rect.width + OBSTACLE_GAP_PX + size / 2,
+      minY: rect.y - OBSTACLE_GAP_PX - foot,
+      maxY: rect.y + rect.height + OBSTACLE_GAP_PX + (size - foot),
+    });
+  }
+  if (zones.length === 0 || !zones.some((zone) => inRoomZone(zone, home))) {
+    return { at: home, covered: false };
+  }
+  const xs = new Set([home.x, minX, maxX]);
+  const ys = new Set([home.y, minY, maxY]);
+  for (const zone of zones) {
+    if (zone.minX >= minX && zone.minX <= maxX) xs.add(zone.minX);
+    if (zone.maxX >= minX && zone.maxX <= maxX) xs.add(zone.maxX);
+    if (zone.minY >= minY && zone.minY <= maxY) ys.add(zone.minY);
+    if (zone.maxY >= minY && zone.maxY <= maxY) ys.add(zone.maxY);
+  }
+  let best: Point | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const x of xs) {
+    for (const y of ys) {
+      const candidate = { x, y };
+      if (zones.some((zone) => inRoomZone(zone, candidate))) continue;
+      const dist = Math.hypot(x - home.x, y - home.y);
+      if (dist < bestDist) {
+        best = candidate;
+        bestDist = dist;
+      }
+    }
+  }
+  if (best) return { at: best, covered: false };
+  return { at: home, covered: true };
+}
 
 /** 바탕화면에 꺼낸 단체방. 몸은 없고 사이드바의 겹친 얼굴이 그대로 선다. 커서와 메뉴, 오가는 움직임은 사령관의 것과 같다. */
 function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onReturn, onGone, onHitChange, callbacks, ...state }: CompanionRoomMountState & CompanionRoomMountOptions & {
@@ -108,20 +182,27 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
     y: clamp(y, size - foot + EDGE_PX, workArea.height - foot - EDGE_PX),
   });
   const home = inArea(drag ?? { x: position.xRatio * workArea.width, y: position.yRatio * workArea.height });
-  // 켜 둔 패널이 덮는 자리면 비켜서고, 걷히면 돌아온다.
-  const edge = sidePanel ? sidePanel.left - PANEL_GAP_PX - size / 2 : Infinity;
-  const at = drag ? home : inArea({ x: Math.min(home.x, edge), y: home.y });
+  // 켜 둔 패널·콘솔·플로우가 덮는 자리면 비켜서고, 걷히면 돌아온다. 빈자리가 없으면 임시로 숨긴다.
+  const placed = drag
+    ? { at: home, covered: false }
+    : placeRoomAvoidingObstacles(home, workArea, size, foot, sidePanel, state.obstacles);
+  const at = placed.at;
+  const hidden = placed.covered && !flying && drag === null;
   const anchor = useMemo<CompanionAnchorPoint>(() => ({ x: Math.round(at.x), y: Math.round(at.y), actorSize }), [actorSize, at.x, at.y]);
   const toCss = (typeof window === "undefined" ? workArea.width : window.innerWidth) / workArea.width;
 
-  const latest = useRef({ anchor, at, workArea, size, foot, toCss, flight, flying, menuOpen: false, dragging: false, callbacks, onHitChange, onGone });
-  latest.current = { anchor, at, workArea, size, foot, toCss, flight, flying, menuOpen: menu !== null, dragging: drag !== null, callbacks, onHitChange, onGone };
+  const latest = useRef({ anchor, at, workArea, size, foot, toCss, flight, flying, hidden, menuOpen: false, dragging: false, callbacks, onHitChange, onGone });
+  latest.current = { anchor, at, workArea, size, foot, toCss, flight, flying, hidden, menuOpen: menu !== null, dragging: drag !== null, callbacks, onHitChange, onGone };
 
-  // 창 모양과 옆에 선 이들이 이 자리를 본다. 옮겨 가는 동안에는 갈 길까지 알린다.
-  const drawn = look !== null;
+  // 창 모양과 옆에 선 이들이 이 자리를 본다. 숨어 있거나 아직 그려지지 않았으면 비워 클릭을 통과시킨다.
+  const drawn = look !== null && !hidden;
   const stood = useRef<Point | null>(null);
   useLayoutEffect(() => {
-    if (!drawn) return undefined;
+    if (!drawn) {
+      stood.current = null;
+      latest.current.onHitChange(null);
+      return undefined;
+    }
     const hit = (point: Point, bound?: Point): void => latest.current.onHitChange({ hitX: point.x, hitY: point.y, hitRadius: size / 2, ...(bound ? { bound } : {}) });
     const from = stood.current;
     const next = { x: at.x, y: at.y };
@@ -135,6 +216,13 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
     return () => window.clearTimeout(timer);
   }, [at.x, at.y, drag, drawn, size, still]);
   useEffect(() => () => latest.current.onHitChange(null), []);
+
+  useEffect(() => {
+    if (!hidden) return;
+    setMenu(null);
+    setHovered(false);
+    tracker.current?.close(true);
+  }, [hidden]);
 
   const refresh = useRef<() => void>(() => undefined);
   useEffect(() => {
@@ -150,7 +238,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   const passes = useRef(true);
   const settlePointer = useRef<() => void>(() => undefined);
   settlePointer.current = () => {
-    const next = !(over.current || latest.current.dragging || latest.current.menuOpen);
+    const next = latest.current.hidden || !(over.current || latest.current.dragging || latest.current.menuOpen);
     if (next === passes.current) return;
     passes.current = next;
     latest.current.callbacks.onPointerPassthroughChange?.(next);
@@ -158,7 +246,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   const lastPoint = useRef<Point | null>(null);
   // 커서 밑에서 사라진 팝오버는 떠났다고 알리지 않는다. 그대로 두면 커서가 쉬는 동안에도 뒤 창의 클릭을 막는다.
   useLayoutEffect(() => {
-    over.current = isOverHitTarget(surfaceRef.current, lastPoint.current, latest.current.workArea);
+    over.current = !latest.current.hidden && isOverHitTarget(surfaceRef.current, lastPoint.current, latest.current.workArea);
     settlePointer.current();
   });
 
@@ -166,6 +254,13 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   see.current = (point, pressed) => {
     const area = latest.current.workArea;
     lastPoint.current = point;
+    if (latest.current.hidden) {
+      over.current = false;
+      setHovered(false);
+      tracker.current?.leave();
+      settlePointer.current();
+      return;
+    }
     const onBody = point !== null && !latest.current.flying && isOverHitTarget(surfaceRef.current, point, area, ".companion-room-body");
     over.current = onBody || isOverHitTarget(surfaceRef.current, point, area);
     setHovered(onBody);
@@ -365,7 +460,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   }, [drawn, flight?.seq, flight?.way]);
 
   const faces = useMemo(() => new Map(look?.faces.map((face) => [face.id, { ...face, outfit: face.outfit && portraitOutfit(face.outfit) }])), [look]);
-  if (!look) return null;
+  if (!look || hidden) return null;
   // 「가만히」와 배터리 멈춤은 걷기만 멈춘다. 얼굴은 꺼낸 사령관처럼 계속 숨 쉬고 눈을 깜빡인다.
   const resting = still || state.paused === true;
   const mark = computeOverlayMarkerLayout({

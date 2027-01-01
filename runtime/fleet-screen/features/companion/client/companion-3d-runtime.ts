@@ -70,6 +70,9 @@ const CAMERA_POS_Z = 12.2;
 const INITIAL_ROAM_DELAY_MS = 900;
 const MAX_DPR = 2;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
+/** 「가만히」·배터리 정지 유휴의 목표 장수. 숨쉬기와 눈 깜빡임은 남기고 그리는 횟수를 낮춘다. */
+export const COMPANION_STILL_TARGET_FPS = 4;
+export const COMPANION_STILL_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_STILL_TARGET_FPS);
 export const COMPANION_IDLE_TARGET_FPS = 12;
 export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
 export const COMPANION_CALM_TARGET_FPS = 20;
@@ -81,6 +84,25 @@ const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
 const THROTTLED_WAKE_MIN_RATIO = 0.50;
 const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
 const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
+/** `actor-motion.ts`의 눈 깜빡임 주기(4.4s)와 정점(0.95)에 맞춰 「가만히」에서도 깜빡임을 놓치지 않는다. */
+const BLINK_PERIOD_SEC = 4.4;
+const BLINK_PEAK_OFFSET_SEC = 0.95 * BLINK_PERIOD_SEC;
+const BLINK_PHASE_STEP = 1.73;
+const BLINK_SNAP_MIN_MS = 30;
+
+/** 「가만히」 유휴에서 다음 장까지의 간격(ms). 눈 깜빡임 정점이 간격 안에 들면 그 시각에 맞춘다. */
+export function resolveCompanionStillIntervalMs(elapsedSec: number, baseId: number): number {
+  const t = elapsedSec + baseId * BLINK_PHASE_STEP;
+  const phase = ((t % BLINK_PERIOD_SEC) + BLINK_PERIOD_SEC) % BLINK_PERIOD_SEC;
+  const toPeakSec = phase < BLINK_PEAK_OFFSET_SEC
+    ? BLINK_PEAK_OFFSET_SEC - phase
+    : BLINK_PERIOD_SEC - phase + BLINK_PEAK_OFFSET_SEC;
+  const toPeakMs = Math.round(toPeakSec * 1000);
+  if (toPeakMs >= BLINK_SNAP_MIN_MS && toPeakMs <= COMPANION_STILL_FRAME_INTERVAL_MS - BLINK_SNAP_MIN_MS) {
+    return toPeakMs;
+  }
+  return COMPANION_STILL_FRAME_INTERVAL_MS;
+}
 /** 앞서 그려 두는 길이. 끊기지 않고 이어질수록 길게 잡는다. */
 const TAPE_LENGTHS_MS = [8_000, 20_000, 40_000] as const;
 /** 앞서 그려 둔 그림이 차지할 수 있는 크기. 큰 제독은 길이를 줄여 지킨다. */
@@ -436,8 +458,8 @@ function createThreeCompanionRendererAdapter(
     viewportW = Math.max(120, Math.round(width));
     viewportH = Math.max(120, Math.round(height));
     displayDpr = Math.max(1, Math.min(MAX_DPR, Number.isFinite(dpr) && dpr > 0 ? dpr : 1));
-    // 리그는 셰이더 안에서 윤곽을 그려 MSAA가 듣지 않는다. 배율이 낮은 화면에서는 두 배로 그려 줄인다.
-    renderer.setPixelRatio(displayDpr < 2 ? displayDpr * 2 : displayDpr);
+    // 리그는 셰이더 안에서 윤곽을 그려 MSAA가 듣지 않는다. 배율이 낮은 화면에서는 두 배로 그리되 MAX_DPR을 넘기지 않는다.
+    renderer.setPixelRatio(Math.min(MAX_DPR, displayDpr < 2 ? displayDpr * 2 : displayDpr));
     camera.aspect = viewportW / viewportH;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
@@ -503,6 +525,8 @@ function createThreeCompanionRendererAdapter(
       }
       syncRig(pose, resolveCompanionActorScale(safeH, pose.actorSizePx));
       camera.updateMatrixWorld();
+      frameCamera.updateProjectionMatrix();
+      frameCamera.updateMatrixWorld();
       const compileFn = (renderer as { compileAsync?: (s: Scene, c: PerspectiveCamera) => Promise<unknown> }).compileAsync;
       if (typeof compileFn !== "function") {
         compileAsyncDone = true;
@@ -513,6 +537,8 @@ function createThreeCompanionRendererAdapter(
       let task: Promise<unknown>;
       try {
         task = Promise.resolve(compileFn.call(renderer, scene, frameCamera));
+        // 콘솔이 열려 아직 그리지 않는 동안에도 GPU 프로세스가 곧바로 셰이더 컴파일을 시작하게 명령 버퍼를 비운다.
+        gl?.flush?.();
       } catch {
         renderer.setRenderTarget(prevTarget);
         compileAsyncDone = true;
@@ -832,9 +858,27 @@ export function createCompanion3dRuntime(
     while (shown[0]!.at < frame.at - TAPE_HISTORY_MS) shown.shift();
   };
 
+  /** 「가만히」·배터리 정지 중 순수 유휴(일하거나 부르지 않음)인가. 숨쉬기와 눈 깜빡임만 남기고 저빈도로 그린다. */
+  const isStillIdlePose = (pose: CompanionActorPoseState | null): boolean =>
+    pose !== null
+    && simulation.getBehaviorPreferences().motionMode === "still"
+    && pose.spec.state === "idle"
+    && !pose.spec.needsAttention
+    && pose.spec.admiralStarState !== "working"
+    && pose.behaviorKind === "idle";
+
+  const idleIntervalFor = (pose: CompanionActorPoseState | null, atSec: number): number =>
+    isStillIdlePose(pose)
+      ? resolveCompanionStillIntervalMs(atSec, pose!.spec.baseId)
+      : COMPANION_IDLE_FRAME_INTERVAL_MS;
+
   /** `from` 다음 한 장을 그린다. 시뮬레이션은 `from`의 상태여야 한다. */
   const recordFrame = (from: TapeFrame, wallOffsetMs: number): TapeFrame => {
-    const interval = from.high ? COMPANION_ACTIVE_FRAME_INTERVAL_MS : from.calm ? COMPANION_CALM_FRAME_INTERVAL_MS : COMPANION_IDLE_FRAME_INTERVAL_MS;
+    const interval = from.high
+      ? COMPANION_ACTIVE_FRAME_INTERVAL_MS
+      : from.calm
+        ? COMPANION_CALM_FRAME_INTERVAL_MS
+        : idleIntervalFor(from.pose, from.elapsedSec);
     const at = from.at + interval;
     const elapsed = from.elapsedSec + interval / 1000;
     let roamInMs = from.roamInMs === null ? null : from.roamInMs - interval;
@@ -1249,6 +1293,7 @@ export function createCompanion3dRuntime(
     intervalMs: number,
     referenceNowMs?: number,
     afterRender = true,
+    alignGrid = false,
   ): void => {
     if (!isEffectivelyVisible()) {
       stopRaf();
@@ -1280,7 +1325,10 @@ export function createCompanion3dRuntime(
         renderBaseMs + intervalMs,
         currentMs + IDLE_FRAME_GATE_TOLERANCE_MS,
       );
-    if (
+    if (alignGrid) {
+      // 여러 캐릭터가 「가만히」에서 같은 시각 격자로 깨어나 한 번의 컴포지터 커밋을 공유한다.
+      nextWakeDeadlineMs = Math.ceil(minAdvanceTarget / intervalMs) * intervalMs;
+    } else if (
       nextWakeDeadlineMs <= 0
       || lastWakeIntervalMs !== intervalMs
       || currentMs - nextWakeDeadlineMs > intervalMs * 2
@@ -1362,17 +1410,21 @@ export function createCompanion3dRuntime(
     const idleNow = !highRateNow && !calmNow;
 
     if (!smooth && idleNow && framesRendered > 0 && lastRenderAt > 0) {
+      const currentPose = simulation.getPose();
+      const idleIntervalMs = lastWakeIntervalMs > 0 && isStillIdlePose(currentPose)
+        ? lastWakeIntervalMs
+        : idleIntervalFor(currentPose, elapsedSec);
       const sinceFrameMs = sampleMs - lastRenderAt;
       const sinceWallMs = lastRenderWallAt > 0 ? wallNowMs - lastRenderWallAt : sinceFrameMs;
       const sinceLastRenderMs = fromThrottledTimer ? Math.max(sinceFrameMs, sinceWallMs) : sinceFrameMs;
       const minGateMs = fromThrottledTimer
-        ? COMPANION_IDLE_FRAME_INTERVAL_MS * THROTTLED_WAKE_MIN_RATIO
-        : COMPANION_IDLE_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS;
+        ? idleIntervalMs * THROTTLED_WAKE_MIN_RATIO
+        : idleIntervalMs - IDLE_FRAME_GATE_TOLERANCE_MS;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < minGateMs) {
         idleThrottled = true;
         renderState = "idle-animating";
         ensureIdleRoamTimerScheduled();
-        scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs, false);
+        scheduleThrottledWake(idleIntervalMs, sampleMs, false, isStillIdlePose(currentPose) && idleIntervalMs === COMPANION_STILL_FRAME_INTERVAL_MS);
         return;
       }
     }
@@ -1413,9 +1465,11 @@ export function createCompanion3dRuntime(
       nextWakeDeadlineMs = 0;
       lastWakeIntervalMs = 0;
     }
-    const dtSec = lastTickMs > 0 ? Math.max(0, Math.min(0.1, (sampleMs - lastTickMs) / 1000)) : 0;
+    const rawDtSec = lastTickMs > 0 ? Math.max(0, (sampleMs - lastTickMs) / 1000) : 0;
+    const dtSec = Math.min(0.1, rawDtSec);
     lastTickMs = sampleMs;
-    elapsedSec += dtSec;
+    // 「가만히」(250ms 간격)에서도 숨쉬기와 눈 깜빡임이 실제 속도로 흐르도록 시계 상한을 0.5초로 둔다.
+    elapsedSec += Math.min(0.5, rawDtSec);
 
     const stepped = dtSec > 0 && (simulation.hasActiveMotion() || simulation.hasCalmMotion()) && simulation.step(dtSec);
     const updateHit = stepped || dirty;
@@ -1472,7 +1526,12 @@ export function createCompanion3dRuntime(
       renderState = "idle-animating";
       ensureIdleRoamTimerScheduled();
       if (smooth) ensureFrameScheduled();
-      else scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs);
+      else {
+        const currentPose = simulation.getPose();
+        const stillIdle = isStillIdlePose(currentPose);
+        const idleIntervalMs = idleIntervalFor(currentPose, elapsedSec);
+        scheduleThrottledWake(idleIntervalMs, sampleMs, true, stillIdle && idleIntervalMs === COMPANION_STILL_FRAME_INTERVAL_MS);
+      }
     } else {
       idleThrottled = false;
       nextWakeDeadlineMs = 0;
@@ -1619,7 +1678,7 @@ export function createCompanion3dRuntime(
           : renderState === "calm-motion"
             ? COMPANION_CALM_TARGET_FPS
             : idleThrottled
-              ? COMPANION_IDLE_TARGET_FPS
+              ? (isStillIdlePose(simulation.getPose()) ? COMPANION_STILL_TARGET_FPS : COMPANION_IDLE_TARGET_FPS)
               : COMPANION_ACTIVE_TARGET_FPS;
 
     return {
@@ -1666,7 +1725,8 @@ export function createCompanion3dRuntime(
         hasStartedFirstRoam = false;
         clearRoamTimer();
         setPassthrough(true);
-      } else if (!compileAsyncStarted && isEffectivelyVisible()) {
+      } else if (!compileAsyncStarted && !paused && !contextLost) {
+        // 콘솔 창이 열려 제독이 아직 화면에 나오기 전에도 셰이더를 미리 엮어 첫 닫기 지연을 없앤다.
         triggerCompileAsyncPrewarm();
       }
       dirty = true;

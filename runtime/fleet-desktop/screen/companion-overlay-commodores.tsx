@@ -3,13 +3,16 @@ import { sanitizeAvatarFuzz, type CompanionAppearanceInvalidationKind } from "@f
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import {
+  computeSafeRoamBounds,
   createCommodoreFeeds,
+  hasClearKeepOutPosition,
   mountCompanionOverlay,
   mountCompanionRoom,
   type CompanionBehaviorPreferences,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
   type CompanionHostTransport,
+  type CompanionKeepOutRect,
   type CompanionOverlayMountHandle,
   type CompanionSavedPosition,
   type CompanionWorkArea,
@@ -46,6 +49,7 @@ interface Member {
 
 const keyOf = ({ connectionId, commodoreId }: CompanionCommodoreRef): string => `${connectionId}/${commodoreId}`;
 const SETTINGS_PATH = "/api/v1/settings/global";
+const OBSTACLE_GAP_PX = 8;
 
 /**
  * 바탕화면에 꺼낸 사령관과 단체방들. 사령관은 제독과 같은 무대를 하나씩 세우고, 단체방은 겹친 얼굴로 세운다. 빈자리의 클릭은 받지 않는다.
@@ -81,6 +85,8 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   let target: CompanionChatTargetChangedPayload | null = null;
   let avatarFuzz: number | undefined;
   let sidePanel = bootstrap.sidePanel ?? null;
+  let consoleObstacle: CompanionBounds | null = bootstrap.consoleObstacle ?? null;
+  let flowObstacle: CompanionBounds | null = bootstrap.flowObstacle ?? null;
   let disposed = false;
 
   /** 솜결은 이 기기의 표시 설정이라 제독처럼 늘 집 서버에서 읽는다. */
@@ -124,14 +130,63 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     connections.length > 0 && !connections.some(({ id }) => connectionId === id || isMachineConnectionOf(connectionId, id));
 
   /** 켜 둔 옆 패널이 덮는 자리. 그 밑에 선 이는 비켜선다. 몸보다 넓은 칩이 닿지 않을 만큼 틈을 둔다. */
-  const panelZone = () => sidePanel ? [{ left: sidePanel.left - 8, right: shared.workArea.width, top: 0, bottom: shared.workArea.height, firm: true }] : [];
+  const panelZone = (): readonly CompanionKeepOutRect[] =>
+    sidePanel ? [{ left: sidePanel.left - OBSTACLE_GAP_PX, right: shared.workArea.width, top: 0, bottom: shared.workArea.height, firm: true }] : [];
+  /** 같은 모니터의 콘솔 창과 플로우 팝업. 겹친 캐릭터만 비켜 서고, 빈자리가 없으면 임시로 숨긴다. */
+  const obstacles = (): readonly CompanionBounds[] => [
+    ...(consoleObstacle ? [consoleObstacle] : []),
+    ...(flowObstacle ? [flowObstacle] : []),
+  ];
+  const obstacleZones = (): readonly CompanionKeepOutRect[] =>
+    obstacles().map((rect) => ({
+      left: rect.x - OBSTACLE_GAP_PX,
+      top: rect.y - OBSTACLE_GAP_PX,
+      right: rect.x + rect.width + OBSTACLE_GAP_PX,
+      bottom: rect.y + rect.height + OBSTACLE_GAP_PX,
+      firm: true,
+    }));
+  const avoidKeyOf = (): string =>
+    obstacles().map(({ x, y, width, height }) => `${x},${y},${width},${height}`).join(";");
+  const isCommodoreCovered = (out: CompanionOutCommodore, standing: { readonly x: number; readonly y: number } | null): boolean => {
+    const zones = obstacleZones();
+    if (zones.length === 0) return false;
+    const bounds = computeSafeRoamBounds(shared.workArea.width, shared.workArea.height, shared.behaviorPreferences?.actorSize);
+    const from = standing ?? {
+      x: out.position.xRatio * shared.workArea.width,
+      y: out.position.yRatio * shared.workArea.height,
+    };
+    return !hasClearKeepOutPosition(bounds, zones, from);
+  };
   const panelOf = (key: string | null) => sidePanel && { left: sidePanel.left, own: !sidePanel.closing && (sidePanel.commodore ? keyOf(sidePanel.commodore) : null) === key };
 
   const present = (member: Member): void => {
     const { talk, destination, ...quick } = talkOf(keyOf(member.ref));
     // 몸이 그려진 뒤에야 사이드바의 자리에 세울 수 있다. 그전에는 바탕화면의 자리가 비치지 않게 숨긴다.
     const flight = member.hit ? member.out.flight ?? null : null;
-    member.mount.update({ sidePanel: panelOf(keyOf(member.ref)), talk, destination: flight ? "chat" : destination, ...quick, flight, offline: isOffline(member.ref), unread: member.out.unread === true });
+    const currentObstacles = obstacles();
+    const isRoom = companionRoomId(member.ref.commodoreId) !== null;
+    if (isRoom) {
+      member.mount.update({
+        sidePanel: panelOf(keyOf(member.ref)),
+        obstacles: currentObstacles,
+        flight,
+        offline: isOffline(member.ref),
+        unread: member.out.unread === true,
+      } as Parameters<typeof member.mount.update>[0]);
+    } else {
+      const covered = isCommodoreCovered(member.out, member.mount.getStandingPoint());
+      member.mount.update({
+        sidePanel: panelOf(keyOf(member.ref)),
+        avoidKey: avoidKeyOf(),
+        onDeck: covered && !flight,
+        talk,
+        destination: flight ? "chat" : destination,
+        ...quick,
+        flight,
+        offline: isOffline(member.ref),
+        unread: member.out.unread === true,
+      });
+    }
     const hides = member.out.flight?.way === "out" && !member.hit;
     if (hides) member.host.style.opacity = "0";
     else if (member.host.style.opacity !== "") {
@@ -184,6 +239,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       const mount = mountCompanionRoom(element, {
         ...shared,
         sidePanel: panelOf(key),
+        obstacles: obstacles(),
         initialPosition: out.position,
         offline: isOffline(ref),
         unread: out.unread === true,
@@ -200,14 +256,17 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       members.set(key, { ref, host: element, mount, out, hit: null });
       return;
     }
+    const covered = isCommodoreCovered(out, null);
     const mount = mountCompanionOverlay(element, {
       homeConnectionId,
       connections,
       ...shared,
       visible: true,
+      onDeck: covered && !out.flight,
       talk,
       destination,
       sidePanel: panelOf(key),
+      avoidKey: avoidKeyOf(),
       initialPosition: out.position,
       pointerTarget: "actor",
       offline: isOffline(ref),
@@ -220,7 +279,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
         onReturn: sendBack,
         onGone: sendBack,
       },
-      roamConfig: { keepOut: () => [...othersOf(key), ...panelZone()], keepOutWalksOnly: true, glideFromFirm: true },
+      roamConfig: { keepOut: () => [...othersOf(key), ...panelZone(), ...obstacleZones()], keepOutWalksOnly: true, glideFromFirm: true },
       onActorHitChange: onHit,
       callbacks: {
         ...callbacks,
@@ -271,6 +330,8 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       if (typeof payload.paused === "boolean" && payload.paused !== shared.paused) this.update({ paused: payload.paused });
       if (payload.preferences) this.update({ behaviorPreferences: payload.preferences, batteryStillActive: payload.batteryStillActive === true });
       sidePanel = payload.sidePanel ?? null;
+      consoleObstacle = payload.consoleObstacle ?? null;
+      flowObstacle = payload.flowObstacle ?? null;
       follow(payload.commodores ?? []);
     },
     followTalk(payload: CompanionChatTargetChangedPayload): void {
@@ -279,7 +340,10 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     },
     update(patch: Partial<CrewState>): void {
       shared = { ...shared, ...patch };
-      for (const { mount } of members.values()) mount.update(patch);
+      for (const member of members.values()) {
+        member.mount.update(patch);
+        if (patch.workArea || patch.behaviorPreferences) present(member);
+      }
     },
     invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void {
       if (kind === "avatarFuzz") void readFuzz();
