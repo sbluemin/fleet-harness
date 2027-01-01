@@ -164,6 +164,8 @@ export interface MongleActorRig {
     readonly groundSlopeZ?: number | undefined;
     /** 하던 몸짓과 강조를 걷고 선 자세로 돌아온 만큼(`0..1`). 넘기는 동안 넘기기 직전의 자세에서 이어진다. */
     readonly stand?: number | undefined;
+    /** 0보다 크면 정지 유휴가 이 길이(초)로 매끄럽게 되풀이되도록 박자를 맞춘다. */
+    readonly loopSec?: number | undefined;
   }): void;
   /** 외곽 아웃라인(호버·근접·선택) 페이드 전환이 아직 진행 중인지 반환한다(컴패니언 온디맨드 rAF 제어용). */
   isHoverTransitioning(): boolean;
@@ -296,6 +298,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     moveSpeed: number;
     jumpVel: number;
     hatBounce: number;
+    loopSec: number;
   } = {
     isStarlight,
     isQuaker,
@@ -304,6 +307,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     moveSpeed: 0,
     jumpVel: 0,
     hatBounce: 0,
+    loopSec: 0,
   };
 
   const mat = new ShaderMaterial({
@@ -357,6 +361,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uWarmLightDir: { value: new Vector3(0.5, 0.35, 0.7).normalize() },
       uWarmLightStrength: { value: 0 },
       uLoopZero: { value: 0 },
+      uLoop: { value: 0 },
       ...(consoleAura ? { uAuraGain: { value: 0.66 } } : {}),
       uPropPasses: { value: 0 },
       uPropScaleIn: { value: 1.0 },
@@ -675,11 +680,21 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const flightPitch = opts.flightPitch ?? 0;
       const elapsed = star && isRigReducedMotion() ? 0 : opts.elapsed;
       const tAnim = elapsed + phaseVal;
+      const idleLoopSec =
+        nextWorldAnimCode === 0
+        && nextStateCode === 0
+        && animBlend >= 0.999
+        && !opts.needsAttention
+        && opts.stand === undefined
+        && workGain === 0
+          ? (opts.loopSec ?? 0)
+          : 0;
       animInputsScratch.expression = exprCode;
       animInputsScratch.animPhase = animPhase;
       animInputsScratch.moveSpeed = moveSpeed;
       animInputsScratch.jumpVel = jumpVel;
       animInputsScratch.hatBounce = hatBounce;
+      animInputsScratch.loopSec = idleLoopSec;
       computeActorAnimRigFor(rigCurr, nextWorldAnimCode, nextStateCode, nextActivityCode, tAnim, animInputsScratch);
       const isBlending =
         animBlend < 0.999
@@ -813,7 +828,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       const umbrella = (opts.rainUmbrella ?? mat.uniforms["uRainUmbrella"]!.value) > .02
         && nextWorldAnimCode !== 16 && nextWorldAnimCode !== 17 && nextWorldAnimCode !== 21;
-      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella, opts.footX, opts.footY, 0, reduced,
+      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella, opts.footX, opts.footY, idleLoopSec, reduced,
         Math.max(0, Math.min(1, opts.sceneNight ?? 0)), contactDisc.quaternion);
       const top = props?.headTop ?? 0;
       const radius = props?.headRadius ?? 0;
@@ -832,6 +847,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       mat.uniforms["uViewProj"]!.value = opts.viewProj;
       mat.uniforms["uCharYaw"]!.value = opts.yaw;
       mat.uniforms["uTime"]!.value = elapsed;
+      mat.uniforms["uLoop"]!.value = idleLoopSec;
       mat.uniforms["uFuzz"]!.value = opts.fuzz;
       mat.uniforms["uState"]!.value = nextStateCode;
       mat.uniforms["uActivity"]!.value = nextActivityCode;

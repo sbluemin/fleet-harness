@@ -215,6 +215,12 @@ export interface ActorAnimInputs {
   readonly moveSpeed: number;
   readonly jumpVel: number;
   readonly hatBounce: number;
+  /** 0보다 크면 정지 유휴 동작이 이 길이(초)로 매끄럽게 되풀이되도록 박자를 맞춘다. */
+  readonly loopSec?: number | undefined;
+}
+
+function actorLoopRate(w: number, loopSec: number): number {
+  return loopSec > 0 ? Math.max(1, Math.round((w * loopSec) / (Math.PI * 2))) * ((Math.PI * 2) / loopSec) : w;
 }
 
 /** 별빛 요정의 보행을 유지하고 제독의 유한 트릭만 정규화된 위상으로 계산한다. */
@@ -319,9 +325,11 @@ export function computeActorAnimRigFor(
   out.blushAdd = 0;
   out.exprMode = inp.expression;
 
+  const idleLoop = worldAnim === 0 && state === 0 ? (inp.loopSec ?? 0) : 0;
+
   if (inp.isQuaker || inp.isStarlight) {
     const wAmp = (state === 1 || state === 2) ? 0.30 : 0.14;
-    const wSpd = (state === 1 || state === 2) ? 7.0 : 3.2;
+    const wSpd = (state === 1 || state === 2) ? 7.0 : actorLoopRate(3.2, idleLoop);
     const wf = Math.sin(t * wSpd) * wAmp;
     out.wingFlapL = wf;
     out.wingFlapR = wf;
@@ -334,11 +342,11 @@ export function computeActorAnimRigFor(
 
   if (worldAnim === 0) {
     if (state === 0) {
-      const breath = Math.sin(t * 2.2);
+      const breath = Math.sin(t * actorLoopRate(2.2, idleLoop));
       out.scaleX = 1.0 + breath * 0.025;
       out.scaleY = 1.0 - breath * 0.026;
       out.scaleZ = 1.0 + breath * 0.018;
-      out.roll = Math.sin(t * 1.2) * 0.04;
+      out.roll = Math.sin(t * actorLoopRate(1.2, idleLoop)) * 0.04;
     } else if (state === 1) {
       out.roll = Math.sin(t * 1.8) * 0.06;
       if (activity === 1) {

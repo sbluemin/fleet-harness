@@ -49,7 +49,16 @@ import {
   type CompanionRoamSimulation,
   type CompanionRoamSnapshot,
 } from "./companion-roam-simulation.js";
-import { freePicture, holdsDriverBlocks, readPicture, TapeReader, TapeScreen, type TapePicture, type TapeRect } from "./companion-frame-tape.js";
+import {
+  freePicture,
+  holdsDriverBlocks,
+  readPicture,
+  StillSheetSession,
+  TapeReader,
+  TapeScreen,
+  type TapePicture,
+  type TapeRect,
+} from "./companion-frame-tape.js";
 
 /**
  * 데스크톱 컴패니언 투명 배경 3D 오버레이 런타임.
@@ -70,9 +79,6 @@ const CAMERA_POS_Z = 12.2;
 const INITIAL_ROAM_DELAY_MS = 900;
 const MAX_DPR = 2;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
-/** 「가만히」·배터리 정지 유휴의 목표 장수. 숨쉬기와 눈 깜빡임은 남기고 그리는 횟수를 낮춘다. */
-export const COMPANION_STILL_TARGET_FPS = 4;
-export const COMPANION_STILL_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_STILL_TARGET_FPS);
 export const COMPANION_IDLE_TARGET_FPS = 12;
 export const COMPANION_IDLE_FRAME_INTERVAL_MS = Math.round(1000 / COMPANION_IDLE_TARGET_FPS);
 export const COMPANION_CALM_TARGET_FPS = 20;
@@ -84,25 +90,11 @@ const IDLE_FRAME_GATE_TOLERANCE_MS = 2.0;
 const THROTTLED_WAKE_MIN_RATIO = 0.50;
 const THROTTLED_WAKE_ADVANCE_RATIO = 0.68;
 const CALM_UNTHROTTLED_GATE_RATIO = 0.72;
-/** `actor-motion.ts`의 눈 깜빡임 주기(4.4s)와 정점(0.95)에 맞춰 「가만히」에서도 깜빡임을 놓치지 않는다. */
-const BLINK_PERIOD_SEC = 4.4;
-const BLINK_PEAK_OFFSET_SEC = 0.95 * BLINK_PERIOD_SEC;
-const BLINK_PHASE_STEP = 1.73;
-const BLINK_SNAP_MIN_MS = 30;
-
-/** 「가만히」 유휴에서 다음 장까지의 간격(ms). 눈 깜빡임 정점이 간격 안에 들면 그 시각에 맞춘다. */
-export function resolveCompanionStillIntervalMs(elapsedSec: number, baseId: number): number {
-  const t = elapsedSec + baseId * BLINK_PHASE_STEP;
-  const phase = ((t % BLINK_PERIOD_SEC) + BLINK_PERIOD_SEC) % BLINK_PERIOD_SEC;
-  const toPeakSec = phase < BLINK_PEAK_OFFSET_SEC
-    ? BLINK_PEAK_OFFSET_SEC - phase
-    : BLINK_PERIOD_SEC - phase + BLINK_PEAK_OFFSET_SEC;
-  const toPeakMs = Math.round(toPeakSec * 1000);
-  if (toPeakMs >= BLINK_SNAP_MIN_MS && toPeakMs <= COMPANION_STILL_FRAME_INTERVAL_MS - BLINK_SNAP_MIN_MS) {
-    return toPeakMs;
-  }
-  return COMPANION_STILL_FRAME_INTERVAL_MS;
-}
+/** 「가만히」 순수 유휴 한 바퀴 길이(초). 눈 깜빡임(4.4초) 정확히 4회, 숨쉬기·날개·망토가 원래 박자와 거의 같게 닫힌다. */
+export const COMPANION_STILL_LOOP_SEC = 17.6;
+const COMPANION_STILL_SHEET_FRAMES = Math.round(COMPANION_STILL_LOOP_SEC * COMPANION_IDLE_TARGET_FPS);
+const STILL_SHEET_SETTLE_MS = 1_200;
+const STILL_SHEET_BATCH = 12;
 /** 앞서 그려 두는 길이. 끊기지 않고 이어질수록 길게 잡는다. */
 const TAPE_LENGTHS_MS = [8_000, 20_000, 40_000] as const;
 /** 앞서 그려 둔 그림이 차지할 수 있는 크기. 큰 제독은 길이를 줄여 지킨다. */
@@ -166,6 +158,8 @@ export interface CompanionSceneRendererAdapter {
       readonly fuzz: number;
       /** 일하는 몸짓의 시각. 지금이 아닌 순간을 그릴 때만 넘긴다. */
       readonly workTimeSec?: number | undefined;
+      /** 0보다 크면 정지 유휴가 이 길이(초)로 매끄럽게 되풀이된다. */
+      readonly loopSec?: number | undefined;
     },
   ): {
     readonly info: CompanionRendererInfoSnapshot;
@@ -175,10 +169,27 @@ export interface CompanionSceneRendererAdapter {
   };
   /** 앞서 그려 두고 넘기기. 없으면 늘 바로 그린다. */
   readonly tape?: CompanionTapeAdapter | undefined;
+  /** 「가만히」 순수 유휴 한 바퀴를 12fps 시트로 만들어 되풀이 재생한다. */
+  readonly stillSheet?: CompanionStillSheetAdapter | undefined;
   dispose(): void;
 }
 
 type CompanionRenderContext = Parameters<CompanionSceneRendererAdapter["render"]>[1];
+
+export interface CompanionStillSheetHandle {
+  step(maxFrames: number, pose: CompanionActorPoseState, context: CompanionRenderContext): boolean;
+  mount(phaseMs: number): boolean;
+  dispose(): void;
+}
+
+export interface CompanionStillSheetAdapter {
+  begin(
+    pose: CompanionActorPoseState,
+    context: CompanionRenderContext,
+    frames: number,
+    durationMs: number,
+  ): CompanionStillSheetHandle | null;
+}
 
 export interface CompanionTapeAdapter {
   /** 방금 `render`한 그림을 그대로 둔 채 그림 캔버스로 넘어간다. 다음 `render`가 3D 캔버스로 돌아온다. */
@@ -458,8 +469,8 @@ function createThreeCompanionRendererAdapter(
     viewportW = Math.max(120, Math.round(width));
     viewportH = Math.max(120, Math.round(height));
     displayDpr = Math.max(1, Math.min(MAX_DPR, Number.isFinite(dpr) && dpr > 0 ? dpr : 1));
-    // 리그는 셰이더 안에서 윤곽을 그려 MSAA가 듣지 않는다. 배율이 낮은 화면에서는 두 배로 그리되 MAX_DPR을 넘기지 않는다.
-    renderer.setPixelRatio(Math.min(MAX_DPR, displayDpr < 2 ? displayDpr * 2 : displayDpr));
+    // 리그는 셰이더 안에서 윤곽을 그려 MSAA가 듣지 않는다. 배율이 낮은 화면에서는 두 배로 그려 날을 세운다.
+    renderer.setPixelRatio(displayDpr < 2 ? displayDpr * 2 : displayDpr);
     camera.aspect = viewportW / viewportH;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
@@ -501,6 +512,12 @@ function createThreeCompanionRendererAdapter(
       top: `${(top / viewportH) * 100}%`,
       width: `${(width / viewportW) * 100}%`,
       height: `${(height / viewportH) * 100}%`,
+      leftPx: left,
+      topPx: top,
+      widthPx: width,
+      heightPx: height,
+      viewportW,
+      viewportH,
     };
   };
   let rect: TapeRect | null = null;
@@ -562,9 +579,41 @@ function createThreeCompanionRendererAdapter(
 
     render(pose, context) {
       const result = draw(pose, context, true);
-      if (rect) Object.assign(canvas.style, rect);
+      if (rect) {
+        canvas.style.left = rect.left;
+        canvas.style.top = rect.top;
+        canvas.style.width = rect.width;
+        canvas.style.height = rect.height;
+      }
       tapeParts?.screen.hide();
       return result;
+    },
+
+    stillSheet: {
+      begin(pose, context, frames, durationMs) {
+        if (!rect || adapterDisposed) return null;
+        const session = StillSheetSession.create(
+          canvas,
+          rect,
+          renderer.getPixelRatio(),
+          displayDpr,
+          frames,
+          durationMs,
+          (atSec) => {
+            draw(pose, { ...context, elapsedSec: atSec }, true);
+          },
+        );
+        if (!session) return null;
+        return {
+          step(maxFrames, stepPose, stepContext) {
+            return session.step(maxFrames, (atSec) => {
+              draw(stepPose, { ...stepContext, elapsedSec: atSec }, true);
+            });
+          },
+          mount: (phaseMs) => session.mount(phaseMs),
+          dispose: () => session.dispose(),
+        };
+      },
     },
 
     tape: tapeParts ? {
@@ -656,6 +705,7 @@ function createThreeCompanionRendererAdapter(
           admiralWorkHeld: pose.workHeld,
           admiralWorkTimeSec: context.workTimeSec,
           stand: pose.stand,
+          loopSec: context.loopSec,
           lightBackground: !isDarkTheme,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
@@ -741,6 +791,7 @@ export function createCompanion3dRuntime(
   const rendererAdapter = options.createRendererAdapter?.(options.canvas, simulation.workArea)
     ?? createThreeCompanionRendererAdapter(options.canvas, simulation.workArea, () => {
       if (disposed) return;
+      stillSheetRejected = false;
       dirty = true;
       ensureFrameScheduled();
     });
@@ -823,6 +874,13 @@ export function createCompanion3dRuntime(
   let yieldUntilMs = 0;
   /** 화면에 나간 최근 자세. 리그를 지금으로 되돌릴 때 다시 밟는다. */
   let shown: Pick<TapeFrame, "at" | "elapsedSec" | "pose">[] = [];
+  let stillSheet: {
+    readonly handle: CompanionStillSheetHandle;
+    playing: boolean;
+    mountedAtWallMs: number;
+    mountedElapsedSec: number;
+  } | null = null;
+  let stillSheetRejected = false;
 
   const isEffectivelyVisible = (): boolean =>
     !disposed && hostVisible && !documentHidden && !paused && !contextLost;
@@ -841,14 +899,50 @@ export function createCompanion3dRuntime(
     }
   };
 
-  const renderContext = (at: number, workTimeSec?: number): CompanionRenderContext => ({
-    width: simulation.workArea.width,
-    height: simulation.workArea.height,
-    elapsedSec: at,
-    theme,
-    fuzz,
-    workTimeSec,
-  });
+  /** 「가만히」·배터리 정지 중 순수 유휴(일하거나 부르지 않음)인가. */
+  const isStillIdlePose = (pose: CompanionActorPoseState | null): boolean =>
+    pose !== null
+    && simulation.getBehaviorPreferences().motionMode === "still"
+    && pose.spec.state === "idle"
+    && !pose.spec.needsAttention
+    && pose.spec.admiralStarState !== "working"
+    && pose.behaviorKind === "idle";
+
+  const stillLoopSecFor = (pose: CompanionActorPoseState | null): number =>
+    !rendersSmooth() && isStillIdlePose(pose) ? COMPANION_STILL_LOOP_SEC : 0;
+
+  const renderContext = (
+    at: number,
+    workTimeSec?: number,
+    pose: CompanionActorPoseState | null = simulation.getPose(),
+  ): CompanionRenderContext => {
+    const loopSec = stillLoopSecFor(pose);
+    return {
+      width: simulation.workArea.width,
+      height: simulation.workArea.height,
+      elapsedSec: at,
+      theme,
+      fuzz,
+      workTimeSec,
+      ...(loopSec > 0 ? { loopSec } : {}),
+    };
+  };
+
+  const dropStillSheet = (resetRejected = false): void => {
+    if (resetRejected) stillSheetRejected = false;
+    const current = stillSheet;
+    if (!current) return;
+    stillSheet = null;
+    if (current.playing) {
+      const wallDeltaSec = Math.max(0, (now() - current.mountedAtWallMs) / 1000);
+      elapsedSec = current.mountedElapsedSec + wallDeltaSec;
+      lastTickMs = 0;
+      lastRenderAt = 0;
+      nextWakeDeadlineMs = 0;
+      lastWakeIntervalMs = 0;
+    }
+    current.handle.dispose();
+  };
 
   const keepOutKey = (): string => JSON.stringify(options.roamConfig?.keepOut?.().map((zone) =>
     [zone.left, zone.top, zone.right, zone.bottom].map((edge) => Math.round(edge / 4))) ?? []);
@@ -858,27 +952,13 @@ export function createCompanion3dRuntime(
     while (shown[0]!.at < frame.at - TAPE_HISTORY_MS) shown.shift();
   };
 
-  /** 「가만히」·배터리 정지 중 순수 유휴(일하거나 부르지 않음)인가. 숨쉬기와 눈 깜빡임만 남기고 저빈도로 그린다. */
-  const isStillIdlePose = (pose: CompanionActorPoseState | null): boolean =>
-    pose !== null
-    && simulation.getBehaviorPreferences().motionMode === "still"
-    && pose.spec.state === "idle"
-    && !pose.spec.needsAttention
-    && pose.spec.admiralStarState !== "working"
-    && pose.behaviorKind === "idle";
-
-  const idleIntervalFor = (pose: CompanionActorPoseState | null, atSec: number): number =>
-    isStillIdlePose(pose)
-      ? resolveCompanionStillIntervalMs(atSec, pose!.spec.baseId)
-      : COMPANION_IDLE_FRAME_INTERVAL_MS;
-
   /** `from` 다음 한 장을 그린다. 시뮬레이션은 `from`의 상태여야 한다. */
   const recordFrame = (from: TapeFrame, wallOffsetMs: number): TapeFrame => {
     const interval = from.high
       ? COMPANION_ACTIVE_FRAME_INTERVAL_MS
       : from.calm
         ? COMPANION_CALM_FRAME_INTERVAL_MS
-        : idleIntervalFor(from.pose, from.elapsedSec);
+        : COMPANION_IDLE_FRAME_INTERVAL_MS;
     const at = from.at + interval;
     const elapsed = from.elapsedSec + interval / 1000;
     let roamInMs = from.roamInMs === null ? null : from.roamInMs - interval;
@@ -890,7 +970,7 @@ export function createCompanion3dRuntime(
     }
     if (simulation.hasActiveMotion() || simulation.hasCalmMotion()) simulation.step(interval / 1000);
     const pose = simulation.getPose()!;
-    const drawn = rendererAdapter.tape!.record(pose, renderContext(elapsed, (at + wallOffsetMs) / 1000));
+    const drawn = rendererAdapter.tape!.record(pose, renderContext(elapsed, (at + wallOffsetMs) / 1000, pose));
     const high = simulation.hasHighRateMotion() || drawn.hasActiveTransition;
     const calm = simulation.hasCalmMotion() || drawn.hasWorkMotion;
     if (high || calm) roamInMs = null;
@@ -1278,6 +1358,17 @@ export function createCompanion3dRuntime(
   const canThrottleIdle = (): boolean =>
     !needsHighRateRender() && !hasCalmMotion();
 
+  const isStillSheetEligible = (pose: CompanionActorPoseState | null): boolean =>
+    rendererAdapter.stillSheet !== undefined
+    && !stillSheetRejected
+    && !rendersSmooth()
+    && compileAsyncDone
+    && isStillIdlePose(pose)
+    && !needsHighRateRender()
+    && !hasCalmMotion()
+    && !lastHasActiveTransition
+    && !lastHasWorkMotion;
+
   const ensureIdleRoamTimerScheduled = (): void => {
     if (roamTimer === null && activeGesture === null && !interactionLocked && !held) {
       if (!hasStartedFirstRoam) {
@@ -1293,7 +1384,6 @@ export function createCompanion3dRuntime(
     intervalMs: number,
     referenceNowMs?: number,
     afterRender = true,
-    alignGrid = false,
   ): void => {
     if (!isEffectivelyVisible()) {
       stopRaf();
@@ -1325,10 +1415,7 @@ export function createCompanion3dRuntime(
         renderBaseMs + intervalMs,
         currentMs + IDLE_FRAME_GATE_TOLERANCE_MS,
       );
-    if (alignGrid) {
-      // 여러 캐릭터가 「가만히」에서 같은 시각 격자로 깨어나 한 번의 컴포지터 커밋을 공유한다.
-      nextWakeDeadlineMs = Math.ceil(minAdvanceTarget / intervalMs) * intervalMs;
-    } else if (
+    if (
       nextWakeDeadlineMs <= 0
       || lastWakeIntervalMs !== intervalMs
       || currentMs - nextWakeDeadlineMs > intervalMs * 2
@@ -1374,6 +1461,44 @@ export function createCompanion3dRuntime(
     const rawWallNowMs = now();
     const wallNowMs = Number.isFinite(rawWallNowMs) ? Math.max(sampleMs, rawWallNowMs) : sampleMs;
 
+    if (stillSheet) {
+      const currentPose = simulation.getPose();
+      if (stillSheet.playing) {
+        if (!dirty && isStillSheetEligible(currentPose)) return;
+        dropStillSheet();
+        liveSinceMs = sampleMs;
+      } else if (!dirty && isStillSheetEligible(currentPose) && currentPose) {
+        const dtBuild = lastTickMs > 0 ? Math.min(0.1, Math.max(0, (sampleMs - lastTickMs) / 1000)) : 0;
+        lastTickMs = sampleMs;
+        elapsedSec += dtBuild;
+        const done = stillSheet.handle.step(STILL_SHEET_BATCH, currentPose, renderContext(elapsedSec, undefined, currentPose));
+        if (done) {
+          const loopMs = COMPANION_STILL_LOOP_SEC * 1000;
+          const phaseMs = ((elapsedSec % COMPANION_STILL_LOOP_SEC + COMPANION_STILL_LOOP_SEC) % COMPANION_STILL_LOOP_SEC) * 1000;
+          if (stillSheet.handle.mount(phaseMs % loopMs)) {
+            stillSheet.playing = true;
+            stillSheet.mountedAtWallMs = now();
+            stillSheet.mountedElapsedSec = elapsedSec;
+            clearIdleWakeTimer();
+            clearRoamTimer();
+            idleThrottled = true;
+            renderState = "idle-animating";
+            return;
+          }
+          dropStillSheet();
+          stillSheetRejected = true;
+        } else {
+          // 시트를 나눠 그리는 동안에도 화면의 라이브 캔버스는 현재 시각의 모습으로 유지한다.
+          renderSingleFrame(sampleMs);
+          if (rafId === 0) rafId = raf(tick);
+          return;
+        }
+      } else {
+        dropStillSheet();
+        liveSinceMs = sampleMs;
+      }
+    }
+
     if (tape) {
       if (!dirty && !activeGesture && !interactionLocked && !simulation.isHovered() && playTape(tape, sampleMs)) {
         if (dirty) ensureFrameScheduled();
@@ -1410,21 +1535,17 @@ export function createCompanion3dRuntime(
     const idleNow = !highRateNow && !calmNow;
 
     if (!smooth && idleNow && framesRendered > 0 && lastRenderAt > 0) {
-      const currentPose = simulation.getPose();
-      const idleIntervalMs = lastWakeIntervalMs > 0 && isStillIdlePose(currentPose)
-        ? lastWakeIntervalMs
-        : idleIntervalFor(currentPose, elapsedSec);
       const sinceFrameMs = sampleMs - lastRenderAt;
       const sinceWallMs = lastRenderWallAt > 0 ? wallNowMs - lastRenderWallAt : sinceFrameMs;
       const sinceLastRenderMs = fromThrottledTimer ? Math.max(sinceFrameMs, sinceWallMs) : sinceFrameMs;
       const minGateMs = fromThrottledTimer
-        ? idleIntervalMs * THROTTLED_WAKE_MIN_RATIO
-        : idleIntervalMs - IDLE_FRAME_GATE_TOLERANCE_MS;
+        ? COMPANION_IDLE_FRAME_INTERVAL_MS * THROTTLED_WAKE_MIN_RATIO
+        : COMPANION_IDLE_FRAME_INTERVAL_MS - IDLE_FRAME_GATE_TOLERANCE_MS;
       if (sinceLastRenderMs >= 0 && sinceLastRenderMs < minGateMs) {
         idleThrottled = true;
         renderState = "idle-animating";
         ensureIdleRoamTimerScheduled();
-        scheduleThrottledWake(idleIntervalMs, sampleMs, false, isStillIdlePose(currentPose) && idleIntervalMs === COMPANION_STILL_FRAME_INTERVAL_MS);
+        scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs, false);
         return;
       }
     }
@@ -1468,16 +1589,15 @@ export function createCompanion3dRuntime(
     const rawDtSec = lastTickMs > 0 ? Math.max(0, (sampleMs - lastTickMs) / 1000) : 0;
     const dtSec = Math.min(0.1, rawDtSec);
     lastTickMs = sampleMs;
-    // 「가만히」(250ms 간격)에서도 숨쉬기와 눈 깜빡임이 실제 속도로 흐르도록 시계 상한을 0.5초로 둔다.
-    elapsedSec += Math.min(0.5, rawDtSec);
+    elapsedSec += dtSec;
 
     const stepped = dtSec > 0 && (simulation.hasActiveMotion() || simulation.hasCalmMotion()) && simulation.step(dtSec);
     const updateHit = stepped || dirty;
     dirty = false;
     renderSingleFrame(sampleMs);
-    if (rendererAdapter.tape) {
-      const drawnPose = simulation.getPose();
-      if (drawnPose) remember({ at: sampleMs, elapsedSec, pose: drawnPose });
+    const drawnPose = simulation.getPose();
+    if (rendererAdapter.tape && drawnPose) {
+      remember({ at: sampleMs, elapsedSec, pose: drawnPose });
     }
     if (owesStood && simulation.hasStood()) {
       owesStood = false;
@@ -1491,7 +1611,41 @@ export function createCompanion3dRuntime(
       }
     }
     if (highRateNow) liveSinceMs = sampleMs;
-    else if (!smooth && compileAsyncDone && !needsHighRateRender() && sampleMs - liveSinceMs >= tapeSettleMs && now() >= yieldUntilMs) {
+    else if (
+      !stillSheet
+      && drawnPose
+      && isStillSheetEligible(drawnPose)
+      && sampleMs - liveSinceMs >= STILL_SHEET_SETTLE_MS
+      && now() >= yieldUntilMs
+    ) {
+      const ctx = renderContext(elapsedSec, undefined, drawnPose);
+      const handle = rendererAdapter.stillSheet!.begin(
+        drawnPose,
+        ctx,
+        COMPANION_STILL_SHEET_FRAMES,
+        COMPANION_STILL_LOOP_SEC * 1000,
+      );
+      // begin()의 범위 탐색이 라이브 캔버스를 건드렸으므로 현재 시각의 모습을 복원한다.
+      rendererAdapter.render(drawnPose, ctx);
+      if (handle) {
+        stillSheet = { handle, playing: false, mountedAtWallMs: 0, mountedElapsedSec: 0 };
+        clearIdleWakeTimer();
+        clearRoamTimer();
+        if (rafId === 0) rafId = raf(tick);
+        return;
+      }
+      stillSheetRejected = true;
+    }
+    if (
+      !highRateNow
+      && !stillSheet
+      && !smooth
+      && compileAsyncDone
+      && !needsHighRateRender()
+      && (!isStillIdlePose(drawnPose) || stillSheetRejected || rendererAdapter.stillSheet === undefined)
+      && sampleMs - liveSinceMs >= tapeSettleMs
+      && now() >= yieldUntilMs
+    ) {
       ensureIdleRoamTimerScheduled();
       startTape(sampleMs);
       if (tape) return;
@@ -1526,12 +1680,7 @@ export function createCompanion3dRuntime(
       renderState = "idle-animating";
       ensureIdleRoamTimerScheduled();
       if (smooth) ensureFrameScheduled();
-      else {
-        const currentPose = simulation.getPose();
-        const stillIdle = isStillIdlePose(currentPose);
-        const idleIntervalMs = idleIntervalFor(currentPose, elapsedSec);
-        scheduleThrottledWake(idleIntervalMs, sampleMs, true, stillIdle && idleIntervalMs === COMPANION_STILL_FRAME_INTERVAL_MS);
-      }
+      else scheduleThrottledWake(COMPANION_IDLE_FRAME_INTERVAL_MS, sampleMs);
     } else {
       idleThrottled = false;
       nextWakeDeadlineMs = 0;
@@ -1544,15 +1693,20 @@ export function createCompanion3dRuntime(
 
   const ensureFrameScheduled = (): void => {
     if (!isEffectivelyVisible()) {
+      dropStillSheet();
       stopRaf();
       clearRoamTimer();
       renderState = "hidden-stopped";
       return;
     }
     if (!simulation.getPose() && !projectedHit) {
+      dropStillSheet();
       clearIdleWakeTimer();
       renderState = "empty-stopped";
       return;
+    }
+    if (stillSheet && (dirty || !isStillSheetEligible(simulation.getPose()))) {
+      dropStillSheet();
     }
     // 포인터·드래그·상태 전환 등 활성 이벤트가 들어오면 대기 중인 83ms 유휴 타이머를 즉시 취소하고 다음 프레임에 복귀한다.
     clearIdleWakeTimer();
@@ -1576,6 +1730,7 @@ export function createCompanion3dRuntime(
   const syncVisibilityState = (): void => {
     if (!isEffectivelyVisible()) {
       abortActiveGesture(false);
+      dropStillSheet();
       dropTape();
       stopRaf();
       clearRoamTimer();
@@ -1678,7 +1833,7 @@ export function createCompanion3dRuntime(
           : renderState === "calm-motion"
             ? COMPANION_CALM_TARGET_FPS
             : idleThrottled
-              ? (isStillIdlePose(simulation.getPose()) ? COMPANION_STILL_TARGET_FPS : COMPANION_IDLE_TARGET_FPS)
+              ? COMPANION_IDLE_TARGET_FPS
               : COMPANION_ACTIVE_TARGET_FPS;
 
     return {
@@ -1719,6 +1874,7 @@ export function createCompanion3dRuntime(
   return {
     syncAdmiral(spec) {
       if (disposed || !simulation.syncAdmiral(spec)) return;
+      dropStillSheet(true);
       if (!spec) {
         activeGesture = null;
         options.onDragStateChange?.(false);
@@ -1746,6 +1902,7 @@ export function createCompanion3dRuntime(
       baseDpr = nextDpr;
       rendererAdapter.resize(simulation.workArea.width, simulation.workArea.height, nextDpr);
       if (changed || rescaled) {
+        dropStillSheet(true);
         dirty = true;
         ensureFrameScheduled();
       }
@@ -1754,6 +1911,7 @@ export function createCompanion3dRuntime(
     setTheme(nextTheme) {
       if (disposed || theme === nextTheme) return;
       theme = nextTheme;
+      dropStillSheet(true);
       dirty = true;
       ensureFrameScheduled();
     },
@@ -1763,6 +1921,7 @@ export function createCompanion3dRuntime(
       const sanitized = sanitizeAvatarFuzz(nextFuzz) ?? DEFAULT_AVATAR_FUZZ;
       if (fuzz === sanitized) return;
       fuzz = sanitized;
+      dropStillSheet(true);
       dirty = true;
       ensureFrameScheduled();
     },
@@ -2024,6 +2183,7 @@ export function createCompanion3dRuntime(
     setBehaviorPreferences(prefs: CompanionBehaviorPreferences) {
       if (disposed) return;
       if (!simulation.setBehaviorPreferences(prefs)) return;
+      dropStillSheet(true);
       clearRoamTimer();
       emitOverlayMarker();
       dirty = true;
@@ -2078,6 +2238,7 @@ export function createCompanion3dRuntime(
     dispose() {
       if (disposed) return;
       disposed = true;
+      dropStillSheet();
       tape = null;
       externalPointerInside = false;
       badgeHovering = false;

@@ -12,6 +12,280 @@ export interface TapeRect {
   readonly top: string;
   readonly width: string;
   readonly height: string;
+  readonly leftPx?: number | undefined;
+  readonly topPx?: number | undefined;
+  readonly widthPx?: number | undefined;
+  readonly heightPx?: number | undefined;
+  readonly viewportW?: number | undefined;
+  readonly viewportH?: number | undefined;
+}
+
+const STILL_SHEET_MAX_SIDE = 8192;
+const STILL_SHEET_MAX_BYTES = 128 * 1024 * 1024;
+const STILL_SHEET_BUDGET_BYTES = 320 * 1024 * 1024;
+const STILL_SHEET_PROBE_SAMPLES = 8;
+const STILL_SHEET_CROP_MARGIN = 4;
+
+let stillSheetUsedBytes = 0;
+
+export interface StillSheetCrop {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * 「가만히」 순수 유휴 한 바퀴를 12fps·원본 배율 그대로 시트에 그려 두고 CSS transform으로 되풀이 재생한다.
+ * 다 만든 뒤에는 WebGL과 JS 타이머를 완전히 멈춰 GPU·CPU 비용을 없애고, 시트 안 픽셀은 라이브 캔버스와 1:1로 맞춘다.
+ */
+export class StillSheetSession {
+  private readonly sheetCanvas: HTMLCanvasElement;
+  private readonly sheetCtx: CanvasRenderingContext2D;
+  private readonly rows: number;
+  private readonly columns: number;
+  private readonly bytes: number;
+  private nextFrame = 0;
+  private clip: HTMLElement | null = null;
+  private animation: Animation | null = null;
+  private disposed = false;
+
+  private constructor(
+    private readonly live: HTMLCanvasElement,
+    private readonly rect: TapeRect,
+    private readonly pixelRatio: number,
+    private readonly crop: StillSheetCrop,
+    private readonly frames: number,
+    private readonly durationMs: number,
+    sheetCanvas: HTMLCanvasElement,
+    sheetCtx: CanvasRenderingContext2D,
+    rows: number,
+    columns: number,
+    bytes: number,
+  ) {
+    this.sheetCanvas = sheetCanvas;
+    this.sheetCtx = sheetCtx;
+    this.rows = rows;
+    this.columns = columns;
+    this.bytes = bytes;
+    stillSheetUsedBytes += bytes;
+  }
+
+  static create(
+    live: HTMLCanvasElement,
+    rect: TapeRect,
+    pixelRatio: number,
+    displayDpr: number,
+    frames: number,
+    durationMs: number,
+    drawAt: (elapsedSec: number) => void,
+  ): StillSheetSession | null {
+    if (
+      typeof live.ownerDocument?.createElement !== "function"
+      || typeof live.animate !== "function"
+      || live.width <= 0
+      || live.height <= 0
+      || frames < 2
+      || durationMs <= 0
+      || rect.leftPx === undefined
+      || rect.topPx === undefined
+      || rect.viewportW === undefined
+      || rect.viewportH === undefined
+    ) {
+      return null;
+    }
+
+    const probeCanvas = live.ownerDocument.createElement("canvas");
+    probeCanvas.width = live.width;
+    probeCanvas.height = live.height;
+    const probeCtx = probeCanvas.getContext("2d", { willReadFrequently: true });
+    if (!probeCtx) {
+      probeCanvas.width = 0;
+      probeCanvas.height = 0;
+      return null;
+    }
+    const durationSec = durationMs / 1000;
+    for (let i = 0; i < STILL_SHEET_PROBE_SAMPLES; i += 1) {
+      drawAt((i / STILL_SHEET_PROBE_SAMPLES) * durationSec);
+      probeCtx.drawImage(live, 0, 0);
+    }
+    let crop: StillSheetCrop | null = null;
+    try {
+      const { data } = probeCtx.getImageData(0, 0, probeCanvas.width, probeCanvas.height);
+      const words = new Uint32Array(data.buffer, data.byteOffset, probeCanvas.width * probeCanvas.height);
+      const w = probeCanvas.width;
+      const h = probeCanvas.height;
+      let minX = w;
+      let maxX = -1;
+      let minY = h;
+      let maxY = -1;
+      for (let y = 0; y < h; y += 1) {
+        const row = y * w;
+        let first = 0;
+        while (first < w && words[row + first] === 0) first += 1;
+        if (first === w) continue;
+        let last = w - 1;
+        while (words[row + last] === 0) last -= 1;
+        if (first < minX) minX = first;
+        if (last > maxX) maxX = last;
+        if (minY === h) minY = y;
+        maxY = y;
+      }
+      if (maxX >= minX && maxY >= minY) {
+        const align = Math.max(1, Math.round(pixelRatio / Math.max(1, displayDpr)));
+        const snapDown = (v: number): number => Math.max(0, Math.floor(v / align) * align);
+        const snapUp = (v: number, limit: number): number => Math.min(limit, Math.ceil(v / align) * align);
+        const x = snapDown(minX - STILL_SHEET_CROP_MARGIN);
+        const y = snapDown(minY - STILL_SHEET_CROP_MARGIN);
+        const right = snapUp(maxX + 1 + STILL_SHEET_CROP_MARGIN, w);
+        const bottom = snapUp(maxY + 1 + STILL_SHEET_CROP_MARGIN, h);
+        const cw = right - x;
+        const ch = bottom - y;
+        if (cw > 0 && ch > 0) crop = { x, y, width: cw, height: ch };
+      }
+    } catch {
+      crop = null;
+    } finally {
+      probeCanvas.width = 0;
+      probeCanvas.height = 0;
+    }
+    if (!crop) return null;
+
+    const rows = Math.min(
+      frames,
+      Math.floor(STILL_SHEET_MAX_SIDE / crop.height),
+      Math.ceil(Math.sqrt((frames * crop.width) / crop.height)),
+    );
+    if (rows < 1) return null;
+    const columns = Math.ceil(frames / rows);
+    const sheetW = columns * crop.width;
+    const sheetH = rows * crop.height;
+    const bytes = sheetW * sheetH * 4;
+    if (
+      sheetW > STILL_SHEET_MAX_SIDE
+      || sheetH > STILL_SHEET_MAX_SIDE
+      || bytes > STILL_SHEET_MAX_BYTES
+      || stillSheetUsedBytes + bytes > STILL_SHEET_BUDGET_BYTES
+    ) {
+      return null;
+    }
+
+    const sheetCanvas = live.ownerDocument.createElement("canvas");
+    sheetCanvas.width = sheetW;
+    sheetCanvas.height = sheetH;
+    const sheetCtx = sheetCanvas.getContext("2d");
+    if (!sheetCtx) {
+      sheetCanvas.width = 0;
+      sheetCanvas.height = 0;
+      return null;
+    }
+    return new StillSheetSession(
+      live,
+      rect,
+      pixelRatio,
+      crop,
+      frames,
+      durationMs,
+      sheetCanvas,
+      sheetCtx,
+      rows,
+      columns,
+      bytes,
+    );
+  }
+
+  /** 최대 `maxFrames`장을 시트에 채운다. 다 채웠으면 `true`다. */
+  step(maxFrames: number, drawAt: (elapsedSec: number) => void): boolean {
+    if (this.disposed) return true;
+    const durationSec = this.durationMs / 1000;
+    const end = Math.min(this.frames, this.nextFrame + Math.max(1, maxFrames));
+    const { x, y, width, height } = this.crop;
+    for (let index = this.nextFrame; index < end; index += 1) {
+      drawAt((index / this.frames) * durationSec);
+      const col = Math.floor(index / this.rows);
+      const row = index % this.rows;
+      this.sheetCtx.drawImage(this.live, x, y, width, height, col * width, row * height, width, height);
+    }
+    this.nextFrame = end;
+    return this.nextFrame >= this.frames;
+  }
+
+  /** 완성된 시트를 3D 캔버스와 정확히 같은 물리 픽셀 자리에 올려 재생한다. */
+  mount(phaseMs: number): boolean {
+    if (this.disposed || this.clip || this.nextFrame < this.frames) return false;
+    const { rect, crop, pixelRatio, columns, rows, frames, durationMs } = this;
+    if (
+      rect.leftPx === undefined
+      || rect.topPx === undefined
+      || rect.viewportW === undefined
+      || rect.viewportH === undefined
+      || pixelRatio <= 0
+    ) {
+      return false;
+    }
+    const clip = this.live.ownerDocument.createElement("span");
+    clip.className = this.live.className;
+    clip.setAttribute("aria-hidden", "true");
+    clip.dataset.companionStillSheet = "";
+    const leftPx = rect.leftPx + crop.x / pixelRatio;
+    const topPx = rect.topPx + crop.y / pixelRatio;
+    const widthPx = crop.width / pixelRatio;
+    const heightPx = crop.height / pixelRatio;
+    Object.assign(clip.style, {
+      position: "absolute",
+      overflow: "hidden",
+      pointerEvents: "none",
+      left: `${(leftPx / rect.viewportW) * 100}%`,
+      top: `${(topPx / rect.viewportH) * 100}%`,
+      width: `${(widthPx / rect.viewportW) * 100}%`,
+      height: `${(heightPx / rect.viewportH) * 100}%`,
+    });
+    Object.assign(this.sheetCanvas.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      maxWidth: "none",
+      width: `${columns * 100}%`,
+      height: `${rows * 100}%`,
+      willChange: "transform",
+    });
+    clip.append(this.sheetCanvas);
+    this.live.after(clip);
+    const keyframes = Array.from({ length: frames + 1 }, (_, index) => {
+      const frame = index % frames;
+      return {
+        transform: `translate(${(-Math.floor(frame / rows) / columns) * 100}%, ${(-(frame % rows) / rows) * 100}%)`,
+        easing: "step-end",
+      };
+    });
+    const animation = this.sheetCanvas.animate(keyframes, {
+      duration: durationMs,
+      iterations: Number.POSITIVE_INFINITY,
+    });
+    animation.currentTime = ((phaseMs % durationMs) + durationMs) % durationMs;
+    this.clip = clip;
+    this.animation = animation;
+    this.live.style.display = "none";
+    return true;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    stillSheetUsedBytes = Math.max(0, stillSheetUsedBytes - this.bytes);
+    if (this.animation) {
+      this.animation.cancel();
+      this.animation = null;
+    }
+    if (this.clip) {
+      this.clip.remove();
+      this.clip = null;
+      this.live.style.display = "";
+    }
+    this.sheetCanvas.remove();
+    this.sheetCanvas.width = 0;
+    this.sheetCanvas.height = 0;
+  }
 }
 
 export interface TapePicture {
