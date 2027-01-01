@@ -140,9 +140,10 @@ export function focusPartnerComposer(stage: HTMLElement | null, commander = fals
   let left = COMPOSER_FRAMES;
   const look = (): void => {
     const doc = stage.ownerDocument;
-    if (doc.querySelector('[aria-modal="true"]:not([hidden])')) return;
+    if (doc.querySelector('[aria-modal="true"]:not([hidden]):not([inert])')) return;
     const active = doc.activeElement;
-    if (active instanceof HTMLElement && active.closest(PARTNER_FOCUS_KEEP)) {
+    // 닫히며 inert가 된 목록(상대 찾기 등)에 남은 초점은 첫 프레임에 아직 activeElement일 수 있다.
+    if (active instanceof HTMLElement && !active.closest("[inert], [hidden]") && active.closest(PARTNER_FOCUS_KEEP)) {
       const inStageComposer = stage.contains(active)
         && active.closest(PARTNER_COMPOSER_HOST) !== null
         && !active.closest(".commodore-decision-shell");
