@@ -34,6 +34,7 @@ export interface MemoryConsolidationModelCandidate {
   readonly branch: MemoryBranch;
   readonly topic: string;
   readonly slug: string;
+  readonly principle?: boolean;
   readonly title: string;
   readonly description: string;
   readonly why: string;

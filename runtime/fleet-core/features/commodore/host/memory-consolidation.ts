@@ -144,6 +144,7 @@ const patchSchema = z.object({
   description: z.string().trim().min(1).max(MAX_MEMORY_DESCRIPTION).optional(),
   why: z.string().trim().min(1).max(MAX_MEMORY_BODY).optional(),
   how: z.string().trim().min(1).max(MAX_MEMORY_BODY).optional(),
+  principle: z.boolean().optional(),
 }).strict();
 
 const evidenceIdsSchema = z.array(z.string().trim().min(1).max(200)).max(MAX_EVIDENCE_IDS_PER_ACTION);
@@ -264,6 +265,7 @@ function tryParseJsonRecord(text: string): Record<string, unknown> | null {
  * 모델이 반환한 텍스트에서 JSON 객체를 추출한다.
  * - 순수 JSON 객체, 코드 펜스(앞뒤 설명 문장 포함), 또는 설명 문장 사이의 균형 잡힌 JSON 객체를 허용한다.
  * - 후보가 여러 개면 `actions` 키를 가진 객체를 우선 선택한다.
+ * - 긴 출력에서 괄호 하나가 어긋나 전체가 깨졌으면 온전한 action만 건지고, 깨진 action은 null로 남겨 보류로 기록하게 한다.
  */
 function extractJsonObject(raw: string): Record<string, unknown> {
   const trimmed = raw.trim();
@@ -316,6 +318,11 @@ function extractJsonObject(raw: string): Record<string, unknown> {
       }
     }
   }
+  const actionsAt = trimmed.indexOf('"actions"');
+  const actions = actionsAt < 0 ? [] : trimmed.slice(actionsAt).split(/(?=\{\s*"op"\s*:)/u).slice(1).map((chunk) => {
+    try { return extractJsonObject(chunk); } catch { return null; }
+  });
+  if (actions.some((action) => action !== null)) return { actions };
   if (fallback) return fallback;
 
   throw new Error("no JSON object found in model output");
@@ -323,7 +330,7 @@ function extractJsonObject(raw: string): Record<string, unknown> {
 
 function isPatchSafe(patch: MemoryConsolidationPatch, requireNonEmpty: boolean): boolean {
   const fields = [patch.title, patch.description, patch.why, patch.how];
-  if (requireNonEmpty && fields.every((value) => value === undefined)) return false;
+  if (requireNonEmpty && patch.principle === undefined && fields.every((value) => value === undefined)) return false;
   if (fields.some((value) => value !== undefined && looksSecret(value))) return false;
   if ((patch.why !== undefined && BODY_HEADING.test(patch.why)) || (patch.how !== undefined && BODY_HEADING.test(patch.how))) {
     return false;
@@ -962,17 +969,15 @@ export function mergeValidatedBatchDecisions(
 }
 
 const CONSOLIDATION_OUTPUT_CONTRACT = [
-  "Return one JSON object (raw JSON or a single ```json``` block; no extra commentary needed):",
-  '{"summary":"optional short summary","actions":[...]}',
-  "Action shapes (each ref at most once; omit unchanged refs; reason is required, evidenceIds is optional):",
-  '- {"op":"merge","targetRef":"<ref>","sourceRefs":["<ref>"],"patch":{"title":"...","description":"...","why":"...","how":"..."},"reason":"...","evidenceIds":["<id>"]}',
-  '- {"op":"update","ref":"<ref>","patch":{"title":"...","description":"...","why":"...","how":"..."},"reason":"...","evidenceIds":["<id>"]}',
-  '- {"op":"delete","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
-  '- {"op":"verify","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
-  '- {"op":"keep_unverified","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
-  '- {"op":"keep","ref":"<ref>","reason":"..."}',
+  "Return one raw JSON object. Write summary first. Replace A-E with real refs. Give one matching merge per group, in order.",
+  '{"summary":"<rule>: A, B, C\\n<rule>: D, E","actions":[{"op":"merge","targetRef":"A","sourceRefs":["B","C"],"reason":"...","patch":{"title":"<when, do what>","description":"...","why":"...","principle":true}},{"op":"merge","targetRef":"D","sourceRefs":["E"],"reason":"...","patch":{"title":"...","description":"...","why":"..."}}]}',
+  "Append any needed deletes and updates after merges.",
+  '- {"op":"delete","ref":"<ref>","reason":"..."}',
+  '- {"op":"update","ref":"<ref>","reason":"...","patch":{"how":"..."}}',
+  "For verification changes only, verify and keep_unverified take ref and reason.",
+  "Use each ref at most once in actions. Merges remove sourceRefs. Omit unchanged entries. Give a reason. Optional evidenceIds is an array of IDs.",
+  "Patch only changed fields (title, description, why, how, principle). Omit principle unless it changes. Missing input means false. Emit false only to clear an explicit true. No secrets or ## headings.",
   `Field length limits: title <= ${MAX_MEMORY_TITLE} characters, description <= ${MAX_MEMORY_DESCRIPTION} characters, why <= ${MAX_MEMORY_BODY} characters, how <= ${MAX_MEMORY_BODY} characters, reason <= ${MAX_REASON} characters.`,
-  "Rules: include only changed fields in patch; patch may only use title, description, why, how (never sources or links); no secrets or ## headings; omit evidenceIds when none apply.",
 ].join("\n");
 
 export function buildConsolidationUserMessage(input: MemoryConsolidationModelInput): string {
@@ -1106,6 +1111,7 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           branch: entry.branch,
           topic: entry.topic,
           slug: entry.slug,
+          ...(entry.principle ? { principle: true } : {}),
           title: entry.title,
           description: entry.description,
           why: entry.why,

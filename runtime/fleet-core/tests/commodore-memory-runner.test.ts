@@ -218,15 +218,13 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(contractHeader).toContain('"op":"merge"');
     expect(contractHeader).toContain('"targetRef"');
     expect(contractHeader).toContain('"sourceRefs"');
-    expect(contractHeader).toContain('"patch":{"title":"...","description":"...","why":"...","how":"..."}');
     expect(contractHeader).toContain(`title <= ${MAX_MEMORY_TITLE} characters`);
     expect(contractHeader).toContain(`description <= ${MAX_MEMORY_DESCRIPTION} characters`);
     expect(contractHeader).toContain(`why <= ${MAX_MEMORY_BODY} characters`);
     expect(contractHeader).toContain(`how <= ${MAX_MEMORY_BODY} characters`);
     expect(contractHeader).toContain(`reason <= ${CONSOLIDATION_MAX_REASON} characters`);
-    expect(contractHeader).toContain("include only changed fields in patch");
     expect(contractHeader).toContain('"reason"');
-    expect(contractHeader).toContain('"evidenceIds"');
+    expect(contractHeader).toContain("evidenceIds");
     // 계약 예시에 "?"가 붙은 JSON 키가 들어가면 strict patchSchema가 거절한다.
     expect(contractHeader).not.toMatch(/"[^"]+\?"\s*:/);
     const serializedPromptInput = JSON.parse(promptMessage.slice(promptMessage.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
@@ -236,29 +234,17 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       index: "# fleet-memory\n\n## person\n",
     });
 
-    // 계약 헤더의 merge/update 예시 줄에서 <ref>/<id> 자리표시자만 치환해도 그대로 파서를 통과한다.
-    const contractMergeLine = contractHeader.split("\n").find((line) => line.startsWith('- {"op":"merge"'))!.slice(2);
-    const contractUpdateLine = contractHeader.split("\n").find((line) => line.startsWith('- {"op":"update"'))!.slice(2);
-    const literalContractOutput = JSON.stringify({
-      summary: "Contract literal examples",
-      actions: [
-        JSON.parse(contractMergeLine.replace('"<ref>"', '"lessons/ci/dup-a"').replace('"<ref>"', '"lessons/ci/dup-b"').replace('"<id>"', '"objective:obj-1"')),
-        JSON.parse(contractUpdateLine.replace('"<ref>"', '"theater/repo/stale-one"').replace('"<id>"', '"objective:obj-2"')),
-      ],
-    });
+    // 계약 헤더의 예시 객체에서 A-E 자리표시자만 치환해도 그대로 파서를 통과한다.
+    const exampleRefs: Record<string, string> = { A: "lessons/ci/dup-a", B: "lessons/ci/dup-b", C: "lessons/ci/dup-c", D: "theater/repo/stale-one", E: "theater/repo/stale-two" };
+    const literalContractOutput = contractHeader.split("\n").find((line) => line.startsWith('{"summary"'))!
+      .replace(/"([A-E])"/gu, (_, key: string) => JSON.stringify(exampleRefs[key]));
     const parsedLiteralContract = parseAndValidateConsolidationOutput(
       literalContractOutput,
-      [
-        { ref: "lessons/ci/dup-a", stale: false },
-        { ref: "lessons/ci/dup-b", stale: false },
-        { ref: "theater/repo/stale-one", stale: true },
-      ],
-      [
-        { locator: "obj-1", model: { id: "objective:obj-1", kind: "objective" as const, at: "2026-12-01T00:00:00.000Z", objectiveId: "obj-1", relatedRefs: ["lessons/ci/dup-a", "lessons/ci/dup-b"], excerpt: "CI" } },
-        { locator: "obj-2", model: { id: "objective:obj-2", kind: "objective" as const, at: "2026-12-02T00:00:00.000Z", objectiveId: "obj-2", relatedRefs: ["theater/repo/stale-one"], excerpt: "Layout" } },
-      ],
+      Object.values(exampleRefs).map((ref) => ({ ref, stale: false })),
+      [],
     );
-    expect(parsedLiteralContract.actions.map((a) => a.op)).toEqual(["merge", "update"]);
+    expect(parsedLiteralContract.heldActions).toEqual([]);
+    expect(parsedLiteralContract.actions.map((a) => a.op)).toEqual(["merge", "merge"]);
     const candidates = [
       { ref: "lessons/ci/dup-a", stale: false },
       { ref: "lessons/ci/dup-b", stale: false },
@@ -352,6 +338,16 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       reason: "Matches {current} layout",
       evidenceIds: ["objective:obj-2"],
     });
+
+    // 긴 출력에서 괄호 하나가 빠져도 온전한 action은 적용하고 깨진 것만 보류한다.
+    const missingBrace = parseAndValidateConsolidationOutput(
+      '{"summary":"s","actions":[{"op":"merge","targetRef":"lessons/ci/dup-a","sourceRefs":["lessons/ci/dup-b"],"patch":{"how":"x","reason":"r"},{"op":"delete","ref":"person/delegation/old-overnight","reason":"Expired"}]}',
+      candidates,
+      evidence,
+    );
+    expect(missingBrace.heldActions).toHaveLength(1);
+    expect(missingBrace.actions).toContainEqual({ op: "delete", ref: "person/delegation/old-overnight", reason: "Expired", evidenceIds: [] });
+    expect(missingBrace.actions.some((action) => action.op === "merge")).toBe(false);
 
     // summary가 한도를 넘어도 실패하지 않고 잘라서 사용하며, 개별 action 위반(reason 누락·patch.links·description 초과)은 해당 action만 held로 기록한다.
     const partialBad = parseAndValidateConsolidationOutput(
@@ -1342,7 +1338,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const splitPayloads: { raw: string; parsed: MemoryConsolidationModelInput }[] = [];
     const splitApplied = vi.spyOn(splitStore.memoryConsolidation, "applyPlan");
     // 1개 갈래(3개 항목 + 전체 목차 + 계약 문구)는 들어가고, 4개 갈래 전체(12개 항목)는 넘는 상한
-    const branchSplitBudget = 8 * 1024;
+    const branchSplitBudget = 8_400;
     const splitConsolidator = createCommodoreMemoryConsolidator({
       store: splitStore,
       maxInputBytes: branchSplitBudget,
@@ -1436,7 +1432,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
 
     // 4) 단일 갈래도 상한을 넘으면 갈래 내 청크로 나눠 모든 항목을 빠짐없이 돈다.
     const chunkPayloads: { raw: string; parsed: MemoryConsolidationModelInput }[] = [];
-    const chunkBudget = 3 * 1024;
+    const chunkBudget = 3_400;
     const chunkConsolidator = createCommodoreMemoryConsolidator({
       store: splitStore,
       maxInputBytes: chunkBudget,

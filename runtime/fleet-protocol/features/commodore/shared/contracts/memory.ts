@@ -22,6 +22,8 @@ export interface MemoryEntry {
   readonly branch: MemoryBranch;
   readonly topic: string;
   readonly slug: string;
+  /** 목차에 제목까지 싣는 원칙 — 정리가 켜고 끈다. 없으면 키만 싣는다. */
+  readonly principle?: boolean;
   readonly title: string;
   readonly description: string;
   readonly why: string;

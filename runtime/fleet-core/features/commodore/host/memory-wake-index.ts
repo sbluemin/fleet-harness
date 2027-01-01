@@ -6,23 +6,23 @@ import { MAX_MEMORY_INDEX_PROMPT, memoryBranchSchema, type MemoryBranch } from "
  *
  * - 디스크 `MEMORY.md`와 항목 본문은 그대로 두고, 턴에 싣는 메모리 블록 전체를 UTF-8 4,096바이트 이하로 맞춘다.
  * - `MEMORY.md` 텍스트를 그대로 받아 파싱하므로 매 깨움마다 200개 본문 파일을 스캔할 필요가 없다(항목 배열도 직접 지원).
- * - 3단계 행 단위 축약:
- *   1) `title_key`: 갈래/주제 공통 접두사 + `slug title`
- *   2) `key_only`: 갈래/주제 공통 접두사 + `slug` 목록
- *   3) `branch_summary`: 비어 있지 않은 모든 갈래의 건수·대표 키·범위 조회(`memory list`/`view`) 안내를 먼저 예약
+ * - 2단계 행 단위 축약:
+ *   1) `principle_key`: 갈래/주제 공통 접두사 아래 원칙은 `slug title`, 나머지는 `slug` 목록
+ *   2) `branch_summary`: 원칙 제목은 그대로 두고 나머지만 갈래별 건수·대표 키로 줄인다. 원칙만으로 넘치면 전부 요약한다
  */
 
 export const MAX_WAKE_MEMORY_BYTES = MAX_MEMORY_INDEX_PROMPT;
 export const QUIET_MEMORY_NOTE = "Your fleet-memory index is omitted this turn; read it with memory list or conversation search if needed.";
 export const EMPTY_MEMORY_NOTE = "Your fleet-memory is empty.";
 
-export type WakeMemoryTier = "empty" | "title_key" | "key_only" | "branch_summary" | "raw_fallback";
+export type WakeMemoryTier = "empty" | "principle_key" | "branch_summary" | "raw_fallback";
 
 export interface WakeMemoryIndexItem {
   readonly branch: MemoryBranch;
   readonly topic: string;
   readonly slug: string;
   readonly title: string;
+  readonly principle?: boolean;
 }
 
 export interface WakeMemoryRenderResult {
@@ -40,6 +40,7 @@ interface TopicGroup {
   readonly items: readonly WakeMemoryIndexItem[];
 }
 
+const INDEX_PRINCIPLE_TAIL = / \(principle, verified \d{4}-\d{2}-\d{2}\)$/;
 const INDEX_ITEM_LINE = /^- \[([^\]]*)\]\(([^/]+)\/[^/]+\/([a-z0-9][a-z0-9-]{0,63})\.md\) — /;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
@@ -68,7 +69,7 @@ export function parseMemoryIndexMarkdown(raw: string): WakeMemoryIndexItem[] | n
     if (!match) continue;
     const [, title, linkBranch, slug] = match;
     if (linkBranch !== branch) continue;
-    items.push({ branch, topic, slug: slug!, title: singleLine(title!) });
+    items.push({ branch, topic, slug: slug!, title: singleLine(title!), ...(INDEX_PRINCIPLE_TAIL.test(line) ? { principle: true } : {}) });
   }
   return items;
 }
@@ -97,22 +98,15 @@ function groupByBranchAndTopic(items: readonly WakeMemoryIndexItem[]): {
   return { groups, byBranch };
 }
 
-function renderTitleKey(groups: readonly TopicGroup[]): string {
-  const lines = ["Your fleet-memory index (ref = prefix/slug; use memory view or list):"];
-  for (const group of groups) {
-    lines.push(`${group.branch}/${singleLine(group.topic)}`);
-    for (const item of group.items) {
-      lines.push(`${item.slug} ${singleLine(item.title)}`);
-    }
-  }
-  return lines.join("\n");
-}
+const INDEX_HEADER = "Your fleet-memory index (lines with a title are principles to follow; ref = prefix/slug; use memory view or list):";
 
-function renderKeyOnly(groups: readonly TopicGroup[]): string {
-  const lines = ["Your fleet-memory index (keys only; ref = prefix/slug; use memory view or list):"];
+function renderPrincipleKey(groups: readonly TopicGroup[]): string {
+  const lines = [INDEX_HEADER];
   for (const group of groups) {
     lines.push(`${group.branch}/${singleLine(group.topic)}`);
-    lines.push(group.items.map((item) => item.slug).join(", "));
+    for (const item of group.items) if (item.principle) lines.push(`${item.slug} ${singleLine(item.title)}`);
+    const keys = group.items.filter((item) => !item.principle).map((item) => item.slug);
+    if (keys.length) lines.push(keys.join(", "));
   }
   return lines.join("\n");
 }
@@ -247,25 +241,30 @@ export function renderWakeMemoryNote(
   const { groups, byBranch } = groupByBranchAndTopic(items);
   const exposedBranches = [...byBranch.keys()];
 
-  const tier1 = renderTitleKey(groups);
-  const tier1Bytes = utf8Bytes(tier1);
-  if (tier1Bytes <= maxBytes) {
-    return { text: tier1, tier: "title_key", bytes: tier1Bytes, totalEntries: items.length, exposedEntries: items.length, exposedBranches };
+  const full = renderPrincipleKey(groups);
+  if (utf8Bytes(full) <= maxBytes) {
+    return { text: full, tier: "principle_key", bytes: utf8Bytes(full), totalEntries: items.length, exposedEntries: items.length, exposedBranches };
   }
 
-  const tier2 = renderKeyOnly(groups);
-  const tier2Bytes = utf8Bytes(tier2);
-  if (tier2Bytes <= maxBytes) {
-    return { text: tier2, tier: "key_only", bytes: tier2Bytes, totalEntries: items.length, exposedEntries: items.length, exposedBranches };
+  // 넘치면 원칙 제목을 먼저 지키고 나머지를 요약한다. 나머지 갈래를 모두 적을 자리가 없으면 전체를 요약한다.
+  const principles = items.filter((item) => item.principle);
+  if (principles.length) {
+    const head = `${renderPrincipleKey(groupByBranchAndTopic(principles).groups)}\n`;
+    const others = groupByBranchAndTopic(items.filter((item) => !item.principle)).byBranch;
+    const rest = renderBranchSummary(others, maxBytes - utf8Bytes(head));
+    if (rest.exposedBranches.length === others.size) {
+      const text = `${head}${rest.text}`;
+      return { text, tier: "branch_summary", bytes: utf8Bytes(text), totalEntries: items.length, exposedEntries: principles.length + rest.exposedEntries, exposedBranches };
+    }
   }
 
-  const tier3 = renderBranchSummary(byBranch, maxBytes);
+  const summary = renderBranchSummary(byBranch, maxBytes);
   return {
-    text: tier3.text,
+    text: summary.text,
     tier: "branch_summary",
-    bytes: utf8Bytes(tier3.text),
+    bytes: utf8Bytes(summary.text),
     totalEntries: items.length,
-    exposedEntries: tier3.exposedEntries,
-    exposedBranches: tier3.exposedBranches,
+    exposedEntries: summary.exposedEntries,
+    exposedBranches: summary.exposedBranches,
   };
 }

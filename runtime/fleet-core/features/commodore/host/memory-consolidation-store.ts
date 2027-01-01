@@ -13,6 +13,7 @@ import {
   looksSecret,
   maskMemorySecrets,
   MAX_MEMORY_BODY,
+  MAX_MEMORY_JOINED_HOW,
   MAX_MEMORY_DESCRIPTION,
   MAX_MEMORY_ENTRIES,
   MAX_MEMORY_LINKS,
@@ -88,6 +89,7 @@ export interface MemoryConsolidationPatch {
   readonly description?: string;
   readonly why?: string;
   readonly how?: string;
+  readonly principle?: boolean;
 }
 
 interface MemoryRefAction<Op extends "delete" | "verify" | "keep_unverified"> {
@@ -349,6 +351,7 @@ const patchSchema = z.object({
   description: z.string().trim().min(1).max(MAX_MEMORY_DESCRIPTION).optional(),
   why: z.string().trim().min(1).max(MAX_MEMORY_BODY).optional(),
   how: z.string().trim().min(1).max(MAX_MEMORY_BODY).optional(),
+  principle: z.boolean().optional(),
 }).strict();
 
 const evidenceItemSchema = z.object({
@@ -1189,6 +1192,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             ...(patch.description !== undefined ? { description: patch.description } : {}),
             ...(patch.why !== undefined ? { why: patch.why } : {}),
             ...(patch.how !== undefined ? { how: patch.how } : {}),
+            ...(patch.principle !== undefined ? { principle: patch.principle } : {}),
             updated: at,
             verified: action.confirmVerified === true ? at : current.entry.verified,
           };
@@ -1345,13 +1349,18 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         const mergedSources = mergeSourcesStrict([targetRecord, ...sourceRecords]);
         const mergedLinks = mergeLinksStrict(primaryRef, sourceRefSet, [targetRecord, ...sourceRecords]);
 
+        // 모델이 본문을 고쳐 쓰지 않았으면 원본의 설명과 지시를 그대로 이어 붙인다. 상한을 넘으면 줄이지 않고 병합을 보류한다.
+        const mergedHow = patch.how ?? [targetRecord, ...sourceRecords].map(({ entry }) => `${entry.description}\n${entry.how}`).join("\n\n");
+        if (mergedHow.length > MAX_MEMORY_JOINED_HOW) throw new CommodoreStoreError("memory_body_limit_exceeded");
+
         const minVerified = Math.min(targetRecord.entry.verified, ...sourceRecords.map((r) => r.entry.verified));
         const mergedEntry: MemoryEntry = {
           ...targetRecord.entry,
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.description !== undefined ? { description: patch.description } : {}),
           ...(patch.why !== undefined ? { why: patch.why } : {}),
-          ...(patch.how !== undefined ? { how: patch.how } : {}),
+          how: mergedHow,
+          ...(patch.principle !== undefined ? { principle: patch.principle } : {}),
           sources: mergedSources,
           links: mergedLinks,
           updated: at,
@@ -1432,7 +1441,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         });
       } catch (error) {
         const code = error instanceof CommodoreStoreError ? error.code : "commodore_failed";
-        if (code === "memory_sources_limit_exceeded" || code === "memory_links_limit_exceeded") {
+        if (code === "memory_sources_limit_exceeded" || code === "memory_links_limit_exceeded" || code === "memory_body_limit_exceeded") {
           counts.held += 1;
           actionResults.push({
             opKey,
