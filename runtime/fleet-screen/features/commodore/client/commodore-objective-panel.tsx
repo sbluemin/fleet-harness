@@ -65,7 +65,6 @@ import {
   type ObjectivePanelSectionKey,
 } from "./commodore-objective-panel-store.js";
 import {
-  hasObjectiveUnread,
   projectCommodoreObjectiveSplit,
 } from "./commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
@@ -1051,15 +1050,13 @@ export function CommanderObjectivePanel({
 }
 
 /** 목록의 목표 한 줄. 패널이 다시 그려져도 이 줄의 값이 그대로면 다시 그리지 않는다. */
-const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, unread, t, onFocus }: {
+const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, onFocus }: {
   readonly item: SideBarRowItem;
   readonly objectiveId: string | null;
-  readonly unread: boolean;
-  readonly t: ReturnType<typeof getT>;
 } & Pick<ComponentProps<typeof SideBarClusterRow>, "onFocus">) {
   return (
     <div
-      className={["commodore-objective-panel-item", unread ? "is-unread" : ""].filter(Boolean).join(" ")}
+      className="commodore-objective-panel-item"
       data-objective-panel-item={objectiveId ?? undefined}
     >
       <ol className="commodore-objective-panel-row-list side-bar-group-chips">
@@ -1067,24 +1064,11 @@ const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, u
           item={item}
           selected={false}
           compactObjective={objectiveId !== null}
-          trailing={(
-            <span className="commodore-objective-panel-row-trail">
-              <span className="commodore-objective-panel-unread-slot" aria-hidden={!unread || undefined}>
-                {unread ? (
-                  <span
-                    className="commodore-objective-panel-unread-dot"
-                    title={t("commodore.panel.unreadUpdateAria")}
-                    aria-label={t("commodore.panel.unreadUpdateAria")}
-                  />
-                ) : null}
-              </span>
-              {objectiveId !== null ? (
-                <span className="commodore-objective-panel-chevron" aria-hidden="true">
-                  <ChevronGlyph />
-                </span>
-              ) : null}
+          trailing={objectiveId !== null ? (
+            <span className="commodore-objective-panel-chevron" aria-hidden="true">
+              <ChevronGlyph />
             </span>
-          )}
+          ) : null}
           onFocus={onFocus}
         />
       </ol>
@@ -1276,11 +1260,7 @@ export function CommodoreObjectivePanel({
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const key = objectiveId ?? item.layout.cluster.id;
-    const timeline = objectiveId ? split.byObjective.get(objectiveId) : undefined;
-    const isDone = item.row.glyph === "done";
-    const watermark = objectiveId ? (panelState.readWatermarks.get(objectiveId) ?? 0) : 0;
-    const unread = hasObjectiveUnread(timeline, watermark, isDone);
-    return <PanelObjectiveRow key={key} item={item} objectiveId={objectiveId} unread={unread} t={t} onFocus={focusRow} />;
+    return <PanelObjectiveRow key={key} item={item} objectiveId={objectiveId} onFocus={focusRow} />;
   };
 
   const hasVisibleRows = visibleCount > 0;

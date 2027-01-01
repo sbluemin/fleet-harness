@@ -674,22 +674,6 @@ a.commodore-objective-panel-errand:focus-visible {
   flex: none;
 }
 
-.commodore-objective-panel-unread-slot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  display: inline-grid;
-  place-items: center;
-}
-
-.commodore-objective-panel-unread-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  background: var(--aurora);
-}
-
 .commodore-objective-panel-chevron {
   flex: none;
   width: 14px;
