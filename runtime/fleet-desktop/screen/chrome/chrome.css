@@ -2135,7 +2135,7 @@
   background: var(--popover-face);
   border-radius: var(--popover-radius);
   box-shadow: var(--popover-surface-shadow);
-  max-height: min(calc(100vh - var(--fc-strip) - 20px), 420px);
+  max-height: min(calc(var(--fleet-screen-height, 100vh) - var(--fc-strip) - 20px), 420px);
   overflow-y: auto;
 }
 

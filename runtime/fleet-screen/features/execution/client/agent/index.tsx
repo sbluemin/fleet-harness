@@ -44,8 +44,8 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   objectiveRecordMarks: (context) => <AgentObjectiveMarks context={context} />,
   canOpenCompanions: () => true,
   companions: [
-    // 플릿 브라우저 — 표면(칸·독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 캡션의 지구본 문과 Alt+B 만 맡고 Console 에는 그릴 것이 없다.
-    { id: BROWSER_COMPANION_ID, title: (locale) => getT(locale)("terminal.companion.browser"), defaultHidden: true, shortcut: { code: "KeyB", label: "B" }, render: () => null },
+    // 플릿 브라우저 — 표면(독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 대화 링크 카드의 브라우저 연결만 맡고 Console 에는 그릴 것이 없다.
+    { id: BROWSER_COMPANION_ID, title: (locale) => getT(locale)("terminal.companion.browser"), defaultHidden: true, render: () => null },
   ],
 });
 

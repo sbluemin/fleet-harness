@@ -772,8 +772,24 @@ interface SurfaceEntry {
   noticeFromNavError: boolean;
   info: ChromeInfoNotice | null;
   suggest: ChromeSuggestSettings | null;
-  draft: string | null;
+  readonly drafts: Map<string, { readonly value: string; readonly forUrl: string }>;
   viewerQuality: ViewerCaptureQuality;
+}
+
+type ChromeTabEntry = DesktopBrowserChrome["tabs"][number];
+
+function activeTabInSpace(chrome: DesktopBrowserChrome | null, spaceId: string): ChromeTabEntry | null {
+  if (!chrome || chrome.activeTabId === null) return null;
+  const tab = chrome.tabs.find((item) => item.id === chrome.activeTabId);
+  return tab && tab.spaceId === spaceId ? tab : null;
+}
+
+function normalizedDraftUrl(tab: ChromeTabEntry | null): string {
+  return tab?.url === "about:blank" ? "" : (tab?.url ?? "");
+}
+
+function draftScopeKey(spaceId: string, activeTabId: string | null): string {
+  return `${spaceId}\0${activeTabId ?? ""}`;
 }
 
 export function createOwnScreenChromeController(
@@ -911,7 +927,7 @@ export function createOwnScreenChromeController(
         noticeFromNavError: false,
         info: null,
         suggest: null,
-        draft: null,
+        drafts: new Map(),
         viewerQuality: loadViewerQuality(),
       };
       surfaces.set(key, entry);
@@ -970,13 +986,37 @@ export function createOwnScreenChromeController(
       viewerSnapshot = { ...viewerSnapshot, shortcuts: mergedShortcuts };
     }
 
+    const currentSpaceId = entry.spaces.current();
+    const currentActiveTab = activeTabInSpace(effectiveChrome, currentSpaceId);
+    if (effectiveChrome) {
+      const liveTabUrls = new Map(
+        effectiveChrome.tabs.map((tab) => [tab.id, normalizedDraftUrl(tab)]),
+      );
+      for (const [key, stored] of entry.drafts.entries()) {
+        const sep = key.indexOf("\0");
+        const tabId = sep >= 0 ? key.slice(sep + 1) : "";
+        if (tabId) {
+          const liveUrl = liveTabUrls.get(tabId);
+          if (liveUrl === undefined || liveUrl !== stored.forUrl) {
+            entry.drafts.delete(key);
+          }
+        }
+      }
+    }
+    const currentDraftKey = draftScopeKey(currentSpaceId, currentActiveTab?.id ?? null);
+    const storedDraft = entry.drafts.get(currentDraftKey);
+    const currentDraft =
+      storedDraft && storedDraft.forUrl === normalizedDraftUrl(currentActiveTab)
+        ? storedDraft.value
+        : null;
+
     const projected = projectChromeSnapshot({
       surface: entry.ref,
       lang: deps.lang(),
       platform: deps.platform,
       mode: "window",
       chrome: effectiveChrome,
-      spaceId: entry.spaces.current(),
+      spaceId: currentSpaceId,
       pinned: entry.pinned,
       orientation: entry.orientation,
       autoExpand: entry.autoExpand,
@@ -989,7 +1029,7 @@ export function createOwnScreenChromeController(
       captureAvailable: true,
       importUnavailable: deps.platform === "win32" || surfaceKindOf(entry) !== "managed",
       profileFollowsHome: conn?.machine === true,
-      draft: entry.draft,
+      draft: currentDraft,
       localPasswordPrompt: surfaceKindOf(entry) === "managed" ? entry.localPasswordPrompt : null,
       viewerSnapshot: surfaceKindOf(entry) === "managed" ? null : viewerSnapshot,
       viewerQuality: entry.viewerQuality,
@@ -1207,7 +1247,16 @@ export function createOwnScreenChromeController(
             });
           }
           if (change.busy !== undefined) entry.busy = change.busy;
-          if (change.draft !== undefined) entry.draft = change.draft;
+          if (change.draft !== undefined) {
+            const spaceId = entry.spaces.current();
+            const activeTab = activeTabInSpace(derivedChromeFor(entry), spaceId);
+            const draftKey = draftScopeKey(spaceId, activeTab?.id ?? null);
+            if (change.draft === null) {
+              entry.drafts.delete(draftKey);
+            } else {
+              entry.drafts.set(draftKey, { value: change.draft, forUrl: normalizedDraftUrl(activeTab) });
+            }
+          }
           if (change.suggest !== undefined) entry.suggest = change.suggest;
           publishEntry(entry);
         },

@@ -933,7 +933,11 @@ function BrowserChromeInner({
     activePopover?.kind === "suggestions" || activePasswordPicker !== null,
     layoutRevision,
   );
-  const railRect = useViewportRect(railRef, flyoutRendered, layoutRevision);
+  const railRect = useViewportRect(
+    railRef,
+    flyoutRendered || activePopover?.kind === "suggestions",
+    layoutRevision,
+  );
   const pageRect = useViewportRect(pageAreaRef, needsPageRect, layoutRevision);
   const showGuard = state.control !== null && activePopover?.kind !== "spaces";
   const guardPill = useViewportRect(guardPillRef, showGuard && activeModal?.kind === "annotate", layoutRevision);

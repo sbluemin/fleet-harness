@@ -8,7 +8,7 @@
  *   blurs the `<input>` or disrupts Korean IME composition.
  */
 
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 
 import type { ChromeSnapshot, ChromeSuggestion, ChromeSuggestSettings } from "../../../bridge/chrome.js";
 import { GlobeGlyph, SearchGlyph } from "../icons.js";
@@ -16,6 +16,12 @@ import type { ChromeTranslator } from "../messages.js";
 import { isSafeFaviconSrc } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport, type ViewportRect } from "./geometry.js";
+import { useChromePopupPool } from "./pool-context.js";
+
+const SUGGESTIONS_SHADOW_PAD_X = 20;
+const SUGGESTIONS_SHADOW_PAD_TOP = 10;
+const SUGGESTIONS_SHADOW_PAD_BOTTOM = 30;
+const SUGGESTIONS_FALLBACK_HEIGHT = 120;
 
 export const SUGGESTIONS_LISTBOX_ID = "fc-suggestions-listbox";
 export function suggestionOptionId(index: number): string {
@@ -64,9 +70,12 @@ export function SuggestionsPopover({
   onSetSuggestEnabled,
 }: SuggestionsPopoverProps): ReactElement | null {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const poolCtx = useChromePopupPool();
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
 
   const showList = suggestions.length > 0;
   const showDisclosure = !showList && settings !== null && !settings.enabled && !settings.prompted;
+  const visible = showList || showDisclosure;
 
   useEffect(() => {
     if (!showList || selectedIndex < 0) return;
@@ -76,7 +85,31 @@ export function SuggestionsPopover({
     }
   }, [showList, selectedIndex, suggestions]);
 
-  if (!showList && !showDisclosure) return null;
+  useLayoutEffect(() => {
+    if (!visible) {
+      setMeasuredHeight(null);
+      return;
+    }
+    const el = listRef.current;
+    if (!el) return;
+    const measure = (): void => {
+      const rect = el.getBoundingClientRect();
+      const h = rect.height > 0 ? rect.height : el.offsetHeight;
+      if (h > 0) {
+        const rounded = Math.ceil(h);
+        setMeasuredHeight((prev) => (prev === rounded ? prev : rounded));
+      }
+    };
+    measure();
+    const ResizeCtor = el.ownerDocument.defaultView?.ResizeObserver
+      ?? (typeof ResizeObserver === "function" ? ResizeObserver : null);
+    if (!ResizeCtor) return;
+    const observer = new ResizeCtor(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible, showList, suggestions.length, settings?.failed]);
+
+  if (!visible) return null;
 
   const rawWidth = Math.max(220, (urlBoxRect?.width ?? 320) + 8);
   const rawLeft = (urlBoxRect?.x ?? 12) - 4;
@@ -91,10 +124,30 @@ export function SuggestionsPopover({
       ? clampToViewport(rawLeft, rawTop, width, 120, vw, vh, 8)
       : { left: Math.max(8, rawLeft), top: rawTop };
 
+  const cardHeight = measuredHeight ?? SUGGESTIONS_FALLBACK_HEIGHT;
+  const railRight = poolCtx?.railRect && poolCtx.railRect.width > 0
+    ? poolCtx.railRect.x + poolCtx.railRect.width
+    : null;
+  const paddedLeft = pos.left - SUGGESTIONS_SHADOW_PAD_X;
+  const slotLeft = railRight !== null && pos.left >= railRight
+    ? Math.max(railRight, paddedLeft)
+    : paddedLeft;
+  const slotRight = pos.left + width + SUGGESTIONS_SHADOW_PAD_X;
+  const primaryCustomRect = urlBoxRect && urlBoxRect.width > 0
+    ? {
+        x: slotLeft,
+        y: pos.top - SUGGESTIONS_SHADOW_PAD_TOP,
+        width: Math.max(1, slotRight - slotLeft),
+        height: cardHeight + SUGGESTIONS_SHADOW_PAD_TOP + SUGGESTIONS_SHADOW_PAD_BOTTOM,
+      }
+    : null;
+
   return (
     <ChromePopupPortal
       name="suggestions"
       tier="popover"
+      primaryScope="passive-rect"
+      primaryCustomRect={primaryCustomRect}
       mode="passive"
       interactive={false}
       lang={state.lang}

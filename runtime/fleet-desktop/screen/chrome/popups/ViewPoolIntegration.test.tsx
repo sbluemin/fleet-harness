@@ -186,7 +186,7 @@ function stubChromeGeometry(
     if (container.contains(this)) {
       if (this.classList.contains("fc-chrome")) return makeDOMRect(geometry.host);
       if (this.classList.contains("fc-strip")) return makeDOMRect(geometry.strip);
-      if (this.classList.contains("fc-url")) return makeDOMRect(geometry.urlBox);
+      if (this.classList.contains("fc-url") || this.classList.contains("fc-url-box")) return makeDOMRect(geometry.urlBox);
       if (this.classList.contains("fc-rail") && geometry.rail) return makeDOMRect(geometry.rail);
       if (this.classList.contains("fc-page-area") || this.classList.contains("fc-page-stage")) return makeDOMRect(geometry.page);
     }
@@ -578,6 +578,17 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
               expect(rect.y).toBe(layoutCase.host.y);
             }
 
+            // Passive suggestions popover must not cover the vertical tab rail or block new-tab clicks.
+            if (scenario.name === "suggestions") {
+              expect(primarySlot!.inputMode).toBe("passive");
+              if (layoutCase.rail) {
+                expect(
+                  rectsOverlap(rect, layoutCase.rail),
+                  `${layoutCase.name} z=${zoom} suggestions rect=${JSON.stringify(rect)} must not overlap rail=${JSON.stringify(layoutCase.rail)}`,
+                ).toBe(false);
+              }
+            }
+
             // Chrome holds MUST NOT escalate Screen's full-window `slots.popups.hold()`.
             expect(popupsHandle.getCounts().holdCount).toBe(0);
 
@@ -933,7 +944,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
       if (container.contains(this)) {
         if (this.classList.contains("fc-chrome")) return makeDOMRect(geometry.host);
         if (this.classList.contains("fc-strip")) return makeDOMRect(geometry.strip);
-        if (this.classList.contains("fc-url")) return makeDOMRect(geometry.urlBox);
+        if (this.classList.contains("fc-url") || this.classList.contains("fc-url-box")) return makeDOMRect(geometry.urlBox);
         if (this.classList.contains("fc-rail")) return makeDOMRect(geometry.rail);
         if (this.classList.contains("fc-page-area") || this.classList.contains("fc-page-stage")) return makeDOMRect(geometry.page);
       }

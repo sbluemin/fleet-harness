@@ -132,25 +132,43 @@ export function AddressBar({
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
   const [localDraft, setLocalDraft] = useState(() =>
-    state.draft !== null ? { tabId: activeTabId, forUrl: model.urlValue, value: state.draft } : null,
+    state.draft !== null
+      ? { spaceId: state.spaceId, tabId: activeTabId, forUrl: model.urlValue, value: state.draft }
+      : null,
   );
-  const matchingDraft = localDraft?.tabId === activeTabId && localDraft.forUrl === model.urlValue
-    ? localDraft.value
-    : null;
+  const matchingDraft =
+    localDraft?.spaceId === state.spaceId
+    && localDraft.tabId === activeTabId
+    && localDraft.forUrl === model.urlValue
+      ? localDraft.value
+      : null;
   const [submittedUrl, setSubmittedUrl] = useState<{
+    readonly spaceId: string;
     readonly tabId: string | null;
     readonly forUrl: string;
     readonly value: string;
   } | null>(null);
-  // Closing a focused blank tab can switch documents without a pointer blur.
-  const previousTabId = useRef(activeTabId);
+  // Closing a focused blank tab or switching spaces can change context without a pointer blur.
+  const previousContext = useRef({ spaceId: state.spaceId, tabId: activeTabId });
   useLayoutEffect(() => {
-    if (previousTabId.current !== activeTabId) {
-      previousTabId.current = activeTabId;
+    if (previousContext.current.spaceId !== state.spaceId || previousContext.current.tabId !== activeTabId) {
+      previousContext.current = { spaceId: state.spaceId, tabId: activeTabId };
       inputRef.current?.blur();
       setEditing(false);
+      setLocalDraft(
+        state.draft !== null
+          ? { spaceId: state.spaceId, tabId: activeTabId, forUrl: model.urlValue, value: state.draft }
+          : null,
+      );
+      if (suggestTimerRef.current !== null) {
+        clearTimeout(suggestTimerRef.current);
+        suggestTimerRef.current = null;
+      }
+      const wasRequested = suggestionsRequestedRef.current;
+      suggestionsRequestedRef.current = false;
+      if (wasRequested || activePopover?.kind === "suggestions") onPopoverChange(null);
     }
-  }, [activeTabId]);
+  }, [state.spaceId, activeTabId, state.draft, model.urlValue, activePopover?.kind, onPopoverChange]);
 
   const prevPendingNavKindRef = useRef<PendingNavigationKind | null>(pendingNavKind);
 
@@ -163,10 +181,13 @@ export function AddressBar({
   }, [pendingNavKind]);
 
   useEffect(() => {
-    if (submittedUrl && (submittedUrl.tabId !== activeTabId || submittedUrl.forUrl !== model.urlValue)) {
+    if (
+      submittedUrl
+      && (submittedUrl.spaceId !== state.spaceId || submittedUrl.tabId !== activeTabId || submittedUrl.forUrl !== model.urlValue)
+    ) {
       setSubmittedUrl(null);
     }
-  }, [submittedUrl, activeTabId, model.urlValue]);
+  }, [submittedUrl, state.spaceId, activeTabId, model.urlValue]);
 
   // Track previous space face so space switches animate out/in smoothly.
   const currentFace: SpaceFaceSnapshot = useMemo(() => {
@@ -216,6 +237,7 @@ export function AddressBar({
   const activeSubmittedUrl =
     submittedUrl !== null
     && pendingNavKind === "url"
+    && submittedUrl.spaceId === state.spaceId
     && submittedUrl.tabId === activeTabId
     && submittedUrl.forUrl === model.urlValue
       ? submittedUrl.value
@@ -271,7 +293,7 @@ export function AddressBar({
   const submitUrl = (rawValue: string): void => {
     const target = rawValue.trim();
     setLocalDraft(null);
-    setSubmittedUrl(target ? { tabId: activeTabId, forUrl: model.urlValue, value: target } : null);
+    setSubmittedUrl(target ? { spaceId: state.spaceId, tabId: activeTabId, forUrl: model.urlValue, value: target } : null);
     setEditing(false);
     selectOnMouseUpRef.current = false;
     downPosRef.current = null;
@@ -361,7 +383,7 @@ export function AddressBar({
     setEditing(true);
     setEditValue(value);
     setSubmittedUrl(null);
-    setLocalDraft({ tabId: activeTabId, forUrl: model.urlValue, value });
+    setLocalDraft({ spaceId: state.spaceId, tabId: activeTabId, forUrl: model.urlValue, value });
     void actions.setDraft({ surface: state.surface, value });
     scheduleSuggestions(value);
   };
