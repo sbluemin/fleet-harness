@@ -203,6 +203,21 @@ function resample(line: readonly Point[], step: number): Point[] {
 /** 원경 바위는 같은 자리의 근경 바위 뒤에 이만큼 숨는다. */
 const FAR_INSET = 0.9;
 
+// 근경의 경사로 윗단. 각 줄은 앞쪽 돌출 거리(m), 단의 높이 비율, 밝기다.
+const RAMP_STEP_HEIGHT = 2.54;
+const RAMP_LIP = [
+  [-0.34, 0.06, 1.03],
+  [-0.61, 0.22, 0.70],
+  [-0.51, 0.32, 1.02],
+  [-0.62, 0.48, 0.83],
+  [-0.71, 0.62, 0.72],
+  [-0.51, 0.73, 0.99],
+  [-0.29, 0.80, 1.05],
+  [-0.70, 0.90, 1.10],
+  [-0.42, 0.94, 0.70],
+  [-0.47, 1.0, 1.08],
+] as const;
+
 /**
  * 꺾은선을 따라 바위 면을 세우고, 돌무더기를 놓을 발치 자리를 돌려준다.
  * 땅 메쉬는 격자가 거칠어 벽 앞으로 비어져 나오므로 바위를 그만큼 앞에 둔다.
@@ -239,7 +254,9 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     const standing = 1 - smoothUnit((mesaCollapse(Math.atan2(p.z, p.x)) - 0.15) / 0.5);
     const steep = smoothUnit((top - foot - 0.6) / 1.8);
     const ramp = !far && slumps && p.z < RAMP_END_Z ? 1 - smoothUnit(Math.abs(rampWallT(p.x, p.z) - MID) / MID) : 0;
-    return { p, n, top, foot, ramp, rise: slumps ? steep * standing : steep };
+    // 높은 오르막 벽은 마지막 사암층을 한 단 뒤로 물린다. 길이 고원에 닿는 곳에서는 단차가 사라진다.
+    const ledge = RAMP_STEP_HEIGHT * ramp * smoothUnit((top - foot - 2.3) / 2.8);
+    return { p, n, top: top - ledge, plateau: top, ledge, foot, ramp, rise: slumps ? steep * standing : steep };
   });
   // 바깥(낮은 쪽)을 앞면으로 둔다. 벽이 낮은 끝에서는 방향이 불확실해 전체를 더해 정한다.
   let cross = 0;
@@ -373,23 +390,48 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     }
     mesh.strip(tread, 2, count, flip, hidden);
   }
-  // 윗모서리는 닳아 둥글고 이가 빠져 있다.
-  const crown = mesh.next();
-  for (let r = 0; r < 4; r += 1) {
-    for (let c = 0; c < count; c += 1) {
-      const { top } = data[c]!;
-      const chip = smoothUnit(coordRandom(wrap(c), 7, 27) * 1.8 - 0.6) * 0.28;
-      if (r === 0) put(c, surface(c, caps[c]!, top).off, top, 0.98);
-      else put(c, [-0.15, -1.3, -2.5 - coordRandom(wrap(c), 8, 28) * 0.9][r - 1]!, top + [0.13, 0.11, -0.7][r - 1]! - (r < 3 ? chip * (r === 1 ? 1 : 0.4) : 0), 1.05);
+  // 턱을 한 단 건너 두 번째 벽으로 돌아 올라간다. 위아래 층을 어긋나게 깎고 맨 끝은 고원 속에 묻는다.
+  const crest = (c: number, row: number, rows: number): void => {
+    const { p, top, plateau, ledge } = data[c]!;
+    const chip = smoothUnit(coordRandom(wrap(c), 7, 27) * 1.8 - 0.6) * 0.28;
+    if (row === 0) {
+      put(c, surface(c, caps[c]!, top).off, top, 0.98);
+    } else if (row === rows - 1) {
+      put(c, -2.5 - coordRandom(wrap(c), 8, 28) * 0.9, plateau - 0.7, 1.05);
+    } else if (row === rows - 2) {
+      put(c, -1.3, plateau + 0.11 - chip * 0.4, 1.05);
+    } else if (ledge === 0) {
+      put(c, -0.15, top + 0.13 - chip, 1.05);
+    } else {
+      const [depth, height, light] = RAMP_LIP[row - 1]!;
+      const rib = Math.sin(p.z * 2.61 + p.x * 0.92 + height * 2.2);
+      const breakage = coordRandom(wrap(c), 6, 47) - 0.5;
+      const relief = 0.145 * rib + 0.16 * breakage;
+      const off = -0.15 + ledge * (depth + 0.15 + relief) / RAMP_STEP_HEIGHT;
+      const y = top + ledge * height * (1 + 0.058 * rib + 0.08 * breakage);
+      put(c, off, y, light * (1 + relief * 0.32));
     }
+  };
+  // 오르막만 촘촘히 잇고, 양 끝의 같은 단면에서 기존 윗모서리로 돌아간다.
+  const stepped = (c: number): boolean => data[c]!.ledge > 0 || data[c + 1]!.ledge > 0;
+  for (let first = 0; first < count - 1;) {
+    const stepUp = stepped(first);
+    let last = first + 1;
+    while (last < count - 1 && stepped(last) === stepUp) last += 1;
+    const start = mesh.next();
+    const rows = stepUp ? RAMP_LIP.length + 3 : 4;
+    for (let row = 0; row < rows; row += 1) {
+      for (let c = first; c <= last; c += 1) crest(c, row, rows);
+    }
+    mesh.strip(start, rows, last - first + 1, flip, (c) => hidden(first + c));
+    first = last;
   }
-  mesh.strip(crown, 4, count, flip, hidden);
   // 부스러진 밑자락: 벽에서 흘러내린 흙과 자갈이 걷는 자리(벽 앞 2.4m) 전에 땅에 묻힌다.
   const apron = mesh.next();
   const feet: KitPlacement[] = [];
   for (let r = 0; r < 4; r += 1) {
     for (let c = 0; c < count; c += 1) {
-      const { p, n, top, foot, rise } = data[c]!;
+      const { p, n, plateau: top, foot, rise } = data[c]!;
       const pile = (0.45 + 0.85 * coordRandom(Math.round(p.x / 3.3), Math.round(p.z / 3.3), 29)) * Math.min(1, (top - foot) / 4);
       const base = lean(0.05) + 0.1;
       const off = base + [0, 0.4, 0.8, 1.35][r]! + (coordRandom(wrap(c), r, 30) - 0.5) * 0.2;

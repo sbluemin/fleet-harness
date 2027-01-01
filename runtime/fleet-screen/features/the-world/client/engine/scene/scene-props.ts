@@ -96,19 +96,22 @@ export function addFramedWindow(ctx: SceneContext, b: InstancedBucketBuilder, wx
 }
 
 export function addPicket(ctx: SceneContext, b: InstancedBucketBuilder, x: number, y: number, z: number, yaw: number): void {
-  const { matWood, matWoodLight } = ctx.materials;
-  b.addBox(matWood, [x, y + 0.33, z], [0.137, 0.728, 0.137], [0, yaw, 0]);
-  // 가로대 장부와 덮개 밑동은 같은 목재 상자 묶음에 넣는다.
-  for (const h of [0.28, 0.54]) {
-    b.addBox(matWood, [x, y + h, z], [0.154, 0.046, 0.046], [0, yaw, 0], { color: 0xab8566 });
-  }
-  b.addBox(matWoodLight, [x, y + 0.652, z], [0.157, 0.039, 0.158], [0, yaw, 0], { color: 0xffe5ab });
-  // 덮개 아래쪽은 기둥 안에 묻혀 작은 박공만 보인다.
-  b.addBox(matWoodLight, [x, y + 0.69, z], [0.119, 0.119, 0.165], [0, yaw, Math.PI / 4], { color: 0xdac4ad });
+  const { matFence } = ctx.materials;
+  b.withFrame(x, y, z, yaw, 1, () => {
+    // 기둥은 판재를 세워 결이 위로 흐르게 한다. 상단은 꿀빛 턱과 짙은 지붕으로 마감한다.
+    b.add("fenceTimber", matFence, [0, 0.33, 0], [0.137, 0.137, 0.728], [-Math.PI / 2, 0, 0], { color: 0xbb7540 });
+    b.add("fenceTimber", matFence, [0, 0.644, 0], [0.157, 0.055, 0.158], undefined, { color: 0xffcf76 });
+    // 양끝 19%를 깎은 단면을 돌려도 이전 덮개의 폭과 높이가 같다.
+    const cap = 0.119 / 0.81;
+    b.add("fenceTimber", matFence, [0, 0.69, 0], [cap, cap, 0.165], [0, 0, Math.PI / 4], { color: 0x99542f });
+    for (const h of [0.28, 0.54]) {
+      b.add("fenceTimber", matFence, [0, h, 0], [0.051, 0.051, 0.154], [0, Math.PI / 2, 0], { color: 0x50362c });
+    }
+  });
 }
 
 export function addFenceRails(ctx: SceneContext, b: InstancedBucketBuilder, ax: number, ay: number, az: number, bx: number, bz: number): void {
-  const { matWoodLight } = ctx.materials;
+  const { matFence } = ctx.materials;
   // 중앙 지면 높이를 쓰면 경사면에서 가로대가 빠진다. 양쪽 장부 높이에 끝을 맞춘다.
   const by = getTerrainBaseHeight(ctx, bx, bz);
   const span = Math.hypot(bx - ax, bz - az);
@@ -116,17 +119,15 @@ export function addFenceRails(ctx: SceneContext, b: InstancedBucketBuilder, ax: 
   const pitch = Math.atan2(ay - by, span);
   const length = Math.hypot(span, by - ay);
   b.withFrame((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, yaw, 1, () => {
-    // 판자의 윗모서리를 한 단 깎고, 나뭇결을 따라 짙은 줄이 장부 사이에서 비스듬히 흐르게 한다.
-    const grain = hash2(ax, az);
-    b.addBox(matWoodLight, [0, 0.28, 0], [0.075, 0.083, length], [pitch, 0, 0], { color: 0xe7d7c2 });
-    b.addBox(matWoodLight, [0, 0.53, 0], [0.077, 0.088, length], [pitch, 0, 0]);
-    b.addBox(matWoodLight, [0, 0.577, 0], [0.068, 0.034, length], [pitch, 0, 0], { color: 0xffebb9 });
-    const offset = (grain - 0.5) * length * 0.35;
-    b.addBox(matWoodLight,
-      [0, 0.52 - offset * Math.sin(pitch), offset * Math.cos(pitch)],
-      [0.082, 0.011, length * (0.41 + grain * 0.23)],
-      [pitch + Math.atan2(0.014, length), 0, 0], { color: 0xb99376 },
-    );
+    b.add("fenceTimber", matFence, [0, 0.28, 0], [0.075, 0.083, length], [pitch, 0, 0], { color: 0xbc743a });
+    b.add("fenceTimber", matFence, [0, 0.54, 0], [0.082, 0.108, length], [pitch, 0, 0], { color: 0xe9a962 });
+    // 위 가로대를 받치는 빗장 양끝이 경사에서도 기둥과 판재에 파고들도록 놓는다.
+    for (const side of [-1, 1]) {
+      const rise = 0.19 + side * 0.31 * Math.tan(pitch);
+      const y = 0.35 - side * (ay - by) / 2 + rise / 2;
+      b.add("fenceTimber", matFence, [0, y, side * (span - 0.31) / 2], [0.055, 0.057, Math.hypot(0.31, rise)],
+        [side * Math.atan2(rise, 0.31), 0, 0], { color: 0xcc8547 });
+    }
   });
 }
 

@@ -4,5 +4,5 @@ branch: world-springs
 
 ### fleet-console
 #### Changed
-- Mushroom caps and their ivory spots look rounder at the hot springs in The World. Meadow fences now show wooden pegs and carved rails.
-  ko: 더 월드 온천의 버섯 갓과 흰 반점이 한결 둥글어지고, 초원 울타리에는 나무못과 다듬은 가로대가 보입니다.
+- The hot spring mushrooms in The World have rounded rims and raised ivory spots. Meadow fences have wood grain, beveled edges and diagonal braces.
+  ko: 더 월드 온천 버섯의 갓 둘레와 도톰한 흰 반점이 둥글어졌습니다. 초원 울타리에는 나뭇결과 깎은 모서리, 대각선 버팀목이 보입니다.

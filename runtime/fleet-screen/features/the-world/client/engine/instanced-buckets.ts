@@ -12,6 +12,7 @@ import {
   Material,
   Matrix4,
   Mesh,
+  type MeshStandardMaterial,
   Object3D,
   OctahedronGeometry,
   PlaneGeometry,
@@ -21,6 +22,7 @@ import {
   Vector3,
 } from "three";
 
+import timber from "./fence-timber.json";
 import { createBushGeometry, createPlantGeometry, type PlantLevel } from "./meadow-plants.js";
 
 /**
@@ -52,6 +54,7 @@ export type UnitGeometryKey =
   | "dodecaSmooth"
   | "dodecaFlat"
   | "fieldStone"
+  | "fenceTimber"
   | "octahedron"
   | "planeXZ"
   | "torusXZ"
@@ -310,6 +313,18 @@ function createFieldStone(): BufferGeometry {
   return markSharedGeometry(geo);
 }
 
+// Blender에서 길이 방향(+Z)으로 모서리를 깎은 각재. 무늬는 공용 그림의 목재 칸을 따른다.
+function createFenceTimber(): BufferGeometry {
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(Float32Array.from(timber.position, (v) => v / 100), 3));
+  geo.setAttribute("normal", new BufferAttribute(Float32Array.from(timber.normal, (v) => v / 100), 3));
+  geo.setAttribute("color", new BufferAttribute(Float32Array.from(timber.color, (v) => v / 100), 3));
+  geo.setAttribute("uv", new BufferAttribute(Float32Array.from(timber.uv, (v) => v / 1024), 2));
+  geo.setIndex(timber.index);
+  geo.computeBoundingSphere();
+  return markSharedGeometry(geo);
+}
+
 let unitGeometries: Readonly<Record<UnitGeometryKey, BufferGeometry>> | null = null;
 let unitGeoRefCount = 0;
 
@@ -383,6 +398,7 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
     dodecaSmooth,
     dodecaFlat,
     fieldStone: createFieldStone(),
+    fenceTimber: createFenceTimber(),
     octahedron,
     planeXZ,
     torusXZ,
@@ -416,7 +432,7 @@ export function disposeUnitGeometries(): void {
 const GEOMETRY_INDEX: Readonly<Record<UnitGeometryKey, number>> = {
   box: 0, cylinder: 1, cylinderTapered: 2, cone: 3, sphere: 4, sphereLow: 5, treeBough: 6, leafCrown: 7, pineSkirt: 8,
   bushNear: 9, dodecaSmooth: 10, dodecaFlat: 11, octahedron: 12, planeXZ: 13, torusXZ: 14, torusLow: 15, gableWall: 16, fieldStone: 17,
-  bushFar: 18, floretsNear: 19, floretsFar: 20, moundNear: 21, moundFar: 22, sprayNear: 23, sprayFar: 24, plumeNear: 25, plumeFar: 26,
+  bushFar: 18, floretsNear: 19, floretsFar: 20, moundNear: 21, moundFar: 22, sprayNear: 23, sprayFar: 24, plumeNear: 25, plumeFar: 26, fenceTimber: 27,
 };
 
 interface BucketEntry {
@@ -427,7 +443,7 @@ interface BucketEntry {
   readonly renderOrder: number;
   /** 앞에서부터 `colors.length`개만 쓴다. 모자라면 두 배로 늘린다. */
   matrices: Float32Array;
-  readonly colors: (number | null)[];
+  readonly colors: (number | Color | null)[];
   readonly range: InstanceRange | null;
   /** 물체 하나가 구획 경계에서 갈라지지 않도록, 조각이 아니라 물체 원점의 x·z를 기억한다. */
   readonly anchors: number[];
@@ -446,7 +462,14 @@ const TMP_WORLD_MAT = new Matrix4();
 const TMP_FRAME_MAT = new Matrix4();
 const TMP_COLOR = new Color();
 
-export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: number | undefined }): InstancedBucketBuilder {
+export function createInstancedBucketBuilder(options?: {
+  readonly rangeSpan?: number | undefined;
+  readonly wood?: { readonly matWood: MeshStandardMaterial; readonly matWoodLight: MeshStandardMaterial };
+}): InstancedBucketBuilder {
+  const wood = options?.wood;
+  const dark = wood?.matWood.color;
+  const light = wood?.matWoodLight.color;
+  const woodTint = dark && light ? new Color(dark.r / light.r, dark.g / light.g, dark.b / light.b) : undefined;
   const rangeSpan = options?.rangeSpan;
   const ranged: RangedInstances[] = [];
   let activeRange: InstanceRange | null = null;
@@ -494,7 +517,11 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
     localMatrix: Matrix4,
     options?: BucketInstanceOptions,
   ): void {
-    const bucket = getOrCreateBucket(geoKey, material, options);
+    // 울타리가 쓰던 두 묶음 중 하나는 새 각재에 내준다. 같은 그림을 쓰는 두 목재 상자는
+    // 그림자와 거리 제한이 없는 경우에만 밝은 쪽에 모으고, 색 차이를 인스턴스에 보존한다.
+    const tint = wood && geoKey === "box" && material === wood.matWood && !activeRange &&
+      !options?.castShadow && !options?.receiveShadow && !options?.renderOrder ? woodTint : undefined;
+    const bucket = getOrCreateBucket(geoKey, tint && wood ? wood.matWoodLight : material, options);
     const parentFrame = frameStack.length > 0 ? frameStack[frameStack.length - 1] : undefined;
     const finalMat = parentFrame
       ? TMP_WORLD_MAT.multiplyMatrices(parentFrame, localMatrix)
@@ -509,7 +536,10 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
     }
     for (let i = 0; i < 16; i += 1) bucket.matrices[offset + i] = e[i]!;
 
-    if (options?.color !== undefined) {
+    if (tint) {
+      bucket.hasColor = true;
+      bucket.colors.push(new Color(options?.color ?? 0xffffff).multiply(tint));
+    } else if (options?.color !== undefined) {
       bucket.hasColor = true;
       const hex = typeof options.color === "number" ? options.color : options.color.getHex();
       bucket.colors.push(hex);
@@ -681,8 +711,7 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
           for (let i = 0; i < count; i += 1) {
             const hex = bucket.colors[i];
             if (hex !== null && hex !== undefined) {
-              TMP_COLOR.setHex(hex);
-              mesh.setColorAt(i, TMP_COLOR);
+              mesh.setColorAt(i, typeof hex === "number" ? TMP_COLOR.setHex(hex) : hex);
             } else {
               mesh.setColorAt(i, WHITE_COLOR);
             }
