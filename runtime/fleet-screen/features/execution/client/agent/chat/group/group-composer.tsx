@@ -1025,7 +1025,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       : board?.actionsOnly ? (board.placeholder ? local(board.placeholder) : t("group.board.placeholder"))
         : composerQuotePlaceholder(quotes.length, ct) ?? (target ? t("group.composer.placeholderTo", { name: targetName(target) })
           : commanderOnly || members.length === 0 ? t("group.composer.placeholderTo", { name: commander?.name ?? t("group.commander") })
-            : t("group.composer.placeholder"));
+            : t(phone ? "group.composer.placeholderMobile" : "group.composer.placeholder"));
   const note = board?.note ?? null;
   const showHint = !!board?.hint && chips.length > 0;
   const suggest = note !== null || chips.length > 0 || showHint;
