@@ -3,6 +3,7 @@ import type http from "node:http";
 import os from "node:os";
 
 import { writeAtomicSync } from "@fleet-console/infra";
+import type { FleetChromeResult } from "@fleet-console/protocol/desktop";
 import { isTunnelPort, parseHomeUseReport, type HomeTunnel, type HomeUseReport } from "@fleet-console/protocol/desktop/home-use";
 
 import { BrowserPolicyError } from "./service.js";
@@ -11,6 +12,8 @@ import { remoteBrowserCopy, SSH_DEV_SERVER, type RemoteBrowserServer, type Remot
 export interface HomeUseDeps {
   /** Kept on disk: after a restart without its Desktop, this Console still has to tell "turned off" from "disconnected". */
   readonly file: string;
+  /** How its Desktop reaches this Console, as the Desktop said when it started it. Null on the home computer. */
+  readonly via: HomeUseReport["via"] | null;
   readonly isManagingDesktop: (req: http.IncomingMessage) => boolean;
   readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
@@ -18,14 +21,16 @@ export interface HomeUseDeps {
   readonly log: (message: string) => void;
 }
 
-/** What this Console may use of the home computer, as its Desktop last said. A Console nobody reported to runs on the home computer itself. */
+/** What this Console may use of the home computer, as its Desktop last said. */
 export function createHomeUse(deps: HomeUseDeps) {
   let report: HomeUseReport | null = null;
   try { report = parseHomeUseReport(JSON.parse(fs.readFileSync(deps.file, "utf8"))); } catch { /* Never reported, or unreadable. The Desktop says it again when it connects. */ }
   const name = os.hostname().replace(/\.local$/iu, "").replace(/[\u0000-\u001f\u007f]/gu, "").trim().slice(0, 200) || null;
 
   return {
-    machine: (): RemoteMachine | null => report && { use: report, name },
+    /** Null on the home computer. Before the first report only the place is known; an older Desktop never reports and opens its browsers all the same. */
+    machine: (): RemoteMachine | null => report ? { use: report, name, reported: true }
+      : deps.via && { use: { via: deps.via, home: null, browser: true, chrome: true, tunnel: false }, name, reported: false },
     async handleReport(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
       if (!deps.isManagingDesktop(req)) return deps.writeJson(res, 404, { error: "not_found" });
       if (req.method !== "PUT") return deps.writeJson(res, 405, { error: "method_not_allowed" });
@@ -65,8 +70,8 @@ export class TunnelFailedError extends BrowserPolicyError {
   constructor(readonly port: number) { super("ssh_tunnel_failed", SSH_DEV_SERVER.failed(port).message.en); }
 }
 
-/** An address as the home computer has to open it. `fresh`: its tunnel did not exist before, so a page already open there is another server's. */
-export interface OpenedAddress { readonly url: string; readonly note: RemoteNote | null; readonly fresh: boolean; }
+/** An address as the home computer has to open it. `tunnel`: whether it leads here through one, and whether that is new, so that a page already open there is another server's. */
+export interface OpenedAddress { readonly url: string; readonly note: RemoteNote | null; readonly tunnel: "new" | "open" | null; }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 
@@ -76,14 +81,14 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
  */
 export async function openDevServer(raw: string, machine: RemoteMachine | null, open: (port: number) => Promise<unknown>): Promise<OpenedAddress> {
   const url = machine?.use.via === "ssh" && /^\s*https?:\/\//iu.test(raw) ? URL.parse(raw.trim()) : null;
-  if (!machine || !url || !LOOPBACK.has(url.hostname)) return { url: raw, note: null, fresh: false };
-  if (!machine.use.tunnel) return { url: raw, note: SSH_DEV_SERVER.homeLocal, fresh: false };
+  if (!machine || !url || !LOOPBACK.has(url.hostname)) return { url: raw, note: null, tunnel: null };
+  if (!machine.use.tunnel) return { url: raw, note: SSH_DEV_SERVER.homeLocal, tunnel: null };
   const port = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
   const tunnel = await open(port).catch(() => null) as Partial<HomeTunnel> | null;
   if (!isTunnelPort(tunnel?.port)) throw new TunnelFailedError(port);
   if (url.hostname === "0.0.0.0") url.hostname = "localhost";
   url.port = String(tunnel.port);
-  return { url: url.href, note: tunnel.port === port ? SSH_DEV_SERVER.forwarded : SSH_DEV_SERVER.remapped(port, url.href), fresh: tunnel.fresh === true };
+  return { url: url.href, note: tunnel.port === port ? SSH_DEV_SERVER.forwarded : SSH_DEV_SERVER.remapped(port, url.href), tunnel: tunnel.fresh === true ? "new" : "open" };
 }
 
 type ChromeInput = Record<string, unknown>;
@@ -95,13 +100,14 @@ export async function openDevServers(machine: RemoteMachine | null, action: stri
   const batch = action === "browser_batch";
   const steps: ChromeStep[] = batch ? [...input.actions as readonly ChromeStep[]] : [{ name: action, input }];
   const notes: (RemoteNote | null)[] = [];
-  let fresh = false;
+  /** The tunnelled addresses this command opens. */
+  const tunnelled: { readonly url: string; readonly fresh: boolean }[] = [];
   if (machine) for (const [index, step] of steps.entries()) {
     const opening = (step.name === "navigate" || step.name === "tabs_create") && typeof step.input.url === "string";
     const opened = opening ? await openDevServer(step.input.url as string, machine, open) : null;
     if (opened) steps[index] = { ...step, input: { ...step.input, url: opened.url } };
     notes[index] = opened ? opened.note : step.name === "tabs_context" ? tunnelNote(machine) : null;
-    fresh ||= opened?.fresh === true;
+    if (opened?.tunnel) tunnelled.push({ url: opened.url, fresh: opened.tunnel === "new" });
   }
   const noted = (value: unknown, note: RemoteNote | null | undefined, language: "en" | "ko"): unknown => {
     const answer = note ? record(value) : null;
@@ -109,7 +115,7 @@ export async function openDevServers(machine: RemoteMachine | null, action: stri
   };
   return {
     input: batch ? { ...input, actions: steps } : steps[0]!.input,
-    fresh,
+    tunnelled,
     explain(value: unknown, language: "en" | "ko"): unknown {
       if (!batch) return noted(value, notes[0], language);
       const answer = record(value);
@@ -119,6 +125,38 @@ export async function openDevServers(machine: RemoteMachine | null, action: stri
         return result && !result.error ? { ...result, value: noted(result.value, notes[index], language) } : entry;
       }) };
     },
+  };
+}
+
+/**
+ * Chrome continues a tab that is already at an address instead of loading it again. A tab from before the tunnel still
+ * shows the home computer's own server there, so it is loaded again once before it is used. Chrome keeps its tabs when
+ * this Console restarts, and this forgets them, so they are then loaded once more.
+ */
+export function createTunnelTabs() {
+  /** Tabs known to show this machine's server, by origin. */
+  const loaded = new Map<string, Set<string>>();
+  return async (tunnelled: readonly { readonly url: string; readonly fresh: boolean }[], run: (action: string, input: Record<string, unknown>) => Promise<FleetChromeResult>): Promise<FleetChromeResult | null> => {
+    if (tunnelled.length === 0) return null;
+    for (const { url, fresh } of tunnelled) if (fresh) loaded.delete(new URL(url).origin);
+    const listing = await run("tabs_context", {});
+    if (listing.error) return listing;
+    const tabs = record(listing.value)?.tabs;
+    for (const entry of Array.isArray(tabs) ? tabs : []) {
+      const tab = record(entry);
+      const href = typeof tab?.url === "string" ? URL.parse(tab.url)?.href : undefined;
+      if (typeof tab?.id !== "string" || !href || !tunnelled.some(({ url }) => url === href)) continue;
+      const { origin } = new URL(href);
+      const known = loaded.get(origin) ?? new Set<string>();
+      loaded.set(origin, known);
+      if (known.has(tab.id)) continue;
+      // Someone else works in it, so this call will not continue it either.
+      if (tab.busy === true) continue;
+      const again = await run("navigate", { tabId: tab.id, url: "reload" });
+      if (again.error) return again;
+      known.add(tab.id);
+    }
+    return null;
   };
 }
 

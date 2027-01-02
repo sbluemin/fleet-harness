@@ -30,9 +30,12 @@ describe("browser profiles of machines", () => {
     const own = profiles.forPartition(SSH, "p", "default");
     expect(own).toEqual({ memory: expect.stringContaining(SSH.key) });
     expect(profiles.forHistory(SSH, "default")).toBeNull();
-    // While nothing is kept, a machine joins the temporary session this computer's own browser has open.
-    expect(profiles.forPartition(HOME, "temporary", null)).toEqual({ memory: "temporary" });
-    expect(profiles.forPartition(WSL, "p", null)).toEqual({ memory: "temporary" });
+    // While nothing is kept, everyone is in one temporary session, whoever opened it. This computer can start another.
+    expect(profiles.forPartition(WSL, "p", null)).toEqual(own);
+    expect(profiles.forPartition(HOME, "temporary", null)).toEqual(own);
+    expect(profiles.forPartition(HOME, "temporary", null)).toEqual(own);
+    expect(profiles.forPartition(HOME, "another", null)).toEqual({ memory: "another" });
+    expect(profiles.forPartition(WSL, "p2", null)).toEqual({ memory: "another" });
     profiles.follow(true);
     expect(profiles.forPartition(HOME, "p", "default")).toEqual({ profile: "default" });
     // Tabs already open stay together; the next browser follows.

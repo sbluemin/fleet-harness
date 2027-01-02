@@ -309,8 +309,8 @@ export function createSshHost(options: SshHostOptions): SshHost {
   }
 
   /** One `ssh` that only forwards. `taken`: an address it should listen on here is in use. */
-  async function startForward(address: string, localPort: number, forward: string): Promise<{ readonly child: ChildProcess; readonly result: "ready" | "taken" | SshFailure }> {
-    const child = start(argumentsFor(address, [STRICT, "ExitOnForwardFailure=no"], [`echo ${READY}; exec cat`]).toSpliced(0, 0, "-L", forward));
+  async function startForward(address: string, localPort: number, forwards: readonly string[], exact = false): Promise<{ readonly child: ChildProcess; readonly result: "ready" | "taken" | SshFailure }> {
+    const child = start(argumentsFor(address, [STRICT, `ExitOnForwardFailure=${exact ? "yes" : "no"}`], [`echo ${READY}; exec cat`]).toSpliced(0, 0, ...forwards.flatMap((forward) => ["-L", forward])));
     const result = await new Promise<"ready" | "taken" | SshFailure>((resolve) => {
       let out = "";
       let err = "";
@@ -324,7 +324,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
         finish(new RegExp(`(?:port:? |\\]?:)${localPort}\\b`, "u").test(err) ? "taken" : "ready");
       });
       child.on("error", () => finish("failed"));
-      child.on("close", () => finish(classifySshFailure(err)));
+      child.on("close", () => finish(/local forwarding|cannot listen to port|address already in use/iu.test(err) ? "taken" : classifySshFailure(err)));
     });
     return { child, result };
   }
@@ -334,7 +334,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
     const ports = [...new Set([entry.localPort, remotePort >= 1024 ? remotePort : null, ...Array.from({ length: 6 }, () => randomInt(20_000, 60_000))])];
     for (const localPort of ports) {
       if (localPort === null) continue;
-      const { child, result } = await startForward(address, localPort, `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`);
+      const { child, result } = await startForward(address, localPort, [`127.0.0.1:${localPort}:127.0.0.1:${remotePort}`]);
       if (result === "ready") {
         const tunnel: Tunnel = { child, remotePort, localPort };
         entry.tunnel = tunnel;
@@ -371,7 +371,11 @@ export function createSshHost(options: SshHostOptions): SshHost {
     const choices = new Set([entry.portChoices.get(remotePort) ?? null, remotePort >= 1024 ? remotePort : null, ...Array.from({ length: 6 }, () => randomInt(20_000, 60_000))]);
     for (const localPort of choices) {
       if (localPort === null || await answers(localPort)) continue;
-      const { child, result } = await startForward(address, localPort, `localhost:${localPort}:localhost:${remotePort}`);
+      // Both addresses or none: with one of them in someone else's hands, localhost could lead to either server.
+      const at = (host: string): string => `${host}:${localPort}:localhost:${remotePort}`;
+      let { child, result } = await startForward(address, localPort, [at("127.0.0.1"), at("[::1]")], true);
+      // Without IPv6 here, or with ssh told not to use it, only the one address exists for localhost.
+      if (result === "taken" && !await answers(localPort)) ({ child, result } = await startForward(address, localPort, [at("127.0.0.1")], true));
       // The person may have turned the tunnel off while ssh was still connecting.
       if (result === "ready" && entry.ports.get(remotePort) === port) {
         port.child = child;

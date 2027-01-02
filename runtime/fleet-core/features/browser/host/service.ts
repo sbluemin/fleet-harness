@@ -4390,7 +4390,8 @@ export class BrowserService {
     if (opening) {
       const { url, note } = await opening;
       const outcome = await this.navigateTo(op, objectiveId, url, actor, existing ? this.tab(op, existing.id) : null, caller, spaceId);
-      return { ...outcome, note };
+      // 안내는 AI 에게만 한다. 사람의 주소창 응답에는 싣지 않는다.
+      return actor === "agent" ? { ...outcome, note } : outcome;
     }
     return this.navigateTo(op, objectiveId, target, actor, existing, caller, spaceId);
   }

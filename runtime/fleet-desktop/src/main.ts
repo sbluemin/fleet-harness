@@ -860,30 +860,32 @@ async function boot(): Promise<void> {
   let machinesNow: readonly ManagedBrowserConnection[] = [];
   /** 머신마다 그 Core가 마지막으로 받아들인 말. Core가 다시 켜지면 토큰이 달라져 다시 말한다. */
   const homeUseTold = new Map<string, string>();
-  const tellHomeUse = async (connection: ManagedBrowserConnection): Promise<void> => {
+  /** 지금 설정을 그 Core가 받아들였는가. 아니면 브라우저도 크롬도 열지 않는다. Core가 옛 설정으로 이 컴퓨터의 localhost를 열 수 있다. */
+  const tellHomeUse = async (connection: ManagedBrowserConnection): Promise<boolean> => {
     const ssh = isSshConnectionKey(connection.key);
     const use = homeUseOf(connection.key);
     const body = JSON.stringify({ ...use, tunnel: ssh && tunnels(use), via: ssh ? "ssh" : "wsl", home: browserHostLabel() || null } satisfies HomeUseReport);
     const told = `${connection.origin} ${connection.token} ${body}`;
-    if (homeUseTold.get(connection.key) === told) return;
+    if (homeUseTold.get(connection.key) === told) return true;
+    homeUseTold.delete(connection.key);
     try {
       const response = await consoleFetch(`${connection.origin}${DESKTOP_HOME_USE_PATH}`, {
         method: "PUT", headers: { ...browserJsonHeaders(connection.origin), ...managedBrowserHeaders(connection) }, body, signal: AbortSignal.timeout(5_000),
       });
       await releaseFetchBody(response);
       // 이 말을 모르는 옛 Core는 404로 답한다. 같은 Core에 되풀이하지 않는다.
-      if (response.ok || response.status === 404) homeUseTold.set(connection.key, told);
-      else logger.error(`home use not accepted key=${connection.key} status=${response.status}`);
+      if (response.ok || response.status === 404) { homeUseTold.set(connection.key, told); return true; }
+      logger.error(`home use not accepted key=${connection.key} status=${response.status}`);
     } catch (error) {
       logger.info(`home use not told key=${connection.key}: ${describeError(error)}`);
     }
+    return false;
   };
   /** 사람이 방금 켜거나 껐다. 끈 것은 머신을 다시 살피기를 기다리지 않고 끊는다. Core가 먼저 알아야 AI가 끊김으로 잘못 읽지 않는다. */
   const applyHomeUse = (key: string): void => {
     void (async () => {
       const connection = machinesNow.find((entry) => entry.key === key);
-      if (connection) await tellHomeUse(connection);
-      const use = homeUseOf(key);
+      const use = connection && await tellHomeUse(connection) ? homeUseOf(key) : HOME_USE_OFF;
       if (!use.chrome) chromeConnection?.drop(key);
       if (!tunnels(use) && isSshConnectionKey(key)) { const machine = machineOf(key); if (machine) sshHost.closePorts(machine.address); }
       if (!use.browser) await browserHost.drop(key);
@@ -961,14 +963,16 @@ async function boot(): Promise<void> {
     // Computer Use acts on this computer itself. A Console on another computer does not get it.
     computerUseHost?.sync(next.filter(({ key }) => !isSshConnectionKey(key)));
     machinesNow = next.filter(({ key }) => key !== HOME_CONNECTION_KEY);
-    await Promise.all(machinesNow.map(tellHomeUse));
+    const told = new Set<string>([HOME_CONNECTION_KEY]);
+    await Promise.all(machinesNow.map(async (connection) => { if (await tellHomeUse(connection)) told.add(connection.key); }));
     if (!alive()) return;
+    const mayUse = (kind: "browser" | "chrome") => ({ key }: ManagedBrowserConnection): boolean => told.has(key) && homeUseOf(key)[kind];
     for (const { address, connectionKey, homeUse } of sshConsoles.machines()) if (!tunnels(homeUse) || !connectionOf(connectionKey)) sshHost.closePorts(address);
-    chromeConnection?.sync(next.filter(({ key }) => homeUseOf(key).chrome));
+    chromeConnection?.sync(next.filter(mayUse("chrome")));
     await followHomeStorage(connectionOf(HOME_CONNECTION_KEY));
     if (!alive()) return;
-    await browserHost.sync(next.filter(({ key }) => homeUseOf(key).browser), alive);
-    if (alive()) alignMachines(machinesNow.filter(({ key }) => homeUseOf(key).browser));
+    await browserHost.sync(next.filter(mayUse("browser")), alive);
+    if (alive()) alignMachines(machinesNow.filter(mayUse("browser")));
     ownScreenStreamPublisher?.syncManagedConnections(next);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {

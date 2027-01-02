@@ -142,7 +142,7 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
       host.closePorts("build-box");
     }
     const free = await host.openPort("build-box", 20_000 + Math.floor(Math.random() * 20_000));
-    expect(server.calls().at(-1)).toContain(`-L localhost:${free.port}:localhost:`);
+    expect(server.calls().at(-1)).toContain(`-L 127.0.0.1:${free.port}:localhost:${free.port} -L [::1]:${free.port}:localhost:${free.port} `);
   });
 
   it("trusts an unknown server only while it shows the fingerprint the person compared", async () => {

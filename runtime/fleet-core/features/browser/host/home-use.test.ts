@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { openDevServer, openDevServers, remoteInstructions, remoteRefusal, TunnelFailedError, tunnelNote } from "./home-use.js";
+import { createTunnelTabs, openDevServer, openDevServers, remoteInstructions, remoteRefusal, TunnelFailedError, tunnelNote } from "./home-use.js";
 import type { RemoteMachine } from "./remote-copy.js";
 
-const machine = (use: Partial<RemoteMachine["use"]> = {}): RemoteMachine => ({ name: "build-box", use: { via: "ssh", home: "studio", browser: true, chrome: true, tunnel: true, ...use } });
+const machine = (use: Partial<RemoteMachine["use"]> = {}): RemoteMachine => ({ name: "build-box", reported: true, use: { via: "ssh", home: "studio", browser: true, chrome: true, tunnel: true, ...use } });
 
 describe("browsers of the home computer, used from another machine", () => {
   it("tells a machine that may not use one from a home computer that is away, for each browser on its own", () => {
@@ -22,7 +22,7 @@ describe("browsers of the home computer, used from another machine", () => {
   it("opens the address that leads to this machine, and nothing when the tunnel fails", async () => {
     const at = (port: number, fresh = true) => vi.fn(async () => ({ port, fresh }));
     const same = at(5173);
-    await expect(openDevServer("http://localhost:5173/app?q=1", machine(), same)).resolves.toMatchObject({ url: "http://localhost:5173/app?q=1", fresh: true });
+    await expect(openDevServer("http://localhost:5173/app?q=1", machine(), same)).resolves.toMatchObject({ url: "http://localhost:5173/app?q=1", tunnel: "new" });
     expect(same).toHaveBeenCalledWith(5173);
     const moved = await openDevServer("http://127.0.0.1:5173/app", machine(), at(40123));
     expect(moved.url).toBe("http://127.0.0.1:40123/app");
@@ -36,6 +36,24 @@ describe("browsers of the home computer, used from another machine", () => {
     await expect(openDevServer("http://localhost:5173/", machine({ tunnel: false }), unused)).resolves.toMatchObject({ url: "http://localhost:5173/", note: expect.anything() });
     await expect(openDevServer("http://localhost:5173/", machine({ via: "wsl", tunnel: false }), unused)).resolves.toMatchObject({ note: null });
     expect(unused).not.toHaveBeenCalled();
+  });
+
+  it("loads a tab from before the tunnel again, once, before Chrome may continue it", async () => {
+    const ran: string[] = [];
+    const run = async (action: string, input: Record<string, unknown>) => {
+      if (action === "tabs_context") return { value: { tabs: [{ id: "old", url: "http://localhost:3000/", busy: false }, { id: "other", url: "https://example.com/", busy: false }] } };
+      ran.push(`${action} ${String(input.tabId)} ${String(input.url)}`);
+      return { value: {} };
+    };
+    const settle = createTunnelTabs();
+    const url = "http://localhost:3000/";
+    await expect(settle([{ url, fresh: true }], run)).resolves.toBeNull();
+    await expect(settle([{ url, fresh: false }], run)).resolves.toBeNull();
+    expect(ran).toEqual(["navigate old reload"]);
+    await settle([{ url, fresh: true }], run);
+    expect(ran).toHaveLength(2);
+    // A page that cannot be loaded again is not handed on as this machine's.
+    await expect(createTunnelTabs()([{ url, fresh: false }], async (action, input) => action === "navigate" ? { error: "tab_closed" } : run(action, input))).resolves.toEqual({ error: "tab_closed" });
   });
 
   it("settles every address of a batch before it runs, and explains each step in its own answer", async () => {

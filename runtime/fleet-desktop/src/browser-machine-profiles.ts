@@ -35,10 +35,10 @@ export type BrowserPlace = { readonly profile: string } | { readonly memory: str
 export function createBrowserMachineProfiles(root: string) {
   /** This computer's setting; null until it was read once. */
   let keeps: boolean | null = null;
-  /** The temporary session this computer's own Console opened last. */
-  let homeMemory: string | null = null;
-  /** The last partition each machine opened. Every tab of a partition stays in the session its first tab got. */
-  const opened = new Map<string, { readonly partition: string; readonly place: BrowserPlace }>();
+  /** The temporary session in use, and whether this computer's own Console is in it yet. */
+  let memory: { readonly name: string; home: boolean } | null = null;
+  /** The last partition each Console opened, by machine; null is this computer. Every tab of a partition stays in the session its first tab got. */
+  const opened = new Map<string | null, { readonly partition: string; readonly place: BrowserPlace }>();
   const removed = new Set<string>();
 
   const asked = (value: unknown): string | null => {
@@ -60,17 +60,18 @@ export function createBrowserMachineProfiles(root: string) {
     forPartition(connection: Pick<ManagedBrowserConnection, "key">, partition: string, requested: unknown): BrowserPlace {
       const profile = asked(requested);
       const id = machine(connection);
-      if (id === null) {
-        if (profile !== null) return { profile };
-        homeMemory = partition;
-        return { memory: partition };
+      if (profile !== null && (id === null || keeps)) return settle({ profile });
+      // This computer starting another temporary session means a fresh one. Everyone else joins the one that is there.
+      if (!memory || (id === null && memory.home && opened.get(null)?.partition !== partition)) memory = { name: id === null ? partition : `${connection.key}/${partition}`, home: false };
+      if (id === null) memory.home = true;
+      return settle({ memory: memory.name });
+
+      function settle(place: BrowserPlace): BrowserPlace {
+        const known = opened.get(id);
+        if (known?.partition === partition) return known.place;
+        opened.set(id, { partition, place });
+        return place;
       }
-      const known = opened.get(id);
-      if (known?.partition === partition) return known.place;
-      // Two machines may pick the same partition name, so a session of their own carries the machine's key.
-      const place = keeps && profile !== null ? { profile } : { memory: homeMemory ?? `${connection.key}/${partition}` };
-      opened.set(id, { partition, place });
-      return place;
     },
     /** The profile a history request reads and writes; null means nothing may reach the disk. */
     forHistory(connection: Pick<ManagedBrowserConnection, "key">, requested: unknown): string | null {

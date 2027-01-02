@@ -50,6 +50,7 @@ import { createRemoteAdminRoutes } from "../../../features/remote-access/host/ad
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
 import { TASKFORCE_FLEET_CAPABILITY } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { DESKTOP_HOME_TUNNEL, DESKTOP_HOME_USE_PATH } from "@fleet-console/protocol/desktop/home-use";
 import { DESKTOP_FLEET_PATH, DESKTOP_MACHINES_PATH, FLEET_LINK_CAPABILITY, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
@@ -1125,6 +1126,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   const homeUse = createHomeUse({
     file: durablePaths.file("homeUse"),
+    via: process.env[UPDATE_MANAGER_ENV] === "ssh-v1" ? "ssh" : process.env[UPDATE_MANAGER_ENV] === "wsl-v1" ? "wsl" : null,
     isManagingDesktop: (req) => isLoopbackListener(req) && isManagingDesktopProcess(req),
     readJsonBody, writeJson,
     onChange: () => browserService.reconcile(),
@@ -1138,7 +1140,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 이 Console 자신의 포트는 개발 서버가 아니다.
       return machine && openDevServer(url, machine, async (port) => port === boundPort ? null : desktopEngine.send(DESKTOP_HOME_TUNNEL, { port }));
     },
-    sharesHomeProfile: () => homeUse.machine() !== null,
+    sharesHomeProfile: () => homeUse.machine()?.reported === true,
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
     desktop: desktopEngine,
     onPresenceTargetInvalidated: (target) => presenceHub.invalidateTarget(target),

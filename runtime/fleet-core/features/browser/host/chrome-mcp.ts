@@ -30,7 +30,7 @@ import {
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
 import { createChromeSharedGroup } from "./chrome-shared-group.js";
-import { openDevServers, remoteInstructions, remoteRefusal, remoteRefusalResult, TunnelFailedError, tunnelRefusal } from "./home-use.js";
+import { createTunnelTabs, openDevServers, remoteInstructions, remoteRefusal, remoteRefusalResult, TunnelFailedError, tunnelRefusal } from "./home-use.js";
 import { runWithTabReuse } from "./chrome-tab-reuse.js";
 import type { BrowserCondition } from "./semantic.js";
 
@@ -39,7 +39,7 @@ export const SESSION_CHROME_OWNER_PREFIX = "plugin-chrome:";
 
 export interface FleetChromeBridge {
   connected(): boolean;
-  /** The managing Desktop holds its Chrome channel open, whether or not Chrome itself is connected to it. */
+  /** The managing Desktop holds its Chrome channel open and has said how Chrome is, connected or not. */
   attached(): boolean;
   readonly uploads: {
     delivery(): "path" | "transfer" | "unsupported";
@@ -692,6 +692,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const pluginConnections = new Map<string, BrowserPluginConnection>();
   const activeCalls = new Map<AbortController, ChromeCaller>();
   const sharedGroup = createChromeSharedGroup();
+  const settleTunnelTabs = createTunnelTabs();
   // Claims are per Console, so the group is too. As the tabs' owner, it also keeps them out of an Objective's cleanup.
   const sharedKey = () => `fleet:shared:${deps.consoleId()}`;
   const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
@@ -822,8 +823,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         if (reply.recordingPreserved === true) preserved = true;
         return reply;
       };
-      // A tab from before the tunnel shows another server at the same address.
-      const result = opened.fresh ? await run(spec.id, opened.input) : await runWithTabReuse(run, spec.id, opened.input);
+      const result = await settleTunnelTabs(opened.tunnelled, run) ?? await runWithTabReuse(run, spec.id, opened.input);
       if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);
       if (call.signal.aborted || signal?.aborted) {
         return {
@@ -854,13 +854,14 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (DISCONNECT_CODES.has(message)) return refuseUnreachable() ?? refuse("chrome_disconnected", language());
-      if (error instanceof TunnelFailedError) return remoteRefusalResult(tunnelRefusal(error), language());
       if (call.signal.aborted || signal?.aborted || /abort/i.test(message)) {
         return {
           content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
           isError: true,
         };
       }
+      // The tunnel also fails when its way to the home computer does. That is the cause to name then.
+      if (error instanceof TunnelFailedError) return refuseUnreachable() ?? remoteRefusalResult(tunnelRefusal(error), language());
       return {
         content: [{ type: "text", text: JSON.stringify({ error: "chrome_tool_failed", message, retryable: false }) }],
         isError: true,

@@ -4,7 +4,7 @@ import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATT
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
-import { remoteRefusalResult, spoken, TunnelFailedError, tunnelNote, tunnelRefusal } from "./home-use.js";
+import { remoteRefusal, remoteRefusalResult, spoken, TunnelFailedError, tunnelNote, tunnelRefusal } from "./home-use.js";
 import type { RemoteMachine } from "./remote-copy.js";
 import { closedObject } from "./tool-schema.js";
 import { BROWSER_SCREENSHOT_KEEP_LIMIT, type BrowserScreenshotStore } from "./screenshot-store.js";
@@ -298,6 +298,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps, schemaFor = create
           const currentTabId = typeof service.currentTabOf === "function" ? service.currentTabOf(objectiveId, caller.participantId) : (error.detail.currentTabId ?? null);
           return text({ error: error.code, message: error.message, ...error.detail, currentTabId }, true);
         }
+        // 홈 컴퓨터로 가는 길이 호출 도중에 끊기거나 꺼졌으면 그것이 까닭이다. 터널도 그때 함께 실패한다.
+        const remote = context.signal?.aborted ? null : deps.remote?.() ?? null;
+        const away = remote && remoteRefusal("fleet-browser", remote, service.availability().available);
+        if (away) return remoteRefusalResult(away, deps.language?.() ?? "en");
         if (error instanceof TunnelFailedError) return remoteRefusalResult(tunnelRefusal(error), deps.language?.() ?? "en");
         return failure(error);
       }
