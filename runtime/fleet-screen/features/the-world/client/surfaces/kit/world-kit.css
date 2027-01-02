@@ -455,7 +455,8 @@
 .twk-foot { display: flex; flex: none; align-items: center; gap: 6px; padding: 10px 12px 12px; }
 
 /* ── 큰 창: 왼쪽 목차와 오른쪽 화면이 한 틀이다 ── */
-.twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; padding: 16px 16px 16px calc(var(--world-sidebar-inset, 0px) + 16px); }
+/* 옛 막의 여백(`.the-world-panel-backdrop`)보다 앞선다. */
+.twk.twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; padding: 16px 16px 16px calc(var(--world-sidebar-inset, 0px) + 16px); }
 .the-world-root .twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .twk-window { flex-direction: row; width: 880px; height: 600px; max-height: 100%; animation: twk-window var(--twk-open); }
 @keyframes twk-window { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
@@ -483,7 +484,7 @@
 }
 
 @container world-stage (max-width: 900px) {
-  .twk-veil { padding: 12px 12px 12px calc(var(--world-sidebar-inset, 0px) + 12px); }
+  .twk.twk-veil { padding: 12px 12px 12px calc(var(--world-sidebar-inset, 0px) + 12px); }
   .twk-window { width: 100%; height: 100%; }
   .twk-nav { width: 52px; padding: 10px 6px; }
   .twk-nav > h3,

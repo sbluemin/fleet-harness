@@ -322,17 +322,9 @@ html[data-window-drag="true"] .the-world-root :is(
   .twk-bar,
   .twk-pop,
   .twk-win,
-  .the-world-overview-banner,
-  .the-world-campfire-banner,
   .the-world-activity-seat-actions,
-  .the-world-ring-combo-pill,
-  .the-world-ring-guide-arrow,
-  .the-world-pond-card,
-  .the-world-sky-hover-card,
-  .the-world-sky-cmd-popover,
   .the-world-drawer,
   .the-world-panel-backdrop,
-  .the-world-radial-backdrop,
   .the-world-fallback-veil,
   .the-world-district-card,
   .the-world-quick-menu
@@ -3137,22 +3129,13 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-chat-ambient-trigger,
   .the-world-chat-panel-wrap,
   .the-world-chat,
-  .the-world-urgent-beacon,
   .the-world-rpg-status.is-working .the-world-rpg-status-dot,
   .the-world-chat-mention-status-dot.is-working,
   .the-world-panel,
   .the-world-district-card,
-  .the-world-empty-welcome,
   .the-world-quick-menu,
   .the-world-chat-icon-btn.is-spinning svg,
-  .the-world-working-dot,
   .the-world-chat-cursor,
-  .the-world-companion-shell,
-  .the-world-companion-pill,
-  .the-world-companion-roster,
-  .the-world-field-review-chip,
-  .the-world-tools-popover,
-  .the-world-toast,
   .the-world-chat-collapse-btn {
     animation: none;
     transition: none;
@@ -3972,14 +3955,12 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root.is-photo-mode .the-world-chat-shell,
 .the-world-root.is-photo-mode .the-world-labels,
 .the-world-root.is-photo-mode .the-world-district-card,
-.the-world-root.is-photo-mode .the-world-campfire-banner,
 .the-world-root.is-photo-mode .the-world-seat-dock,
 .the-world-root.is-photo-mode .the-world-activity-seat-actions,
 .the-world-root.is-photo-mode .the-world-overview-drag-svg,
 .the-world-root.is-photo-mode .the-world-quick-menu,
 .the-world-root.is-cinema-mode .the-world-chat-shell,
 .the-world-root.is-cinema-mode .the-world-district-card,
-.the-world-root.is-cinema-mode .the-world-campfire-banner,
 .the-world-root.is-cinema-mode .the-world-activity-seat-actions,
 .the-world-root.is-cinema-mode .the-world-quick-menu {
   opacity: 0;
@@ -4053,42 +4034,9 @@ html[data-window-drag="true"] .the-world-root :is(
   cursor: default;
 }
 
-.the-world-district-note-btn:focus-visible,
-.the-world-campfire-banner:focus-visible {
+.the-world-district-note-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
-}
-
-.the-world-campfire-banner {
-  position: absolute;
-  top: auto;
-  bottom: var(--space-4);
-  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
-  transform: translateX(-50%);
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--world-hud-glass, oklch(12% 0.014 255 / 72%));
-  backdrop-filter: var(--world-glass-blur-chrome);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, var(--world-hud-border, oklch(100% 0 none / 16%)));
-  box-shadow: var(--world-hud-shadow, var(--shadow-floating));
-  color: var(--world-hud-ink-strong, oklch(96% 0.005 255));
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-  animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-campfire-banner:hover {
-  background: var(--world-hud-glass-hover, oklch(16% 0.016 255 / 86%));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-hud-border, transparent));
 }
 
 .the-world-seat-dock-passthrough {
@@ -4110,20 +4058,6 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   pointer-events: none;
   animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
-}
-
-.the-world-seat-dock .the-world-campfire-banner {
-  position: static;
-  top: auto;
-  bottom: auto;
-  left: auto;
-  transform: none;
-  animation: none;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-  white-space: normal;
-  text-align: center;
 }
 
 .the-world-seat-dock .the-world-focus-timer.is-campfire {
@@ -4191,85 +4125,6 @@ html[data-window-drag="true"] .the-world-root :is(
     opacity: 1;
     transform: translate(-50%, 0) scale(1);
   }
-}
-
-/* ── Sprint 17: 동행 상태 배지 · 스카이 커맨드 · 포토 스튜디오 · 방사형 이모트 휠 ── */
-
-@keyframes the-world-s17-pop {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes the-world-s17-pill-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -8px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
-  }
-}
-
-/* 마을 정문 원클릭 결재 / 소집 종 / 모닥불 / 시냇가 낚시 근접 액션 칩 */
-.the-world-field-review-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: var(--radius-pill);
-  background: oklch(17% 0.022 258 / 94%);
-  backdrop-filter: var(--world-glass-blur-chip);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 62%, oklch(100% 0 none / 22%));
-  box-shadow: var(--shadow-soft), 0 0 14px color-mix(in oklab, var(--world-ink-amber) 28%, transparent);
-  color: oklch(98% 0.006 85);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-  transition: transform var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-field-review-chip-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 860px부터는 사이드바가 없으면 하단 중앙 독과 왼쪽 채팅이 나란히 들어간다.
-   독이 뜬 동안만 채팅을 독 최대 반폭(160px) + 간격(12px) 앞에서 끊는다. */
-
-.the-world-field-review-chip.is-ask {
-  background: color-mix(in oklab, var(--world-ink-amber) 26%, oklch(18% 0.022 258 / 96%));
-  border-color: var(--world-ink-amber);
-}
-
-.the-world-field-review-chip.is-review {
-  background: color-mix(in oklab, var(--world-ink-cerulean) 24%, oklch(18% 0.022 258 / 96%));
-  border-color: color-mix(in oklab, var(--world-ink-cerulean) 68%, oklch(100% 0 none / 22%));
-  box-shadow: var(--shadow-soft), 0 0 14px color-mix(in oklab, var(--world-ink-cerulean) 28%, transparent);
-}
-
-.the-world-field-review-chip:hover {
-  transform: translateY(-1px) scale(1.03);
-  border-color: var(--world-ink-amber);
-  color: oklch(99% 0.004 85);
-}
-
-.the-world-field-review-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
 }
 
 /* ── Sprint 22: 힐링 낚시 HUD · 에이스 시점 버튼 · 4종 바이옴 ───── */
@@ -4567,7 +4422,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-district-biome-toggle:focus-visible,
   .the-world-chat-collapse-btn:focus-visible,
   .the-world-district-opflag-trigger:focus-visible,
-  .the-world-field-review-chip:focus-visible,
   .the-world-portal-btn:focus-visible,
   .the-world-portal-compact:focus-visible,
   .the-world-primary-action:focus-visible,
@@ -6317,13 +6171,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink);
 }
 
-.the-world-campfire-banner .the-world-keycap {
-  background: var(--world-glass-keycap);
-  border-color: var(--world-glass-keycap-border);
-  box-shadow: var(--world-glass-keycap-shadow);
-  color: var(--world-hud-ink);
-}
-
 /* ── 원탁 회의 인월드 드로어 & 팝오버 진행 중 강조 ── */
 
 .the-world-roundtable-item.is-active {
@@ -7124,7 +6971,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root :is(
   .the-world-standup-dock,
   .the-world-standup-compact-bar,
-  .the-world-fishing-hud,
   .the-world-drawer
 ) .the-world-keycap {
   background: var(--world-glass-keycap);
@@ -7143,31 +6989,6 @@ html[data-window-drag="true"] .the-world-root :is(
   -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: color-mix(in oklab, var(--world-ink-teal) 36%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-field-review-chip {
-  background: var(--world-hud-glass);
-  backdrop-filter: var(--world-glass-blur-chip);
-  -webkit-backdrop-filter: var(--world-glass-blur-chip);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-hud-border));
-  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
-  color: var(--world-hud-ink-strong);
-}
-
-.the-world-root .the-world-field-review-chip.is-ask {
-  background: color-mix(in oklab, var(--world-ink-amber) 18%, var(--world-hud-glass));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-hud-border));
-}
-
-.the-world-root .the-world-field-review-chip.is-review {
-  background: color-mix(in oklab, var(--world-ink-cerulean) 18%, var(--world-hud-glass));
-  border-color: color-mix(in oklab, var(--world-ink-cerulean) 58%, var(--world-hud-border));
-}
-
-.the-world-root .the-world-field-review-chip:hover {
-  background: var(--world-hud-glass-hover);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 68%, var(--world-hud-border));
   color: var(--world-hud-ink-strong);
 }
 
@@ -8754,16 +8575,8 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
   .the-world-district-card,
-  .the-world-overview-banner,
-  .the-world-campfire-banner,
   .the-world-activity-seat-actions,
-  .the-world-quick-menu,
-  .the-world-sky-hover-card,
-  .the-world-sky-cmd-popover,
-  .the-world-fishing-hud,
-  .the-world-fish-catch-card,
-  .the-world-ring-combo-pill,
-  .the-world-ring-guide-arrow
+  .the-world-quick-menu
 ),
 .the-world-root.is-photo-mode :is(
   .the-world-drawer
@@ -8780,10 +8593,39 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
   .the-world-empty-welcome,
   .the-world-district-card,
+  .the-world-quick-menu,
+  .the-world-companion-pill
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    visibility var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-empty-welcome,
+  .the-world-district-card,
+  .the-world-activity-seat-actions,
+  .the-world-quick-menu,
+  .the-world-companion-pill
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    visibility var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-district-card,
   .the-world-overview-banner,
   .the-world-campfire-banner,
   .the-world-quick-menu,
-  .the-world-companion-pill,
   .the-world-sky-hover-card,
   .the-world-sky-cmd-popover,
   .the-world-fishing-hud,
@@ -8801,12 +8643,10 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
-  .the-world-empty-welcome,
   .the-world-district-card,
   .the-world-campfire-banner,
   .the-world-activity-seat-actions,
-  .the-world-quick-menu,
-  .the-world-companion-pill
+  .the-world-quick-menu
 ) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -9242,10 +9082,6 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklab, var(--world-ink-amber) 62%, var(--world-read-border));
 }
 
-/* ============================================================================
- * U1·U3. 탐색 허브 3종 승인 대기 표식·필터 동기화 & 기억 서고 직통 배지
- * ============================================================================ */
-
 /* 드로어 1/18 점프 피커 — 조건부 '승인 대기 N' 칩 & 행/헤더 상태 필 (T2: --warn 단일 채널) */
 
 .the-world-root .the-world-rpg-status.is-approval {
@@ -9650,26 +9486,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* ─── 단일 제독(`playerRig` = 제독) 4상태 HUD/드로어 칩 · 위임 질문 배지 ─── */
-
-.the-world-root .the-world-admiral-ask-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-  background: var(--world-ink-amber);
-  color: oklch(16% 0.024 68);
-  flex-shrink: 0;
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-admiral-ask-pill {
-  color: oklch(99% 0.004 90);
-}
 
 .the-world-root .the-world-approval-admiral-block {
   display: flex;
