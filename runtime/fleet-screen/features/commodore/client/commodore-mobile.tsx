@@ -15,7 +15,7 @@ import type { Translate } from "@fleet-console/i18n";
 import type { ClientMobileBarCapability, PaneContext } from "../../workbench/shared/pane.js";
 import { registerCommodoreDeparture, subscribeCommodoreDeletionComplete, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, syncMobileDestinationUrl } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
@@ -268,7 +268,8 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
     if (!commodoreId) return undefined;
     return subscribeCommodoreDeletionComplete((notice) => {
       if (notice.commodoreId !== commodoreId) return;
-      leave(() => setMobileDestination({ kind: "home" }));
+      // 세부의 history 칸을 걷고 나면 지운 사령관의 주소가 드러난다. 홈으로 옮긴 뒤 주소를 다시 적는다.
+      leave(() => { setMobileDestination({ kind: "home" }); syncMobileDestinationUrl(); });
     });
   }, [commodoreId, leave]);
   // 다른 사령관으로 옮기면 채팅으로 시작한다.
