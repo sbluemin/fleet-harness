@@ -39,7 +39,8 @@ describe("secure window policy", () => {
     expect(baseCtor).toHaveBeenLastCalledWith(expect.objectContaining({ titleBarStyle: "hiddenInset", x: 12, width: 1100 }));
     for (const key of ["frame", "transparent", "type", "alwaysOnTop"]) expect(baseCtor).toHaveBeenLastCalledWith(expect.not.objectContaining({ [key]: expect.anything() }));
     createQuickPanel(baseCtor as never, { iconPath: "/assets/icon.png", platform: "darwin", bounds: { x: 0, y: 0, width: 1, height: 1 } });
-    expect(baseCtor).toHaveBeenLastCalledWith(expect.objectContaining({ type: "panel", alwaysOnTop: true, frame: false, transparent: true, skipTaskbar: true }));
+    expect(baseCtor).toHaveBeenLastCalledWith(expect.objectContaining({ alwaysOnTop: true, frame: false, transparent: true, skipTaskbar: true }));
+    expect(baseCtor).toHaveBeenLastCalledWith(expect.not.objectContaining({ type: "panel" }));
     expect(viewCtor).toHaveBeenCalledWith({ webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       backgroundThrottling: true, session, preload: "/preload.cjs",

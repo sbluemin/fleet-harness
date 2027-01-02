@@ -14,6 +14,7 @@ function chatWindow(base: BaseWindow, focusContents: () => void): CompanionChatW
     getBounds: () => base.getBounds(),
     setBounds: (bounds) => base.setBounds(bounds),
     setAlwaysOnTop: (flag, level) => base.setAlwaysOnTop(flag, level),
+    getNativeWindowHandle: () => base.getNativeWindowHandle(),
     show: () => {
       if (base.isMinimized()) base.restore();
       base.show();

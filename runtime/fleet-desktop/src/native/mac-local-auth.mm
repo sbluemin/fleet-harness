@@ -45,6 +45,7 @@ extern "C" {
 napi_status napi_get_boolean(napi_env env, bool value, napi_value* result);
 napi_status napi_create_int32(napi_env env, int32_t value, napi_value* result);
 napi_status napi_get_cb_info(napi_env env, napi_callback_info cbinfo, size_t* argc, napi_value* argv, napi_value* this_arg, void** data);
+napi_status napi_get_buffer_info(napi_env env, napi_value value, void** data, size_t* length);
 napi_status napi_get_value_string_utf8(napi_env env, napi_value value, char* buf, size_t bufsize, size_t* result);
 napi_status napi_create_string_utf8(napi_env env, const char* str, size_t length, napi_value* result);
 napi_status napi_create_error(napi_env env, napi_value code, napi_value msg, napi_value* result);
@@ -248,6 +249,30 @@ napi_value OnScreenWindows(napi_env env, napi_callback_info info) {
   return result;
 }
 
+// macOS의 '바탕화면 클릭으로 바탕화면 보기'가 바탕화면 패널과 아바타를 화면 밖으로 밀어내지 않게 고정한다.
+napi_value SetWindowStationary(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  bool ok = false;
+  @autoreleasepool {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) == napi_ok && argc >= 1 && argv[0] != nullptr) {
+      void* data = nullptr;
+      size_t len = 0;
+      if (napi_get_buffer_info(env, argv[0], &data, &len) == napi_ok && data != nullptr && len >= sizeof(void*)) {
+        NSView* view = (__bridge NSView*)(*reinterpret_cast<void**>(data));
+        NSWindow* window = view ? [view window] : nil;
+        if (window != nil) {
+          [window setCollectionBehavior:([window collectionBehavior] | NSWindowCollectionBehaviorStationary)];
+          ok = true;
+        }
+      }
+    }
+  }
+  napi_get_boolean(env, ok, &result);
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
@@ -256,8 +281,9 @@ napi_value Init(napi_env env, napi_value exports) {
     {"frontmostAppPid", nullptr, FrontmostAppPid, nullptr, nullptr, nullptr, 0, nullptr},
     {"frontmostApp", nullptr, FrontmostApp, nullptr, nullptr, nullptr, 0, nullptr},
     {"onScreenWindows", nullptr, OnScreenWindows, nullptr, nullptr, nullptr, 0, nullptr},
+    {"setWindowStationary", nullptr, SetWindowStationary, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 6, descs);
+  napi_define_properties(env, exports, 7, descs);
   return exports;
 }
 
