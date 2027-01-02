@@ -274,45 +274,6 @@ napi_value SetWindowStationary(napi_env env, napi_callback_info info) {
   return result;
 }
 
-// macOS NSPanel의 NSWindowStyleMaskNonactivatingPanel을 전환한다.
-// 일반 데스크톱 Space에서는 꺼 두어 클릭·초점 시 정상 keyWindow 전환을 보장하고,
-// 다른 앱의 전체 화면 Space 위에서 퀵 입력을 띄울 때만 켜서 Space 전환 없이 위에 뜨게 한다.
-napi_value SetWindowNonactivating(napi_env env, napi_callback_info info) {
-  napi_value result = nullptr;
-  bool ok = false;
-  @autoreleasepool {
-    size_t argc = 2;
-    napi_value argv[2] = {nullptr, nullptr};
-    bool nonactivating = false;
-    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) == napi_ok &&
-        argc >= 2 && argv[0] != nullptr && argv[1] != nullptr &&
-        napi_get_value_bool(env, argv[1], &nonactivating) == napi_ok) {
-      void* data = nullptr;
-      size_t len = 0;
-      if (napi_get_buffer_info(env, argv[0], &data, &len) == napi_ok && data != nullptr && len >= sizeof(void*)) {
-        NSView* view = (__bridge NSView*)(*reinterpret_cast<void**>(data));
-        NSWindow* window = view ? [view window] : nil;
-        if (window != nil && [window isKindOfClass:[NSPanel class]]) {
-          NSWindowStyleMask current = [window styleMask];
-          NSWindowStyleMask next = nonactivating
-            ? (current | NSWindowStyleMaskNonactivatingPanel)
-            : (current & ~NSWindowStyleMaskNonactivatingPanel);
-          if (next != current) {
-            NSWindowCollectionBehavior behavior = [window collectionBehavior];
-            NSWindowLevel level = [window level];
-            [window setStyleMask:next];
-            [window setCollectionBehavior:behavior];
-            [window setLevel:level];
-          }
-          ok = true;
-        }
-      }
-    }
-  }
-  napi_get_boolean(env, ok, &result);
-  return result;
-}
-
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
@@ -322,9 +283,8 @@ napi_value Init(napi_env env, napi_value exports) {
     {"frontmostApp", nullptr, FrontmostApp, nullptr, nullptr, nullptr, 0, nullptr},
     {"onScreenWindows", nullptr, OnScreenWindows, nullptr, nullptr, nullptr, 0, nullptr},
     {"setWindowStationary", nullptr, SetWindowStationary, nullptr, nullptr, nullptr, 0, nullptr},
-    {"setWindowNonactivating", nullptr, SetWindowNonactivating, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 8, descs);
+  napi_define_properties(env, exports, 7, descs);
   return exports;
 }
 

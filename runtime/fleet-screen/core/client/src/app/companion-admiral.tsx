@@ -313,9 +313,10 @@ function CompanionAdmiralStageContent({
   useLayoutEffect(() => {
     if (!visible) {
       lastTarget.current = target;
+      initialFocusDone.current = false;
       return;
     }
-    if (!chatting) return;
+    if (!chatting || !stage) return;
     const changed = lastTarget.current !== target;
     const initialFocus = !initialFocusDone.current;
     if (!changed && !initialFocus) return;

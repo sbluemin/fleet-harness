@@ -249,15 +249,20 @@ function createFakeScreen() {
   const webContents = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
   const consoleWindow = createFakeHostWindow();
   const panel = createFakeHostWindow();
+  const fullScreenPanel = createFakeHostWindow();
   let host = consoleWindow;
+  let quickSlotHost: "panel" | "fullscreen-panel" = "panel";
   const win: CompanionScreenLike = {
     webContents,
     console: consoleWindow.win,
     panel: panel.win,
-    host: (where) => { host = where === "panel" ? panel : consoleWindow; },
+    fullScreenPanel: fullScreenPanel.win,
+    host: (where) => { host = where === "panel" ? panel : where === "fullscreen-panel" ? fullScreenPanel : consoleWindow; },
+    hostQuickSlot: (where) => { quickSlotHost = where; },
   };
   return {
-    win, webContents, console: consoleWindow, panel,
+    win, webContents, console: consoleWindow, panel, fullScreenPanel,
+    get quickSlotHost() { return quickSlotHost; },
     get live() { return host.win; },
     get showCalls() { return host.showCalls; },
     get hideCalls() { return host.hideCalls; },
@@ -3884,7 +3889,6 @@ describe("companion.openMainWindow argument validation", () => {
     } as unknown as ScreenBridge;
     let overlayRef: ReturnType<typeof createFakeOverlayWindow> | null = null;
     const restoreFrontmostApp = vi.fn();
-    const setPanelNonactivating = vi.fn();
     let thirdPartyFullScreen = false;
     const spaceListeners: Array<() => void> = [];
     const controller = createCompanionController({
@@ -3896,7 +3900,6 @@ describe("companion.openMainWindow argument validation", () => {
       displays,
       captureFrontmostApp: () => 4321,
       restoreFrontmostApp,
-      setPanelNonactivating,
       isThirdPartyFullScreenSpace: () => thirdPartyFullScreen,
       detectMacFullScreenSpace: async () => thirdPartyFullScreen,
       subscribeActiveSpace: (listener) => {
@@ -3973,45 +3976,79 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget().desk?.left).toBe(true);
       expect(chat.panel.blurCalls).not.toHaveBeenCalled();
       expect(restoreFrontmostApp).not.toHaveBeenCalled();
-      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
+      expect(chat.live).toBe(chat.panel.win);
+      expect(chat.fullScreenPanel.win.isVisible()).toBe(false);
 
-      // Entering a third-party Fullscreen Space enables NonactivatingPanel so shortcut Quick Input floats over the app,
-      // and closing Quick Input hides the panel again and restores focus to the fullscreen app even when Left is pinned.
+      // Entering a third-party Fullscreen Space hides the Desktop panel and routes shortcut Quick Input
+      // to the dedicated NonactivatingPanel fullScreenPanel so it floats over the fullscreen app without switching Spaces,
+      // and closing Quick Input hides fullScreenPanel and restores focus to the fullscreen app even when Left is pinned.
       thirdPartyFullScreen = true;
       for (const listener of spaceListeners) listener();
       await vi.advanceTimersByTimeAsync(10);
-      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, true);
       expect(chat.panel.win.isVisible()).toBe(false);
+      expect(chat.fullScreenPanel.win.isVisible()).toBe(false);
 
       restoreFrontmostApp.mockClear();
       controller.summonChat();
       await vi.advanceTimersByTimeAsync(300);
       expect(controller.getChatTarget().talk.form).toBe("quick");
-      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, true);
-      expect(chat.panel.win.isVisible()).toBe(true);
+      expect(controller.getChatTarget().desk).toBeUndefined();
+      expect(chat.live).toBe(chat.fullScreenPanel.win);
+      expect(chat.fullScreenPanel.win.isVisible()).toBe(true);
+      expect(chat.panel.win.isVisible()).toBe(false);
 
       controller.talk({ event: { type: "close" } }, true);
       await vi.advanceTimersByTimeAsync(350);
       expect(controller.getChatTarget().talk.form).toBe("away");
-      expect(chat.panel.win.isVisible()).toBe(false);
+      expect(chat.fullScreenPanel.win.isVisible()).toBe(false);
       expect(restoreFrontmostApp).toHaveBeenCalledWith(4321);
 
-      // Returning to a normal Desktop Space disables NonactivatingPanel again.
+      // Returning to a normal Desktop Space restores the Desktop panel and pinned Left panel.
       thirdPartyFullScreen = false;
       for (const listener of spaceListeners) listener();
       await vi.advanceTimersByTimeAsync(10);
-      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
+      expect(chat.live).toBe(chat.panel.win);
+      expect(chat.panel.win.isVisible()).toBe(true);
+      expect(controller.getChatTarget().desk?.left).toBe(true);
 
-      // Even with hideOnFullScreen disabled, Space changes resync NonactivatingPanel back to false on Desktop.
+      // Returning to a Desktop Space while fullscreen Quick Input is still open moves back to the Desktop panel
+      // and republishes chatTargetChanged so pinned desktop cards reappear without waiting for another action.
+      thirdPartyFullScreen = true;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(10);
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(chat.live).toBe(chat.fullScreenPanel.win);
+      expect(controller.getChatTarget().desk).toBeUndefined();
+      bridgeEvents.length = 0;
+      thirdPartyFullScreen = false;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(chat.live).toBe(chat.panel.win);
+      expect(chat.panel.win.isVisible()).toBe(true);
+      expect(bridgeEvents.findLast((e) => e.topic === "companion.chatTargetChanged")?.payload).toMatchObject({
+        talk: { form: "quick" },
+        desk: { left: true },
+      });
+      controller.talk({ event: { type: "close" } }, true);
+      await vi.advanceTimersByTimeAsync(350);
+
+      // Even with hideOnFullScreen disabled and a pinned Center card, Space changes route Quick Input to fullScreenPanel
+      // over fullscreen apps instead of taking the desktop askDesk shortcut, and back to the Desktop panel on Desktop Spaces.
       controller.setPreferences({ hideOnFullScreen: false });
+      controller.openDesk({ left: true, center: true, pins: { left: true, center: true } });
       thirdPartyFullScreen = true;
       controller.summonChat();
       await vi.advanceTimersByTimeAsync(700);
-      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, true);
+      expect(chat.live).toBe(chat.fullScreenPanel.win);
+      expect(chat.fullScreenPanel.win.isVisible()).toBe(true);
+      expect(chat.panel.win.isVisible()).toBe(false);
       thirdPartyFullScreen = false;
       for (const listener of spaceListeners) listener();
       await vi.advanceTimersByTimeAsync(750);
-      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
+      expect(chat.live).toBe(chat.panel.win);
+      expect(chat.panel.win.isVisible()).toBe(true);
+      expect(chat.fullScreenPanel.win.isVisible()).toBe(false);
     } finally {
       controller.dispose();
       vi.useRealTimers();
