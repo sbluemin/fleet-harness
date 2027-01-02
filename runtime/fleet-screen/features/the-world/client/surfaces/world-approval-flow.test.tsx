@@ -814,6 +814,7 @@ describe("in-world permission approval flow", () => {
           <WorldHud
             snapshot={snapshot}
             locale="ko"
+            decisionCount={2}
             pendingApprovalsCount={2}
             soonestApprovalExpiresAt={expiresAt}
             renderApprovalLifeRing={renderApprovalLifeRing}
