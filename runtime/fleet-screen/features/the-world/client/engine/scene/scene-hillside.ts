@@ -154,11 +154,13 @@ export class HillsideFauna {
       }
     } else {
       const dip = (rest ? .42 : a.graze) * (1 + .032 * Math.sin(t * 5));
-      const bow = dip * (rabbit ? .96 : 1.5);
-      bones.get("neck")!.rotation.set(bow, Math.sin(t * 1.43) * (rabbit ? .31 : .18), 0, "YXZ");
-      head.rotation.set(dip * .82 - bow, .28 * shake, .05 * Math.sin(t * 2.1) - .3 * shake);
+      const greet = rest ? 0 : a.greet;
+      const bow = dip * (rabbit ? .96 : 1.5) + .22 * greet;
+      // 목을 내밀 때 시선을 짝에게 모으고 귀를 옆으로 살짝 편다.
+      bones.get("neck")!.rotation.set(bow, Math.sin(t * 1.43) * (rabbit ? .31 : .18) * (1 - greet), 0, "YXZ");
+      head.rotation.set(dip * .82 - bow + .1 * greet, .28 * shake, .05 * Math.sin(t * 2.1) - .3 * shake);
       bones.get("tail")!.rotation.y = .32 * Math.sin(t * 4.8);
-      const tilt = (rabbit ? a.coat * .24 : (a.coat - .5) * .37) + .34 * shake;
+      const tilt = (rabbit ? a.coat * .24 + .38 * greet : (a.coat - .5) * .37) + .34 * shake;
       bones.get("ear_l")!.rotation.z = -tilt + .12 * Math.sin(t * 3.2);
       bones.get("ear_r")!.rotation.z = tilt + .12 * Math.sin(t * 3.2 + 1.9);
       if (!rabbit) {
