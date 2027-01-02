@@ -5,6 +5,65 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.400.0] - 2027-01-02
+
+### fleet-console
+
+#### Added
+- Follow what everyone says and call anyone with @ in Chatter inside The World.
+- In The World, rabbits hop up to greet each other nose to nose, and deer lie down to rest in the forest.
+
+#### Changed
+- The lotus finish gate, buoys and giant lily pads along the dragon boat course in The World now feature carved scales, veined petals and water droplets.
+- The dragon boat landing in The World now has a carved gate, a tiled roof and rope-wrapped posts along the wooden deck.
+- Dragon boats in The World now have overlapping jade scales, translucent pearls and more detailed drums, oars and frog rowers.
+- Red Canyon in The World now has layered sandstone, weathered trail markers, furrowed bark and rope lashings on the glide tower.
+- Hay bales and silo planks at Sunflower Farm in The World now show individual stalks and wood grain. The bubble jar has a glazed pattern, and the balloon landing target and windsock have stitched seams.
+- In The World, the Ruins Forest's weathered pillars, tablets and bear guardian have finer carvings, and scenic benches feature wood grain and brass-trimmed lanterns.
+- The giant mushrooms by the hot springs in The World now have softly folded gills, raised white spots and more detailed stems.
+- Remove the redundant fold button from docked Goals, Operations, and Activity side panels so the search bar fills the top row; use the right rail card or Escape to close, while keeping the close button in narrow drawer layouts.
+- The World has a new look for its controls, windows and activities that follows day, sunset and night, with work gathered in one Fleet window and collections in one logbook.
+- Conversations with the Admiral, Commodores and Task Forces in The World now work the same way as in the Console.
+- Sheets on a phone now share one layout, with the title in the middle, close at the top right, and cancel and save at the bottom right.
+- Phone screens now use one set of status names and the same card and list shapes throughout.
+- The Evidence tab on a phone lists every file, including videos, before you open one.
+- Previews of replies no longer show raw table symbols.
+- Needs attention on a phone now has its search bar at the bottom like other lists, and every row shows a face or icon.
+- Taskforce conversations on a phone now use the same top bar and bottom tabs as other conversations, and their details let you rename or delete the taskforce.
+- Objective details on a phone now look and work the same wherever you open them, including Flow, not-started and archived objectives, with review actions always available.
+
+#### Fixed
+- Back on a phone now closes only what is on top and returns to where you came from, and sheets keep what you were typing.
+- Objective details on a phone no longer repeat the message and stop buttons, and evidence opens with a single back button beside its title.
+- On a phone, questions from Admiral open where you can answer them, and Admiral's planning button now works.
+- Member removal, objective progress bars and the message hint are no longer cut off on narrow phone screens.
+- Items opened from search, Needs attention, the archive or Admiral on a phone now return to that list.
+- Archived objectives on a phone are labeled as archived and can no longer be messaged.
+- Flow cards, Usage and Models are usable again in the two-pane layout on wide phones and tablets.
+- Admiral's planning screen, the memory map filters and the activity screen fit narrow phone screens.
+- Refreshing a phone browser after deleting a commodore no longer leaves the screen loading.
+- On a phone, going back from a setting after reloading the page returns to the settings list.
+- In The World, the dragon boat jetty now meets the curved boardwalk without overlapping planks or a gap over the water.
+- Trees no longer block the view of Commodores at the roundtable when you open a Task Force conversation in The World.
+
+### fleet-desktop
+
+#### Added
+- Choose in Manage machines whether AI on each SSH or WSL machine may use this computer's Fleet Browser and Chrome. AI there now knows that it browses from another computer.
+- Turn on the tunnel for an SSH machine to open its development servers at this computer's localhost.
+
+#### Changed
+- Desktop Commodores and TaskForces now share the same chat, list, Flow, and Console side chips as the Admiral, with Flow filtered to the clicked character or TaskForce members and a TaskForce foot chip opening its Activity panel.
+- Returning the Admiral or a Commodore while another desktop companion remains out now keeps the desktop sidebar and center view open, folding them only when the last companion returns; the Admiral starts out on the desktop by default and is brought back out once on update.
+- Commodores and TaskForces placed on the desktop now dim consistently in the chat header avatar and side waiting avatar just like the Admiral.
+- SSH and WSL machines can no longer use this computer's Fleet Browser or Chrome until you turn them on in Manage machines, including machines you already added.
+- All machines now share this computer's Fleet Browser sign-ins and history. Sign-ins saved separately for a machine are no longer used.
+
+#### Fixed
+- The desktop Admiral now keeps breathing and swaying gently after a completed report instead of freezing until the report is acknowledged.
+- Keep desktop quick input and center chat accepting keyboard input on macOS after clicking the desktop or switching back from another app while keeping quick input available over full-screen apps.
+- Pressing the Spaces or More button again in Fleet Browser now closes its panel instead of flickering and reopening it.
+
 ## [1.399.0] - 2027-01-02
 
 ### fleet-console
