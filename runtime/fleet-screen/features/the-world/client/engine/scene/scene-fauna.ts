@@ -24,7 +24,9 @@ interface Resident extends Animal {
   grazing: boolean;
   visible: boolean;
   frozen: boolean;
-  parts: number;
+  gesture: "idle" | "lie" | "shake" | "greet";
+  partner: Resident | null;
+  attentive: boolean;
 }
 
 export interface FaunaState {
@@ -61,7 +63,7 @@ export function initFaunaState(ctx: SceneContext): void {
 
 export function setupFauna(ctx: SceneContext): void {
   const capacity = FLOCKS * 5 + WARRENS * 2 + CLEARINGS.length * 3 + LEDGES.length * 2 + ROCKS;
-  ctx.fauna.batch = new FaunaBatch(ctx, capacity);
+  ctx.fauna.batch = new FaunaBatch(ctx, capacity, FLOCKS * 5);
 }
 
 function clearGround(ctx: SceneContext, species: Species, x: number, z: number): boolean {
@@ -115,11 +117,16 @@ function placeGroup(ctx: SceneContext, pass: WorldRebuildPass, species: Species,
     if (!clearGround(ctx, species, x, z)) continue;
     const seed = hash2(x, z);
     const variant = species === "deer" ? animals.length === start : seed > 0.48;
+    const index = animals.length - start;
+    const gesture = species !== "sheep" ? "idle" : index === 2 ? "lie" : index === 3 ? "shake" : "idle";
+    const duration = gesture === "lie" ? 6 : 4;
     const a: Resident = {
-      species, variant, scale: 0.91 + hash2(z, x) * 0.19,
+      species, variant, coat: (hash2(cx, cz) + index * .618) % 1, fold: 0, shake: 0, greet: 0, scale: 0.91 + hash2(z, x) * 0.19,
       x, z, y: 0, homeX: x, homeZ: z, yaw: seed * TAU, tilt: new Quaternion(),
-      time: seed * 16, graze: 0, stride: 0, turn: 0, moving: false, visible: false, frozen: false, parts: 0,
-      duration: 4, remaining: 0.6 + hash2(x, cz) * 3.4, grazing: seed < 0.65,
+      time: seed * 16, graze: 0, stride: 0, turn: 0, moving: false, visible: false, frozen: false,
+      gesture, partner: null, attentive: false,
+      duration, remaining: gesture === "idle" ? 0.6 + hash2(x, cz) * 3.4 : duration,
+      grazing: gesture === "idle" && seed < 0.65,
     };
     settleAnimal(ctx, a);
     animals.push(a);
@@ -169,18 +176,88 @@ export function rebuildFauna(ctx: SceneContext, pass: WorldRebuildPass): void {
   state.batch?.end();
 }
 
+function finishGesture(a: Resident): void {
+  a.gesture = "idle";
+  a.fold = a.shake = a.greet = 0;
+  a.partner = null;
+}
+
 function pause(a: Resident): void {
+  finishGesture(a);
   a.moving = false;
   a.stride = 0;
   a.turn = 0;
-  a.grazing = hash2(a.x, a.time) < 0.65;
-  a.duration = a.remaining = 2.8 + 5 * hash2(a.z, a.time);
+  const seed = hash2(a.x, a.time);
+  if (a.species === "sheep" && seed < .27) a.gesture = "lie";
+  else if (a.species !== "deer" && a.species !== "lizard" && seed > .78) a.gesture = "shake";
+  a.grazing = a.gesture === "idle" && seed < .65;
+  a.duration = a.remaining = (a.gesture === "lie" ? 5 : 2.8) + 5 * hash2(a.z, a.time);
+}
+
+// 근처에서 쉬고 있는 둘만 짝을 짓는다. 다가올 때도 평소의 보행·충돌 판정을 따른다.
+function greetNeighbor(ctx: SceneContext, a: Resident): boolean {
+  let nearest: Resident | undefined;
+  let reach = 5.6;
+  for (const b of ctx.fauna.animals) {
+    if (b === a || b.species !== "sheep" || b.moving || b.gesture !== "idle" || !b.visible || b.frozen
+      || b === ctx.fauna.friend || b.graze > .2 || b.attentive) continue;
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    if (d > reach || d < 1.28 * (a.scale + b.scale)) continue;
+    nearest = b;
+    reach = d;
+  }
+  if (!nearest) return false;
+  a.partner = nearest;
+  nearest.partner = a;
+  for (const sheep of [a, nearest]) {
+    sheep.gesture = "greet";
+    sheep.graze = 0;
+    sheep.duration = sheep.remaining = 3.9 + Math.max(0, reach - 2.7) / 1.12;
+  }
+  return true;
+}
+
+function approachPartner(ctx: SceneContext, a: Resident, b: Resident, dt: number): void {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const yaw = Math.atan2(dx, dz) - a.yaw;
+  const delta = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  a.yaw += Math.sign(delta) * Math.min(Math.abs(delta), dt * 2.7);
+  const gap = Math.hypot(dx, dz) - 1.37 * (a.scale + b.scale);
+  a.moving = false;
+  if (Math.abs(delta) < .08 && gap > .005) {
+    const step = Math.min(gap, dt * SPEED.sheep);
+    const x = a.x + Math.sin(a.yaw) * step;
+    const z = a.z + Math.cos(a.yaw) * step;
+    if (!overlaps(ctx.fauna.animals, "sheep", x, z, a) && clearGround(ctx, "sheep", x, z)) {
+      a.x = x;
+      a.z = z;
+      a.stride += step * 5;
+      a.moving = true;
+    }
+  }
+  settleAnimal(ctx, a);
+  const elapsed = a.duration - a.remaining;
+  a.greet = smoothstep(.2, .01, gap) * smoothstep(0, .6, a.remaining)
+    * (.68 + .32 * Math.sin(5 * elapsed + a.coat * 3));
 }
 
 function advance(ctx: SceneContext, a: Resident, dt: number): void {
   a.time += dt;
   a.remaining -= dt;
+  if (a.partner) {
+    const b = a.partner;
+    if (a.remaining > 0 && b.partner === a && b.visible && !b.frozen && !b.attentive && b !== ctx.fauna.friend) {
+      approachPartner(ctx, a, b, dt);
+      return;
+    }
+    a.moving = false;
+    a.stride = a.remaining = 0;
+  }
   if (!a.moving && a.remaining <= 0) {
+    const seek = a.species === "sheep" && a.gesture === "idle" && hash2(a.z, a.time) < .65;
+    finishGesture(a);
+    if (seek && greetNeighbor(ctx, a)) return;
     const dx = a.homeX - a.x;
     const dz = a.homeZ - a.z;
     const seed = hash2(a.x, a.time);
@@ -192,6 +269,11 @@ function advance(ctx: SceneContext, a: Resident, dt: number): void {
   if (!a.moving) {
     const edge = Math.min(a.remaining, a.duration - a.remaining);
     a.graze = a.grazing ? smoothstep(0, 0.85, edge) : 0;
+    if (a.gesture === "lie") a.fold = smoothstep(.35, 1.6, edge);
+    if (a.gesture === "shake") {
+      const t = a.duration - a.remaining - .65;
+      a.shake = Math.sin(t * 19) * smoothstep(0, .26, t) * (1 - smoothstep(.92, 1.65, t));
+    }
     return;
   }
   a.graze = 0;
@@ -260,7 +342,10 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
   ctx.fauna.resting = rest;
   const player = frame.player;
   const friend = ctx.fauna.friend;
-  if (friend) walkWithPlayer(ctx, friend, frame);
+  if (friend) {
+    finishGesture(friend);
+    walkWithPlayer(ctx, friend, frame);
+  }
   let closest = 4.5 ** 2;
   ctx.fauna.nearby = null;
   for (let i = 0; i < animals.length; i++) {
@@ -286,10 +371,12 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
     if (a.visible !== visible || (visible && a.frozen !== frozen)) repack = true;
     a.visible = visible;
     a.frozen = frozen;
+    a.attentive = nearby < 4.6 ** 2;
     if (!visible || frozen) continue;
     if (a !== friend) {
-      if (player && nearby < 4.5 ** 2) {
+      if (player && a.attentive) {
         if (a.moving) pause(a);
+        finishGesture(a);
         a.time += frame.dt;
         a.yaw = Math.atan2(player.x - a.x, player.z - a.z);
         a.graze = 0;
@@ -302,7 +389,7 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
   for (let i = 0; i < animals.length; i++) {
     const a = animals[i]!;
     if (!a.visible) continue;
-    a.parts = batch.draw(a, a.frozen, a.parts);
+    batch.draw(a, a.frozen);
   }
   batch.end();
 }
