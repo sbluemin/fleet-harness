@@ -188,7 +188,7 @@ export function MobileFoldList({
           {trimmedQuery ? (
             <>
               <div className="mobile-fold-list-category">
-                <span>{t("mobile.search.kind.commodore")}</span>
+                <span>{t("chrome.objectiveRecordSearch.objectiveRecordResults")}</span>
               </div>
               {filteredFaces.length > 0
                 ? filteredFaces.map(renderFaceRow)
