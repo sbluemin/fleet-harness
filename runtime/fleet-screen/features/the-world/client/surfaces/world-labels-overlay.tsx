@@ -828,7 +828,7 @@ export const WorldLabelsOverlay = memo(
       };
     }, [lifecycle, standupOpen, standupFocusedCommodoreId]);
     useEffect(() => observeOverlayBounds(
-      labelsRootRef, flightBannerRectRef, ".the-world-overview-banner", overviewMode && lifecycle === "open",
+      labelsRootRef, flightBannerRectRef, ".twk-moves-dock", overviewMode && lifecycle === "open",
     ), [lifecycle, overviewMode]);
     useEffect(() => observeOverlayBounds(
       labelsRootRef, tacticalMapRectRef, ".twk-hud-map.is-large", tacticalMapOpen && lifecycle === "open",
@@ -2808,7 +2808,7 @@ export const WorldLabelsOverlay = memo(
             slot.opacity = 0;
           }
 
-          // 별빛 비행 중 하단 비행 힌트 바(`.the-world-overview-banner`)와 3D 랜드마크/마을 핀 겹침 방지
+          // 별빛 비행 중 하단 비행 막대(`.twk-moves-dock`)와 3D 랜드마크/마을 핀 겹침 방지
           if (isFlying && slot.opacity > 0.03) {
             const bannerRect = flightBannerRectRef.current;
             const bannerLeft = (bannerRect ? bannerRect.left : sidebarInsetRef.current + 100) - FLIGHT_BANNER_SAFE_PAD_PX;
