@@ -304,6 +304,12 @@ export function objectiveOfObjective(objectiveId: string): Objective | null {
   return null;
 }
 
+/** 구성원 세션 id에 해당하는 역할 이름 — 구성원이 아니면 null. */
+export function objectiveMemberRole(objectiveId: string): string | null {
+  const objective = objectiveOfObjective(objectiveId);
+  return objective?.members.find((member) => member.id === objectiveId)?.role ?? null;
+}
+
 // ── 상세 ──
 
 interface Recipient { readonly id: string; readonly role: string; readonly state: string }
@@ -1043,7 +1049,9 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
         const badge = memberStatus(member, state, objective, t);
         const badgeText = badge.status || state === "closed" ? badge.text : conversationStateWord(activityToMongleFace(state), coreT);
         const session = member.sessionName !== null;
-        const title = session ? objectiveRecords.get(member.id)?.title ?? member.sessionName ?? undefined : undefined;
+        const rawTitle = session ? objectiveRecords.get(member.id)?.title ?? member.sessionName ?? undefined : undefined;
+        // 내부 세션 ID가 역할 이름 아래 보조 줄로 노출되지 않게 걸러낸다.
+        const title = rawTitle && rawTitle !== member.role && rawTitle !== member.sessionName && !member.id.startsWith(rawTitle) ? rawTitle : undefined;
         return (
           <SettingsRow key={member.id} label={member.role} icon={<MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} />}
             badge={<span className={`objectives-m-badge${badge.status === "failed" ? " is-failed" : ""}`}>{badgeText}</span>}
