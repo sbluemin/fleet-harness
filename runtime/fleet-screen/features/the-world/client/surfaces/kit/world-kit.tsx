@@ -1,4 +1,4 @@
-import { useCallback, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { WorldIcon, type WorldIconName } from "../world-icons.js";
 import { useWorldPanelDismiss } from "../world-panel-controls.js";
@@ -157,15 +157,19 @@ export interface KitWindowSection<T extends string> {
   readonly dot?: boolean | undefined;
 }
 
-/** 큰 창의 틀: 왼쪽 목차, 오른쪽 제목 줄과 화면. 함대 창과 항해 수첩이 함께 쓴다. */
-export function KitWindow<T extends string>({ title, sections, current, onSelect, onClose, closeLabel, tools, children, escape, className, testId }: {
+const WindowPage = createContext<{ readonly section: KitWindowSection<string>; readonly onClose: () => void; readonly closeLabel: string } | null>(null);
+
+/**
+ * 큰 창의 틀: 왼쪽 목차와 오른쪽 화면. 함대 창과 항해 수첩이 함께 쓴다.
+ * 화면은 저마다 `KitPage`로 제목 줄과 본문을 그린다.
+ */
+export function KitWindow<T extends string>({ title, sections, current, onSelect, onClose, closeLabel, children, escape, className, testId }: {
   readonly title: string;
   readonly sections: readonly KitWindowSection<T>[];
   readonly current: T;
   readonly onSelect: (id: T) => void;
   readonly onClose: () => void;
   readonly closeLabel: string;
-  readonly tools?: ReactNode;
   readonly children: ReactNode;
   readonly escape?: "close" | "blur-controls" | "blur-editable" | undefined;
   readonly className?: string | undefined;
@@ -192,16 +196,26 @@ export function KitWindow<T extends string>({ title, sections, current, onSelect
           </button>
         ))}
       </nav>
-      <div className="twk-page">
-        <header className="twk-title" style={{ "--twk-h": section.hue } as CSSProperties}>
-          <span className="twk-badge" aria-hidden="true"><WorldIcon name={section.icon} size={20} /></span>
-          <h2>{section.label}</h2>
-          {tools ?? <span className="twk-sp" />}
-          <KitButton icon="close" label={closeLabel} onClick={onClose} />
-        </header>
-        {children}
-      </div>
+      <WindowPage.Provider value={{ section, onClose, closeLabel }}>{children}</WindowPage.Provider>
     </KitDialog>
+  );
+}
+
+/** 큰 창의 화면 하나: 제목 줄(그림·이름·도구·닫기)과 본문. `KitWindow` 안에서만 쓴다. */
+export function KitPage({ tools, children }: { readonly tools?: ReactNode; readonly children: ReactNode }) {
+  const page = useContext(WindowPage);
+  if (!page) return null;
+  const { section, onClose, closeLabel } = page;
+  return (
+    <div className="twk-page">
+      <header className="twk-title" style={{ "--twk-h": section.hue } as CSSProperties}>
+        <span className="twk-badge" aria-hidden="true"><WorldIcon name={section.icon} size={20} /></span>
+        <h2>{section.label}</h2>
+        {tools ?? <span className="twk-sp" />}
+        <KitButton icon="close" label={closeLabel} onClick={onClose} />
+      </header>
+      {children}
+    </div>
   );
 }
 
