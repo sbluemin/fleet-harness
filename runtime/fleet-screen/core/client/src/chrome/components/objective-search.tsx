@@ -29,7 +29,7 @@ import { bestPaletteMatch, fuzzyMatchPaletteLabel } from "../../integration/pale
 import { setZoneCommodore, useZoneCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import type { ClientFeatureDescriptor } from "../../../../../features/workbench/shared/feature-surfaces.js";
@@ -168,7 +168,8 @@ function Palette({
   const navigate = useNavigate();
   const location = useLocation();
   const [text, setText] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  // 고른 행은 차례가 아니라 행의 키로 기억한다 — 늦게 온 결과가 앞에 끼어들어도 같은 행이 남는다.
+  const [selection, setSelection] = useState<PaletteSelection | null>(null);
   // 활성 행을 마지막으로 옮긴 입력 — 키보드일 때만 활성 행이 포커스 링을 그리고, 마우스가 옮긴 행은 hover 워시뿐이다.
   const [navigation, setNavigation] = useState<"keyboard" | "pointer">("keyboard");
   const [providerSearchGroups, setRailSearchGroups] = useState<readonly RailSearchGroup[]>([]);
@@ -350,7 +351,19 @@ function Palette({
   const railRestCount = railSearchEntries.length - exactCount;
   const commandCount = commandRows.length;
   const resultCount = exactCount + primaryCount + railRestCount + commandCount;
-  const clampedSelectedIndex = clampIndex(selectedIndex, resultCount);
+  const resultKeys = [
+    ...railSearchEntries.slice(0, exactCount).map(({ group, result }) => railResultKey(group.panelId, result.id)),
+    ...primaryRows.map((row) => row.key),
+    ...railSearchEntries.slice(exactCount).map(({ group, result }) => railResultKey(group.panelId, result.id)),
+    ...commandRows.map((row) => row.key),
+  ];
+  const held = selection?.query === text ? selection : null;
+  // 사람이 고르기 전에는 정확히 맞은 결과가 앞에 붙으면 그리로 옮긴다. 고른 행이 사라지면 맨 앞 행이다.
+  const clampedSelectedIndex = held !== null && (held.moved || exactCount === 0) ? Math.max(0, resultKeys.indexOf(held.key)) : 0;
+  const selectIndex = (index: number) => {
+    const key = resultKeys[clampIndex(index, resultCount)];
+    if (key !== undefined) setSelection({ query: text, key, moved: true });
+  };
   const selectedExactRail = clampedSelectedIndex < exactCount ? railSearchEntries[clampedSelectedIndex] ?? null : null;
   const primaryPos = clampedSelectedIndex - exactCount;
   const selectedPrimaryRow = selectedExactRail === null && primaryPos >= 0 && primaryPos < primaryCount ? primaryRows[primaryPos] ?? null : null;
@@ -491,7 +504,7 @@ function Palette({
     if (!open) {
       appliedSeedNonceRef.current = 0;
       setText("");
-      setSelectedIndex(0);
+      setSelection(null);
       setRenameTarget(null);
       return;
     }
@@ -499,7 +512,7 @@ function Palette({
     appliedSeedNonceRef.current = chrome.objectiveRecordSearchSeedNonce;
     const seed = parsePaletteSeed(chrome.objectiveRecordSearchSeed);
     setText(seed.text);
-    setSelectedIndex(0);
+    setSelection(null);
     setRenameTarget(null);
     inputRef.current?.focus();
   }, [open, chrome.objectiveRecordSearchSeed, chrome.objectiveRecordSearchSeedNonce]);
@@ -509,11 +522,12 @@ function Palette({
     setObjectiveSearchMode(open ? "objectiveRecords" : null);
   }, [open]);
 
-  // 첫 선택은 늘 맨 앞 행이다. 질의·열림이 바뀌거나 정확히 맞은 결과가 앞에 붙을 때만 고쳐 잡는다 —
-  // 늦게 도착한 나머지 결과가 사용자가 옮긴 선택을 되돌리지 않게.
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [open, text, exactCount]);
+  // 첫 선택은 늘 맨 앞 행이다. 한 번 보인 선택은 질의가 바뀌기 전까지 그 행에 붙들어 둔다 —
+  // 늦게 도착한 나머지 결과가 보고 있던 선택을 밀어내지 않게.
+  useLayoutEffect(() => {
+    if (!open || selectedResultKey === undefined || selectedResultKey === held?.key) return;
+    setSelection({ query: text, key: selectedResultKey, moved: false });
+  }, [open, text, selectedResultKey, held?.key]);
 
   useEffect(() => {
     if (!open || selectedResultKey === undefined) return;
@@ -814,7 +828,9 @@ function Palette({
     setNavigation("keyboard");
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setSelectedIndex((current) => clampIndex(current + (event.key === "ArrowDown" ? 1 : -1), resultCount));
+      // Tab으로 행에 가 있었으면 초점을 검색칸으로 되돌린다 — 초점과 선택이 서로 다른 행에 서지 않게.
+      if (event.target !== inputRef.current) inputRef.current?.focus({ preventScroll: true });
+      selectIndex(clampedSelectedIndex + (event.key === "ArrowDown" ? 1 : -1));
       return;
     }
     if (event.key === "Enter") {
@@ -840,7 +856,13 @@ function Palette({
     const next = Number(option.dataset.paletteIndex);
     if (!Number.isInteger(next)) return;
     setNavigation("pointer");
-    setSelectedIndex(next);
+    selectIndex(next);
+  };
+
+  // Tab으로 닿은 행이 곧 고른 행이다. Enter는 고른 행을 연다.
+  const onResultFocus = (event: ReactFocusEvent<HTMLElement>) => {
+    const option = event.target.closest<HTMLElement>("button[data-palette-index]");
+    if (option) selectIndex(Number(option.dataset.paletteIndex));
   };
 
   const placeholder = t("chrome.objectiveRecordSearch.placeholder");
@@ -962,7 +984,7 @@ function Palette({
             openSettingsSurface(undefined, { searchQuery: text });
           }}>{language === "ko" ? "설정 검색" : "Search settings"}</button>
         </div>
-        <div id={LISTBOX_ID} className="objective-search-results" data-nav={navigation} role="listbox" aria-label={t("chrome.objectiveRecordSearch.objectiveRecordResults")}>
+        <div id={LISTBOX_ID} className="objective-search-results" data-nav={navigation} role="listbox" aria-label={t("chrome.objectiveRecordSearch.objectiveRecordResults")} onFocus={onResultFocus}>
           {!hasResults ? (
             <p className="objective-search-empty">
               {emptyMessage}
@@ -1159,6 +1181,14 @@ function Palette({
       </div>
     </PopupPortal>
   );
+}
+
+interface PaletteSelection {
+  /** 이 선택을 한 질의. 질의가 바뀌면 선택은 맨 앞 행으로 돌아간다. */
+  readonly query: string;
+  readonly key: string;
+  /** 사람이 직접 옮겼다. */
+  readonly moved: boolean;
 }
 
 type PrimaryRow =

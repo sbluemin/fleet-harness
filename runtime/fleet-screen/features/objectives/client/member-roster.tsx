@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import { MAX_ROLE, type Objective, type ObjectiveMember, type ObjectiveSubagents } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
@@ -184,11 +185,6 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
       },
       (error: unknown) => setFault({ id: member.id, code: error instanceof Error ? error.message : "unknown", picked }));
   };
-  // 달성 기준·임무 줄과 같은 문법 — 글자 자체가 입력칸이고, 떠나면 저장한다. Enter 는 확정, Escape 는 되돌린다.
-  const inlineKeys = (original: string) => (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (submitKey(event)) event.currentTarget.blur();
-    else if (event.key === "Escape") { event.currentTarget.value = original; event.currentTarget.blur(); }
-  };
 
   const commanderStateWord = (state: string, outcome?: string) => {
     const isWorkingOrAwaiting = state === "running" || state === "awaiting";
@@ -250,12 +246,8 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
             {showAvatar ? <MemberMark objective={objective} member={member} objectiveRecordState={objectiveRecordState} still={false} size={28} /> : null}
           <div className="objectives-member-body">
             <span className="objectives-member-name">
-              {/* 너비는 글자 수가 아니라 실제 글자 폭으로 — 숨은 복제(data-value)가 칸을 잡는다(한글처럼 넓은 글자도 잘리지 않게). */}
-              <span key={`role:${member.role}`} className="objectives-member-role-fit" data-value={member.role}>
-                <input className="objectives-member-role" aria-label={t("objectives.members.roleAria", { n: index + 1 })} defaultValue={member.role} readOnly={!touchable} maxLength={MAX_ROLE} size={1}
-                  onInput={(event) => { event.currentTarget.parentElement!.dataset.value = event.currentTarget.value; }}
-                  onKeyDown={inlineKeys(member.role)} onBlur={(event) => { const value = event.target.value.trim(); if (value && value !== member.role) void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { role: value } }); else { event.target.value = member.role; event.target.parentElement!.dataset.value = member.role; } }} />
-              </span>
+              <MemberRoleField key={`role:${member.role}`} label={t("objectives.members.roleAria", { n: index + 1 })} value={member.role} readOnly={!touchable}
+                onCommit={(role) => void call("/member/patch", { objectiveId: objective.id, memberId: member.id, patch: { role } })} />
               {member.by === "commander" && !readOnly ? <span className="objectives-member-by">{t("objectives.members.proposed")}</span> : null}
             </span>
             {readOnly ? (member.brief ? <span className="objectives-sr">{member.brief}</span> : null) : <WrapText key={`brief:${member.brief ?? ""}`} className="objectives-member-brief" label={t("objectives.members.briefAria", { role: member.role })} editLabel={t("objectives.link.edit")} value={member.brief ?? ""} placeholder={t("objectives.members.briefPlaceholder")} readOnly={!touchable} maxLength={300}
@@ -330,7 +322,56 @@ function placeCaret(field: HTMLTextAreaElement, offset: number | null): void {
   field.setSelectionRange(at, at);
 }
 
-function WrapText({ className, label, editLabel, value, readOnly, maxLength, placeholder, onCommit, onEscape }: {
+/**
+ * 편집 중인 칸을 맨 위 층으로 세운다. Esc는 그 칸이 먼저 받아 되돌리고, 칸을 품은 상세나 패널은 열린 채 남는다.
+ * 층을 세우지 않으면 상세가 먼저 닫히면서 칸을 떠난 것으로 처리돼, 취소하려던 글이 저장된다.
+ */
+function useFieldEscape(editing: boolean, fieldRef: RefObject<HTMLElement | null>, revert: () => void): void {
+  usePopupDismiss({
+    open: editing,
+    surfaceRef: fieldRef,
+    dismissOnOutsidePointer: false,
+    onDismiss: (reason) => { if (reason === "escape") revert(); },
+  });
+}
+
+/**
+ * 구성원 역할 — 달성 기준·임무 줄과 같은 문법으로 글자 자체가 입력칸이고, 떠나면 저장한다. Enter 는 확정, Escape 는 되돌린다.
+ * 너비는 글자 수가 아니라 실제 글자 폭으로 — 숨은 복제(data-value)가 칸을 잡는다(한글처럼 넓은 글자도 잘리지 않게).
+ */
+function MemberRoleField({ label, value, readOnly, onCommit }: {
+  readonly label: string;
+  readonly value: string;
+  readonly readOnly: boolean;
+  readonly onCommit: (role: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const ref = useRef<HTMLInputElement | null>(null);
+  const write = (field: HTMLInputElement, next: string) => { field.value = next; field.parentElement!.dataset.value = next; };
+  const revert = () => {
+    const field = ref.current;
+    if (!field) return;
+    write(field, value);
+    field.blur();
+  };
+  useFieldEscape(editing, ref, revert);
+  return (
+    <span className="objectives-member-role-fit" data-value={value}>
+      <input ref={ref} className="objectives-member-role" aria-label={label} defaultValue={value} readOnly={readOnly} maxLength={MAX_ROLE} size={1}
+        onFocus={() => setEditing(!readOnly)}
+        onInput={(event) => { event.currentTarget.parentElement!.dataset.value = event.currentTarget.value; }}
+        onKeyDown={(event) => { if (submitKey(event)) event.currentTarget.blur(); }}
+        onBlur={(event) => {
+          setEditing(false);
+          const next = event.target.value.trim();
+          if (next && next !== value) onCommit(next);
+          else write(event.target, value);
+        }} />
+    </span>
+  );
+}
+
+function WrapText({ className, label, editLabel, value, readOnly, maxLength, placeholder, onCommit }: {
   readonly className: string;
   readonly label: string;
   /** 읽기 표시에서 원문 입력으로 들어가는 단추 이름. */
@@ -341,7 +382,6 @@ function WrapText({ className, label, editLabel, value, readOnly, maxLength, pla
   readonly placeholder?: string;
   /** 줄바꿈을 공백으로 바꾼 값. 저장하지 않을 값이면 false 를 돌려 칸을 원래 글로 되돌린다. */
   readonly onCommit: (value: string) => boolean;
-  readonly onEscape?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const ref = useRef<HTMLTextAreaElement | null>(null);
@@ -367,6 +407,13 @@ function WrapText({ className, label, editLabel, value, readOnly, maxLength, pla
     observer.observe(element);
     return () => observer.disconnect();
   }, [editing]);
+  useFieldEscape(editing, ref, () => {
+    const field = ref.current;
+    if (!field) return;
+    field.value = value;
+    fitHeight(field);
+    field.blur();
+  });
   if (!editing) {
     const start = (offset: number | null) => { if (!readOnly) { caretRef.current = offset; setEditing(true); } };
     return (
@@ -398,7 +445,6 @@ function WrapText({ className, label, editLabel, value, readOnly, maxLength, pla
       onInput={(event) => fitHeight(event.currentTarget)}
       onKeyDown={(event) => {
         if (submitKey(event)) { event.preventDefault(); event.currentTarget.blur(); }
-        else if (event.key === "Escape") { event.preventDefault(); event.currentTarget.value = value; fitHeight(event.currentTarget); event.currentTarget.blur(); if (onEscape) { event.stopPropagation(); onEscape(); } }
       }}
       onBlur={(event) => {
         const next = oneLine(event.currentTarget.value);

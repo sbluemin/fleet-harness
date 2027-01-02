@@ -9,7 +9,7 @@ import { readConsoleRosterTaskforces } from "@fleet-console/protocol/desktop/con
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
 import { noteSentBubbleEcho } from "../../../execution/client/composer-primitives/sent-bubble.js";
-import { TASKFORCE_MOVED, TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingSnapshot, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { MAX_TASKFORCE_NAME, TASKFORCE_MOVED, TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingSnapshot, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { computeTaskforceUnreadCount, type TaskforceReadCursor } from "./display-model.js";
 
 export const TASKFORCES_RETAIN_KEY = "commodore:taskforces";
@@ -54,6 +54,8 @@ interface TaskforcesBucket {
   refreshFlight: Promise<void> | null;
   readonly flights: Map<string, Promise<void>>;
   readonly listeners: Set<() => void>;
+  /** 저장하지 않은 주제. 논의 설정을 닫아도 방마다 남는다. */
+  readonly topicDrafts: Map<string, string>;
   disposed: boolean;
 }
 
@@ -72,6 +74,7 @@ function createTaskforcesBucket(): TaskforcesBucket {
     refreshFlight: null,
     flights: new Map(),
     listeners: new Set(),
+    topicDrafts: new Map(),
     disposed: false,
   };
 }
@@ -87,6 +90,7 @@ function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
   bucket.cursorsHydrated = false;
   bucket.summaries = [];
   bucket.listeners.clear();
+  bucket.topicDrafts.clear();
 }
 
 function resolveCursorStorage(server: ServerStore | null) {
@@ -420,6 +424,7 @@ function forgetTaskforce(bucket: TaskforcesBucket, server: ServerStore | null, i
   bucket.removed.add(id);
   bucket.summaries = bucket.summaries.filter((row) => row.id !== id);
   bucket.snapshots.delete(id);
+  bucket.topicDrafts.delete(id);
   const lruIndex = bucket.loadedLedgerLru.indexOf(id);
   if (lruIndex >= 0) bucket.loadedLedgerLru.splice(lruIndex, 1);
   ensureCursorsHydrated(bucket, server);
@@ -535,6 +540,19 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
 export const TASKFORCE_ALREADY_RESUMED = "taskforce_not_paused";
 
 /** 상한에서 멈춘 논의를 이어 간다. 이미 이어졌으면 `TASKFORCE_ALREADY_RESUMED`를 던진다. */
+/** 방 이름을 바꾼다. 왼쪽 줄과 대화 머리가 함께 쓴다. */
+export async function renameTaskforce(id: string, name: string, server: ServerStore | null = taskforceServer(id)): Promise<void> {
+  await mutateTaskforce("update", { taskforceId: id, name: name.slice(0, MAX_TASKFORCE_NAME) }, undefined, undefined, server);
+}
+
+/** 저장하지 않은 주제 초안. 없으면 `undefined`다. */
+export const readTaskforceTopicDraft = (id: string, server: ServerStore | null): string | undefined => buckets.of(server).topicDrafts.get(id);
+export function rememberTaskforceTopicDraft(id: string, draft: string | null, server: ServerStore | null): void {
+  const { topicDrafts } = buckets.of(server);
+  if (draft === null) topicDrafts.delete(id);
+  else topicDrafts.set(id, draft);
+}
+
 export async function resumeTaskforce(state: TaskforceState, server: ServerStore | null = taskforceServer(state.id)): Promise<void> {
   await mutateTaskforce("continue", { taskforceId: state.id, pauseSeq: state.chain.pause?.seq ?? state.lastSeq }, undefined, undefined, server);
 }

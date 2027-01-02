@@ -5,6 +5,7 @@ import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-con
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import { captureConversationDraft, restoreConversationDraft } from "../../commodore/client/conversation-draft.js";
+import { CLEAR_COMMAND, useClearConfirmation, useReleasedKey, type ClearConfirmation } from "../../commodore/client/clear-confirmation.js";
 import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
 import {
   CommodoreReferenceInput,
@@ -48,7 +49,10 @@ type AdmiralComposerMode = "ask" | "full" | "plan";
 const MODES: readonly AdmiralComposerMode[] = ["ask", "full", "plan"];
 
 /** 부르는 쪽이 더하는 `/` 명령. 넘기지 않은 명령은 목록에 없다. */
-export type AdmiralComposerSlashCommands = Pick<SlashCommandOverrides, "chatWidth" | "panelOpen" | "onSetPanelOpen" | "panelCopy" | "onSelectClear">;
+export type AdmiralComposerSlashCommands = Pick<SlashCommandOverrides, "chatWidth" | "panelOpen" | "onSetPanelOpen" | "panelCopy"> & {
+  /** `/clear`가 한 번 더 확인받은 뒤 부른다. */
+  readonly onClear?: () => Promise<void>;
+};
 
 interface AdmiralComposerControl {
   readonly inputRef: RefObject<CommodoreReferenceInputHandle | null>;
@@ -83,6 +87,8 @@ interface AdmiralComposerRowProps extends AdmiralComposerSharedProps {
   readonly plan: boolean;
   /** 입안 중에 이 사령관에게 직접 말한다. */
   readonly planTo?: string | undefined;
+  /** `/clear`의 두 번째 확인. 없으면 이 자리에서는 대화를 비우지 않는다. */
+  readonly clear?: ClearConfirmation | undefined;
   readonly onType: () => void;
   readonly onSend: () => void;
 }
@@ -190,6 +196,8 @@ export const AdmiralComposerNotices = memo(function AdmiralComposerNotices({ lan
 /** 모드 캡슐까지 갖춘 입력창. */
 export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
   const t = getAdmiralT(language);
+  const onClear = slashCommands?.onClear;
+  const clear = useClearConfirmation(async () => { await onClear?.(); });
   const snap = useAdmiralSettled();
   const { draft, value } = useAdmiralDraft();
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
@@ -280,6 +288,7 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
   ) : null;
 
   return (
+    <>
     <div
       data-person-only=""
       ref={capsuleRef}
@@ -352,6 +361,7 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
           language={language}
           actions={actions}
           slashCommands={slashCommands}
+          clear={onClear ? clear : undefined}
           onSent={onSent}
           placeholder={placeholder}
           plan={plan}
@@ -360,11 +370,13 @@ export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, 
         />
       </div>
     </div>
+    {clear.armed && !hidden ? <p className="objectives-commodore-clear-confirm" role="status">{getCommodoreT(language)("commodore.clear.enterConfirm")}</p> : null}
+    </>
   );
 });
 
 /** 캡슐 없는 입력 한 줄. 자기 틀을 가진 자리가 직접 쓴다. */
-export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, planTo, onType, onSend }: AdmiralComposerRowProps) {
+export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, planTo, clear, onType, onSend }: AdmiralComposerRowProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
@@ -387,6 +399,8 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
   };
 
+  const clearKey = useReleasedKey();
+  const isClear = clear !== undefined && draftValue.text.trim() === CLEAR_COMMAND;
   const composingRef = useRef(false);
   // 조합하던 입력칸이 사라지면 끝났다는 알림이 오지 않는다.
   useEffect(() => () => { if (composingRef.current) draft.setComposition(false); }, [draft]);
@@ -398,6 +412,12 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     const value = draft.read();
     const text = value.text.trim();
     if (!text) return;
+    if (clear && text === CLEAR_COMMAND) {
+      if (!(await clear.request()) || draft.read().text.trim() !== CLEAR_COMMAND) return;
+      draft.set(EMPTY_REFERENCE_VALUE);
+      inputRef.current?.finishComposition(EMPTY_REFERENCE_VALUE);
+      return;
+    }
     const report = !plan ? value.report : null;
     // 과거 보고를 읽던 자리에서 직접 보낸 질문만 새 말풍선으로 따라간다.
     const flight = report ? beginSend(inputRef.current?.getElement()?.closest<HTMLElement>(".fc-composer-capsule") ?? null) : null;
@@ -449,21 +469,23 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
         if (report) draft.setReport(report);
       } else delivery?.keepRejected(original);
     }
-  }, [beginSend, delivery, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
+  }, [beginSend, clear, delivery, draft, inputRef, language, onSend, onSent, plan, planTo, sending]);
 
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isClear && !clearKey.down(event)) return;
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229 && !isPhoneTouchEnterNewline()) {
       event.preventDefault();
       if (!event.repeat) void handleSend();
     }
-  }, [handleSend]);
+  };
 
-  const handleChange = useCallback((next: CommodoreReferenceValue) => {
+  const handleChange = (next: CommodoreReferenceValue) => {
     draft.set(next);
+    clear?.disarm();
     if (attachments.notice) draft.attachments.clearNotice();
     if (planError) clearAdmiralPlanError();
     onType();
-  }, [attachments.notice, draft, onType, planError]);
+  };
 
   const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
   const slashOverrides = useMemo<SlashCommandOverrides>(() => ({
@@ -511,10 +533,13 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
         placeholder={placeholder}
         ariaLabel={t("admiral.composer.aria")}
         testId="admiral-composer-input"
+        {...(clear ? { onPickSlashClear: clear.arm } : {})}
         onChange={handleChange}
         onCompositionStart={() => { composingRef.current = true; draft.setComposition(true); }}
         onCompositionEnd={() => { composingRef.current = false; draft.setComposition(false); }}
         onKeyDown={handleKeyDown}
+        onKeyUp={clearKey.up}
+        onBlur={() => { clearKey.up(); clear?.disarm(); }}
       />
       {actions ? <div className="objectives-commodore-composer-actions">{actions}</div> : null}
       {stopMode ? (
@@ -535,6 +560,8 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
           title={t("admiral.composer.send")}
           disabled={!armed}
           data-testid="admiral-send-button"
+          onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
+          onKeyUp={clearKey.up}
           onClick={() => void handleSend()}
         />
       )}

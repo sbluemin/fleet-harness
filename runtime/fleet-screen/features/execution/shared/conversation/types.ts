@@ -323,4 +323,6 @@ export interface GroupTimelineSnapshot {
   readonly cliFailure?: "missing" | "signedout" | null;
   /** 위 실패 직전 사람이 보낸 말 — C2 카드의 「다시 보내기」가 같은 말을 다시 보낸다. */
   readonly cliFailurePrompt?: string | null;
+  /** 사람이 멈춰 닫힌 턴들 — 누구의 턴이 언제 닫혔는지. 플로우가 그 일을 완료와 가른다. */
+  readonly stops?: readonly { readonly objectiveId: string; readonly at: number }[];
 }

@@ -108,7 +108,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
    *
    * 서버는 이 링크가 소비된 것인지 회수된 것인지를 따로 알려 주지 않고, 어느 기기가 이 링크로
    * 붙었는지도 말해 주지 않는다. 그래서 첫 조회에서 이미 빠져 있던 경우 — 비교할 직전 상태가
-   * 없는 그 한 자리 — 만 근사로 남는다.
+   * 없는 그 한 자리 — 만 근사로 남는다. 그때도 이 링크가 생긴 뒤에 페어링된 기기가 있어야 성사다.
    */
   useEffect(() => {
     if (phase !== "waiting") return;
@@ -129,17 +129,15 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
             setPhase("expired");
             return;
           }
-          const arrived = seen === null
-            ? null
-            : status.devices.find((device) => !seen!.has(device.id)) ?? null;
-          if (seen !== null && arrived === null) {
+          const issuedAt = link.expiresAt - REMOTE_GRANT_TTL_MS;
+          const arrived = status.devices.find((device) => seen === null ? device.pairedAt >= issuedAt : !seen.has(device.id)) ?? null;
+          if (arrived === null) {
             // 만료 전에 빠졌는데 늘어난 기기가 없다 — 회수되었거나 신원이 갱신되었다.
             // 어느 쪽이든 이 링크로는 더 붙을 수 없으므로 성사로 읽지 않는다.
             setPhase("expired");
             return;
           }
-          const newest = [...status.devices].sort((left, right) => right.pairedAt - left.pairedAt)[0] ?? null;
-          setPairedDevice((arrived ?? newest)?.device ?? null);
+          setPairedDevice(arrived.device);
           setPhase("paired");
         })
         .catch(() => {

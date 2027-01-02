@@ -220,7 +220,11 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
               void navigator.clipboard.writeText(link.link).then(() => setCopied(true)).catch(() => setCopied(false));
             }}
             onShowQr={() => setPairing(link)}
-            onRevokeLink={(id) => run("revoke", () => revokeRemoteAccessLink(id, undefined, machine))}
+            onRevokeLink={(id) => run("revoke", async () => {
+              await revokeRemoteAccessLink(id, undefined, machine);
+              // 회수한 링크의 QR과 주소를 카드에 남기지 않는다.
+              setLink((current) => (current?.id === id ? null : current));
+            })}
             onRevokeSession={(handle) => run("revoke", () => revokeRemoteAccessSession(handle, undefined, machine))}
             onRevokeDevice={(id) => run("revoke", () => revokeRemoteAccessDevice(id, undefined, machine))}
             onRotate={handleRotate}

@@ -30,6 +30,8 @@ export interface ConversationJournal {
   readonly cliFailure?: "missing" | "signedout" | null;
   /** 이 참여자에게 사람이 마지막으로 보낸 말 — C2 원인 카드의 「다시 보내기」가 쓴다. */
   readonly lastHumanPrompt?: string | null;
+  /** 이 참여자의 턴이 사람의 정지로 닫힌 시각들. */
+  readonly stops?: readonly number[];
 }
 export const EMPTY_CONVERSATION_JOURNAL: ConversationJournal = { entries: [], draftId: null, truncated: false, turn: null, lastClosedTurn: null, queue: [], queueSeen: new Map(), context: null, cliFailure: null, lastHumanPrompt: null };
 const objectiveRecordSpeaker = (id: string): ConversationSpeaker => ({ kind: "objectiveRecord", objectiveId: id, name: id });
@@ -50,6 +52,7 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
   let lastClosedTurn = state.lastClosedTurn ?? null;
   let cliFailure = state.cliFailure ?? null;
   let lastHumanPrompt = state.lastHumanPrompt ?? null;
+  let stops = state.stops ?? [];
   const id = `message:${objectiveId}:${row.seq}`;
   // 턴 좌표는 그 턴을 연 사건의 seq 다. 여는 사건 없이 말이 먼저 오면(중간부터 읽은 기록) 그 말이 턴을 연다.
   const turnOf = () => turn ?? (turn = `turn:${objectiveId}:${row.seq}`);
@@ -169,6 +172,7 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
       draftId = null;
       turn = null;
       lastClosedTurn = closedTurn;
+      if (event.stopped === true && at !== null) stops = [...stops, at].slice(-ENTRY_CAP);
       if (event.ok) {
         cliFailure = null;
       } else if (event.stopped !== true && cliFailure === null) {
@@ -238,7 +242,7 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
   // 수신/재생의 동일 좌표는 한 번만 세운다. 결과 갱신은 기존 자리를 유지한다.
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const unique = [...byId.values()];
-  return { entries: unique.slice(-ENTRY_CAP), draftId, truncated: state.truncated || unique.length > ENTRY_CAP, turn, lastClosedTurn, queue: state.queue, queueSeen: state.queueSeen, context: state.context, cliFailure, lastHumanPrompt };
+  return { entries: unique.slice(-ENTRY_CAP), draftId, truncated: state.truncated || unique.length > ENTRY_CAP, turn, lastClosedTurn, queue: state.queue, queueSeen: state.queueSeen, context: state.context, cliFailure, lastHumanPrompt, stops };
 }
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim().slice(0, 240);
@@ -406,8 +410,10 @@ export function composeGroupTimeline(input: {
   const rootJournal = input.rootObjectiveId ? input.journals.get(input.rootObjectiveId) : undefined;
   const cliFailure = rootJournal?.cliFailure ?? null;
   const cliFailurePrompt = cliFailure ? (rootJournal?.lastHumanPrompt ?? null) : null;
+  const stops = [...input.journals].flatMap(([objectiveId, journal]) => speakers.has(objectiveId) ? (journal.stops ?? []).map((at) => ({ objectiveId, at })) : []);
   return { rootObjectiveId: input.rootObjectiveId, entries: ordered, participants: input.participants,
     working: input.participants.filter((participant) => participant.activity === "running").map((participant) => participant.speaker),
     decision, holds: input.board?.holds ?? [], preview, loading: input.loading ?? false, truncated, unavailableObjectiveIds: input.unavailableObjectiveIds ?? [],
-    ...(cliFailure ? { cliFailure, ...(cliFailurePrompt ? { cliFailurePrompt } : {}) } : {}) };
+    ...(cliFailure ? { cliFailure, ...(cliFailurePrompt ? { cliFailurePrompt } : {}) } : {}),
+    ...(stops.length > 0 ? { stops } : {}) };
 }

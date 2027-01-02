@@ -225,6 +225,8 @@
   line-height: 1;
 }
 
+.commander-flow-ribbon-check.is-stopped { color: var(--text-tertiary); }
+
 .commander-flow-ribbon-prompt {
   flex: 1 1 auto;
   min-width: 0;
@@ -332,6 +334,13 @@
 .commander-flow-status-dot.is-await {
   background: var(--aurora);
   box-shadow: 0 0 0 3px var(--aurora-glow);
+}
+
+/* 사람이 멈춘 일 — 끝난 일의 색을 쓰지 않고 중립으로 가라앉힌다. */
+.commander-flow-status-dot.is-stopped,
+.commander-flow-thread-dot.is-stopped {
+  border-color: var(--text-tertiary);
+  background: var(--text-tertiary);
 }
 
 .commander-flow-head-prompt {
@@ -952,6 +961,7 @@
   box-shadow: 0 0 0 3px var(--coral-glow);
 }
 
+.commander-flow-waypoint-dot.is-stopped,
 .commander-flow-waypoint-dot.is-recovered {
   border-color: var(--hairline-strong);
   background: var(--canvas-abyss);

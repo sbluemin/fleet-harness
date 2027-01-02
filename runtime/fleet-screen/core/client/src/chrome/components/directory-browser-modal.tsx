@@ -217,6 +217,8 @@ function DirectoryBrowserDialog({ server, onCancel, onConfirm }: Omit<DirectoryB
         setHighlight((value) => Math.max(value - 1, 0));
         return;
       case "Enter": {
+        // 단추에서 누른 Enter는 그 단추의 것이다.
+        if (event.target instanceof Element && event.target.closest("button")) return;
         event.preventDefault();
         const target = filtered[activeIndex];
         if (target) enterSector(target);
