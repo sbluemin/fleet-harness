@@ -5,31 +5,27 @@ import { DeskContext } from "../../../../core/client/src/app/console-desk-contex
 import { selectAdmiral, showConsoleChat } from "./show-console-chat.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
-import { createPortal } from "react-dom";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
-import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConversationSurfaceContext, ConversationSurfaceDescriptor } from "../../shared/conversation-surfaces.js";
-import type { ObjectiveKindDescriptor } from "../../../execution/shared/client-contract.js";
+import type { ObjectiveKindDescriptor, ObjectiveRenderContext } from "../../../execution/shared/client-contract.js";
 import { findAgentObjectiveKind } from "../../../execution/shared/objective-kind.js";
-import type { RailEntryDescriptor } from "../../shared/rail.js";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import type { ArenaInsets } from "./arena-insets.js";
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
-import { selectNestedBody, setActiveObjective, toggleObjectiveSearch } from "../../../../core/client/src/integration/store.js";
+import { setActiveObjective, toggleObjectiveSearch } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
 import { useHostCapabilities } from "../../../../core/client/src/integration/use-host-capabilities.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/pane/objective-body-pool.js";
 import { SidebarEmblemMenu } from "./conversation-dock.js";
-export { SideBarRosterFailureBar } from "./conversation-dock.js";
-import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
+import { MIN_PANEL_WIDTH, RightRail, RailTabs } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
-import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
+import { closeRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
@@ -40,23 +36,18 @@ import { StoppedConnectionCard } from "../../../../core/client/src/app/connectio
 import { mountConversationObjectiveTabsHost, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
 import { useTheaterInboxState } from "../../../commodore/client/theaters/theater-inbox/store.js";
-import { useDesktopRailEntries, type RailEntryBinding } from "../../../../core/client/src/chrome/pane/pane-registry.js";
-import { SETTINGS_RAIL_ENTRY_ID } from "../../../settings/client/settings-entry.js";
 import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
 import { TheaterGlyph } from "../../../commodore/client/theaters/theater-glyph.js";
 import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, objectiveRecordMongleState } from "../../../commodore/client/avatars/avatars.js";
 import { useAvatarAccent } from "../../../commodore/client/avatars/avatar-accent.js";
 import { pluginRuntimeState } from "../../../execution/client/objective-activity.js";
-import { BROWSER_COMPANION_ID } from "../../../execution/client/agent/browser-companion.js";
-import { openBrowserWindow, closeBrowserSurface, useBrowserSurface } from "../../../browser/client/browser-surface.js";
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import {
   isServerConnectionStoppedForStage,
   openAddServerModal,
 } from "../../../../core/client/src/runtime/server-navigation.js";
-import { ObjectiveCaptionContributions } from "../../../objectives/client/objective-contributions.js";
 import { useObjectiveClusters } from "../../../objectives/client/objective-clusters.js";
 import { ObjectiveChipCommodore } from "../../../objectives/client/objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
@@ -66,7 +57,6 @@ import {
   useObjectivePanelDrawerMode,
 } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
-import { PluginObjectiveRenderer } from "../../../objectives/client/objective-renderer.js";
 import { ConversationAvatarHeader } from "./conversation-avatar-header.js";
 import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer } from "./conversation-slots.js";
 import { ConversationPill, ConversationPillContext, PILL_MORPHING_CLASS, useConversationPillHost } from "./pill-takeover.js";
@@ -76,11 +66,6 @@ import { closeConversationSurface, getTaskforceOrigin, setTaskforceOrigin, useTa
 import { TaskforceCreateMenu } from "../../../commodore/client/taskforce/create-menu.js";
 import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import { MachineIcon } from "../sidebar/sidebar-menu-icons.js";
-import { theaterLabelOf as theaterLabelFromOwner } from "../../../commodore/client/theater-owner.js";
-import { ConversationWorkbench } from "./workbench/conversation-workbench.js";
-import { computeWorkbenchGeometry } from "./workbench/workbench-geometry.js";
-import { useConversationWorkbenchHost, useConversationWorkLocation } from "./workbench/workbench-host.js";
-import { getWorkbenchKey, isWorkbenchEntryShown, subscribeWorkbench, isWorkbenchSurfaceShown, useWorkbenchFocusedTileId, useWorkbenchLayout, workbenchLayoutKeeping } from "./workbench/workbench-store.js";
 import { ContextRailHost } from "./context-rail/rail.js";
 import { setContextFlyout, useContextFlyout } from "./context-rail/store.js";
 import type { ContextRailScope } from "../../shared/context-rail.js";
@@ -104,6 +89,7 @@ import {
   conversationSidePanelDockMinStagePx,
 } from "./conversation-layout.js";
 import "./conversation.css";
+export { SideBarRosterFailureBar } from "./conversation-dock.js";
 
 /**
  * 데스크톱 ObjectiveRecords 셸 — 왼쪽 사이드바, 가운데 대화(채팅 본문 + 카드 레일), 오른쪽 인-패널·세부 정보 패널 구조다.
@@ -116,14 +102,6 @@ export { CONVERSATION_MIN_WIDTH, CONVERSATION_RESERVED_ARENA_WIDTH };
 export function ConversationShellHost(): null {
   useEffect(() => mountConversationObjectiveTabsHost(), []);
   return null;
-}
-
-/**
- * 대화 옆 도구 칸으로 여는 엔트리 — 코어 탭(Theater 칸)·설정이 아닌 페인 엔트리.
- * 이 엔트리들은 대화별 작업대가 연다(시안 v2 「정해진 것」).
- */
-export function isWorkbenchToolBinding(binding: RailEntryBinding): boolean {
-  return !binding.core && binding.panes.length > 0 && binding.entry.conversationTab !== true && binding.entry.id !== SETTINGS_RAIL_ENTRY_ID;
 }
 
 // ── 사이드바 위·아래 줄 ────────────────────────────────────────────────────
@@ -198,10 +176,9 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   const avatarKey = context ? descriptor?.avatar?.(context)?.key ?? null : null;
   const accent = useAvatarAccent(avatarKey);
   const activeId = useRailActivePanelId();
-  const entries = useDesktopRailEntries();
-  // 설정·파일 같은 전역/작전구역 도구는 중립으로 남고, 대화에 딸린 탭만 주인의 색을 받는다.
+  // 설정은 중립으로 남고, 대화에 딸린 탭만 주인의 색을 받는다.
   const tabs = useConversationObjectiveTabPanels();
-  const ownedPanel = tabs.some((tab) => tab.id === activeId) || entries.some(({ entry }) => entry.id === activeId && isConversationTab(entry));
+  const ownedPanel = tabs.some((tab) => tab.id === activeId);
   return <RightRail {...props} hidden={props.hidden === true || stageViewOpen || stageConnectionStopped} {...(ownedPanel && accent ? { panelClassName: "workbench-avatar-panel", panelStyle: accent } : {})} />;
 }
 
@@ -242,14 +219,15 @@ function useOverflowMenu(moreRef: RefObject<HTMLButtonElement | null>, count: nu
   return { menuOpen, setMenuOpen, menuRef, layerId, menuVisible };
 }
 
-export function ConversationPanelHeader({ context }: { readonly context: RailToolContext }) {
+export function ConversationPanelHeader() {
   const t = useT();
+  const language = useConsoleLocale();
   const sections = usePanelSections();
   const rowRef = useRef<HTMLDivElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [overflow, setOverflow] = useState<readonly OverflowTab[]>([]);
   const { menuOpen, setMenuOpen, menuRef, layerId, menuVisible } = useOverflowMenu(moreRef, overflow.length, 0);
-  // 탭은 한 줄이다 — 넘치는 탭은 줄에서 걷고 「더보기」 메뉴에 모은다. 탭 단추는 RailToolIcons 의 것 그대로이고(켜짐·순서·배지),
+  // 탭은 한 줄이다 — 넘치는 탭은 줄에서 걷고 「더보기」 메뉴에 모은다. 탭 단추는 RailTabs 의 것 그대로이고(켜짐·순서·배지),
   // 이 머리는 어느 단추가 줄에 들어가는지만 잰다. 메뉴의 항목은 걷힌 단추를 대신 누른다.
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -294,7 +272,7 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
       {/* 맨 위 줄 — 원형 단추(닫기)만 선다. Desktop 에서는 이 줄의 빈 자리가 창을 끄는 자리다. */}
       <div className="conversation-panel-toolbar">
         <span className="conversation-panel-toolbar-spacer" aria-hidden="true" />
-        <button type="button" className="conversation-round conversation-panel-close" onClick={() => { const active = getRailStoreSnapshot().activePanelId; if (active !== null) dismissRailPanel(active); }} aria-label={t("conversation.panel.close")} title={t("conversation.panel.close")}>
+        <button type="button" className="conversation-round conversation-panel-close" onClick={() => { const active = getRailStoreSnapshot().activePanelId; if (active !== null) closeRailPanel(active); }} aria-label={t("conversation.panel.close")} title={t("conversation.panel.close")}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         </button>
       </div>
@@ -321,7 +299,7 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
       <div className="conversation-panel-segments">
         <div className="conversation-panel-segment-row" ref={rowRef}>
           <span className="conversation-panel-tabs">
-            <RailToolIcons context={context} variant="text" scope="core" {...(sections.filter ? { coreFilter: sections.filter } : {})} />
+            <RailTabs language={language} {...(sections.filter ? { filter: sections.filter } : {})} />
           </span>
         </div>
         <span className={`conversation-panel-more-wrap${overflow.length > 0 ? "" : " is-idle"}`}>
@@ -359,10 +337,6 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
       </div>
     </div>
   );
-}
-
-function isConversationTab(entry: RailEntryDescriptor): boolean {
-  return entry.conversationTab === true;
 }
 
 /** 플러그인 대화의 머리 값(아바타 얼굴 등)은 플러그인 저장소에 산다 — 그 대화가 알리면 머리·오른쪽 패널 머리를 다시 그린다. */
@@ -522,9 +496,6 @@ interface ConversationStageProps {
   readonly insets: ArenaInsets;
   readonly language: "en" | "ko";
   readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
-  readonly onClose: (objectiveId: string) => void;
-  /** 머리 줄 공통 도구모음의 문맥 — 보이는 대화의 Theater(useViewedTheaterId)로 만든다. 오른쪽 패널 본문과 같은 Theater 다. */
-  readonly toolContext: RailToolContext;
 }
 
 /**
@@ -541,7 +512,7 @@ function useStageSubject(state: ConsoleState): ObjectiveRecord | null {
   return subject;
 }
 
-export function ConversationStage({ state, insets, language, objectiveRecordKinds, onClose, toolContext }: ConversationStageProps) {
+export function ConversationStage({ state, insets, language, objectiveRecordKinds }: ConversationStageProps) {
   const t = useT();
   /** 바탕화면의 가운데 칸에 서 있으면 그 칸이 펴져 있을 때만 보인다. */
   const desk = useContext(DeskContext);
@@ -576,7 +547,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     }
   }
   useEffect(() => { publishConversationStandIn(standInId); }, [standInId]);
-  // 플러그인 대화의 에이전트 세션이 Session 브라우저를 쓰면(사령관) 머리 지구본과 분할 칸이 그 세션의 scope 로 브라우저를 찾는다.
+  // 플러그인 대화의 에이전트 세션이 Session 브라우저를 쓰면(사령관) 그 세션의 scope 로 브라우저를 찾는다.
   // 플러그인 id 는 호스트가 붙인 등록 id 다 — 대화가 다른 플러그인의 scope 를 가리킬 수 없다.
   let sessionScopeId: string | null = null;
   let sessionAttach: ((files: readonly File[]) => void) | null = null;
@@ -599,9 +570,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     if (!hasSessionAttach) return undefined;
     return publishBrowserPluginAttach((files) => { sessionAttachRef.current?.(files); });
   }, [hasSessionAttach]);
-  const sessionPluginId = sessionScopeId === null ? null : surfaceDescriptor?.pluginId ?? null;
-  const sessionSubjectKey = sessionPluginId === null || sessionScopeId === null ? null : `${sessionPluginId}:${sessionScopeId}`;
-  // 사령관 대화면 그 사령관 — 대화의 세션 scope 가 그 사령관의 것일 때만이다(TaskForce 대화의 세션은 어느 한 사령관의 것이 아니다).
   // 가운데 칸에 선 대화가 곧 활성 Objective 이다 — 사이드바 줄이 칩과 같은 선택 표시(테두리 + 면)를 받고, 도착 표식도
   // 보고 있는 대화만큼 정리된다. 크롬을 눌러 활성이 풀려도 칸의 대화는 그대로이므로 다시 활성으로 세운다.
   const activeObjectiveId = state.activeObjectiveId;
@@ -619,99 +587,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const objectiveRecordClusters = useObjectiveClusters();
   useEffect(() => { publishConversationClusters(objectiveRecordClusters, machine); }, [machine, objectiveRecordClusters]);
 
-  // ── 도구 분할 — 목표·구성원도 소유 사령관의 배치·문서·Shell을 그대로 쓴다 ──
-  // 브라우저만 지금 대화의 세션을 따른다. 기존 사령관 키를 유지하므로 배치를 옮길 필요는 없다.
   useConversationSurfaceHead(standInId === null && surfaceDescriptor?.sidePanelOpen === undefined ? null : surfaceDescriptor);
-  let toolCommodoreId: string | null = surfaceDescriptor ? null : stageSubject?.commodoreId ?? toolContext.commodoreId ?? null;
-  if (surfaceDescriptor?.commodoreId && surface) {
-    try {
-      toolCommodoreId = surfaceDescriptor.commodoreId({ params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(surfaceDescriptor.id) });
-    } catch {
-      toolCommodoreId = null;
-    }
-  }
-  let surfaceTheaterId: string | null = null;
-  if (surfaceDescriptor?.theater && surface) {
-    try {
-      surfaceTheaterId = surfaceDescriptor.theater({ params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(surfaceDescriptor.id) })?.theaterId ?? null;
-    } catch {
-      surfaceTheaterId = null;
-    }
-  }
-  const conversationKey = toolCommodoreId !== null ? `session:commodore:commodore:${toolCommodoreId}`
-      : surfaceDescriptor && surface && standInId === null
-        ? sessionSubjectKey !== null ? `session:${sessionSubjectKey}`
-          : surfaceTheaterId !== null ? `surface:${surface.surfaceId}:theater:${surfaceTheaterId}`
-            : `surface:${surface.surfaceId}:${stableParamsKey(surface.params)}`
-        : null;
-  const railBindings = useDesktopRailEntries();
-  const toolEntryIds = useMemo(
-    () => railBindings.filter((binding) => isWorkbenchToolBinding(binding) && binding.entry.visible?.() !== false).map((binding) => binding.entry.id),
-    [railBindings],
-  );
-  useConversationWorkbenchHost(conversationKey, toolEntryIds);
-  const layout = useWorkbenchLayout();
-  const focusedTileId = useWorkbenchFocusedTileId();
-  const browserSurface = useBrowserSurface();
-  const browserOpen = browserSurface !== null;
   const viewport = useViewportSize();
-  const [regionSize, setRegionSize] = useState<{ readonly width: number; readonly height: number } | null>(null);
-  const regionObserverRef = useRef<ResizeObserver | null>(null);
-  const workbenchLayerRef = useCallback((element: HTMLDivElement | null) => {
-    regionObserverRef.current?.disconnect();
-    regionObserverRef.current = null;
-    if (element === null) return;
-    const measure = () => {
-      const width = Math.round(element.clientWidth);
-      const height = Math.round(element.clientHeight);
-      setRegionSize((current) => (current?.width === width && current.height === height ? current : { width, height }));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    regionObserverRef.current = new ResizeObserver(measure);
-    regionObserverRef.current.observe(element);
-  }, []);
-  useEffect(() => () => regionObserverRef.current?.disconnect(), []);
-  const regionWidth = regionSize?.width ?? Math.max(0, viewport.width - insets.left - insets.right);
-  const regionHeight = regionSize?.height ?? viewport.height;
-  // 도구 캡슐은 지금 대화가 고른 Theater만 쓴다. 사령관의 등록 Theater가 둘 이상인데 목표가 하나를 저장하지 않았으면
-  // 전역 현재 Theater나 단일 소유 조회로 아무 Theater에나 묶지 않는다.
-  const theaterLabelOf = (id: string | null) => (id === null ? "" : theaterLabelFromOwner(toolCommodoreId, id, ""));
-  const scopeTheaterId = toolCommodoreId !== null
-    ? toolContext.theaterId
-    : standInId !== null ? null : surfaceTheaterId ?? toolContext.theaterId;
-  const workLocation = useConversationWorkLocation(
-    conversationKey === null || scopeTheaterId === null ? { kind: "none" }
-      : { kind: "theater", theaterId: scopeTheaterId, theaterLabel: theaterLabelOf(scopeTheaterId) },
-  );
-  // 대화가 서 있지 않으면(Theater Inbox 문맥만 선 화면) 도구의 Theater 는 호스트가 보는 Theater 이므로, 사령관도 호스트가 보는 사령관을
-  // 함께 쓴다 — Theater 만 넘기면 사령관 단위 도구(위키)가 사령관 없음으로 풀려 링크로 온 문서를 버린다.
-  const scopeCommodoreId = toolCommodoreId ?? (surfaceDescriptor === null && stageSubject === null ? toolContext.commodoreId : null);
-  const scopedToolContext = useMemo<RailToolContext>(
-    () => ({ ...toolContext, theaterId: scopeTheaterId, commodoreId: scopeCommodoreId, conversation: conversationKey !== null && workLocation !== null ? { key: conversationKey, location: workLocation } : undefined }),
-    [conversationKey, toolContext, scopeCommodoreId, workLocation, scopeTheaterId],
-  );
-  // 대화의 작업 위치를 모르면 Theater 에 묶인 칸을 세우지 않는다. Theater 없이 여는 엔트리는 남긴다. 판정은 여기 하나다 — 칸을
-  // 숨기는 것과 대화 칸이 오른쪽·아래로 비키는 것이 같은 배치의 geometry 에서 함께 나온다. 저장된 배치는 건드리지 않으므로 작업
-  // 위치가 다시 서면 그대로 돌아온다.
-  const workbenchSuspended = (conversationKey !== null || standInId !== null) && workLocation === null;
-  const shownLayout = useMemo(
-    () => {
-      if (!workbenchSuspended) return layout;
-      return workbenchLayoutKeeping(layout, (tile) => tile.kind === "entry" && railBindings.some(({ entry }) => entry.id === tile.entryId && (entry.scope === "fleet" || entry.opensWithoutTheater === true)));
-    },
-    [layout, railBindings, workbenchSuspended],
-  );
-  const geometry = useMemo(() => computeWorkbenchGeometry(shownLayout, regionWidth, regionHeight), [shownLayout, regionWidth, regionHeight]);
-  // 칸들은 자기 대화의 범위만 받는다 — 대화가 바뀌는 렌더에서는 작업대가 아직 앞 대화의 칸을 들고 있으므로(배치는 layout effect
-  // 에서 바뀐다), 그 사이에는 앞 대화의 범위를 그대로 준다. 그러지 않으면 떠나는 칸이 새 대화의 칸으로 착각한다.
-  const workbenchKey = useSyncExternalStore(subscribeWorkbench, getWorkbenchKey, getWorkbenchKey);
-  const workbenchScopeRef = useRef(scopedToolContext);
-  if (workbenchKey === (conversationKey ?? "console")) workbenchScopeRef.current = scopedToolContext;
-  const workbenchToolContext = workbenchScopeRef.current;
-
-  // 가운데 칸 어느 대화(사령관·지휘관·일반 Objective·빈 칸)든 머리 줄 도구모음은 같다. 지구본은 칩 옆 도구와 따로 맨 위 줄 오른쪽 끝에 선다.
-  const [band, setBand] = useState<HTMLDivElement | null>(null);
   const [stageElement, setStageElement] = useState<HTMLElement | null>(null);
   const { theWorld, stageViews } = useFeatureRegistry();
   const worldActive = useSyncExternalStore(theWorld.subscribeActive, theWorld.isActive, theWorld.isActive);
@@ -803,12 +680,9 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const fallbackPanelOpen = fallbackPanel !== null && (commanderPanelState.dockedOpen ?? true);
   const chatVisible = !worldActive && !stageViewOpen && (unified || (!surfaceDescriptor && !subject));
   const backLabel = language === "ko" ? "채팅으로 돌아가기" : "Back to chat";
-  const splitRight = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
-  const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
   const hasSurfaceSidePanel = !unified && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
   const hasSidePanel = hasSurfaceSidePanel || fallbackPanel !== null;
-  useConversationSidebarCompact(stageConnectionStopped || desk ? null : stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || fallbackPanelOpen);
-  const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
+  useConversationSidebarCompact(stageConnectionStopped || desk ? null : stageElement, viewport, insets.right, surfaceSidePanelOpen || fallbackPanelOpen);
 
   const objectiveBody = stageSubject ? (
     <ObjectiveContent
@@ -817,10 +691,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       objectiveRecord={stageSubject}
       language={language}
       objectiveRecordKinds={objectiveRecordKinds}
-      onClose={onClose}
-      browserSurfaceOpen={browserOpen}
       suppressContextRail={worldActive}
-      tools={tools}
       unified={unified}
       memberId={memberId}
     />
@@ -836,7 +707,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       <section
         ref={setStageElement}
         className="conversation-stage"
-        style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right, bottom: 0, "--conversation-split-right": "0px" } as CSSProperties}
+        style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right, bottom: 0 }}
         aria-label={t("conversation.stage.aria")}
       >
         <section
@@ -868,10 +739,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         </svg>
       </button>
     ) : null}
-    {/* 맨 위 줄은 작업 영역 전체 폭이다. 오른쪽 끝 묶음(지구본)은 이 줄 오른쪽 끝(Windows 캡션 바로 왼쪽)으로 portal 되며,
-        도구 분할은 그 아래만 쓴다. pill 줄은 실제 그 폭 앞에서 drag 상자를 끝낸다. 칩 옆 도구는 pill 줄 안에 선다. */}
+    {/* 맨 위 줄은 작업 영역 전체 폭이다. 빈 자리는 Desktop 에서 창을 끄는 자리다. */}
     <div
-      ref={setBand}
       className="conversation-band"
       style={{
         left: `var(--objective-panel-sidebar-width, ${insets.left}px)`,
@@ -882,9 +751,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     <section
       ref={setStageElement}
       className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${hasSidePanel ? " has-side-panel" : ""}`}
-      // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다. 도구 분할이 서면 그 폭(오른쪽)과
-      // 대화 아래 줄 높이(아래)만큼 더 비킨다. 비킨 폭은 머리 pill 줄이 그만큼 오른쪽으로 더 뻗어 맨 위 줄 전체에 걸칠 때 쓴다.
-      style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
+      // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다.
+      style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right, bottom: 0 }}
       aria-label={t("conversation.stage.aria")}
     >
       <ConversationDockHost.Provider value={stageElement}>
@@ -897,7 +765,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
             <div className="conversation-pill-row companion-tools">
               <ConversationReturnChip />
               {surfaceDescriptor.actions?.(surfaceContext)}
-              {tools(null, surfaceDescriptor.toolbarTail?.(surfaceContext))}
+              <ConversationToolbar tail={surfaceDescriptor.toolbarTail?.(surfaceContext)} />
             </div>
           ) : null,
         }} /></MachineScope>
@@ -913,7 +781,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           language={language}
           theme={state.activeTheme}
           suppressContextRail={worldActive}
-          tools={tools}
         />
       ) : subject ? (
         <>
@@ -932,20 +799,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       </ConversationStageComposerContext.Provider>
       </ConversationDockHost.Provider>
     </section>
-    {!worldActive && !stageViewOpen ? (
-      <ConversationWorkbench
-        layerRef={workbenchLayerRef}
-        insets={insets}
-        geometry={geometry}
-        layout={shownLayout}
-        focusedTileId={focusedTileId}
-        bindings={railBindings}
-        toolContext={workbenchToolContext}
-        state={state}
-        language={language}
-      />
-    ) : null}
-
     </>
   );
 }
@@ -974,14 +827,13 @@ function useConversationSidebarCompact(
   stage: HTMLElement | null,
   viewport: { readonly width: number; readonly height: number },
   railWidth: number,
-  splitRight: number,
   surfaceSidePanelOpen: boolean,
 ): void {
   const panelId = useRailActivePanelId();
   const sideBar = useSideBarState();
   useLayoutEffect(() => {
     const panelOpen = panelId !== null;
-    const dockStageAfterCompact = viewport.width - sideBar.compactWidth - railWidth - splitRight;
+    const dockStageAfterCompact = viewport.width - sideBar.compactWidth - railWidth;
     const sidePanelNeedsCompact = surfaceSidePanelOpen
       && !sideBar.viewportCompact
       && !sideBar.manualCompact
@@ -1003,86 +855,25 @@ function useConversationSidebarCompact(
       rail: railNeedsCompact,
       sidePanel: sidePanelNeedsCompact,
     });
-  }, [stage, panelId, sideBar, viewport.width, viewport.height, railWidth, splitRight, surfaceSidePanelOpen]);
+  }, [stage, panelId, sideBar, viewport.width, viewport.height, railWidth, surfaceSidePanelOpen]);
   useLayoutEffect(() => () => setSideBarConversationCompact(false, { rail: false, sidePanel: false }), []);
 }
 
-/** 플러그인 대화의 params 를 대화 키로 — 키 순서와 무관하게 같은 값이면 같은 키다. 너무 길면 해시로 줄인다. */
-function stableParamsKey(params: Readonly<Record<string, unknown>>): string {
-  let text: string;
-  try {
-    text = JSON.stringify(Object.keys(params).sort().map((key) => [key, params[key]]));
-  } catch {
-    text = "";
-  }
-  if (text.length <= 160) return text;
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `#${(hash >>> 0).toString(36)}:${text.length}`;
-}
-
 /**
- * 공통 도구모음에는 독립 도구만 둔다 — 대화에 딸린 탭(conversationTab)은 제외한다. 그래서 사령관·지휘관·일반 Objective 대화·빈 칸의 도구 집합이 같다.
+ * 가운데 대화 머리 줄에서 pill(칩) 오른쪽에 바로 이어 서는 묶음 — 대화가 실은 단추(보기 전환 등)다. 칩은 줄의 가운데에 그대로 남는다
+ * (묶음은 폭 0 의 자리 표식에서 오른쪽으로 뻗고, 그 폭만큼 줄의 양쪽 여백이 같이 예약된다).
+ * 줄은 한 줄이다: 자리가 모자라면 부제와 이름이 하한까지 줄고, 이 묶음은 걷히지 않는다.
  */
-function isCommonTool(entry: RailEntryDescriptor): boolean {
-  return entry.conversationTab !== true;
-}
-
-/** 도구 캡슐의 켜짐 — 지금 대화의 도구 칸에 그 도구가 보이는가(다른 칸이 펼쳐 가리면 꺼짐). 표면을 여는 도구는 그 표면 칸을 본다. */
-function workbenchToolActive(entry: RailEntryDescriptor): boolean | undefined {
-  if (entry.activate !== undefined) return entry.surfaceId === undefined ? undefined : isWorkbenchSurfaceShown(entry.surfaceId);
-  return isWorkbenchEntryShown(entry.id);
-}
-
-interface HiddenTool {
-  readonly entryId: string;
-  readonly active: boolean;
-  readonly disabled: boolean;
-  readonly element: HTMLButtonElement;
-}
-
-function sameHiddenTools(a: readonly HiddenTool[], b: readonly HiddenTool[]): boolean {
-  return a.length === b.length && a.every((tool, index) => tool.element === b[index]!.element && tool.active === b[index]!.active && tool.disabled === b[index]!.disabled);
-}
-
-/**
- * 가운데 대화 머리 줄의 공통 도구모음. 두 묶음으로 나뉜다.
- * - 칩 옆 묶음: pill(칩) 오른쪽에 바로 이어 선다 — 도구(Theater 도구 → 구분선 → Console 도구), 「⋯」, 승인 종 순서. 칩은 줄의
- *   가운데에 그대로 남는다(묶음은 폭 0 의 자리 표식에서 오른쪽으로 뻗고, 그 폭만큼 줄의 양쪽 여백이 같이 예약된다). 순서·켜짐·배지·말풍선·
- *   단축키 표기는 레일 도구(RailToolIcons · RailIcon) 그대로이고, 문맥은 보이는 대화의 Theater 라 도구를 누르면 그 Theater 로 열린다.
- * - 오른쪽 끝 묶음: 지구본(브라우저 문)과 그 앞의 브라우저 도구 자리. 작업 영역 맨 위 줄(.conversation-band)의 오른쪽 끝(Windows 캡션
- *   바로 왼쪽)에 선다 — 도구 분할이 열리고 닫혀도 같은 자리다.
- * 줄은 한 줄이다: 자리가 모자라면 칩 옆 묶음의 도구를 오른쪽 끝부터 걷어 「⋯」 메뉴에 모은다. 이름 pill 은 도구가 모두 걷힌 다음에야
- * 말줄임이 시작되고, 승인 종·지구본은 걷히지 않는다(승인 종이 가장 나중까지 남는다).
- */
-function ConversationToolbar({ context, lead = null, tail = null, band }: { readonly context: RailToolContext; readonly lead?: ReactNode; readonly tail?: ReactNode; readonly band: HTMLDivElement | null }) {
+function ConversationToolbar({ tail = null }: { readonly tail?: ReactNode }) {
   const t = useT();
   const toolsRef = useRef<HTMLSpanElement | null>(null);
-  // 오른쪽 끝 묶음(지구본 + 브라우저 도구 자리)과 그 안의 지구본 자리 — 줄의 오른쪽 예약을 이 폭으로 센다.
-  const endRef = useRef<HTMLSpanElement | null>(null);
-  const leadRef = useRef<HTMLSpanElement | null>(null);
-  const itemsRef = useRef<HTMLSpanElement | null>(null);
-  const moreRef = useRef<HTMLButtonElement | null>(null);
-  const [hidden, setHidden] = useState<readonly HiddenTool[]>([]);
-  const { menuOpen, setMenuOpen, menuRef, layerId, menuVisible } = useOverflowMenu(moreRef, hidden.length, 4);
-  const bindings = useDesktopRailEntries();
-  // 켜짐은 이 대화의 도구 칸이 말한다 — 배치가 바뀌면 다시 그린다.
-  useWorkbenchLayout();
   useLayoutEffect(() => {
     const tools = toolsRef.current;
-    const itemsBox = itemsRef.current;
-    const end = endRef.current;
     const stage = tools?.closest<HTMLElement>(".conversation-stage") ?? null;
-    if (!tools || !itemsBox || !end || stage === null) return;
+    if (!tools || stage === null) return;
     let frame = 0;
     let observedRow: HTMLElement | null = null;
-    // 예약은 도구모음이 선 줄만 갖는다. 앞 대화가 stage 에 남긴 값은 다른 칸으로 물려주지 않는다.
-    stage.style.removeProperty("--conversation-quota-space");
     const releaseRow = () => {
-      observedRow?.style.removeProperty("--conversation-quota-space");
       observedRow?.style.removeProperty("--conversation-tools-space");
       observedRow?.removeAttribute("data-clip");
       observedRow?.removeAttribute("data-left-relax");
@@ -1092,10 +883,9 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
     };
     // 줄이 넘치지 않고, 이름이 자리 때문에(620px 상한 때문이 아니라) 잘리지 않으면 들어간 것이다. 실제 배치를 읽는다 — 원래 폭을
     // 셈으로만 맞추면 글꼴이 늦게 와 이름이 길어지는 것처럼 셈 밖의 변화에 이름이 먼저 잘린다.
-    // 도구를 다 걷은 뒤에는 이름의 말줄임을 허용하고 실제 배치만 검사한다.
     // 정수로 반올림한 clientWidth·scrollWidth 는 1px 밑의 말줄임을 놓친다 — 이름은 글자 범위의 실제 폭과, 줄은 상자의 실제 폭과 견준다.
     const range = typeof document === "undefined" ? null : document.createRange();
-    // 컨텍스트 이름표는 열린 면 양쪽에 닫기 단추 여백을 남긴다. 긴 이름 탓에 옆 도구를 불필요하게 걷지 않는다.
+    // 컨텍스트 이름표는 열린 면 양쪽에 닫기 단추 여백을 남긴다.
     let titleCap = PILL_TITLE_CAP;
     const fits = (row: HTMLElement, pill: HTMLElement | null, title: HTMLElement | null, allowTitleEllipsis = false) => {
       if (!allowTitleEllipsis && title !== null && pill !== null && range !== null && pill.getBoundingClientRect().width < titleCap - 0.5) {
@@ -1121,14 +911,14 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       return extent <= content + 0.01;
     };
     const schedule = () => { if (frame === 0) frame = requestAnimationFrame(measure); };
-    // 줄 폭(칸 폭·도구모음 예약)뿐 아니라 줄 안 요소의 폭도 본다 — 글꼴·컨테이너 질의·인라인 스타일처럼 줄 크기나 관찰하는 속성을
+    // 줄 폭(칸 폭·묶음 예약)뿐 아니라 줄 안 요소의 폭도 본다 — 글꼴·컨테이너 질의·인라인 스타일처럼 줄 크기나 관찰하는 속성을
     // 바꾸지 않고 이름·대화 동작의 폭만 바꾸는 변화에도 이름이 먼저 잘리지 않게. 같은 대상을 다시 observe 해도 하나로 친다.
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     const mutation = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
     const contentChanges = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "disabled"] };
     const measure = () => {
       frame = 0;
-      // 캡슐은 대화 머리 위에 선다. 사령관·지휘관 전환과 세션 교체 때마다 실제 줄을 다시 찾는다.
+      // 묶음은 대화 머리 위에 선다. 사령관·지휘관 전환과 세션 교체 때마다 실제 줄을 다시 찾는다.
       // 칸은 하나뿐이고 그 뒤에 고스트 레일이 형제로 붙으므로 마지막 자식인지는 묻지 않는다.
       const row = tools.closest<HTMLElement>(".conversation-pill-row");
       if (row !== observedRow) {
@@ -1140,31 +930,17 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       mutation?.disconnect();
       mutation?.observe(stage, { childList: true });
       mutation?.observe(tools, contentChanges);
-      mutation?.observe(end, contentChanges);
       if (row === null || !row.contains(tools)) return;
       mutation?.observe(row, contentChanges);
       // pill 폭을 옮기는 중(pill-takeover)에는 붙든 일시 폭 때문에 안이 넘쳐 보인다 — 재판정을 멈추고, 끝나면(클래스 변화) 한 번 잰다.
       if (row.querySelector(`:scope > .conversation-pill.${PILL_MORPHING_CLASS}, :scope > .conversation-avatar-header > .conversation-pill.${PILL_MORPHING_CLASS}`) !== null) return;
-      // 이 줄에 세 몫을 예약하고, 머리 줄의 여백은 CSS 를 따른다. 값에 CSS 변수(--conversation-caption-reserve 등)를 그대로 실어 두어, 변수만 바뀌어도
-      // 여백이 다시 계산되고 줄의 내용 상자가 바뀌어 이 측정도 다시 돈다(ResizeObserver).
-      // - quota-space: 오른쪽 끝 지구본 몫(지구본 폭 + 틈 + 오른쪽 여백 + Windows 캡션 몫). 분할이 닫혀 줄이 맨 위 줄 끝까지 뻗을 때만 비운다.
-      // - nav-space: 맨 위 줄에 주소줄이 서 있을 때 그 최소 폭 몫. 주소줄은 칩 묶음 오른쪽에서 지구본 왼쪽까지라 이 몫 안에서 칩 묶음이 끝나야 겹치지 않는다.
-      // - tools-space: 칩 옆 묶음의 폭 + 칩과의 틈. 양쪽에 같이 비워 칩이 줄의 가운데에 남게 한다.
-      const reserve = () => {
-        const leadWidth = leadRef.current?.getBoundingClientRect().width ?? 0;
-        row.style.setProperty("--conversation-quota-space", leadWidth > 0 ? `calc(${Math.ceil(leadWidth) + 12}px + var(--space-3) + var(--conversation-caption-reserve))` : "0px");
-        row.style.setProperty("--conversation-tools-space", `${Math.ceil(tools.getBoundingClientRect().width + TOOLS_CHIP_GAP)}px`);
-      };
-      const items = [...itemsBox.querySelectorAll<HTMLElement>(".right-rail-ico")];
-      for (const item of items) item.removeAttribute("data-overflow");
+      // 묶음의 폭 + 칩과의 틈을 줄의 양쪽에 같이 비워 칩이 가운데에 남게 한다.
       row.removeAttribute("data-clip");
       row.removeAttribute("data-left-relax");
-      tools.dataset.more = "hidden";
-      reserve();
+      row.style.setProperty("--conversation-tools-space", `${Math.ceil(tools.getBoundingClientRect().width + TOOLS_CHIP_GAP)}px`);
       if (resize !== null) {
         resize.observe(tools);
-        resize.observe(end);
-        // 줄의 내용 상자 — 도구모음 예약은 테두리 폭이 아니라 안쪽 여백을 바꾼다. 여백이 줄면 걷힌 도구를 다시 세운다.
+        // 줄의 내용 상자 — 묶음 예약은 테두리 폭이 아니라 안쪽 여백을 바꾼다.
         resize.observe(row, { box: "content-box" });
         // 테두리 상자로 본다 — 내용 상자만 보면 안쪽 여백·테두리만 바뀐 요소의 폭 변화를 놓친다.
         for (const child of row.children) resize.observe(child, { box: "border-box" });
@@ -1173,10 +949,8 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
         const avatarStage = row.querySelector(":scope > .conversation-avatar-header > .conversation-avatar-stage");
         if (avatarStage !== null) resize.observe(avatarStage, { box: "border-box" });
       }
-      // 줄이 모자랄 때 줄어드는 순서 — 부제는 SUB_FLOOR 까지, 도구는 「⋯」로, 이름은 TITLE_FLOOR 까지 줄인다.
-      // (주소줄이 서 있으면 그 앞에서 주소창 120px → 캡처·주석·세션·뷰포트 「⋯」 순으로 먼저 줄어든다 — 주소줄 쪽 규칙.)
+      // 줄이 모자랄 때 줄어드는 순서 — 부제는 SUB_FLOOR 까지, 이름은 TITLE_FLOOR 까지 줄인다.
       // 그래도 모자라면 이름의 하한을 풀어 남은 자리에 말줄임하고, TITLE_COMPACT_MIN 조차 남지 않을 때만 표식으로 접는다.
-      // 도구가 남아 있는 동안 이름은 원래 폭에 묶고, pill 내용이 상자 밖으로 흐르면 도구를 더 걷는다(fits).
       const headerHost = row.querySelector<HTMLElement>(":scope > .conversation-avatar-header, :scope > .conversation-pill");
       const isAvatarHeader = headerHost?.classList.contains("conversation-avatar-header") === true;
       const pill = headerHost === null ? null : isAvatarHeader ? headerHost.querySelector<HTMLElement>(":scope > .conversation-pill") : headerHost;
@@ -1198,111 +972,36 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       const titleNatural = title === null || pill === null ? 0
         : Math.min(Math.ceil(textWidth(title)), Math.max(TITLE_FLOOR, Math.floor(titleCap - (pill.getBoundingClientRect().width - title.getBoundingClientRect().width))));
       if (title !== null) title.style.minWidth = `${titleNatural}px`;
-      // 모든 도구를 세운 뒤, 이름이 제 폭을 지킬 때까지 오른쪽 끝부터 걷는다.
-      const next: HiddenTool[] = [];
-      // 가운데를 지키려고 왼쪽에 비운 대칭 여백(오른쪽 도구 몫 + min(예약, 64px))은 가운데가 "선호"일 뿐이라, 부제·도구·이름을 줄이기 전에 이 여백부터
+      // 가운데를 지키려고 왼쪽에 비운 대칭 여백(묶음 몫 + min(예약, 64px))은 가운데가 "선호"일 뿐이라, 부제·이름을 줄이기 전에 이 여백부터
       // space-4 까지 접어 칩이 왼쪽으로 쏠리며 폭을 얻게 한다(conversation.css `data-left-relax`). 정상 폭에서는 들어가므로 가운데가 유지된다.
       if (!fits(row, pill, title)) row.setAttribute("data-left-relax", "");
-      if (!fits(row, pill, title)) {
-        // 오른쪽 끝(Console 도구)부터 하나씩 걷는다 — 「⋯」가 선 채로 들어갈 때까지.
-        // 다 걷어도 모자라면 그때부터 이름이 하한까지 줄어든다.
-        tools.dataset.more = "shown";
-        for (let index = items.length - 1; index >= 0; index -= 1) {
-          const item = items[index]!;
-          item.setAttribute("data-overflow", "true");
-          if (item instanceof HTMLButtonElement && item.id.startsWith("rail-tab-")) {
-            next.unshift({ entryId: item.id.slice("rail-tab-".length), active: item.classList.contains("is-active"), disabled: item.disabled || item.getAttribute("aria-disabled") === "true", element: item });
-          }
-          reserve();
-          if (fits(row, pill, title)) break;
-        }
-        // 도구를 다 걷어도 모자라면 이름을 우선 하한까지 풀어 준다. 이 단계부터는 글자 전체가 아니라 실제 배치가 들어가는지 본다.
-        if (title !== null && !fits(row, pill, title)) {
-          title.style.minWidth = `${Math.min(TITLE_FLOOR, titleNatural)}px`;
-          // 하한을 지킬 수 없으면 남은 폭을 모두 써서 말줄임한다 — 몇 px 부족하다고 읽을 수 있는 이름까지 걷지 않는다.
-          if (!fits(row, pill, title, true)) title.style.minWidth = "0px";
-        }
-        // 말줄임한 이름이 읽을 수 없을 만큼 좁아질 때만 표식(아바타)으로 접는다. 표식이 없으면 유일한 단서인 이름은 남긴다.
-        if (!isAvatarHeader && pill !== null && title !== null && title.getBoundingClientRect().width + 0.01 < Math.min(TITLE_COMPACT_MIN, titleNatural)
-          && pill.querySelector(".conversation-pill-details > .conversation-pill-mark, .conversation-pill-details > .conversation-pill-surface-mark") !== null) pill.dataset.compact = "true";
-        // 극단(예약 폭이 큰 좁은 줄) — 아바타만 남고도 들어가지 않으면 「⋯」(걷은 도구·컨텍스트의 메뉴)까지 접는다. 그래도 안 되면 칩 묶음을
-        // 지구본·주소줄 몫 앞에서 자른다(겹침보다 잘림이 낫다).
-        if (!fits(row, pill, title, true)) {
-          tools.dataset.more = "hidden";
-          reserve();
-          if (!fits(row, pill, title, true)) row.dataset.clip = "true";
-        }
+      if (fits(row, pill, title)) return;
+      // 이름을 우선 하한까지 풀어 준다. 이 단계부터는 글자 전체가 아니라 실제 배치가 들어가는지 본다.
+      if (title !== null) {
+        title.style.minWidth = `${Math.min(TITLE_FLOOR, titleNatural)}px`;
+        // 하한을 지킬 수 없으면 남은 폭을 모두 써서 말줄임한다 — 몇 px 부족하다고 읽을 수 있는 이름까지 걷지 않는다.
+        if (!fits(row, pill, title, true)) title.style.minWidth = "0px";
       }
-      setHidden((current) => sameHiddenTools(current, next) ? current : next);
+      // 말줄임한 이름이 읽을 수 없을 만큼 좁아질 때만 표식(아바타)으로 접는다. 표식이 없으면 유일한 단서인 이름은 남긴다.
+      if (!isAvatarHeader && pill !== null && title !== null && title.getBoundingClientRect().width + 0.01 < Math.min(TITLE_COMPACT_MIN, titleNatural)
+        && pill.querySelector(".conversation-pill-details > .conversation-pill-mark, .conversation-pill-details > .conversation-pill-surface-mark") !== null) pill.dataset.compact = "true";
+      // 극단(예약 폭이 큰 좁은 줄) — 아바타만 남고도 들어가지 않으면 칩 묶음을 예약 몫 앞에서 자른다(겹침보다 잘림이 낫다).
+      if (!fits(row, pill, title, true)) row.dataset.clip = "true";
     };
     measure();
-    // 이 묶음이 다는 data-overflow·data-more 와 이름의 하한(style)은 관찰하지 않는다.
+    // 이름의 하한(style)은 관찰하지 않는다.
     // 웹 글꼴이 늦게 오면 이름·단추의 폭이 줄 크기 변화 없이 바뀐다 — 그때도 다시 잰다.
     const fonts = typeof document !== "undefined" ? document.fonts : undefined;
     fonts?.addEventListener?.("loadingdone", schedule);
     return () => { resize?.disconnect(); mutation?.disconnect(); releaseRow(); fonts?.removeEventListener?.("loadingdone", schedule); if (frame !== 0) cancelAnimationFrame(frame); };
-  }, [band]);
-  useEffect(() => { if (hidden.length === 0) setMenuOpen(false); }, [hidden.length]);
-  const hiddenActive = hidden.some((tool) => tool.active);
-  const moreLabel = t("conversation.tools.more");
-  // 지구본(lead)은 대화 동작이라 이 측정이 걷는 목록(.right-rail-ico) 밖에 선다 — 「⋯」로 걷히지 않는다.
-  const showLead = lead !== null && lead !== false;
-  return band === null ? null : (
-    <>
+  }, []);
+  return (
     <span className="conversation-pill-tools-anchor">
-    <span className="conversation-pill-tools conversation-pill-tools-chip" ref={toolsRef} role="toolbar" aria-label={t("conversation.tools.aria")}>
-      <span className="conversation-pill-tools-items" ref={itemsRef}>
-        <RailToolIcons context={context} variant="icons" scope="tools" toolFilter={(entry) => isCommonTool(entry)} toolActive={workbenchToolActive} />
+      <span className="conversation-pill-tools conversation-pill-tools-chip" ref={toolsRef} role="toolbar" aria-label={t("conversation.tools.aria")}>
+        {tail}
+        <ToolbarTipLayer rootRef={toolsRef} />
       </span>
-      <span className="conversation-pill-tools-more-wrap">
-        <button
-          type="button"
-          ref={moreRef}
-          className={`right-rail-ico conversation-pill-tools-more${hiddenActive ? " is-active" : ""}`}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-label={moreLabel}
-          data-tip={moreLabel}
-          tabIndex={hidden.length > 0 ? 0 : -1}
-          aria-hidden={hidden.length > 0 ? undefined : true}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
-        </button>
-        <PopupPortal open={menuVisible} layerId={layerId} mode="modal">
-          <div ref={menuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
-            {hidden.map((tool) => {
-              const entry = bindings.find((binding) => binding.entry.id === tool.entryId)?.entry ?? null;
-              const icon = entry === null ? null : typeof entry.icon === "function" ? entry.icon() : entry.icon;
-              const label = entry === null ? tool.element.getAttribute("aria-label") ?? "" : resolveLocalizedText(entry.title, context.language);
-              return (
-                <button
-                  key={tool.entryId}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={tool.active}
-                  disabled={tool.disabled}
-                  className={`conversation-pill-tools-menu-item${tool.active ? " is-active" : ""}`}
-                  onClick={() => { setMenuOpen(false); tool.element.click(); }}
-                >
-                  <span className="conversation-pill-tools-menu-icon" aria-hidden="true">{icon}</span>
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </PopupPortal>
-      </span>
-      {tail !== null && tail !== false ? tail : null}
-      <ToolbarTipLayer rootRef={toolsRef} />
     </span>
-    </span>
-    {createPortal(
-      <span className="conversation-pill-tools conversation-pill-tools-end" ref={endRef}>
-        {showLead ? <span className="conversation-pill-tools-lead" ref={leadRef}>{lead}</span> : null}
-        <ToolbarTipLayer rootRef={endRef} />
-      </span>, band)}
-    </>
   );
 }
 
@@ -1430,15 +1129,13 @@ function ConversationReturnChip() {
  * 제독을 지원하지 않는 서버에서만 쓰는 대체 화면. 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
  * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
  */
-function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, tools }: {
+function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false }: {
   readonly descriptor: ResolvedConversationSurface;
   readonly selection: ConversationSurfaceSelection;
   readonly language: "en" | "ko";
   readonly theme: ConversationSurfaceContext["theme"];
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
-  /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, tail 은 알림 종 바로 오른쪽에 선다. */
-  readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
   const machine = useMachine();
@@ -1577,7 +1274,7 @@ function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppres
               {subtitle ? <span className="conversation-pill-sub">· {subtitle}</span> : null}
           </ConversationPill>
         )}
-        {tools(null, toolbarTail)}
+        <ConversationToolbar tail={toolbarTail} />
       </div>
       {profileOpen && profileAvailable ? (
         <ConversationProfilePopover
@@ -1601,7 +1298,7 @@ function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppres
   );
 }
 
-export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
+export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, objectiveRecord, language, objectiveRecordKinds, suppressContextRail = false }: {
   readonly unified: boolean;
   /** 머리 줄 도구 없이 대화와 입력창만 그린다. */
   readonly bodyOnly?: boolean;
@@ -1610,16 +1307,10 @@ export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, o
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";
   readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
-  readonly onClose: (objectiveId: string) => void;
-  /** 오른쪽 분할 칸에 브라우저(Fleet·Objective 어느 쪽이든)가 서 있는가 — pill 의 지구본이 켜짐으로 말한다. */
-  readonly browserSurfaceOpen: boolean;
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
-  /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 선다. */
-  readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
-  const machine = useMachine();
   const capabilities = useHostCapabilities();
   const bodyRenderer = useConversationBodyRenderer();
   const renameObjective = useConversationObjectiveRename();
@@ -1665,25 +1356,6 @@ export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, o
 
   const activate = useCallback(() => setActiveObjective(objectiveRecord.id), [objectiveRecord.id]);
 
-  // ── 브라우저 — 독립 창에 선다 ──
-  const offersBrowser = descriptor?.companions?.some((panel) => panel.id === BROWSER_COMPANION_ID) === true;
-  // 독립 창의 브라우저의 주인은 늘 이 대화의 루트다 — 구성원(자식 세션)은 Objective 이 아니라 루트의 브라우저를 함께 쓰므로,
-  // 구성원에 초점이 있을 때 링크로 열어도 그룹채팅과 같은 탭 집합이 열린다.
-  // 브라우저 표면은 머신마다 하나이고 Console 전역 수명이므로 대화를 바꿔도 유지한다.
-  const openObjectiveBrowser = useCallback(() => { openBrowserWindow(machine); }, [machine]);
-  const closeBrowser = useCallback(() => { closeBrowserSurface(machine); }, [machine]);
-  const onCaptionCompanion = useCallback((companionPanelId: string, visible: boolean) => {
-    if (companionPanelId !== BROWSER_COMPANION_ID) return;
-    if (!visible) { closeBrowser(); return; }
-    openObjectiveBrowser();
-  }, [closeBrowser, openObjectiveBrowser]);
-  // 본문(채팅·CLI 링크 카드)의 「Objective 브라우저」 행은 묻지 않고 바로 독립 창에 연다 — 이미 고른 답이다.
-  const onBodyCompanion = useCallback((companionPanelId: string, visible: boolean) => {
-    if (companionPanelId !== BROWSER_COMPANION_ID) return;
-    if (visible) openObjectiveBrowser();
-    else closeBrowser();
-  }, [closeBrowser, openObjectiveBrowser]);
-  const hiddenCompanions = browserSurfaceOpen ? NO_HIDDEN_COMPANIONS : CONVERSATION_COMPANION_PANEL_IDS;
   const config: ObjectiveBodyConfig = {
     active: state.activeObjectiveId === objectiveRecord.id,
     keyboardFocusRequestId: state.keyboardFocusRequest?.objectiveId === objectiveRecord.id ? state.keyboardFocusRequest.requestId : 0,
@@ -1691,19 +1363,7 @@ export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, o
     objectiveRecord: bodyOwner,
     runtimeState,
     bodyLive: true,
-    theme: state.activeTheme,
     language,
-    zoom: 1,
-    onActivate: activate,
-    onClose: bodyOwner === objectiveRecord ? () => onClose(objectiveRecord.id) : () => selectNestedBody(objectiveRecord.id, null),
-    onGeometryChange: setGeometry,
-    // companion 은 브라우저만 — 오른쪽 분할 칸에 선다. 다른 companion 은 이 화면에서 열지 않는다(onBodyCompanion 이 거른다).
-    ...(offersBrowser ? {
-      onRequestCompanions: noop,
-      companionsOpen: browserSurfaceOpen,
-      hiddenCompanionPanelIds: hiddenCompanions,
-      onSetCompanionPanelVisible: onBodyCompanion,
-    } : {}),
   };
   const defaultBody = <ObjectiveBodySlot key={bodyOwner.id} objectiveId={bodyOwner.id} config={config} className="conversation-body-slot" />;
   const { isDrawer } = useObjectivePanelDrawerMode();
@@ -1711,34 +1371,12 @@ export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, o
     objectiveRecord, bodyObjective: bodyOwner, nestedObjectiveRecords: nested, language, defaultBody, narrow: unified && isDrawer,
     navigate: capabilities.navigate,
   }) ?? null;
-  const captionRender = {
-    active: config.active,
-    capabilities,
-    geometry,
-    objectiveRecord: bodyOwner,
-    theme: state.activeTheme,
-    language,
-    viewportZoom: 1,
-    runtimeState,
-    onActivate: activate,
-    onClose: config.onClose,
-    onGeometryChange: setGeometry,
-    onRequestCompanions: noop,
-    companionsOpen: browserSurfaceOpen,
-    hiddenCompanionPanelIds: hiddenCompanions,
-    onSetCompanionPanelVisible: onCaptionCompanion,
-    companionPanelIds: CONVERSATION_COMPANION_PANEL_IDS,
-    bodyLive: true as const,
-  };
-  // 머리 줄 앞쪽(lead)은 플러그인이 넘긴 동작 자리다 — 아직 플릿 브라우저 문을 넘기는 플러그인은 없다(사이드바 버튼이 그 문이다).
-  const toolsLead = descriptor?.captionToolsLead === undefined ? null : (
-    <FeatureErrorBoundary fallback={<></>}>
-      <PluginObjectiveRenderer {...captionRender} render={descriptor.captionToolsLead} />
-    </FeatureErrorBoundary>
-  );
   const shelf = descriptor?.captionActions === undefined ? null : (
     <FeatureErrorBoundary fallback={<></>}>
-      <PluginObjectiveRenderer {...captionRender} render={descriptor.captionActions} />
+      <ObjectiveCaptionActions
+        render={descriptor.captionActions}
+        context={{ objectiveId: bodyOwner.id, objectiveRecord: bodyOwner, active: config.active, language, runtimeState, navigate: capabilities.navigate, bodyLive: true }}
+      />
     </FeatureErrorBoundary>
   );
   const clusters = useObjectiveClusters();
@@ -1754,8 +1392,8 @@ export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, o
             <span className="conversation-pill-title"><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</span>
         </ConversationPill>
       )}
-      <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
-      {tools(toolsLead)}
+      <span className="conversation-caption-shelf">{shelf}</span>
+      <ConversationToolbar />
     </div>
   );
   const body = (
@@ -1791,11 +1429,10 @@ export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, o
   );
 }
 
-const NO_HIDDEN_COMPANIONS: readonly string[] = [];
-/** 대화 중심 화면이 캡션 단추로 내주는 companion — 브라우저뿐이다. */
-const CONVERSATION_COMPANION_PANEL_IDS: readonly string[] = [BROWSER_COMPANION_ID];
-
-function noop(): void {}
+/** 오류 울타리 안에서 그리도록 컴포넌트로 감싼다 — 바로 부르면 본문의 오류가 대화 화면까지 올라간다. */
+function ObjectiveCaptionActions({ render, context }: { readonly render: NonNullable<ObjectiveKindDescriptor["captionActions"]>; readonly context: ObjectiveRenderContext }) {
+  return <>{render(context)}</>;
+}
 
 // ── Desktop 셸의 브라우저 ─────────────────────────────────────────────────────
 

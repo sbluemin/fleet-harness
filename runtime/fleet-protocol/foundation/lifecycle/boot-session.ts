@@ -14,12 +14,6 @@ const WIN_PREFETCH_BOOT_ID_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Sess
 let cached: string | null | undefined;
 let sourceOverride: (() => string | null) | undefined;
 
-/** Test override. Pass undefined to restore the process cache. Not for production callers. */
-export function setConsoleBootSessionSourceForTests(source: (() => string | null) | undefined): void {
-  sourceOverride = source;
-  cached = undefined;
-}
-
 /** The current OS boot session, cached for this process, or null when it cannot be read. */
 export function currentConsoleBootSession(): string | null {
   if (sourceOverride) return normalizeBootSession(sourceOverride());

@@ -4,12 +4,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
-  encodeAccessLink,
-  isAccessLinkInput,
-  parseAccessLink,
+  encodeAccessLink, parseAccessLink,
   sanitizeAccessLabel,
   type AccessLinkPayload,
-  type ValidatedAccessLink,
+  type ValidatedAccessLink
 } from "@fleet-console/protocol/remote";
 
 interface AccessProtocolVectors {

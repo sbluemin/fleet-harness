@@ -1,13 +1,11 @@
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreRunStatus, CommodoreRunStep } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
-  areWorldCommodoreGiftsEqual,
   commodoreAvatarKey,
   fallbackMongleBase,
   isWorldAdmiralHat,
   MONGLE_BASES,
   mongleBase,
-  parseWorldCommodoreGiftsJson,
   sanitizeWorldCommodoreGifts,
   WORLD_ADMIRAL_HATS,
   WORLD_COMMODORE_GIFTS_STORAGE_KEY,
@@ -25,14 +23,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/commodore/sh
 import { resolveCommodoreStatus } from "./commodore-status-projection.js";
 
 export {
-  areWorldCommodoreGiftsEqual,
-  isWorldAdmiralHat,
-  parseWorldCommodoreGiftsJson,
-  sanitizeWorldCommodoreGifts,
-  WORLD_ADMIRAL_HATS,
-  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
-  type WorldAdmiralHat,
-  type WorldCommodoreGifts,
+  isWorldAdmiralHat, sanitizeWorldCommodoreGifts, WORLD_ADMIRAL_HATS, WORLD_COMMODORE_GIFTS_STORAGE_KEY, type WorldAdmiralHat, type WorldCommodoreGifts,
 };
 
 /**

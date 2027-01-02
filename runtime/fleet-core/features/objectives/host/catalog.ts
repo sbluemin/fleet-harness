@@ -36,8 +36,6 @@ export interface CatalogModel {
   readonly quotaPool?: string;
 }
 
-export type ModelCatalog = ReturnType<typeof createModelCatalog>;
-
 function parseEnabledEntry(entry: unknown): EnabledModelEntry[] {
   if (!isRecord(entry)) return [];
   if (typeof entry.model !== "string" || entry.model === "") return [];

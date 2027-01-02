@@ -26,12 +26,6 @@ export const EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES = 16 * 1024;
 /** Maximum buffered outgoing bytes per subscriber before terminating a stalled consumer. */
 export const EVENTS_WS_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 
-/** Wire envelope pushed by the server over `EVENTS_WS_PATH`. */
-export interface ConsoleEventWireFrame {
-  readonly event: string;
-  readonly data: unknown;
-}
-
 /** Parsed console event frame matching the `(event, data: string)` listener contract. */
 export interface ParsedConsoleEventFrame {
   readonly event: string;

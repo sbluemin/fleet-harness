@@ -8,15 +8,6 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeMermaidSource } from "@fleet-console/markdown/core";
 import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
-
-vi.mock("mermaid", () => ({
-  default: {
-    initialize: () => undefined,
-    render: async () => ({
-      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100"/></svg>',
-    }),
-  },
-}));
 import {
   CONSOLE_AREA_VW_PROPERTY,
   bindConsoleAreaElement,
@@ -47,6 +38,15 @@ import { bindScreenSlotsForTest, bindScreenStorageForTest, createFakeScreenSlots
 import { bindFleet } from "../core/client/src/runtime/fleet.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: () => undefined,
+    render: async () => ({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100"/></svg>',
+    }),
+  },
+}));
 
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { AddHostDialog } from "../features/remote-access/client/add-host-dialog.js";
@@ -809,7 +809,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       return (
         <MemoryRouter initialEntries={["/objectives"]}>
           <button type="button" data-testid="search-opener">Search</button>
-          <ObjectiveSearch state={state} railPanels={[]} plugins={[]} theaterSections={[]} />
+          <ObjectiveSearch state={state} railPanels={[]} theaterSections={[]} />
           <NestedMenu open={childOpen} onClose={() => setChildOpen(false)} />
         </MemoryRouter>
       );
@@ -951,7 +951,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       return (
         <MemoryRouter initialEntries={["/objectives"]}>
           <ConsoleHelpMenu />
-          <ObjectiveSearch state={state} railPanels={[]} plugins={[]} theaterSections={[]} />
+          <ObjectiveSearch state={state} railPanels={[]} theaterSections={[]} />
         </MemoryRouter>
       );
     }
@@ -1047,10 +1047,8 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(stopOverlayZ).toBeGreaterThan(popupRootZ);
 
     // Shell layers that MUST remain strictly BELOW .console-area-popup-root so portaled popups are never covered
-    const floatingWidgetZ = resolveZIndex(extractRuleProps(layoutCss, ".floating-widget-layer").get("z-index"), tokens, ".floating-widget-layer");
     const conversationDockMenuZ = resolveZIndex(extractRuleProps(dockCss, ".sidebar-emblem-menu").get("z-index"), tokens, ".sidebar-emblem-menu");
     const sideSubmenuZ = resolveZIndex(extractRuleProps(componentsCss, ".command-band-system-menu.is-side-submenu").get("z-index"), tokens, ".command-band-system-menu.is-side-submenu");
-    expect(floatingWidgetZ).toBeLessThan(popupRootZ);
     expect(conversationDockMenuZ).toBeLessThan(popupRootZ);
     expect(sideSubmenuZ).toBeLessThan(popupRootZ);
 

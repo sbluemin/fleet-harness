@@ -31,8 +31,6 @@ const ObjectiveIcon = () => (
 export const objectivesPane: PaneDescriptor = {
   id: OBJECTIVE_SURFACE_ID,
   role: "primary",
-  mounts: ["rail"],
-  title: (ctx) => getT(ctx.language)("objectives.panel.title"),
   widthClass: "standard",
   render: (ctx) => ctx.mobileBar ? <MobileObjectiveScreen ctx={ctx} /> : null,
 };
@@ -43,10 +41,6 @@ export const objectivesPane: PaneDescriptor = {
 export const objectivesMobileDetailPane: PaneDescriptor = {
   id: OBJECTIVE_MOBILE_DETAIL_PANE,
   role: "detail",
-  mounts: ["rail"],
-  title: (ctx) => objectiveOfObjective(ctx.params.objectiveId ?? "")?.title ?? getT(ctx.language)("objectives.panel.title"),
-  // 머리는 호스트의 정보 화면이 그린다 — 페인 캡션을 겹쳐 세우지 않는다.
-  hideCaption: true,
   render: (ctx) => <MobileConversationObjective ctx={ctx} />,
 };
 
@@ -54,8 +48,6 @@ export const objectivesEntry: RailEntryDescriptor = {
   id: OBJECTIVES_ENTRY_ID,
   title: (locale) => getT(locale)("objectives.panel.title"),
   icon: () => <ObjectiveIcon />,
-  scope: "theater",
-  opensWithoutTheater: true,
   panes: [OBJECTIVE_SURFACE_ID, OBJECTIVE_MOBILE_DETAIL_PANE],
   conversationTab: true,
   attention: {
@@ -70,7 +62,7 @@ export const objectivesEntry: RailEntryDescriptor = {
   },
   mobile: {
     desktop: false,
-    destination: { order: 10, label: (locale) => getT(locale)("objectives.panel.title"), chip: false },
+    destination: { order: 10, label: (locale) => getT(locale)("objectives.panel.title") },
     conversationPane: { paneId: OBJECTIVE_MOBILE_DETAIL_PANE, tabs: objectiveMobileConversationTabs, shown: { subscribe: subscribeObjective, get: (objectiveId) => objectiveOfObjective(objectiveId) !== null } },
     finished: { subscribe: subscribeFinishedObjectives, items: finishedObjectiveItems },
     icon: () => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r=".8" fill="currentColor" /></svg>,
@@ -81,7 +73,6 @@ const archivedObjectivesEntry: RailEntryDescriptor = {
   id: "archived-objectives",
   title: (locale) => getT(locale)("objectives.panel.title"),
   icon: () => <ObjectiveIcon />,
-  scope: "theater",
   mobile: { desktop: false },
   // 팔레트가 현재 Theater와 검색어가 있을 때만 부른다. 플로우에서도 출발한 사령관 대화의 범위를 지킨다.
   search: async ({ commodoreId, query, theaterId, limit, language, signal }) => {

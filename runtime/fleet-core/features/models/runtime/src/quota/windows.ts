@@ -229,19 +229,10 @@ export async function getJson(fetchImpl: typeof fetch, url: string, headers: Hea
   return requestJson(fetchImpl, url, { method: "GET", headers });
 }
 
-export async function postJson(fetchImpl: typeof fetch, url: string, headers: HeadersInit): Promise<unknown> {
-  return requestJson(fetchImpl, url, { method: "POST", headers, body: "{}" });
-}
-
 export function expired(error: unknown): ProviderDto | null {
   return error instanceof ProviderHttpError && (error.statusCode === 401 || error.statusCode === 403)
     ? { status: "expired" }
     : null;
-}
-
-/** Status of a bounded provider GET/POST that failed as `ProviderHttpError`. */
-export function providerHttpStatus(error: unknown): number | undefined {
-  return error instanceof ProviderHttpError ? error.statusCode : undefined;
 }
 
 export function sanitizeProviderError(error: unknown): string {

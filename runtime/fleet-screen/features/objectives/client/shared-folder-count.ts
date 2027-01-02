@@ -1,77 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
 import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { OBJECTIVE_CHANNEL, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { requestTo } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
-import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { sharedListUrl } from "./file-urls.js";
-
-/**
- * 공유 폴더의 파일 수 — 증거 글리프가 「보여 줄 것이 있는가」를 가를 때 읽는다.
- * 목표 객체가 바뀌거나 행을 새로 가리킬 때 다시 읽고, 같은 객체의 진행 중 요청은 한 번만 나간다. 읽는 곳(행 글리프·목록·펼침 본문)이 이 캐시를 함께 쓴다.
- * 값이 null 이면 아직 모르거나 읽지 못한 것이다 — 비었다고 단정하지 않는다.
- */
-const MAX_COUNT_CACHE = 256;
-interface CountBucket {
-  readonly counts: Map<string, number | null>;
-  readonly fetched: WeakSet<Objective>;
-  readonly pending: Map<string, Objective>;
-}
-const buckets = createServerBucket<CountBucket>({
-  key: "objectives:shared-folder-count",
-  create: () => ({ counts: new Map(), fetched: new WeakSet(), pending: new Map() }),
-  dispose: (bucket) => { bucket.counts.clear(); bucket.pending.clear(); },
-});
-const listeners = new Set<() => void>();
-
-function rememberCount({ counts }: CountBucket, id: string, count: number | null): void {
-  counts.delete(id);
-  counts.set(id, count);
-  while (counts.size > MAX_COUNT_CACHE) {
-    const oldest = counts.keys().next().value;
-    if (oldest === undefined) break;
-    counts.delete(oldest);
-  }
-  for (const listener of [...listeners]) listener();
-}
-
-function load(objective: Objective, server: ServerStore | null, fresh = false): void {
-  const { id } = objective;
-  const bucket = buckets.of(server);
-  if ((!fresh && bucket.fetched.has(objective) && bucket.counts.has(id)) || bucket.pending.get(id) === objective) return;
-  bucket.pending.set(id, objective);
-  requestTo(server, sharedListUrl(id))
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`http_${response.status}`);
-      return ((await response.json()) as SharedFolderList).entries.length;
-    })
-    .catch((error: unknown) => isNoActiveConnectionError(error) ? undefined : null)
-    .then((count) => {
-      if (bucket.pending.get(id) !== objective) return;
-      bucket.pending.delete(id);
-      if (count === undefined) return;
-      bucket.fetched.add(objective);
-      rememberCount(bucket, id, count);
-    });
-}
-
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
-/** objective 가 null 이거나 armed 가 아니면 읽지 않는다. 이미 읽은 값은 armed 와 무관하게 돌려준다(오래됐어도 다시 읽는 동안 유지). */
-export function useSharedFileCount(objective: Objective | null, armed: boolean): number | null {
-  const machine = useMachine();
-  const read = () => (objective === null ? null : buckets.of(machine).counts.get(objective.id) ?? null);
-  const count = useSyncExternalStore(subscribe, read, read);
-  useEffect(() => { if (armed && objective !== null) load(objective, machine); }, [armed, objective, machine]);
-  // 파일은 보드 방송 없이도 늘어난다 — 행을 새로 가리키거나 펼칠 때마다 한 번 다시 읽는다.
-  const latest = useRef(objective);
-  latest.current = objective;
-  useEffect(() => { if (armed && latest.current !== null) load(latest.current, machine, true); }, [armed, machine]);
-  return count;
-}
 
 type Load = { readonly server: ServerStore; readonly objectiveId: string; readonly list: SharedFolderList | null; readonly failed: boolean };
 

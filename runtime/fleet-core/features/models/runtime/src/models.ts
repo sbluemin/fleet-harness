@@ -2,7 +2,7 @@ import modelsData from "../models.json" with { type: "json" };
 import { z } from "zod";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
-import { CATALOG_MODEL_SUCCESSORS, meetsRoleThreshold, recommendedRole, type ModelSpeed } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { CATALOG_MODEL_SUCCESSORS, meetsRoleThreshold, type ModelSpeed } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 
@@ -251,8 +251,6 @@ const derivedProvider = registry.providers[DERIVED_PROVIDER];
 /** The native families the derived provider serves, in the native order. */
 const derivedFamilies = nativeFamilies.filter((family) => derivedProvider.families.includes(family.modelId));
 
-export const CATALOG_MODELS_UPDATED_AT = registry.updatedAt;
-
 /** Human-readable provider names as declared by the model registry. */
 export const CATALOG_PROVIDER_NAMES: Readonly<Record<CatalogProvider, string>> = Object.freeze({
   ...Object.fromEntries(
@@ -385,22 +383,6 @@ export function catalogModelQualifiesForRole(
   role: CatalogRole,
 ): boolean {
   return meetsRoleThreshold(catalogModelIntelligence(modelId)?.scores[effort], CATALOG_ROLE_THRESHOLDS[role]);
-}
-
-/**
- * The role with the highest qualifying threshold. Computed, never stored:
- * the registry holds only scores and thresholds.
- */
-export function recommendedModelRole(score: number | undefined): CatalogRole | undefined {
-  return recommendedRole(score, CATALOG_ROLE_THRESHOLDS);
-}
-
-/** The recommended role of a catalog model at one reasoning effort. */
-export function recommendedCatalogModelRole(
-  modelId: string,
-  effort: ModelReasoningEffort,
-): CatalogRole | undefined {
-  return recommendedModelRole(catalogModelIntelligence(modelId)?.scores[effort]);
 }
 
 /** One row of the installed Claude Code's model picker (`supportedModels()`). */
@@ -556,8 +538,6 @@ export interface ModelSpeedChoice {
   readonly speed: ModelSpeed;
 }
 
-export const CODEX_SUBSCRIPTION_MODELS = providerModels("codex");
-
 /** Accept persisted launch spellings at the catalog boundary; never emit the retired prefix. */
 export function findCatalogModel(
   id: string,
@@ -662,19 +642,6 @@ export function catalogModelSummary(model: CatalogModel): string {
   return `${model.displayName}.`;
 }
 
-export function catalogProviderDefault(provider: CatalogProvider): CatalogModel {
-  const defaultId = provider === NATIVE_PROVIDER
-    ? claudeFamilyModelId(nativeProvider.defaultModel)
-    : provider === DERIVED_PROVIDER
-      ? anthropicFamilyModelId(derivedProvider.defaultModel)
-      : scopedModelId(provider, registry.providers[provider].defaultModel);
-  const resolved = CATALOG_MODELS.find((model) => model.provider === provider && model.id === defaultId);
-  if (!resolved) {
-    throw new Error(`Model registry has no default for provider "${provider}"`);
-  }
-  return resolved;
-}
-
 function scopedModelId(provider: CatalogProvider, modelId: string): string {
   return `${provider}--${modelId}`;
 }
@@ -707,10 +674,6 @@ function catalogAliases(scopedId: string, own: readonly string[] | undefined): s
     .filter(([, successor]) => successor === scopedId)
     .flatMap(([id]) => [id, id.slice(id.indexOf("--") + 2)]);
   return [...(own ?? []), ...retired];
-}
-
-function providerModels(provider: CatalogProvider): readonly CatalogModel[] {
-  return Object.freeze(CATALOG_MODELS.filter((model) => model.provider === provider));
 }
 
 function validateRegistry(value: CatalogModelsRegistry): void {

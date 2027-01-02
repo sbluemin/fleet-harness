@@ -274,8 +274,7 @@ const getRevision = () => revision;
  * 주인은 호스트가 실은 `conversation.subjectObjectiveId()` 이고, 목록 홈에서는 null 이라 아무것도 열지 않는다.
  */
 export function installGroupTimeline(ctx: {
-  readonly experiments: Pick<ExecutionClientDeps["experiments"], "read" | "subscribe">;
-  readonly conversation?: Pick<NonNullable<ExecutionClientDeps["conversation"]>, "isActive" | "subscribe" | "subjectObjectiveId">;
+  readonly conversation: Pick<ExecutionClientDeps["conversation"], "isActive" | "subscribe" | "subjectObjectiveId">;
 }): () => void {
   let disposed = false;
   const sync = () => {
@@ -284,8 +283,8 @@ export function installGroupTimeline(ctx: {
     notify();
   };
   const syncMachine = (server: ServerStore) => {
-    const layout = ctx.conversation ? ctx.conversation.isActive() : true;
-    const subject = layout ? null : ctx.conversation?.subjectObjectiveId?.() ?? null;
+    const layout = ctx.conversation.isActive();
+    const subject = layout ? null : ctx.conversation.subjectObjectiveId?.() ?? null;
     const mobileRoot = subject !== null && showsMobileGroupConversation(subject) ? subject : null;
     const enabledFor = (rootId: string) => layout || rootId === mobileRoot;
     const held = timelineBucket.of(server);
@@ -391,7 +390,7 @@ export function installGroupTimeline(ctx: {
     subscribeFleet(sync),
     subscribeAgent(sync),
     subscribeGroupClusters(sync),
-    ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync),
+    ctx.conversation.subscribe(sync),
   ];
   resync = sync;
   sync();

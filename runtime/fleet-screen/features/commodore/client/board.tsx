@@ -1,7 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { focusObjective, machineOfObjective } from "../../../core/client/src/integration/store.js";
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
-import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { useObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
 import { getFleetMachines } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
@@ -86,9 +85,3 @@ export function openCommanderOnPhone(commodoreId: string, objectiveId: string): 
   setMobileDestination({ kind: "home" });
   focusObjective(objectiveId, { server });
 }
-
-/** 폰의 기존 착지 예약은 유지하고, 데스크톱 출처 링크는 목표 대화로 간다. */
-export const revealObjective = (input: { readonly objectiveId: string }, server: ServerStore | null) => {
-  if (getViewModeSnapshot().effective === "mobile") board?.revealObjective(input, server);
-  else board?.openObjectiveFromCluster(undefined, input.objectiveId, server);
-};

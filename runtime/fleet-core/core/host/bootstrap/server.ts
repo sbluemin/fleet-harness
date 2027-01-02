@@ -42,7 +42,6 @@ import { createComputerUseRemoteStreamAdapter } from "../../../features/computer
 import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERED_BYTES, EVENTS_WS_PATH, encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { PRESENCE_NEGOTIATION_HEADER_LOWER, isMobilePresenceDeviceKind, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
-import { OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER, parseObjectivePhoneHandoffHeader } from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
 import { createPresenceHub, type PresenceConnectionContext } from "../transport/presence-hub.js";
@@ -663,8 +662,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const remoteEndpointStore = createRemoteEndpointStore(durablePaths.dir);
   const executionApiCatalog: ApiCatalogEntry[] = [];
   let coreLaunchKinds: ObjectiveLaunchCatalogProvider = () => [];
-  // 실행 기능이 서야 생긴다. 그 전의 별칭 고정은 받은 값을 돌려준다.
-  let runtimeHomes: Awaited<ReturnType<typeof startConsoleExecution>>["homes"] | undefined;
   let ensureClaudeNativeModels: (() => Promise<void>) | undefined;
   let resolveClaudeExecutable: (() => Promise<string | undefined>) | undefined;
   let readCatalogProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
@@ -1851,8 +1848,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           ? { kind: negotiated.kind, profileKey: negotiated.profileKey }
           : { kind: negotiated.kind })
         : null;
-      const handoffNegotiated = parseObjectivePhoneHandoffHeader(req.headers[OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER]);
-      const objectiveHandoffVersion = handoffNegotiated.status === "supported" ? handoffNegotiated.version : null;
       if (listener.audience === "remote") {
         const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
         if (session === null) return { ok: false, status: 401, error: "unauthorized" };
@@ -1866,7 +1861,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             remoteDesktop: session.access === "full" && client === "desktop",
             pairingId: session.pairingId,
             presence,
-            objectiveHandoffVersion,
           },
         };
       }
@@ -1880,7 +1874,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           remoteDesktop: false,
           pairingId: null,
           presence,
-          objectiveHandoffVersion: null,
         },
       };
     },
@@ -1925,7 +1918,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           access: context.access,
           kind: context.presence.kind,
           ...(context.presence.profileKey !== undefined ? { profileKey: context.presence.profileKey } : {}),
-          objectiveHandoffVersion: context.objectiveHandoffVersion ?? null,
           send: (event, payload) => writeConsoleEvent(subscriber, event, payload),
           isLive: () => {
             if (!consoleEventSubscribers.has(subscriber)) return false;
@@ -2553,7 +2545,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function handleStatus(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const commodoreId = readUrl(req).searchParams.get("commodoreId");
     const payload: ConsoleObserverStatus = {
       name: consoleLabel(),
       workspaces: objectiveRecords.list().length,
@@ -2719,9 +2710,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       console.warn(`[fleet-console] Expired deletion sweep deferred: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-
-
-
 
   // patch 브로드캐스트 게이트가 쓰는 "브라우저가 보는 모양" — broadcastObjectiveChanged와 같은
   // 새니타이즈 규칙을 공유해야 민감 필드 전용 patch가 조용히 남는다. ts는 모든 patch가 건드리는
@@ -3467,7 +3455,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
       });
-      runtimeHomes = execution.homes;
       coreLaunchKinds = execution.launchKinds;
       attachmentsForPlugin = execution.attachmentsForPlugin;
       ensureClaudeNativeModels = execution.ensureClaudeNativeModels;
@@ -3707,11 +3694,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreCoordinates: commodore.host.coordinates,
         objectivePlugins: commodore.objectivePlugins,
         composerTools,
-        phoneHandoff: {
-          listTargets: () => presenceHub.listPhoneHandoffTargets(),
-          send: (deviceId, payload) => presenceHub.sendPhoneHandoff(deviceId, payload),
-          commodoreName: (commodoreId) => commodore?.label(commodoreId) || null,
-        },
       });
       consoleAgentOwners.add("objectives");
       const lastBroadcastMode = new Map<string, string | undefined>();

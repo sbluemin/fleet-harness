@@ -1,7 +1,7 @@
 import { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
 import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
 import { ACTOR_HEADER, AGENT_ACTOR } from "@fleet-console/protocol/features/console-use/shared/contract";
@@ -11,7 +11,6 @@ import http from "node:http";
 import https from "node:https";
 import http2 from "node:http2";
 import { PassThrough, Writable, type Readable } from "node:stream";
-import tls from "node:tls";
 import os from "node:os";
 import path from "node:path";
 
@@ -19,7 +18,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 import { readConsoleLockFile } from "@fleet-console/lifecycle";
-import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devices.js";
 import * as remoteAuth from "../features/remote-access/host/auth.js";
 import * as objectivesHost from "../features/objectives/host/index.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
@@ -541,7 +539,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       // Drive the Desktop engine SSE relay automatically for CDP calls (create tab, navigate, captureScreenshot).
       const attachedViews = new Set<string>();
       const handledCommands = new Set<number>();
-      let lastViewId = "";
       const relayPump = (async () => {
         const reader = hostSse.body!.getReader();
         const decoder = new TextDecoder();
@@ -563,7 +560,6 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
               const newAttached: string[] = [];
               const newSizes: Array<{ viewId: string; width: number; height: number; scale: number }> = [];
               for (const view of snap.views ?? []) {
-                lastViewId = view.id;
                 if (!attachedViews.has(view.id)) {
                   attachedViews.add(view.id);
                   newAttached.push(view.id);
@@ -2137,28 +2133,10 @@ async function reservePort(host: string): Promise<number> {
   return port;
 }
 
-async function saveRemoteAccess(fixture: Fixture, input: { readonly enabled: boolean; readonly bindHost: string }): Promise<void> {
-  const remoteAccess = remoteSettings(input.enabled, input.bindHost, fixture.remotePort);
-  await putRemoteAccess(fixture, remoteAccess);
-  // 저장 응답은 리스너 전환이 끝난 뒤에 온다. 곧바로 읽은 상태가 이미 확정이어야 한다.
-  const status = await readRemoteStatus(fixture);
-  expect(status.listener.listening).toBe(remoteAccess.enabled && status.listener.lastError === null);
-}
-
 async function saveLanguage(fixture: Fixture, language: string): Promise<void> {
   const origin = new URL(fixture.loopbackEndpoint).origin;
   const response = await fetch(`${origin}/api/v1/settings/global`, { method: "PUT", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ language }) });
   expect(response.status).toBe(200);
-}
-
-async function putRemoteAccess(fixture: Fixture, remoteAccess: ConsoleRemoteAccessSettings): Promise<void> {
-  const origin = fixture.loopbackEndpoint.replace(/\/$/u, "");
-  const response = await fetch(`${origin}/api/v1/settings/global`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ remoteAccess }),
-  });
-  if (!response.ok) throw new Error(`settings save failed: ${response.status} ${await response.text()}`);
 }
 
 function grantTokenOf(link: string): string {
@@ -2230,36 +2208,6 @@ function remoteRequest(
     });
     request.on("error", reject);
     if (body) request.write(body);
-    request.end();
-  });
-}
-
-function remoteRequestBody(
-  fixture: Fixture,
-  method: string,
-  requestPath: string,
-  /** Host를 위조한 요청을 보내기 위한 자리 — 게이트가 헤더를 믿지 않는지 확인한다. */
-  hostHeader?: string,
-  cookie?: string,
-): Promise<{ status: number; headers: import("node:http").IncomingHttpHeaders; body: string }> {
-  return new Promise((resolve, reject) => {
-    const request = https.request({
-      host: BIND_HOST,
-      port: fixture.remotePort,
-      path: requestPath,
-      method,
-      rejectUnauthorized: false,
-      checkServerIdentity: () => undefined,
-      headers: {
-        host: hostHeader ?? `${BIND_HOST}:${fixture.remotePort}`,
-        ...(cookie ? { cookie } : {}),
-      },
-    }, (response) => {
-      const chunks: Buffer[] = [];
-      response.on("data", (chunk: Buffer) => chunks.push(chunk));
-      response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") }));
-    });
-    request.on("error", reject);
     request.end();
   });
 }

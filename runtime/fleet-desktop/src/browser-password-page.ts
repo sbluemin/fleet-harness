@@ -555,7 +555,6 @@ export type PasswordPrompt = PasswordSavePrompt | PasswordPickPrompt;
 
 export interface BrowserPasswordPageAgentDeps {
   readonly vault: PasswordPageVault;
-  readonly worldId?: number;
   readonly now?: () => number;
   readonly scanDebounceMs?: number;
   /** SPA·XHR 정산 대기 — 기본 800ms. */
@@ -669,7 +668,6 @@ function validateBinding(payload: unknown): BindingMessage | null {
 }
 
 export function createBrowserPasswordPageAgent(deps: BrowserPasswordPageAgentDeps) {
-  const worldId = deps.worldId ?? PASSWORD_PAGE_WORLD_ID;
   const now = deps.now ?? Date.now;
   const debounceMs = deps.scanDebounceMs ?? 150;
   const settleMs = deps.settleDebounceMs ?? 800;

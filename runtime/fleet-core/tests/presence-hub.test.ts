@@ -1,4 +1,3 @@
-import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -19,24 +18,8 @@ import {
   PRESENCE_PROTOCOL_VERSION,
   parsePresenceDevicesPayload,
 } from "@fleet-console/protocol/foundation/presence/contract";
-import {
-  OBJECTIVE_PHONE_HANDOFF_EVENT,
-  OBJECTIVE_PHONE_HANDOFF_HEADER,
-  OBJECTIVE_PHONE_HANDOFF_HEADER_VALUE,
-  OBJECTIVE_PHONE_HANDOFF_SEND_PATH,
-  OBJECTIVE_PHONE_HANDOFF_TARGETS_PATH,
-  parseObjectivePhoneHandoffFrame,
-} from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
-
 import { createConsoleServer, type ConsoleServer } from "../core/host/bootstrap/server.js";
-import { createConsoleDataPaths } from "../core/host/bootstrap/paths.js";
 import { createPresenceHub, type PresenceConnectionContext } from "../core/host/transport/presence-hub.js";
-import { createCommodoreEntities } from "../features/commodore/host/entities.js";
-import { createCommodoreOwnership } from "../features/commodore/host/ownership.js";
-import { createCommodoreStore } from "../features/commodore/host/store.js";
-import { createObjectiveStorage } from "../features/objectives/host/storage.js";
-import { createObjectiveStore } from "../features/objectives/host/store.js";
-import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 
 interface RecordedFrame {
   readonly event: string;
@@ -679,7 +662,7 @@ describe("presence real WebSocket boundary", () => {
     }
   });
 
-  it("targets only a single online full-control handoff-capable phone while keeping strict 4-field presence:devices", async () => {
+  it("gives paired phones strict presence rows and answers the retired phone handoff paths without a target", async () => {
     let remoteHost: string | null = null;
     for (const entries of Object.values(os.networkInterfaces())) {
       for (const entry of entries ?? []) {
@@ -692,68 +675,11 @@ describe("presence real WebSocket boundary", () => {
     }
     if (!remoteHost) return;
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-phone-handoff-ws-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-phone-presence-ws-"));
     liveTempDirs.push(dir);
     const dataRoot = path.join(dir, "fleet-data");
     const consoleDataDir = path.join(dataRoot, "console");
     fs.mkdirSync(consoleDataDir, { recursive: true });
-
-    // Seed two Commodores with identical-title objectives before server start.
-    const paths = createConsoleDataPaths({ env: { FLEET_CONSOLE_DATA_DIR: consoleDataDir } });
-    const entities = createCommodoreEntities(path.join(consoleDataDir, "commodore"), workspaceHash);
-    const commodoreStore = createCommodoreStore({
-      dirOf: entities.dirOf,
-      commodoreIds: entities.ids,
-      theatersOf: entities.theatersOf,
-      theaterIdsOf: entities.theaterIds,
-      replaceTheatersInIndex: entities.replaceTheatersInIndex,
-      emit: () => {},
-    });
-    const alphaId = entities.create();
-    commodoreStore.setAlias(alphaId, "사령관 알파");
-    const betaId = entities.create();
-    commodoreStore.setAlias(betaId, "사령관 베타");
-    const ownership = createCommodoreOwnership({
-      fleetDataDir: dataRoot,
-      consoleDataDir,
-      consoleFile: (name) => path.join(consoleDataDir, CONSOLE_DATA_FILES[name]),
-      resolveCommodoreTheaterPath: () => null,
-      listCommodoreTheaters: () => [],
-      resolveObjectiveOwner: () => null,
-      canonicalizeTheaterPath: (cwd) => cwd,
-      workspaceHash,
-      withDirectoryLock: (_lockDir, run) => run(),
-    });
-    const archive = createObjectiveStorage({
-      directory: consoleDataDir,
-      owners: ownership.objectives,
-    });
-    archive.load();
-    const board = createObjectiveStore({
-      storage: archive.board,
-      dirOf: archive.board.directory,
-      commodoreIds: entities.ids,
-      objectiveRecords: { get: () => null, list: () => [] },
-      emit: () => {},
-    });
-    const alphaDir = archive.board.directory(alphaId)!;
-    board.adopt("obj-alpha-dup", {}, {
-      commodoreId: alphaId,
-      cwd: alphaDir,
-      theaterId: workspaceHash(alphaDir),
-      title: "배포 체크리스트 점검",
-      createdAt: Date.now(),
-      sessionName: "objective-alpha1-cmdr",
-    });
-    const betaDir = archive.board.directory(betaId)!;
-    board.adopt("obj-beta-dup", {}, {
-      commodoreId: betaId,
-      cwd: betaDir,
-      theaterId: workspaceHash(betaDir),
-      title: "배포 체크리스트 점검",
-      createdAt: Date.now(),
-      sessionName: "objective-beta1-cmdr",
-    });
 
     const server = createConsoleServer({
       port: 0,
@@ -812,7 +738,6 @@ describe("presence real WebSocket boundary", () => {
       access: "full" | "monitoring",
       kind: "ios" | "android",
       deviceLabel: string,
-      includeHandoffHeader: boolean,
     ) => {
       const linkRes = await fetch(`${origin}/api/v1/access-links?access=${access}`, {
         method: "POST",
@@ -829,13 +754,12 @@ describe("presence real WebSocket boundary", () => {
       expect([200, 204]).toContain(join.status);
       const cookie = join.setCookies.map((header) => header.split(";")[0]).join("; ");
 
-      const ticketHeaders: Record<string, string> = {
+      const ticketHeaders = {
         Cookie: cookie,
         [PRESENCE_NEGOTIATION_HEADER]: `1/${kind}`,
+        // 이 기능이 있던 앱이 보내던 표시. 서버는 이제 읽지 않는다.
+        "X-Fleet-Objective-Handoff": "1",
       };
-      if (includeHandoffHeader) {
-        ticketHeaders[OBJECTIVE_PHONE_HANDOFF_HEADER] = OBJECTIVE_PHONE_HANDOFF_HEADER_VALUE;
-      }
       const ticketRes = await httpsRequest(EVENTS_TICKET_PATH, { method: "POST", headers: ticketHeaders, body: "{}" });
       expect(ticketRes.status).toBe(200);
       const { ticket } = JSON.parse(ticketRes.body) as { ticket: string };
@@ -860,109 +784,30 @@ describe("presence real WebSocket boundary", () => {
       return { ws, frames, cookie, deviceId: initialDevices.selfId };
     };
 
-    const iosFull = await pairAndOpenPhone("full", "ios", "iOS-Full", true);
-    const androidFull = await pairAndOpenPhone("full", "android", "Android-Full", true);
-    const iosLegacy = await pairAndOpenPhone("full", "ios", "iOS-Legacy", false);
-    const androidMonitoring = await pairAndOpenPhone("monitoring", "android", "Android-Mon", true);
+    const iosFull = await pairAndOpenPhone("full", "ios", "iOS-Full");
+    const androidMonitoring = await pairAndOpenPhone("monitoring", "android", "Android-Mon");
 
     try {
-      // Only full-control v1 phones appear in /targets.
-      const targetsRes = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_TARGETS_PATH}`, {
+      // Shipped screens still call both paths. They must read as "no phone to send to".
+      const post = (reqPath: string, body: unknown) => fetch(`${origin}/api/v1/objectives/phone-handoff/${reqPath}`, {
         method: "POST",
         headers: { Origin: origin, "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(body),
       });
-      expect(targetsRes.status).toBe(200);
-      const { targets } = await targetsRes.json() as { targets: Array<{ deviceId: string; kind: string }> };
-      expect(targets.map((entry) => entry.deviceId).sort()).toEqual([iosFull.deviceId, androidFull.deviceId].sort());
-
-      // Monitoring remote session is blocked from listing or sending handoffs.
-      const monTargets = await httpsRequest(OBJECTIVE_PHONE_HANDOFF_TARGETS_PATH, {
+      const targets = await post("targets", {});
+      expect(targets.status).toBe(200);
+      expect(await targets.json()).toEqual({ targets: [] });
+      const sent = await post("send", { objectiveId: "obj", commodoreId: "cmd", deviceId: iosFull.deviceId });
+      expect(sent.ok).toBe(false);
+      expect(await sent.json()).toMatchObject({ error: "target_not_found" });
+      const monitoring = await httpsRequest("/api/v1/objectives/phone-handoff/targets", {
         method: "POST",
         headers: { Cookie: androidMonitoring.cookie },
         body: "{}",
       });
-      expect(monTargets.status).toBe(403);
-
-      // Sending Beta's objective to iOS full delivers ONLY to iOS full with exact 7-field contract.
-      const sendRes = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_SEND_PATH}`, {
-        method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ objectiveId: "obj-beta-dup", commodoreId: betaId, deviceId: iosFull.deviceId }),
-      });
-      expect(sendRes.status).toBe(200);
-      const sendJson = await sendRes.json() as { ok: boolean; handoffId: string; deviceId: string };
-      expect(sendJson.ok).toBe(true);
-      expect(sendJson.deviceId).toBe(iosFull.deviceId);
-
-      const delivered = await waitFor(() =>
-        iosFull.frames.find((f) => f.event === OBJECTIVE_PHONE_HANDOFF_EVENT),
-      );
-      const parsed = parseObjectivePhoneHandoffFrame(delivered);
-      expect(parsed.status).toBe("apply");
-      if (parsed.status === "apply") {
-        expect(parsed.data).toMatchObject({
-          v: 1,
-          handoffId: sendJson.handoffId,
-          commodoreId: betaId,
-          objectiveId: "obj-beta-dup",
-          commodoreName: "사령관 베타",
-          objectiveTitle: "배포 체크리스트 점검",
-        });
-      }
-
-      // No other connected phone received the handoff.
-      await new Promise((r) => setTimeout(r, 50));
-      expect(androidFull.frames.some((f) => f.event === OBJECTIVE_PHONE_HANDOFF_EVENT)).toBe(false);
-      expect(iosLegacy.frames.some((f) => f.event === OBJECTIVE_PHONE_HANDOFF_EVENT)).toBe(false);
-      expect(androidMonitoring.frames.some((f) => f.event === OBJECTIVE_PHONE_HANDOFF_EVENT)).toBe(false);
-
-      // Unsupported legacy phone, monitoring phone, and wrong commodoreId are explicitly rejected.
-      const legacyRes = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_SEND_PATH}`, {
-        method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ objectiveId: "obj-beta-dup", commodoreId: betaId, deviceId: iosLegacy.deviceId }),
-      });
-      expect(legacyRes.status).toBe(409);
-      expect((await legacyRes.json() as { error: string }).error).toBe("target_unsupported");
-
-      const monRes = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_SEND_PATH}`, {
-        method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ objectiveId: "obj-beta-dup", commodoreId: betaId, deviceId: androidMonitoring.deviceId }),
-      });
-      expect(monRes.status).toBe(409);
-      expect((await monRes.json() as { error: string }).error).toBe("target_unauthorized");
-
-      const mismatchRes = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_SEND_PATH}`, {
-        method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ objectiveId: "obj-beta-dup", commodoreId: alphaId, deviceId: iosFull.deviceId }),
-      });
-      expect(mismatchRes.status).toBe(404);
-
-      // Disconnecting iOS immediately removes eligibility (even during 30s presence away grace) and rejects sends.
-      iosFull.ws.close();
-      await waitFor(async () => {
-        const res = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_TARGETS_PATH}`, {
-          method: "POST",
-          headers: { Origin: origin, "Content-Type": "application/json" },
-          body: "{}",
-        });
-        const body = await res.json() as { targets: Array<{ deviceId: string }> };
-        return body.targets.some((entry) => entry.deviceId === iosFull.deviceId) ? undefined : true;
-      });
-      const offlineRes = await fetch(`${origin}${OBJECTIVE_PHONE_HANDOFF_SEND_PATH}`, {
-        method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json" },
-        body: JSON.stringify({ objectiveId: "obj-beta-dup", commodoreId: betaId, deviceId: iosFull.deviceId }),
-      });
-      expect(offlineRes.status).toBe(409);
-      expect((await offlineRes.json() as { error: string }).error).toBe("target_offline");
+      expect(monitoring.status).toBe(403);
     } finally {
       iosFull.ws.close();
-      androidFull.ws.close();
-      iosLegacy.ws.close();
       androidMonitoring.ws.close();
       httpsAgent.destroy();
     }

@@ -10,7 +10,7 @@ import { useAdmiralMessageContent } from "../../../../features/admiral/client/ad
 import { useAdmiralNavigation } from "../../../../features/admiral/client/admiral-nav-context.js";
 import { fillAdmiralComposerDraft, focusAdmiralReport, openAdmiralConversation, sendAdmiralMessage, useAdmiralSettled, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { admiralReplyBody, admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
-import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
+import { type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "../../../../features/admiral/client/openui-ports.js";
 import { OpenUIEntityAvatarContext, OpenUINavigationContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";

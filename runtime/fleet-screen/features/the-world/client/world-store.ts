@@ -93,7 +93,6 @@ import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runt
 import { fleetLeadOf, getFleetLead, getFleetMachines, subscribeFleet, subscribeFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import {
   readAdmiralStyle,
   subscribeAdmiral,
@@ -575,17 +574,6 @@ function readInitialCommodoreGifts(store: KeyValueStore | null): Readonly<Record
     return sanitizeWorldCommodoreGifts(JSON.parse(raw) as unknown);
   } catch {
     return {};
-  }
-}
-
-function persistCommodoreGifts(
-  gifts: Readonly<Record<string, WorldAdmiralHat>>,
-  server?: ServerStore | null,
-): void {
-  try {
-    readServerStorage(server)?.set(COMMODORE_GIFTS_STORAGE_KEY, JSON.stringify(gifts));
-  } catch {
-    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
 }
 
@@ -1261,21 +1249,7 @@ interface PendingSseCommodoreWorldState {
   readonly seqAtReceive: Partial<Record<CommodoreWorldField, number>>;
 }
 
-export interface WorldAdmiralScreenSpot {
-  /** 발 가운데 viewport CSS 좌표. */
-  readonly x: number;
-  readonly y: number;
-  /** 발에서 정수리까지의 화면 높이(CSS px). */
-  readonly size: number;
-}
-
-export interface WorldAdmiralSpotReading {
-  readonly spot: WorldAdmiralScreenSpot | null;
-  readonly sceneHidden: boolean;
-}
-
 export interface WorldAdmiralHandoffBridge {
-  readonly readSpot: () => WorldAdmiralSpotReading;
   readonly setHidden: (hidden: boolean) => void;
 }
 
@@ -1283,7 +1257,6 @@ interface WorldBucket {
   state: WorldStoreSnapshot;
   admiralHandoffHidden: boolean;
   admiralHandoffBridge: WorldAdmiralHandoffBridge | null;
-  lastAdmiralScreenSpot: WorldAdmiralScreenSpot | null;
   focusDailySessions: WorldFocusDailySessions | null;
   warRoomViewState: WorldWarRoomViewState;
   transitionTimer: ReturnType<typeof setTimeout> | null;
@@ -2542,7 +2515,6 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     state: createInitialWorldState(server, prefs),
     admiralHandoffHidden: false,
     admiralHandoffBridge: null,
-    lastAdmiralScreenSpot: null,
     focusDailySessions: initialFocusDaily,
     warRoomViewState: DEFAULT_WAR_ROOM_VIEW_STATE,
     transitionTimer: null,
@@ -2597,7 +2569,6 @@ function disposeWorldBucket(bucket: WorldBucket): void {
   }
   bucket.admiralHandoffBridge = null;
   bucket.admiralHandoffHidden = false;
-  bucket.lastAdmiralScreenSpot = null;
   bucket.syncCleanups.length = 0;
   bucket.listeners.clear();
 }
@@ -2793,10 +2764,6 @@ export async function craftWorldPropResult(id: string): Promise<"crafted" | "ins
   return "crafted";
 }
 
-export async function craftWorldProp(id: string): Promise<boolean> {
-  return (await craftWorldPropResult(id)) === "crafted";
-}
-
 // 세트와 랜덤은 기존 기본 소품까지 덮어쓰므로 한 차림 전체가 한 번에 저장되어야 한다.
 export async function equipWorldOutfit(target: PropTarget, replace: WorldOutfitSlots, undo: boolean): Promise<boolean> {
   const { server, bucket } = resolveBucket();
@@ -2898,7 +2865,6 @@ function useServerWorldSelector<T>(server: ServerStore | null, select: (snap: Wo
 }
 
 const selectSnapshot = (snap: WorldStoreSnapshot): WorldStoreSnapshot => snap;
-const selectWorldLifecycle = (snap: WorldStoreSnapshot): WorldLifecycleState => snap.lifecycle;
 const selectWorldLoaded = (snap: WorldStoreSnapshot): boolean => isWorldLoadedLifecycle(snap.lifecycle);
 const selectWorldForeground = (snap: WorldStoreSnapshot): boolean => isWorldForegroundLifecycle(snap.lifecycle);
 const selectVillageBiomes = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageBiome>> => snap.villageBiomes;
@@ -2945,37 +2911,6 @@ export function useWorldStore(): WorldStoreSnapshot {
 /** 함대에 월드는 하나다. 어느 머신의 사령관이든 대표의 날씨를 따른다. */
 export function useWorldWeatherMode(): WorldWeatherMode {
   return useWorldSelector(selectWeatherMode);
-}
-
-/**
- * 독립 마운트(예: 데스크톱 컴패니언 대화 창)의 전용 SSE 허브에서
- * `the-world`·`commodore` 실시간 변경과 재연결 갱신을 월드 스토어에 연결한다.
- */
-export function connectWorldStoreEvents(
-  events: ClientConsoleEventsCapability,
-  server: ServerStore,
-): () => void {
-  const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload, origin) => {
-    const { bucket } = resolveBucket(server);
-    if (origin !== server || bucket.disposed) return;
-    handleTheWorldSseEvent(server, bucket, payload);
-  });
-  const offCommodore = events.subscribe(COMMODORE_EVENT_CHANNEL, (payload, origin) => {
-    const { bucket } = resolveBucket(server);
-    if (origin !== server || bucket.disposed) return;
-    handleCommodoreSseEvent(server, bucket, payload);
-  });
-  const offReconnect = events.onReconnect?.((origin) => {
-    const { bucket } = resolveBucket(server);
-    if (origin === server && !bucket.disposed && server.isOpen()) {
-      void loadWorldServerState(server, bucket, { force: true });
-    }
-  });
-  return () => {
-    offWorld();
-    offCommodore();
-    offReconnect?.();
-  };
 }
 
 /** 그 머신의 사령관 목록. 생략하면 가장 가까운 `MachineScope`의 머신이다. */
@@ -3075,10 +3010,6 @@ export function resolveWorldActorEffectiveHat(
 ): EffectiveCommodoreHat {
   if (!actor || actor.role !== "commodore") return null;
   return resolveEffectiveCommodoreHat(actor.hat, weatherMode);
-}
-
-export function useWorldLifecycle(): WorldLifecycleState {
-  return useWorldSelector(selectWorldLifecycle);
 }
 
 export function useWorldLoaded(): boolean {
@@ -3373,7 +3304,7 @@ export function dismissTopOverlayLayer(): boolean {
   return false;
 }
 
-export function enterTheWorld(options?: { readonly reducedMotion?: boolean; readonly initialActorId?: string | null }): void {
+export function enterTheWorld(options?: { readonly reducedMotion?: boolean }): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed || bucket.state.lifecycle === "open") return;
   if (bucket.state.lifecycle === "diving") {
@@ -3677,13 +3608,6 @@ export function setWorldDocumentSkyClaim(
   syncDocumentSkyAttrs();
 }
 
-function captureBucketLastAdmiralSpot(bucket: WorldBucket): void {
-  const reading = bucket.admiralHandoffBridge?.readSpot();
-  if (reading?.spot) {
-    bucket.lastAdmiralScreenSpot = reading.spot;
-  }
-}
-
 export function registerWorldAdmiralHandoffBridge(bridge: WorldAdmiralHandoffBridge): () => void {
   const { bucket } = resolveBucket();
   if (bucket.disposed) return () => undefined;
@@ -3694,22 +3618,6 @@ export function registerWorldAdmiralHandoffBridge(bridge: WorldAdmiralHandoffBri
       bucket.admiralHandoffBridge = null;
     }
   };
-}
-
-export function readWorldAdmiralScreenSpot(): WorldAdmiralSpotReading {
-  const { bucket } = resolveBucket();
-  if (bucket.disposed || bucket.state.entryCanceling) return { spot: null, sceneHidden: false };
-  const reading = bucket.admiralHandoffBridge?.readSpot() ?? { spot: null, sceneHidden: false };
-  if (reading.spot) {
-    bucket.lastAdmiralScreenSpot = reading.spot;
-  }
-  return reading;
-}
-
-export function getLastWorldAdmiralScreenSpot(): WorldAdmiralScreenSpot | null {
-  const { bucket } = resolveBucket();
-  if (bucket.disposed) return null;
-  return bucket.lastAdmiralScreenSpot;
 }
 
 export function setWorldAdmiralHandoffHidden(hidden: boolean, server?: ServerStore): void {
@@ -3727,7 +3635,6 @@ export function suspendTheWorld(): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
-  captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
   const stage = bucket.state.entryStage;
   const isColdLoadingStage =
@@ -3771,7 +3678,6 @@ function closeWorldBucketImmediate(
   options?: { readonly notifyExit?: boolean },
 ): void {
   if (bucket.disposed) return;
-  captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
   resetColdBootTracking(bucket);
   bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
@@ -3820,7 +3726,6 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     return;
   }
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
-  captureBucketLastAdmiralSpot(bucket);
   clearBucketTransitionTimer(bucket);
   bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : ESCAPE_DURATION_MS;
@@ -3899,10 +3804,6 @@ export function openActorRadialMenu(actorId: string): void {
 
 export function openActorDialogue(actorId: string): void {
   openActorPanel(actorId, "chat", null);
-}
-
-export function isAdmiralActorId(actorId: string | null | undefined): boolean {
-  return actorId === WORLD_ADMIRAL_ACTOR_ID;
 }
 
 export function openAdmiralCommandRoom(options?: {
@@ -3985,35 +3886,6 @@ export function returnFromDrawerOrigin(): WorldDrawerReturnOrigin | null {
       openMailbox();
       return origin;
   }
-}
-
-export function returnToAdmiralCommandRoom(): void {
-  const top = storeRef.state.drawerReturnStack.at(-1);
-  if (top?.kind === "admiral") {
-    returnFromDrawerOrigin();
-    return;
-  }
-  openAdmiralCommandRoom({ openActivity: false });
-}
-
-export function triggerAdmiralDelegationBeam(
-  commodoreId: string,
-  kind: "delegate" | "report" | "ask" = "delegate",
-  label?: string,
-  delegationId?: string,
-): void {
-  if (!commodoreId) return;
-  storeRef.state = {
-    ...storeRef.state,
-    admiralDelegationBeam: {
-      nonce: nextNonce(),
-      commodoreId,
-      kind,
-      ...(label !== undefined ? { label } : {}),
-      ...(delegationId !== undefined ? { delegationId } : {}),
-    },
-  };
-  emit();
 }
 
 export function openActorPanel(
@@ -4306,12 +4178,6 @@ export function updateWarRoomViewState(patch: Partial<WorldWarRoomViewState>): v
   };
 }
 
-export function resetWarRoomViewState(): void {
-  const { bucket } = resolveBucket();
-  if (bucket.disposed) return;
-  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
-}
-
 export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
   const current = readAdmiralStyle();
   const nextStyle: WorldAdmiralStyle = sanitizeAdmiralStyle(
@@ -4542,29 +4408,6 @@ export function setBgmEnabled(enabled: boolean): void {
 
 export function toggleBgm(): void {
   setBgmEnabled(!storeRef.state.bgmEnabled);
-}
-
-export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | null): void {
-  if (!commodoreId) return;
-  if (hat !== null && !isWorldAdmiralHat(hat)) return;
-  const { bucket, server } = resolveBucket();
-  const current = bucket.state.commodoreGifts[commodoreId] ?? null;
-  if (current === hat) return;
-  const next: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
-  if (hat === null) {
-    delete next[commodoreId];
-  } else {
-    next[commodoreId] = hat;
-  }
-  bumpCommodoreWorldSeq(bucket, commodoreId, "giftHat");
-  if (!isWorldServerStoragePersisted(bucket)) {
-    persistCommodoreGifts(next, server);
-  }
-  bucket.state = { ...bucket.state, commodoreGifts: next };
-  emitBucket(bucket, server);
-  if (server) {
-    void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, { giftHat: hat });
-  }
 }
 
 export function setOutfitTarget(target: PropTarget): void {
@@ -5441,10 +5284,6 @@ export function cycleMinimapMode(): void {
         ? "collapsed"
         : "compact";
   setMinimapMode(next);
-}
-
-export function setMinimapCollapsed(collapsed: boolean): void {
-  setMinimapMode(collapsed ? "collapsed" : "compact");
 }
 
 export function markMailboxRead(keys: readonly string[]): void {

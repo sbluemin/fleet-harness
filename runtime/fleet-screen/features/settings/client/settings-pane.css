@@ -69,10 +69,7 @@
    176px에서 141px로 줄어 같은 카드 안에서 트랙 길이가 행마다 달라진다. 다른 행의 꺼진 버튼은 위 규칙대로 빠진다. */
 .settings-pane .fc-settings-slider .fc-settings-reset:disabled { display: inline-block; visibility: hidden; }
 .settings-pane :is(input, textarea, select) { min-width: 0; max-width: 100%; box-sizing: border-box; }
-.settings-pane .models-roster-head { flex-wrap: wrap; min-width: 0; max-width: 100%; }
-.settings-pane :is(.models-model-row, .models-model-text) { min-width: 0; max-width: 100%; }
-.settings-pane :is(.models-model-name, .models-provider-name) { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
-.settings-pane .models-roster-head { gap: 8px; }
+.settings-pane .models-provider-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 .settings-pane .backend-api-section-heading { letter-spacing: 0; text-transform: none; }
 .backend-api-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .backend-api-toggle { flex: none; padding: 4px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-secondary); font: var(--weight-medium) var(--t-xs)/1.4 var(--font-ui); cursor: pointer; }

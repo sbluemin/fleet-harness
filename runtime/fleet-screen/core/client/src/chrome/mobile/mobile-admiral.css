@@ -103,18 +103,6 @@
   font-size: var(--m-fs-meta);
 }
 
-.mobile-admiral-chat > .admiral-conv {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
-}
-
-.mobile-admiral-chat .admiral-conv-main {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
-}
-
 .mobile-admiral-row .mobile-conv-row-av {
   display: grid;
   place-items: center;

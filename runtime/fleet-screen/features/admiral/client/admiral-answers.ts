@@ -110,27 +110,6 @@ export function strikeFixes(text: string, fixes: readonly AdmiralAnswerFix[] | u
   return (fixes ?? []).reduce((out, { before }) => before.includes("\n") ? out : out.replace(before, () => `~~${before}~~`), text);
 }
 
-const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s/u;
-
-/** 결론 뒤에 한 줄을 끼울 수 있게 첫 문단을 가른다. 코드 블록과 띄어 쓴 목록은 가운데를 끊지 않는다. */
-export function splitConclusion(text: string): readonly [string, string] {
-  const lines = text.split("\n");
-  let fence = "";
-  let list = false;
-  for (const [at, line] of lines.entries()) {
-    const mark = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (mark && !fence) fence = mark;
-    else if (mark && mark.startsWith(fence)) fence = "";
-    else if (!fence && LIST_ITEM_RE.test(line)) list = true;
-    else if (!fence && at > 0 && !line.trim()) {
-      const next = lines.slice(at + 1).find((after) => after.trim());
-      if (list && next && (LIST_ITEM_RE.test(next) || /^\s/u.test(next))) continue;
-      return [lines.slice(0, at).join("\n"), lines.slice(at).join("\n").trim()];
-    }
-  }
-  return [text, ""];
-}
-
 /** 합친 답이 왔거나 새 답으로 바뀐 글은 최근 글에서 뺀다. 답을 하나도 못 받았으면 첫 답이 그대로 남는다. */
 export function staleAnswerSeqs(transcript: readonly AdmiralTranscriptEntry[]): ReadonlySet<number> {
   const { hidden, replacedBy } = readAnswerFlow(transcript);

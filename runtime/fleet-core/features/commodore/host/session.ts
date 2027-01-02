@@ -9,7 +9,6 @@ import { createResidentEvents, residentToolName } from "../../execution/host/age
 import type { CommodoreToolTheater, CommodoreToolsOptions } from "./tools.js";
 import type { AgentContextBreakdown, AgentEffort, AgentEvent, AgentInputBlock, AgentUsage } from "../../execution/shared/agent.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
-import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { AgentToolGroup } from "../../execution/shared/agent.js";
 
@@ -1044,7 +1043,6 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
             ...(woke.length > MAX_SCOPE_ITEMS ? { wokeMore: woke.length - MAX_SCOPE_ITEMS } : {}) });
         }
       };
-      const mailById = new Map((input.mailImages ?? []).map(({ messageId, images }) => [messageId, images] as const));
       const mailLines = (input.mail ?? []).map((entry) => {
         const base = JSON.stringify({ messageId: entry.messageId, from: entry.from, text: entry.text, ...(entry.replyTo ? { replyTo: entry.replyTo } : {}) });
         const ids = entry.attachments?.map((attachment) => attachment.id) ?? [];

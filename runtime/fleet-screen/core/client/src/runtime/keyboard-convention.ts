@@ -36,22 +36,7 @@ function resolvePlatform(source?: KeyboardPlatformSource | null): KeyboardConven
   return convention;
 }
 
-/** 현재 기기의 OS 키보드 관례를 돌려준다. */
-export function getKeyboardConvention(source?: KeyboardPlatformSource | null): KeyboardConvention {
-  return resolvePlatform(source);
-}
-
 /** 주 명령 수식키가 ⌘(Meta)인지 여부. 단축키 표시·파싱·터미널 검색 단축키가 쓴다. */
 export function usesAppleCommandKey(source?: KeyboardPlatformSource | null): boolean {
   return resolvePlatform(source) === "apple";
-}
-
-/** Windows 터미널의 Ctrl+Shift+C 선택 복사 관례 적용 여부. */
-export function usesWindowsSelectionCopy(source?: KeyboardPlatformSource | null): boolean {
-  return resolvePlatform(source) === "windows";
-}
-
-/** 단축키 안내 배지·메뉴에 표시할 주 수식키 문자열. */
-export function primaryModifierLabel(source?: KeyboardPlatformSource | null): "⌘" | "Ctrl" {
-  return usesAppleCommandKey(source) ? "⌘" : "Ctrl";
 }

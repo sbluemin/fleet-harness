@@ -1,33 +1,5 @@
 import { EFFORT_ORDER, nearestRung } from "./routing-table.js";
-import { requestTierEffort } from "./routing-fallback.js";
 import type { ModelReasoningEffort } from "../models.js";
-import { fallbackModelRoutingAssignment } from "./routing-fallback.js";
-import type {
-  ModelAssignmentDecision,
-  ModelAssignmentExposure,
-  ModelAssignmentRequest,
-} from "./routing-assignment.js";
-
-/**
- * 하위 에이전트·Workflow 단계의 코드 규칙 배정. AI 판단 모델을 호출하지 않는다.
- */
-export function decideModelRoutingAssignment(
-  request: ModelAssignmentRequest,
-  exposure: ModelAssignmentExposure,
-): ModelAssignmentDecision {
-  return fallbackModelRoutingAssignment(request, exposure);
-}
-
-/** 호출 입력을 바꾸기 전 후보 유무만 본다. 실제 배정 횟수와 분포는 요청 시점에만 기록한다. */
-export function canRouteDelegation(request: ModelAssignmentRequest, exposure: ModelAssignmentExposure): boolean {
-  const { delegationModels, effortExposure, providerPriority, quota } = exposure;
-  return decideModelRoutingAssignment(request, {
-    delegationModels,
-    ...(effortExposure === undefined ? {} : { effortExposure }),
-    ...(providerPriority === undefined ? {} : { providerPriority }),
-    ...(quota === undefined ? {} : { quota }),
-  }).model !== undefined;
-}
 
 /** 판단 하나의 답. 좌석은 모델만 고르고, 강도는 난이도가 정한다. */
 export interface RoutingChoice {
@@ -71,18 +43,6 @@ function readDifficulty(value: unknown): RoutingDifficulty | undefined {
     : undefined;
 }
 
-/**
- * 고른 모델에 실을 강도. 난이도를 그 모델이 노출한 사다리의 가장 가까운 단으로 옮기되 xhigh를
- * 넘기지 않는다. 난이도가 없으면 로컬 규칙과 같은 등급 강도로 물러선다.
- */
-function seatEffort(
-  ladder: readonly string[],
-  difficulty: RoutingDifficulty | undefined,
-  request: ModelAssignmentRequest,
-): ModelReasoningEffort | undefined {
-  return nearestRung(ladder.filter(withinRoutingCeiling), difficulty ?? requestTierEffort(request));
-}
-
 export function withinRoutingCeiling(effort: string): effort is ModelReasoningEffort {
   const index = (EFFORT_ORDER as readonly string[]).indexOf(effort);
   return index >= 0 && index <= EFFORT_ORDER.indexOf("xhigh");
@@ -102,6 +62,10 @@ export const routingBatchInstructions: readonly string[] = [
 export function difficultyQuestionId(taskId: string): string { return `${taskId}_difficulty`; }
 
 export const routingDifficulty = ROUTING_DIFFICULTY_QUESTION;
+/**
+ * 고른 모델에 실을 강도. 난이도를 그 모델이 노출한 사다리의 가장 가까운 단으로 옮기되 xhigh를
+ * 넘기지 않는다. 난이도가 없으면 medium이다.
+ */
 export function routingSeatEffort(ladder: readonly string[], difficulty?: string): ModelReasoningEffort | undefined {
-  return seatEffort(ladder, readDifficulty(difficulty), { surface: "agent" });
+  return nearestRung(ladder.filter(withinRoutingCeiling), readDifficulty(difficulty) ?? "medium");
 }

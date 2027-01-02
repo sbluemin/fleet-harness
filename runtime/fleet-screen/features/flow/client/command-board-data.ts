@@ -14,7 +14,7 @@ import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore
 import { outgoingReference, type CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore } from "../../objectives/client/objectives-state.js";
+import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, subscribeFinishedObjectivesStore } from "../../objectives/client/objectives-state.js";
 import { memberRunState } from "../../objectives/client/member-run-state.js";
 import { livePersonHolds } from "../../objectives/client/board-commodore.js";
 import { myTurnItems } from "../../objectives/client/my-turn.js";

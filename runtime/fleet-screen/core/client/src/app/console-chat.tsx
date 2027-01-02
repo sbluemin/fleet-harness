@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ConversationSurfaceSelection } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
@@ -19,7 +19,6 @@ import { ConversationPresenceSurface, useOptionalScreenSlots } from "../runtime/
 import type { ScreenWindowHost } from "../../../../slots/index.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
-import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
 import { DeskContext } from "./console-desk-context.js";
 import { CompanionCommodoreQuick } from "./companion-commodore-quick.js";

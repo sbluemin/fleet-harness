@@ -65,10 +65,6 @@ export function readCommodoreMapMode(commodoreId: string | null | undefined): Co
   return read(commodoreId).mode;
 }
 
-export function readCommodoreMapSelection(commodoreId: string | null | undefined): string | null {
-  return read(commodoreId).selectedId;
-}
-
 export function setCommodoreMapMode(commodoreId: string, mode: CommodoreMapMode): void {
   const current = read(commodoreId);
   write(commodoreId, { mode, selectedId: current.selectedId, editRequest: mode === "map" ? current.editRequest : null });
@@ -89,8 +85,6 @@ function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export { subscribe as subscribeCommodoreMapMode };
-
 export function useCommodoreMapMode(commodoreId: string | null | undefined): CommodoreMapMode {
   return useSyncExternalStore(subscribe, () => read(commodoreId).mode, () => "chat");
 }
@@ -102,3 +96,4 @@ export function useCommodoreMapSelection(commodoreId: string | null | undefined)
 export function useCommodoreMapEditRequest(commodoreId: string | null | undefined): CommodoreMapEditRequest | null {
   return useSyncExternalStore(subscribe, () => read(commodoreId).editRequest, () => null);
 }
+export { subscribe as subscribeCommodoreMapMode };

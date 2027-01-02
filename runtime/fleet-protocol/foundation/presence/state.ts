@@ -3,7 +3,6 @@
  * - `PresenceDeviceListTracker`: rev-gated `presence:devices` state & legacy-server gating.
  * - `PresenceSeqTracker`: per-socket/per-device monotonic `seq` validation and stamping.
  * - `PresenceRateLimiter`: fixed-1s-window limits for activity (2/s), cursor (12/s), click (4/s).
- * - `PresenceCursorCoalescer`: latest-wins cursor buffer where `visible: false` replaces pending moves.
  *
  * Pure, runtime-agnostic — no Web APIs, no Node built-ins, no hidden timers.
  */
@@ -11,10 +10,8 @@
 import {
   PRESENCE_RATE_LIMITS,
   parsePresenceDevicesFrame,
-  parsePresenceDevicesPayload,
-  type PresenceCursorClientPayload,
-  type PresenceDevicesPayload,
-  type PresenceParseResult,
+  parsePresenceDevicesPayload, type PresenceDevicesPayload,
+  type PresenceParseResult
 } from "./contract.js";
 
 export type PresenceRateKind = keyof typeof PRESENCE_RATE_LIMITS;
@@ -150,45 +147,6 @@ export function createPresenceRateLimiter(): PresenceRateLimiter {
       buckets.activity.length = 0;
       buckets.cursor.length = 0;
       buckets.click.length = 0;
-    },
-  };
-}
-
-/**
- * Latest-wins cursor sample coalescer (used by the representative window on send,
- * and by the server when a subscriber is congested).
- *
- * Semantics:
- * - Only the newest pending cursor sample is kept.
- * - A `visible: false` hide/clear sample immediately replaces any pending visible move.
- * - Call `clear()` when the representative window switches or the target changes.
- */
-export interface PresenceCursorCoalescer<T extends { readonly visible: boolean } = PresenceCursorClientPayload> {
-  readonly hasPending: boolean;
-  push(sample: T): void;
-  flush(): T | null;
-  clear(): void;
-}
-
-export function createPresenceCursorCoalescer<
-  T extends { readonly visible: boolean } = PresenceCursorClientPayload,
->(): PresenceCursorCoalescer<T> {
-  let pending: T | null = null;
-
-  return {
-    get hasPending() {
-      return pending !== null;
-    },
-    push(sample: T) {
-      pending = sample;
-    },
-    flush() {
-      const value = pending;
-      pending = null;
-      return value;
-    },
-    clear() {
-      pending = null;
     },
   };
 }

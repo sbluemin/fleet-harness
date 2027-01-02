@@ -9,7 +9,7 @@ import { fetchObjectiveRecords, renameObjective } from "../../../core/client/src
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../../core/client/src/integration/objective-actions.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { consumeObjectiveFocus, hydrateServerObjectiveRecords, machineOfObjective, setActiveObjective } from "../../../core/client/src/integration/store.js";
+import { consumeObjectiveFocus, hydrateServerObjectiveRecords, machineOfObjective } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { MobileShell } from "../../../core/client/src/chrome/mobile/mobile-shell.js";
 import { setMobileDestination, takeMobileConversationDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
@@ -55,12 +55,11 @@ function DesktopShell(props: ObjectiveRecordsDesktopProps) {
 
 interface ObjectiveRecordsProps {
   readonly aliasEditor: CommodoreAliasEditor;
-  readonly state: ConsoleState;
   readonly onArchived: (outcome: ArchiveOutcome) => void;
   readonly deletionToast?: ReactNode;
 }
 
-export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast }: ObjectiveRecordsProps) {
+export function ObjectiveRecords({ aliasEditor, onArchived, deletionToast }: ObjectiveRecordsProps) {
   const machines = useFleetMachines();
   const registry = useFeatureRegistry();
   const mobile = useViewMode().effective === "mobile";
@@ -95,17 +94,8 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
     objectiveRecord,
     runtimeState: pluginRuntimeState(own.objectiveRecordRuntime, own.objectiveRecordRuntimeHydration, objectiveRecord.id),
     bodyLive: false,
-    theme: own.activeTheme,
     language,
-    zoom: 1,
-    onActivate: () => setActiveObjective(objectiveRecord.id),
-    onClose: () => handleClose(objectiveRecord.id),
-    onGeometryChange: () => {},
-    onRequestCompanions: () => {},
-    companionsOpen: false,
-    hiddenCompanionPanelIds: [],
-    onSetCompanionPanelVisible: () => {},
-  }), [handleClose, language]);
+  }), [language]);
 
   return (
     <ObjectiveBodyPool
@@ -115,8 +105,8 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
     >
       {machines.map((machine) => <MachineScope key={machine.id} machine={machine}><PendingObjectiveFocus mobile={mobile} /></MachineScope>)}
       {mobile
-        ? <MobileShell theme={state.activeTheme} language={language} onCloseObjective={handleClose} />
-        : <DesktopShell aliasEditor={aliasEditor} language={language} deletionToast={deletionToast} mutationError={mutationError} onClose={handleClose} />}
+        ? <MobileShell language={language} onCloseObjective={handleClose} />
+        : <DesktopShell aliasEditor={aliasEditor} language={language} deletionToast={deletionToast} mutationError={mutationError} />}
       {mobile ? null : <DesktopRoomUnread />}
     </ObjectiveBodyPool>
   );

@@ -44,22 +44,9 @@ export const PANE_WIDTH_CLASS_PX: Readonly<Record<PaneWidthClass, number>> = {
   broad: 1000,
 };
 
-/**
- * 카드 폭과 페인 컨테이너 폭의 차(px).
- *
- * `@container` 질의는 카드가 아니라 페인 요소의 폭으로 판정한다. 등급표가 브레이크포인트를
- * "겨우" 넘으면 이 차이만큼 판정이 뒤집히므로, 계약 테스트는 이 여유를 얹고 비교한다.
- *
- * 값은 실측이다 — 카드 440px에서 `.settings-pane`의 폭은 428px이었다(테두리·패딩 몫).
- */
-export const PANE_CONTAINER_INSET_ALLOWANCE = 12;
-
-/** 페인이 선언한 폭 — 픽셀이 먼저고, 없으면 등급, 그것도 없으면 호스트 기본값. */
-export function resolvePaneDefaultWidth(pane: Pick<PaneDescriptor, "defaultWidth" | "widthClass"> | null | undefined): number {
-  if (pane === null || pane === undefined) return DEFAULT_PANEL_WIDTH;
-  if (pane.defaultWidth !== undefined && Number.isFinite(pane.defaultWidth)) return Math.round(pane.defaultWidth);
-  if (pane.widthClass !== undefined) return PANE_WIDTH_CLASS_PX[pane.widthClass];
-  return DEFAULT_PANEL_WIDTH;
+/** 페인이 선언한 등급의 폭. 말하지 않았으면 호스트 기본값이다. */
+export function resolvePaneDefaultWidth(pane: Pick<PaneDescriptor, "widthClass"> | null | undefined): number {
+  return pane?.widthClass === undefined ? DEFAULT_PANEL_WIDTH : PANE_WIDTH_CLASS_PX[pane.widthClass];
 }
 
 /* ── 외곽 폭 하나 ──────────────────────────────────────────────────────────── */

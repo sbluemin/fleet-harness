@@ -12,7 +12,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { writeAtomicSync, writeAtomicAsync } from "../../src/fs-store/atomic-write.js";
+import { writeAtomicSync } from "../../src/fs-store/atomic-write.js";
 
 const tempDirs: string[] = [];
 
@@ -98,63 +98,6 @@ describe("writeAtomicSync", () => {
     });
 
     expect(() => writeAtomicSync(filePath, "content")).toThrow(/EIO/);
-    expect(fs.existsSync(filePath)).toBe(false);
-  });
-});
-
-describe("writeAtomicAsync", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    for (const dir of tempDirs.splice(0)) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("비동기로 원자적 파일 쓰기", async () => {
-    const dir = makeTempDir();
-    const filePath = path.join(dir, "test.json");
-
-    await writeAtomicAsync(filePath, '{"async":true}');
-
-    expect(fs.readFileSync(filePath, "utf-8")).toBe('{"async":true}');
-  });
-
-  it("병렬 async 쓰기가 서로를 손상시키지 않는다", async () => {
-    const dir = makeTempDir();
-    const filePath = path.join(dir, "test.json");
-
-    await writeAtomicAsync(filePath, "first");
-    await writeAtomicAsync(filePath, "second");
-
-    expect(fs.readFileSync(filePath, "utf-8")).toBe("second");
-  });
-
-  it("fsync EPERM은 저장을 막지 않는다", async () => {
-    const dir = makeTempDir();
-    const filePath = path.join(dir, "test.json");
-    const originalOpen = fs.promises.open.bind(fs.promises);
-    vi.spyOn(fs.promises, "open").mockImplementationOnce(async (...args) => {
-      const fd = await originalOpen(...args);
-      vi.spyOn(fd, "sync").mockRejectedValueOnce(makeErrnoError("EPERM"));
-      return fd;
-    });
-
-    await writeAtomicAsync(filePath, "content");
-
-    expect(fs.readFileSync(filePath, "utf-8")).toBe("content");
-  });
-
-  it("fsync EIO는 실제 I/O 오류로 전파한다", async () => {
-    const dir = makeTempDir();
-    const filePath = path.join(dir, "test.json");
-    const originalOpen = fs.promises.open.bind(fs.promises);
-    vi.spyOn(fs.promises, "open").mockImplementationOnce(async (...args) => {
-      const fd = await originalOpen(...args);
-      vi.spyOn(fd, "sync").mockRejectedValueOnce(makeErrnoError("EIO"));
-      return fd;
-    });
-
-    await expect(writeAtomicAsync(filePath, "content")).rejects.toThrow(/EIO/);
     expect(fs.existsSync(filePath)).toBe(false);
   });
 });

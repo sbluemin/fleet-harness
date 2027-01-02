@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { listTheaterFolders, normalizeFolderBrowserPath, TheaterFolderListError } from "../features/commodore/host/theaters/theater-domain.js";
+import { normalizeFolderBrowserPath, TheaterFolderListError } from "../features/commodore/host/theaters/theater-domain.js";
 import { createFolderGrantStore, validateAbsoluteDirectory } from "../features/commodore/host/theaters/theater-domain.js";
 
 describe("folder grants", () => {

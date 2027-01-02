@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
-import { FLEET_CORE_PACKAGE_NAME, isExperimentConsoleVersion, isStableConsoleVersion, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
+import { isExperimentConsoleVersion, isStableConsoleVersion, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 
 import { withNodeSystemCa } from "../child-env.js";
 

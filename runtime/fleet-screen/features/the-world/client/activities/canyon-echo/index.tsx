@@ -8,7 +8,6 @@ import type {
   WorldActivityOverlayProps,
 } from "../activity-contract.js";
 import { canyonDeckHeight } from "../../engine/regions/canyon/canyon-shape.js";
-import { playCanyonEchoSound, type PlayCanyonEchoSoundOptions } from "./audio.js";
 import {
   CANYON_ECHO_ACTIVITY_ID,
   CANYON_ECHO_SPOTS,
@@ -174,16 +173,6 @@ function createConnectedCanyonEchoStage(ctx: WorldActivityEngineContext): WorldA
       stage.dispose();
     },
   };
-}
-
-export function playSpotEcho(
-  slug: CanyonEchoSlug,
-  shoutId: CanyonEchoShoutId = "yahoo",
-  options?: PlayCanyonEchoSoundOptions,
-): boolean {
-  const spot = getCanyonEchoSpotBySlug(slug);
-  if (!spot) return false;
-  return playCanyonEchoSound(spot.acousticProfile, shoutId, options);
 }
 
 export const canyonEchoActivity: WorldActivityDefinition = {

@@ -14,7 +14,6 @@ import {
   getServerConsoleState,
   hydrateServerObjectiveRecords,
   ownObjectiveRuntime,
-  pruneRemovedCommodoreTheater,
   setActiveObjective,
   setObjectiveRuntime,
 } from "../../core/client/src/integration/store.js";
@@ -170,17 +169,16 @@ describe("startAgentConnection stream lifecycle", () => {
     expect(getServerConsoleState(store).objectiveRecordRuntime["child-1"]).toBeUndefined();
     expect(getServerConsoleState(store).nestedBodySelection["root-1"]).toBeUndefined();
 
-    // 2. Pruning a removed commodore theater clears its objectives from runtime.
-    pruneRemovedCommodoreTheater("cmd-2", "th-2", store);
+    // 2. Re-hydration prunes disappeared objectives while keeping surviving ones.
+    hydrateServerObjectiveRecords(store, getServerConsoleState(store).objectiveRecords.filter((record) => record.id === "root-3"));
     expect(ownObjectiveRuntime(store)["root-2"]).toBeUndefined();
     expect(getServerConsoleState(store).objectiveRecordRuntime["root-2"]).toBeUndefined();
-
-    // 3. Re-hydration prunes disappeared objectives while keeping surviving ones.
+    expect(ownObjectiveRuntime(store)["root-3"]).toBeDefined();
     hydrateServerObjectiveRecords(store, []);
     expect(ownObjectiveRuntime(store)["root-3"]).toBeUndefined();
     expect(getServerConsoleState(store).objectiveRecordRuntime["root-3"]).toBeUndefined();
 
-    // 4. hydrateSessions prunes stale turnState keys and clearSessionActivity clears lastActivityBucket.
+    // 3. hydrateSessions prunes stale turnState keys and clearSessionActivity clears lastActivityBucket.
     applySessionUpdate({ sessionId: "stale-sess", cwdLabel: "x", status: "live", turnState: "running", createdAt: 1 }, store);
     expect(getAgentState(store).turnState["stale-sess"]).toBe("running");
     hydrateSessions([{ sessionId: "live-sess", cwdLabel: "y", status: "live", turnState: "ended", createdAt: 2 }], store);

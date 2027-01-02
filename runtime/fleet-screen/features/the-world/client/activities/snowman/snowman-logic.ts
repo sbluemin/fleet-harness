@@ -419,13 +419,3 @@ export function isSnowmanSpotVisible(weather: WorldWeatherMode): boolean {
   if (weather === "snow") return true;
   return state.phase !== "none";
 }
-
-export function resetSnowmanStateForTests(): void {
-  state = {
-    phase: "none",
-    buildProgress: 0,
-    meltProgress: 0,
-    decoration: DEFAULT_SNOWMAN_DECORATION,
-    buildRevision: 0,
-  };
-}

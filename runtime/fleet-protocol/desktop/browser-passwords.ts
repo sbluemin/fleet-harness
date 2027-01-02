@@ -64,41 +64,6 @@ export type BrowserPasswordShellCommand =
   | { readonly action: "add-never-save"; readonly origin: string }
   | { readonly action: "remove-never-save"; readonly origin: string };
 
-export interface BrowserPasswordRevealResult {
-  readonly password: string;
-}
-
-export interface BrowserPasswordCopyResult {
-  readonly copied: true;
-}
-
-export interface BrowserPasswordSaveResult {
-  readonly entry: BrowserPasswordSummary;
-  readonly created: boolean;
-}
-
-export interface BrowserPasswordUpdateResult {
-  readonly entry: BrowserPasswordSummary;
-}
-
-export interface BrowserPasswordDeleteResult {
-  readonly deleted: boolean;
-}
-
-export interface BrowserPasswordOfferResult {
-  readonly offerToSave: boolean;
-}
-
-export interface BrowserPasswordNeverSaveResult {
-  readonly neverSaveOrigins: readonly string[];
-}
-
-const AUTH_ERROR_CODES = new Set<string>(["os_auth_cancelled", "os_auth_unavailable", "os_auth_failed"]);
-
-export function isBrowserPasswordAuthErrorCode(value: unknown): value is BrowserPasswordAuthErrorCode {
-  return typeof value === "string" && AUTH_ERROR_CODES.has(value);
-}
-
 /** `http:` / `https:` 출처만 정규화한다. 그 외 스킴(file·data·javascript 등)이나 불투명 출처는 거부한다. */
 export function normalizeBrowserPasswordOrigin(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();

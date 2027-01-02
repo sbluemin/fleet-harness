@@ -39,14 +39,6 @@
 .objectives-m-prow-caret { display: grid; flex: none; place-items: center; color: var(--m-text-faint); }
 .objectives-m-profile-foot { margin: 10px 18px 0; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-m-profile .objectives-m-profile-actions { padding: 16px 0 0; }
-/* 일정은 프로필·목표 구역 맨 위 글자 줄 — 테두리·배경·세로 띠 없이 잉크와 굵기만 상태를 말한다. */
-/* 회고 — 데스크톱 표를 모바일 잉크로 읽는다. 카드 안쪽 여백은 카드가 준다. */
-.objectives-m-retro .objectives-retro { padding: 0; }
-.objectives-m-retro .objectives-retro-none { margin: 0; color: var(--m-text-muted); font-size: var(--m-fs-secondary); }
-.objectives-m-retro .objectives-retro-table th { color: var(--m-text-muted); }
-.objectives-m-retro .objectives-retro-table td { color: var(--m-text); font-size: var(--m-fs-secondary); }
-.objectives-m-retro .objectives-retro-table td + td { color: var(--m-text-muted); }
-.objectives-m-retro .objectives-retro-table tbody tr + tr td { border-top-color: var(--m-hairline); }
 
 /* 동작 줄 — 목표 화면 막대 ⋮ 와 같은 사람 동작(메시지·완료·검토로 넘기기·중단)을 알약 줄로. 넘치면 다음 줄로 접는다.
    누를 자리 44 는 .objectives-m-b2 와 같이 투명 ::before 를 위아래 2씩 내민다. */
@@ -159,9 +151,6 @@
 .objectives-m-brief-wrap { overflow: hidden; transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1); }
 .objectives-m-brief { margin: 0; font-size: var(--m-fs-secondary); line-height: 22px; overflow-wrap: anywhere; }
 .objectives-m-brief.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.objectives-m-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease; }
-.objectives-m-collapse.is-open { grid-template-rows: 1fr; opacity: 1; }
-.objectives-m-collapse-inner { min-height: 0; overflow: hidden; }
 .objectives-m .objectives-m-more { font-size: var(--m-fs-caption); font-weight: var(--weight-medium); color: var(--m-text-muted); }
 .objectives-m-more-ic { display: inline-grid; place-items: center; transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
 .objectives-m .objectives-m-more.is-open .objectives-m-more-ic { transform: rotate(180deg); }
@@ -199,24 +188,16 @@
 /* 결정 기록 — 외곽 카드 없이 얇은 구분선과 타이포그래피로 정돈한다. */
 .objectives-m-ucard { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 0; border: 0; border-radius: 0; background: transparent; }
 .objectives-m-ucard > .objectives-m-ucard-p + .objectives-m-ucard-p { padding-top: 10px; border-top: 1px solid var(--m-hairline); }
-.objectives-m-ucard-hd { display: flex; align-items: center; gap: 10px; font-size: var(--m-fs-list); font-weight: var(--weight-bold); }
-.objectives-m-ucard-hd > .objectives-avatar { width: 22px; height: 22px; }
-.objectives-m-fine { margin: 0; color: var(--m-text-faint); font-size: var(--m-fs-small); line-height: 18px; }
 /* 사령관이 넘긴 이유 — 질문 위 옅은 면 한 단락. 머리말만 굵다. 사람의 차례는 카드 테두리가 아니라 목록 구역이 말한다. */
 .objectives-m-ucard-p { margin: 0; font-size: var(--m-fs-secondary); line-height: 21px; color: var(--m-text-muted); overflow-wrap: anywhere; }
 .objectives-m-answer { color: var(--m-text); }
 .objectives-m-field { display: block; width: 100%; box-sizing: border-box; height: 104px; padding: 12px 14px; border: 1px solid var(--m-hairline-strong); border-radius: 14px; background: var(--m-bg); color: var(--m-text); font: inherit; font-size: var(--m-fs-list); line-height: 22px; resize: none; }
 .objectives-m-field::placeholder { color: var(--m-text-muted); }
 .objectives-m-field:focus-visible { box-shadow: var(--focus-face); }
-.objectives-m-ucard-ft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.objectives-m-sp { flex: 1; }
-.objectives-m .objectives-m-b2 { height: 40px; padding: 0 16px; border-radius: 20px; background: var(--m-inverse); color: var(--m-on-inverse); font-size: var(--m-fs-meta); font-weight: var(--weight-bold); }
-.objectives-m .objectives-m-b2:disabled { opacity: .4; cursor: default; }
-.objectives-m .objectives-m-b2.is-quiet { background: transparent; color: var(--m-text-muted); box-shadow: inset 0 0 0 1px var(--m-hairline-strong); }
 /* 누를 자리 44 — 보이는 알약(40)은 그대로 두고 투명 ::before 를 위아래 2씩 내민다(R3 누름 겹침은 ::after 라 겹치지 않는다).
    옆 단추와는 가로로 내밀지 않아 칸이 겹치지 않는다. 시트의 알약(.objectives-m-pill2)도 같다. */
-.objectives-m .objectives-m-b2, .objectives-m-sheet-layer .objectives-m-pill2 { position: relative; }
-.objectives-m .objectives-m-b2::before, .objectives-m-sheet-layer .objectives-m-pill2::before { content: ""; position: absolute; inset: -2px 0; }
+.objectives-m-sheet-layer .objectives-m-pill2 { position: relative; }
+.objectives-m-sheet-layer .objectives-m-pill2::before { content: ""; position: absolute; inset: -2px 0; }
 .objectives-m-fault { margin: 0; font-size: var(--m-fs-caption); color: var(--m-danger); }
 
 /* 보조 알약 — 받는 사람 칩, 시트의 「보내기」(.is-inv). */
@@ -241,7 +222,6 @@
 .objectives-m-sheet-layer .objectives-m-sheet-x { position: absolute; top: -8px; right: 12px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; color: var(--m-text-muted); }
 /* 누름 모양(S-52 PR-2): 시트 ×는 원, 선택지 줄은 좌우 −8, 「더 보기」 글자 단추는 알약. */
 .objectives-m-sheet-layer .objectives-m-sheet-x { --pr-r: 50%; }
-.objectives-m :is(.objectives-m-opt-row, .objectives-m-opt[data-press]) { --pr-inset: 0 -8px; }
 .objectives-m .objectives-m-more { --pr-inset: 6px -8px; --pr-r: 14px; }
 .objectives-m-sheet-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 0 16px; overflow-y: auto; scrollbar-width: none; }
 .objectives-m-sheet-body::-webkit-scrollbar { display: none; }
@@ -298,14 +278,6 @@
 .objectives-m-sheet-layer .objectives-m-followups .objectives-followup-discard.is-armed { background: transparent; color: var(--m-danger); box-shadow: inset 0 0 0 1px var(--m-danger); }
 .objectives-m-followups .objectives-followup-trace { margin: 4px 4px 0; border-top-color: var(--m-hairline); color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-m-sheet-layer .objectives-m-followups .objectives-followup-trace > button { min-height: 32px; }
-
-
-/*
- * 결과물 보기(body 포털) — 모바일 배치에서는 전체 화면이다. 데스크톱의 떠 있는 유리 틀·바깥 모서리 닫기 대신 위 머리 줄(설명 · 닫기 44)과
- * 그 아래 본문 한 칸. 본문만 세로·가로로 스크롤하고, 넓은 표는 마크다운 표 상자 안에서 가로로 흐른다(문서 자체는 넘치지 않는다).
- * 렌더·무력화는 데스크톱 보기 구성요소 그대로다 — 여기서는 모양만 바꾼다.
- */
-:root[data-view-mode="mobile"] .objectives-att-view-step { width: 44px; height: 44px; border: 0; background: var(--m-chip); color: var(--m-text); }
 /* 텍스트 증거 본문 — 스크롤은 뷰어의 글 칸이 갖는다. */
 :root[data-view-mode="mobile"] .objectives-result-markdown.markdown-body { padding: 16px 16px 24px; border-radius: 0; background: none; color: var(--m-text); font-size: var(--m-fs-secondary); line-height: 1.6; }
 :root[data-view-mode="mobile"] .objectives-result-markdown :is(h1, h2, h3, h4, h5, h6, p, li, td) { color: var(--m-text); }
@@ -327,15 +299,11 @@ html[data-mobile-scheme="light"] .objectives-m-toast { border: 1px solid var(--m
 @keyframes objectives-m-fade { from { opacity: 0; } }
 @keyframes objectives-m-sheet-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold,
-  .objectives-m-brief-wrap, .objectives-m-collapse, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
+  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-brief-wrap, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
 }
 :root[data-reduce-motion="on"] .objectives-m-sheet,
 :root[data-reduce-motion="on"] .objectives-m-scrim,
 :root[data-reduce-motion="on"] .objectives-m-toast,
-:root[data-reduce-motion="on"] .objectives-m-field.is-unfold,
 :root[data-reduce-motion="on"] .objectives-m-brief-wrap,
-:root[data-reduce-motion="on"] .objectives-m-collapse,
 :root[data-reduce-motion="on"] .objectives-m-more-ic,
 :root[data-reduce-motion="on"] .objectives-m-meter i { animation: none; transition: none; }
-

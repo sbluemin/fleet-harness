@@ -455,7 +455,6 @@ export type CommodoreMessageReference = (
   | { readonly kind: "operation"; readonly id: string; readonly emoji: string }
   | ComposerToolReference
 ) & { readonly title: string };
-export type CommodoreMessageReferenceKind = NonNullable<CommodoreMessageReference["kind"]>;
 
 /**
  * 저장하지 않는 라이브 사건 — 턴 중 글자 흐름과 진행 중 도구 이름. 기록 줄이 정정 앵커라 놓쳐도 화면은 다음 확정 줄로 수렴한다.

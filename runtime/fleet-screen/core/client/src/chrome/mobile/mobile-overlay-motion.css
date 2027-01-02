@@ -215,10 +215,6 @@
   animation: mobile-ov-tab-backward-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.mobile-ov-screen-enter {
-  animation: mobile-ov-screen-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 @keyframes mobile-ov-push-in {
   from { opacity: 0.4; transform: translateX(28px); }
   to { opacity: 1; transform: translateX(0); }
@@ -239,11 +235,6 @@
   to { opacity: 1; transform: translateX(0); }
 }
 
-@keyframes mobile-ov-screen-in {
-  from { opacity: 0.5; transform: translateX(32px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
 /* ── Reduced motion (OS & Fleet light-motion preference) ────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -257,8 +248,7 @@
   .mobile-ov-push,
   .mobile-ov-pop,
   .mobile-ov-tab-forward,
-  .mobile-ov-tab-backward,
-  .mobile-ov-screen-enter {
+  .mobile-ov-tab-backward {
     animation: mobile-ov-fade-in 60ms linear;
     transition: opacity 60ms linear;
   }
@@ -292,8 +282,7 @@
 :root[data-reduce-motion="on"] .mobile-ov-push,
 :root[data-reduce-motion="on"] .mobile-ov-pop,
 :root[data-reduce-motion="on"] .mobile-ov-tab-forward,
-:root[data-reduce-motion="on"] .mobile-ov-tab-backward,
-:root[data-reduce-motion="on"] .mobile-ov-screen-enter {
+:root[data-reduce-motion="on"] .mobile-ov-tab-backward {
   animation: mobile-ov-fade-in 60ms linear;
   transition: opacity 60ms linear;
 }
@@ -314,9 +303,4 @@
 :root[data-reduce-motion="on"] .mobile-sheet[data-sheet-direction].is-settling,
 :root[data-reduce-motion="on"] .mobile-sheet-scrim[data-sheet-direction].is-settling {
   transition: opacity 60ms linear;
-}
-
-:root[data-view-mode="mobile"][data-reduce-motion="on"] .ai-gateway-palette,
-:root[data-view-mode="mobile"][data-reduce-motion="on"] .ai-gateway-palette-scrim {
-  animation: mobile-ov-fade-in 60ms linear;
 }

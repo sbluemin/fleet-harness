@@ -14,15 +14,13 @@ import {
   GLOW_MUSHROOMS,
   GUARDIAN,
   SMALL_ARCHES,
-  SMALL_ARCH_PILLAR_OFFSET,
-  STELES,
-  STELE_STONES,
+  SMALL_ARCH_PILLAR_OFFSET, STELE_STONES,
   TOWER,
   TOWER_HILL,
   TOWER_RUBBLE,
   UNDERSTORY_TREES,
   pathEdgeDistance,
-  smoothstep,
+  smoothstep
 } from "./forest-layout.js";
 import { SWING_COLLIDERS, SWING_SNAG, SWING_START } from "../../../activities/forest-swing/place.js";
 

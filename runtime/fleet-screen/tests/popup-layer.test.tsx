@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useEffect, useRef, useState } from "react";
+import { act, useEffect, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PopupLayerProvider,
   PopupPortal,
-  createInlinePopupLayerSlot,
   createPopupLayerController,
   setPopupLayerFallbackWarning,
   usePopupDismiss,
@@ -17,12 +16,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { ConfirmDialog, useSelect } from "@fleet-console/ui/react";
 
-import {
-  getOverlayDocuments,
-  hasForeignBlockingModal,
-  hasOpenBlockingModal,
-  installModalOpenMarker,
-} from "../core/client/src/integration/modal-open-marker.js";
+import { installModalOpenMarker } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
 import { bindFleetForTest, bindScreenStorageForTest, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
@@ -33,6 +27,12 @@ import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
 import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workbench/client/sidebar/commodore-sidebar-sections.js";
 
+/** 같은 문서의 요소를 팝업 층으로 삼는 슬롯. `hold`·`show`는 아무 일도 하지 않는다. */
+const createInlinePopupLayerSlot = (container: HTMLElement): NonNullable<ComponentProps<typeof PopupLayerProvider>["slot"]> => ({
+  root: { get: () => container, subscribe: () => () => undefined },
+  hold: () => () => undefined,
+  show: () => () => undefined,
+});
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 interface MountedHarness {
@@ -557,9 +557,6 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     harness.render(<ConfirmHarness open busy />);
     expect(fake.popups.getHoldCount()).toBe(1);
     expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
-    expect(hasOpenBlockingModal(document)).toBe(true);
-    expect(hasForeignBlockingModal(document, ".other-modal")).toBe(true);
-    expect(getOverlayDocuments(document)).toEqual([document, popupDoc]);
 
     // While busy=true, Escape is swallowed (preventDefault + stopPropagation) so neither ConfirmDialog nor lower listeners fire.
     const lowerDocEscape = vi.fn();
@@ -583,7 +580,6 @@ describe("PopupLayer contract 6.3 (hold / show / cross-document)", () => {
     harness.render(<ConfirmHarness open={false} busy={false} />);
     expect(fake.popups.getHoldCount()).toBe(0);
     expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
-    expect(hasOpenBlockingModal(document)).toBe(false);
     expect(document.activeElement).toBe(trigger);
   });
 

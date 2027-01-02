@@ -1336,8 +1336,7 @@ export function CommodoreObjectivePanel({
                 className="commodore-edge-board-link"
                 onClick={() => {
                   uncoverChat();
-                  if (host?.openFlow) host.openFlow(query);
-                  else openCommandBoard({ commodoreId, searchQuery: query });
+                  openCommandBoard({ commodoreId, searchQuery: query });
                 }}
               >
                 <span className="commodore-edge-board-link-main">

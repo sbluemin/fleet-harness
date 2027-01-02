@@ -58,20 +58,16 @@ function useFinishedItems(bindings: readonly RailEntryBinding[], context: string
     () => finishedVersion(bindings, context, locale),
   );
   return useMemo(() => bindings.flatMap((binding) => {
-    if (!binding.entry.mobile?.finished || binding.entry.visible?.() === false) return [];
-    return binding.entry.mobile.finished.items(scopeOf(binding, context), locale).map((item) => ({ entryId: binding.entry.id, item }));
+    if (!binding.entry.mobile?.finished) return [];
+    return binding.entry.mobile.finished.items(context, locale).map((item) => ({ entryId: binding.entry.id, item }));
   }), // eslint-disable-next-line react-hooks/exhaustive-deps -- key는 끝난 일이 바뀌었다는 신호다.
   [bindings, context, locale, key]);
-}
-
-function scopeOf(binding: RailEntryBinding, context: string | null): string | null {
-  return binding.entry.scope === "fleet" ? null : context;
 }
 
 function finishedVersion(bindings: readonly RailEntryBinding[], context: string | null, locale: ConsoleLocale): string {
   return bindings.map((binding) => {
     const finished = binding.entry.mobile?.finished;
-    if (!finished || binding.entry.visible?.() === false) return "";
-    return `${binding.entry.id}:${finished.items(scopeOf(binding, context), locale).map((item) => `${item.id}\u0001${item.title}\u0001${item.detail ?? ""}\u0001${item.avatarObjectiveId ?? ""}`).join("\u0002")}`;
+    if (!finished) return "";
+    return `${binding.entry.id}:${finished.items(context, locale).map((item) => `${item.id}\u0001${item.title}\u0001${item.detail ?? ""}\u0001${item.avatarObjectiveId ?? ""}`).join("\u0002")}`;
   }).join("|");
 }

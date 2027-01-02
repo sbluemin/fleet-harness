@@ -81,7 +81,6 @@ export type UnifiedViewerItem =
     readonly subtitle?: string;
     readonly path?: string;
     readonly text?: string;
-    readonly fetchUrl?: string;
     readonly line?: number;
     readonly column?: number;
     readonly downloadUrl?: string;

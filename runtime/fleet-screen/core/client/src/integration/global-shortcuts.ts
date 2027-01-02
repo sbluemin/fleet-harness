@@ -1,7 +1,7 @@
 import { isDomHTMLElement } from "@fleet-console/ui/popup-layer";
 import { isBlockingDialogOpen } from "./shortcuts.js";
 import { isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
-import { CORE_SHORTCUT_COMMANDS, isShortcutRecording, matchesShortcutCommand } from "./shortcut-bindings.js";
+import { isShortcutRecording, matchesShortcutCommand } from "./shortcut-bindings.js";
 
 export type PanelShortcutOutcome = "suppress" | "reveal" | "apply";
 
@@ -25,7 +25,6 @@ export interface ConsoleGlobalShortcutDependencies {
   readonly openTaskforce?: () => boolean;
   /** 지휘판(Command Board)을 여닫는다. 모바일에서는 false. */
   readonly toggleCommandBoard?: () => boolean;
-  readonly toggleRailSurface: (entryId: string) => boolean;
   readonly canUndoLastClose?: () => boolean;
   readonly undoLastClose?: () => void;
   /** 멈춤 오버레이 등이 작업 영역을 덮은 동안 전역 단축키 발화를 일괄 차단한다. */
@@ -70,15 +69,6 @@ export function installConsoleGlobalShortcuts(dependencies: ConsoleGlobalShortcu
     }
     if (matches("console.new-taskforce")) {
       if (event.repeat || dependencies.openTaskforce?.()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-      return;
-    }
-    const surfaceCommand = CORE_SHORTCUT_COMMANDS.find((command) => command.railEntryId !== undefined && matches(command.id));
-    if (surfaceCommand?.railEntryId !== undefined) {
-      // 길게 눌러도 한 번만 토글한다. 반복 이벤트는 터미널 입력으로 새지 않게 소비한다.
-      if (event.repeat || dependencies.toggleRailSurface(surfaceCommand.railEntryId)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }

@@ -47,7 +47,7 @@ import type {
 } from "../shared/world-types.js";
 import { projectCommodoreRoutines } from "../shared/world-routine-commands.js";
 import type { TheWorldClientDeps } from "./deps.js";
-import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
+import { BROOK_SPAN_HALF_X, brookProfile } from "./engine/brook-geometry.js";
 import {
   MAX_WORLD_PLACE_RADIUS,
 } from "./engine/world-scale.js";

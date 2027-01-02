@@ -2,25 +2,14 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
 import {
-  buildConsoleHelpText,
-  assertCliCanControlDaemon,
-  createConsoleDaemonLifecycle,
-  type ConsoleDaemonLifecycleDeps,
-  type ConsoleDaemonProcess,
-  isCliDirectRun,
-  main,
-  startFleetConsole,
-  parseConsoleCliMode,
-  runConsoleStatus,
-  runConsoleStop,
+  createConsoleDaemonLifecycle, type ConsoleDaemonProcess, startFleetConsole, runConsoleStatus,
+  runConsoleStop
 } from "../core/host/bootstrap/cli.js";
-import { describeDaemonStartFailure } from "../core/host/transport/failure-notice.js";
 import { runStopLadder, readConsoleLockFile } from "@fleet-console/lifecycle";
 import { CONSOLE_START_TIMEOUT_MS, EXTERNAL_ESCALATION_MS } from "@fleet-console/protocol/lifecycle";
 import { createConsoleLock } from "../core/host/bootstrap/lock.js";

@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-
 import { createListenerSet } from "../../integration/listener-set.js";
 
 /**
@@ -107,14 +105,6 @@ export function getDrawerEdgeDrag(): DrawerEdgeDragSnapshot {
 
 export function subscribeDrawerEdgeDrag(listener: () => void): () => void {
   return drawerDragListeners.subscribe(listener);
-}
-
-export function useDrawerEdgeDrag(): DrawerEdgeDragSnapshot {
-  return useSyncExternalStore(
-    drawerDragListeners.subscribe,
-    getDrawerEdgeDrag,
-    () => IDLE_DRAWER_DRAG,
-  );
 }
 
 export function beginDrawerEdgeDrag(width: number, openPx: number): void {

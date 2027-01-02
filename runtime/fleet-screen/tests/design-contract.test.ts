@@ -46,7 +46,6 @@ const TERMINAL_CHAT_CSS_PATH = new URL("../features/execution/client/agent/chat/
 const QUOTA_CSS_PATH = new URL("../features/quota/client/quota.css", import.meta.url);
 const QUOTA_PANEL_PATH = new URL("../features/quota/client/quota-panel.tsx", import.meta.url);
 const FONT_PICKER_CSS_PATH = new URL("../foundation/font-picker/styles.css", import.meta.url);
-const SDK_RAIL_TYPES_PATH = new URL("../features/workbench/shared/rail.ts", import.meta.url);
 const SDK_CAPTION_ACTIONS_PATH = new URL("../foundation/ui/caption-actions.tsx", import.meta.url);
 const OWNED_SOURCES = [
   "app/app.tsx",
@@ -574,9 +573,9 @@ describe("Console core design contract", () => {
       "var(--control-disabled-opacity)",
     ]) {
       expect(components).toContain(token);
-      expect(terminalSettings).toContain(token);
       expect(fontPicker).toContain(token);
     }
+    for (const token of ["var(--control-hover-rim)", "var(--focus-face)"]) expect(terminalSettings).toContain(token);
     expect(fontPicker).toContain('.fc-font-browser__row:hover:not(:disabled):not(.is-active):not([aria-selected="true"])');
     expect(fontPicker).toContain('@media (forced-colors: active)');
     expect(components).toContain('.fc-settings-toggle:has(.fc-settings-toggle__input:focus-visible)');
@@ -946,22 +945,6 @@ describe("Console core design contract", () => {
     expect([row, components].join("\n")).not.toMatch(/--op-accent|--chip-accent/);
   });
 
-  it("pins the Model catalog capability-class grammar — a word in the row's meta line, never a badge or a signal colour", () => {
-    // 등급은 Objective 상태가 아니라 프로바이더가 자기 라인업에 대해 주장하는 속성이다.
-    // 대문자 테두리 배지로 세우면 이름보다 먼저 읽히고, 신호색을 빌리면 같은 행에서 등급이 상태처럼 읽힌다 —
-    // 그래서 등급은 모델 행과 팔레트 항목의 보조 줄 첫 낱말로만 선다.
-    const css = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    expect(css).not.toContain(".models-class-badge");
-    for (const selector of [".models-palette-hit-hint"]) {
-      const rules = [...css.matchAll(new RegExp(`([^{}]*\\${selector}[^{}]*)\\{([^}]*)\\}`, "g"))];
-      expect(rules.length).toBeGreaterThan(0);
-      for (const [, , body] of rules) {
-        expect(body).not.toMatch(/var\(--(aurora|warn|coral|positive|brass)[a-z-]*\)/);
-        expect(body).not.toContain("text-transform: uppercase");
-      }
-    }
-  });
-
   it("pins the Objective list-surface mark grammar — activity owns the name-left slot, provider stays off list surfaces", () => {
     // 공급자 마크는 새 Objective의 실행 좌표를 고르는 표면에만 남는다 — 이미 존재하는 Objective을
     // 고르는 목록(사이드바 칩·커맨드 밴드·새 세션 '@' 멘션)의 이름 왼쪽 슬롯은
@@ -977,26 +960,13 @@ describe("Console core design contract", () => {
     expect(source("chrome/components/objective-search.tsx")).not.toContain("objective-search-status--");
   });
 
-  it("pins the provider tone table as one axis — every gateway provider named on both surfaces", () => {
+  it("pins the provider tone table as one axis — every gateway provider named", () => {
     // 공급자 색 대조표는 --provider-* 축 하나다. 표에서 빠진 공급자는 컴파일도 렌더도 실패하지
-    // 않고 조용히 회색으로 떨어지며, Model catalog 칩의 경우 톤이 미정의라 color-mix()가 통째로
-    // 무효화되어 테두리·배경까지 사라진다 — 같은 공급자가 두 화면에서 다른 마크로 읽힌다.
+    // 않고 조용히 회색으로 떨어진다.
     const providers = ["codex", "antigravity"] as const;
     const theme = source("styles/theme.css");
     for (const provider of providers) {
       expect(theme).toMatch(new RegExp(`--provider-${provider}: oklch\\(`));
-    }
-
-    const modelCss = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    for (const provider of providers) {
-      expect(modelCss).toContain(
-        `.models-provider.is-${provider} { --models-provider-tone: var(--provider-${provider}); }`,
-      );
-    }
-    // 톤은 --provider-* 말고 다른 축에서 빌려오지 않는다 — --id-*를 빌리면 같은 공급자가
-    // Quota 팝업과 다른 색으로 불린다.
-    for (const [, body] of modelCss.matchAll(/\.models-provider\.is-[a-z]+ \{([^}]*)\}/g)) {
-      expect(body).toMatch(/var\(--provider-[a-z]+\)/);
     }
 
     // Quota 팝업은 Claude Code까지 세므로 한 공급자가 더 많다.
@@ -1004,56 +974,6 @@ describe("Console core design contract", () => {
     for (const provider of [...providers, "claude"]) {
       expect(quotaCss).toContain(`.quota-provider__mark--${provider} {\n  color: var(--provider-${provider});\n}`);
     }
-  });
-
-  it("pins the Model catalog provider-priority grammar — ink rank only, no signal colour, no brass", () => {
-    // 소진 순서는 상태가 아니라 사용자 선호다. 신호색이나 brass를 빌리는 순간 같은 카드의
-    // 상태·위치 채널과 충돌해 순위가 활동처럼 읽힌다 — 등급 배지와 같은 잉크 문법을 강제한다.
-    // 순위는 로스터 묶음 머리글의 셀렉트로 정하고, 묶음 왼쪽 가장자리 선으로만 되비친다.
-    const css = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    const priorityRules = [...css.matchAll(/([^{}]*\.models-priority[^{}]*)\{([^}]*)\}/g)];
-    expect(priorityRules.length).toBeGreaterThan(0);
-    for (const [, , body] of priorityRules) {
-      expect(body).not.toMatch(/var\(--(aurora|warn|coral|positive|brass)[a-z-]*\)/);
-    }
-    const ranked = css.match(/\.models-priority-select\.is-ranked \{[^}]*\}/)?.[0] ?? "";
-    expect(ranked).toContain("--fc-select-compact-tone: var(--text-primary);");
-    const edge = css.match(/\.models-provider-group\.is-ranked::before \{[^}]*\}/)?.[0] ?? "";
-    expect(edge).toContain("background: var(--text-tertiary);");
-    expect(edge).not.toMatch(/var\(--(aurora|warn|coral|positive|brass)[a-z-]*\)/);
-  });
-
-  it("pins the Model catalog effort ladder grammar — the settings segmented text line, multi-select, no disclosure", () => {
-    // 강도 사다리는 설정 모달의 범위 선택(평평한 글자 + 밑줄)과 같은 결로 선다. 칩 껍데기를 두르면
-    // 같은 화면의 다른 선택지와 말투가 갈린다.
-    const css = externalSource(TERMINAL_AGENT_CLI_CSS_PATH).replace(/\r\n/g, "\n");
-    const shell = css.match(/^\.models-effort \{[^}]*\}/m)?.[0] ?? "";
-    // 다섯 칸 사다리는 좁은 설정 카드보다 넓어진다. 한 줄을 고집하거나 넘침을 잘라내면
-    // 오른쪽 단계가 카드 밖에서 눌리지 않으므로, 접히기만 하고 감춰지지는 않아야 한다.
-    expect(shell).toContain("flex-wrap: wrap;");
-    expect(shell).not.toContain("overflow: hidden;");
-    expect(shell).not.toContain("border:");
-
-    // 켜진 단계는 사다리 위의 위치이지 Objective 상태가 아니다 — 위치 채널(brass) 밑줄과 잉크 대비로만
-    // 말하고 신호색을 빌리지 않는다. 여럿을 켤 수 있으므로 자리(thumb)·테두리 링은 두지 않는다.
-    const on = css.match(/\.models-effort-level\.is-on \{[^}]*\}/)?.[0] ?? "";
-    expect(on).toContain("color: var(--text-primary);");
-    expect(on).toContain("text-decoration-color: var(--brass);");
-    expect(on).not.toContain("box-shadow");
-    for (const [, , body] of css.matchAll(/([^{}]*\.models-effort[^{}]*)\{([^}]*)\}/g)) {
-      expect(body).not.toMatch(/var\(--(aurora|warn|coral|positive)[a-z-]*\)/);
-      expect(body).not.toContain("text-transform: uppercase");
-    }
-
-    // 마지막 한 단계는 켜진 채로 잠긴다. 흐려지면 꺼진 것으로 읽히므로 opacity를 내리지 않는다.
-    const lockedOn = css.match(/\.models-effort-level\.is-on:disabled \{[^}]*\}/)?.[0] ?? "";
-    expect(lockedOn).toContain("cursor: not-allowed;");
-    expect(lockedOn).not.toContain("opacity");
-
-    // 사다리는 모델 행을 펼친 세부에 한 번만 선다 — 사다리 자체를 다시 접는 표면은 없다.
-    expect(css).not.toContain(".models-levels");
-    expect(css).not.toContain(".models-model-entry");
-    expect(externalSource(TERMINAL_AGENT_PATH)).not.toContain("models-levels-toggle");
   });
 
   it("pins the quota meter grammar — one signal channel, neutral clock tick, hatched forecast", () => {
@@ -1133,29 +1053,6 @@ describe("Console core design contract", () => {
     expect(components).not.toContain(".side-bar-chip.is-arrival-pulse");
   });
 
-  it("pins the dormant resume feedback grammar — pending pulse, error card, and reduced-motion fallback", () => {
-    const components = source("styles/components.css");
-    // (a) pending pulse는 opacity 2단 맥동 하나뿐 — 새 안무는 keyframe과 사용처가 함께 고정된다.
-    expect(components).toContain("@keyframes dormant-resume-pulse");
-    expect(components).toContain(".objective-dormant-action--pending {\n  animation: dormant-resume-pulse");
-    // (b) 접근성 폭백: pulse는 전용 reduced-motion 블록에서 무효화된다.
-    const pendingReducedMotion = components.match(/@media \(prefers-reduced-motion: reduce\) \{\s*\.objective-dormant-action--pending \{\s*animation: none;\s*\}\s*\}/)?.[0] ?? "";
-    expect(pendingReducedMotion).toContain("animation: none;");
-    // (c) 에러 카드 문법: 상태 채널은 signal/neutral 토큰만, 회복 액션의 강조는 brass(focus/hover) 채널만.
-    const errorBlock = components.match(/\.objective-dormant--error \{[^}]*\}/)?.[0] ?? "";
-    expect(errorBlock).toContain("cursor: default;");
-    const errorText = components.match(/\.objective-dormant-error \{[^}]*\}/)?.[0] ?? "";
-    expect(errorText).toContain("color: var(--text-secondary);");
-    const ghostAction = components.match(/\.objective-dormant-action--ghost \{[^}]*\}/)?.[0] ?? "";
-    expect(ghostAction).toContain("color: var(--text-secondary);");
-    const ghostHover = components.match(/\.objective-dormant-action--ghost:hover,[^]*?\{[^}]*\}/)?.[0] ?? "";
-    expect(ghostHover).toContain("color: var(--brass-bright);");
-    // (d) pending/disabled 중에는 hover 강조가 다시 점화하지 않는다 — 쉬는 헤일로(배수 × 10%)에 머문다.
-    // 헤일로 세기는 lights-out 배수(--quiet-halo-gain)를 따른다: 다크 0(광 없음), Whites 1.
-    const disabledHover = components.match(/\.objective-dormant:disabled:hover \{[^}]*\}/)?.[0] ?? "";
-    expect(disabledHover).toContain("var(--brass) calc(var(--quiet-halo-gain) * 10%)");
-  });
-
   // 「한 패널만 크게」는 스냅 유지의 전체 칸이 진다 — 옛 최대화 상태를 들고 있는지 묻던 계약은
   // 퇴역했고, 대화 본문이 전체 칸을 쓴다.
 
@@ -1193,9 +1090,8 @@ describe("Console core design contract", () => {
     expect(theaterActivate).toContain("cursor: pointer;");
     expect(theaterActivate).not.toContain("cursor: inherit;");
     expect(theaterDraggingActivate).toContain("cursor: grabbing;");
-    // 미확인 도착 전용 표면은 없다 — 상태 마크가 그 사실을 혼자 나르고, 그 공유 점등 모션은 유지한다.
+    // 미확인 도착 전용 표면은 없다 — 상태 마크가 그 사실을 혼자 나른다.
     expect(components).not.toContain(".side-bar-chip-unseen");
-    expect(components).toMatch(/@keyframes status-glyph-blink \{\s*0%,\s*100% \{\s*opacity: 1;/);
     expect(components).toContain(".side-bar-status-axis-live-tick {");
     // 대기 틱의 호스트는 사령관 정체성 표식이다 — 어느 사령관이 기다리는지를 지우지 않는다.
     expect(sidebarHeader).toMatch(/side-bar-theater-anchor[\s\S]{0,400}side-bar-status-axis-live-tick/);
@@ -1296,17 +1192,13 @@ describe("Console core design contract", () => {
     expect(rail).not.toContain("grid-template-rows: 32px minmax(0, 1fr);");
     expect(rightRail).not.toContain("HEAD_REVEAL");
     expect(rightRail).not.toMatch(/onPointerMove=\{(?:hasPanel \? )?handleSlotPointer/);
-    // Doctrine: the gear is not a work tool — governing the console and choosing a work tool are
-    // different kinds of act — so it stands last in the conversation dock's host menu, not in the
-    // plugin tool run. Tools group by scope (Theater-scoped first, Fleet-scoped after them),
-    // each scope in plugin composition order. The gear is the settings surface's one door: it opens
-    // the settings modal and never appears as a tab.
+    // Doctrine: governing the console is not choosing a panel, so the gear stands last in the
+    // conversation dock's host menu. It is the settings surface's one door: it opens the settings
+    // modal and never appears as a tab.
     const settingsButtonSource = source("chrome/toolbar/settings-button.tsx");
-    expect(rightRail).toMatch(/right-rail-tabs[\s\S]*renderRuns\(runsByScope\.theater\)[\s\S]*renderRuns\(runsByScope\.fleet\)/);
     expect(rightRail).not.toContain("right-rail-settings-btn");
     expect(settingsButtonSource).toContain('id="rail-settings-toggle"');
-    expect(rightRail).toContain('binding.entry.scope ?? "theater"');
-    expect(rightRail).toContain('binding.entry.id !== SETTINGS_RAIL_ENTRY_ID');
+    expect(rightRail).toContain('entry.id !== SETTINGS_RAIL_ENTRY_ID');
     // Doctrine: the gear carries an explicit glyph size. An SVG with only a viewBox fills its
     // button (30px inside the 32px control), which is how it first shipped oversized; plugin
     // icons bring their own sizes but this core-drawn glyph has to state one here.
@@ -1479,10 +1371,6 @@ describe("Console core design contract", () => {
     expect(sideBarBeforeBlock).toContain("linear-gradient(var(--glass-tint-chrome), var(--glass-tint-chrome)),");
     expect(sideBarBeforeBlock).toContain("var(--glass-underlay);");
     expect(sideBarBlock).not.toContain("opacity:");
-    // 휴면은 패널 면 위의 상태다 — 톤을 낮추는 베이스 레이어가 돌아오면 창 안에 다른 면이 생긴다.
-    const dormantBlock = components.match(/^\.objective-dormant \{[^}]*\}/m)?.[0] ?? "";
-    expect(dormantBlock).toContain("background: radial-gradient(");
-    expect(dormantBlock).not.toContain("var(--ink-deep)");
     // 캡 접합 규칙은 캡과 함께 원자적으로 퇴역했다 — 남으면 부유 카드의 상단 마감(테두리·
     // 라운드)이 창 모드·도킹 풀스크린에서 잘린 채 남는다(사전 감사 blocker). 카드는 네 변
     // 모두 자기 마감을 가진다.
@@ -2063,7 +1951,6 @@ describe("Console core design contract", () => {
     expect(source("styles/layout.css")).not.toContain(".command-band-objective-status");
     expect(source("styles/layout.css")).not.toContain(".command-band-objective-attribute");
     expect(rail).not.toContain(".right-rail-icons");
-    expect(components).toContain("@keyframes caption-rail-travel");
     expect(components).not.toContain("@keyframes caption-rail-call");
     expect(components).not.toContain("@keyframes caption-rail-tide");
     expect(components).not.toContain("@keyframes caption-rail-pulse");
@@ -2108,8 +1995,7 @@ describe("Console core design contract", () => {
     expect(selectBlock).toContain(
       "font-weight: var(--weight-regular);\n  font-size: var(--t-xs);\n  line-height: 1;\n  font-family: var(--font-ui);",
     );
-    // 호출부가 트리거 글자색을 자기 채널로 넘겨받는 유일한 통로 — 미설정이면 기본 티어를 그대로 쓴다.
-    expect(selectBlock).toContain("color: var(--fc-select-compact-tone, var(--text-secondary));");
+    expect(selectBlock).toContain("font-family: var(--font-ui); color: var(--text-secondary);");
     expect(selectBlock).toContain("padding: 7px 16px 7px 10px;");
     expect(selectBlock).toContain("min-width: fit-content;");
     expect(selectBlock).toContain(".fc-select__popup--compact > .fc-select__option { min-width: calc(min(160px, calc(100 * var(--console-vw) - 16px)) - 2 * var(--popover-pad)); }");
@@ -2512,7 +2398,6 @@ describe("Effort track interaction grammar", () => {
     expect(missionDock).toMatch(/\.objectives-mission-dock-node\.is-running \.objectives-mission-dock-num \{[^}]*background: var\(--flow-accent\);[\s\S]*?color: var\(--flow-accent-on\);/);
 
     // 상태 신호(대기 청록·오류 빨강·경고 호박)와 상태 글자는 아바타 색으로 치환되지 않고 원 채널에 남는다.
-    expect(dispatchFlow).toMatch(/\.dispatch-flow-state\.is-active,\s*\.dispatch-flow-state\.is-live \{[^}]*color: var\(--aurora-ink\);/);
     expect(dispatchFlow).toMatch(/\.dispatch-alert\.is-warn \.dispatch-alert-title \{[^}]*color: var\(--warn-ink\);/);
 
     expect(commanderFlow).toMatch(/\.commander-flow-spine-fill\.is-await \{[^}]*var\(--aurora\)/);
@@ -2545,8 +2430,7 @@ describe("Pane width class contract", () => {
     expect(PANE_WIDTH_CLASS_PX.broad).toBeGreaterThan(PANE_WIDTH_CLASS_PX.wide);
   });
 
-  it("lets a declared pixel win over the class and falls back to the host default", () => {
-    expect(resolvePaneDefaultWidth({ defaultWidth: 392, widthClass: "wide" })).toBe(392);
+  it("falls back to the host default when a pane declares no width class", () => {
     expect(resolvePaneDefaultWidth({ widthClass: "narrow" })).toBe(PANE_WIDTH_CLASS_PX.narrow);
     expect(resolvePaneDefaultWidth({})).toBe(DEFAULT_PANEL_WIDTH);
     expect(resolvePaneDefaultWidth(null)).toBe(DEFAULT_PANEL_WIDTH);

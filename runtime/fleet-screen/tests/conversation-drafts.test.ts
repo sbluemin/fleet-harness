@@ -140,7 +140,7 @@ describe("unsent words and images", () => {
     cleanups.push(bindFleetForTest([home.server, box.server]));
     for (const { server } of [home, box]) ensureServerSseConnected(server);
     cleanups.push(installAgentExecution({
-      experiments: { read: () => null, subscribe: () => () => undefined },
+      conversation: { isActive: () => true, subscribe: () => () => undefined },
     } as never));
     const servers: readonly ServerStore[] = [home.server, box.server];
     for (const server of servers) for (const id of ["gone", "stays"]) {

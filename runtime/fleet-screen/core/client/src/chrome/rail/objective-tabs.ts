@@ -1,18 +1,18 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
-import type { RailPanelDescriptor } from "../../../../../features/workbench/shared/rail.js";
+import type { LocalizedText } from "@fleet-console/i18n";
 import { createListenerSet } from "../../integration/listener-set.js";
 
 /**
- * 대화 중심 화면의 오른쪽 패널 앞 묶음 — 지금 가운데 칸에 선 Objective 의 탭(구성원 등).
+ * 대화 중심 화면의 오른쪽 패널에 서는 탭 — Theater Inbox 의 칸들이다.
  *
- * 탭은 레일 패널로 선다. 그래서 독점 슬롯·단일 외곽 폭·밀어내기를 레일 계약 그대로 받는다. 등록은 언제든 할 수
- * 있지만, 레일 목록에 실리는 것은 대화 중심 화면이 서 있는 동안뿐이다(`useConversationObjectiveTabsHost`). 그래서
- * 실험 기능이 꺼진 Console 의 도구 목록·팔레트·폭 저장은 한 칸도 달라지지 않는다.
- *
- * 호스트 번들 안의 소비자만 쓴다. 플러그인 번들은 이 모듈의 다른 사본을 가질 수 있으므로 여기에 등록하지 않는다.
+ * 등록은 언제든 할 수 있지만, 레일 목록에 실리는 것은 대화 중심 화면이 서 있는 동안뿐이다
+ * (`mountConversationObjectiveTabsHost`).
  */
-export type ConversationObjectiveTab = Extract<RailPanelDescriptor, { readonly render: unknown }> & {
+export interface ConversationObjectiveTab {
+  readonly id: string;
+  readonly title: LocalizedText;
+  readonly render: () => ReactNode;
   /** 앞 묶음 안의 순서 — 작은 값이 앞이다. 같으면 등록 순서. */
   readonly order?: number;
   /**

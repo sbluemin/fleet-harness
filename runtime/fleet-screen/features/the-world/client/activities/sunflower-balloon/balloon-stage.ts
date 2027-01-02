@@ -1,4 +1,4 @@
-import { Color, Euler, Group, Mesh, Vector3 } from "three";
+import { Euler, Group, Mesh, Vector3 } from "three";
 import { applyStorybookAtlas } from "../../engine/storybook.js";
 import {
   pickActivityText, selectNearbyCompanions,

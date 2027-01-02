@@ -59,7 +59,6 @@ import {
   type ConsoleResidentAgentHost,
 } from "../features/execution/host/agent/console-resident.js";
 import type { InternalAgentSession } from "../features/execution/host/agent/agent-session.js";
-import type { AgentEvent } from "../features/execution/shared/agent.js";
 import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence, CommodoreBoardMemorySummaryItem } from "../features/objectives/shared/commodore-board.js";
 import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 

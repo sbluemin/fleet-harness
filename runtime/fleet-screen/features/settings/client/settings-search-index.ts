@@ -1,15 +1,11 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import type { CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import {
   CORE_SHORTCUT_COMMANDS,
-  companionShortcutCommandId,
 } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { usableCompanionShortcuts } from "../../../core/client/src/integration/shortcuts.js";
 import { getT as getBrowserT } from "../../browser/client/i18n.js";
-import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 import type { PluginSettingsNavItem, SettingsSectionId, SettingsSectionNavItem } from "./sections.js";
 
 export type SettingsRevealKey =
@@ -42,18 +38,12 @@ export interface SettingsSearchItem {
   readonly fallbackId?: string;
 }
 
-interface ObjectiveRecordKindSummary {
-  readonly pluginId: string | null;
-  readonly companions?: readonly CompanionPanelDescriptor[];
-}
-
 export interface BuildSettingsSearchItemsInput {
   readonly t: Translate<CoreMessageKey>;
   readonly locale: ConsoleLocale;
   readonly available: ReadonlySet<string>;
   readonly coreSections: readonly SettingsSectionNavItem[];
   readonly pluginSections: readonly PluginSettingsNavItem[];
-  readonly objectiveRecordKinds: readonly ObjectiveRecordKindSummary[];
   readonly hasRemoteAccess: boolean;
   readonly hasCompanion: boolean;
   readonly hasComputerUse?: boolean;
@@ -134,7 +124,7 @@ const SHORTCUT_EXTRA_KEYWORDS: Readonly<Record<string, string>> = {
  * 각 항목에는 자기 고유 별칭·키워드만 실어 다른 항목의 키워드가 끼어들지 않게 한다.
  */
 export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): readonly SettingsSearchItem[] {
-  const { t, locale, available, coreSections, pluginSections, objectiveRecordKinds, hasRemoteAccess, hasCompanion } = input;
+  const { t, locale, available, coreSections, pluginSections, hasRemoteAccess, hasCompanion } = input;
   const items: SettingsSearchItem[] = [];
   const coreLabel = (id: string, fallback: string) =>
     coreSections.find((section) => section.id === id)?.label ?? fallback;
@@ -218,7 +208,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
 
   if (available.has("shortcuts")) {
     const shortcutsLabel = coreLabel("shortcuts", t("settings.core.shortcuts.label"));
-    const companionGroup = t("settings.shortcuts.groupCompanion");
     const shortcutKeywords = t("settings.core.shortcuts.keywords");
     const shortcutItem = sectionItem("shortcuts", shortcutsLabel);
     if (hasCompanion) {
@@ -240,25 +229,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
           keywords: [shortcutKeywords, SHORTCUT_EXTRA_KEYWORDS[command.id] ?? "", "단축키 shortcut keybinding"],
         }),
       );
-    }
-    const seen = new Set<string>();
-    for (const kind of objectiveRecordKinds) {
-      for (const companion of usableCompanionShortcuts(kind.companions ?? []) as readonly CompanionPanelDescriptor[]) {
-        if (!companion.shortcut) continue;
-        const commandId = companionShortcutCommandId(kind.pluginId, companion.id);
-        if (seen.has(commandId)) continue;
-        seen.add(commandId);
-        const title = t("shortcuts.objectiveRecords.toggleCompanion", {
-          title: resolveLocalizedText(companion.title, locale),
-        });
-        items.push(
-          shortcutItem(`shortcut-${commandId}`, companionGroup, {
-            label: title,
-            fallbackId: "shortcuts-root",
-            keywords: [shortcutKeywords, "단축키 shortcut companion 패널"],
-          }),
-        );
-      }
     }
   }
 

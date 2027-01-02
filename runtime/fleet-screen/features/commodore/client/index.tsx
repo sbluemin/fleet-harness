@@ -13,8 +13,8 @@ import { installModels, modelsSettingsSection, modelsSidebarEntry, modelsStageVi
 import { machinesStageView } from "../../workbench/client/machines/machines-stage.js";
 import { commodoreTheaterContribution } from "./commodore-header.js";
 import { installCommodoreList, readCommodoreList, serverOfCommodore, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
-import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreName, commodoreRevision, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreLive, type CommodoreMobileTab } from "./commodore-state.js";
-import { COMMODORE_MOBILE_PANE, commodoreDestinationTrailing, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
+import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreRevision, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreLive, type CommodoreMobileTab } from "./commodore-state.js";
+import { COMMODORE_MOBILE_PANE, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
 import { getT } from "./i18n/index.js";
 import { registerCommodoreContextRail } from "./commodore-context-rail.js";
 import { CommodoreZoneHost, commodoreConversationSurface, commodoreHomeTheater, connectCommodoreConversation, isCommodoreConversationActive, openCommodoreConversation, openCommodoreLog, openCommodoreMap, openCommodoreTasksPanel, openCommodoreTheaterSettings, subscribeCommodoreConversationActive } from "./commodore-conversation.js";
@@ -33,9 +33,6 @@ function mobileTabForOpen(tab: string | undefined): CommodoreMobileTab {
 export const commodoreMobilePane: PaneDescriptor = {
   id: COMMODORE_MOBILE_PANE,
   role: "primary",
-  mounts: ["rail"],
-  title: (ctx) => commodoreName(ctx.params.commodoreId ?? ctx.consoleState.getViewedCommodoreId?.() ?? "", getT(ctx.language)),
-  hideCaption: true,
   render: (ctx) => ctx.mobileBar ? <MobileCommodore ctx={ctx} /> : null,
 };
 
@@ -43,9 +40,8 @@ export const commodoreEntry: RailEntryDescriptor = {
   id: COMMODORE_ENTRY_ID,
   title: (locale) => getT(locale)("commodore.name"),
   icon: () => <PennantIcon />,
-  scope: "theater",
   panes: [COMMODORE_MOBILE_PANE],
-  mobile: { desktop: false, destination: { order: 5, shown: commodoreDestinationShown, trailing: commodoreDestinationTrailing }, icon: () => <PennantIcon /> },
+  mobile: { desktop: false, destination: { order: 5, shown: commodoreDestinationShown }, icon: () => <PennantIcon /> },
   attention: {
     subscribe: subscribeCommodore,
     count: (commodoreId) => commodoreId ? openAsks(commodoreId).length : 0,

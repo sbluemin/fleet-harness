@@ -302,16 +302,6 @@
   box-shadow: none;
 }
 
-.models-mobile-bar .commodore-pool-help-btn {
-  flex: none;
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 50%;
-  background: var(--m-surface);
-  border: 1px solid var(--m-hairline);
-  color: var(--m-text-muted);
-}
-
 /* 구독 우선순위 — 탭 바로 아래의 묶음 카드. 행 전체가 「먼저 쓰기」 단추다. */
 .models-priority { margin-bottom: 22px; }
 .models-priority h2 {

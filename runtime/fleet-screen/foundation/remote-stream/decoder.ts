@@ -205,11 +205,6 @@ export async function detectRemoteStreamCapabilities(
   return cachedCapabilitiesPromise;
 }
 
-/** Reset cached capability probe (intended for deterministic tests). */
-export function resetCachedRemoteStreamCapabilitiesForTest(): void {
-  cachedCapabilitiesPromise = null;
-}
-
 function buildDecoderConfigCandidates(
   header: RemoteStreamDecoderConfigHeader,
   description: Uint8Array,

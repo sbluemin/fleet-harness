@@ -103,11 +103,6 @@ export interface MobileSettingsHost {
   readonly openInput?: (spec: MobileInputSpec) => void;
   /** 선택 팝업을 연다. 고르면 팝업이 닫히고 `onSelect`가 불린다. */
   readonly openChoice: (spec: MobileChoiceSpec) => void;
-  /**
-   * 모델 팝업을 그리는 컴포넌트. `ModelPicker`가 열려 있는 동안 이것을 세운다. 없으면 `ModelPicker`는 데스크톱 모양 그대로다.
-   * @deprecated `CoordinateChoice`가 대신한다. Fleet 1.215.0에서 제거한다.
-   */
-  readonly ModelChoice?: React.ComponentType<MobileModelChoiceProps>;
   /** 모델·강도 좌표 시트. `ModelCoordinatePicker`가 열려 있는 동안 세운다. 없으면 선택기는 데스크톱 메뉴로 그린다. */
   readonly CoordinateChoice?: React.ComponentType<MobileCoordinateChoiceProps>;
 }

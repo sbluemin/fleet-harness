@@ -9,7 +9,6 @@ import { resetWorldProgressData } from "../world-store.js";
 import { parseInlineMarkdownLinks, WorldInlineMarkdown } from "./world-inline-markdown.js";
 import {
   computeMailboxCounts,
-  computeMailboxUnreadCount,
   isExplicitMailboxReport,
   mailboxMissionKey,
   mailboxReportKey,
@@ -261,8 +260,8 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
       completedMissions: [finishedMission],
     };
 
-    // Pending decisions stay separate from unread news in computeMailboxUnreadCount
-    expect(computeMailboxUnreadCount({ ...SAMPLE_QUEST_DATA, completedMissions: [] }, [])).toBe(0);
+    // Pending decisions stay separate from unread news
+    expect(computeMailboxCounts({ ...SAMPLE_QUEST_DATA, completedMissions: [] }, []).unreadNews).toBe(0);
 
     // Canonical key stays identical across live cluster (`objectives:<id>`) and /finished (`objective:<id>`)
     const canonicalKey = resolveMailboxMissionKey(liveMission);

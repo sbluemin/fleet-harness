@@ -83,31 +83,6 @@ export function clearDeparture(id: string, server: ServerStore | null): void {
   emitDeparture();
 }
 
-export function getDepartureIds(server: ServerStore | null): ReadonlySet<string> {
-  const bucket = getBucket(server);
-  const now = Date.now();
-  if (sweepExpired(bucket, now)) {
-    scheduleExpirySweep(bucket, now);
-    emitDeparture();
-  }
-  return new Set(bucket.departureMarkedAt.keys());
-}
-
-export function subscribeDeparture(listener: () => void): () => void {
-  departureListeners.add(listener);
-  return () => {
-    departureListeners.delete(listener);
-  };
-}
-
-export function resetDepartureForTests(server: ServerStore | null): void {
-  const bucket = getBucket(server);
-  if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
-  bucket.expiryTimer = null;
-  bucket.departureMarkedAt = new Map();
-  bucket.lastDepartureAt = new Map();
-}
-
 function scheduleExpirySweep(bucket: ObjectiveMarksBucket, now: number): void {
   if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
   bucket.expiryTimer = null;
@@ -175,10 +150,6 @@ export function acknowledgeIdleArrival(id: string, server: ServerStore | null): 
   return true;
 }
 
-export function setIdleArrivalAcknowledgementSuspended(suspended: boolean, server: ServerStore | null): void {
-  getBucket(server).acknowledgementSuspended = suspended;
-}
-
 export function isIdleArrivalAcknowledgementSuspended(server: ServerStore | null): boolean {
   return getBucket(server).acknowledgementSuspended;
 }
@@ -202,24 +173,7 @@ export function subscribeIdleArrival(listener: () => void): () => void {
   };
 }
 
-export function resetIdleArrivalForTests(server: ServerStore | null): void {
-  const bucket = getBucket(server);
-  bucket.idleArrivalIds = new Set();
-  bucket.acknowledgementSuspended = false;
-}
-
 // ─── status detail ─────────────────────────────────────────────────────────────
-
-export interface ObjectiveStatusDetailSnapshot {
-  readonly detail: string | null;
-  readonly activityChangedAt: number | null;
-}
-
-export function setObjectiveStatusDetail(objectiveId: string, detail: string, server: ServerStore | null): void {
-  const bucket = getBucket(server);
-  if (bucket.details.get(objectiveId) === detail) return;
-  bucket.details.set(objectiveId, detail);
-}
 
 export function clearObjectiveStatusDetail(objectiveId: string, server: ServerStore | null): void {
   const bucket = getBucket(server);
@@ -259,24 +213,4 @@ export function pruneObjectiveMarks(liveIds: ReadonlySet<string>, server: Server
     }
   }
   if (idleChanged) emitIdleArrival();
-}
-
-export function recordObjectiveActivityTransition(
-  objectiveId: string,
-  activity: ObjectiveActivityVisual,
-  now = Date.now(),
-  server: ServerStore | null,
-): void {
-  const bucket = getBucket(server);
-  if (bucket.activities.get(objectiveId) === activity) return;
-  bucket.activities.set(objectiveId, activity);
-  bucket.activityChangedAt.set(objectiveId, now);
-}
-
-export function getObjectiveStatusDetailSnapshot(objectiveId: string, server: ServerStore | null): ObjectiveStatusDetailSnapshot {
-  const bucket = getBucket(server);
-  return {
-    detail: bucket.details.get(objectiveId) ?? null,
-    activityChangedAt: bucket.activityChangedAt.get(objectiveId) ?? null,
-  };
 }

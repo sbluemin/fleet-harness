@@ -259,13 +259,6 @@ export interface WorldDistrictSpec {
   readonly git?: WorldTheaterGitPulse | undefined;
 }
 
-/** Theater 구역에 꽂는 제독 작전 깃발. */
-export interface WorldDispatchFlag {
-  readonly districtId: string;
-  readonly label: string;
-  readonly createdAt: number;
-}
-
 /** 사령관별 마을(Village) — 배정된 Theater 구역들의 집합. */
 export interface WorldVillageSpec {
   readonly id: string;
@@ -727,19 +720,6 @@ export interface WorldScreenLabel {
   readonly isNearPlayer: boolean;
   readonly isSelected: boolean;
   readonly needsAttention: boolean;
-}
-
-export interface WorldPlayerScreenLabel {
-  readonly x: number;
-  readonly y: number;
-  readonly label: string;
-  readonly hitX?: number | undefined;
-  readonly hitY?: number | undefined;
-  readonly hitRadius?: number | undefined;
-  readonly starState?: WorldAdmiralStarState | undefined;
-  readonly openAsksCount?: number | undefined;
-  readonly activeTrick?: WorldAdmiralIdleTrick | null | undefined;
-  readonly controlPriorityActive?: boolean | undefined;
 }
 
 /** 마을 루틴 풍차 근접 상호작용 반경 및 3D 좌표 계산 단일 소스 (`meadow-scene`·`world-runtime`·`world-stage` 공유). */

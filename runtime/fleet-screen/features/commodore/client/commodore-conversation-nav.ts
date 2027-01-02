@@ -23,13 +23,6 @@ import { getServerConsoleState } from "../../../core/client/src/integration/stor
 import { readCommodoreList, serverOfCommodore } from "./commodore-list.js";
 
 export const COMMODORE_SURFACE_ID = "commodore";
-/** 퇴역한 사령관 우측 사이드바 탭 id — 옛 Console 이 넘긴 사이드바 상태는 무시한다. */
-const RETIRED_COMMODORE_TABS = new Set(["commodore-routines", "commodore-info"]);
-
-/** 옛 Console 이 넘긴 퇴역 사령관 사이드바 탭이면 null, 그 밖에는 그대로 돌려준다. */
-export function commodoreRailTab(tabId: string): string | null {
-  return RETIRED_COMMODORE_TABS.has(tabId) ? null : tabId;
-}
 
 export const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -253,15 +246,6 @@ export function isCommodoreConversationOpen(commodoreId: string): boolean {
   if (!surface || surface.surfaceId !== COMMODORE_SURFACE_ID) return false;
   const params = readCommodoreConversationParams(surface.params);
   return params?.commodoreId === commodoreId && !params.readOnly;
-}
-
-/** 대화 배치 여부를 따라 다시 그리는 훅 — 대화 배치의 구독자가 현재 표면을 다시 읽는다. */
-export function useCommodoreConversationActive(): boolean {
-  return useSyncExternalStore(
-    subscribeCommodoreConversationActive,
-    isCommodoreConversationActive,
-    () => false,
-  );
 }
 
 /**

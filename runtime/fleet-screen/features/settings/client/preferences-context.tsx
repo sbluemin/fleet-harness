@@ -4,10 +4,9 @@ import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { MobileSettingsRowLabelContext, Select, useMobileSettingsHost } from "./mobile-host.js";
 import { SegmentedThumb } from "@fleet-console/ui/react";
-import type { SettingsSectionDescriptor } from "../shared/types.js";
 
 // 실험 설정의 순수 도우미 — 브라우저 번들은 이 진입점만 공유 shim으로 노출되므로 여기서도 낸다.
-export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, EXPERIMENT_AIDES, EXPERIMENT_EFFORTS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 // 모바일 셸이 설정 화면에 주입하는 능력(선택 팝업) — 특수한 섹션이 직접 열 때 쓴다.
 export { MobileSettingsHostContext, useMobileSettingsHost } from "./mobile-host.js";
 export type { MobileChoiceOption, MobileChoiceSpec, MobileCoordinateChoiceProps, MobileInputSpec, MobileModelChoiceProps, MobileModelGroup, MobileModelReset, MobileSettingsHost, MobileSubScreenSpec } from "./mobile-host.js";
@@ -77,13 +76,6 @@ export interface SettingsSliderProps {
   readonly onCommit: (next: number) => void;
   readonly label: string;
   readonly formatValue: (value: number) => string;
-  /**
-   * @deprecated −/+ 스테퍼는 퇴역했다 — 한 단계는 방향키, 큰 단계는 Shift+방향키·PageUp/Down이
-   * 맡는다. 이미 배포된 플러그인이 넘기는 값을 깨뜨리지 않으려고 받기만 하고 쓰지 않는다.
-   */
-  readonly decreaseLabel?: string;
-  /** @deprecated `decreaseLabel`과 같다 — 받기만 하고 쓰지 않는다. */
-  readonly increaseLabel?: string;
   readonly disabled?: boolean;
   /**
    * 기본값. 주면 값 뒤에 "기본값" 버튼이 서고, 값이 기본값과 같을 때 비활성이다. 되돌리는 길은
@@ -100,10 +92,6 @@ export interface SettingsSliderProps {
    * 소비처는 수치를 박지 말고 "지정 없음"으로 되돌려야 문맥이 바뀔 때 기본값을 따라간다.
    */
   readonly onReset?: () => void;
-}
-
-export function defineSettingsSection(descriptor: SettingsSectionDescriptor): SettingsSectionDescriptor {
-  return descriptor;
 }
 
 /**

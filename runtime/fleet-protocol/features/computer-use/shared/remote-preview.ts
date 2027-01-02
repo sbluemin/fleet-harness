@@ -23,7 +23,6 @@ export const REMOTE_PREVIEW_TARGET_PARAM = "target";
 /** 정지 화면 가로 상한(px)과 간격·화질. 실측 근거: 목표 71123199 evidence proposal/jpeg-sizes.json. */
 export const REMOTE_PREVIEW_MAX_WIDTH = 480;
 export const REMOTE_PREVIEW_INTERVAL_MS = 1000;
-export const REMOTE_PREVIEW_JPEG_QUALITY = 0.6;
 /** 한 장의 크기 상한. 480px JPEG 실측 최대 18.4KB에 넉넉한 여유를 둔다. */
 export const REMOTE_PREVIEW_MAX_BYTES = 256 * 1024;
 /** 이보다 오래 새 장이 없으면 원격 카드가 갱신 멈춤을 알린다. */

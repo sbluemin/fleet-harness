@@ -1251,8 +1251,6 @@ export class BrowserService {
   /** 셸의 Chromium 이 보고한 일반 Chrome UA 와 브랜드 메타데이터 — 엔진을 집을 때 만든다. */
   private identity: { userAgent: string; metadata: Record<string, unknown> } | null = null;
   private unsubscribeEvents: (() => void) | null = null;
-  /** 마지막으로 본 가용성 — 열림에서 닫힘으로 넘어가는 순간에만 탭을 접는다. */
-  private lastAvailable: boolean | null = null;
   private readonly availabilityListeners = new Set<(notice: BrowserAvailability) => void>();
 
   private readonly unsubscribeSurface: () => void;
@@ -1441,7 +1439,6 @@ export class BrowserService {
   reconcile(): void {
     if (this.disposed) return;
     this.syncHistoryHost();
-    this.lastAvailable = this.availability().available;
     this.emitAvailability();
     for (const op of this.objectiveRecords.values()) this.emitState(op);
   }

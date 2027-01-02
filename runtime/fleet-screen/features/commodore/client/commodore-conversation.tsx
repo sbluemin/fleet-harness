@@ -41,15 +41,9 @@ import { useTheaterInboxState } from "./theaters/theater-inbox/store.js";
 import { serverOfCommodore, setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
 import {
   COMMODORE_SURFACE_ID,
-  COMMODORE_UUID,
-  clearCommodoreAskFocus,
-  consumeCommodoreReveal,
-  openCommodoreConversation,
-  openCommodoreTheaterSettings,
-  readCommodoreConversationParams,
-  requestCommodoreAskFocus,
-  useCommodoreAskFocus,
-  useCommodoreReveal,
+  COMMODORE_UUID, consumeCommodoreReveal,
+  openCommodoreConversation, readCommodoreConversationParams, useCommodoreAskFocus,
+  useCommodoreReveal
 } from "./commodore-conversation-nav.js";
 import { getT } from "./i18n/index.js";
 import { commodoreContextSession } from "./commodore-context.js";
@@ -71,7 +65,6 @@ export {
   COMMODORE_SURFACE_ID,
   clearCommodoreAskFocus,
   commodoreHomeTheater,
-  commodoreRailTab,
   connectCommodoreConversation,
   isCommodoreConversationActive,
   isCommodoreConversationOpen,
@@ -85,7 +78,6 @@ export {
   revealCommodoreTurn,
   subscribeCommodoreConversationActive,
   useCommodoreAskFocus,
-  useCommodoreConversationActive,
   type CommodoreConversationOptions,
 } from "./commodore-conversation-nav.js";
 

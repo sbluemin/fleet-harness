@@ -1,14 +1,13 @@
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { createDeferredDeletionCoordinator, DeferredDeletionError } from "../features/objectives/host/records/deferred-deletion.js";
 import { STATE_VERSION, type DurableConsoleState, type DurableDeletionTombstone } from "../features/objectives/host/records/durable-state.js";
-import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
+import { createDurableJsonStore } from "@fleet-console/infra";
 import { type ArchivedObjective, type ArchiveLifecycleEvent } from "../features/objectives/host/archive/objective-archive-storage.js";
 import { createObjectiveArchiveCoordinator } from "../features/objectives/host/archive/objective-archive.js";
 import { createObjectiveArchiveRouter } from "../features/objectives/host/archive/objective-archive-routes.js";

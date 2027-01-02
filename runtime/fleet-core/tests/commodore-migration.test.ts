@@ -2,7 +2,6 @@ import { createWorkbench } from "../features/workbench/host/index.js";
 import { CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createDurableJsonStore } from "@fleet-console/infra";
-import { sanitizeDurableConsoleState, type DurableConsoleState } from "../features/objectives/host/records/durable-state.js";
 import { createCommodoreOwnership, prepareTheaterRegistryRetirement, migrateCommodoreAliases } from "../features/commodore/host/index.js";
 import { commodoreEntitySchema, createCommodoreEntities } from "../features/commodore/host/entities.js";
 import fs from "node:fs";

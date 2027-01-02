@@ -5,7 +5,7 @@ import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettin
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
 import { CLEAR_COMMAND, useClearConfirmation, useReleasedKey } from "./clear-confirmation.js";
-import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { ComposerSendLabel } from "../../execution/client/composer-primitives/attachment-surface.js";
 

@@ -5,11 +5,8 @@ import {
   DELEGATION_FIELD_KEYS,
   admiralObjectiveState,
   delegationFieldTitle,
-  type AdmiralApproval,
-  type AdmiralDelegation,
-  type AdmiralTask,
-  type AdmiralTaskforceSummary,
-  type AdmiralTranscriptEntry,
+  type AdmiralApproval, type AdmiralTaskforceSummary,
+  type AdmiralTranscriptEntry
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";

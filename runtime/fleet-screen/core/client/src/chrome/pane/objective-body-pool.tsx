@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { findAgentObjectiveKind } from "../../../../../features/execution/shared/objective-kind.js";
-import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveKindDescriptor, ObjectiveRenderContext, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
 import { useConsoleState } from "../../hooks/use-store.js";
@@ -22,20 +21,10 @@ export interface ObjectiveBodyConfig {
   readonly keyboardFocusRequestId?: number;
   readonly geometry: ObjectiveGeometry;
   readonly objectiveRecord: ObjectiveRecord;
-  readonly theme: ConsoleTheme;
   readonly language: "en" | "ko";
-  readonly zoom: number;
   readonly runtimeState: ObjectiveRuntimeState | null;
   /** Absent means live. Parked bodies force this off even when a slot later claims otherwise. */
   readonly bodyLive?: boolean;
-  readonly onActivate: () => void;
-  readonly onClose: () => void;
-  readonly onGeometryChange: (geometry: ObjectiveGeometry) => void;
-  /** Absent on a host without companion panels; a plugin reads that absence and offers none. */
-  readonly onRequestCompanions?: (open: boolean) => void;
-  readonly companionsOpen?: boolean;
-  readonly hiddenCompanionPanelIds?: readonly string[];
-  readonly onSetCompanionPanelVisible?: (companionPanelId: string, visible: boolean) => void;
 }
 
 interface PoolRegistry {
@@ -44,7 +33,6 @@ interface PoolRegistry {
     objectiveId: string,
     slot: HTMLDivElement | null,
     lastVisibleSize?: ObjectiveBodySize,
-    lastVisibleZoom?: number,
   ) => void;
 }
 
@@ -82,7 +70,6 @@ export function ObjectiveBodySlot({ objectiveId, config, className = "" }: {
       objectiveId,
       null,
       width > 0 && height > 0 ? { width, height } : undefined,
-      configRef.current.zoom,
     );
   }, [objectiveId, registry]);
   return <div className={className} ref={attach} data-objective-body-slot={objectiveId} />;
@@ -103,7 +90,6 @@ export function ObjectiveBodyPool({ objectiveRecordKinds, defaultConfig, release
   const slotsRef = useRef(new Map<string, HTMLDivElement>());
   const shownRef = useRef(new Set<string>());
   const lastVisibleSizesRef = useRef(new Map<string, ObjectiveBodySize>());
-  const lastVisibleZoomsRef = useRef(new Map<string, number>());
   const [, setSlotRevision] = useState(0);
   const parkingRef = useRef<HTMLDivElement | null>(null);
   const attachParking = useCallback((element: HTMLDivElement | null) => {
@@ -118,7 +104,7 @@ export function ObjectiveBodyPool({ objectiveRecordKinds, defaultConfig, release
       configsRef.current.set(objectiveId, config);
       setSlotRevision((revision) => revision + 1);
     },
-    attach(objectiveId, slot, lastVisibleSize, lastVisibleZoom) {
+    attach(objectiveId, slot, lastVisibleSize) {
       const previous = slotsRef.current.get(objectiveId) ?? null;
       if (previous === slot) return;
       if (slot) {
@@ -128,13 +114,12 @@ export function ObjectiveBodyPool({ objectiveRecordKinds, defaultConfig, release
         slotsRef.current.delete(objectiveId);
         configsRef.current.delete(objectiveId);
         if (lastVisibleSize) lastVisibleSizesRef.current.set(objectiveId, lastVisibleSize);
-        if (lastVisibleZoom !== undefined) lastVisibleZoomsRef.current.set(objectiveId, lastVisibleZoom);
       }
       setSlotRevision((revision) => revision + 1);
     },
   }), []);
 
-  const stores: PoolStores = { configs: configsRef.current, slots: slotsRef.current, shown: shownRef.current, sizes: lastVisibleSizesRef.current, zooms: lastVisibleZoomsRef.current };
+  const stores: PoolStores = { configs: configsRef.current, slots: slotsRef.current, shown: shownRef.current, sizes: lastVisibleSizesRef.current };
   return (
     <PoolRegistryContext.Provider value={registry}>
       {children}
@@ -161,7 +146,6 @@ interface PoolStores {
   /** 한 번이라도 슬롯에 선 목표. */
   readonly shown: Set<string>;
   readonly sizes: Map<string, ObjectiveBodySize>;
-  readonly zooms: Map<string, number>;
 }
 
 /** 한 머신의 목표 본문. 그 머신의 상태와 능력만 읽는다. */
@@ -174,7 +158,7 @@ function MachineBodies({ stores, parking, objectiveRecordKinds, defaultConfig, r
 }) {
   const state = useConsoleState();
   const machine = useMachine();
-  const { configs, slots, shown, sizes, zooms } = stores;
+  const { configs, slots, shown, sizes } = stores;
   const capabilities = useHostCapabilities(() => {
     if (machine) void fetchObjectiveRecords(null, undefined, machine).then((records) => hydrateServerObjectiveRecords(machine, records)).catch(() => {});
   });
@@ -182,9 +166,9 @@ function MachineBodies({ stores, parking, objectiveRecordKinds, defaultConfig, r
   const knownRef = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const live = new Set(objectiveRecords.map((record) => record.id));
-    for (const id of knownRef.current) if (!live.has(id)) { shown.delete(id); sizes.delete(id); zooms.delete(id); }
+    for (const id of knownRef.current) if (!live.has(id)) { shown.delete(id); sizes.delete(id); }
     knownRef.current = live;
-  }, [objectiveRecords, shown, sizes, zooms]);
+  }, [objectiveRecords, shown, sizes]);
   const descriptor = findAgentObjectiveKind(objectiveRecordKinds);
   if (!descriptor?.render) return null;
   return objectiveRecords.map((objectiveRecord) => {
@@ -192,14 +176,13 @@ function MachineBodies({ stores, parking, objectiveRecordKinds, defaultConfig, r
     // 슬롯에 선 본문만 둔다. releaseParkedBodies가 false면 한 번 선 본문도 남긴다.
     if (parked && (releaseParkedBodies || !shown.has(objectiveRecord.id))) return null;
     const config = configs.get(objectiveRecord.id) ?? defaultConfig(objectiveRecord, state);
-    const lastVisibleZoom = zooms.get(objectiveRecord.id);
     const lastVisibleSize = sizes.get(objectiveRecord.id);
     return (
       <PooledObjectiveBody
         key={objectiveRecord.id}
         objectiveRecord={objectiveRecord}
         descriptor={descriptor}
-        config={parked && lastVisibleZoom !== undefined ? { ...config, zoom: lastVisibleZoom } : config}
+        config={config}
         capabilities={capabilities}
         slot={slots.get(objectiveRecord.id) ?? parking}
         parked={parked}
@@ -220,16 +203,7 @@ function sameBodyConfig(previous: ObjectiveBodyConfig | undefined, next: Objecti
     && previous.geometry.width === next.geometry.width
     && previous.geometry.height === next.geometry.height
     && previous.geometry.zIndex === next.geometry.zIndex
-    && previous.theme === next.theme
     && previous.language === next.language
-    && previous.zoom === next.zoom
-    && previous.onActivate === next.onActivate
-    && previous.onClose === next.onClose
-    && previous.onGeometryChange === next.onGeometryChange
-    && previous.onRequestCompanions === next.onRequestCompanions
-    && previous.companionsOpen === next.companionsOpen
-    && previous.hiddenCompanionPanelIds === next.hiddenCompanionPanelIds
-    && previous.onSetCompanionPanelVisible === next.onSetCompanionPanelVisible
     && previous.bodyLive === next.bodyLive
     && previous.mobileObjective === next.mobileObjective;
 }
@@ -270,48 +244,19 @@ const PooledObjectiveBody = memo(function PooledObjectiveBody({ objectiveRecord,
   // 노드가 DOM에서 분리됐다 다시 붙어 스크롤·포커스 상태가 끊긴다. deps가 mountNode뿐이라 실제로는 언마운트 시점에만 돈다.
   useLayoutEffect(() => () => { mountNode.remove(); }, [mountNode]);
 
-  const current = config;
   const t = useT();
-  const context = {
+  const context: ObjectiveRenderContext = {
     objectiveId: objectiveRecord.id,
-    theaterId: objectiveRecord.theaterId,
-    pluginId: null,
-    type: "agent",
     objectiveRecord,
-    geometry: current.geometry,
-    active: current.active,
-    ...(current.keyboardFocusRequestId === undefined ? {} : { keyboardFocusRequestId: current.keyboardFocusRequestId }),
-    ...(current.mobileObjective === undefined ? {} : { mobileObjective: current.mobileObjective }),
-    zoom: current.zoom,
-    theme: current.theme,
-    language: current.language,
-    api: capabilities.api,
-    lifecycle: capabilities.lifecycle,
-    notifications: capabilities.notifications,
-    objectiveRecords: capabilities.objectiveRecords,
-    preferences: capabilities.preferences,
-    runtime: capabilities.runtime,
-    runtimeState: current.runtimeState,
+    active: config.active,
+    ...(config.keyboardFocusRequestId === undefined ? {} : { keyboardFocusRequestId: config.keyboardFocusRequestId }),
+    ...(config.mobileObjective === undefined ? {} : { mobileObjective: config.mobileObjective }),
+    language: config.language,
+    runtimeState: config.runtimeState,
     // 주차는 슬롯이 없다는 뜻이다. config가 live라고 말해도 화면 밖에 있으면 스트림을 열지 않는다.
-    bodyLive: parked ? false : current.bodyLive !== false,
-    statusDetail: capabilities.statusDetail,
-    composer: capabilities.composer,
+    bodyLive: parked ? false : config.bodyLive !== false,
     navigate: capabilities.navigate,
-    rail: capabilities.rail,
-    onActivate: () => configRef.current?.onActivate(),
-    onClose: () => configRef.current?.onClose(),
-    onGeometryChange: (geometry: ObjectiveGeometry) => configRef.current?.onGeometryChange(geometry),
-    // Forwarded only when the host declares them; wrapping an absent callback would turn "no
-    // companions here" into a handler that exists and does nothing.
-    onRequestCompanions: current.onRequestCompanions === undefined
-      ? undefined
-      : (open: boolean) => configRef.current?.onRequestCompanions?.(open),
-    companionsOpen: current.companionsOpen,
-    hiddenCompanionPanelIds: current.hiddenCompanionPanelIds,
-    onSetCompanionPanelVisible: current.onSetCompanionPanelVisible === undefined
-      ? undefined
-      : (id: string, visible: boolean) => configRef.current?.onSetCompanionPanelVisible?.(id, visible),
-  } satisfies ObjectiveRenderContext;
+  };
 
   return createPortal(
     <FeatureErrorBoundary fallback={<div className="fc-plugin-error">{t("pane.objectiveRecordFailed")}</div>}>

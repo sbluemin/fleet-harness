@@ -105,7 +105,7 @@ it("shows the remote preview share switch only while Computer Use is on, on by d
   const coreSections = buildCoreSettingsSections(t, off.state);
   const items = buildSettingsSearchItems({
     t, locale: "en", coreSections, available: new Set(coreSections.map(({ id }) => id)),
-    pluginSections: [], objectiveRecordKinds: [], hasRemoteAccess: false, hasCompanion: false,
+    pluginSections: [], hasRemoteAccess: false, hasCompanion: false,
   });
   const preview = matchSettingsSearchItems(items, "remote preview")[0]!;
   const main = matchSettingsSearchItems(items, "컴퓨터 사용")[0]!;

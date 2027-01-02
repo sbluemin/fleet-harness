@@ -4,9 +4,7 @@ import { encodeAccessLink, parseAccessLink, type ValidatedAccessLink } from "../
 import { createRemoteHostStore, type RemoteHostStoreDeps } from "../features/remote-access/host/remote-hosts.js";
 
 const FINGERPRINT_A = "8D3FBB2A855053305C32280A2ABB566FFF9C5B14C353AE0527092ED476CBB70F";
-const FINGERPRINT_B = "11223344556677889900AABBCCDDEEFF11223344556677889900AABBCCDDEEFF";
 const TOKEN_A = "sEPaty9_Yzq-N46FjCUfme4_DrCZeYlTitGcbWd8kLA";
-const TOKEN_B = "Xy1_pQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQr";
 
 function link(overrides: { endpoint?: string; token?: string; fingerprint?: string; label?: string } = {}): ValidatedAccessLink {
   return parseAccessLink(encodeAccessLink({

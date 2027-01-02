@@ -837,8 +837,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let deckMoving = true;
   /** 갑판에 선 제독이 그려졌다. */
   let deckDrawn = false;
-  /** 갑판에 선 제독의 자리. 작업 영역에서 잰다. */
-  let deckStar: CompanionAvatarFlight["seat"] | null = null;
   /** 다른 모니터로 옮긴 갑판을 새 자리에 그릴 때까지 투명하게 둔 동안에만 있다. */
   let deckVeilTimer: ReturnType<typeof setTimeout> | null = null;
   /** 접힌 갑판이 아직 내려가는 중이다. 안쪽이 끝났다고 알리지 못해도 거둔다. */
@@ -1544,7 +1542,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deckRects = [];
     deckMoving = true;
     deckDrawn = false;
-    deckStar = null;
     chatPlanning = talk.form === "deck";
   };
 
@@ -4403,8 +4400,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setDeck({ rects, moving, anchor, dragging, drawn, star, gone }: CompanionDeckInput): { readonly ok: true } {
-      if (star) deckStar = star;
+    setDeck({ rects, moving, anchor, dragging, drawn, gone }: CompanionDeckInput): { readonly ok: true } {
       if (gone) {
         finishDeckFold();
         return { ok: true };

@@ -3,11 +3,9 @@ import { isCommodoreDeletionOpen, subscribeCommodoreDeletionComplete, subscribeC
 import { refreshCommodoreList, readZoneCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { forgetObjectiveOwner, objectiveIdsForRemovedOwner } from "../../../../features/objectives/client/objectives-state.js";
 import { clearConversationStage, closeConversationSurface, getConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
-import { forgetWorkbenchConversation } from "../../../../features/workbench/client/conversation/workbench/workbench-store.js";
 import { closeTheaterInbox, readTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 import { refreshAvatarBook } from "../../../../features/commodore/client/avatars/avatar-events.js";
-import { getExpandedSurfaceState, closeExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { closePane, getPaneStoreSnapshot } from "../chrome/pane/pane-store.js";
+import { closePane, getPaneInstances } from "../chrome/pane/pane-store.js";
 import { Toast } from "../chrome/components/toast.js";
 import { getFleetMachines } from "../runtime/fleet.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -59,10 +57,7 @@ function removeCommodoreViews(id: string, server: ServerStore | null) {
     clearConversationStage(); setActiveObjective(null); selectObjective(null);
   } else if (surfaceOwned) closeConversationSurface();
   if (inboxOwned) closeTheaterInbox();
-  for (const pane of getPaneStoreSnapshot().rail) if (pane.params.commodoreId === id || pane.params.workspaceId === id || pane.params.theaterId === id || objectiveIds.has(pane.params.objectiveId ?? "")) closePane(pane.paneId);
-  for (const surface of getExpandedSurfaceState().instances) if (surface.params.commodoreId === id || surface.params.workspaceId === id || surface.params.theaterId === id || objectiveIds.has(surface.params.objectiveId ?? "")) closeExpandedSurface(surface.instanceId);
-  forgetWorkbenchConversation(`session:commodore:commodore:${id}`, server);
-  for (const objectiveId of objectiveIds) forgetWorkbenchConversation(`operation:${objectiveId}`, server);
+  for (const pane of getPaneInstances()) if (pane.params.commodoreId === id || pane.params.workspaceId === id || pane.params.theaterId === id || objectiveIds.has(pane.params.objectiveId ?? "")) closePane(pane.paneId);
   if (readZoneCommodore() === id) setZoneCommodore(null);
   void refreshCommodoreList(server); void refreshAvatarBook(server);
 }

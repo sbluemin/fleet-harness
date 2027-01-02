@@ -72,16 +72,6 @@ export const REMOTE_AUTO_PORT_MAX = 65535;
 export const REMOTE_PORT_MIN = 1;
 export const REMOTE_PORT_MAX = 65535;
 
-export type RemoteAccessErrorCode =
-  | "auto_port_exhausted"
-  | "custom_port_unavailable"
-  | "acknowledgment_required"
-  | "bind_address_unavailable"
-  | "bind_address_in_use"
-  | "remote_port_unavailable"
-  | "bind_permission_denied"
-  | "remote_listener_failed";
-
 function remoteAccessOrigin(host: string, port: number): string {
   const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return `https://${formattedHost}:${port}`;

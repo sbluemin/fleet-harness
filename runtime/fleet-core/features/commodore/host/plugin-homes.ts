@@ -103,23 +103,6 @@ export interface PluginHomeMigrationReport {
   readonly warnings: readonly string[];
 }
 
-/**
- * 세션 실행기가 사용하는 이전·복원 연결 포트.
- *
- * - 세션 주입 전: `prepareHome(provider, home)` → 반환된 `leaseId`와 `excludePluginIds`를 보관.
- * - 세션 주입 성공 후: `commitHome(provider, home, { leaseId })`.
- * - 세션 주입 실패 시: `rollbackHome(provider, home, { leaseId })`.
- */
-export interface PluginHomeMigrationPort {
-  prepareHome(provider: PluginHomeProvider, home: string, options?: PluginHomePrepareOptions): Promise<PluginHomeMigrationReport>;
-  prepareAll(): Promise<readonly PluginHomeMigrationReport[]>;
-  commitHome(provider: PluginHomeProvider, home: string, options?: PluginHomeMigrationOptions): Promise<PluginHomeMigrationReport>;
-  rollbackHome(provider: PluginHomeProvider, home: string, options?: PluginHomeMigrationOptions): Promise<PluginHomeMigrationReport>;
-  inspectHome(provider: PluginHomeProvider, home: string): Promise<PluginHomeMigrationReport>;
-  failures(): readonly PluginHomeMigrationReport[];
-  duplicates(): readonly PluginHomeMigrationReport[];
-}
-
 export interface PluginHomesOptions {
   readonly managed: () => readonly ManagedPluginSource[];
   readonly listPluginHomes: () => Promise<readonly PluginHome[]>;
@@ -899,8 +882,6 @@ export function createPluginHomes(options: PluginHomesOptions) {
 
   };
 }
-
-export type PluginHomes = ReturnType<typeof createPluginHomes>;
 
 // ── 소유권 판별 (기록 + 경로 + 내용) ───────────────────────────────────────────
 

@@ -95,9 +95,8 @@ describe("composer quota summary", () => {
   beforeEach(() => { vi.useFakeTimers(); closeSettingsModal.mockReset(); });
   afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
-  it("registers above the chat composer, not in the sidebar", () => {
-    // 쿼터 링은 사령관·지휘관 대화 입력창 위 줄의 오른쪽 끝에 선다. 사이드바 바닥에는 기여하지 않는다.
-    expect("sidebarFooterEntries" in quotaClient).toBe(false);
+  it("registers above the chat composer", () => {
+    // 쿼터 링은 사령관·지휘관 대화 입력창 위 줄의 오른쪽 끝에 선다.
     expect(quotaClient.composerTopEntries?.map((entry) => entry.id)).toEqual(["summary"]);
   });
 

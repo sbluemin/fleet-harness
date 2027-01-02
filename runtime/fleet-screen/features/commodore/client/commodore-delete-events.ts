@@ -32,4 +32,3 @@ export function registerCommodoreDeparture(id: string, leave: (run: () => void) 
   leaves.set(id, leave);
   return () => { if (leaves.get(id) === leave) leaves.delete(id); };
 }
-export function leaveCommodore(id: string, run: () => void): void { const leave = leaves.get(id); if (leave) leave(run); else run(); }

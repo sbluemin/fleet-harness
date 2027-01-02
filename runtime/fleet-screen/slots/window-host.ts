@@ -1,11 +1,6 @@
 import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
-import type { MountScreen, ScreenHandle, ScreenSlots, SlotValue } from "./index.js";
-
-/** Pages fill their root. A floating window also supplies placement and talk events. */
-export interface MountConsoleScreen extends MountScreen {
-  (root: HTMLElement, slots: ScreenSlots, host: ScreenWindowHost): CompanionChatHandle;
-}
+import type { ScreenHandle, SlotValue } from "./index.js";
 
 export type CompanionChatTheme = "dark" | "light";
 export type CompanionChatLocale = "en" | "ko";

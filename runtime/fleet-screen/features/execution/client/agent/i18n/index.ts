@@ -11,21 +11,7 @@ import { getOptionalScreenStorage } from "../../../../../core/client/src/runtime
 export const terminalEn = {
   ...browserEn,
   "terminal.markdown.copied": "Copied",
-  "terminal.experiments.marksAria": "AI extensions on: {names}",
   "terminal.experiments.computerUse": "Computer Use",
-  "terminal.useRequest.strip": "Answer in the lower right",
-  "terminal.useRequest.corner.region": "Permission requests",
-  "terminal.useRequest.corner.count": "{count} permission requests",
-  "terminal.useRequest.corner.bySoonest": "ending soonest first",
-  "terminal.useRequest.corner.fold": "Collapse",
-  "terminal.useRequest.corner.chip": "Permission requests",
-  "terminal.useRequest.corner.show": "Show {count} permission requests",
-  "terminal.useRequest.corner.more": "{count} more",
-  "terminal.useRequest.corner.left": "{time} left",
-  "terminal.useRequest.corner.goTo": "Go to the {name} panel",
-  "terminal.useRequest.corner.tools": "Requested tools",
-  "terminal.useRequest.corner.arrived": "{title}: {source}",
-  "terminal.companion.browser": "Browser",
   "terminal.experiments.revealBubble": "An agent asks you to look here: {reason}",
   "terminal.kind.agent": "Agent",
   "terminal.fileLink.hintMac": "⌘-click to open in Files",
@@ -96,7 +82,6 @@ export const terminalEn = {
   "terminal.chat.activityUsing": "Using {name}",
   // 도는 MCP 호출의 꼬리. 집계 절과 달리 이 자리에는 서버를 말해 주는 절이 없으므로 둘을 함께 쓴다.
   "terminal.chat.activityUsingMcp": "Running {tool} on {server}",
-  "terminal.chat.stop": "Stop",
   "terminal.chat.stopAria": "Stop this turn (Esc)",
   "terminal.chat.stopTitle": "Stops the turn. Background work already started keeps running.",
   "terminal.chat.stopFailed": "Stop was not sent. Reconnect and try again.",
@@ -121,12 +106,6 @@ export const terminalEn = {
   "terminal.chat.changesMore_one": "{count} more file",
   "terminal.chat.changesMore_other": "{count} more files",
   "terminal.chat.changesFewer": "Show fewer",
-  // 이름은 문구가 아니라 별도 요소로 그려진다 — 도구 이름이 연결어와 같은 잉크를 쓰면
-  // 줄에서 유일하게 훑을 수 있는 토큰이 사라진다. 두 지원 언어 모두 이름이 앞에 선다.
-  // MCP 절의 주어는 서버다. 문구가 `other`와 같은 것은 우연이 아니라 같은 문법이기 때문이다 —
-  // 앞에 선 이름이 주어이고 이 문구는 그 주어를 몇 번 썼는지만 말한다.
-  "terminal.chat.outsideTheater": "outside",
-  "terminal.chat.outsideTheaterTitle": "This path is outside the Theater folder",
   "terminal.chat.verb.read.now": "Reading",
   "terminal.chat.verb.write.now": "Writing",
   "terminal.chat.verb.edit.now": "Editing",
@@ -180,10 +159,6 @@ export const terminalEn = {
   "terminal.chat.jobTokens": "{count} tok",
   "terminal.chat.jobTools": "{count} tools",
   "terminal.chat.stripRunning": "{count} running",
-  "terminal.chat.ledgeShow": "Show",
-  "terminal.chat.ledgeHide": "Hide",
-  "terminal.chat.ledgeShowAria": "Show background work",
-  "terminal.chat.ledgeHideAria": "Hide background work",
   "terminal.chat.sheetClose": "Hide background work",
   "terminal.chat.sheetGrow": "Taller",
   "terminal.chat.sheetShrink": "Shorter",
@@ -191,7 +166,6 @@ export const terminalEn = {
   "terminal.chat.stripSettled_other": "{count} jobs",
   "terminal.chat.workAria": "Background work",
   "terminal.chat.workRunning": "Running",
-  "terminal.chat.workSettled": "Done",
   "terminal.chat.workEnded": "Ended",
   "terminal.chat.workBranch": "{count} {kind}",
   "terminal.chat.workEmpty": "No background work yet. Subagents, workflows and background shells show up here while they run.",
@@ -232,7 +206,6 @@ export const terminalEn = {
   "terminal.chat.readImageAlt": "Viewed image {index}",
   "terminal.chat.attachmentOpen": "Open image {index}",
   "terminal.chat.attachmentAlt": "Image {index} you sent",
-  "terminal.chat.attachmentClose": "Close image",
   "terminal.chat.attachmentLapsed": "{count} image(s) no longer kept",
   "terminal.chat.attachmentReference": "{count} image reference(s)",
   "terminal.chat.attachmentReferenceHint": "No preview available",
@@ -284,7 +257,6 @@ export const terminalEn = {
   "terminal.chat.transcriptMissing": "This session's transcript is missing, so chat cannot open it.",
   "terminal.chat.coordDefaultModel": "Default",
   "terminal.chat.coordAutoEffort": "AUTO",
-  "terminal.chat.coordAutoLabel": "Auto",
   "terminal.chat.coordMenuAria": "Change this session's model and effort — now {model} at {effort}",
   "terminal.chat.coordMenuTitle": "This session's model and effort",
   "terminal.chat.coordSheetTitle": "Model",
@@ -301,8 +273,6 @@ export const terminalEn = {
   "terminal.chat.coordPendingWhen": "from next turn",
   "terminal.chat.coordPendingCancel": "Cancel the scheduled change",
   "terminal.chat.coordPendingAria": "Scheduled from the next turn: {model} at {effort}",
-  "terminal.auth.signedIn": "Signed in",
-  "terminal.auth.notSignedIn": "Not signed in",
   "terminal.auth.signOut": "Sign out",
   "terminal.auth.signIn": "Sign in",
   "terminal.auth.working": "Working…",
@@ -311,7 +281,6 @@ export const terminalEn = {
   "terminal.auth.apiKeyAria": "{name} API key",
   "terminal.settings.loading": "Loading settings.",
   "terminal.settings.unavailable": "Settings unavailable.",
-  "terminal.settings.saveRejected": "These settings could not be saved.",
   "terminal.settings.modelProviders": "Provider sign-in",
   "terminal.settings.modelPoolSignedIn": "Signed in",
   "terminal.settings.modelPoolNeedsLogin": "Sign-in needed",
@@ -340,21 +309,7 @@ export const terminalEn = {
 export const terminalKo: Record<keyof typeof terminalEn, string> = {
   ...browserKo,
   "terminal.markdown.copied": "복사됨",
-  "terminal.experiments.marksAria": "켜진 AI 확장: {names}",
   "terminal.experiments.computerUse": "컴퓨터 사용",
-  "terminal.useRequest.strip": "오른쪽 아래에서 답할 수 있어요",
-  "terminal.useRequest.corner.region": "허용 요청",
-  "terminal.useRequest.corner.count": "허용 요청 {count}건",
-  "terminal.useRequest.corner.bySoonest": "남은 시간 순",
-  "terminal.useRequest.corner.fold": "접기",
-  "terminal.useRequest.corner.chip": "허용 요청",
-  "terminal.useRequest.corner.show": "허용 요청 {count}건 펼치기",
-  "terminal.useRequest.corner.more": "외 {count}건",
-  "terminal.useRequest.corner.left": "{time} 남음",
-  "terminal.useRequest.corner.goTo": "{name} 패널로 이동",
-  "terminal.useRequest.corner.tools": "요청한 도구",
-  "terminal.useRequest.corner.arrived": "{title}: {source}",
-  "terminal.companion.browser": "브라우저",
   "terminal.experiments.revealBubble": "에이전트가 확인을 요청했어요: {reason}",
   "terminal.kind.agent": "Agent",
   "terminal.fileLink.hintMac": "⌘+클릭으로 Files에서 열기",
@@ -423,7 +378,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.turnWorking": "작업 진행중… {elapsed}",
   "terminal.chat.activityUsing": "{name} 사용 중",
   "terminal.chat.activityUsingMcp": "{server}에서 {tool} 실행 중",
-  "terminal.chat.stop": "중지",
   "terminal.chat.stopAria": "이 턴 중지 (Esc)",
   "terminal.chat.stopTitle": "턴을 멈춰요. 이미 시작된 백그라운드 작업은 계속 실행돼요.",
   "terminal.chat.stopFailed": "중지 요청을 보내지 못했어요. 다시 연결한 뒤 시도해 주세요.",
@@ -447,8 +401,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.changesMore_one": "파일 {count}개 더",
   "terminal.chat.changesMore_other": "파일 {count}개 더",
   "terminal.chat.changesFewer": "접기",
-  "terminal.chat.outsideTheater": "작전 구역 밖",
-  "terminal.chat.outsideTheaterTitle": "이 경로는 작전 구역 폴더 밖이에요",
   "terminal.chat.verb.read.now": "읽는 중",
   "terminal.chat.verb.write.now": "쓰는 중",
   "terminal.chat.verb.edit.now": "고치는 중",
@@ -502,10 +454,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.jobTokens": "{count} 토큰",
   "terminal.chat.jobTools": "도구 {count}회",
   "terminal.chat.stripRunning": "{count}건 실행 중",
-  "terminal.chat.ledgeShow": "보기",
-  "terminal.chat.ledgeHide": "접기",
-  "terminal.chat.ledgeShowAria": "백그라운드 작업 보기",
-  "terminal.chat.ledgeHideAria": "백그라운드 작업 접기",
   "terminal.chat.sheetClose": "백그라운드 작업 접기",
   "terminal.chat.sheetGrow": "키우기",
   "terminal.chat.sheetShrink": "낮추기",
@@ -513,7 +461,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.stripSettled_other": "작업 {count}건",
   "terminal.chat.workAria": "백그라운드 작업",
   "terminal.chat.workRunning": "실행 중",
-  "terminal.chat.workSettled": "완료",
   "terminal.chat.workEnded": "끝남",
   "terminal.chat.workBranch": "{kind} {count}건",
   "terminal.chat.workEmpty": "아직 백그라운드 작업이 없어요. 서브에이전트·워크플로·백그라운드 셸이 도는 동안 여기에 보여요.",
@@ -554,7 +501,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.readImageAlt": "확인한 이미지 {index}",
   "terminal.chat.attachmentOpen": "이미지 {index} 크게 보기",
   "terminal.chat.attachmentAlt": "보낸 이미지 {index}",
-  "terminal.chat.attachmentClose": "이미지 닫기",
   "terminal.chat.attachmentLapsed": "이미지 {count}장 · 보관 종료",
   "terminal.chat.attachmentReference": "이미지 {count}장 · 참조",
   "terminal.chat.attachmentReferenceHint": "미리보기 없음",
@@ -604,7 +550,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.transcriptMissing": "이 세션의 트랜스크립트가 없어서 채팅으로 열 수 없어요.",
   "terminal.chat.coordDefaultModel": "기본",
   "terminal.chat.coordAutoEffort": "자동",
-  "terminal.chat.coordAutoLabel": "자동",
   "terminal.chat.coordMenuAria": "이 세션의 모델과 강도 바꾸기 — 지금 {model} · {effort}",
   "terminal.chat.coordMenuTitle": "이 세션의 모델과 강도",
   "terminal.chat.coordSheetTitle": "모델",
@@ -621,8 +566,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.chat.coordPendingWhen": "다음 턴부터",
   "terminal.chat.coordPendingCancel": "예약 취소",
   "terminal.chat.coordPendingAria": "다음 턴부터 적용 예약: {model} · {effort}",
-  "terminal.auth.signedIn": "로그인됨",
-  "terminal.auth.notSignedIn": "로그인되지 않음",
   "terminal.auth.signOut": "로그아웃",
   "terminal.auth.signIn": "로그인",
   "terminal.auth.working": "처리 중…",
@@ -631,7 +574,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.auth.apiKeyAria": "{name} API key",
   "terminal.settings.loading": "설정을 불러오는 중이에요.",
   "terminal.settings.unavailable": "설정을 쓸 수 없어요.",
-  "terminal.settings.saveRejected": "설정을 저장하지 못했어요.",
   "terminal.settings.modelProviders": "공급자 로그인",
   "terminal.settings.modelPoolSignedIn": "로그인됨",
   "terminal.settings.modelPoolNeedsLogin": "로그인 필요",
@@ -817,17 +759,6 @@ export function openUIHydratorLabels(locale: ConsoleLocale | undefined): OpenUIH
     },
   };
 }
-
-/** 서버/클라이언트가 남긴 영어 오류 문구를 표시 직전에 카탈로그 값으로 바꾼다. */
-export function translateServerMessage(locale: ConsoleLocale | undefined, message: string): string {
-  const t = getT(locale);
-  const key = SERVER_MESSAGE_KEYS[message];
-  return key ? t(key) : message;
-}
-
-const SERVER_MESSAGE_KEYS: Readonly<Record<string, TerminalMessageKey>> = {
-  "invalid_terminal_settings": "terminal.settings.saveRejected",
-};
 
 function readNavigatorLanguage(): string {
   return typeof navigator === "undefined" ? "" : navigator.language.toLowerCase();

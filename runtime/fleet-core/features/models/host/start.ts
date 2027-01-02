@@ -10,7 +10,6 @@ import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
 import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import path from "node:path";
 import { bundledClaudeExecutablePath, readClaudeSupportedModels } from "@fleet-console/agent-runtime/claude";
 import {
   createClaudeNativeModelSync,
@@ -109,7 +108,6 @@ export function startModelPool(ctx: ModelHostContext) {
    * 고정 목록의 머리만 집으면 같은 등급의 팬아웃이 전원 한 모델로 몰린다. 세션마다 따로
    * 세면 동시에 뜬 세션들이 저마다 처음인 줄 알고 같은 공급자를 고르므로, 한 자리에서 센다.
    */
-  const providerLoad = new Map<string, number>();
   const distribution = new ModelRoutingDistribution();
   const providerStatusListeners = new Set<() => void>();
   ctx.host.lifecycle.registerCleanup(ctx.host.events.registerSseChannel(CLI_AUTH_CHANGED_CHANNEL));
@@ -275,7 +273,6 @@ export function startModelPool(ctx: ModelHostContext) {
       ...(selection.effortExposure === undefined ? {} : { effortExposure: selection.effortExposure }),
       ...(selection.providerPriority === undefined ? {} : { providerPriority: selection.providerPriority }),
       ...(allowance === undefined ? {} : { quota: allowance }),
-      providerLoad,
       distribution,
     };
   }

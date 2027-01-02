@@ -23,14 +23,6 @@ import { composerAttachmentNoticeText, type ComposerMessageKey } from "./message
  * 덧붙인다. 상태(초안·업로드·열림)는 언제나 조립 쪽이 가진다 — 호스트와 플러그인 번들이 이 모듈을 각자 적재한다.
  */
 
-export interface ComposerAttachmentItem {
-  readonly key: string;
-  readonly name: string;
-  readonly previewUrl: string;
-  /** 서버 id 가 서기 전 — 썸네일이 흐려지고, 조립은 보내기를 잠근다. */
-  readonly uploading: boolean;
-}
-
 export interface ComposerAttachmentTrayProps {
   readonly store: ComposerAttachments;
   readonly previewAction?: (item: ComposerAttachmentRecord) => ReactNode;

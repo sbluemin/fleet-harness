@@ -259,27 +259,6 @@
   min-width: 0;
   min-height: 0;
 }
-.mobile-fold-pane-swap {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  animation: mobile-pane-subtle-in 210ms var(--m-motion-ease-out) both;
-}
-.mobile-conv-sub-push {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  animation: mobile-slide-in-right var(--m-motion-push-ms) var(--m-motion-ease-out) both;
-}
-.mobile-conv-sub-pop {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  animation: mobile-slide-in-left var(--m-motion-pop-ms) var(--m-motion-ease-out) both;
-}
 
 /* ── Top bar subtle content crossfade ─────────────────────────────────── */
 .mobile-top-bar-swap {
@@ -297,10 +276,6 @@
 }
 @keyframes mobile-slide-in-left {
   from { transform: translate3d(-24%, 0, 0); opacity: 0.78; }
-  to { transform: translate3d(0, 0, 0); opacity: 1; }
-}
-@keyframes mobile-pane-subtle-in {
-  from { transform: translate3d(14px, 0, 0); opacity: 0.72; }
   to { transform: translate3d(0, 0, 0); opacity: 1; }
 }
 @keyframes mobile-bar-fade {
@@ -335,9 +310,6 @@
   .mobile-detail-layer.is-pop-enter,
   .mobile-info-layer.is-enter,
   .mobile-route-overlay.is-enter,
-  .mobile-fold-pane-swap,
-  .mobile-conv-sub-push,
-  .mobile-conv-sub-pop,
   .mobile-top-bar-swap {
     animation: mobile-reduced-fade-in 60ms linear both;
   }
@@ -366,9 +338,6 @@
   .mobile-detail-layer.is-pop-enter,
   .mobile-info-layer.is-enter,
   .mobile-route-overlay.is-enter,
-  .mobile-fold-pane-swap,
-  .mobile-conv-sub-push,
-  .mobile-conv-sub-pop,
   .mobile-top-bar-swap {
     animation: mobile-reduced-fade-in 60ms linear both;
   }

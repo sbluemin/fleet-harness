@@ -309,10 +309,6 @@ function notifyComp(): void {
   for (const listener of [...compListeners]) listener();
 }
 
-export function readSelection(objectiveId: string, server: ServerStore | null): ReadonlySet<string> {
-  return getBucket(server).selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION;
-}
-
 /** 선택 순간의 rev — 보낼 때 이 값으로 보내 서버가 followup_changed 로 판정한다. */
 export function readSelectionRevs(objectiveId: string, server: ServerStore | null): ReadonlyMap<string, number> {
   return getBucket(server).selectionRevSnapshots.get(objectiveId) ?? EMPTY_SELECTION_REVS;
@@ -386,10 +382,6 @@ export function useFollowupSelection(objectiveId: string): ReadonlySet<string> {
     () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
     () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
   );
-}
-
-export function isFollowupOpen(objectiveId: string, server: ServerStore | null): boolean {
-  return getBucket(server).compOpens.get(objectiveId) ?? false;
 }
 
 export function setFollowupOpen(objectiveId: string, open: boolean, server: ServerStore | null): void {

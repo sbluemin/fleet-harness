@@ -1,4 +1,3 @@
-import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -301,16 +300,6 @@ function seedFor(transcriptPath?: string): AgentChatSessionSeed {
   };
 }
 
-/** 축이 지나간 상태들. 절대값은 같은 값으로도 다시 나가므로, 계약은 전이만 본다. */
-function transitions(log: readonly boolean[]): boolean[] {
-  return log.filter((value, index) => index === 0 || value !== log[index - 1]);
-}
-
-/** 백그라운드 대기 보고를 받아 적는 시드. 축에 실제로 실리는 값은 이 순서열이 전부다. */
-function pendingSeedFor(transcriptPath: string, log: boolean[]): AgentChatSessionSeed {
-  return { ...seedFor(transcriptPath), reportBackgroundPending: (pending) => { log.push(pending); } };
-}
-
 /** 채팅으로 태어난 세션의 시드. */
 function freshSeedFor(_home?: string): AgentChatSessionSeed {
   return seedFor();
@@ -343,10 +332,6 @@ async function drainTurn(registry: AgentChatRegistry, objectiveId: string): Prom
 
 function kinds(events: readonly AgentChatJournalEvent[]): readonly string[] {
   return events.map((entry) => entry.event.kind);
-}
-
-function withoutSnapshotEnd(events: readonly AgentChatJournalEvent[]): readonly AgentChatJournalEvent[] {
-  return events.filter((entry) => entry.event.kind !== "snapshot-end");
 }
 
 describe("AgentChatRegistry — chat-born sessions", () => {

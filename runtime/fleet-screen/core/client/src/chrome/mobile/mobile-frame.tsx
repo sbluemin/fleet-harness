@@ -17,7 +17,7 @@ import { useFleetCommodoresLoaded } from "./mobile-fleet.js";
 import { MobileRequestBanner } from "./mobile-request-banner.js";
 import { MobileToastHost } from "./mobile-toast.js";
 import { MobileSheetHost } from "./mobile-sheet-host.js";
-import { MobileChoicePopup, MobileCoordinateChoice, MobileModelChoice } from "./mobile-choice-popup.js";
+import { MobileChoicePopup, MobileCoordinateChoice } from "./mobile-choice-popup.js";
 import { reportShellChrome } from "./mobile-chrome.js";
 import { openMobileChoice, useMobileChoice } from "./mobile-choice-store.js";
 import { installMobilePressFeedback } from "./mobile-input-modality.js";
@@ -41,7 +41,7 @@ import {
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
-import { taskforceMemberReturn, consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
+import { taskforceMemberReturn, consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
 import "../../styles/mobile.css";
 import "./mobile-transition.css";
 
@@ -164,10 +164,8 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     closeMobileObjective(false);
   }, [commodoresLoaded, destination, selectedCommodoreId]);
 
-  // 목적지로 선언된 레일 엔트리를 스토어에 알린다 — 그 id를 연 요청(플러그인의 rail.open 등)은 시트가 아니라 화면이 된다.
   const shownDestinations = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
   const destinationIds = useMemo(() => new Set(shownDestinations.map((binding) => binding.entry.id)), [shownDestinations]);
-  registerMobileDestinationEntries(destinationIds);
   // 보고 있던 목적지가 `shown`에서 거둬지면(실험 기능을 끔·Theater 전환) 막다른 길이 되지 않게 홈으로 돌려보낸다.
   useEffect(() => {
     if (destination.kind !== "plugin") return;
@@ -223,7 +221,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   // 시스템 바 색(S-03): 시트가 열리면 아래가 시트 면. 앱이면 네이티브가 칠하고 브라우저는 무시한다.
   const topSheetKind = useMobileSheetStack().at(-1)?.kind;
   const t = useT();
-  const settingsHost = useMemo(() => ({ moreLabel: t("mobile.settings.more"), openChoice: openMobileChoice, openInput: openMobileInput, openSubScreen: openMobileSubScreen, ModelChoice: MobileModelChoice, CoordinateChoice: MobileCoordinateChoice }), [t]);
+  const settingsHost = useMemo(() => ({ moreLabel: t("mobile.settings.more"), openChoice: openMobileChoice, openInput: openMobileInput, openSubScreen: openMobileSubScreen, CoordinateChoice: MobileCoordinateChoice }), [t]);
   const connection = state.connection;
   const choiceOpen = useMobileChoice() !== null;
   const reportChrome = reportShellChrome;

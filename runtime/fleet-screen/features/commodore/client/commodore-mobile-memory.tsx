@@ -16,7 +16,6 @@ const MemoryIcon = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="n
 const StaleDot = ({ t }: { readonly t: T }) => <span className="objectives-cm-memory-dot" role="img" aria-label={t("commodore.memory.stale")} />;
 
 const branchLabelKey = (branch: string): CommodoreMessageKey | null => (branch in MEMORY_BRANCH_LABEL ? MEMORY_BRANCH_LABEL[branch as DefaultMemoryBranch] : null);
-const branchHintKey = (branch: string): CommodoreMessageKey | null => (branch in MEMORY_BRANCH_HINT ? MEMORY_BRANCH_HINT[branch as DefaultMemoryBranch] : null);
 
 /**
  * 폰 정보 화면의 기억 — 같은 스토어를 읽되, 항목 이동과 뒤로 가기는 호스트 막대의 깊이에 싣는다. `header`(설명·정보)는 트리 위에

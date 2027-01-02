@@ -41,10 +41,6 @@ import {
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import {
-  COMPANION_ENTRY_GUIDE_SEEN_KEY,
-  markCompanionEntryGuideSeen,
-} from "../core/client/src/runtime/companion-entry-guide.js";
-import {
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
 } from "../core/client/src/runtime/screen-runtime.js";
@@ -52,8 +48,7 @@ import { createScreenStorage } from "../core/client/src/runtime/screen-storage.j
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { ShortcutsCard } from "../features/settings/client/shortcuts-section.js";
 import {
-  failGlobalSettingsLoad,
-  hydrateGlobalSettings,
+  hydrateGlobalSettings
 } from "../features/settings/client/global-settings-store.js";
 import { listedObjectiveSummaries, runtimeHydration } from "../features/objectives/client/objectives-state.js";
 import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";

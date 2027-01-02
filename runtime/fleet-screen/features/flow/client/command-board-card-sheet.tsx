@@ -7,7 +7,8 @@ import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
 
 import { heldItemStands, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { criterionSealed, runsWithoutMissions,
+import {
+  criterionSealed, runsWithoutMissions,
   missionTitle,
   type Objective,
   type ObjectiveCriterionProposal,
@@ -37,7 +38,6 @@ import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../obje
 import type { CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import { CommandBoardConversationDrawer } from "./command-board-conversation-drawer.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
-import { CommandBoardPhoneHandoff } from "./command-board-phone-handoff.js";
 import { createFlowPresence } from "./flow-presence.js";
 import {
   criterionFoldKey,
@@ -1792,11 +1792,6 @@ function ObjectiveDetailBody({
       onClose={onClose}
       topbarActions={(
         <>
-          <CommandBoardPhoneHandoff
-            commodoreId={commodoreId}
-            objectiveId={objective.id}
-            server={server}
-          />
           {showWorldShortcut ? (
             <CaptionTipHost label={worldQuestLabel}>
               <button

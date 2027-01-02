@@ -10,9 +10,6 @@ import { BufferAttribute, BufferGeometry, MeshStandardMaterial } from "three";
 
 export type TreeSilhouetteKind = "round" | "pointed";
 
-/** 한 그루의 삼각형 상한. */
-export const TREE_SILHOUETTE_MAX_TRIANGLES = 60;
-
 type Rgb = readonly [number, number, number];
 type Vec3 = readonly [number, number, number];
 

@@ -18,7 +18,7 @@ import {
 } from "../host/antigravity-cache.js";
 import { createQuotaFeature } from "../host/index.js";
 import { handleAntigravityRefresh, handleProviderLogin, handleSpendBudget, handleSummary } from "../host/handlers.js";
-import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import type { LoginPort, SpendBudgetPort } from "../host/handlers.js";
 
 function harness(
@@ -174,17 +174,6 @@ describe("provider order", () => {
     ]);
     expect(sanitizeProviderOrder(undefined)).toEqual([...PROVIDER_ORDER_DEFAULT]);
     expect(sanitizeProviderOrder({ providerOrder: ["codex"] })).toEqual([...PROVIDER_ORDER_DEFAULT]);
-  });
-
-  it("moves a provider one step and leaves the ends alone", () => {
-    expect(shiftProviderOrder(["claude", "anthropic", "codex"], "anthropic", -1)).toEqual([
-      "anthropic",
-      "claude",
-      "codex",
-      "antigravity",
-    ]);
-    expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "claude", -1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
-    expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "antigravity", 1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
   });
 });
 

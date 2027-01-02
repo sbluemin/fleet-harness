@@ -565,7 +565,6 @@
   --quiet-choice-rim: color-mix(in oklab, var(--brass) 70%, var(--surface-rim));
   --quiet-choice-fill: var(--control-tint-fill);
   /* 장식 광(헤일로·외곽 글로우)의 세기 배수 — 다크는 0(광 없음), 라이트는 1(현행 혼합률 그대로). */
-  --quiet-halo-gain: 0;
   /* 장식 기호와 휴면 상태 표기 — 위치가 아니므로 3티어 글자색. */
   --quiet-decor-ink: var(--text-tertiary);
   /* 이니셜 배지·번호 칩 — Theater 정체성은 brass로 칠하지 않는다. 현재 위치는 1px brass 링만 말한다. */
@@ -575,9 +574,6 @@
   --quiet-anchor-active-ink: var(--text-primary);
   --quiet-anchor-ring: var(--brass);
   /* 휴면 재개 버튼 — 표준 컨트롤 면 + brass 글자(1차 행동). */
-  --quiet-resume-rim: var(--surface-rim-strong);
-  --quiet-resume-fill: var(--control-rest);
-  --quiet-resume-ink: var(--brass-ink);
   /* 변경 수 칩(저장소) — 수는 값이라 중립 워시 위 2티어 글자. */
   --quiet-count-fill: var(--control-wash);
   --quiet-count-ink: var(--text-secondary);
@@ -967,16 +963,12 @@
   --role-commodore-ink: oklch(45% 0.115 82);
   --quiet-choice-rim: var(--brass);
   --quiet-choice-fill: var(--brass-glow);
-  --quiet-halo-gain: 1;
   --quiet-decor-ink: var(--brass-ink);
   --quiet-chip-fill: var(--brass-glow);
   --quiet-anchor-ink: var(--brass-bright);
   --quiet-anchor-active-fill: var(--brass);
   --quiet-anchor-active-ink: var(--text-on-brass);
   --quiet-anchor-ring: transparent;
-  --quiet-resume-rim: color-mix(in oklab, var(--brass) 42%, var(--surface-rim));
-  --quiet-resume-fill: color-mix(in oklab, var(--brass) 12%, var(--surface-glass));
-  --quiet-resume-ink: var(--brass-bright);
   --quiet-count-fill: color-mix(in oklch, var(--brass) 28%, transparent);
   --quiet-count-ink: var(--brass-ink);
 
@@ -1227,7 +1219,6 @@
   --gauge-weight-quiet: 100%;
   --gauge-weight-warn: 100%;
   --gauge-weight-critical: 100%;
-  --quiet-halo-gain: 0;
 
   --text-primary: var(--m-text);
   --text-secondary: var(--m-text-nav);
@@ -1393,9 +1384,6 @@
   --quiet-anchor-active-fill: var(--m-inverse);
   --quiet-anchor-active-ink: var(--m-on-inverse);
   --quiet-anchor-ring: transparent;
-  --quiet-resume-rim: var(--m-hairline-strong);
-  --quiet-resume-fill: var(--m-chip);
-  --quiet-resume-ink: var(--m-text);
   --quiet-count-fill: var(--m-chip);
   --quiet-count-ink: var(--m-text-muted);
 
@@ -1765,20 +1753,6 @@ html:focus-visible {
   }
 }
 
-
-@keyframes shortcuts-drop {
-  from {
-    opacity: 0;
-    transform: translateY(-10px) scale(0.98);
-    filter: blur(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-    filter: blur(0);
-  }
-}
-
 @keyframes fleet-pop {
   from {
     opacity: 0;
@@ -1797,27 +1771,6 @@ html:focus-visible {
   }
   50% {
     opacity: 1;
-  }
-}
-
-@keyframes dock-close-arm-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 var(--coral-glow);
-  }
-  50% {
-    box-shadow: 0 0 0 4px transparent;
-  }
-}
-
-@keyframes caret-blink {
-  0%,
-  55% {
-    opacity: 1;
-  }
-  56%,
-  100% {
-    opacity: 0;
   }
 }
 

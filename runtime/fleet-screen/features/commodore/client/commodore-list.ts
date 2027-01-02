@@ -171,11 +171,6 @@ export function useCommodoreList(): readonly ConsoleCommodoreSummary[] {
   return useCommodoreListSelector(selectCommodores);
 }
 
-/** 사령관 한 명의 선물 모자만 읽는다. 목록의 다른 값이 바뀌어도 아바타를 다시 그리지 않는다. */
-export function useCommodoreGiftHat(commodoreId: string | null | undefined): NonNullable<ConsoleCommodoreSummary["world"]>["giftHat"] {
-  return useCommodoreListSelector((bucket) => (commodoreId ? bucket.commodores.find((row) => row.commodoreId === commodoreId)?.world?.giftHat : undefined));
-}
-
 function subscribeSelection(listener: () => void): () => void {
   const offs = [subscribeCommodoreList(listener), subscribeFleet(listener)];
   return () => { for (const off of offs) off(); };
@@ -401,15 +396,6 @@ export function sidebarCommodores(
     ...listed.map((commodore) => byId.get(commodore.commodoreId)!),
     ...orphans.map((commodoreId) => ({ commodoreId, label: fallbackLabel, theaters: [] as readonly CommodoreTheaterSummary[] })),
   ];
-}
-
-/** 모든 기록이 어느 섹션 id 에 들어가는지. 빠지면 그 기록 id 를 돌려준다. */
-export function recordsMissingSection(
-  records: readonly { readonly id: string; readonly commodoreId: string }[],
-  sections: readonly { readonly commodoreId: string }[],
-): readonly string[] {
-  const ids = new Set(sections.map((section) => section.commodoreId));
-  return records.filter((record) => !ids.has(record.commodoreId)).map((record) => record.id);
 }
 
 export function useCommodoreListLoaded(): boolean {

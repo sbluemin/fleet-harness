@@ -37,4 +37,3 @@ export interface JsonRpcResponse {
 
 export type JsonRpcPayload = JsonRpcRequest | readonly JsonRpcRequest[];
 export type JsonRpcResultPayload = JsonRpcResponse | readonly JsonRpcResponse[] | null;
-export type TrackStatus = "queued" | "conn" | "stream" | "done" | "err" | "aborted";

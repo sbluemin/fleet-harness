@@ -1,5 +1,5 @@
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { getServerConsoleState, requestObjectiveKeyboardFocus, revealObjectiveStage, selectNestedBody, setActiveObjective } from "../../../../core/client/src/integration/store.js";
+import { getServerConsoleState, requestObjectiveKeyboardFocus, selectNestedBody, setActiveObjective } from "../../../../core/client/src/integration/store.js";
 import { closeAdmiralRailDrawer } from "../../../admiral/client/admiral-state.js";
 import { serverOfCommodore } from "../../../commodore/client/commodore-list.js";
 import { clearObjectiveDetailReturn } from "../../../commodore/client/commodore-objective-panel-store.js";
@@ -39,7 +39,6 @@ export function openCommanderConversation(commodoreId: string, objectiveId: stri
 /** 검색·알림에서 이미 고른 구성원 본문은 그대로 열고, 목표를 직접 고른 경우만 위에서 루트로 맞춘다. */
 export function focusConversationObjective(objectiveId: string): void {
   closeAdmiralRailDrawer();
-  revealObjectiveStage();
   closeStageView();
   closeConversationSurface();
   setActiveObjective(objectiveId);

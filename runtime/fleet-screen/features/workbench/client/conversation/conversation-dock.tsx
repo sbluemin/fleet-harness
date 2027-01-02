@@ -490,7 +490,6 @@ function LeadRosterFailureBar() {
 
   // 꺼졌거나 끊긴 머신은 흐린 행과 가운데 카드가 이미 말한다.
   if (!failed || !lead.store || (lead.kind !== "local" && lead.dotConnection === "offline")) return null;
-  const store = lead.store;
 
   const info = (
     <>

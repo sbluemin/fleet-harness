@@ -117,12 +117,6 @@ function pressEscape() {
   });
 }
 
-function pointerDown(target: Element) {
-  act(() => {
-    target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
-  });
-}
-
 describe("ConversationProfilePopover", () => {
   it("ConversationProfilePopover portals into Console area popup root, obeys LIFO Escape with AvatarEditor and inline rename, and closes on dismissAllLayers", () => {
     const host = setupHost();
@@ -169,19 +163,6 @@ describe("ConversationProfilePopover", () => {
             insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
             language="en"
             objectiveRecordKinds={[]}
-            onClose={() => {}}
-            toolContext={{
-              language: "en",
-              theme: "dark",
-              theaterId: null,
-              theaterLabel: "",
-              commodoreId: null,
-              capabilities: { writable: true, desktop: false, browser: false },
-              api: {
-                fetch: async () => new Response("{}", { status: 200 }),
-                url: (path: string) => path,
-              },
-            } as unknown as Parameters<typeof ConversationStage>[0]["toolContext"]}
           />
         </FeatureRegistryProvider>
       );

@@ -39,10 +39,6 @@ export const RAINBOW_TEXT = {
   },
 } as const;
 
-export function pickRainbowText(text: RainbowLocalizedText, locale: string | undefined): string {
-  return locale?.toLowerCase().startsWith("en") ? text.en : text.ko;
-}
-
 /**
  * 중앙 광장 주변의 열린 초원 후보지(비가 갠 뒤 60~90m 거리에서 따라가기 좋은 들판).
  * 시냇물·광장 건물·마을 자리를 피한 기본 폴백 좌표다.
@@ -294,11 +290,6 @@ export function markRainbowReached(nowMs: number = Date.now()): RainbowSession |
     reachedAtMs: nowMs,
   };
   return activeSession;
-}
-
-export function resetRainbowSessionForTests(): void {
-  activeSession = null;
-  lastNotifiedKey = null;
 }
 
 export function computeRainbowVisibilityAlpha(session: RainbowSession, nowMs: number): number {

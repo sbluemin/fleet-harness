@@ -6,7 +6,6 @@ import {
   MAX_CUSTOM_MCP_URL,
   MAX_CUSTOM_MCP_VALUE_NAME,
   MAX_CUSTOM_MCP_VALUES,
-  MAX_GLOBAL_PLUGINS,
   MAX_MARKETPLACE_REF,
   MAX_MARKETPLACE_SOURCE,
   MAX_PLUGIN_KEY_LENGTH,
@@ -21,8 +20,6 @@ export const pluginIdSchema = z.string().max(256).refine((value) => {
   const at = value.lastIndexOf("@");
   return at > 0 && segment.test(value.slice(0, at)) && segment.test(value.slice(at + 1));
 });
-/** 전역 설치 목록 — `plugins/global.json`의 `plugins`. 순서를 유지한다. */
-export const globalPluginsSchema = z.array(pluginIdSchema).max(MAX_GLOBAL_PLUGINS);
 
 export const pluginIconQuerySchema = z.object({ pluginId: pluginIdSchema }).strict();
 export const marketplaceIconQuerySchema = z.object({ name: marketplaceNameSchema }).strict();

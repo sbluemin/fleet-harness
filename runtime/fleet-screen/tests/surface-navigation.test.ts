@@ -7,7 +7,7 @@ import type { PaneDescriptor } from "../features/workbench/shared/pane.js";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
 import { createHostCapabilities, createHostPaneTargetPorts } from "../core/client/src/integration/feature-capabilities.js";
 import { landPaneTarget, type PaneTargetBinding } from "../core/client/src/chrome/pane/pane-target.js";
-import { getPaneStoreSnapshot, __resetPaneStoreForTests } from "../core/client/src/chrome/pane/pane-store.js";
+import { getPaneParams, __resetPaneStoreForTests } from "../core/client/src/chrome/pane/pane-store.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { setActiveObjective, applyServerObjectiveRemoved, getServerConsoleState, setServerConsoleState } from "../core/client/src/integration/store.js";
 import { prepareCommodoreRemovalStage } from "../core/client/src/integration/commodore-deletion.js";
@@ -38,49 +38,49 @@ afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConvers
 it("lands SDK and palette targets in the requested Theater with a fresh request id", async () => {
   const unbind = bindConsoleNavigate(() => undefined);
   replaceCommodoreList([{ commodoreId: "owner", label: "owner", theaters: [{ theaterId: "b", label: "b", status: "available" as const }, { theaterId: "a", label: "a", status: "available" as const }], active: false, run: { phase: "off" as const, totals: EMPTY_RUN_TOTALS } }], machine);
-  const pane: PaneDescriptor = { id: "file-doc", role: "detail", mounts: ["rail"], title: () => "File", render: () => null };
-  const bindings: PaneTargetBinding[] = [{ entry: { id: "files", title: "Files", icon: null, panes: [pane.id], handles: { openFile: () => ({ paneId: pane.id }) } }, panes: [pane] }];
+  const pane: PaneDescriptor = { id: "file-doc", role: "primary", render: () => null };
+  const bindings: PaneTargetBinding[] = [{ entry: { id: "files", title: "Files", icon: null, panes: [pane.id] }, panes: [pane] }];
   const host = createHostCapabilities(undefined, { railBindings: bindings });
   openConversationSurface("conversation", { theaterId: "b", commodoreId: "owner" }, machine);
   const conversation = getConversationSurface();
   expect(conversation).not.toBeNull();
   try {
-    const request = { theaterId: "b", path: "src/main.ts", pathKind: "theater-relative" as const, line: 12, column: 3, source: "agent-chat" as const };
-    expect(await host.navigate.openFile(request)).toEqual({ ok: true });
-    const first = getPaneStoreSnapshot().rail[0]!;
+    const address = { theaterId: "b", path: "src/main.ts" };
+    host.rail.open("files", address);
+    const first = getPaneParams(pane.id)!;
     expect(getRailStoreSnapshot().activePanelId).toBe("files");
-    expect(first.params).toMatchObject({ theaterId: "b", path: "src/main.ts", pathKind: "theater-relative", line: "12", column: "3" });
-    expect(await host.navigate.openFile(request)).toEqual({ ok: true });
-    expect(getPaneStoreSnapshot().rail[0]!.params.requestId).not.toBe(first.params.requestId);
+    expect(first).toMatchObject(address);
+    host.rail.open("files", address);
+    expect(getPaneParams(pane.id)!.requestId).not.toBe(first.requestId);
     expect(getConversationSurface()).toBe(conversation);
     expect(readTheaterInboxState()).toBeNull();
     setZoneCommodore("owner");
     expect(landPaneTarget({ paneId: pane.id, theaterId: "a", params: { path: "README.md" } }, createHostPaneTargetPorts(bindings), "files")).toEqual({ ok: true });
-    expect(getPaneStoreSnapshot().rail[0]!.params).toMatchObject({ theaterId: "a", path: "README.md" });
+    expect(getPaneParams(pane.id)).toMatchObject({ theaterId: "a", path: "README.md" });
     expect(getViewedTheaterId()).toBe("a");
     expect(getConversationSurface()).toBeNull();
     expect(readTheaterInboxState()?.focusRequest).toBeNull();
     expect(getRailStoreSnapshot().activePanelId).toBe("files");
     const queries: string[] = [];
-    const results = await searchRailPanels([{ id: "files", title: "Files", fileReferences: true, search: async ({ query }) => {
+    const results = await searchRailPanels([{ id: "files", title: "Files", search: async ({ query }) => {
       queries.push(query);
       return [
         { id: "fuzzy", title: "Other", activate: () => ({ paneId: pane.id }) },
         { id: "exact", title: "main.ts", exact: true, activate: () => ({ paneId: pane.id, theaterId: "b", params: { path: query } }) },
       ];
-    } }], "src/main.ts:12:3", "b", new AbortController().signal);
+    } }], "src/main.ts", "b", new AbortController().signal);
     expect(queries).toEqual(["src/main.ts"]);
     expect(results[0]!.results[0]!.exact).toBe(true);
     const target = await results[0]!.results[0]!.activate();
     expect(target).toBeTruthy();
     landPaneTarget(target!, createHostPaneTargetPorts(bindings), "files");
-    expect(getPaneStoreSnapshot().rail[0]!.params).toMatchObject({ theaterId: "b", path: "src/main.ts", line: "12", column: "3" });
+    expect(getPaneParams(pane.id)).toMatchObject(address);
 
-    const settings = { ...pane, id: "settings", role: "primary" as const };
+    const settings = { ...pane, id: "settings" };
     const settingsHost = createHostCapabilities(undefined, { railBindings: [{ entry: { id: "settings", title: "Settings", icon: null, panes: ["settings"] }, panes: [settings] }] });
     settingsHost.rail.open("settings", { section: "experiments" });
     expect(getSettingsModalSnapshot()).toEqual({ open: true, section: "experiments" });
-    expect(await createHostCapabilities().navigate.openFile(request)).toEqual({ ok: false, reason: "no_handler" });
+    expect(await createHostCapabilities().navigate.openFile({ ...address, pathKind: "theater-relative", source: "agent-chat" })).toEqual({ ok: false, reason: "no_handler" });
     host.consoleState.viewTheater!("a");
     expect(readTheaterInboxState()).toMatchObject({ theaterId: "a", address: { sectionId: "console:settings", pageId: "theaters" } });
     expect(readTheaterInboxState()?.focusRequest).not.toBeNull();

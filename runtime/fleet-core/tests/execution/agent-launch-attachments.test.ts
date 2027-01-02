@@ -1,6 +1,6 @@
 import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import type { AgentOptionsService } from "@fleet-console/infra";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -9,19 +9,12 @@ import { Readable } from "node:stream";
 import type { ObjectiveRecordCreateInput, ObjectiveRecord, ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
 import {
-  composeLaunchPromptWithAttachments,
-  createLaunchAttachmentStore,
-  LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX,
-  LaunchAttachmentError,
-  MAX_LAUNCH_ATTACHMENTS_PER_LAUNCH,
-  MAX_PENDING_LAUNCH_ATTACHMENTS,
-  readLaunchAttachmentBody,
-  resolveLaunchAttachmentNamespaceRoot,
-  sniffLaunchAttachmentImage,
+  createLaunchAttachmentStore, readLaunchAttachmentBody,
+  resolveLaunchAttachmentNamespaceRoot
 } from "../../features/execution/host/agent/launch-attachments.js";
 import { createChatTicketRegistry, type AgentChatTransport } from "../../features/execution/host/agent/chat-transport.js";
 

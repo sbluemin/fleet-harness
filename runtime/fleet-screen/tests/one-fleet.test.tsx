@@ -2,7 +2,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workbench/shared/conversation";
 import { UNIFIED_SIDEBAR_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { createFakeScreenSlots, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
@@ -20,7 +19,6 @@ import { openCommanderConversation } from "../features/objectives/client/command
 import { setGlobalSettingsField } from "../features/settings/client/global-settings-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 import { getConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
-import { openWorkbenchEntry } from "../features/workbench/client/conversation/workbench/workbench-store.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getServerConsoleState } from "../core/client/src/integration/store.js";
 import { findServer } from "../core/client/src/runtime/fleet.js";
@@ -441,7 +439,6 @@ describe("one fleet over several machines (real App)", () => {
     const images = () => root.querySelectorAll(".objectives-commodore-composer img[src^='blob:']").length;
     await openCommodore(BOX);
     await write(BOX, "box words");
-    act(() => { openWorkbenchEntry("browser"); });
     box.holdUploads = true;
     act(() => { attachToCommodoreComposer(commodoreOf(BOX), [png("box.png")], boxServer()); });
     await openGoal(BOX);
@@ -471,8 +468,6 @@ describe("one fleet over several machines (real App)", () => {
     expect(talk()?.textContent?.trim()).toBe("");
     await openCommodore(HOME);
     expect(talk()?.textContent).toBe("home words");
-    const layouts = (machine: Machine) => machine.sent.filter(({ method, path }) => method === "PUT" && path === CONVERSATION_WORKBENCH_API_PATH);
-    expect(layouts(box).some(({ body }) => body.includes(commodoreOf(BOX)))).toBe(true);
     expect(home.sent.some(({ path }) => path.startsWith("/api/v1/agent/attachments"))).toBe(false);
     expect([...home.sent, ...box.sent].some(({ method }) => method === "DELETE")).toBe(false);
     expectNoCrossing(home, box);

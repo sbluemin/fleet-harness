@@ -3,7 +3,7 @@ import { issueTheaterFolderGrant } from "../../../core/client/src/integration/ap
 import { requestTo } from "../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreDeletePreview, CommodoreDeleteResult } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
-import { COMMODORE_ROUTES, type CommodoreCreateInput, type CommodoreCreateResponse, type CommodoreListResponse, type CommodoreTheaterAddInput, type CommodoreTheaterInput, type CommodoreTheaterResponse, type CommodoreWorldInput, type CommodoreWorldResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { COMMODORE_ROUTES, type CommodoreCreateInput, type CommodoreCreateResponse, type CommodoreListResponse, type CommodoreTheaterAddInput, type CommodoreTheaterInput, type CommodoreTheaterResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
 async function post<T>(route: string, body: unknown, signal: AbortSignal | undefined, server: ServerStore | null): Promise<T> {
   const response = await requestTo(server, route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
@@ -21,7 +21,6 @@ export async function addCommodoreTheaterFromPath(commodoreId: string, path: str
   return (await addCommodoreTheater({ commodoreId, folderGrantId, claudeTrustConsent: true }, undefined, server)).theaterId;
 }
 export const removeCommodoreTheater = (input: CommodoreTheaterInput, signal: AbortSignal | undefined, server: ServerStore | null): Promise<CommodoreTheaterResponse> => post(COMMODORE_ROUTES.removeTheater, input, signal, server);
-export const saveCommodoreWorld = (input: CommodoreWorldInput, signal: AbortSignal | undefined, server: ServerStore | null): Promise<CommodoreWorldResponse> => post(COMMODORE_ROUTES.world, input, signal, server);
 
 export function fetchReplyPage(commodoreId: string, before: number | undefined, signal: AbortSignal, server: ServerStore | null) {
   return post<{ entries: readonly CommodoreTranscriptEntry[]; hasMore: boolean }>(

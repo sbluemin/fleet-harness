@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +6,7 @@ import { resolvePathBinary } from "@fleet-console/process";
 import { readFleetCliRelease } from "../../cli/release.js";
 import { stopRunningConsoleBeforeUpdate } from "../../cli/update/stop-console.js";
 import { checkUpdateStatus } from "../../cli/update/check.js";
-import { __installerTestHooks, runFleetUpdate } from "../../cli/update/installer.js";
+import { runFleetUpdate } from "../../cli/update/installer.js";
 import { classifyUpdateInstallation } from "../../features/updates/host/installation.js";
 import type { UpdateCommandIo } from "../../cli/update/dispatcher.js";
 

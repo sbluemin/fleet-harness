@@ -37,7 +37,6 @@ export const BOAT_BOARD_RADIUS = 1.55;
 
 /** 부두 끝 원래 정박 자리(습지 u, v). */
 export const BOAT_MOOR_UV = { u: PIER.u, v: PIER.end + 1.86 } as const;
-export const BOAT_MOOR_LOCAL = local(BOAT_MOOR_UV.u, BOAT_MOOR_UV.v);
 
 /**
  * 정박 시 뱃머리 방향(월드 yaw).

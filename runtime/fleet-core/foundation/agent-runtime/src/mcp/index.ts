@@ -5,7 +5,6 @@ export type {
   JsonRpcResultPayload,
   McpResource,
   McpServerConfig,
-  TrackStatus,
 } from "./types.js";
 export type {
   McpRouterRuntime,
@@ -21,13 +20,8 @@ export type {
   CoreExecutorMcpSession,
   CoreExecutorMcpSessionRequest,
   CreateExecutorSessionManagerDeps,
-  ExecutorMcpRuntimeProvider,
-  ExecutorMcpRuntimeProviderRuntime,
-  ExecutorMcpRouterRuntime,
   ExecutorMcpSession,
   ExecutorMcpSessionRequest,
-  ExecutorPort,
-  ExecutorPortRuntime,
   ExecutorEndpoint,
   ExecutorRuntime,
   ExecutorServerEndpoint,
@@ -46,13 +40,8 @@ export {
   type McpHttpTransport,
 } from "./served/jsonrpc.js";
 export {
-  createExecutorMcpRuntimeProviderRuntime,
-  createExecutorPortRuntime,
   createExecutorSessionManager,
-  executorMcpRuntimeProviderRuntime,
-  executorPortRuntime,
 } from "./served/session-manager.js";
 export {
   assertInternalMcpTokensNotShared,
-  resolveBuiltinExternalMcpServers,
 } from "./served/external-catalog.js";

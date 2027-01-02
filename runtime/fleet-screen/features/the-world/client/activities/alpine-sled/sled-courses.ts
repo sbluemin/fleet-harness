@@ -9,10 +9,8 @@
 
 import {
   ALPINE_CAIRN_S,
-  ALPINE_COLLIDERS,
   ALPINE_ICE_ARCH_S,
   ALPINE_SHELTER_S,
-  ALPINE_SNOWMEN,
   besideTrail,
 } from "../../engine/regions/alpine/alpine-layout.js";
 import {
@@ -119,10 +117,6 @@ export function routesForLaunch(launch: SledLaunchKind): readonly SledRouteMeta[
 
 export function toWorldAlpine(lx: number, lz: number): { readonly x: number; readonly z: number } {
   return { x: ALPINE_CENTER_X + lx, z: ALPINE_CENTER_Z + lz };
-}
-
-export function toLocalAlpine(wx: number, wz: number): { readonly lx: number; readonly lz: number } {
-  return { lx: wx - ALPINE_CENTER_X, lz: wz - ALPINE_CENTER_Z };
 }
 
 /** 출발대 3D 소품과 상호작용 자리(지역 좌표). */
@@ -407,24 +401,3 @@ export const SLED_GATES: readonly SledGateSpec[] = [
   { id: "chute-mid", mode: "chute", at: 28, side: 0, tone: "red" },
   { id: "chute-landing", mode: "chute", at: 49, side: 0, tone: "red" },
 ];
-
-/** 테스트·안전 검증용: 주어진 지역 좌표가 기존 고산 충돌체·눈사람·돌탑과 유지하는 최소 이격(m). */
-export function measureAlpineObstacleClearance(lx: number, lz: number): {
-  readonly minColliderGap: number;
-  readonly minSnowmanGap: number;
-  readonly cairnGap: number;
-} {
-  let minColliderGap = Number.POSITIVE_INFINITY;
-  for (const col of ALPINE_COLLIDERS) {
-    const gap = Math.hypot(lx - col.x, lz - col.z) - col.r;
-    if (gap < minColliderGap) minColliderGap = gap;
-  }
-  let minSnowmanGap = Number.POSITIVE_INFINITY;
-  for (const man of ALPINE_SNOWMEN) {
-    const gap = Math.hypot(lx - man.x, lz - man.z) - 0.62 * man.scale;
-    if (gap < minSnowmanGap) minSnowmanGap = gap;
-  }
-  const cairn = besideTrail(ALPINE_CAIRN_S, -2.9);
-  const cairnGap = Math.hypot(lx - cairn.x, lz - cairn.z) - 1.15;
-  return { minColliderGap, minSnowmanGap, cairnGap };
-}

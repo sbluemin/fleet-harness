@@ -62,19 +62,6 @@ export interface WorkbenchWrite {
 
 export const EMPTY_WORKBENCH_STACK: WorkbenchStack = Object.freeze({ tiles: Object.freeze([]), weights: Object.freeze([]) }) as WorkbenchStack;
 
-export const EMPTY_WORKBENCH_LAYOUT: WorkbenchLayout = Object.freeze({
-  columns: Object.freeze([]) as readonly WorkbenchStack[],
-  columnWeights: Object.freeze([]) as readonly number[],
-  below: EMPTY_WORKBENCH_STACK,
-  splitRatio: null,
-  belowRatio: null,
-  expandedTileId: null,
-});
-
-export function workbenchTiles(layout: WorkbenchLayout): readonly WorkbenchTile[] {
-  return [...layout.columns.flatMap((column) => column.tiles), ...layout.below.tiles];
-}
-
 export function isWorkbenchEmpty(layout: WorkbenchLayout): boolean {
   return layout.columns.length === 0 && layout.below.tiles.length === 0;
 }

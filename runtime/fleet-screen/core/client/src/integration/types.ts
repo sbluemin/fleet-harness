@@ -97,7 +97,7 @@ export interface ObjectiveRecord {
 
 /** Remote listener and public endpoint settings. Auto and Custom modes both carry persisted concrete candidates. */
 export { REMOTE_AUTO_PORT_MIN, REMOTE_AUTO_PORT_MAX, REMOTE_PORT_MIN, REMOTE_PORT_MAX, isWarnableLocalPort, generateRemoteAutoPort, isCommittableRemotePortDraft, isValidRemoteListenAddress, isValidRemoteAdvertisedHost, remoteEffectiveEndpoint, remoteEndpointRequirements, remoteEndpointImpact, buildRemoteEndpointPresentation, remoteAccessStateEquals, isValidRemoteAccessPort, isValidRemoteAccessAcknowledgment, isValidRemoteAccessState, isValidRemoteAccessId, isValidRemoteFingerprint, isValidRemoteTimestamp } from "../../../../features/remote-access/client/contracts.js";
-export type { RemoteAccessPort, RemoteAccessAcknowledgment, RemoteAccessState, RemoteAccessClass, RemoteAccessLinkSummary, RemoteAccessPairedDevice, RemoteAccessInterface, RemoteAccessStatus, RemoteAccessErrorCode, RemoteEndpointRequirement, RemoteEndpointImpact, RemoteForwardRule, RemoteEndpointPresentation, RemoteAccessLink } from "../../../../features/remote-access/client/contracts.js";
+export type { RemoteAccessPort, RemoteAccessAcknowledgment, RemoteAccessState, RemoteAccessClass, RemoteAccessLinkSummary, RemoteAccessPairedDevice, RemoteAccessInterface, RemoteAccessStatus, RemoteEndpointRequirement, RemoteEndpointImpact, RemoteForwardRule, RemoteEndpointPresentation, RemoteAccessLink } from "../../../../features/remote-access/client/contracts.js";
 import type { RemoteAccessState } from "../../../../features/remote-access/client/contracts.js";
 
 export interface GlobalSettingsState {

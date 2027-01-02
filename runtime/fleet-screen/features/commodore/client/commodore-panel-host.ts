@@ -15,8 +15,6 @@ export interface CommodorePanelHost {
   /** `commodoreId`가 없으면 지금 대화하는 사령관의 목표다. */
   readonly openObjective: (objectiveId: string, commodoreId?: string) => void;
   readonly openCommodore: (commodoreId: string) => void;
-  /** 플로우를 여는 길. 없으면 이 화면에서 연다. */
-  readonly openFlow?: ((searchQuery: string) => void) | undefined;
 }
 
 export const CommodorePanelHostContext = createContext<CommodorePanelHost | null>(null);

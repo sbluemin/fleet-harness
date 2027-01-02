@@ -78,7 +78,6 @@ export function createReportMarkerParser<R = string>(
   let markerIndent = "";
   let markerOversized = false;
   let markerSeenCloseBracket = false;
-  let markerSeenCR = false;
 
   // 중도 steer(`input-started`)가 미완성 표식을 갈랐을 때 다음 블록 첫 줄의 잔여 `]]`만 안전 제거
   let interrupted = false;
@@ -116,7 +115,6 @@ export function createReportMarkerParser<R = string>(
     markerIndent = "";
     markerOversized = false;
     markerSeenCloseBracket = false;
-    markerSeenCR = false;
   };
 
   let out: ReportMarkerEvent<R>[] = [];
@@ -180,7 +178,6 @@ export function createReportMarkerParser<R = string>(
           markerAtLineStart = true;
           markerPayload = "";
           markerOversized = true;
-          markerSeenCR = false;
           for (const restCh of tail) processChar(restCh);
           return;
         }
@@ -366,7 +363,6 @@ export function createReportMarkerParser<R = string>(
         markerSeenCloseBracket = false;
         if (markerAtLineStart) {
           markerPhase = "after-close";
-          markerSeenCR = false;
         } else {
           // 문장 중간 인라인 표식 — 표식만 제거하고 앞 공백이 있었다면 뒤 중복 공백을 접는다.
           markerPhase = "none";
@@ -407,7 +403,6 @@ export function createReportMarkerParser<R = string>(
     if (markerPhase === "after-close") {
       if (isHorizSpace(ch)) return;
       if (ch === "\r") {
-        markerSeenCR = true;
         return;
       }
       if (ch === "\n") {
@@ -418,7 +413,6 @@ export function createReportMarkerParser<R = string>(
         markerIndent = "";
         markerAtLineStart = false;
         markerOversized = false;
-        markerSeenCR = false;
         atLineStart = true;
         lineIndent = "";
         const resolved = !oversized ? options.resolveReport?.(payload) : undefined;
@@ -451,7 +445,6 @@ export function createReportMarkerParser<R = string>(
       markerIndent = "";
       markerAtLineStart = false;
       markerOversized = false;
-      markerSeenCR = false;
       if (!hasBody) heldBreaks = "";
       atLineStart = true;
       lineIndent = "";

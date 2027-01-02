@@ -58,6 +58,3 @@ export const BOARD_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const COMMODORES_TOOL_NAMES: ReadonlySet<string> = new Set([COMMODORES_TOOL, LEGACY_COMMODORES_TOOL]);
-
-/** 화면이 읽기 action 낱말을 옮기는 보드 도구. */
-export const BOARD_TOOL_NAMES: ReadonlySet<string> = new Set([...BOARD_WRITE_TOOL_NAMES, ...COMMODORES_TOOL_NAMES]);

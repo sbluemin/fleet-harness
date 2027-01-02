@@ -13,8 +13,6 @@ import type { ObjectivesFeatureDeps } from "../host/deps.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { createDurableJsonStore } from "@fleet-console/infra";
-import { sanitizeDurableConsoleState } from "../host/records/durable-state.js";
 import { createObjectiveStorage } from "../host/storage.js";
 import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER } from "../host/index.js";
 import { boardMemoryEvidence, boardMemorySummary } from "../host/memory-board.js";

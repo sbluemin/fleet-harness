@@ -195,15 +195,6 @@ p.admiral-line-body { margin: 0; }
 .admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
 .admiral-delegation-drill-btn:focus-visible { box-shadow: var(--focus-face); }
 
-.admiral-report-link-group {
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-width: 0;
-  max-width: 100%;
-}
-
 .admiral-report-decide {
   display: inline-flex;
   align-items: center;
@@ -838,61 +829,6 @@ p.admiral-line-body { margin: 0; }
   .admiral-task-head { min-height: 44px; }
   .admiral-task-decide-btn,
   .admiral-task-report-link { min-height: 40px; }
-}
-
-.admiral-operation-hold {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--warn-glow);
-}
-
-.admiral-operation-hold-copy strong {
-  display: block;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  color: var(--warn-ink);
-}
-
-.admiral-operation-hold-copy p {
-  margin-top: 2px;
-  font-size: var(--t-xs);
-  color: var(--text-primary);
-  line-height: 1.45;
-}
-
-.admiral-operation-hold-error {
-  color: var(--coral-ink);
-}
-
-.admiral-operation-advance-btn {
-  align-self: flex-start;
-  min-height: 30px;
-  padding: 4px 12px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--brass);
-  color: var(--text-on-brass);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  cursor: pointer;
-}
-
-.admiral-operation-advance-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
-}
-
-.admiral-operation-advance-btn:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-.admiral-operation-advance-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .admiral-operation-upcoming {
@@ -1668,7 +1604,6 @@ p.admiral-line-body { margin: 0; }
   .admiral-plan-resume:focus-visible,
   .admiral-approval-btn:focus-visible,
   .admiral-recall-dismiss:focus-visible,
-  .admiral-operation-advance-btn:focus-visible,
   .admiral-operation-recall-btn:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;

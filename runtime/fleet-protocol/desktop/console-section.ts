@@ -241,15 +241,11 @@ export {
   UNIFIED_CREATE_ALIAS_MAX,
   UNIFIED_CREATE_REASONS,
   UNIFIED_SIDEBAR_HOME,
-  UNIFIED_SIDEBAR_MAX_FRAME,
   UNIFIED_SIDEBAR_MAX_ROWS,
   UNIFIED_SIDEBAR_MAX_SECTIONS,
   UNIFIED_SIDEBAR_PATH,
-  isConsoleCommodoreCreateResult,
   applyUnifiedSidebarCommand,
-  fitUnifiedSidebarState,
   isUnifiedSidebarLayout,
-  isUnifiedSidebarState,
   projectUnifiedSidebar,
   reconcileUnifiedSidebar,
   seedUnifiedFromSnapshots,
@@ -257,7 +253,6 @@ export {
   withoutUnifiedConsole,
 } from "../features/workbench/shared/fleet-sidebar.js";
 export type {
-  ConsoleCommodoreCreateResult,
   UnifiedCreateReason,
   UnifiedSeedHome,
   UnifiedSeedMachine,
@@ -268,7 +263,6 @@ export type {
   UnifiedSidebarRef,
   UnifiedSidebarRow,
   UnifiedSidebarSection,
-  UnifiedCommodoreLook,
   UnifiedMachineSnapshot,
   UnifiedSidebarState,
 } from "../features/workbench/shared/fleet-sidebar.js";

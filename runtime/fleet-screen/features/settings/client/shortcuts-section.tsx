@@ -1,7 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { formatCompanionShortcutLabel } from "../../companion/shared/shortcut-label.js";
@@ -9,8 +7,7 @@ import { setGlobalSettingsField } from "./global-settings-store.js";
 import { SettingsToggle } from "./preferences-context.js";
 import { Select } from "./select.js";
 import { SettingsModalHeaderAction } from "./settings-door.js";
-import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
-import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
+import { useT } from "../../../core/client/src/i18n/index.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import {
@@ -19,8 +16,6 @@ import {
   chordKeyLabels,
   chordLabel,
   chordsEquivalent,
-  companionDefaultChord,
-  companionShortcutCommandId,
   getShortcutOverrides,
   judgeRecordedChord,
   setShortcutRecording,
@@ -29,7 +24,6 @@ import {
   type ShortcutBindings,
   type ShortcutCommandGroup,
 } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { usableCompanionShortcuts } from "../../../core/client/src/integration/shortcuts.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 
 interface ShortcutRow {
@@ -130,8 +124,6 @@ export function ShortcutsCard({ state, saving }: {
   readonly saving: boolean;
 }) {
   const t = useT();
-  const locale = useConsoleLocale();
-  const registry = useFeatureRegistry();
   const overrides = useShortcutOverrides();
   const [recording, setRecording] = useState<RecordingSlot | null>(null);
   const [notes, setNotes] = useState<Readonly<Record<string, RowNote>>>({});
@@ -139,32 +131,13 @@ export function ShortcutsCard({ state, saving }: {
   const activeSlotRef = useRef<HTMLButtonElement | null>(null);
 
   const rows = useMemo((): readonly ShortcutRow[] => {
-    const core = CORE_SHORTCUT_COMMANDS.map((command): ShortcutRow => ({
+    return CORE_SHORTCUT_COMMANDS.map((command): ShortcutRow => ({
       commandId: command.id,
       group: command.group,
       title: t(command.descriptionKey),
       defaults: command.defaults,
     }));
-    // companion 패널은 플러그인이 선언한다 — 지금 활성인 목표과 무관하게 선언된 전부를 세운다.
-    // 같은 패널 id가 여러 목표 종류에 실려도 한 행이다(같은 명령 id로 저장된다).
-    const seen = new Set<string>();
-    const companions: ShortcutRow[] = [];
-    for (const kind of registry.objectiveRecordKinds) {
-      for (const companion of usableCompanionShortcuts(kind.companions ?? []) as readonly CompanionPanelDescriptor[]) {
-        if (!companion.shortcut) continue;
-        const commandId = companionShortcutCommandId(kind.pluginId, companion.id);
-        if (seen.has(commandId)) continue;
-        seen.add(commandId);
-        companions.push({
-          commandId,
-          group: "companion",
-          title: t("shortcuts.objectiveRecords.toggleCompanion", { title: resolveLocalizedText(companion.title, locale) }),
-          defaults: [companionDefaultChord(companion.shortcut.code)],
-        });
-      }
-    }
-    return [...core, ...companions];
-  }, [locale, registry.objectiveRecordKinds, t]);
+  }, [t]);
 
   const rowById = useMemo(() => new Map(rows.map((row) => [row.commandId, row])), [rows]);
   const chordsOf = (row: ShortcutRow, bindings: ShortcutBindings = overrides) => {
@@ -270,7 +243,6 @@ export function ShortcutsCard({ state, saving }: {
 
   const groups: readonly { readonly group: ShortcutCommandGroup; readonly title: string }[] = [
     { group: "console", title: t("settings.shortcuts.groupConsole") },
-    { group: "companion", title: t("settings.shortcuts.groupCompanion") },
   ];
   const disabled = saving || state === null;
   const setModalHeaderAction = useContext(SettingsModalHeaderAction);

@@ -413,81 +413,8 @@ function ladderRungs(row: ObjectiveLaunchVariantRow): readonly string[] {
   return [...axis, ...offered.filter((id) => !axis.includes(id))];
 }
 
-/**
- * 사다리 위 이 강도의 자리. 트랙을 열지 않고도 몇 번째 단인지 보여야 하는 표식(캔버스 실행 메뉴의
- * 강도 손잡이)이 쓴다. 자동은 0단이다 — 사다리를 쓰지 않는 상태이지 최소 단이 아니다.
- */
-export function effortLadderPosition(row: ObjectiveLaunchVariantRow, effort: string | null): {
-  readonly rung: number;
-  readonly total: number;
-} {
-  const rungs = ladderRungs(row);
-  return { rung: effort === null ? 0 : rungs.indexOf(effort) + 1, total: rungs.length };
-}
-
-/**
- * 게이트가 여는 단들의 이름. 문구가 열리지 않는 단을 약속하지 않게 한다 — max만 내놓는
- * 모델(Codex Luna 계열 등)에서 "MAX"라고 말하면 열었을 때
- * 한 단만 서고, 나머지 하나는 어디 갔는지 물을 자리가 없다.
- *
- * 기준은 트랙이 문을 세우는 기준과 같은 **사다리**다. chips만 세면, 축에만 오른 게이트 단을
- * 실은 카탈로그 행(SDK가 그 형태를 보존한다)에서 토글은 서는데 이름이 빈 문자열이 되어
- * "Show " 같은 빈 aria-label이 남는다. 이름 없는 단은 트랙이 스톱 라벨에 쓰는 것과 같은
- * 폴백(id 대문자)으로 채운다.
- */
-export function gatedEffortNames(row: ObjectiveLaunchVariantRow | null): string {
-  if (!row) return "";
-  const gated = new Set(row.gatedEfforts ?? []);
-  const byId = new Map((row.chips ?? []).map((chip) => [chip.id, chip.label]));
-  return ladderRungs(row)
-    .filter((id) => gated.has(id))
-    .map((id) => byId.get(id) ?? id.toUpperCase())
-    .join("·");
-}
-
 /** 기억해 둔 강도가 이 모델 사다리에 없으면 비운 상태로 떨어진다. */
 export function resolveRowEffort(row: ObjectiveLaunchVariantRow | null, effort: string | null): string | null {
   if (!row || effort === null) return null;
   return row.chips?.some((chip) => chip.id === effort) ? effort : null;
-}
-
-const GAUGE_BAR_WIDTH = 1.5;
-const GAUGE_BAR_PITCH = 2.5;
-const GAUGE_HEIGHT = 8;
-const GAUGE_MIN_BAR = 2;
-
-/**
- * 강도 사다리를 그대로 줄인 계기 표식. 꺾쇠만으로는 이 손잡이가 무엇을 여는지 말하지 못하므로,
- * 오르는 막대로 "단계를 고르는 자리"임을 아이콘 하나로 알린다. 자동은 한 칸도 켜지지 않는다 —
- * 최소 단을 고른 것과 갈려야 한다.
- */
-export function EffortGaugeGlyph({ rung, total }: { readonly rung: number; readonly total: number }) {
-  if (total <= 0) return null;
-  const width = total * GAUGE_BAR_PITCH - (GAUGE_BAR_PITCH - GAUGE_BAR_WIDTH);
-  return (
-    <svg
-      className="objective-launch-variant-effort-gauge"
-      viewBox={`0 0 ${width} ${GAUGE_HEIGHT}`}
-      width={width}
-      height={GAUGE_HEIGHT}
-      aria-hidden="true"
-    >
-      {Array.from({ length: total }, (_unused, index) => {
-        const height = total === 1
-          ? GAUGE_HEIGHT
-          : GAUGE_MIN_BAR + (index * (GAUGE_HEIGHT - GAUGE_MIN_BAR)) / (total - 1);
-        return (
-          <rect
-            key={index}
-            x={index * GAUGE_BAR_PITCH}
-            y={GAUGE_HEIGHT - height}
-            width={GAUGE_BAR_WIDTH}
-            height={height}
-            rx={0.5}
-            data-lit={index < rung ? "true" : undefined}
-          />
-        );
-      })}
-    </svg>
-  );
 }

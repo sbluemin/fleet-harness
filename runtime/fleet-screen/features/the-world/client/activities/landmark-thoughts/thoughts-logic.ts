@@ -1,6 +1,5 @@
 import type { WorldRegionId } from "../../engine/regions/region-contract.js";
 import {
-  LANDMARK_THOUGHTS,
   selectLandmarkThoughtVariant,
   type LandmarkThoughtVariant,
 } from "./thoughts-catalog.js";
@@ -156,8 +155,4 @@ export function recordLandmarkThoughtSpoken(
       [regionId]: { actorId, actorName, variant },
     },
   };
-}
-
-export function getLandmarkThoughtRecordId(regionId: WorldRegionId): `thought:${WorldRegionId}` {
-  return LANDMARK_THOUGHTS[regionId].recordId;
 }

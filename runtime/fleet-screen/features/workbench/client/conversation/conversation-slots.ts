@@ -73,10 +73,6 @@ export function publishConversationStandIn(next: string | null): void {
   for (const listener of standInListeners) listener();
 }
 
-export function getConversationStandIn(): string | null {
-  return standIn;
-}
-
 export function subscribeConversationStandIn(listener: () => void): () => void {
   standInListeners.add(listener);
   return () => { standInListeners.delete(listener); };
@@ -202,27 +198,3 @@ export function useConversationObjectiveRename(): ConversationObjectiveRename | 
 }
 
 // ── 사이드바 행 미리보기 ───────────────────────────────────────────────────
-
-export interface ConversationRowPreview {
-  readonly text: string;
-}
-
-export interface ConversationPreviewSource {
-  readonly subscribe: (listener: () => void) => () => void;
-  /** 행 id 로 미리보기를 찾는다. 같은 값이면 같은 참조를 돌려줘야 한다(useSyncExternalStore). */
-  readonly get: (objectiveId: string) => ConversationRowPreview | null;
-}
-
-const NO_PREVIEW_SOURCE: ConversationPreviewSource = { subscribe: () => () => undefined, get: () => null };
-const previewSource = createConversationSlot(NO_PREVIEW_SOURCE);
-
-/** 미리보기 원천을 둔다(그룹 타임라인 계약이 들어오면 그쪽이 부른다). 돌려준 함수로 걷는다. */
-export function setConversationPreviewSource(source: ConversationPreviewSource): () => void {
-  return previewSource.set(source);
-}
-
-/** 행 하나의 미리보기 — 원천이 없으면 늘 null 이다. 행은 그때 상태 문구를 보인다. */
-export function useConversationRowPreview(objectiveId: string): ConversationRowPreview | null {
-  const source = previewSource.useValue();
-  return useSyncExternalStore(source.subscribe, () => source.get(objectiveId), () => null);
-}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
-import type { ScreenSlots, ServerConnection, SlotValue } from "../../../../slots/index.js";
+import type { ScreenSlots, SlotValue } from "../../../../slots/index.js";
 import type { LayoutPolicyStore, ViewModeSnapshot } from "./layout-policy.js";
 import { getViewModeSnapshot, subscribeViewMode } from "../integration/view-mode-store.js";
 import {
@@ -110,11 +110,6 @@ export function useScreenViewMode(): ViewModeSnapshot {
     layout ? layout.get : getViewModeSnapshot,
     layout ? layout.get : getViewModeSnapshot,
   );
-}
-
-export function useServerStores(): readonly ServerStore[] {
-  const { servers } = useScreenRuntime();
-  return useSlotValue(servers.all);
 }
 
 export function useOptionalServerStores(): readonly ServerStore[] {

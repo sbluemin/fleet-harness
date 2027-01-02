@@ -10,19 +10,17 @@ import {
   GLSL3,
   InstancedMesh,
   Mesh,
-  MeshBasicMaterial,
-  type MeshStandardMaterial,
-  OctahedronGeometry,
+  MeshBasicMaterial, OctahedronGeometry,
   PlaneGeometry,
   RingGeometry,
   ShaderMaterial,
   SphereGeometry,
   SRGBColorSpace,
-  Vector3,
+  Vector3
 } from "three";
 
 import type { WorldWeatherMode } from "../../../shared/world-types.js";
-import { getUnitGeometries, markSharedGeometry } from "../instanced-buckets.js";
+import { markSharedGeometry } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
 import {
   WORLD_MAX_FIREFLIES,

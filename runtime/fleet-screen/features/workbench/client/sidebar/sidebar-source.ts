@@ -24,8 +24,6 @@ export interface SidebarReading {
   readonly createdSectionId?: string;
 }
 
-export type SidebarSource = ReturnType<typeof createSidebarSource>;
-
 export function createSidebarSource(lead: ServerStore) {
   /** 정리는 다른 머신의 명부를 아는 이 컴퓨터의 화면만 한다. */
   const computer = lead.kind === "home";

@@ -16,7 +16,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { normalizeModelPoolSettings, parseModelPoolUpdate, resolveModelPoolSelection } from "../../src/settings/index.js";
 import { buildModelLoadout } from "../../src/fleet/model-loadout.js";
 import { decideModelRoutingBatch, type ModelRoutingBatchOptions } from "../../src/fleet/routing-batch.js";
-import { decideModelRoutingAssignment } from "../../src/fleet/routing-decision.js";
 import { parseCodexUsage } from "../../src/quota/codex.js";
 import { createModelSettingsStore } from "../../src/settings/store.js";
 import { applyClaudeNativeModels, catalogModelIntelligence, findCatalogModel } from "../../src/models.js";
@@ -276,8 +275,11 @@ describe("models settings store", () => {
     });
     expect(offered).toEqual({ c0: first });
     expect(decisions).toMatchObject([{ model: first, via: "route" }, { model: first, via: "rule" }]);
-    expect(decideModelRoutingAssignment({ surface: "agent" }, exposure(99.9)).model).toBe(first);
-    expect(decideModelRoutingAssignment({ surface: "stage" }, exposure(100)).model).toBe(second);
+    // 1순위는 다 쓰기 직전까지 지키고, 다 쓴 뒤에만 2순위로 넘어간다.
+    const pick = async (usedPercent: number) =>
+      (await decideModelRoutingBatch([items[0]!], exposure(usedPercent), { choose: async () => ({ t0: { seat: "c0" } }) }))[0]!.model;
+    expect(await pick(99.9)).toBe(first);
+    expect(await pick(100)).toBe(second);
 
     // 배정 확정 전에 1순위가 리셋되면 직전 판단에서 고른 2순위를 쓰지 않는다.
     let latest = exposure(100);
@@ -291,7 +293,7 @@ describe("models settings store", () => {
     expect(refreshed).toMatchObject([{ model: first, via: "rule" }, { model: first, via: "rule" }]);
   });
 
-  it("migrates high once and keeps a later opt-out through writes, restart, and delegation", () => {
+  it("migrates high once and keeps a later opt-out through writes, restart, and delegation", async () => {
     const dataDir = createDataDir();
     const store = createModelSettingsStore({ filePath: path.join(dataDir, "settings.json") });
     const id = "codex--gpt-6.2-sol";
@@ -325,9 +327,10 @@ describe("models settings store", () => {
       cost: [costPerTaskUsd?.low, costPerTaskUsd?.medium],
       time: [timePerTaskMinutes?.low, timePerTaskMinutes?.medium],
     });
-    // deep의 목표 high도 노출 사다리 안의 medium으로 내려간다. 명시 stage 요청도 같은 규칙이다.
-    expect(decideModelRoutingAssignment({ surface: "agent", requestedModel: "opus" }, exposure).effort).toBe("medium");
-    expect(decideModelRoutingAssignment({ surface: "stage", requestedEffort: "high" }, exposure).effort).toBe("medium");
+    // 난이도가 바라는 high도 노출 사다리 안의 medium으로 내려간다.
+    expect(await decideModelRoutingBatch([{ key: "a", prompt: "Design an API" }], exposure, {
+      choose: async () => ({ t0: { seat: "c0", difficulty: "high" } }),
+    })).toMatchObject([{ model: id, effort: "medium", via: "route" }]);
 
     restarted.write({ models: [{ id, fast: true, efforts: ["low", "medium", "high"] }] });
     expect(buildModelLoadout(resolveModelPoolSelection(restarted.read())).models[0]?.efforts).toEqual(["low", "medium", "high"]);

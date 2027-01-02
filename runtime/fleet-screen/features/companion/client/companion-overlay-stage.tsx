@@ -96,7 +96,6 @@ const CONTEXT_MENU_ACTOR_CLEARANCE_PX = 58;
 
 export function computeSubmenuPosition(params: {
   readonly menuLeft: number;
-  readonly menuTop: number;
   readonly menuWidth: number;
   readonly triggerTop: number;
   readonly submenuWidth: number;
@@ -678,7 +677,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const triggerEl = displayTriggerRef.current;
     return computeSubmenuPosition({
       menuLeft: menu.leftPx,
-      menuTop: menu.topPx,
       menuWidth: Math.max(120, Math.ceil(menuEl?.offsetWidth || CONTEXT_MENU_ESTIMATED_WIDTH_PX)),
       triggerTop: triggerEl && menuEl ? menu.topPx + triggerEl.offsetTop - menuEl.scrollTop : menu.topPx,
       submenuWidth: submenuRef.current?.offsetWidth || SUBMENU_ESTIMATED_WIDTH_PX,

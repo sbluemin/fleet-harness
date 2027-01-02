@@ -295,10 +295,6 @@ export function setActivityAmbientSound(sound: WorldActivityAmbientSound | null)
   }
 }
 
-export function getActiveActivityAmbientSoundId(): string | null {
-  return activityAmbientDesired?.id ?? null;
-}
-
 /** 명소·광장 놀이 공용 경량 효과음(메아리·비눗방울·물수제비·반짝임 등). */
 export function playActivitySfx(kind: WorldActivitySfxKind): void {
   const eng = getAudioEngine();

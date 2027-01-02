@@ -129,22 +129,6 @@ function useHasWorldAttention(deps: TheWorldCoreDeps): boolean {
   return useSyncExternalStore(subscribeAttention, readAttention, readAttention);
 }
 
-function resolveInitialActorId(deps: TheWorldCoreDeps): string | null {
-  const activeObj = deps.getActiveObjectiveId();
-  if (activeObj) {
-    for (const cluster of deps.clusters.get()) {
-      if (cluster.root === activeObj) return `commander:${cluster.root}`;
-      for (const member of cluster.members) {
-        if (!member.pending && member.objectiveId === activeObj) return `member:${member.objectiveId}`;
-      }
-    }
-  }
-  const viewedCmdr = deps.getViewedCommodoreId();
-  if (viewedCmdr) return `commodore:${viewedCmdr}`;
-  const firstCommodore = deps.readCommodores()[0];
-  return firstCommodore ? `commodore:${firstCommodore.commodoreId}` : null;
-}
-
 /**
  * 데스크톱 왼쪽 사이드바 상단(「목표」 행 바로 아래)에 장착되는 「더 월드」 진입 버튼.
  */
@@ -175,10 +159,7 @@ export function PortalDockEntry({
       return;
     }
     deps.closeCommandBoard?.();
-    enterTheWorld({
-      reducedMotion: deps.isReducedMotion(),
-      initialActorId: worldSuspended ? null : resolveInitialActorId(deps),
-    });
+    enterTheWorld({ reducedMotion: deps.isReducedMotion() });
   };
 
   const handleRestWorld = () => {

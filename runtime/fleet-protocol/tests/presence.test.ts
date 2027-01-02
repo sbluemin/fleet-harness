@@ -27,7 +27,6 @@ import {
   supportsDetailedPresence,
 } from "../foundation/presence/contract.js";
 import {
-  createPresenceCursorCoalescer,
   createPresenceDeviceListTracker,
   createPresenceRateLimiter,
   createPresenceSeqTracker,
@@ -198,7 +197,7 @@ test("direction-specific allowlists reject forbidden fields, out-of-range coords
   }).status, "reject", "missing selfId");
 });
 
-test("rate limiter enforces 12/s cursor, 4/s click, 2/s activity and coalescer replaces pending moves with hide", () => {
+test("rate limiter enforces 12/s cursor, 4/s click, 2/s activity", () => {
   assertEqual(PRESENCE_RATE_LIMITS.cursor.maxPerSecond, 12, "cursor cap");
   assertEqual(PRESENCE_RATE_LIMITS.click.maxPerSecond, 4, "click cap");
   assertEqual(PRESENCE_RATE_LIMITS.activity.maxPerSecond, 2, "activity cap");
@@ -224,14 +223,6 @@ test("rate limiter enforces 12/s cursor, 4/s click, 2/s activity and coalescer r
   // Next second window frees quota cleanly.
   assertEqual(limiter.tryConsume("activity", 2_001), true, "activity refills after 1s");
 
-  // Coalescer keeps only latest sample, and visible:false replaces pending move.
-  const coalescer = createPresenceCursorCoalescer();
-  coalescer.push({ v: 1, seq: 1, surface: "flow", target: "board:b1", anchor: "card:c1", point: { u: 0.1, v: 0.1 }, visible: true });
-  coalescer.push({ v: 1, seq: 2, surface: "flow", target: "board:b1", anchor: "card:c1", point: { u: 0.9, v: 0.9 }, visible: true });
-  coalescer.push(createCursorHiddenClientPayload(3, "flow", "board:b1"));
-  const flushed = coalescer.flush();
-  assert(flushed !== null && flushed.visible === false && flushed.seq === 3, "hide replaces pending move");
-  assertEqual(coalescer.hasPending, false, "flush empties coalescer");
 });
 
 test("seq tracker enforces monotonic order and sanitizePresenceDeviceName caps length", () => {

@@ -1,37 +1,8 @@
 import type { ClientTheaterInboxCapability, TheaterInboxAddress } from "../../commodore/shared/theater-inbox.js";
 import type { ReactNode, RefObject } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleTheaterSummary } from "./console-state.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-/**
- * 호스트 크롬에 서는 작은 플러그인 항목(이름은 옛 Command Band 에서 이어진 SDK 계약이다). 대화 중심 화면에서 옛 항목은
- * 사이드바 바닥의 호환 칸에 선다(새 요약은 sidebarFooterEntries). 호스트는 등록 순서대로
- * 세울 뿐이고, 버튼 문법은 플러그인의 책임이다. 사이드바 자리는 가용 폭에 따라 40·32·28px 이며 그 크기를
- * `--command-band-entry-size` 로 알린다 — 버튼 크기를 `var(--command-band-entry-size, 24px)` 로 받으면 어느 자리에도 맞는다.
- * 여러 머리를 그리는 항목은 `--command-band-entry-gap`(기본 4px, 최저 -14px)을 이웃 머리 사이 간격으로 받는다.
- * 음수는 겹침이므로 gap 대신 음수 margin으로 적용하고, hover·focus 머리는 앞으로 세운다. 크기·간격은 선택적 CSS 계약이다.
- */
-export interface CommandBandEntryDescriptor {
-  readonly id: string;
-  readonly render: () => ReactNode;
-}
-
-
-/** 사이드바 바닥의 호환 칸에 서는 플러그인 요약. 호스트는 순서와 가용 폭을 소유한다. 본문은 플러그인이 그리며,
- * null 을 그리면 자리를 차지하지 않는다. */
-export interface SidebarFooterEntryContext {
-  /** 바닥 칸의 닻. 팝업 기하는 이 명시적 닻을 쓰고 버튼 포커스는 플러그인이 소유한다. */
-  readonly popoverAnchorRef: RefObject<HTMLElement | null>;
-}
-
-export interface SidebarFooterEntryDescriptor {
-  readonly id: string;
-  /** fill은 남은 폭을 채우고 compact에서도 남는다. 생략한 항목은 기존 내용 폭·숨김 규칙을 따른다. */
-  readonly layout?: "fill";
-  readonly render: (context: SidebarFooterEntryContext) => ReactNode;
-}
-
 /** 왼쪽 사이드바 상단 탐색 묶음의 진입 항목. */
 export interface SidebarTopEntryContext {
   readonly compact: boolean;
@@ -84,25 +55,9 @@ export interface PersistentComponentDescriptor {
 }
 
 
-export interface ObjectiveCaptionContributionContext {
-  readonly objectiveRecord: ObjectiveRecord;
-  readonly language: "en" | "ko";
-  /** 캔버스 캡션(넓은 칩)인지 사이드바 칩(12px 표식)인지. */
-  readonly surface: "caption" | "chip";
-}
-
-
-export interface ObjectiveCaptionContribution {
-  readonly id: string;
-  readonly render: (context: ObjectiveCaptionContributionContext) => ReactNode;
-}
-
-
 /** 사이드바가 보여 주는 Theater와 화면 언어. 모든 등록 Theater는 동등하게 사용할 수 있다. */
 export interface TheaterContributionContext {
   readonly theater: ConsoleTheaterSummary;
-  /** @deprecated Mount는 없다. 등록된 모든 Theater에 대해 true이다. */
-  readonly active: boolean;
   readonly language: "en" | "ko";
   /**
    * The host's Theater Inbox, scoped to the contributing plugin: `open` takes this plugin's own section id (the `id`

@@ -31,8 +31,6 @@ export const PRESENCE_EVENTS = {
   click: "presence:click",
 } as const;
 
-export type PresenceEventName = (typeof PRESENCE_EVENTS)[keyof typeof PRESENCE_EVENTS];
-
 export const PRESENCE_DEVICE_KINDS = ["desktop", "browser", "ios", "android"] as const;
 export type PresenceDeviceKind = (typeof PRESENCE_DEVICE_KINDS)[number];
 
@@ -49,8 +47,6 @@ export type PresenceConversationScope = "commander" | "group";
 
 export const PRESENCE_DEVICE_NAME_MAX_LENGTH = 48;
 export const PRESENCE_OPAQUE_ID_MAX_LENGTH = 128;
-export const PRESENCE_PROFILE_KEY_MIN_LENGTH = 8;
-export const PRESENCE_PROFILE_KEY_MAX_LENGTH = 64;
 export const PRESENCE_MAX_DEVICES_PER_LIST = 256;
 
 export const PRESENCE_RATE_LIMITS = {

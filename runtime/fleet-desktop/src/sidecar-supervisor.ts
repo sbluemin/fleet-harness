@@ -513,7 +513,7 @@ export class SidecarSupervisor {
    * still held and identity is proven again. A lock that cannot be read counts as held.
    */
   private async stopRequested(target: StopTarget, provenStart: number | null | Promise<number | null>): Promise<ConsoleStopLadderResult> {
-    const { pid, lock } = target;
+    const { pid } = target;
     const own = this.child !== null && this.child.pid === pid ? this.child : null;
     if (own) this.stoppingChild = own;
     try {

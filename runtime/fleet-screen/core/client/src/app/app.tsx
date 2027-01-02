@@ -1,11 +1,10 @@
 import { WindowChatContext } from "./window-chat-context.js";
-import { getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
+import { useViewedTheaterId } from "../integration/viewed-theater.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
-import { getConversationMachine } from "../runtime/conversation-machine.js";
 import { getFleetMachines } from "../runtime/fleet.js";
 import { useMachine } from "../runtime/machine-scope.js";
 import { useShownMachineLabel } from "../runtime/machine-label.js";
@@ -24,13 +23,11 @@ import { openCommandBoard, toggleCommandBoard } from "../../../../features/flow/
 import { WhatsNewModal } from "../../../../features/updates/client/whatsnew-modal.js";
 import { FleetAtAGlanceHost } from "../../../../features/onboarding/client/fleet-at-a-glance.js";
 import { FeatureCardsHost } from "../../../../features/onboarding/client/feature-cards.js";
-import { FloatingWidgetLayer } from "../integration/floating-widget-layer.js";
 import { PersistentPluginComponents } from "../integration/persistent-components.js";
 import { ComputerScreenShareProvider } from "../../../../features/computer-use/client/computer-screen-share.js";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
-import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { applyExternalExperiments, applyExternalMotion, ensureDisplaySettingsLoaded, getDisplaySettingsOwnerServer, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
@@ -39,7 +36,7 @@ import { createHostCapabilities } from "../integration/feature-capabilities.js";
 import { bindConsoleNavigate, notifyConsoleLocationChanged } from "../integration/console-location.js";
 import type { PaletteSearchPanel } from "../integration/objective-search.js";
 import { isDesktopPaletteRailBinding, isSearchOnlyEntry, useDesktopRailEntries, useRailEntries } from "../chrome/pane/pane-registry.js";
-import { useFeatureRegistry, useExpandedSurfaceDescriptors } from "../integration/feature-registry.js";
+import { useFeatureRegistry } from "../integration/feature-registry.js";
 import { SettingsRouteAdapter } from "../../../../features/settings/client/settings-route-adapter.js";
 import { syncSettingsSearchPlugins } from "../../../../features/settings/client/settings-pane.js";
 import { commodoreAliasEditor } from "../integration/commodore-identity.js";
@@ -62,7 +59,6 @@ import {
   setObjectiveRecordsViewActive,
 } from "../integration/store.js";
 import { commodoreListLoaded, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { theaterLabelOf } from "../../../../features/commodore/client/theater-owner.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { setDeviceLocale } from "../i18n/index.js";
 import { abortReleaseNotesFetch, requestReleaseNotes } from "../../../../features/updates/client/whatsnew.js";
@@ -167,7 +163,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   const updateProgress = useUpdateProgress(lead);
   const location = useLocation();
   const registry = useFeatureRegistry();
-  const surfaceDescriptors = useExpandedSurfaceDescriptors();
   const displaySettings = useDeviceDisplaySettingsStore();
   const slots = useOptionalScreenSlots();
   // 표시 설정과 실험은 이 기기의 콘솔이 가진다. 휴대폰처럼 없으면 대표의 것이다.
@@ -258,7 +253,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   useEffect(() => { syncSettingsSearchPlugins(registry.providers); }, [registry.providers]);
   const paletteRailPanels = useMemo<readonly PaletteSearchPanel[]>(
     () => paletteBindings
-      // 페인을 세우지 않는 엔트리도 찾을 것을 가질 수 있다 — 확대 표면을 여는 기여가 그렇다.
       // 모바일 전용 패널(사령관·목표 등 `mobile.desktop === false`)은 검색 전용이 아닌 한 데스크톱 팔레트에서 뺀다.
       .filter(isDesktopPaletteRailBinding)
       .map((binding) => {
@@ -269,10 +263,8 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
         return {
           id: binding.entry.id,
           searchOnly: isSearchOnlyEntry(binding),
-          fileReferences: binding.entry.handles?.openFile !== undefined,
           icon: binding.entry.icon,
           title: binding.entry.title,
-          ...(binding.entry.surfaceId === undefined ? {} : { surfaceId: binding.entry.surfaceId }),
           ...(providers.length === 0
             ? {}
             : {
@@ -285,17 +277,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
       }),
     [paletteBindings],
   );
-
-  // 확대 표면의 닫힘 통보는 콘솔 수명에 묶는다. 표면 레이어는 /objectives 라우트에만
-  // 서지만 스토어와 surfaces 능력은 어느 화면에서든 살아 있다 — 레이어에 묶어 두면
-  // 설정 화면에서 닫힌 페인의 onClose가 조용히 건너뛰어지고, 플러그인은 자기가 아직
-  // 열려 있다고 믿은 채로 남는다.
-  useEffect(() => {
-    bindExpandedSurfaceCloseNotifier((closed) => {
-      surfaceDescriptors.get(closed.surfaceId)?.onClose?.(closed);
-    });
-    return () => bindExpandedSurfaceCloseNotifier(() => undefined);
-  }, [surfaceDescriptors]);
 
   useEffect(() => {
     setObjectiveRecordsViewActive(objectiveRecordsViewVisible);
@@ -379,34 +360,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
       openTaskforce: () => {
         if (!objectiveRecordsViewVisibleRef.current) navigate("/objectives");
         requestTaskforceCreate();
-        return true;
-      },
-      toggleRailSurface: (entryId: string) => {
-        const outcome = resolvePanelShortcut();
-        const entry = railBindings.find((binding) => binding.entry.id === entryId)?.entry;
-        if (outcome === "suppress" || entry === undefined) return false;
-        if (getViewedTheaterId() === null) {
-          // fleet 범위는 Theater 없이도 선다 — 아래 공통 activate 경로로 떨어진다.
-          if (entry.scope !== "fleet" || entry.activate === undefined) return false;
-        }
-        if (outcome === "reveal") navigate("/objectives");
-        if (entry.activate) {
-          const capabilities = createHostCapabilities(undefined, { railBindings, server: getConversationMachine() });
-          entry.activate({
-            theaterId: getViewedTheaterId(),
-            pathContext: { kind: "root", relPath: null, label: theaterLabelOf(null, getViewedTheaterId()) },
-            api: capabilities.api,
-            surfaces: capabilities.surfaces,
-            rail: capabilities.rail,
-            language: consoleLocale,
-            theme: getChromeState().activeTheme,
-          });
-          return true;
-        }
-        const surfaceId = entry.surfaceId;
-        if (surfaceId === undefined) return false;
-        if (outcome === "apply" && getExpandedSurfaceState().instances.some((instance) => instance.surfaceId === surfaceId)) closeExpandedSurfacesOf(surfaceId);
-        else openExpandedSurface({ surfaceId });
         return true;
       },
       canUndoLastClose,
@@ -515,7 +468,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
             {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
             <PersistentPluginComponents />
             <ApprovalHost suppressPassivePopups={theWorldActive || onDesk} />
-            {!mobileLayout && <FloatingWidgetLayer />}
             {lead && <UpdateCurtain store={lead} />}
             {mobileLayout ? null : shellBars}
             {(() => {
@@ -528,7 +480,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
                     isKnownMobileRoute ? (
                       <MobileRouteStage
                         isSettings={isSettingsRoute}
-                        objectives={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={null} />}
+                        objectives={<ObjectiveRecords aliasEditor={commodoreAliasEditor} onArchived={enqueueArchive} deletionToast={null} />}
                         settings={<MobileSettingsPage />}
                       />
                     ) : (
@@ -537,7 +489,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
                   ) : (
                     <Routes>
                       <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                      <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
+                      <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
                       <Route path={SCREEN_ROUTE_PATHS.settings} element={<SettingsRouteAdapter />} />
                       <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
                     </Routes>
@@ -553,7 +505,6 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
             <ObjectiveSearch
               state={state}
               railPanels={paletteRailPanels}
-              plugins={registry.providers}
               theaterSections={registry.theaterInboxSections}
               onArchived={enqueueArchive}
               canUndoLastClose={canUndoLastClose}

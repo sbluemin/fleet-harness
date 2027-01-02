@@ -20,11 +20,6 @@ export interface ConsoleControlHost {
   /** capture 전인 유휴 채팅의 프리셋. 자식이 없으면 저장 좌표만 바꾸고, 자식이 있으면 기존 소유 검사를 적용한다. */
   setUnstartedPreset?(objectiveId: string, input: { readonly model: string; readonly effort: string | null }): Promise<ConsoleCoordinatesResult>;
   /**
-   * @deprecated Console이 띄우는 Claude 세션은 사람에게 묻는 도구(`AskUserQuestion`)를 늘 빼므로 정할 정책이 없다.
-   * 호스트는 이 메서드를 제공하지 않는다 — 옛 플러그인의 `?.()` 호출은 아무 일도 하지 않는다.
-   */
-  setUserQuestions?(objectiveId: string, policy: "blocked" | "default"): void;
-  /**
    * 떠 있는 채팅 세션의 모델·강도를 바꾼다 — 채팅 화면의 모델 메뉴와 같은 후보·같은 검증을 지난다. 턴이 도는 중이면 그 턴이 닫히는
    * 경계로 미루고(`scheduled`), 지금 실행값을 다시 고르면 예약을 거둔다. 이 플러그인이 띄운 Objective(또는 그 자식)만 받는다 —
    * 아니면 `forbidden`. `effort` 는 런치 어휘이며 null 은 모델 기본이다. 자식이 없으면 저장 좌표만 바꾸고 다음 기동에 적용한다. 터미널은 `chat_not_active` 다.

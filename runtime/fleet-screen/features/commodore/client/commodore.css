@@ -11,7 +11,6 @@
   --commodore-radius-tile-market: 9px;
   --commodore-radius-tile-card: 10px;
   --commodore-radius-tile-detail: 12px;
-  --commodore-radius-tile-hero: 14px;
 }
 
 /* 보드 공용 부품에서 값 그대로 복사한 사령관의 버튼·메뉴 보조 스타일. */
@@ -51,7 +50,6 @@
 .objectives-glyph:hover { color: var(--brass-ink); border-color: var(--hairline-strong); }
 .objectives-glyph:focus-visible { box-shadow: var(--focus-face); }
 .objectives-glyph svg { width: 14px; height: 14px; }
-.objectives-row.is-on .objectives-row-ic { color: var(--brass-ink); }
 .objectives-row-ic { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--text-tertiary); }
 .objectives-row-ic svg { width: 17px; height: 17px; }
 .objectives-row-ic.objectives-plus { color: var(--brass-ink); line-height: 1; }
@@ -71,28 +69,10 @@
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
 }
 .objectives-menu::-webkit-scrollbar { display: none; }
-.objectives-menu-item { display: flex; align-items: center; gap: var(--popover-row-gap); width: 100%; min-height: var(--popover-row); padding: 0 var(--popover-row-inline); border: 0; border-radius: var(--popover-row-radius); background: transparent; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--popover-font-size); font-weight: var(--weight-regular); text-align: left; cursor: pointer; transition: background var(--duration-fast); line-height: var(--popover-line-height); letter-spacing: 0; }
-.objectives-menu-item:hover { background: var(--wash-hover); }
-.objectives-menu-item:focus-visible { box-shadow: none; background: var(--wash-hover); }
-.objectives-menu-item.is-active { background: var(--wash-selected); }
-.objectives-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.objectives-menu-chev { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--text-tertiary); }
-.objectives-menu-chev svg { width: 10px; height: 10px; }
-.objectives-menu-item .objectives-menu-label { padding-left: 4px; }
-.objectives-members .objectives-mission-add > .objectives-plus { width: 28px; }
-.objectives-menu-hint { font-size: var(--t-sm); color: var(--text-secondary); letter-spacing: 0; text-transform: none; font-family: var(--font-ui); }
-.objectives-proposal-acts .objectives-btn.is-approve { color: var(--positive); }
-.objectives-proposal-acts .objectives-btn.is-reject:hover { border-color: var(--coral); color: var(--coral); }
-.objectives-proposal-acts .objectives-btn.is-note[aria-expanded="true"] { border-color: var(--brass); color: var(--brass-ink); }
 @media (forced-colors: active) {
 .objectives-btn { border-color: ButtonBorder; }
 }
 .objectives-result-row > .objectives-row-ic { margin-top: 1px; }
-.objectives-asks { flex: none; display: flex; flex-direction: column; gap: var(--space-3); }
-.objectives-menu-head { display: grid; gap: 2px; margin: 0 0 4px; padding: 8px 12px; border-bottom: 1px solid var(--popover-divider); font-size: var(--t-sm); line-height: 1.45; color: var(--text-secondary); }
-.objectives-menu-head b { color: var(--text-primary); font-weight: var(--weight-medium); }
-.objectives-menu-item:disabled { cursor: default; opacity: var(--control-disabled-opacity, 0.45); }
-.objectives-menu-item:disabled:hover { background: transparent; color: var(--text-secondary); }
 .objectives-composer-panel-head .objectives-glyph { border-color: transparent; }
 .objectives-composer-panel-foot .objectives-btn { flex: none; }
 
@@ -138,11 +118,6 @@
    시트에서 연 메뉴는 호스트 스크림(z-index 90) 위에 선다. */
 .objectives-commodore-inbox { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .objectives-commodore-inbox-glyph { width: 14px; height: 14px; color: var(--text-secondary); }
-/* 기록 칸 머리의 작은 띠 — 누적(세션·비용)과 기록 비우기. 옛 시트의 목록 바닥·머리에 있던 것이다. */
-.objectives-commodore-toolbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px 0 28px; }
-.objectives-commodore-inbox.is-compact .objectives-commodore-toolbar { padding-left: 20px; }
-.objectives-commodore-totals { min-width: 0; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-2xs); font-variant-numeric: tabular-nums; }
-
 
 /* 설정 — Console 설정과 같은 줄(SettingsRow·SettingsToggle). 시트 안에서는 형제 사이 hairline 과 위아래 숨구멍을 같은 값으로.
    이 칸의 선은 행 구분선(.fc-settings-row + .fc-settings-row)과 같은 color-mix 한 곳이다. */
@@ -170,11 +145,8 @@
 .objectives-commodore-inbox.is-compact .objectives-commodore-body { padding-inline: 20px; }
 /* 기록 밖의 칸(루틴·설정)과 대화 중심 화면의 사이드바 칸은 호스트 오른쪽 패널 틀의 읽기 열에 선다 — 폭·여백·스크롤은 틀이 진다.
    여기서 다시 880 열·좌우 여백·자체 스크롤을 세우면 넓은 패널에서 본문만 머리 축을 벗어나 왼쪽에 붙는다. */
-.objectives-commodore-inbox > .objectives-commodore-body,
-.objectives-commodore-conversation-tab.objectives-commodore-body { flex: none; overflow: visible; padding: 0; grid-template-columns: minmax(0, 1fr); }
-.objectives-commodore-inbox:has(> .objectives-commodore-body) > :is(.objectives-commodore-retry, .objectives-commodore-failure),
-.objectives-commodore-conversation-tab .objectives-commodore-failure { margin-inline: 0; }
-.objectives-commodore-empty { margin: 0; padding: 24px 4px; color: var(--text-tertiary); font-size: var(--t-sm); line-height: 1.6; text-align: center; }
+.objectives-commodore-inbox > .objectives-commodore-body { flex: none; overflow: visible; padding: 0; grid-template-columns: minmax(0, 1fr); }
+.objectives-commodore-inbox:has(> .objectives-commodore-body) > :is(.objectives-commodore-retry, .objectives-commodore-failure) { margin-inline: 0; }
 
 /* 사령관의 Markdown — 공용 렌더러의 코드·표는 가로로 흐르는 상자다. 서랍 안에서는 줄을 바꾼다. */
 /* 공용 본문의 읽기 폭(78ch) 대신 기록 칸 폭을 따른다 — 구분선·도구 줄과 같은 오른쪽 끝에서 줄을 바꾼다. */
@@ -186,13 +158,12 @@
 /* 서랍의 표는 가로로 흐르지 않으므로(넘치면 잘린다) 공용 머리칸의 한 줄 고정을 풀어 칸 안에서 줄을 바꾼다. */
 .objectives-commodore-inbox .markdown-body table:not(.openui-table) th { white-space: normal; }
 .objectives-commodore-inbox :is(.openui-frame, .openui-table-frame, .openui-compare) { max-inline-size: 100%; overflow-x: auto; overflow-y: clip; }
-.objectives-commodore-older { justify-self: center; }
 
 .objectives-commodore-section { display: grid; gap: 8px; }
 .objectives-commodore-section + .objectives-commodore-section:not(.objectives-commodore-panel-section) { border-top: 1px solid var(--surface-rim); padding-top: 14px; }
 .objectives-commodore-section-title { margin: 0; color: var(--text-secondary); font-size: var(--t-sm); font-weight: var(--weight-medium); }
 /* 사령관 패널의 상위 섹션만 설정 탭 문법을 공유한다. 기억 갈래·상세 h4는 기존 작은 제목을 유지한다. */
-.objectives-commodore-inbox, .objectives-commodore-conversation-tab, .objectives-commodore-settings {
+.objectives-commodore-inbox, .objectives-commodore-settings {
   --commodore-settings-line: color-mix(in oklch, var(--surface-rim) 55%, transparent);
 }
 .objectives-commodore-panel-title,
@@ -202,10 +173,8 @@
 }
 .objectives-commodore-panel-section { display: grid; min-width: 0; gap: 8px; padding-block: 18px; }
 /* 사이드바 칸 본문 맨 첫 섹션 — 이름 머리와 첫 머리 사이만 붙인다. 「루틴」 머리 아래 두 번째 섹션은 그대로 둔다. */
-.objectives-commodore-conversation-tab > .objectives-commodore-panel-section:first-child { padding-top: 0; }
 .objectives-commodore-panel-section + .objectives-commodore-panel-section { border-top: 1px solid var(--commodore-settings-line); }
 .objectives-commodore-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
-.objectives-commodore-panel-meta { flex: none; color: var(--text-tertiary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
 .objectives-commodore-description-preview {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; width: 100%; margin: 0; padding: 0;
   border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); line-height: 1.55; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text;
@@ -359,66 +328,6 @@
   min-width: 0;
   max-width: 100%;
 }
-.objectives-commodore-ref-divider {
-  grid-column: 1 / -1;
-  height: 1px;
-  margin: 4px 10px;
-  background: var(--popover-divider);
-}
-.objectives-commodore-ref-commodore-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
-.objectives-commodore-ref-theaters {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-}
-.objectives-commodore-ref-objective-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.objectives-commodore-ref-objective-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--weight-regular);
-  color: color-mix(in oklab, var(--text-secondary) 55%, var(--text-tertiary));
-  transition: color var(--duration-slow) var(--ease-soft);
-}
-.objectives-commodore-ref-row-objective:not(.is-dim):is(:hover, .is-active) .objectives-commodore-ref-objective-title {
-  color: var(--text-primary);
-  transition-duration: var(--duration-base);
-}
-.objectives-commodore-ref-row-objective:not(.is-dim):is(:hover, .is-active) .objectives-commodore-ref-progress .side-bar-cluster-row-fraction {
-  color: color-mix(in oklch, var(--text-primary) 35%, var(--text-secondary));
-  transition-duration: var(--duration-base);
-}
-.objectives-commodore-ref-row-objective:not(.is-dim):is(:hover, .is-active) .objectives-commodore-ref-progress .side-bar-cluster-row-ring-track {
-  stroke: color-mix(in oklch, var(--text-primary) 24%, transparent);
-  transition-duration: var(--duration-base);
-}
-.objectives-commodore-ref-row-objective:not(.is-dim):is(:hover, .is-active) .objectives-commodore-ref-progress .side-bar-cluster-row-ring-arc {
-  stroke: var(--text-primary);
-  transition-duration: var(--duration-base), var(--duration-slow);
-}
-.objectives-commodore-ref-row-objective:not(.is-dim):is(:hover, .is-active) .objectives-commodore-ref-progress .side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
-  stroke: var(--positive-ink);
-}
 .objectives-commodore-ref-taken {
   display: inline-flex;
   align-items: center;
@@ -432,10 +341,6 @@
   height: 12px;
   flex: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .objectives-commodore-ref-objective-title { transition: none; }
-}
-.objectives-commodore-ref-note { grid-column: 1 / -1; margin: 0; padding: 6px 12px; color: var(--warn-ink); font-size: var(--t-xs); }
 
 /* 자율 운영 중 결정 요청 머리의 「사령관이 답하는 중」 — 사이드바 줄 메모와 같은 brass 잉크. */
 /* 「사령관이 답하는 중」 — 맡은 이를 말할 뿐 사람의 차례가 아니라 무채색. */
@@ -943,8 +848,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-theaters-missing { flex: none; color: var(--text-tertiary); font-size: var(--t-2xs); }
 /* 해제 확인 상태에서는 행 이름이 줄 첫머리에 남고, 확인 문구와 단추 묶음이 그 아래 줄로 내려간다. */
 .commodore-theaters-list li.is-confirming { flex-wrap: wrap; }
-.commodore-theaters-confirm { flex: 1 1 100%; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.commodore-theaters-confirm > span:first-child { flex: 1; min-width: 0; }
 .commodore-theaters-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px; border-radius: var(--commodore-radius-row); color: var(--brass-ink); background: none; border: 0; font: inherit; font-size: var(--t-sm); text-align: start; cursor: pointer; }
 .commodore-theaters-add:hover:not(:disabled) { background: var(--wash-hover); }
 .commodore-theaters-add:focus-visible { box-shadow: var(--focus-face); }
@@ -991,21 +894,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 
 /* ── 사령관 플러그인 — 설정 칸 목록(Theater 목록과 같은 줄 문법)과 추가 팔레트, 플러그인 관리 창 「마켓플레이스」 ──
    색은 채널 규칙을 따른다: 상태(받는 중·실패·설치함·꺼짐)만 signal 잉크, 추가·선택·포커스는 brass, 마켓플레이스·플러그인에 정체성 색을 입히지 않는다. */
-.commodore-plugins-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.commodore-plugins-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; min-width: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
-.commodore-plugins-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
-.commodore-plugins-at { margin-left: 6px; color: var(--text-tertiary); font-family: var(--font-code); font-size: var(--t-2xs); }
-.commodore-plugins-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.commodore-plugins-list .commodore-plugins-meta { grid-column: 2 / -1; }
 /* 행 자체가 메뉴의 손잡이다(클릭·키보드·우클릭). 메뉴가 가리키는 행은 brass 빛으로 위치를 말한다. */
-.commodore-plugins-list > li { margin: 0 -6px; padding: 3px 6px; border-radius: var(--radius-xs); cursor: pointer; user-select: none; -webkit-touch-callout: none; }
-.commodore-plugins-list > li:hover { background: color-mix(in oklch, var(--ink-spectral) 8%, transparent); }
-.commodore-plugins-list > li:focus-visible { box-shadow: var(--focus-face); }
-.commodore-plugins-list > li.is-target { background: var(--brass-glow); }
-.commodore-plugins-version { color: var(--text-tertiary); font-family: var(--font-code); font-size: var(--t-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.commodore-plugins-list .commodore-plugins-meta { min-height: 18px; }
-@media (prefers-reduced-motion: no-preference) { .commodore-plugins-list > li { transition: background-color 120ms ease; } }
-.commodore-plugins-menu-version { color: var(--text-tertiary); font-family: var(--font-code); font-size: var(--t-2xs); overflow-wrap: anywhere; text-align: right; }
 .commodore-plugins-update-trust { display: grid; gap: 8px; padding: 6px 10px 8px; color: var(--text-secondary); font-size: var(--t-xs); }
 .commodore-plugins-update-trust p, .commodore-plugins-update-trust ul { margin: 0; }
 .commodore-plugins-update-trust ul { display: grid; gap: 8px; padding: 0; list-style: none; }
@@ -1017,11 +906,8 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-plugins-inline { grid-column: 2 / -1; display: grid; gap: 6px; padding-top: 4px; user-select: text; }
 .commodore-plugins-inline > .commodore-plugins-field { width: 100%; }
 .commodore-plugins-inline-actions { display: flex; justify-content: flex-end; gap: 12px; }
-.commodore-plugins-meta .commodore-plugins-text.is-meta { padding: 0; font-size: var(--t-2xs); }
 .commodore-plugins-inline-hint { margin: 0; color: var(--text-tertiary); font-size: var(--t-2xs); }
 .commodore-plugins-text.is-go { color: var(--brass-ink); }
-.commodore-plugins-comp { padding: 0 7px; border: 1px solid var(--surface-rim); border-radius: var(--radius-pill); color: var(--text-secondary); font-size: var(--t-2xs); font-weight: var(--weight-regular); line-height: 1.6; white-space: nowrap; }
-.commodore-plugins-comp.is-mcp { border-color: color-mix(in oklch, var(--settings-accent) 45%, transparent); background: color-mix(in oklch, var(--settings-accent) 14%, transparent); color: var(--text-primary); }
 .commodore-plugins-state { color: var(--text-tertiary); font-size: var(--t-2xs); }
 .commodore-plugins-state.is-syncing { color: var(--aurora-ink); }
 /* 받는 중 고리 — 상태 글자 앞의 작은 회전 고리. 글자의 aurora 잉크를 그대로 물려받아 새 토큰을 열지 않는다. */
@@ -1055,7 +941,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 @keyframes commodore-tile-in { from { opacity: 0; } }
 
 .commodore-marketplaces { display: grid; gap: var(--space-4); }
-.commodore-marketplaces-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; }
 .commodore-marketplaces-actions { display: inline-flex; flex: none; align-items: center; gap: 12px; }
 .commodore-marketplaces-confirm { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 4px; color: var(--text-secondary); font-size: var(--t-xs); }
 .commodore-market-tile.is-off { opacity: 0.5; filter: grayscale(1); }
@@ -1082,9 +967,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-palette-more { width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--hairline); background: none; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); font-weight: var(--weight-medium); text-align: center; cursor: pointer; }
 .commodore-palette-more:hover { background: var(--wash-hover); color: var(--text-primary); }
 .commodore-palette-more:focus-visible { box-shadow: var(--focus-face); }
-.commodore-plugins-empty-box { display: grid; justify-items: center; gap: 8px; padding: 16px 0; }
 .commodore-scope-attn { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
-.commodore-auth-banner { padding: 10px 14px; border: 1px solid color-mix(in oklab, var(--warn) 38%, transparent); border-radius: var(--radius-md); background: var(--warn-glow); color: var(--text-primary); font-size: var(--t-xs); line-height: 1.5; }
 .commodore-plugin-detail-auth .commodore-plugins-inline { grid-column: 1 / -1; min-width: 0; }
 .commodore-plugin-detail-auth .commodore-plugins-inline label { display: grid; gap: 4px; font-size: var(--t-xs); }
 .commodore-auth-server { display: flex; flex: 1 0 100%; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; font-size: var(--t-xs); }
@@ -1104,7 +987,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-palette-trust-source a { color: var(--brass-ink); }
 .commodore-palette-trust-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .settings-modal .commodore-plugins { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
-.settings-modal .settings-modal-head .commodore-global-lede { padding: 8px 0 0; }
 .global-settings-card-title > .mongle-avatar,
 .fc-settings-card__title > .mongle-avatar { flex: none; }
 .commodore-plugin-detail-desc { margin: 14px 0 0; color: var(--text-secondary); font-size: var(--t-md); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1141,18 +1023,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-plugin-detail-fact dt { color: var(--text-tertiary); }
 .commodore-plugin-detail-fact dd { min-width: 0; margin: 0; color: var(--text-primary); overflow-wrap: anywhere; }
 .commodore-plugin-detail-fact a { color: var(--brass-ink); }
-.commodore-plugin-detail .markdown-body { max-inline-size: none; margin: 0; color: var(--text-primary); font-size: var(--t-sm); }
-.commodore-plugin-detail .markdown-body pre,
-.commodore-plugin-detail .markdown-body pre code,
-.commodore-plugin-detail .markdown-body .code-block code { white-space: pre-wrap; overflow-x: hidden; overflow-wrap: anywhere; }
-.commodore-plugin-detail .markdown-body img { max-width: 100%; height: auto; }
-.commodore-plugin-detail .markdown-body a { color: var(--brass-ink); }
-.commodore-plugin-detail .markdown-body table { overflow-x: hidden; overflow-wrap: anywhere; table-layout: fixed; }
-@container console-area (max-width: 520px) {
-  .commodore-plugin-detail-hero { flex-wrap: wrap; }
-  .commodore-plugin-detail-action { flex-basis: 100%; }
-  .commodore-plugin-detail-action > .fc-btn { flex: 1 1 auto; }
-}
 .commodore-market-failure { margin: 0; font-size: var(--t-sm); line-height: 1.5; }
 
 /* 「라우팅」 글리프 — 지휘관 모델 선택기의 행·트리거. 기다림·위임 신호의 --aurora 잉크이고 새 토큰은 두지 않는다. */
@@ -1569,90 +1439,19 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 @keyframes commodore-pool-pop { from { transform: scale(0.3); opacity: 0; } }
 .commodore-pool-plus { color: var(--text-secondary); font-size: var(--t-sm); line-height: 1; }
 
-.commodore-pool-help-btn {
-  position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0;
-  border: 0; border-radius: 50%; background: var(--control-wash); color: var(--text-primary);
-  font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-bold); cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
-}
-.commodore-pool-help-btn::after {
-  content: ""; position: absolute; inset: -3px; border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--brass); opacity: 0;
-  animation: commodore-pool-help-ring 2.4s var(--ease-glide) 1s 2;
-}
-@keyframes commodore-pool-help-ring { 0% { opacity: 0.9; transform: scale(0.85); } 70%, 100% { opacity: 0; transform: scale(1.35); } }
-.commodore-pool-help-btn:hover { background: var(--wash-hover); }
-.commodore-pool-help-btn[aria-pressed="true"] { background: var(--text-primary); color: var(--popover-face); }
-.commodore-pool-help-btn:focus-visible { outline: none; box-shadow: var(--focus-face); }
-
 .commodore-pool-view { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; max-width: 100%; padding: 0 4px; }
 .commodore-pool-view > * { min-width: 0; }
-.commodore-pool-sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px; }
-.commodore-pool-sum b { font-size: var(--t-sm); font-weight: var(--weight-bold); color: var(--text-primary); }
-.commodore-pool-sum span { font-size: var(--t-xs); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.commodore-pool-strip {
-  display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; min-height: 46px; padding: 8px;
-  border-radius: var(--radius-md); background: var(--control-wash);
-}
-.commodore-pool-empty { display: grid; gap: 2px; width: 100%; padding: 4px 6px; color: var(--text-tertiary); font-size: var(--t-sm); }
-.commodore-pool-empty b { color: var(--text-secondary); font-weight: var(--weight-medium); }
-.commodore-pool-pchip {
-  position: relative; display: inline-flex; align-items: center; height: 28px; min-width: 0; max-width: 100%;
-  border-radius: var(--radius-xs); background: var(--popover-face); box-shadow: 0 0 0 1px var(--hairline); color: var(--text-primary);
-}
-.commodore-pool-pchip:hover { box-shadow: 0 0 0 1px var(--hairline-strong); }
-.commodore-pool-pchip.is-expanded { box-shadow: 0 0 0 1.5px var(--text-secondary); }
-.commodore-pool-pchip-main {
-  display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; height: 100%; min-width: 0; padding: 0 6px 0 7px;
-  border: 0; border-radius: var(--radius-xs); background: transparent; color: inherit; font-family: var(--font-ui); font-size: var(--t-sm); cursor: pointer;
-}
-.commodore-pool-pchip-main:focus-visible, .commodore-pool-pchip-x:focus-visible { outline: none; box-shadow: var(--focus-face); }
-.commodore-pool-pchip-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.commodore-pool-pchip-st { font-size: var(--t-xs); color: var(--text-tertiary); white-space: nowrap; }
-.commodore-pool-pchip.is-waiting .commodore-pool-pchip-nm,
-.commodore-pool-pchip.is-resting .commodore-pool-pchip-nm { color: var(--text-tertiary); }
-.commodore-pool-pchip.is-waiting .fc-coord-trigger-provider { opacity: 0.45; filter: grayscale(1); }
 .commodore-pool-sdot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
 .commodore-pool-sdot.is-ok { background: var(--aurora); }
 .commodore-pool-sdot.is-wait { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-tertiary); }
 .commodore-pool-sdot.is-rest { background: var(--warn); }
-.commodore-pool-pchip-x {
-  flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-right: 4px; padding: 0;
-  border: 0; border-radius: var(--commodore-radius-icon); background: transparent; color: var(--text-tertiary); cursor: pointer;
-}
-.commodore-pool-pchip-x:hover:not(:disabled) { background: var(--wash-selected); color: var(--text-primary); }
-.commodore-pool-pchip-x svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
-.commodore-pool-detail { display: grid; gap: 8px; padding: 10px; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--hairline); }
-.commodore-pool-state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--t-sm); color: var(--text-secondary); }
-.commodore-pool-detail-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--t-sm); }
-.commodore-pool-detail-row > span:first-child { min-width: 64px; color: var(--text-tertiary); }
-.commodore-pool-detail-muted { color: var(--text-tertiary); font-size: var(--t-xs); }
-.commodore-pool-detail-hint { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
-.commodore-pool-opt {
-  height: 24px; padding: 0 8px; border: 0; border-radius: var(--radius-xs); background: var(--control-wash);
-  color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-2xs); font-weight: var(--weight-medium); letter-spacing: 0.03em; cursor: pointer;
-}
-.commodore-pool-opt:hover:not(:disabled):not(.is-fixed) { background: var(--wash-hover); color: var(--text-primary); }
-.commodore-pool-opt[aria-pressed="true"] { background: var(--text-primary); color: var(--popover-face); }
-.commodore-pool-opt.is-fixed { cursor: default; background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text-tertiary); }
 .commodore-pool-link-btn {
   border: 0; background: none; padding: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs);
   text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--hairline-strong); cursor: pointer;
 }
 
-.commodore-pool-add-head { display: flex; align-items: center; gap: 8px; margin: 2px 4px 0; }
-.commodore-pool-add-head b { flex: none; font-size: var(--t-sm); font-weight: var(--weight-bold); }
-.commodore-pool-find {
-  flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius-xs);
-  background: var(--control-wash); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-sm);
-}
-.commodore-pool-find::placeholder { color: var(--text-tertiary); }
-.commodore-pool-find:focus-visible { outline: none; box-shadow: var(--focus-face); }
-.commodore-pool-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-.commodore-pool-pgroup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 /* 담기 목록은 사령관·지휘관 선택기와 같은 문법 — 공급자는 회색 낱말 머리, 모델 행마다 공급자 글리프. */
-.commodore-pool-pgroup-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; padding-right: 6px; }
 .commodore-pool-pin {
   margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
   border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-tertiary); font-size: var(--t-xs); cursor: pointer;
@@ -1660,21 +1459,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-pool-pin:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
 .commodore-pool-pin[aria-pressed="true"] { background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
 .commodore-pool-pin-n { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--text-primary); color: var(--popover-face); font-size: calc(var(--t-2xs) * 0.9); }
-.commodore-pool-mrow {
-  display: flex; align-items: center; gap: var(--popover-row-gap); min-width: 0; min-height: var(--popover-row);
-  padding: 0 6px 0 var(--popover-row-inline); border-radius: var(--popover-row-radius);
-}
-.commodore-pool-mrow:hover { background: var(--wash-hover); }
-.commodore-pool-mrow-nm { flex: 1; min-width: 0; font-size: var(--popover-font-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
-.commodore-pool-mrow-nm small { margin-left: 6px; color: var(--text-tertiary); font-size: var(--t-xs); }
-.commodore-pool-add-btn {
-  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px;
-  border: 0; border-radius: var(--radius-pill); background: var(--control-wash); color: var(--text-primary);
-  font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); cursor: pointer;
-}
-.commodore-pool-add-btn:hover:not(:disabled) { background: var(--wash-selected); }
-.commodore-pool-add-btn.is-in { background: transparent; color: var(--text-tertiary); }
-.commodore-pool-add-btn.is-in:hover:not(:disabled) { color: var(--coral-ink); background: var(--coral-glow); }
 
 .commodore-pool-toast {
   position: sticky; bottom: 6px; justify-self: center; z-index: 3;
@@ -1690,12 +1474,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 }
 
 /* ── '?' 5단계 모션 설명 ── */
-.commodore-pool-ex-back {
-  display: inline-flex; align-items: center; gap: 6px; justify-self: start; height: 24px; padding: 0 8px 0 4px;
-  border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); font-size: var(--t-xs); cursor: pointer;
-}
-.commodore-pool-ex-back:hover { background: var(--wash-hover); color: var(--text-primary); }
-.commodore-pool-ex-back svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .commodore-pool-ex { display: grid; gap: 10px; }
 .commodore-pool-ex-stage { position: relative; height: 276px; border-radius: var(--radius-md); background: var(--control-wash); overflow: hidden; }
 .commodore-pool-ex-zone { position: absolute; top: 9px; font-size: var(--t-2xs); font-weight: var(--weight-bold); letter-spacing: 0.08em; color: var(--text-tertiary); }
@@ -1924,26 +1702,31 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-check.commodore-composer-chosen-tick { margin-left: 0; }
 .commodore-composer-panel-theaters { padding: 0 8px 4px; }
 .commodore-composer-panel-theaters .objectives-commodore-section-title { display: none; }
-/* 팝오버가 열린 동안 — 위로 읽는 중이어도 칩 줄은 붙잡아 둔다. */
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top { transform: none; opacity: 1; }
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top,
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top * { pointer-events: auto; }
-/* 결정 대기 중에는 읽는 동안 양끝 칸만 따로 비켜난다(group-chat.css `.has-decision`) — 팝오버가 열린 동안은 그 칸도 붙잡아 둔다. */
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) { transform: none; opacity: 1; }
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision),
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) * { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
   /* 모델·강도 펼침은 칩 줄의 상태 선택자와 theme.css의 전역 transition-duration !important를 함께 이겨야 바로 바뀐다. */
   .commodore-composer-chip-words, .commodore-composer-chip-words > span, .commodore-composer-chip { transition: none !important; }
   .commodore-composer-chip[data-tip]::after,
-  .commodore-composer-chip-ind, .commodore-composer-chip-ind.is-placed,
-  .commodore-settings-popover.is-placed, .commodore-settings-popover.is-placed .commodore-settings-popover-nub,
+  .commodore-composer-chip-ind,
+  .commodore-composer-chip-ind.is-placed,
+  .commodore-settings-popover.is-placed,
+  .commodore-settings-popover.is-placed .commodore-settings-popover-nub,
   .commodore-settings-popover-title-in,
-  .commodore-composer-indicator, .commodore-composer-check, .commodore-composer-row-line, .commodore-composer-fold,
-  .commodore-pool-st, .commodore-pool-st.is-pop, .commodore-pool-help-btn::after, .commodore-pool-toast,
-  .commodore-pool-ex-gate, .commodore-pool-ex-judge, .commodore-pool-ex-card, .commodore-pool-ex-tile,
-  .commodore-pool-ex-tile .face, .commodore-pool-ex-tile .face::after, .commodore-pool-ex-lines path.is-on,
-  .commodore-pool-ex-caption, .commodore-pool-ex-steps button .bar.run { transition: none; animation: none; }
+  .commodore-composer-indicator,
+  .commodore-composer-check,
+  .commodore-composer-row-line,
+  .commodore-composer-fold,
+  .commodore-pool-st,
+  .commodore-pool-st.is-pop,
+  .commodore-pool-toast,
+  .commodore-pool-ex-gate,
+  .commodore-pool-ex-judge,
+  .commodore-pool-ex-card,
+  .commodore-pool-ex-tile,
+  .commodore-pool-ex-tile .face,
+  .commodore-pool-ex-tile .face::after,
+  .commodore-pool-ex-lines path.is-on,
+  .commodore-pool-ex-caption,
+  .commodore-pool-ex-steps button .bar.run { transition: none; animation: none; }
 }
 
 /* ── 지능 점수 안내(표시 전용) — 사령관·지휘관 선택기와 라우팅 풀. 추천은 셰브런과 명도로 말하고, 사령관·지휘관 선택기 목록에서만
@@ -2015,14 +1798,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 :root[data-state-motion="stepped"] .commodore-composer-fold,
 :root[data-state-motion="stepped"] .commodore-composer-indicator { transition: none; }
 
-.commodore-pool-pchip-rank { width: 10px; height: 10px; }
-.commodore-pool-opt { display: inline-flex; align-items: center; gap: 5px; }
-.commodore-pool-opt-score { font-style: normal; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.commodore-pool-opt-score.is-none { opacity: 0.7; }
-.commodore-pool-opt.is-met .commodore-pool-opt-score { color: var(--text-primary); font-weight: var(--weight-bold); }
-.commodore-pool-opt[aria-pressed="true"] .commodore-pool-opt-score { color: inherit; }
-.commodore-pool-detail-intel { margin: 0; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.45; }
-.commodore-pool-mrow-intel { flex: none; }
 .commodore-pool-intel { display: grid; gap: 8px; padding: 10px 10px 8px; border-radius: var(--radius-md); background: var(--control-wash); }
 .commodore-pool-intel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; font-size: var(--t-sm); }
 .commodore-pool-intel-head b { font-weight: var(--weight-bold); color: var(--text-primary); }
@@ -2091,68 +1866,5 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 
 .commodore-plugins-inline.is-phone { padding: 10px 16px 12px; border-radius: var(--commodore-radius-tag); background: var(--m-surface); }
 
-:root[data-view-mode="mobile"] .commodore-palette-body { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
-.commodore-palette-scrim.is-phone { place-items: end stretch; padding: 0; }
-.commodore-palette.is-phone { display: flex; flex-direction: column; width: 100%; height: min(760px, calc(100dvh - 56px)); max-height: calc(100dvh - 56px); border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; padding-bottom: var(--m-safe-bottom, 0px); }
-.commodore-palette.is-phone .commodore-palette-body { flex-direction: column; }
-:root[data-view-mode="mobile"] .commodore-palette-rail { flex: 0 0 196px; overflow: auto; padding: 8px; border-right: 1px solid var(--hairline); }
-:root[data-view-mode="mobile"] .commodore-palette-main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
-:root[data-view-mode="mobile"] .commodore-palette .settings-modal-tab-label { flex: 1 1 auto; min-width: 0; }
-:root[data-view-mode="mobile"] .commodore-palette .settings-modal-tab-count { flex: none; color: var(--text-tertiary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
-:root[data-view-mode="mobile"] .commodore-palette-tools { position: absolute; z-index: 2; top: 16px; right: 16px; display: flex; align-items: center; gap: 4px; }
-:root[data-view-mode="mobile"] .commodore-palette-tools .settings-modal-close { position: static; }
-.commodore-palette-tools.is-phone { position: static; justify-content: flex-end; padding: 0 12px 8px; }
-.commodore-palette-phone-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 52px; padding: 4px 8px 0 16px; }
-.commodore-palette-phone-title { min-width: 0; margin: 0; overflow: hidden; color: var(--text-primary); font-size: var(--t-lg); font-weight: var(--weight-medium); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
-.commodore-palette-phone-bar .commodore-palette-tools.is-phone { padding: 0; }
-.commodore-palette.is-phone .commodore-plugins { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.commodore-palette.is-phone .commodore-palette-list { display: flex; flex-direction: column; gap: 8px; }
-/* 사령관 범위 행은 타일·이름이 한 덩어리로 남고, 칩과 지휘관·구성원 알약은 그 오른쪽이다. */
-:root[data-view-mode="mobile"] .settings-modal .commodore-palette-row.is-scope,
-:root[data-view-mode="mobile"] .settings-modal .commodore-palette-row.is-reach { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
-/* 휴대폰 카드 본문이 자식마다 패딩을 입힌다. 카탈로그 행은 자기 여백이 있으니 겹치지 않게 걷고, 범위 설치 행(is-scope)만 그 패딩을 쓴다. */
-.commodore-palette.is-phone .fc-settings-card.is-mobile .fc-settings-card__body > .commodore-palette-row:not(.is-scope) { padding: 0; }
-:root[data-view-mode="mobile"] .commodore-palette-row.is-scope { cursor: default; }
-:root[data-view-mode="mobile"] .commodore-palette-row.is-scope:focus-visible { box-shadow: var(--focus-face); }
-:root[data-view-mode="mobile"] .commodore-palette-row.is-scope.is-target { background: var(--brass-glow); }
-:root[data-view-mode="mobile"] .commodore-palette-row.is-scope > .commodore-palette-action,
-:root[data-view-mode="mobile"] .commodore-palette-row.is-reach > .commodore-palette-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 100%; }
-:root[data-view-mode="mobile"] .commodore-palette-row.is-scope > .commodore-palette-action:empty { display: none; }
-:root[data-view-mode="mobile"] .commodore-palette-row.is-scope > .commodore-plugins-inline,
-:root[data-view-mode="mobile"] .commodore-palette-row.is-reach > .commodore-plugins-inline { flex: 1 1 100%; }
-.commodore-palette.is-phone .commodore-palette-row.is-scope { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; width: 100%; min-width: 0; max-width: 100%; height: auto; min-height: 0; }
-.commodore-palette.is-phone .commodore-palette-row.is-scope > .commodore-palette-open { flex: 1 1 12rem; width: auto; min-width: 0; padding: 0; }
-.commodore-palette.is-phone .commodore-palette-row.is-scope > .commodore-palette-action { position: static; height: auto; pointer-events: auto; margin-left: auto; }
-.commodore-palette.is-phone .commodore-palette-row.is-reach { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; width: 100%; min-width: 0; max-width: 100%; height: auto; min-height: 0; }
-.commodore-palette.is-phone .commodore-palette-row.is-reach > .commodore-palette-open { flex: 1 1 12rem; width: auto; min-width: 0; padding: 0; }
-.commodore-palette.is-phone .commodore-palette-row.is-reach > .commodore-palette-action { position: static; height: auto; pointer-events: auto; margin-left: auto; }
-.commodore-palette.is-phone .commodore-palette-row.is-scope > .commodore-palette-reach { flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 0; }
-:root[data-view-mode="mobile"] .settings-modal .commodore-palette-open { flex: 1 1 12rem; width: auto; min-width: 0; padding: 0; }
-:root[data-view-mode="mobile"] .settings-modal .commodore-palette-action { position: static; height: auto; pointer-events: auto; }
-:root[data-view-mode="mobile"] .settings-modal .commodore-palette-reach { flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 0; }
-:root[data-view-mode="mobile"] .settings-modal .commodore-palette-row { flex-wrap: wrap; align-items: center; }
-.commodore-palette.is-phone .mobile-group { width: 100%; min-width: 0; }
-.commodore-palette.is-phone .mobile-group-row.commodore-plugins-phone-row { display: grid; background: var(--m-surface); }
-
-:root[data-view-mode="mobile"] .commodore-palette-reach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 14px 10px; }
-:root[data-view-mode="mobile"] .commodore-palette-scrim { place-items: end stretch; padding: 0; background: var(--m-scrim); }
-:root[data-view-mode="mobile"] .commodore-palette { width: auto; height: calc(100% - 56px); padding-bottom: calc(12px + var(--m-safe-bottom, 0px)); border: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; background: var(--m-surface); box-shadow: none; }
-:root[data-view-mode="mobile"] .commodore-palette-row .commodore-tile.is-card { width: 40px; height: 40px; border-radius: var(--radius-md); font-size: var(--t-base); }
-:root[data-view-mode="mobile"] .commodore-palette-action { height: 60px; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 20px 24px; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-hero { display: flex; align-items: center; gap: 14px; min-width: 0; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-hero .commodore-tile.is-detail { width: 56px; height: 56px; border-radius: var(--commodore-radius-tile-hero); font-size: var(--t-lg); }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-heading { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-name { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-meta { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; overflow-wrap: anywhere; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-action { display: inline-flex; flex-wrap: wrap; flex: none; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100%; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-scroll > .commodore-palette-trust { margin-top: 16px; }
-
-:root[data-view-mode="mobile"] .commodore-plugin-detail-hero { flex-wrap: wrap; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-action { flex-basis: 100%; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-action > .fc-btn { flex: 1 1 auto; }
-:root[data-view-mode="mobile"] .commodore-plugin-detail-scroll { padding-left: 16px; padding-right: 16px; }
-@media (prefers-reduced-motion: reduce) { .commodore-palette-bar, .commodore-palette-bar.is-detail .commodore-palette-title { transition: none; } }
 .fc-coord-trigger.is-mobile .objectives-commodore-judgment { vertical-align: -2px; margin-right: 6px; }
 .mobile-choice-icon .objectives-commodore-judgment, .mobile-choice-icon .objectives-commodore-judgment svg { width: 22px; height: 22px; }

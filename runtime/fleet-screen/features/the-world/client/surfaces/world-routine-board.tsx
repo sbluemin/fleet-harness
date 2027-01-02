@@ -214,11 +214,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
 
   useEffect(() => {
     const timers = subtleNoteTimersRef.current;
-    const visibleBucketTabs = bucketTabs.filter(
-    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
-  );
-
-  return () => {
+    return () => {
       for (const id of timers.values()) {
         window.clearTimeout(id);
       }
@@ -710,11 +706,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
         >
           {visibleBucketTabs.map((item) => {
             const active = bucket === item.id;
-            const visibleBucketTabs = bucketTabs.filter(
-    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
-  );
-
-  return (
+            return (
               <button
                 key={item.id}
                 type="button"
@@ -908,11 +900,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                   <div className="the-world-rh-days">
                     {WEEKDAY_INDICES.map((day) => {
                       const on = customDays.includes(day);
-                      const visibleBucketTabs = bucketTabs.filter(
-    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
-  );
-
-  return (
+                      return (
                         <button
                           key={day}
                           type="button"
@@ -1064,11 +1052,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                         ? t("theWorld.routines.outcomeOk")
                         : null;
 
-                  const visibleBucketTabs = bucketTabs.filter(
-    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
-  );
-
-  return (
+                  return (
                     <article
                       key={`${item.commodoreId}:${item.id}`}
                       className={`the-world-rh-card${item.isRunning ? " is-running" : ""}${item.needsAttention ? " is-attention" : ""}${!item.enabled ? " is-paused" : ""}${isMenuOpen ? " is-menu-open" : ""}`}

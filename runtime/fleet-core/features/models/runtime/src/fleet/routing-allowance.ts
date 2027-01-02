@@ -206,19 +206,3 @@ export function evaluateModelCandidateModels(
     .filter(entry => entry.allowance.pressure !== "critical" || exposure.providerPriority?.includes(entry.model.provider))
     .sort((left, right) => compareModelAllowance(left.allowance, right.allowance));
 }
-
-export function modelPressure(
-  quota: CatalogProviderQuota | undefined,
-  constraints: { readonly provider?: string; readonly quotaScopes?: readonly ModelQuotaScope[] } | undefined,
-  now = Date.now(),
-): QuotaWindowPressure | undefined {
-  const allowance = evaluateModelAllowance(quota, constraints, now);
-  return allowance.pressure === "unknown" ? undefined : allowance.pressure;
-}
-
-/** 이 공급자의 허용량을 아예 읽지 못했는가. `signed_out`도 여기에 들어온다. */
-export function allowanceUnreadable(snapshot: ModelQuotaSnapshot | undefined, provider: string): boolean {
-  const quota = snapshot?.[provider];
-  if (!quota) return true;
-  return evaluateModelAllowance(quota, { provider }).pressure === "unknown";
-}

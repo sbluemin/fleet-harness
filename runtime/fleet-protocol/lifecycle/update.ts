@@ -1,4 +1,4 @@
-import { CONSOLE_START_TIMEOUT_MS, CONSOLE_STOP_DEADLINE_MS, EXTERNAL_ESCALATION_MS, HEALTH_PROBE_TIMEOUT_MS, KILL_CONFIRM_MS } from "./budgets.js";
+import { CONSOLE_START_TIMEOUT_MS, EXTERNAL_ESCALATION_MS, HEALTH_PROBE_TIMEOUT_MS, KILL_CONFIRM_MS } from "./budgets.js";
 
 /**
  * What an accepted in-place update reports to the Console that comes back and to the screen that waited for it
@@ -41,11 +41,6 @@ export interface ConsoleUpdateApplyFailureProgress {
   readonly description: string;
 }
 
-export interface ConsoleUpdateApplyFailureResponse {
-  readonly error: "update_worker_unavailable";
-  readonly progress: ConsoleUpdateApplyFailureProgress;
-}
-
 /** 익명 parent-child IPC 채널에서만 읽는다. runId 자체는 권한 증명이 아니다. */
 export interface ConsoleUpdateWorkerMessage {
   readonly v: number;
@@ -61,9 +56,6 @@ export function isConsoleUpdateWorkerMessage(value: unknown, runId: string, vers
   return entry.v === version && entry.runId === runId
     && ["prepare", "ready", "commit", "committed", "abort", "failed"].includes(entry.kind as string);
 }
-
-/** The command that starts the Console for this data directory, or explains what keeps it from starting. */
-export const CONSOLE_START_COMMAND = "fleet console start";
 
 /**
  * 준비 또는 수락 이후 업데이트의 실패 사유(`reason`).
@@ -187,43 +179,4 @@ export function describeConsoleUpdateFailure(reason: ConsoleUpdateFailureReason 
     default:
       return "The update failed for a reason this Console does not recognize.";
   }
-}
-
-/** The shared explanation of how the Console an update replaced ended (`oldConsoleOutcome`). */
-export function describeConsoleUpdateOldConsoleEnding(ending: ConsoleUpdateOldConsoleEnding): string {
-  switch (ending) {
-    case "clean":
-      return "The previous Console shut down normally.";
-    case "deadline":
-      return `The previous Console reached its ${seconds(CONSOLE_STOP_DEADLINE_MS)} stop deadline and ended its leftover child processes.`;
-    case "crash":
-      return "The previous Console crashed.";
-    case "failed":
-      return "The previous Console ended with an error.";
-    case "external":
-      return "The previous Console was ended from outside before it could record how it ended.";
-    case "forced-external":
-      return `The previous Console was force-quit after it was still holding its lock ${seconds(EXTERNAL_ESCALATION_MS)} after it was asked to stop.`;
-    case "unrecorded":
-      return "The previous Console ended without a record of how.";
-    default:
-      return "The previous Console ended in a way this Console does not recognize.";
-  }
-}
-
-/**
- * What a screen that waited for an update can say once the Console has been silent for UPDATE_FAILED_CONSOLE_RETURN_MS:
- * not a failure, only the two things that silence can mean.
- */
-export function describeConsoleUpdateSilence(): string {
-  const budget = seconds(UPDATE_FAILED_CONSOLE_RETURN_MS);
-  return `Fleet Console has not answered for ${budget} since it stopped for the update. An update that fails before installing brings a Console back within ${budget}, so this one may still be installing, or it may have ended with no Console to come back to. This screen keeps checking.`;
-}
-
-/**
- * The shared manual recovery for an update that left no Console answering. It names no path: `fleet console start`
- * prints the lock file and the steps for whatever holds it (describeReplacedLockAuthor, the quiescence check, and so on).
- */
-export function describeConsoleUpdateRecovery(): string {
-  return `If it still does not come back, run ${CONSOLE_START_COMMAND} in a terminal on the machine that runs Fleet Console. It starts the Console again, or, if something still holds the Console lock, starts none beside it and prints what holds the lock, where the lock file is, and how to free it.`;
 }

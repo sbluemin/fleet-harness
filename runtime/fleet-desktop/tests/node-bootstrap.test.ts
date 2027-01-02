@@ -6,7 +6,7 @@ const execFileMock = vi.hoisted(() => vi.fn());
 
 vi.mock("node:child_process", () => ({ execFile: execFileMock }));
 
-import { bootstrapNodeRuntime, createNodeBootstrapDependencies, createPowerShellExtractionCommand, downloadVerifiedNodeArchive, extractWindowsZipArchive, isManagedNodeRuntimeValid, reconcileNodeRuntime, resolveWindowsTarExecutable, satisfiesNodeEngine } from "../src/runtime/node-bootstrap.js";
+import { bootstrapNodeRuntime, createPowerShellExtractionCommand, extractWindowsZipArchive, reconcileNodeRuntime, resolveWindowsTarExecutable, satisfiesNodeEngine } from "../src/runtime/node-bootstrap.js";
 
 const manifest = { version: "22.23.1", source: "https://node.invalid", targets: { "darwin-arm64": { archive: "node.tar.gz", sha256: "good" }, "win32-x64": { archive: "node.zip", sha256: "good" } } };
 

@@ -1,6 +1,6 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Matrix4, Mesh, Object3D } from "three";
 import type { RegionStageContext } from "../region-contract.js";
-import { bales, bend, CART, fences, inField, paths, point, posts, ROW_GAP, soil } from "./farm-layout.js";
+import { bales, bend, CART, fences, inField, paths, posts, ROW_GAP, soil } from "./farm-layout.js";
 import { farmPaint, farmPart } from "./farm-model.js";
 
 type Elevation = (u: number, v: number) => number;

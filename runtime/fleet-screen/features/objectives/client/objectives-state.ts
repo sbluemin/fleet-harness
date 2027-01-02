@@ -1601,15 +1601,6 @@ export function isObjectiveBoardSettled(commodoreId: string | null | undefined, 
   return false;
 }
 
-export function useObjectiveBoard(commodoreId: string | null): OwnerState {
-  const machine = useMachine();
-  return useSyncExternalStore(
-    subscribeObjective,
-    () => readBoard(commodoreId, machine),
-    () => readBoard(commodoreId, machine),
-  );
-}
-
 /** 모든 사령관의 살아 있는(미보관·미제거) 목표 목록 — 지휘판이 단일 원천으로 구독한다. */
 export function readAllObjectives(store: ServerStore | null): readonly Objective[] {
   const bucket = getBucket(store);
@@ -1623,15 +1614,6 @@ export function readAllObjectives(store: ServerStore | null): readonly Objective
   bucket.allObjectivesSnapshot = out;
   bucket.allObjectivesCachedRev = bucket.boardsRevision;
   return out;
-}
-
-export function useAllObjectives(): readonly Objective[] {
-  const machine = useMachine();
-  return useSyncExternalStore(
-    subscribeObjective,
-    () => readAllObjectives(machine),
-    () => readAllObjectives(machine),
-  );
 }
 
 /** 일반 목록의 Objective 과, 목표가 가리키는 보관 Objective 의 describe 요약. 참조는 바뀔 때만 새로 만든다. */
@@ -1668,10 +1650,6 @@ export function useObjectiveSummaries(server?: ServerStore | null): readonly Con
 /** 지금 화면이 가리키는 사령관 — 호스트의 공용 규칙(`getViewedCommodoreId`)이다. Theater 에서 주인을 찾지 않는다. 없으면 null. */
 export function viewedCommodoreId(): string | null {
   return installed?.consoleState.getViewedCommodoreId?.() ?? null;
-}
-
-export function activeObjectiveId(): string | null {
-  return installed?.consoleState.getActiveObjectiveId() ?? null;
 }
 
 /** 런타임 축의 신뢰도 — `ready` 가 아니면 요약 활동은 관측이 아니라 폴백이다. */
@@ -1735,7 +1713,7 @@ export function focusObjective(objectiveId: string, store: ServerStore | null): 
   if (!host) return;
   const present = () => recordsOf(store).some((objectiveRecord) => objectiveRecord.id === objectiveId);
   if (present() || getBucket(store).described.get(objectiveId) === null) {
-    host.objectiveRecords.focus(objectiveId, { snap: "full" });
+    host.objectiveRecords.focus(objectiveId);
     return;
   }
   // 보관된 세션이다 — 여는 것 자체가 다시 쓰겠다는 뜻이므로 Core 가 그 Cluster 를 조용히 휴면으로 되돌린 뒤 연다.
@@ -1752,7 +1730,7 @@ export function focusObjective(objectiveId: string, store: ServerStore | null): 
         }
       });
     }))
-    .then(() => { if (isFleetMachine(store) && present()) host.objectiveRecords.focus(objectiveId, { snap: "full" }); })
+    .then(() => { if (isFleetMachine(store) && present()) host.objectiveRecords.focus(objectiveId); })
     .catch(() => { /* 복원하지 못하면 그 자리에 머문다 — 줄은 그대로 휴면으로 남는다 */ });
 }
 
@@ -1804,7 +1782,7 @@ function showObjectiveConversation(objectiveId: string, theaterId: string, store
   const summary = listedObjectiveSummaries(store).find((item) => item.id === objectiveId);
   const hasLiveRecord = recordsOf(store).some((objectiveRecord) => objectiveRecord.id === objectiveId);
   if (hasLiveRecord && (!objective || objective.done !== null || isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity))) {
-    host.objectiveRecords.focus(objectiveId, { snap: "full" });
+    host.objectiveRecords.focus(objectiveId);
     return true;
   }
   if (!objective || (!objective.archived && objective.commander.started && !objective.done)) return false;

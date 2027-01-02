@@ -25,7 +25,6 @@ import type { WorldAssetRegistry } from "../client/engine/world-asset-registry.j
 import { resolveActiveInteractTarget, useWorldShortcuts } from "../client/surfaces/use-world-shortcuts.js";
 import {
   beginWorldEntryReveal,
-  connectWorldStoreEvents,
   enterTheWorld,
   getWorldStoreSnapshot,
   mutateWorldActivityState,
@@ -34,6 +33,21 @@ import {
 } from "../client/world-store.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { WORLD_ADMIRAL_ACTOR_ID, type WorldActorSpec } from "../shared/world-types.js";
+
+// 월드 스토어가 실제로 구독한 「the-world」 채널을 붙잡아 시험이 서버 사건을 흘려보낸다.
+const sse = vi.hoisted(() => ({ listeners: new Map<unknown, Set<(payload: unknown) => void>>() }));
+vi.mock("../../../core/client/src/integration/objective-records-sse.js", async (original) => {
+  const actual = await original<typeof import("../../../core/client/src/integration/objective-records-sse.js")>();
+  return {
+    ...actual,
+    subscribeServerConsoleChannel: (server: ServerStore, channel: string, listener: (payload: unknown) => void) => {
+      if (channel !== "the-world") return () => undefined;
+      const held = sse.listeners.get(server) ?? new Set();
+      sse.listeners.set(server, held.add(listener));
+      return () => { held.delete(listener); };
+    },
+  };
+});
 
 function makeActorSpec(overrides: Partial<WorldActorSpec>): WorldActorSpec {
   return {
@@ -672,7 +686,6 @@ describe("world activity framework contracts", () => {
   it("reconciles clear failure via GET and handles cross-console SSE clears while idle or mid-pickup", async () => {
     const kv = new Map<string, string>();
     const retained = new Map<string, unknown>();
-    const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
     let serverItems: Record<string, number> = { "shell:a": 1 };
     let serverUpdatedAt = 1000;
     let failNextClear = true;
@@ -708,10 +721,8 @@ describe("world activity framework contracts", () => {
     });
 
     const emitWorldSse = (updatedAt: number, items: Record<string, number>) => {
-      const listeners = channelListeners.get("the-world");
-      if (!listeners) return;
       const payload = { op: "state", ...makeStateResponse(updatedAt, items) };
-      for (const fn of listeners) fn(payload);
+      for (const fn of sse.listeners.get(fakeServer) ?? []) fn(payload);
     };
 
     const fakeServer = {
@@ -770,22 +781,6 @@ describe("world activity framework contracts", () => {
       },
     } as unknown as ServerStore;
 
-    const detach = connectWorldStoreEvents(
-      {
-        subscribe(channel: string, onEvent: (payload: unknown, server: ServerStore) => void) {
-          const listener = (payload: unknown) => { onEvent(payload, fakeServer); };
-          let set = channelListeners.get(channel);
-          if (!set) {
-            set = new Set();
-            channelListeners.set(channel, set);
-          }
-          set.add(listener);
-          return () => set?.delete(listener);
-        },
-      },
-      fakeServer,
-    );
-
     // 1. Initial load sees shell:a. Clear fails (503) -> reconcile GET restores shell:a so it never silently resurrects later.
     getWorldStoreSnapshot(fakeServer);
     await new Promise((r) => setTimeout(r, 10));
@@ -820,8 +815,6 @@ describe("world activity framework contracts", () => {
     (releasePickup as (() => void) | null)?.();
     await p2;
     expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({ "shell:c": 1 });
-
-    detach();
   });
 
   it("updates open overlay immediately when storage changes after mutate without closing the overlay", async () => {

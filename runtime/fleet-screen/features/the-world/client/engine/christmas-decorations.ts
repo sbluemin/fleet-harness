@@ -379,7 +379,6 @@ export function createChristmasDecorations(
   const matFir = markSharedMaterial(createTreeMaterial({ uTime: { value: 0 }, uNight: treeNight, uSnow: { value: 0 } }));
   const ownedMaterials = [matFir, matMatte, matOrnament, matWire, matBulbA, matBulbB, matStar];
 
-  let currentWeather: WorldWeatherMode = "clear";
   let lastLayoutSig = "";
   let compiledGroup: Group | null = null;
   let disposed = false;
@@ -1241,7 +1240,6 @@ export function createChristmasDecorations(
   }
 
   function setWeather(mode: WorldWeatherMode): void {
-    currentWeather = mode;
     rootGroup.visible = mode === "snow";
     hasLastProj = false;
     stats = {

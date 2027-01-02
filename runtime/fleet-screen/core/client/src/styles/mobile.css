@@ -84,7 +84,6 @@
 }
 :root[data-mobile-gesture-nav] :is(
   .mobile-home.is-split-overview,
-  .mobile-tools-embedded-rail,
   .mobile-info-layer,
   .mobile-settings-page:not(.is-embedded):not(:has(.mobile-settings-search-dock)),
   .mobile-detail-layer:not(:has(.mobile-search-dock, .group-chat-dock, .objectives-cm-dock, .agent-chat-composer, .agent-chat-member-foot, .group-relay-foot, .mobile-settings-search-dock))
@@ -180,8 +179,6 @@
     --m-fade-top-portrait-compact: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 54%, transparent) calc(var(--m-safe-top, 0px) + 26px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 52px), transparent calc(var(--m-safe-top, 0px) + 72px));
   }
 }
-.m-edge-top { background: var(--m-fade-down, var(--m-bg)); }
-.m-edge-bottom { background: var(--m-fade-up, var(--m-bg)); }
 
 /* 아래 독 뒤로 본문을 늘리는 한 벌 — m-dock-behind. 로그(스크롤 영역)가 독 높이만큼
    상자를 아래로 늘리고 같은 몫을 안쪽 여백으로 되돌린다. 스크롤 범위와 독 위 줄은 그대로,
@@ -218,145 +215,6 @@
   overflow: auto;
 }
 
-.mobile-list-header h1,
-
-.mobile-theater-mark {
-  flex: none;
-  padding: 1px 4px;
-  color: var(--brass-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  letter-spacing: 0.06em;
-  background: var(--brass-glow);
-  border-radius: var(--radius-xs);
-}
-
-.mobile-header-icon-button:focus-visible,
-
-.mobile-objective-empty {
-  margin: 0;
-  padding: var(--space-8) var(--space-4);
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.mobile-objective-card:focus-visible,
-
-.mobile-objective-card-copy strong,
-
-.mobile-objective-chevron {
-  color: var(--text-tertiary);
-  font-size: 24px;
-}
-
-
-.mobile-theater-rows {
-  display: grid;
-  gap: var(--space-2);
-  align-content: start;
-  padding: var(--space-4);
-  overflow: auto;
-}
-
-.mobile-theater-card { position: relative; min-width: 0; }
-.mobile-theater-card .mobile-theater-row { width: 100%; padding-right: 48px; }
-.mobile-theater-more { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-width: 40px; min-height: 40px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); font-weight: var(--weight-bold); letter-spacing: 2px; }
-.mobile-theater-more[aria-expanded="true"], .mobile-theater-more:hover { background: var(--ink-veil); }
-.mobile-theater-menu.theater-menu { position: absolute; z-index: 50; top: calc(100% - 4px); right: 6px; left: auto; width: max-content; min-width: 240px; }
-.mobile-theater-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 60px;
-  padding: var(--space-3);
-  color: var(--text-secondary);
-  text-align: left;
-  background: var(--ink-deep);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-}
-
-.mobile-theater-row[aria-current="true"] {
-  border-color: color-mix(in srgb, var(--brass) 55%, var(--hairline));
-  background: var(--brass-glow);
-}
-
-.mobile-theater-row:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.mobile-theater-copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.mobile-theater-copy strong {
-  overflow: hidden;
-  color: var(--text-primary);
-  font-size: var(--t-lg);
-  font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mobile-theater-summary {
-  display: flex;
-  gap: var(--space-3);
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-}
-
-/* Waiting is a state, so it speaks on the signal channel — not on brass, which carries location. */
-.mobile-theater-awaiting {
-  color: var(--warn-ink);
-}
-
-.mobile-theater-here {
-  color: var(--brass-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  letter-spacing: 0.08em;
-}
-
-.mobile-theater-add {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 48px;
-  padding: var(--space-3);
-  color: var(--brass-ink);
-  font-size: var(--t-base);
-  text-align: left;
-  background: transparent;
-  border: 1px dashed var(--hairline-strong);
-  border-radius: var(--radius-md);
-}
-
-.mobile-theater-add:disabled {
-  color: color-mix(in srgb, var(--brass-ink) 45%, transparent);
-  cursor: wait;
-}
-
-
-.mobile-tab {
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 2px;
-  min-width: 40px;
-  min-height: 48px;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-xs);
-}
-
 .mobile-session-view {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -372,37 +230,6 @@
 /* Objective 본문은 떠 있는 상단 막대 뒤까지 닿는다. 모바일 판정([data-mobile-surface])을 단 본문은 자기 부품이 막대 몫(--m-chrome-top)을
    비우고(대화 로그는 막대 뒤로 흐르고, 터미널 격자는 막대 아래에서 시작한다), 그렇지 않은 본문은 슬롯이 막대 아래에서 시작한다. */
 .mobile-session-body:not([data-has-mobile-surface]) > .mobile-objective-body-slot { padding-top: var(--m-chrome-top); }
-
-.mobile-tool-sheet {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--ink-deep);
-}
-.mobile-tool-sheet-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-  min-height: 48px;
-  padding-inline: var(--space-2);
-  border-bottom: 1px solid var(--surface-rim);
-}
-.mobile-tool-sheet-bar h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-md); }
-.mobile-tool-sheet-bar button { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: var(--text-primary); }
-.mobile-tool-sheet-bar > button:first-child { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
-.mobile-tool-sheet-bar > button:first-child svg { flex: none; width: 14px; height: 14px; }
-.mobile-tool-sheet-body { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.mobile-tool-sheet-body > .rail-surface,
-.mobile-tool-sheet-body > .expanded-surface-pane { flex: 1; min-height: 0; width: 100%; border: 0; border-radius: 0; }
-/* 시트 머리의 44px 닫기가 유일한 닫기 조작이다. 표면 tools(위치 배지)는 그대로 남긴다. */
-.mobile-tool-sheet .expanded-surface-pane-close { display: none; }
-.mobile-tool-sheet .pane-caption-control { min-width: 44px; min-height: 44px; }
-.mobile-tool-sheet .rail-pane[hidden] { display: none; }
-
-
 
 /* ===== Settings — 목록 화면과 상세 화면 ===== */
 
@@ -425,20 +252,6 @@
   scrollbar-width: none;
 }
 .mobile-settings-scroll::-webkit-scrollbar { display: none; }
-
-/* 헤더는 뒤로가기·제목·저장 표시 세 자리다. 제목이 가운데 자리를 다 쓰도록 남은 둘은 늘어나지 않는다. */
-.mobile-settings-page .mobile-list-header {
-  justify-content: flex-start;
-  gap: var(--space-2);
-}
-
-.mobile-settings-page .mobile-list-header h1 {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .mobile-settings-saving {
   position: relative;
@@ -464,26 +277,6 @@
   gap: var(--space-2);
 }
 
-.mobile-settings-group-label {
-  margin: 0;
-  padding: 0 var(--space-1);
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-/* 한 그룹은 이어진 한 판이고 행 사이의 선이 경계다 — 행마다 카드를 세우면 목록이 다시 더미가 된다. */
-.mobile-settings-rows {
-  display: grid;
-  overflow: hidden;
-  background: var(--ink-deep);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-}
-
 .mobile-settings-row {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
@@ -507,39 +300,6 @@
 .mobile-settings-row:active {
   background: var(--ink-mid);
   outline: none;
-}
-
-.mobile-settings-row-icon {
-  display: grid;
-  place-items: center;
-  color: var(--brass-ink);
-}
-
-.mobile-settings-row-icon svg {
-  width: 17px;
-  height: 17px;
-}
-
-.mobile-settings-row-copy {
-  display: grid;
-  min-width: 0;
-}
-
-.mobile-settings-row-copy strong,
-.mobile-settings-row-copy span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mobile-settings-row-copy strong {
-  font-weight: var(--weight-medium);
-}
-
-.mobile-settings-row-copy span {
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
 }
 
 /*
@@ -616,13 +376,11 @@
  * 모바일 배치인 경우를 놓친다. 스위처에서 연 같은 팝업도
  * 함께 손가락 치수가 된다.
  */
-:root[data-view-mode="mobile"] .add-host-back,
 :root[data-view-mode="mobile"] .add-host-close {
   width: 44px;
   height: 44px;
 }
 
-:root[data-view-mode="mobile"] .add-host-field textarea,
 :root[data-view-mode="mobile"] .add-host-cancel,
 :root[data-view-mode="mobile"] .add-host-submit {
   min-height: 44px;
@@ -656,61 +414,6 @@
   .mobile-frame {
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .mobile-tab-bar {
-    grid-template-columns: none;
-    grid-auto-rows: max-content;
-    align-content: start;
-    gap: var(--space-1);
-    width: 76px;
-    padding: var(--space-2) calc(var(--space-1) + var(--m-safe-right, 0px)) calc(var(--space-2) + var(--m-safe-bottom, 0px)) var(--space-1);
-    border-top: 0;
-    border-left: 1px solid var(--hairline);
-  }
-
-  .mobile-tab {
-    min-height: 52px;
-  }
-
-  .mobile-tab span {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mobile-list-header {
-    min-height: 44px;
-    padding-block: var(--space-1);
-  }
-
-  .mobile-session-title {
-    font-size: var(--t-base);
-  }
-
-  .mobile-list-header h1,
-  .mobile-simple-panel h1 {
-    font-size: var(--t-lg);
-  }
-
-  .mobile-total-count {
-    min-width: 32px;
-    min-height: 32px;
-  }
-
-  .mobile-status-sections {
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
-  }
-
-  .mobile-status-section > header {
-    min-height: 32px;
-  }
-
-  /* Width is the plentiful axis here, so two card columns halve the scroll distance. */
-  .mobile-objective-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -924,28 +627,6 @@
   --gauge-face-lift: 0 0 0 transparent;
 }
 
-
-/* 모델별 추론 강도 칩(AI Gateway 하위 화면) — 제목 아래 한 줄로 전체 폭을 쓴다. */
-/* AI Gateway 모델 추가 — 폰에서는 팔레트가 대화의 모델 시트(.mobile-sheet)와 같은 바텀시트로 선다: 덮개 + 위가 둥근 면.
-   목록은 남은 높이를 다 쓰고, 터치에는 없는 방향키 힌트와 크기 손잡이는 서지 않는다. */
-:root[data-view-mode="mobile"] .ai-gateway-palette-scrim { position: fixed; inset: 0; z-index: 50; display: block; background: var(--m-scrim); animation: mobile-fade-in 200ms; }
-:root[data-view-mode="mobile"] .ai-gateway-palette { position: fixed; top: auto; right: 0; bottom: 0; left: 0; z-index: 51; width: auto; max-width: none; max-height: calc(100% - 56px); padding-bottom: calc(18px + var(--m-safe-bottom, 0px)); border: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; background: var(--popover-face); color: var(--m-text); box-shadow: var(--popover-surface-shadow); animation: mobile-sheet-in 300ms cubic-bezier(0.05, 0.7, 0.1, 1); --focus-face: inset 0 0 0 100vmax var(--wash-hover); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-list { flex: 1 1 auto; height: auto; min-height: 0; padding: 0 8px 8px; }
-:root[data-view-mode="mobile"] :is(.ai-gateway-palette-resize, .ai-gateway-palette-kbd) { display: none; }
-:root[data-view-mode="mobile"] .ai-gateway-palette-search { min-height: 44px; margin: 16px 16px 8px; background: var(--m-chip); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-input { color: var(--m-text); font-size: var(--m-fs-list); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-group { padding: 12px 12px 4px; background: var(--m-surface); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-group-name { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-hit { grid-template-columns: minmax(0, 1fr); gap: 1px; min-height: 56px; padding: 8px 12px; border-radius: 14px; }
-:root[data-view-mode="mobile"] .ai-gateway-palette-hit-name { color: var(--m-text); font-size: var(--m-fs-list); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-hit-hint { color: var(--m-text-muted); font-size: var(--m-fs-caption); text-align: left; white-space: normal; }
-:root[data-view-mode="mobile"] .ai-gateway-palette-hit.is-active { background: var(--m-chip); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-foot { flex-wrap: wrap; padding: 12px 16px 0; border-top-color: var(--m-hairline); }
-:root[data-view-mode="mobile"] .ai-gateway-palette-add { min-height: 44px; padding: 0 20px; background: var(--m-inverse); color: var(--m-on-inverse); }
-:root[data-view-mode="mobile"] .ai-gateway-model-open { color: var(--m-text-faint); }
-/* 모델 하위 화면의 제거 — 행 전체가 버튼인 파괴 동작이라 위험 잉크로 가운데 선다. */
-:root .fc-settings-card.is-mobile .fc-settings-card__body > .ai-gateway-remove.is-row { width: 100%; min-height: 56px; padding: 12px 16px; border-radius: 22px; background: var(--m-surface); color: var(--m-danger); font-size: var(--m-fs-body); text-align: center; }
-:root .fc-settings-card.is-mobile .fc-settings-card__body > .ai-gateway-remove.is-row:active { background: var(--m-selected); }
 
 /* 입력 시트(P-4) — 설명 → 입력칸 → 오류 줄, 발 왼쪽에 「지우기」. */
 .mobile-input-desc { margin: 0 0 12px; color: var(--m-text-muted); font-size: var(--m-fs-secondary); line-height: 21px; }
@@ -1182,8 +863,7 @@
 :root[data-view-mode="mobile"] .archive-sheet-item { grid-template-columns: 24px minmax(0, 1fr); min-height: 48px; border-radius: var(--popover-row-radius); }
 :root[data-view-mode="mobile"] .archive-sheet-item-title { font-size: var(--m-fs-list); }
 :root[data-view-mode="mobile"] .archive-sheet-actions { position: static; grid-column: 2; justify-content: flex-start; max-width: 100%; opacity: 1; pointer-events: auto; background: transparent; }
-:root[data-view-mode="mobile"] .archive-sheet-commodore + .archive-sheet-commodore,
-:root[data-view-mode="mobile"] .archive-sheet-other-archives { border-top: var(--popover-divider-width) solid var(--popover-divider); }
+:root[data-view-mode="mobile"] .archive-sheet-commodore + .archive-sheet-commodore { border-top: var(--popover-divider-width) solid var(--popover-divider); }
 
 /* 묶음 카드(목록 화면 공통) */
 .mobile-group { display: flex; flex-direction: column; gap: 2px; padding: 4px 14px 24px; }
@@ -1226,9 +906,6 @@
 .mobile-attention-empty,
 .mobile-plugin-list-empty { margin: 0; padding: 24px 18px; color: var(--m-text-muted); font-size: var(--t-md); }
 
-.mobile-empty-home { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; height: 100%; padding: 0 36px; color: var(--m-text-muted); text-align: center; background: var(--m-bg); }
-.mobile-empty-home p { margin: 0; font-size: var(--t-md); }
-
 /* 플러그인 화면은 기본으로 막대 몫을 비우고 그 아래에서 시작한다(막대의 페이드가 첫 줄 위에 겹친다). 자기 스크롤 영역이 --m-chrome-top만큼
    위를 비우는 플러그인은 보이는 페인의 본문 루트에 data-mobile-chrome="flow"를 달아 본문을 막대 뒤로 흘린다(숨은 페인의 표식은 세지 않는다).
    그 판정은 화면 루트가 data-chrome-flow로 옮겨 단다(mobile-plugin-screen.tsx) — :has()로 고르면 입력 한 글자마다 스타일을 넓게 다시 계산한다. */
@@ -1238,7 +915,6 @@
 .mobile-plugin-screen:not([data-chrome-flow]) > * { --m-chrome-top: 0px; }
 .mobile-plugin-screen > .rail-surface { flex: 1; min-width: 0; min-height: 0; width: 100%; }
 /* 상단 막대는 호스트가 그린다 — 상세 페인의 캡션 밴드는 같은 말을 두 번 하게 된다. */
-.mobile-plugin-screen .pane-caption { display: none; }
 .mobile-plugin-screen .rail-pane[hidden] { display: none; }
 
 @keyframes mobile-fade-in { from { opacity: 0; } }
@@ -1374,10 +1050,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 /* 빈 홈 · 첫 실행 */
 .mobile-group.is-flush { padding-right: 0; padding-left: 0; }
 
-.mobile-empty-home { gap: 10px; }
-.mobile-empty-home-name { color: var(--m-text); font-size: var(--t-lg); font-weight: var(--weight-bold); }
-.mobile-empty-home .mobile-pill { margin-top: 6px; }
-
 .mobile-first-run { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 14px; height: 100%; padding: var(--m-chrome-top) 36px 0; overflow-y: auto; background: var(--m-bg); }
 .mobile-first-run .mobile-wordmark { text-align: center; }
 .mobile-first-run-lead { margin: 0; color: var(--m-text-muted); font-size: var(--t-md); line-height: 22px; text-align: center; }
@@ -1386,7 +1058,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-first-run .mobile-pill { align-self: center; margin-top: 8px; }
 
 /* 시트 안 문단 · 폴더 시트 · 위험 알약 */
-.mobile-sheet-lead { margin: 0; padding: 0 4px; color: var(--m-text-muted); font-size: var(--t-md); line-height: 22px; }
 .mobile-pill-secondary.is-danger { color: var(--m-danger); }
 /* 확인 시트 — 제목·닫기 없이 질문 한 문장과 반반 알약 두 개. 파괴적 실행은 danger-fill 채움이다. */
 .mobile-confirm-question { margin: 0; padding: 0 4px; color: var(--m-text); font-size: var(--t-md); font-weight: var(--weight-bold); line-height: 22px; word-break: keep-all; overflow-wrap: anywhere; }
@@ -1415,8 +1086,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-toast-host .app-toast-title { margin: 0; font-size: var(--t-md); font-weight: var(--weight-regular); }
 .mobile-toast-host .app-toast-action { padding: 8px; color: var(--m-text); font-size: var(--t-md); font-weight: var(--weight-bold); background: transparent; border: 0; }
 
-.mobile-avatar-dot { position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; background: var(--m-running); border: 2px solid var(--m-bg); border-radius: 50%; }
-.mobile-avatar-dot[data-state="failed"] { background: var(--m-danger); }
 /* 새 Console 버전 신호 — 데스크톱 도움말 점과 같은 뜻(positive). 연결 점(오른쪽 아래)과 겹치지 않게 오른쪽 위에 선다. */
 .mobile-update-dot { position: absolute; right: -1px; top: -1px; width: 12px; height: 12px; background: var(--positive); border: 2px solid var(--m-bg); border-radius: 50%; }
 .mobile-group-row-icon { position: relative; }
@@ -1425,8 +1094,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 /* 보관함 · 검색 */
 .mobile-archive-screen, .mobile-search-screen { height: 100%; padding-top: var(--m-chrome-top); padding-bottom: calc(24px + var(--m-safe-bottom, 0px)); overflow-y: auto; background: var(--m-bg); }
 .mobile-archive-screen .mobile-group-row .mobile-pill-secondary { flex: none; }
-.mobile-search-field { padding: 0 16px 8px; }
-.mobile-search-row { width: calc(100% - 24px); }
 .mobile-group-row.is-dim { opacity: 0.5; }
 
 
@@ -1542,26 +1209,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 
 /* 새 기능 시트 본문 · 업데이트 화면(S-50) */
 .mobile-whatsnew-version { margin: 8px 4px 6px; font-family: var(--m-reading); font-size: var(--t-xl); font-weight: var(--weight-medium); line-height: 32px; }
-.mobile-update-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 95;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: var(--m-safe-top, 0px) 36px var(--m-safe-bottom, 0px);
-  color: var(--m-text);
-  background: var(--m-bg);
-}
-/* 확대 표면 본문(Shell)이 목적지 화면을 채운다 — 도구 시트의 표면 규칙과 같다. */
-.mobile-surface-screen-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.mobile-surface-screen-body > .expanded-surface-pane { flex: 1; min-height: 0; width: 100%; }
-.mobile-surface-screen .expanded-surface-pane-close { display: none; }
-/* Shell 화면은 틀 없이 화면 면 그대로다(S-45) — 둥근 테두리와 오른쪽 위 Theater 칩을 걷는다(Theater 이름은 상단 막대 보조 줄이 말한다). */
-.mobile-surface-screen .expanded-surface-pane { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
-.mobile-surface-screen .expanded-surface-pane-float { display: none; }
 
 /* 폴더 시트 행: 고르기(라디오 · 폴더 · 이름)와 들어가기(›)를 한 행에 나란히 둔다. */
 .mobile-group-row.mobile-folder-row, .mobile-folder-row { padding: 0; }
@@ -1579,7 +1226,7 @@ html[data-view-mode="mobile"] .app-toast-action {
    머리의 높이(--m-screen-head)는 화면이 재서 적는다. 머리 빈 자리의 누름은 뒤의 목록으로 지나간다. */
 .mobile-screen-head { position: absolute; top: var(--m-chrome-top); right: 0; left: 0; z-index: 1; pointer-events: none; background: transparent; }
 .mobile-screen-head::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: 84px; pointer-events: none; background: var(--m-fade-down); }
-.mobile-screen-head > :not(.mobile-conv-gap) { pointer-events: auto; }
+.mobile-screen-head > * { pointer-events: auto; }
 /* 폰의 입력 원은 기존 엄지 크기와 글리프를 유지한다. */
 :root[data-view-mode="mobile"] .fc-composer-capsule { --fc-composer-circle: 34px; }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-circle svg { width: 16px; height: 16px; }
@@ -1644,8 +1291,7 @@ html[data-view-mode="mobile"] .app-toast-action {
 }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-plus svg { width: 20px; height: 20px; }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-plus:is([aria-expanded="true"], :focus-visible) { background: var(--brass-glow); }
-.mobile-conv-head, .mobile-conv-searchbar { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 8px 14px 6px; }
-.mobile-conv-gap { flex: 1; min-width: 0; }
+.mobile-conv-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 8px 14px 6px; }
 .mobile-conv-round { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; color: var(--m-text-nav); background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: 50%; --pr-r: 50%; }
 .mobile-conv-round.is-static { background: transparent; border-color: var(--m-hairline-strong); }
 .mobile-conv-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-top: calc(var(--m-chrome-top) + var(--m-screen-head, 60px)); padding-bottom: 24px; }
@@ -1711,7 +1357,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-home-section-error { margin: 0; padding: 12px 18px; color: var(--m-danger); font-size: var(--m-fs-meta); }
 /* 사령관 화면 「지휘관 세션」 탭 — 세션 행은 홈의 대화 행 문법 그대로다. */
 .mobile-commodore-sessions { padding-bottom: 24px; }
-.mobile-commodore-sessions-foot { display: flex; justify-content: center; padding: 18px 20px 8px; }
 
 /* 정렬 목록: 고른 행만 펼친다. 상태는 낱말과 기존 게이지가, 선택은 중립 면이 말한다. */
 .mobile-commander-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 16px; border-bottom: 1px solid var(--m-hairline); }
@@ -1731,13 +1376,7 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-commander-line .side-bar-cluster-row-gauge > span { background: var(--m-text-muted); }
 .mobile-commander-line .side-bar-cluster-row-gauge.is-complete > span { background: var(--m-idle); }
 .mobile-commander-line .side-bar-cluster-row-fraction { font-size: var(--m-fs-small); color: var(--m-text-faint); }
-.mobile-commander-detail { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 0 12px 12px 60px; }
-.mobile-commander-detail > .mobile-pill { min-height: 44px; font-size: var(--m-fs-meta); }
 
-.mobile-conv-searchfield { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 44px; padding: 0 14px; color: var(--m-text-muted); background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); }
-.mobile-conv-searchfield input { flex: 1; min-width: 0; color: var(--m-text); font-size: var(--m-fs-list); background: none; border: 0; outline: 0; }
-.mobile-conv-searchfield input::placeholder { color: var(--m-text-faint); }
-.mobile-conv-filters { display: flex; flex: none; gap: 6px; padding: 4px 16px 8px; overflow-x: auto; scrollbar-width: none; }
 .mobile-conv-chip { position: relative; flex: none; height: 32px; padding: 0 12px; color: var(--m-text-nav); font-size: var(--m-fs-caption); white-space: nowrap; background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); --pr-r: var(--radius-pill); }
 .mobile-conv-chip.is-on { color: var(--m-on-inverse); background: var(--m-inverse); border-color: var(--m-inverse); }
 
@@ -1933,22 +1572,7 @@ html[data-view-mode="mobile"] .app-toast-action {
 
 .mobile-info-screen { height: 100%; padding-top: var(--m-chrome-top); overflow-y: auto; overscroll-behavior: contain; background: var(--m-bg); }
 .mobile-info-hero { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 8px 16px 14px; }
-.mobile-info-profile { padding: 0 16px 24px; }
 .mobile-info-hero.is-profile { gap: 0; padding: 8px 0 18px; text-align: center; }
-.mobile-info-name { margin: 14px 0 0; max-width: 100%; color: var(--m-text); font-size: var(--m-fs-heading); font-weight: var(--weight-bold); line-height: 1.3; overflow-wrap: anywhere; }
-.mobile-info-status { margin: 4px 0 0; color: var(--m-text-muted); font-size: var(--m-fs-caption); line-height: 18px; }
-.mobile-info-edit { margin-top: 14px; }
-.mobile-info-rows { display: flex; flex-direction: column; overflow: hidden; border-radius: 22px; background: var(--m-surface); }
-.mobile-info-prow { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 0 14px 0 18px; color: var(--m-text); font: inherit; font-size: var(--m-fs-list); text-align: left; background: transparent; border: 0; --pr-r: 0px; }
-.mobile-info-prow + .mobile-info-prow::before { content: ""; position: absolute; top: 0; right: 0; left: 54px; border-top: 1px solid var(--m-hairline); }
-:root[data-mobile-scheme="dark"] .mobile-info-prow + .mobile-info-prow::before { border-top-color: var(--m-hairline-strong); }
-.mobile-info-prow-ic { display: grid; flex: none; place-items: center; width: 22px; color: var(--m-text-nav); }
-.mobile-info-prow-lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mobile-info-prow-val { flex: none; max-width: 52%; overflow: hidden; color: var(--m-text-muted); font-size: var(--m-fs-secondary); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.mobile-info-prow-val.is-awaiting { color: var(--m-awaiting); }
-.mobile-info-prow-caret { flex: none; color: var(--m-text-faint); }
-.mobile-info-foot { margin: 8px 18px 0; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
-.mobile-info-actions { margin-top: 16px; }
 .mobile-info-title { position: relative; display: grid; gap: 2px; width: 100%; padding: 14px 16px; color: var(--m-text); text-align: center; background: var(--m-surface); border: 0; border-radius: 18px; --pr-r: 18px; }
 .mobile-info-title strong { overflow: hidden; font-size: var(--m-fs-heading); font-weight: var(--weight-bold); text-overflow: ellipsis; white-space: nowrap; }
 .mobile-info-title small { overflow: hidden; color: var(--m-text-muted); font-size: var(--m-fs-meta); text-overflow: ellipsis; white-space: nowrap; }
@@ -1961,9 +1585,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 
 /* ── 바로가기 시트 행 끝의 상태·건수 · 프로필 시트 안의 설정 목록 ───────────────────────── */
 .mobile-conv-chip-count { color: var(--m-awaiting); font-size: var(--m-fs-small); font-variant-numeric: tabular-nums; }
-.mobile-conv-chip-state { display: inline-flex; align-items: center; gap: 5px; color: var(--m-text-muted); font-size: var(--m-fs-small); }
-.mobile-conv-chip-state.is-faint { color: var(--m-text-faint); }
-.mobile-conv-chip-state.is-danger { color: var(--m-danger); }
 .mobile-settings-page.is-embedded { height: auto; }
 .mobile-settings-page.is-embedded .mobile-settings-scroll { overflow: visible; }
 .mobile-sheet.is-profile { background: var(--popover-face); }

@@ -1,5 +1,5 @@
 export * from "@fleet-console/protocol/features/objectives/shared/records/archive";
-export { readObjectiveLaunch, wasObjectiveBornDormant } from "@fleet-console/protocol/features/objectives/shared/records/types";
+export { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";

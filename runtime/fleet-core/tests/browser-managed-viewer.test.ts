@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
@@ -374,11 +373,9 @@ describe("remote desktop browser control", () => {
     const heldIds = new Set<number>();
     let releaseProbe!: () => void;
     const probePending = new Promise<void>((resolve) => { releaseProbe = resolve; });
-    let currentViewId = "";
     const autoRelay = setInterval(() => {
       const snap = engine.snapshot();
       for (const candidate of snap.views) {
-        currentViewId = candidate.id;
         engine.relay("manager", { attached: [candidate.id], sizes: [{ viewId: candidate.id, width: 800, height: 600, scale: 1 }] });
       }
       for (const cmd of snap.commands) {

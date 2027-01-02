@@ -2,7 +2,6 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH, parseModelRoster, type ModelRoster, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
 import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.js";
-import type { ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { getFleetMachines, requestTo } from "../../../core/client/src/runtime/fleet.js";
@@ -133,18 +132,4 @@ export function useModelRoster(target: ModelRosterTarget): ModelRoster | null {
   const subscribe = useCallback((listener: () => void) => subscribeModelRoster(listener, machine), [machine]);
   const read = useCallback(() => readModelRoster(target, machine), [target, machine]);
   return useSyncExternalStore(subscribe, read, read);
-}
-
-/** 옛 `ExperimentModelOption` 모양 — deprecated `experiments.modelOptions()`와 이행 중인 화면만 쓴다. */
-export function rosterModelOptions(roster: ModelRoster): readonly ExperimentModelOption[] {
-  return roster.flatMap((group) => {
-    const provider = launchProviderFromGroupId(group.id) ?? undefined;
-    return group.rows.map((row) => ({
-      id: row.launch.model ?? row.id,
-      label: row.label,
-      ...(provider ? { provider } : {}),
-      ...(row.contextWindow ? { contextWindow: row.contextWindow } : {}),
-      effortLevels: row.chips?.map((chip) => chip.id) ?? [],
-    }));
-  });
 }

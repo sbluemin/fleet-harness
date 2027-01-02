@@ -6,8 +6,6 @@ import { BROOK_BRIDGES, type BrookBridgeSpec } from "../brook-geometry.js";
 export const BRIDGES: readonly BrookBridgeSpec[] = BROOK_BRIDGES;
 export const BRIDGE_EAST = BRIDGES[0]!;
 export const BRIDGE_WEST = BRIDGES[1]!;
-export const BRIDGE_EAST_OUTER = BRIDGES[2]!;
-export const BRIDGE_WEST_OUTER = BRIDGES[3]!;
 
 export const BRIDGE_CACHE = BRIDGES.map((spec) => {
   const maxDeckR = Math.hypot(spec.deckHalfWidth, spec.halfSpan + 0.18);

@@ -36,12 +36,6 @@
   font-family: var(--font-ui);
 }
 
-/* 조상 커서를 auto로 되돌렸으므로 채팅의 인터랙티브 요소는 pointer를 직접 진다. */
-.agent-chat-follow,
-.agent-chat-dormant-open:not(:disabled) {
-  cursor: pointer;
-}
-
 /* 상단 세션 띠바는 없다 — 로그가 패널 상단까지 올라와 캡션 바로 아래에서 시작한다.
    띠바는 패널 면과 다른 면을 하나 더 얹어 창을 두 장으로 갈랐고, 그 안의 세션 표기는
    캡션·CLI 배너와 겹쳤다. 뷰 전환은 떠 있는 칩이 지고, 진행 상태는 하단 스트립이 진다. */
@@ -345,10 +339,6 @@
   letter-spacing: 0;
   color: var(--text-tertiary);
   margin: 0 var(--space-1) 4px 0;
-}
-
-.agent-chat-dispatch-via {
-  color: color-mix(in oklch, var(--id-cerulean) 75%, var(--text-tertiary));
 }
 
 .agent-chat-dispatch-bubble {
@@ -692,9 +682,6 @@
    자기 잉크로 붙는다: 접기로 줄인 소음이 감춘 사실이 되지 않게, 수만 말하고 끝내지 않는다. */
 .agent-chat-tally-clause.is-jobs { color: var(--text-secondary); }
 
-.agent-chat-tally-jobs-open { color: var(--aurora-ink); }
-.agent-chat-tally-jobs-fail { color: var(--coral-ink); }
-
 /* 집계 줄은 열쇠다 — 누르면 그 줄이 세고 있던 스텝이 펼쳐진다. 눌린다는 사실은 꺾쇠와
    hover 잉크가 말한다. brass는 위치·포커스 채널이므로 여기서는 쓰지 않는다. */
 .agent-chat-tally-fold > summary {
@@ -769,13 +756,6 @@
   background: none;
   border: 0;
   border-radius: 0;
-}
-
-/* 잎의 계열 글자. 마크 다음, 동사 앞 — 집계 줄의 절이 쓰는 것과 같은 순서다. */
-.agent-chat-step-family {
-  flex: none;
-  display: inline-flex;
-  color: var(--text-tertiary);
 }
 
 .agent-chat-step {
@@ -860,18 +840,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-tertiary);
-}
-
-
-/* Theater 밖 좌표 — 표시형으로 접히면 안쪽과 구별되지 않으므로 표식이 대신 말한다. */
-.agent-chat-step-outside {
-  flex: none;
-  font-size: var(--t-2xs);
-  letter-spacing: 0.06em;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--warn) 34%, transparent);
-  color: var(--warn-ink);
 }
 
 .agent-chat-step-out {
@@ -1190,12 +1158,6 @@
 /* Answer — 확정 응답의 전용 문법. 본문은 공유 마크다운 컴포넌트가 렌더한다. */
 .agent-chat-answer {
   margin-top: var(--space-3);
-}
-
-/* 과정 접힘이 완료 이음새를 지면 그 이음새가 이미 Answer의 시작을 말했다. 별도 kicker와 그 아래
-   여백을 다시 세우지 않고 본문을 경계 가까이 붙인다. 과정이 전혀 없는 답은 기존 kicker를 유지한다. */
-.agent-chat-answer.has-seam {
-  margin-top: var(--space-2);
 }
 
 .agent-chat-answer-kicker {
@@ -1906,6 +1868,7 @@
    바닥에 닿으면 사라지는 일시적 문이라, 서 있는 동안 마지막 줄 위에 겹쳐도 그 줄은 한 번의
    스크롤로 칩과 함께 풀려난다. 상주하던 스트립이었다면 같은 겹침이 영구 가림이었다. */
 .agent-chat-follow {
+  cursor: pointer;
   position: absolute;
   left: 50%;
   bottom: var(--space-3);
@@ -2255,29 +2218,6 @@
   .agent-chat-composer-field { padding-left: var(--space-2); }
   .agent-chat-composer-queue { padding-inline: var(--space-3); }
   .agent-chat-composer-actions { gap: 2px; }
-}
-
-/* 휴면 카드 아래의 chat 진입 고스트 — Console 소유 dormant 카드 위 오버레이로 얹는다. */
-.agent-chat-dormant-open {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: var(--space-6);
-  z-index: 2;
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  letter-spacing: 0.06em;
-  padding: 5px var(--space-3);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--hairline-strong);
-  background: color-mix(in oklch, var(--surface-panel-raised) 80%, transparent);
-  color: var(--text-tertiary);
-  transition: border-color var(--duration-fast), color var(--duration-fast);
-}
-
-.agent-chat-dormant-open:hover:not(:disabled) {
-  color: var(--brass-ink);
-  border-color: var(--brass);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3071,7 +3011,6 @@
   .agent-chat-ledge-toggle,
   .agent-chat-ledge-toggle svg,
   .agent-chat-log,
-  .agent-chat-job,
   .agent-chat-detail-back { transition: none; }
 }
 
@@ -3352,14 +3291,9 @@
 
 /* 진행 중 턴의 경과 시계와 답 이름표는 데스크톱 원장의 문법이다 — 폰에서는 진행 줄과 끝 안내가 그 말을 진다. */
 [data-mobile-surface] .agent-chat-turn-head,
-[data-mobile-surface] .agent-chat-answer-kicker,
-[data-mobile-surface] .agent-chat-completion-node,
-[data-mobile-surface] .agent-chat-completion-rule,
-[data-mobile-surface] .agent-chat-completion-answer,
-[data-mobile-surface] .agent-chat-completion-handoff { display: none; }
+[data-mobile-surface] .agent-chat-answer-kicker { display: none; }
 
 [data-mobile-surface] .agent-chat-answer,
-[data-mobile-surface] .agent-chat-answer.has-seam,
 [data-mobile-surface] .agent-chat-stream { margin-top: 12px; }
 
 /* AI 응답 — 말풍선 없이 읽기 세리프 17/26, 문단 아래 10, 굵게 600. */
@@ -3389,47 +3323,6 @@
 }
 
 [data-mobile-surface] .agent-chat .markdown-body pre code::-webkit-scrollbar { display: none; }
-
-/* 도구 실행 줄 — 끝난 턴의 작업 접힘이 왼쪽 알약 하나로 선다(높이 32, 모서리 16, 칩 면). */
-[data-mobile-surface] .agent-chat-fold { margin-top: 0; }
-
-[data-mobile-surface] .agent-chat-fold > summary,
-[data-mobile-surface] .agent-chat-fold.leads-to-answer > summary {
-  display: inline-flex;
-  align-items: center;
-  width: auto;
-  max-width: 100%;
-  min-height: 34px;
-  padding: 0 14px;
-  gap: 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
-  color: var(--m-text-muted);
-  font-family: var(--m-sans);
-  font-size: var(--m-fs-caption);
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-fold > summary,
-:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-fold.leads-to-answer > summary {
-  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
-}
-
-[data-mobile-surface] .agent-chat-fold > summary::before {
-  content: "";
-  flex: none;
-  width: 11px;
-  height: 6px;
-  margin-top: -3px;
-  border-left: 1.7px solid currentColor;
-  border-bottom: 1.7px solid currentColor;
-  transform: rotate(-45deg);
-}
-
-[data-mobile-surface] .agent-chat-fold-chev { display: none; }
-
-[data-mobile-surface] .agent-chat-fold-body { margin-top: 8px; }
 
 /* 진행 줄 — 도는 글리프 + 진행 문구. 라이브 도구·생각 상태는 왼쪽 둥근 알약으로 세워 본문과 구분한다. */
 [data-mobile-surface] .agent-chat-tally {
@@ -3911,62 +3804,6 @@
 
 @keyframes agent-mobile-await {
   50% { opacity: 0; }
-}
-
-/* 플러그인 기록(SDK `ctx.chat.Transcript`) — 같은 턴 렌더러를 담는 쪽의 스크롤 안 흐름에 세운다. 패널 본문이 아니므로
-   절대 배치·면 칠을 거두고, 컬럼 폭은 담는 쪽이 정한다. 턴마다 감싼 줄은 시각 좌표(reveal)의 자리다. */
-.agent-chat.agent-chat-transcript {
-  position: relative;
-  inset: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  background: transparent;
-}
-
-/* 플러그인 기록의 구분선(세션 바뀜·실패) — 턴 사이를 가르는 낱말이라 코드 축이 아니라 UI 서체로 선다. Objective 채팅의
-   「이전 대화」 띠(.agent-chat .fc-history-band)와 같은 덮음이다. */
-.agent-chat-sys.agent-chat-transcript-note {
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-}
-
-/* 참여자의 원장(SDK `ctx.chat.Ledger`) — 그룹 원장 틀 안에 Objective 채팅 면을 그대로 세운다. 면은 절대 배치(.agent-chat)라
-   그 좌표계가 될 상자가 틀의 본문 자리를 채운다. */
-.agent-ledger-host {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* 로그 맨 위의 「이전 기록」 — 대화 화면의 그 단추와 같은 낱말 링크다. 컬럼 가운데에 선다. */
-.agent-chat-log > .agent-ledger-older {
-  display: block;
-  width: auto;
-}
-
-.agent-chat-transcript-turn {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--radius-md);
-}
-
-.agent-chat-transcript-turn > * + * {
-  margin-top: var(--space-4);
-}
-
-/* 다른 표면에서 가리킨 턴 — 위치를 말하는 brass 가 잠깐 둘레에 섰다 물러난다. */
-.agent-chat-transcript-turn.is-revealed {
-  animation: agent-chat-transcript-reveal 1.4s ease-out;
-}
-
-@keyframes agent-chat-transcript-reveal {
-  0% { box-shadow: 0 0 0 6px color-mix(in oklch, var(--brass) 22%, transparent); background: color-mix(in oklch, var(--brass) 7%, transparent); }
-  100% { box-shadow: 0 0 0 6px transparent; background: transparent; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-chat-transcript-turn.is-revealed { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--brass) 40%, transparent); }
 }
 
 .agent-chat-undelivered {

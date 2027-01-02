@@ -19,10 +19,9 @@ import { createSocketOpenError } from "../../../../../connection/index.js";
 import { useAgentChatStream, type AgentChatViewState } from "./chat-store.js";
 import { splitAgentChatTurn, type AgentChatStreamEvent } from "./chat-events.js";
 import { AgentChatView } from "./chat-view.js";
-import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
-import { clearObjectiveRuntime, getServerConsoleState, hydrateServerObjectiveRecords, setObjectiveRuntime, setServerConsoleState } from "../../../../../core/client/src/integration/store.js";
+import { getServerConsoleState, hydrateServerObjectiveRecords, setObjectiveRuntime, setServerConsoleState } from "../../../../../core/client/src/integration/store.js";
 import { getAgentState, setAgentState } from "../store.js";
 import {
   demandGroupTimeline,
@@ -462,7 +461,7 @@ it("keeps independent group journals alive across view closure, merges only conf
       headers: { "content-type": "application/json" },
     });
   });
-  const dispose = installGroupTimeline({ experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} } });
+  const dispose = installGroupTimeline({ conversation: { isActive: () => true, subscribe: () => () => {} } });
   function GroupProbe() { group = useGroupTimeline("root"); return null; }
   const render = () => act(() => root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe))));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -535,7 +534,7 @@ it("keeps independent group journals alive across view closure, merges only conf
     expect(authored[0]).toMatchObject({ text: "exact words", speaker: { kind: "human" }, recipient: { objectiveId: "member", name: "Verifier" } });
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
-    clearObjectiveRuntime("root"); clearObjectiveRuntime("member"); clearObjectiveRuntime("archived"); clearObjectiveRuntime("waking");
+    hydrateServerObjectiveRecords(fakeServer, []);
     setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
   expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
@@ -563,7 +562,6 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     });
   });
   const dispose = installGroupTimeline({
-    experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} },
     conversation: { isActive: () => active, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
   });
   function GroupProbe() { useGroupTimeline("root"); return null; }
@@ -587,7 +585,7 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
-    clearObjectiveRuntime("root"); clearObjectiveRuntime("archived");
+    hydrateServerObjectiveRecords(fakeServer, []);
     setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
 });
@@ -607,7 +605,7 @@ it("closes inactive group sockets after grace, trims journal to its tail and rep
   });
   setObjectiveRuntime("root-idle", { lifecycle: "live", activity: "idle" });
   setAgentState({ sessions: { "root-idle": session } }, fakeServer);
-  const dispose = installGroupTimeline({ experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} } });
+  const dispose = installGroupTimeline({ conversation: { isActive: () => true, subscribe: () => () => {} } });
   function GroupProbe({ active }: { active: boolean }) {
     const snap = useGroupTimeline(active ? "root-idle" : null);
     group = active ? snap : undefined;
@@ -658,7 +656,7 @@ it("closes inactive group sockets after grace, trims journal to its tail and rep
   } finally {
     vi.useRealTimers();
     act(() => { dispose(); resetGroupTimelineStore(); root?.unmount(); root = null; });
-    clearObjectiveRuntime("root-idle");
+    hydrateServerObjectiveRecords(fakeServer, []);
     setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
 });

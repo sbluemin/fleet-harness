@@ -11,22 +11,22 @@ export { COMPOSER_ATTACHMENT_MAX_BYTES, COMPOSER_MAX_ATTACHMENTS, isComposerAtta
 export { createComposerAttachments, isComposerAttachmentExpired } from "./attachment-store.js";
 export type { ComposerAttachmentDraftItem, ComposerAttachmentLimits, ComposerAttachmentNotice, ComposerAttachmentNoticeKind, ComposerAttachmentPort, ComposerAttachmentRecord, ComposerAttachments, ComposerAttachmentsSnapshot } from "./attachment-store.js";
 export { useComposerAttachmentInput, useComposerAttachmentSnapshot } from "./attachment-input.js";
-export { EffortGaugeGlyph, EffortTrack, effortLadderPosition, gatedEffortNames, resolveRowEffort } from "./effort-track.js";
+export { EffortTrack, resolveRowEffort } from "./effort-track.js";
 export type { EffortTrackProps } from "./effort-track.js";
 export { ComposerInput, SyncedTextarea, consumeComposerSubmitKey, isPhoneTouchEnterNewline, isTouchFirstPointer, syncComposerHighlight, useTextareaValue } from "./input.js";
 export type { ComposerInputProps, SyncedTextareaProps } from "./input.js";
-export { ComposerAttachControl, ComposerBar, ComposerChip, ComposerField, ComposerRestStrip, ComposerSubmitButton } from "./primitives.js";
-export type { ComposerAttachControlProps, ComposerChipProps, ComposerSubmitButtonProps } from "./primitives.js";
-export { MENTION_CHIP_CLASS, MENTION_CHIP_LABEL_CLASS, MENTION_CHIP_MARK_CLASS, MENTION_CHIP_REMOVE_CLASS, MentionChip, mentionChipElement, mentionChipHtml } from "./mention-chip.js";
-export type { MentionChipMarkup, MentionChipProps } from "./mention-chip.js";
+export { ComposerField, ComposerSubmitButton } from "./primitives.js";
+export type { ComposerSubmitButtonProps } from "./primitives.js";
+export { MENTION_CHIP_CLASS, MENTION_CHIP_LABEL_CLASS, MENTION_CHIP_MARK_CLASS, MENTION_CHIP_REMOVE_CLASS, MentionChip } from "./mention-chip.js";
+export type { MentionChipProps } from "./mention-chip.js";
 export { AttachImageIcon, SubmitArrowIcon } from "./icons.js";
 export { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "./attachment-surface.js";
-export type { ComposerAttachmentItem, ComposerAttachmentTrayProps, ComposerMenuItemProps, ComposerNoticeProps } from "./attachment-surface.js";
-export { ComposerDeck, ComposerDeckBand, ComposerDeckCategory, ComposerDeckEmpty, ComposerDeckGroup, ComposerDeckRow, ComposerMentionRow, MENTION_ROW_CLASS, composerDeckActiveIndex, composerDeckKeyDown } from "./deck.js";
-export type { ComposerDeckKeyEvent, ComposerDeckKeyRow, ComposerDeckProps, ComposerDeckRowProps, ComposerMentionRowProps } from "./deck.js";
+export type { ComposerAttachmentTrayProps, ComposerMenuItemProps, ComposerNoticeProps } from "./attachment-surface.js";
+export { ComposerDeck, ComposerDeckEmpty, ComposerDeckGroup, ComposerDeckRow, composerDeckActiveIndex, composerDeckKeyDown } from "./deck.js";
+export type { ComposerDeckKeyEvent, ComposerDeckKeyRow, ComposerDeckProps, ComposerDeckRowProps } from "./deck.js";
 export { composerAttachmentNoticeText, composerT } from "./messages.js";
 export { COMPOSER_MAX_QUOTES, COMPOSER_QUOTE_LINE_PREFIX, COMPOSER_QUOTE_MAX_EXCERPT, COMPOSER_QUOTE_MAX_LABEL, COMPOSER_QUOTE_MAX_NOTE, COMPOSER_QUOTE_MAX_REF, composeQuotedPrompt, composerQuoteValues, createComposerQuotes, normalizeComposerQuote, normalizeComposerQuotes, splitQuotedPrompt } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
-export type { ComposerQuote, ComposerQuoteAttachResult, ComposerQuoteItem, ComposerQuoteKind, ComposerQuotes, ComposerQuoteSource, ComposerQuoteTarget } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+export type { ComposerQuote, ComposerQuoteAttachResult, ComposerQuoteItem, ComposerQuoteKind, ComposerQuotes, ComposerQuoteSource } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 export { ComposerQuoteList, ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "./quote-tray.js";
 export type { ComposerQuoteTrayProps } from "./quote-tray.js";
 export type { ComposerMessageKey } from "./messages.js";
@@ -35,7 +35,6 @@ export {
   createEditorHistory,
   detectDeckTrigger,
   editorNodesKey,
-  hasSendableNodes,
   insertOrReplaceMention,
   isEditorEmpty,
   nodesFromPlainText,

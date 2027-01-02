@@ -1,10 +1,6 @@
 import type { OpenResult } from "../../../../../features/workbench/shared/navigation.js";
 import type { PaneDescriptor, PaneOpenRequest, PaneTarget } from "../../../../../features/workbench/shared/pane.js";
 import type { RailEntryDescriptor } from "../../../../../features/workbench/shared/rail.js";
-import type { ExpandedSurfaceOpenRequest } from "../../../../../features/workbench/shared/expanded-surface.js";
-
-/** 페인을 펼친 표면(expanded surface)에 올릴 때 쓰는 표면 id. */
-export const EXPANDED_PANE_SURFACE_ID = "pane";
 
 export interface PaneTargetBinding {
   readonly entry: RailEntryDescriptor;
@@ -20,15 +16,13 @@ export interface PaneTargetPorts {
   readonly activateTheater: (theaterId: string, commodoreId: string | null, retry: (commodoreId: string) => void) => boolean | "choosing";
   readonly openRail: (entryId: string) => void;
   readonly openPane: (request: PaneOpenRequest) => void;
-  readonly openExpanded: (request: ExpandedSurfaceOpenRequest) => unknown;
   readonly showTarget: (target: PaneTarget) => boolean;
   readonly requestId: () => string;
 }
 
 export function landPaneTarget(target: PaneTarget, ports: PaneTargetPorts, fallbackEntryId?: string): OpenResult {
   const owner = ports.bindings.find((binding) => binding.panes.some((pane) => pane.id === target.paneId));
-  const descriptor = owner?.panes.find((pane) => pane.id === target.paneId);
-  if (!descriptor && !fallbackEntryId) return { ok: false, reason: "no_handler" };
+  if (!owner && !fallbackEntryId) return { ok: false, reason: "no_handler" };
   const theaterId = target.theaterId ?? target.params?.theaterId;
   if (!target.params?.objectiveId && theaterId) {
     const commodoreId = typeof target.params?.commodoreId === "string" ? target.params.commodoreId : null;
@@ -41,12 +35,7 @@ export function landPaneTarget(target: PaneTarget, ports: PaneTargetPorts, fallb
   }
   const params = { ...target.params, ...(theaterId ? { theaterId } : {}), requestId: ports.requestId() };
   if (ports.showTarget({ ...target, params })) return { ok: true };
-  const mount = target.mount ?? descriptor?.mounts[0] ?? "rail";
-  if (mount === "expanded") {
-    ports.openExpanded({ surfaceId: EXPANDED_PANE_SURFACE_ID, params: { ...params, paneId: target.paneId } });
-  } else {
-    ports.openRail(owner?.entry.id ?? fallbackEntryId!);
-    ports.openPane({ paneId: target.paneId, params });
-  }
+  ports.openRail(owner?.entry.id ?? fallbackEntryId!);
+  ports.openPane({ paneId: target.paneId, params });
   return { ok: true };
 }

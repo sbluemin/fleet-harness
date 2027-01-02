@@ -144,7 +144,6 @@ export interface TaskDelegationResult {
   readonly excluded: boolean;
   readonly excludedAt?: number;
   readonly excludedByMessageSeq?: number;
-  readonly hasObjectives: boolean;
   readonly at: number;
 }
 
@@ -342,7 +341,6 @@ export function buildTaskCommodoreBranches(
             excluded,
             ...(delegation.excludedAt !== undefined ? { excludedAt: delegation.excludedAt } : {}),
             ...(delegation.excludedByMessageSeq !== undefined ? { excludedByMessageSeq: delegation.excludedByMessageSeq } : {}),
-            hasObjectives: delObjectives.length > 0,
             at: summaryTs,
           });
         }

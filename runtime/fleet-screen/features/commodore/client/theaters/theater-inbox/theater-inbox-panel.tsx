@@ -8,7 +8,7 @@ import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { conversationSurfaceInboxSectionId, useFeatureRegistry, type ResolvedConversationSurface } from "../../../../../core/client/src/integration/feature-registry.js";
 import { registerConversationObjectiveTab } from "../../../../../core/client/src/chrome/rail/objective-tabs.js";
-import { closeRailPanel, getRailStoreSnapshot, presentRailPanel, useRailActivePanelId } from "../../../../../core/client/src/chrome/rail/rail-store.js";
+import { closeRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../../core/client/src/chrome/rail/rail-store.js";
 import { closeConversationSurface, useConversationSurface, type ConversationSurfaceSelection } from "../../../../workbench/client/conversation/conversation-surface-store.js";
 import { useConversationSubject } from "../../../../workbench/client/conversation/conversation-slots.js";
 import { ConversationPanelFrame } from "../../../../workbench/client/conversation/conversation-panel-frame.js";
@@ -86,7 +86,6 @@ export function TheaterInboxPanel({ open, theater, sections, language, navigatio
         disposers.push(registerConversationObjectiveTab({
           id: theaterInboxPanelTabId(address),
           title: (locale) => page.title(locale),
-          icon: null,
           order: 100 + sectionIndex * 20 + pageIndex,
           section: sectionTag,
           render: () => <TheaterInboxPanelPage theater={theater} language={language} section={section} pageId={page.id} navigation={navigation} fallback={fallback} />,
@@ -145,7 +144,7 @@ export function TheaterInboxPanel({ open, theater, sections, language, navigatio
       return;
     }
     opened.current = true;
-    presentRailPanel(theaterInboxPanelTabId(open.address));
+    openRailPanel(theaterInboxPanelTabId(open.address));
     // 요청 하나에 한 번 — 섹션 상태가 바뀌어도 다시 열지 않는다(로딩이 풀릴 때만 다시 돈다).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, states[sections.findIndex((section) => section.id === open.address.sectionId)]?.availability]);

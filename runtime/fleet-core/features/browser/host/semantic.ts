@@ -338,11 +338,6 @@ export function filterAccessibilityLinesWithTotal(treeText: string, query: strin
   return { hits, total };
 }
 
-/** A2: role·표시 이름만을 대상으로 검색한다. 순수 숫자 토큰은 앞뒤 숫자 경계를 지켜 42가 142나 ref_o1_42에 걸리지 않게 한다. */
-export function filterAccessibilityLines(treeText: string, query: string, limit = 40): string[] {
-  return filterAccessibilityLinesWithTotal(treeText, query, limit).hits;
-}
-
 /** A2: 이름·역할 검색(query)과 ref 조회(ref)를 분리해 실행한다. ref 조회는 폼 값·본문 없이 최소 안전한 식별/상태만 돌려준다. */
 export interface BrowserRefSummary {
   readonly ref: string;

@@ -1,4 +1,3 @@
-import { useEffect, useLayoutEffect, type RefObject } from "react";
 import type { ServerStore } from "./server-store.js";
 
 /**
@@ -97,48 +96,4 @@ export function restoreElementScrollSnapshot(
   }
   const maxScroll = Math.max(0, element.scrollHeight - element.clientHeight);
   element.scrollTop = Math.min(maxScroll, Math.max(0, snapshot.scrollTop));
-}
-
-export interface UseServerScrollMemoryOptions {
-  readonly followThresholdPx?: number;
-}
-
-/**
- * 공용 경량 스크롤 기억 훅(`design.md` 1.4절).
- *
- * - passive `scroll` 이벤트마다 `{ scrollTop, following, bottomDistance }`를 기록한다.
- * - `ready === true`가 된 직후 `useLayoutEffect`에서 저장된 좌표를 첫 페인트 전에 복원한다.
- */
-export function useServerScrollMemory(
-  serverStore: ServerStore | null,
-  scrollKey: string | null,
-  scrollerRef: RefObject<HTMLElement | null>,
-  ready: boolean,
-  options?: UseServerScrollMemoryOptions,
-): void {
-  const threshold = options?.followThresholdPx ?? DEFAULT_FOLLOW_THRESHOLD_PX;
-
-  useLayoutEffect(() => {
-    if (!serverStore || !scrollKey || !ready) return;
-    const element = scrollerRef.current;
-    if (!element) return;
-    const saved = getServerScrollMemory(serverStore).read(scrollKey);
-    if (!saved) return;
-    restoreElementScrollSnapshot(element, saved);
-  }, [ready, scrollKey, scrollerRef, serverStore]);
-
-  useEffect(() => {
-    if (!serverStore || !scrollKey) return undefined;
-    const element = scrollerRef.current;
-    if (!element) return undefined;
-    const memory = getServerScrollMemory(serverStore);
-    const onScroll = (): void => {
-      memory.save(scrollKey, captureElementScrollSnapshot(element, threshold));
-    };
-    element.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      element.removeEventListener("scroll", onScroll);
-      memory.save(scrollKey, captureElementScrollSnapshot(element, threshold));
-    };
-  }, [scrollKey, scrollerRef, serverStore, threshold]);
 }

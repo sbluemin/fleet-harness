@@ -18,9 +18,6 @@ export {
   type AgentCliMetadata,
   getAgentCliIds,
   getAgentCliMetadata,
-  getDefaultAgentCliId,
-  parseAgentCliId,
-  resolveAgentCliId,
 } from "./agent-cli/registry.js";
 export {
   NATIVE_CLAUDE_EFFORTS,
@@ -58,11 +55,4 @@ export {
   type FleetAgentRuntimeLifecycleDeps,
 } from "./agent-runtime/agent-lifecycle.js";
 
-export {
-  EXECUTION_CONTRACT_PLACEHOLDER,
-  FLEET_EXECUTION_AGENT,
-  FLEET_EXECUTION_AGENT_TYPE,
-  FLEET_EXECUTION_CONTRACT,
-} from "./agent-cli/execution-contract.js";
-export { FLEET_PLUGIN_NAME } from "./agent-cli/types.js";
 export { FLEET_HARNESS_VERSION } from "./agent-cli/assets.generated.js";

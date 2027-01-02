@@ -3,8 +3,6 @@
 export { createProviderAuthService } from "./store.js";
 export {
   DEFAULT_AUTH_VALIDATION_TIMEOUT_MS,
-  createAuthValidationError,
-  formatAuthValidationFailureMessage,
   isAuthValidationSuccess,
   validateApiKeyByProbe,
 } from "./validation.js";
@@ -15,7 +13,6 @@ export type {
   AuthService,
   AuthStorageData,
   AuthStorageEntry,
-  AuthValidationFailureMessageInput,
   AuthValidationFailureResult,
   AuthValidationFailureStatus,
   AuthValidationResult,

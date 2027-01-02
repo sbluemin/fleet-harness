@@ -16,12 +16,11 @@ import { myTurnItems, type MyTurnSource } from "../../../../../features/objectiv
 import { readTurnSource } from "../../../../../features/objectives/client/turn-source.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import {
-  finishedObjectives,
   finishedObjectivesLoaded,
   finishedObjectivesRevision,
   loadFinishedObjectives,
   openObjectiveOnPhone,
-  subscribeFinishedObjectivesStore,
+  subscribeFinishedObjectivesStore
 } from "../../../../../features/objectives/client/objectives-state.js";
 
 import { useConsoleLocale, useT } from "../../i18n/index.js";

@@ -236,10 +236,6 @@
   font-weight: var(--weight-medium);
 }
 
-.quota-m-amount {
-  font-variant-numeric: tabular-nums;
-}
-
 /* Claude·Codex 계정 목록 — 기존 묶음 카드 안에서 계정별 요금제·한도·크레딧을 비교하고 골라 바꾼다. */
 .quota-m-account-banner {
   min-height: 0;

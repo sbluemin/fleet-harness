@@ -838,7 +838,7 @@ function CommodoreReferenceDeck({
           meta: isTaken ? (
             <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
           ) : progress ? (
-            <span className="side-bar-cluster-row-progress-static objectives-commodore-ref-progress" aria-hidden="true">
+            <span className="side-bar-cluster-row-progress-static" aria-hidden="true">
               <ClusterRowProgressRing progress={progress} />
             </span>
           ) : (

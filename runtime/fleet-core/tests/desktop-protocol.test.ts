@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { formatDesktopResourceRootMarker, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
 
 import {
-  DESKTOP_DEVELOPMENT_ENV,
   DESKTOP_OWNER_ID_ENV,
   DESKTOP_OWNER_KIND_ENV,
   DESKTOP_PROTOCOL_VERSION,
@@ -16,9 +15,7 @@ import {
   DESKTOP_RESOURCE_ROOT_ENV,
   DESKTOP_RESOURCE_ROOT_MARKER,
   isCompatibleDesktopOwner,
-  readDesktopProtocolEnvironment,
-  resolveCanonicalLocalConsolePaths,
-  resolveCanonicalStableConsolePaths,
+  readDesktopProtocolEnvironment
 } from "../core/host/shell/desktop-protocol.js";
 
 const TEMP_DIRS: string[] = [];

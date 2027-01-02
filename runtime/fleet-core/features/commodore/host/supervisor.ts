@@ -8,7 +8,6 @@ import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
 import { Buffer } from "node:buffer";
 import type { AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
-import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { isAgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";

@@ -2288,20 +2288,6 @@
   outline: none;
 }
 
-.command-board-tray-who {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  color: var(--cb-tone-ink, var(--text-primary));
-}
-
-.command-board-tray-who .command-board-card-updated {
-  margin-left: auto;
-  font-weight: var(--weight-regular);
-}
-
 .command-board-presets {
   display: flex;
   flex-wrap: wrap;
@@ -2346,20 +2332,6 @@
   cursor: default;
 }
 
-.command-board-composer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--control-field);
-}
-
-.command-board-composer:focus-within {
-  border-color: var(--hairline-strong);
-}
-
 .command-board-ref-chip {
   display: inline-flex;
   align-items: center;
@@ -2374,12 +2346,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.command-board-composer-row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
 }
 
 .command-board-textarea {
@@ -3706,7 +3672,6 @@
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
   .command-board-card-conversation:focus-visible,
-  .command-board-card-retro-btn:focus-visible,
   .command-board-card-quick-btn:focus-visible,
   .command-board-dispatch-link:focus-visible,
   .command-board-narrow-col-btn:focus-visible,
@@ -4159,8 +4124,6 @@
   }
 }
 
-
-
 @media (prefers-reduced-motion: reduce) {
   .command-board-mobile-track,
   .command-board-mobile-tab-indicator,
@@ -4192,4 +4155,3 @@
 :root[data-reduce-motion="on"] .command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
   transform: none !important;
 }
-

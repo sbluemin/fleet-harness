@@ -10,5 +10,3 @@ export const PUBLIC_READ_ADDRESSES = [
   /** Star count of the project, shown in the top band. */
   "https://api.github.com/repos/sbluemin/fleet-harness",
 ] as const;
-
-export type PublicReadAddress = (typeof PUBLIC_READ_ADDRESSES)[number];

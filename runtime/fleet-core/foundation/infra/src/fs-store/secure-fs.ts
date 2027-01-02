@@ -1,8 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import type { DirectoryIdentity } from "./types.js";
-
 // 파일 권한 상수
 const SECURE_DIR_MODE = 0o700;
 export const SECURE_FILE_MODE = 0o600;
@@ -43,34 +41,4 @@ export function ensureSafeDirectory(dirPath: string): void {
     throw new Error(`Unsafe Fleet directory: ${dirPath}`);
   }
   fs.chmodSync(dirPath, SECURE_DIR_MODE);
-}
-
-/**
- * candidatePath가 root 하위에 있는지 검증한다 (traversal 가드).
- * root 외부라면 throw.
- */
-export function assertWithinRoot(root: string, candidatePath: string): void {
-  const resolvedRoot = path.resolve(root);
-  const resolvedCandidate = path.resolve(candidatePath);
-  if (!resolvedCandidate.startsWith(`${resolvedRoot}${path.sep}`) && resolvedCandidate !== resolvedRoot) {
-    throw new Error(`Path escapes root: ${candidatePath}`);
-  }
-}
-
-/**
- * 디렉터리의 dev/ino identity를 읽는다. 없거나 심볼릭링크면 null 반환.
- */
-export function readDirectoryIdentity(dirPath: string): DirectoryIdentity | null {
-  try {
-    const stats = fs.lstatSync(dirPath);
-    if (stats.isSymbolicLink() || !stats.isDirectory()) {
-      return null;
-    }
-    return { dev: stats.dev, ino: stats.ino };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return null;
-    }
-    throw error;
-  }
 }

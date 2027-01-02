@@ -21,7 +21,6 @@ import {
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-labels.js";
 import { acknowledgeIdleArrival } from "../../../../features/execution/client/objective-marks.js";
-import { stowExpandedSurfaces } from "../chrome/expanded-surface/store.js";
 import { observeConsoleVersion } from "./console-version.js";
 import type {
   ConnectionState,
@@ -364,16 +363,11 @@ function membersByParent(nested: readonly ObjectiveRecord[]): ReadonlyMap<string
 export function objectiveRecordsIncludingNested(current: ConsoleState): readonly ObjectiveRecord[] {
   return current.nestedObjectiveRecords.length === 0 ? current.objectiveRecords : [...current.objectiveRecords, ...current.nestedObjectiveRecords];
 }
-const allObjectiveRecords = objectiveRecordsIncludingNested;
 
 export function findObjective(objectiveId: string, current: ConsoleState): ObjectiveRecord | null {
   return current.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveId)
     ?? current.nestedObjectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveId)
     ?? null;
-}
-
-export function nestedObjectiveRecordsOf(parentObjectiveId: string, current: ConsoleState): readonly ObjectiveRecord[] {
-  return current.nestedObjectiveRecords.filter((objectiveRecord) => objectiveRecord.parentObjectiveId === parentObjectiveId);
 }
 
 export function selectNestedBody(parentObjectiveId: string, objectiveId: string | null, server?: ServerStore | null): void {
@@ -706,15 +700,6 @@ function sameRuntimeState(current: ObjectiveRuntimeState | undefined, next: Obje
   return current.activity === next.activity;
 }
 
-export function clearObjectiveRuntime(objectiveId: string, server?: ServerStore | null): void {
-  const bucket = bucketOfObjective(objectiveId, server);
-  if (!(objectiveId in bucket.rawObjectiveRuntime)) return;
-  const next = { ...bucket.rawObjectiveRuntime };
-  delete next[objectiveId];
-  bucket.rawObjectiveRuntime = next;
-  applyPatchToBucket(bucket, runtimePatch(bucket));
-}
-
 export function setObjectiveUseRequestIds(ids: readonly string[], targetStore: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   const next = new Set(ids);
@@ -791,10 +776,6 @@ export function raiseObjectiveNotification(input: ClientNotification, server?: S
   });
 }
 
-export function revealObjectiveStage(): void {
-  stowExpandedSurfaces();
-}
-
 export function focusObjective(requestedObjectiveId: string, options?: { readonly keepBody?: boolean; readonly server?: ServerStore | null }): void {
   const bucket = bucketOfObjective(requestedObjectiveId, options?.server);
   const nested = nestedTarget(bucket.serverState, requestedObjectiveId);
@@ -803,7 +784,6 @@ export function focusObjective(requestedObjectiveId: string, options?: { readonl
   if (!objectiveRecord) return;
   moveConversation(bucket.server);
   resumeConversationStage();
-  revealObjectiveStage();
   const activeObjectiveAcknowledged = acknowledgeIdleArrival(objectiveId, bucket.server);
   const body = options?.keepBody === true && !nested ? {} : withNestedBody(bucket.serverState, objectiveId, nested ? nested.id : null);
   applyPatchToBucket(bucket, {
@@ -993,31 +973,6 @@ export async function migrateStoredCommissioningSeen(): Promise<boolean> {
   return saved;
 }
 
-export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: string, server: ServerStore | null): void {
-  const bucket = getBucket(server);
-  const snapshot = readBucketSnapshot(bucket);
-  const objectiveRecordNotifications = pruneNotificationsForTheater(bucket.serverState.objectiveRecordNotifications, theaterId);
-  const removedObjectiveIds = new Set(allObjectiveRecords(snapshot).filter((objectiveRecord) => objectiveRecord.commodoreId === commodoreId && objectiveRecord.theaterId === theaterId).map((objectiveRecord) => objectiveRecord.id));
-  const runtimePruned = pruneRawRuntimeInBucket(bucket, removedObjectiveIds);
-  const nestedBodySelection = pruneNestedBodySelection(bucket.serverState.nestedBodySelection, removedObjectiveIds);
-  const activeObjectiveId = bucket.serverState.activeObjectiveId && removedObjectiveIds.has(bucket.serverState.activeObjectiveId) ? null : bucket.serverState.activeObjectiveId;
-  const activeObjectiveAcknowledged = activeObjectiveId === null ? true : bucket.serverState.activeObjectiveAcknowledged;
-  applyPatchToBucket(bucket, {
-    activeObjectiveId,
-    activeObjectiveAcknowledged,
-    objectiveRecordNotifications,
-    ...(nestedBodySelection !== bucket.serverState.nestedBodySelection ? { nestedBodySelection } : {}),
-    ...(runtimePruned ? runtimePatch(bucket) : {}),
-  });
-}
-
-export function dismissNotificationsForObjective(objectiveId: string, server?: ServerStore | null): void {
-  const bucket = bucketOfObjective(objectiveId, server);
-  const objectiveRecordNotifications = removeNotificationForObjective(bucket.serverState.objectiveRecordNotifications, objectiveId);
-  if (objectiveRecordNotifications === bucket.serverState.objectiveRecordNotifications) return;
-  applyPatchToBucket(bucket, { objectiveRecordNotifications });
-}
-
 function removeNotificationForObjective(
   notifications: Readonly<Record<string, ObjectiveNotification>>,
   objectiveId: string,
@@ -1026,22 +981,6 @@ function removeNotificationForObjective(
   const next = { ...notifications };
   delete next[objectiveId];
   return next;
-}
-
-function pruneNotificationsForTheater(
-  notifications: Readonly<Record<string, ObjectiveNotification>>,
-  theaterId: string,
-): Readonly<Record<string, ObjectiveNotification>> {
-  let changed = false;
-  const next: Record<string, ObjectiveNotification> = {};
-  for (const [objectiveId, notification] of Object.entries(notifications)) {
-    if (notification.theaterId === theaterId) {
-      changed = true;
-      continue;
-    }
-    next[objectiveId] = notification;
-  }
-  return changed ? next : notifications;
 }
 
 function mapNotificationKind(kind: string): NotificationKind {
