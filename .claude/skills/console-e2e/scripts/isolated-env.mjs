@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants, userInfo } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mainCheckoutOf } from './stop-owned-desktop.mjs';
 
 // State and credential stores only: executables legitimately live under ~/.local or a version manager's directory.
@@ -134,8 +135,9 @@ function parseArgs(argv) {
   return { options, command };
 }
 
-function main() {
-  const { options, command } = parseArgs(process.argv.slice(2));
+// Own the CLI process until the child exits, including signal forwarding and cleanup.
+export function launchIsolated(argv) {
+  const { options, command } = parseArgs(argv);
   const realHome = realpathSync(userInfo().homedir);
   const forbidden = [
     // dotfile 관리자가 ~/.config·~/.claude를 심볼릭 링크로 두면 후보만 realpath해서는 비교가 빗나가므로 보호 경로도 해석한다.
@@ -302,8 +304,11 @@ function main() {
     dropCallBin();
     const appeared = readdirSync(owned.home).filter((entry) => !before.has(entry));
     process.stderr.write(`isolated-env: ${plan.command} exited ${signal ?? code}; new entries in owned home: [${appeared.join(', ')}]\n`);
-    process.exit(code ?? 128 + (constants.signals[signal] ?? 0));
+    process.exit(process.exitCode || (code ?? 128 + (constants.signals[signal] ?? 0)));
   });
+  return child;
 }
 
-main();
+if (import.meta.main ?? (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  launchIsolated(process.argv.slice(2));
+}

@@ -17,17 +17,24 @@ export function parseArgs(argv) {
   return args;
 }
 
-/** Open the Console owned by `dir` (its FLEET_CONSOLE_DATA_DIR) and return `{ origin, api }`. */
-export function openConsole(dir) {
+/** Open the Console owned by `dir` (its FLEET_CONSOLE_DATA_DIR) and return parsed and raw HTTP clients. */
+export function openConsole(dir, { timeoutMs } = {}) {
   const lock = isolatedLock(dir);
   const origin = `http://127.0.0.1:${lock.port}`;
+  const request = (method, pathname, body) => {
+    if (!pathname.startsWith("/") || pathname.startsWith("//")) throw new Error("use a Console path starting with /api/v1/");
+    return fetch(`${origin}${pathname}`, {
+      method, headers: { Origin: origin, "Content-Type": "application/json" }, body, redirect: "manual",
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+  };
   const api = async (method, pathname, body) => {
-    const res = await fetch(`${origin}${pathname}`, { method, headers: { Origin: origin, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const res = await request(method, pathname, JSON.stringify(body));
     const text = await res.text();
     if (!res.ok) throw new Error(`${method} ${pathname} -> ${res.status} ${text.slice(0, 300)}`);
     try { return text ? JSON.parse(text) : null; } catch { return null; }
   };
-  return { origin, api };
+  return { origin, api, request, pid: lock.pid };
 }
 
 /** Ownership assembly in one place: commodore -> theaters -> objectives. Each returns the created ids. */
