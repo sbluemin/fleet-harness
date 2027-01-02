@@ -251,14 +251,15 @@ export function createConsoleWindow(
   return createDesktopShellWindow(base, view, createDesktopViewStack(base, view, viewport, options.platform));
 }
 
-/** 퀵 입력과 갑판이 서는 투명한 패널. 전체 화면 앱 위에도 뜬다. */
+/** 퀵 입력과 갑판이 서는 투명한 패널. macOS 타 앱 전체 화면 위에서는 `fullScreenPanel` 전용 `NSPanel`을 쓴다. */
 export function createQuickPanel(
   BaseWindowCtor: typeof BaseWindow,
-  options: Pick<SecureCompanionWindowOptions, "bounds" | "iconPath" | "platform">,
+  options: Pick<SecureCompanionWindowOptions, "bounds" | "iconPath" | "platform"> & { readonly fullScreenPanel?: boolean },
 ): BaseWindow {
+  const useMacPanel = options.platform === "darwin" && options.fullScreenPanel === true;
   const panel = new BaseWindowCtor({
     ...options.bounds,
-    title: "Fleet Quick Input",
+    title: useMacPanel ? "Fleet Quick Input (Full Screen)" : "Fleet Quick Input",
     icon: options.iconPath,
     show: false,
     frame: false,
@@ -274,11 +275,11 @@ export function createQuickPanel(
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    // macOS에서는 다른 앱의 전체 화면 Space 위에 Space 전환 없이 뜨기 위해 NSPanel(type: "panel")이 필요하다.
-    // 일반 데스크톱 Space에서의 입력 먹통(NonactivatingPanel의 keyWindow=nil)은 mac-local-auth의
-    // setWindowNonactivating으로 일반 Space에서 NSWindowStyleMaskNonactivatingPanel을 끄고
-    // 타 앱 전체 화면 Space 위에서만 켜는 방식으로 해결한다.
-    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    // macOS ElectronNSPanel(type: "panel")은 NSPanel 하위 클래스가 아니며 생성 후 setStyleMask로
+    // NSWindowStyleMaskNonactivatingPanel(0x80)을 끌 수 없다. 일반 바탕화면 패널은 보통 floating 창으로
+    // 만들어 외부 앱에서 클릭·전환 시 정상 keyWindow와 document.hasFocus()를 보장하고,
+    // 타 앱 전체 화면 Space 위 단축키 퀵 입력 전용 창에만 type: "panel"을 부여한다.
+    ...(useMacPanel ? { type: "panel" as const } : {}),
   });
   if (options.platform === "darwin") panel.excludedFromShownWindowsMenu = true;
   keepWindowEnabled(panel, options.platform);

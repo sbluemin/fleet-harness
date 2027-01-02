@@ -490,7 +490,6 @@ async function boot(): Promise<void> {
     onScreenWindows?(): readonly MacWindowRow[] | null;
     frontmostApp?(): { readonly pid: number; readonly bundleId?: string; readonly bundlePath?: string } | null;
     setWindowStationary?(handle: Buffer): boolean;
-    setWindowNonactivating?(handle: Buffer, nonactivating: boolean): boolean;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
   type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean; isOtherAppFullScreen?(): Promise<boolean> };
@@ -2392,10 +2391,6 @@ async function boot(): Promise<void> {
           const handle = target.getNativeWindowHandle?.();
           if (handle) macLocalAuth?.setWindowStationary?.(handle);
         },
-        setPanelNonactivating: (target: { getNativeWindowHandle?(): Buffer }, nonactivating: boolean) => {
-          const handle = target.getNativeWindowHandle?.();
-          if (handle) macLocalAuth?.setWindowNonactivating?.(handle, nonactivating);
-        },
       } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector(),
       globalShortcut: {
@@ -2438,7 +2433,8 @@ async function boot(): Promise<void> {
         if (!window || window.isDestroyed()) throw new Error("companion_screen_unavailable");
         const panel = quickPanelHost?.ensure();
         if (!panel || panel.isDestroyed()) throw new Error("companion_screen_unavailable");
-        return companionScreen(window, panel, companionQuickSlot);
+        const fullScreenPanel = process.platform === "darwin" ? quickPanelHost?.ensureFullScreen() : null;
+        return companionScreen(window, panel, companionQuickSlot, fullScreenPanel);
       },
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
@@ -2773,6 +2769,17 @@ async function boot(): Promise<void> {
             platform: process.platform,
             bounds: companionController.getInitialBounds(),
           }),
+          ...(process.platform === "darwin" ? {
+            createFullScreenPanel: () => createQuickPanel(BaseWindow, {
+              iconPath: desktopResources.iconPath,
+              platform: process.platform,
+              bounds: companionController.getInitialBounds(),
+              fullScreenPanel: true,
+            }),
+            onFullScreenPanelChanged: (nextPanel) => {
+              if (nextPanel) nextPanel.on("focus", cancelDarwinFrontmostRestore);
+            },
+          } : {}),
           isQuitting: () => quitting || lifecycle.isQuitting(),
           onClose: () => consoleShown && companionControllerRef?.closePanel() === true,
           onPanelChanged: (nextPanel) => {
@@ -2784,6 +2791,7 @@ async function boot(): Promise<void> {
           },
         });
         const panel = quickPanelHost.ensure();
+        if (process.platform === "darwin") quickPanelHost.ensureFullScreen();
         const caption = process.platform === "win32" ? createTitleBarOverlayRefresher(createdWindow.base, {
           screen,
           initialOverlay: consoleOverlay(),

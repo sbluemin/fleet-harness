@@ -35,14 +35,18 @@ function chatWindow(base: BaseWindow, focusContents: () => void): CompanionChatW
 export interface QuickPanelHostDeps {
   readonly window: Pick<DesktopShellWindow, "base" | "stack" | "isDestroyed">;
   readonly createPanel: () => BaseWindow;
+  readonly createFullScreenPanel?: () => BaseWindow;
   readonly isQuitting: () => boolean;
   readonly onClose: () => boolean;
   readonly onPanelChanged?: (panel: BaseWindow | null) => void;
+  readonly onFullScreenPanelChanged?: (panel: BaseWindow | null) => void;
 }
 
 export interface QuickPanelHost {
   current(): BaseWindow | null;
   ensure(): BaseWindow | null;
+  currentFullScreen(): BaseWindow | null;
+  ensureFullScreen(): BaseWindow | null;
   destroy(): void;
 }
 
@@ -52,12 +56,12 @@ export interface QuickPanelHost {
  */
 export function createQuickPanelHost(deps: QuickPanelHostDeps): QuickPanelHost {
   let panel: BaseWindow | null = null;
+  let fullScreenPanel: BaseWindow | null = null;
 
-  const ensure = (): BaseWindow | null => {
-    if (panel && !panel.isDestroyed()) return panel;
-    if (deps.isQuitting() || deps.window.isDestroyed()) return null;
-    const created = deps.createPanel();
-    panel = created;
+  const bindPanel = (
+    created: BaseWindow,
+    onCleared: () => void,
+  ): BaseWindow => {
     created.on("resize", () => {
       if (!deps.window.isDestroyed()) deps.window.stack.layoutConsole();
     });
@@ -67,35 +71,83 @@ export function createQuickPanelHost(deps: QuickPanelHostDeps): QuickPanelHost {
       if (!deps.onClose() && !created.isDestroyed()) created.hide();
     });
     created.once("closed", () => {
-      if (panel === created) {
-        panel = null;
-        deps.onPanelChanged?.(null);
-      }
+      onCleared();
       if (!deps.window.isDestroyed() && !deps.isQuitting()) {
         deps.window.stack.moveTo(deps.window.base);
       }
     });
+    return created;
+  };
+
+  const ensure = (): BaseWindow | null => {
+    if (panel && !panel.isDestroyed()) return panel;
+    if (deps.isQuitting() || deps.window.isDestroyed()) return null;
+    const created = bindPanel(deps.createPanel(), () => {
+      if (panel === created) {
+        panel = null;
+        deps.onPanelChanged?.(null);
+      }
+    });
+    panel = created;
     deps.onPanelChanged?.(created);
+    return created;
+  };
+
+  const ensureFullScreen = (): BaseWindow | null => {
+    if (!deps.createFullScreenPanel) return null;
+    if (fullScreenPanel && !fullScreenPanel.isDestroyed()) return fullScreenPanel;
+    if (deps.isQuitting() || deps.window.isDestroyed()) return null;
+    const created = bindPanel(deps.createFullScreenPanel(), () => {
+      if (fullScreenPanel === created) {
+        fullScreenPanel = null;
+        deps.onFullScreenPanelChanged?.(null);
+      }
+    });
+    fullScreenPanel = created;
+    deps.onFullScreenPanelChanged?.(created);
     return created;
   };
 
   return {
     current: () => (panel && !panel.isDestroyed() ? panel : null),
     ensure,
+    currentFullScreen: () => (fullScreenPanel && !fullScreenPanel.isDestroyed() ? fullScreenPanel : null),
+    ensureFullScreen,
     destroy: () => {
       const target = panel;
+      const fsTarget = fullScreenPanel;
       panel = null;
+      fullScreenPanel = null;
       deps.onPanelChanged?.(null);
+      deps.onFullScreenPanelChanged?.(null);
       if (target && !target.isDestroyed()) target.destroy();
+      if (fsTarget && !fsTarget.isDestroyed()) fsTarget.destroy();
     },
   };
 }
 
+function panelLike(base: BaseWindow, focusContents: () => void) {
+  return {
+    ...chatWindow(base, focusContents),
+    setIgnoreMouseEvents: (ignore: boolean, options?: { readonly forward?: boolean }) => base.setIgnoreMouseEvents(ignore, options),
+    setShape: (rects: Electron.Rectangle[]) => base.setShape(rects),
+    setVisibleOnAllWorkspaces: (
+      visible: boolean,
+      options?: { readonly visibleOnFullScreen?: boolean; readonly skipTransformProcessType?: boolean },
+    ) => base.setVisibleOnAllWorkspaces(visible, options),
+  };
+}
+
 /** 콘솔은 보통 창에, 퀵 입력과 갑판은 투명한 패널에 선다. 콘솔이 열린 동안 패널은 같은 렌더러의 퀵 입력 자식 뷰를 얹는다. */
-export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow, quickSlot?: CompanionQuickSlot | null): CompanionScreenLike {
+export function companionScreen(
+  screen: DesktopShellWindow,
+  panel: BaseWindow,
+  quickSlot?: CompanionQuickSlot | null,
+  fullScreenPanel?: BaseWindow | null,
+): CompanionScreenLike {
   const { base, consoleContents, stack } = screen;
   let leavingFullScreen = false;
-  let hostWhere: "console" | "panel" = "console";
+  let hostWhere: "console" | "panel" | "fullscreen-panel" = "console";
   const focusConsole = (): void => {
     if (!consoleContents.isDestroyed()) consoleContents.focus();
   };
@@ -103,6 +155,8 @@ export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow, q
     if (hostWhere === "console" && quickSlot) quickSlot.focus();
     else focusConsole();
   };
+  const resolvePanel = (where: "panel" | "fullscreen-panel"): BaseWindow =>
+    where === "fullscreen-panel" && fullScreenPanel && !fullScreenPanel.isDestroyed() ? fullScreenPanel : panel;
   return {
     webContents: consoleContents,
     onQuickMouseEvent: quickSlot ? (listener) => quickSlot.onMouseEvent(listener) : undefined,
@@ -113,11 +167,17 @@ export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow, q
         stack.moveTo(base);
         quickSlot?.setHostedInPanel(true);
       } else {
-        if (panel.isDestroyed()) return;
-        hostWhere = where;
+        const target = resolvePanel(where);
+        if (target.isDestroyed()) return;
+        hostWhere = target === fullScreenPanel ? "fullscreen-panel" : "panel";
         quickSlot?.setHostedInPanel(false);
-        stack.moveTo(panel);
+        stack.moveTo(target);
       }
+    },
+    hostQuickSlot: (where) => {
+      const target = resolvePanel(where);
+      if (target.isDestroyed()) return;
+      quickSlot?.setPanel(target);
     },
     console: {
       ...chatWindow(base, focusConsole),
@@ -149,11 +209,7 @@ export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow, q
         return true;
       },
     },
-    panel: {
-      ...chatWindow(panel, focusPanel),
-      setIgnoreMouseEvents: (ignore, options) => panel.setIgnoreMouseEvents(ignore, options),
-      setShape: (rects) => panel.setShape(rects),
-      setVisibleOnAllWorkspaces: (visible, options) => panel.setVisibleOnAllWorkspaces(visible, options),
-    },
+    panel: panelLike(panel, focusPanel),
+    ...(fullScreenPanel ? { fullScreenPanel: panelLike(fullScreenPanel, focusPanel) } : {}),
   };
 }
