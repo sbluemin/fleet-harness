@@ -23,6 +23,20 @@
   opacity: 0.22;
 }
 
+/* 하단 탭(--m-safe-bottom) 위까지만 갑판 영역으로 재어 입안 카드가 하단 탭과 겹치지 않게 한다. */
+.mobile-admiral-deck-stage {
+  position: absolute;
+  inset: 0 0 var(--m-safe-bottom, 0px) 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.mobile-admiral-screen .admiral-deck-talk {
+  right: 0;
+  left: 0;
+  padding-inline: 4px;
+}
+
 .mobile-admiral-screen .admiral-deck-body {
   display: flex;
   max-height: var(--admiral-deck-room, none);
