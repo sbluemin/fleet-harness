@@ -23,7 +23,8 @@ import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
-import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { consumeMobileReturnDestination, setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { openCommodoreMobile as openCommodoreTab } from "../../commodore/client/commodore-state.js";
 import { conversationStateWord } from "../../../core/client/src/chrome/mobile/mobile-conversation-row.js";
 import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
@@ -557,6 +558,15 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       })
       .catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
   }, [machine, rail]);
+  const handleRootBack = useCallback(() => {
+    const returnTo = consumeMobileReturnDestination();
+    if (!returnTo) { window.history.back(); return; }
+    if (returnTo.kind === "plugin" && returnTo.entryId === "commodore" && returnTo.params?.returnTab === "sessions" && returnTo.params.commodoreId) {
+      openCommodoreTab("sessions", returnTo.params.commodoreId, true);
+      return;
+    }
+    setMobileDestination(returnTo);
+  }, []);
   const menuKey = actions ? `${actions.message ? 1 : 0}${actions.extend ? 1 : 0}${actions.complete ? 1 : 0}${actions.handOff ? 1 : 0}${actions.stop ? 1 : 0}${tidy ? 1 : 0}${archivable ? 1 : 0}` : "";
   useEffect(() => {
     if (!mobileBar) return;
@@ -569,9 +579,9 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     const usable = items.some((item) => !item.disabled);
     const menu = usable ? { menu: { label: t("objectives.mobile.menuLabel"), caption: title, items } } : {};
     // 프로필은 둥근 ‹ · ⋮ 만 — 이름·상태는 본문 머리가 말한다. 구역은 한 단 더 깊고, ‹ 는 프로필로 돌아온다.
-    if (section === null) mobileBar.set({ title: "", round: true, depth: 0, ...menu });
+    if (section === null) mobileBar.set({ title: "", round: true, depth: 0, onBack: handleRootBack, ...menu });
     else mobileBar.set({ title: t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
-  }, [mobileBar, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive]);
+  }, [mobileBar, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive, handleRootBack]);
 
   // 대화 정보 화면은 호스트가 고른 구역(`detailTab`)만 그린다. `mobileFace=strip` 은 그 화면의 프로필에 오늘·마감과 지금 할 일만 싣는다.
   // 단독 목표 화면은 프로필(행)에서 구역으로 들어갔다가 ‹ 로 돌아온다.
