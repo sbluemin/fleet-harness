@@ -3,6 +3,7 @@
 import {
   AdditiveBlending,
   type BufferGeometry,
+  Color,
   DoubleSide,
   DynamicDrawUsage,
   Group,
@@ -145,10 +146,20 @@ export function initWildlifeState(ctx: SceneContext): void {
   ctx.wildlife.brookScratchAnimB = { centerZ: 0, halfWidth: 0 };
 }
 
-/** 나비 16마리(butterfly.glb)와 시냇물 비단잉어 10마리(koi-fish.glb)를 만든다. */
+/** 나비와 시냇물 비단잉어. 얇은 날개와 지느러미의 양면에 같은 그림을 쓴다. */
 export function setupButterfliesAndKoi(ctx: SceneContext): void {
   const { assetRegistry, root } = ctx.core;
   const { butterflyLayers, koiLayers } = ctx.wildlife;
+  const scales = ownMat(ctx, createBrookLifeMaterial({ side: DoubleSide, roughness: 0.47 }, 0));
+  function movingLayer(mesh: InstancedMesh): DynamicGlbInstancedLayer {
+    mesh.material = scales;
+    const baseLocalMat = new Matrix4();
+    mesh.getMatrixAt(0, baseLocalMat);
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    // 시작점들의 경계를 최대 유영 폭(5.4m)과 비행 높이만큼 넓혀 둔다.
+    if (mesh.boundingSphere) mesh.boundingSphere.radius += 8;
+    return { mesh, baseLocalMat };
+  }
 
   const ecosystemButterflyGroup = (ctx.wildlife.ecosystemButterflyGroup = new Group());
   const ecosystemKoiGroup = (ctx.wildlife.ecosystemKoiGroup = new Group());
@@ -176,17 +187,17 @@ export function setupButterfliesAndKoi(ctx: SceneContext): void {
         y: idx === 0 ? 0 : 1.0,
         z: idx === 0 ? 0 : seed.anchorZ,
         scale: 1,
-        roofTintHex: seed.tintHex,
       })),
       castShadow: false,
       receiveShadow: false,
       onMounted: (meshes) => {
         for (const m of meshes) {
-          const baseLocalMat = new Matrix4();
-          m.getMatrixAt(0, baseLocalMat);
-          m.instanceMatrix.setUsage(DynamicDrawUsage);
-          m.frustumCulled = false;
-          butterflyLayers.push({ mesh: m, baseLocalMat });
+          // 날개맥과 눈알무늬 위로 개체의 파스텔색을 연하게 얹는다.
+          const white = new Color(0xffffff);
+          const tint = new Color();
+          butterflySeeds.forEach((seed, i) => m.setColorAt(i, tint.setHex(seed.tintHex).lerp(white, 0.64)));
+          if (m.instanceColor) m.instanceColor.needsUpdate = true;
+          butterflyLayers.push(movingLayer(m));
         }
       },
     });
@@ -206,11 +217,7 @@ export function setupButterfliesAndKoi(ctx: SceneContext): void {
       receiveShadow: false,
       onMounted: (meshes) => {
         for (const m of meshes) {
-          const baseLocalMat = new Matrix4();
-          m.getMatrixAt(0, baseLocalMat);
-          m.instanceMatrix.setUsage(DynamicDrawUsage);
-          m.frustumCulled = false;
-          koiLayers.push({ mesh: m, baseLocalMat });
+          koiLayers.push(movingLayer(m));
         }
       },
     });
@@ -233,9 +240,6 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
   root.add(duckFamilyGroup);
   const motherGeos = [part("duck-body"), part("duck-head")] as const;
   const ducklingGeos = [part("duckling-body"), part("duckling-head")] as const;
-  const matFeather = ownMat(ctx, createBrookLifeMaterial({
-    emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.62, side: DoubleSide,
-  }));
   const matDuckWake = ownMat(ctx, new MeshBasicMaterial({
     color: 0xe0f2fe,
     vertexColors: true,
@@ -248,6 +252,9 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
   for (let i = 0; i < DUCK_SPECS.length; i += 1) {
     const spec = DUCK_SPECS[i]!;
     const [bodyGeo, headGeo] = spec.isMother ? motherGeos : ducklingGeos;
+    const matFeather = ownMat(ctx, createBrookLifeMaterial({
+      emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.62, side: DoubleSide,
+    }, i));
     const dGroup = new Group();
     dGroup.scale.setScalar(spec.scale);
 
@@ -283,10 +290,11 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
   root.add(skyBirdsGroup);
   const birdBodyGeo = part("bird-body");
   const birdWingGeo = part("bird-wing");
-  const matSkyBird = ownMat(ctx, createBrookLifeMaterial({
+  const plumage = [0, 1, 2, 3].map((pattern) => ownMat(ctx, createBrookLifeMaterial({
     emissive: 0xe2e8f0, emissiveIntensity: 0.26, roughness: 0.55, side: DoubleSide,
-  }));
+  }, pattern)));
   for (let i = 0; i < 8; i += 1) {
+    const matSkyBird = plumage[i % plumage.length]!;
     const bGroup = new Group();
     const scale = 0.88 + (i % 3) * 0.14;
     bGroup.scale.setScalar(scale);
@@ -334,7 +342,7 @@ export function updateButterfliesAndKoi(ctx: SceneContext, frame: SceneFrame): v
   } = ctx.wildlife;
   const { elapsed, flightAlt, isEcoQuality, nightFactor } = frame;
 
-  // 살아있는 생태계 1: 파스텔 나비 16마리 (비/눈/야간/eco/고고도 비행 자동 숨김)
+  // 살아있는 생태계 1: 파스텔 나비 (비/눈/야간/eco/고고도 비행 자동 숨김)
   const butterfliesVisible =
     !isEcoQuality
     && flightAlt < 10.0
