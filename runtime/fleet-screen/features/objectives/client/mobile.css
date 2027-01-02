@@ -38,7 +38,6 @@
 .objectives-m-prow-val.is-awaiting { color: var(--m-awaiting); }
 .objectives-m-prow-val.is-danger { color: var(--m-danger); }
 .objectives-m-prow-caret { display: grid; flex: none; place-items: center; color: var(--m-text-faint); }
-.objectives-m-profile-foot { margin: 10px 18px 0; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-m-profile .objectives-m-profile-actions { padding: 16px 0 0; }
 
 /* 동작 줄 — 목표 화면 막대 ⋮ 와 같은 사람 동작(메시지·완료·검토로 넘기기·중단)을 알약 줄로. 넘치면 다음 줄로 접는다.
@@ -159,9 +158,7 @@
 .objectives-m .objectives-att-x::before { content: ""; position: absolute; inset: -11px; }
 /* 「더 보기」 누름 칸 44 — 글자·화살표는 자연스럽게 정렬하고 터치 영역은 최소 44px을 확보한다. */
 .objectives-m .objectives-m-more { z-index: 1; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 44px; margin: -6px 0 -10px; padding: 0; box-sizing: border-box; }
-.objectives-m-meter-block { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
-.objectives-m-criteria { margin: 0; font-size: var(--m-fs-caption); color: var(--m-text-muted); font-variant-numeric: tabular-nums; }
-.objectives-m-meter { height: 2px; overflow: hidden; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-hairline-strong) 82%, transparent); }
+.objectives-m-meter { height: 2px; margin: 2px 0 4px; overflow: hidden; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-hairline-strong) 82%, transparent); }
 .objectives-m-meter i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--aurora); will-change: width; transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease; }
 .objectives-m-meter i.is-done { background: var(--positive); }
 

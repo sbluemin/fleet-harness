@@ -514,8 +514,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const personActions = useCallback((current: ObjectiveActions | null): MobileBarMenuItem[] => {
     if (!current) return [];
     const items: MobileBarMenuItem[] = [];
-    // 「메시지」는 늘 선다 — 받을 세션이 없거나 띠가 다른 할 일을 먼저 세우는 동안은 흐리게.
-    items.push({ id: "message", label: t("objectives.message"), icon: <MessageIcon />, disabled: !current.message, run: () => setSheet(true) });
+    // 「메시지」는 보낼 수 있을 때만 세워, 못 누르는 흐린 항목이 ⋮ 에 끼지 않게 한다.
+    if (current.message) items.push({ id: "message", label: t("objectives.message"), icon: <MessageIcon />, run: () => setSheet(true) });
     // 후속 후보가 남아 있으면 띠처럼 곧바로 완료하지 않고 고르기 시트를 연다 — 누르는 순간의 판정을 쓴다.
     if (current.complete) items.push({ id: "complete", label: t("objectives.review.complete"), icon: <CheckIcon />, run: () => { if (latest.current.actions?.finish?.followups) setFollowupSheet(true); else act("/objective/complete"); } });
     // 범위 넓히기 — 한마디(필수)를 받는 시트를 연다. 검토 대기이거나 완료한 목표에서만 선다.
@@ -630,8 +630,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
           ))}
         </div>
       ) : null}
-      {/* 지금 할 일(개시)은 목표 탭·단독 목표 화면에서만 보여, 구성원 탭 등 모든 탭 상단에 중복 노출되지 않게 한다. */}
-      {actions.commence && (!embedded || activeTab === "goal") ? <CommenceCard objective={objective} commence={actions.commence} t={t} language={language} say={say} /> : null}
+      {/* 지금 할 일(개시)은 단독 화면은 프로필 허브 한 곳, 대화 정보는 목표 탭 한 곳에만 둔다. */}
+      {actions.commence && (embedded ? activeTab === "goal" : activeTab === null) ? <CommenceCard objective={objective} commence={actions.commence} t={t} language={language} say={say} /> : null}
     </>
   );
   if (!embedded && activeTab === null) {
@@ -672,7 +672,6 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
               </div>
             ) : null}
           </nav>
-          {rows.foot ? <p className="objectives-m-profile-foot">{rows.foot}</p> : null}
           <div className="objectives-m-pad objectives-m-profile-actions">{attention}</div>
         </div>
         {overlays}
@@ -1156,14 +1155,11 @@ function BriefCard({ objective, t, language, say }: { readonly objective: Object
     }
   }, [clamped, open]);
 
-  const total = objective.criteria.length;
-  const met = criteriaMet(objective);
-  const doneCriteria = total > 0 && met >= total;
   const attached = objective.attachments.length > 0;
-  if (!brief && !attached && total === 0) return null;
+  if (!brief && !attached) return null;
   return (
     <section className="objectives-m-card objectives-m-brief-sec" aria-label={t("objectives.objective.memo")}>
-      {brief || attached ? <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3> : null}
+      <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3>
       <NoteAttachments objective={objective} t={t} touchable={!objective.done}
         onRemove={(attachment) => { void post(machine, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
       {brief ? (
@@ -1178,12 +1174,6 @@ function BriefCard({ objective, t, language, say }: { readonly objective: Object
             </button>
           ) : null}
         </>
-      ) : null}
-      {total > 0 ? (
-        <div className="objectives-m-meter-block">
-          <p className="objectives-m-criteria">{t("objectives.mobile.criteria", { met, total })}</p>
-          <div className="objectives-m-meter" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={met} aria-label={t("objectives.criteria.title")}><i className={doneCriteria ? "is-done" : undefined} style={{ width: `${(met / total) * 100}%` }} /></div>
-        </div>
       ) : null}
     </section>
   );
@@ -1219,12 +1209,14 @@ function CriteriaCard({ objective, t }: { readonly objective: Objective; readonl
   const total = objective.criteria.length;
   if (total === 0) return null;
   const met = criteriaMet(objective);
+  const doneCriteria = met >= total;
   return (
     <section className="objectives-m-section" aria-label={t("objectives.criteria.title")}>
       <h2 className="objectives-m-glab">
         <span>{t("objectives.criteria.title")}</span>
         <span className="objectives-m-glab-count">{t("objectives.criteria.count", { met, total })}</span>
       </h2>
+      <div className="objectives-m-meter" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={met} aria-label={t("objectives.criteria.title")}><i className={doneCriteria ? "is-done" : undefined} style={{ width: `${(met / total) * 100}%` }} /></div>
       <div className="objectives-m-grp">
         {objective.criteria.map((criterion) => {
           const isMet = criterion.met !== undefined;
@@ -1284,11 +1276,12 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
           </h2>
           <div className="objectives-m-grp">
             {objective.results.map((entry) => {
-              const title = entry.label ?? (entry.kind === "evidence" ? entry.name : entry.kind === "pr" ? `${entry.owner}/${entry.repo} #${entry.number}` : t("objectives.results.artifact.untitled"));
+              const prRef = entry.kind === "pr" ? `${entry.owner}/${entry.repo} #${entry.number}` : "";
+              const title = entry.label ?? (entry.kind === "evidence" ? entry.name : entry.kind === "pr" ? entry.observation.title ?? prRef : t("objectives.results.artifact.untitled"));
               const sub = entry.kind === "evidence"
                 ? (entry.label ? entry.name : "")
                 : entry.kind === "pr"
-                  ? `${entry.owner}/${entry.repo} #${entry.number} · ${t(`objectives.results.pr.${entry.observation.state}`)}`
+                  ? (title === prRef ? t(`objectives.results.pr.${entry.observation.state}`) : `${prRef} · ${t(`objectives.results.pr.${entry.observation.state}`)}`)
                   : (entry.note ?? entry.url);
               const isImage = entry.kind === "evidence" && entry.mediaType !== "text/plain";
               const thumbSrc = isImage ? resolveMedia(resultFileUrl(objective.id, entry)) : null;
