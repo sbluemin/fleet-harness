@@ -15,7 +15,7 @@ import type { Translate } from "@fleet-console/i18n";
 import type { ClientMobileBarCapability, PaneContext } from "../../workbench/shared/pane.js";
 import { registerCommodoreDeparture, subscribeCommodoreDeletionComplete, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
-import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
@@ -33,7 +33,7 @@ import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-pane
 import { CommodoreMapGlyph } from "./commodore-map/map-toggle.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { clockTime, nextRoutineWord, useCommodoreMongleState } from "./commodore-header.js";
-import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.js";
+import { selectMobileCommodore, useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.js";
 import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
@@ -115,10 +115,21 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   const rawCommodore = ctx.params["commodoreId"];
   const rawTheater = ctx.params["theaterId"];
   const paramCommodoreId = typeof rawCommodore === "string" && rawCommodore.length > 0 ? rawCommodore : null;
+  const dest = getMobileDestination();
+  const destCommodoreId = dest.kind === "plugin" && dest.entryId === "commodore"
+    && typeof dest.params?.commodoreId === "string" && dest.params.commodoreId.length > 0
+    ? dest.params.commodoreId
+    : null;
+  const addressedCommodoreId = paramCommodoreId ?? destCommodoreId;
   // 주소의 사령관, 없으면 기기에 기억한 선택. 고른 적 없으면 임의의 수신자를 세우지 않는다.
   const selectedCommodoreId = useMobileCommodoreSelection();
   const listed = useCommodoreList();
-  const commodoreId = paramCommodoreId ?? selectedCommodoreId;
+  const commodoreId = addressedCommodoreId ?? selectedCommodoreId;
+  useEffect(() => {
+    if (addressedCommodoreId && listed.some((item) => item.commodoreId === addressedCommodoreId)) {
+      selectMobileCommodore(addressedCommodoreId);
+    }
+  }, [addressedCommodoreId, listed]);
   useEffect(() => {
     if (!commodoreId) return;
     if (paramCommodoreId === commodoreId && rawTheater === undefined) return;
