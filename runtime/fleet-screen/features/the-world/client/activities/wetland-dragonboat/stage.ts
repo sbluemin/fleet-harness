@@ -28,6 +28,9 @@ const DRUM_Z = -2.75;
 const OAR_COUNT = SEATS.length * 2 * 3;
 const RIPPLES = 14;
 const GLIDE_SECONDS = 3;
+const MOORINGS = ([[-1, 0.3], [-1, 4.2], [1, 4.2]] as const).map(([side, at]) => [
+  JETTY.u + side * (JETTY.half - 0.2), JETTY.end + at,
+] as const);
 
 const gunwale = (z: number) => {
   const t = Math.abs(z) / 5.05;
@@ -42,7 +45,7 @@ export const startDragonboat = (tier: RaceTier) => active?.start(tier) ?? false;
 export const stopDragonboat = () => active?.stop();
 
 /** 산책로와 같은 널과 보로 짠 용선 나루 상판. */
-function jettyDeck(): BufferGeometry {
+function jettyDeck(bollards: InstancedMesh | null): BufferGeometry {
   const kit = createPaintKit();
   const root = jettyRootV(JETTY.u);
   const plank = (root - JETTY.end) / 20;
@@ -53,12 +56,9 @@ function jettyDeck(): BufferGeometry {
   function timber(color: number, half: number, from: number, to: number, top: number, depth: number) {
     const left = JETTY.u - half;
     const right = JETTY.u + half;
-    if (to <= edge(left)) {
-      kit.box(color, [JETTY.u, top - depth / 2, (from + to) / 2], [half * 2, depth, to - from]);
-      return;
-    }
     const outline = new Shape().moveTo(right, from);
     if (from < edge(left)) outline.lineTo(left, from);
+    if (to <= edge(left)) outline.lineTo(left, to);
     // 산책로 널 한 장(0.5m)마다 두 번씩 가장자리를 따라가며 양쪽 절단점을 보간한다.
     for (let u = left; u < right; u += 0.25) {
       const next = Math.min(right, u + 0.25);
@@ -71,8 +71,13 @@ function jettyDeck(): BufferGeometry {
       if (b >= to) outline.lineTo(at(to), to);
     }
     outline.lineTo(right, Math.min(to, edge(right)));
-    const board = new ExtrudeGeometry(outline, { depth, bevelEnabled: false });
-    kit.geometry(board, color, [0, top, 0], [Math.PI / 2, 0, 0]);
+    // 모따기는 원래 외곽선 안으로만 깎아 보행면과 산책로 이음새를 지킨다.
+    const bevel = top === DECK ? 0.024 : 0;
+    const board = new ExtrudeGeometry(outline, {
+      depth: depth - 2 * bevel, bevelEnabled: bevel > 0, bevelSegments: 1,
+      bevelThickness: bevel, bevelOffset: -bevel, bevelSize: bevel,
+    });
+    kit.geometry(board, color, [0, top - bevel, 0], [Math.PI / 2, 0, 0]);
   }
 
   timber(0x733e27, JETTY.half - 0.2, JETTY.end + 0.1, farEdge, DECK - 0.18, 0.32);
@@ -80,27 +85,28 @@ function jettyDeck(): BufferGeometry {
   for (let i = 0; JETTY.end + plank * i + 0.009 < farEdge; i++) {
     const v = JETTY.end + plank * i;
     timber(colors[i % colors.length]!, JETTY.half, v + 0.009, v + plank - 0.009, DECK, 0.2);
+    for (const side of [-1, 1]) {
+      const x = JETTY.u + side * (JETTY.half - 0.48);
+      const z = v + plank / 2;
+      if (z + 0.1 < edge(x)) kit.cylinder(0x51352b, [x, DECK, z], 0.039, 0.052, 0.02, 8);
+    }
   }
-  for (const [side, at] of [[-1, 0.3], [-1, 4.2], [1, 4.2]] as const) {
-    const u = JETTY.u + side * (JETTY.half - 0.2);
-    const v = JETTY.end + at;
-    kit.cylinder(0x8a5233, [u, 1, v], 0.19, 0.24, 2);
-    kit.cylinder(0xffc080, [u, 2, v], 0.2, 0.2, 0.08);
-    kit.cylinder(0xe6b064, [u, 1.81, v], 0.21, 0.21, 0.15);
-  }
+  MOORINGS.forEach(([u, v], i) => {
+    if (bollards) bollards.setMatrixAt(i, new Matrix4().makeRotationY(i * 2).setPosition(u, 0, v));
+    else kit.cylinder(0x8a5233, [u, 1, v], 0.19, 0.24, 2);
+  });
   const geometry = kit.build();
   geometry.deleteAttribute("aFx");
-  // 판재는 나루의 폭을 따라, 기둥은 위로 결이 흐른다.
+  // 나뭇결을 널의 긴 변에 맞추고 널마다 다른 부분을 골라 옹이가 줄지어 보이지 않게 한다.
   const position = geometry.getAttribute("position");
   const uv = new Float32BufferAttribute(new Float32Array(position.count * 2), 2);
   for (let i = 0; i < position.count; i += 1) {
-    const x = position.getX(i) - JETTY.u;
-    const y = position.getY(i);
-    const z = position.getZ(i);
-    const post = y > DECK + 0.01 || y < DECK - 0.52;
-    const u = post ? y / 2.1 : 0.5 + x / (2 * JETTY.half);
-    const v = post ? Math.abs(x) - 1.9 : 0.5 + 0.4 * Math.cos((root - z) / plank * Math.PI);
-    uv.setXY(i, (10 + 492 * u) / 1024, (10 + 236 * v) / 1024);
+    const x = (position.getX(i) - JETTY.u) / (2 * JETTY.half);
+    const row = (position.getZ(i) - JETTY.end) / plank;
+    const board = Math.floor(row);
+    const u = 256 + (board % 2 ? -1 : 1) * 396 * x + (board * 47 % 90) - 45;
+    const v = 12 + (board * 59 % 164) + (row - board) * 64;
+    uv.setXY(i, u / 1024, v / 1024);
   }
   geometry.setAttribute("uv", uv);
   return geometry;
@@ -150,6 +156,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
 
   let parts: DragonboatParts | null = null;
   let disposed = false;
+  let bollards: InstancedMesh | null = null;
   let oars: InstancedMesh | null = null;
   let frogs: InstancedMesh | null = null;
   let buoys: InstancedMesh | null = null;
@@ -226,7 +233,11 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     gate.rotation.y = Math.PI / 2;
     gate.scale.setScalar(1.3);
     gate.add(solid(new Mesh(loaded.gate, materials.lacquer)), new Mesh(loaded.gateGlow, materials.glow));
-    scenery.add(landing, post, gate, solid(new Mesh(jettyDeck(), materials.lacquer)));
+    if (loaded.bollard) {
+      bollards = instances(loaded.bollard, materials.lacquer, MOORINGS.length);
+      scenery.add(solid(bollards));
+    }
+    scenery.add(landing, post, gate, solid(new Mesh(jettyDeck(bollards), materials.lacquer)));
 
     oars = instances(loaded.oar, materials.lacquer, OAR_COUNT);
     oars.castShadow = true;
@@ -851,6 +862,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       if (active === controls) active = null;
       setMarshBoatFootprint(false, 0, 0, -1, 0);
       for (const hull of [boat, ...rivals]) (hull.wake.material as typeof materials.wake).dispose();
+      bollards?.dispose();
       materials.dispose();
       if (parts) for (const geometry of Object.values(parts)) geometry.dispose();
       for (const hull of rivalHulls) hull?.geometry.dispose();
