@@ -18,7 +18,4 @@ export interface ObjectivesClientDeps {
   readonly composer: ClientComposerCapability;
   readonly surfaces: ClientExpandedSurfacesCapability;
   readonly notifications: ClientNotificationsCapability;
-  readonly worldObjective?: {
-    readonly openObjective: (commodoreId: string, objectiveId: string) => void;
-  };
 }

@@ -43,7 +43,7 @@ import { useTheaterInboxState } from "../../../commodore/client/theaters/theater
 import { useDesktopRailEntries, type RailEntryBinding } from "../../../../core/client/src/chrome/pane/pane-registry.js";
 import { SETTINGS_RAIL_ENTRY_ID } from "../../../settings/client/settings-entry.js";
 import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { CaptionTipHost, CaptionWorldGlyph } from "@fleet-console/ui/caption-actions";
+import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
 import { TheaterGlyph } from "../../../commodore/client/theaters/theater-glyph.js";
 import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, objectiveRecordMongleState } from "../../../commodore/client/avatars/avatars.js";
 import { useAvatarAccent } from "../../../commodore/client/avatars/avatar-accent.js";
@@ -822,7 +822,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       suppressContextRail={worldActive}
       tools={tools}
       unified={unified}
-      ownerId={ownerId}
       memberId={memberId}
     />
   ) : null;
@@ -1602,12 +1601,11 @@ function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppres
   );
 }
 
-export function ObjectiveContent({ unified, bodyOnly = false, ownerId, memberId, state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
+export function ObjectiveContent({ unified, bodyOnly = false, memberId, state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
   readonly unified: boolean;
   /** 머리 줄 도구 없이 대화와 입력창만 그린다. */
   readonly bodyOnly?: boolean;
   readonly memberId: string | null;
-  readonly ownerId: string | null;
   readonly state: ConsoleState;
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";
@@ -1746,34 +1744,12 @@ export function ObjectiveContent({ unified, bodyOnly = false, ownerId, memberId,
   const clusters = useObjectiveClusters();
   const objectiveMongleState = objectiveRecordMongleState(objectiveRecord.id, state, clusters);
   const pillRowRef = useRef<HTMLDivElement | null>(null);
-  const { theWorld } = useFeatureRegistry();
-  const worldCommodoreId = ownerId ?? "";
-  const canOpenWorldQuest = typeof theWorld?.enterObjectiveQuest === "function"
-    && Boolean(worldCommodoreId);
-  const worldQuestLabel = t("conversation.pill.openInWorld");
-  const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objectiveRecord.title });
-  const worldQuestControl = canOpenWorldQuest ? (
-    <CaptionTipHost label={worldQuestLabel}>
-      <button
-        type="button"
-        className="fleet-caption-action conversation-world-quest-btn"
-        data-testid="objective-world-quest-shortcut"
-        data-objective-id={objectiveRecord.id}
-        aria-label={worldQuestAria}
-        onPointerDown={(event) => { event.stopPropagation(); }}
-        onClick={() => { theWorld.enterObjectiveQuest(worldCommodoreId, objectiveRecord.id); }}
-      >
-        <CaptionWorldGlyph />
-      </button>
-    </CaptionTipHost>
-  ) : null;
 
   const toolbar = (
     <div className={unified ? "conversation-pill-row companion-tools" : "conversation-pill-row"} ref={pillRowRef}>
       <ConversationReturnChip />
-      {unified ? worldQuestControl : (
-        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
-          controls={worldQuestControl}>
+      {!unified && (
+        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}>
             <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
             <span className="conversation-pill-title"><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</span>
         </ConversationPill>

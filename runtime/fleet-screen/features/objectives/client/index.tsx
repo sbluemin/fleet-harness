@@ -8,7 +8,7 @@ import type { RailEntryDescriptor } from "../../workbench/shared/rail.js";
 import { isCommodoreConversationOpen } from "../../commodore/client/commodore-conversation-nav.js";
 import { installCommodoreHost, isCommodoreConversationActive, subscribeCommodoreConversationActive } from "./board-commodore.js";
 import { objectivesClusterSource } from "./clusters.js";
-import { connectFreshConversation, connectFreshWorldObjective, freshConversationSurface, goToObjective } from "./fresh-conversation.js";
+import { connectFreshConversation, freshConversationSurface, goToObjective } from "./fresh-conversation.js";
 import { getT } from "./i18n/index.js";
 import { objectiveMobileConversationTabs } from "./head-tabs.js";
 import { decisionAttentionItems, finishedObjectiveItems, subscribeFinishedObjectives, MobileConversationObjective, MobileObjectiveScreen, objectiveOfObjective, OBJECTIVE_MOBILE_DETAIL_PANE, personTurnCount, subscribeDecisionAttention } from "./mobile.js";
@@ -112,8 +112,7 @@ export function createObjectivesClient(commodore: CommodoreClientHost) {
       const dispose = installObjectiveState(ctx, commodore);
       // 시작 전 목표의 시작 화면도 같은 능력으로 가운데 칸에 선다.
       const disposeFresh = connectFreshConversation(ctx.conversation);
-      const disposeWorldObjective = connectFreshWorldObjective(ctx.worldObjective);
-      return () => { resetEvidenceViewer(); disposeWorldObjective(); disposeFresh(); disposeCommodore(); dispose(); };
+      return () => { resetEvidenceViewer(); disposeFresh(); disposeCommodore(); dispose(); };
 
   };
   const surface: ClientFeatureDescriptor = {
