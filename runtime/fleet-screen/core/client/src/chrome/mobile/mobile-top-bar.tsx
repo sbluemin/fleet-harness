@@ -1,9 +1,9 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
+import { useMobileOverlayBack } from "../../../../../features/settings/client/mobile-overlay-back.js";
 import { useT } from "../../i18n/index.js";
 import { MachineScope } from "../../runtime/machine-scope.js";
-import { pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
@@ -32,8 +32,8 @@ function TopBar() {
   const showMenu = bar.leading === "menu" && !returnTo;
   const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // 열린 ⋮ 메뉴는 뒤로가 가장 먼저 닫는 겹침이다.
-  useEffect(() => (menuOpen ? pushBackLayer(() => setMenuOpen(false)) : undefined), [menuOpen]);
+  // 열린 ⋮ 메뉴는 앱 뒤로·브라우저 뒤로 모두 가장 먼저 닫는 겹침이다.
+  const leaveMenu = useMobileOverlayBack(menuOpen, () => setMenuOpen(false), false);
   if (bar.hidden) return null;
 
   const back = () => {
@@ -97,8 +97,15 @@ function TopBar() {
         <MobileMenu
           label={bar.menu.label}
           caption={bar.menu.caption ? <><SwarmGlyph mode={bar.objectiveMode} referenceId={detailId} />{bar.menu.caption}</> : undefined}
-          // 항목 동작도 가장 최근 렌더의 클로저를 쓴다.
-          items={bar.menu.items.map((item) => ({ ...item, run: () => getLiveMobileBar()?.menu?.items.find((live) => live.id === item.id)?.run() }))}
+          // 항목 동작도 가장 최근 렌더의 클로저를 쓴다. 메뉴를 닫는 항목은 history 항목이 걷힌 뒤에 실행한다.
+          items={bar.menu.items.map((item) => ({
+            ...item,
+            run: () => {
+              const liveRun = () => getLiveMobileBar()?.menu?.items.find((live) => live.id === item.id)?.run();
+              if (item.checked === undefined) leaveMenu(liveRun);
+              else liveRun();
+            },
+          }))}
           onClose={() => setMenuOpen(false)}
         />
       ) : null}
