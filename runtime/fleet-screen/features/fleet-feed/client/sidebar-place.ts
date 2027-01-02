@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { FLEET_FEED_ROW_ID } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { createListenerSet } from "../../../core/client/src/integration/listener-set.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 
@@ -8,11 +9,11 @@ import { getOptionalScreenStorage } from "../../../core/client/src/runtime/scree
  * 사령관과 태스크포스의 순서는 서버의 배치에 남지만 이 줄은 거기에 없다. 배치의 줄은 살아 있는 사령관과 방의 id로만 확인되고,
  * 옛 화면은 모르는 id를 지운다. 그래서 이 줄은 곁의 줄을 기준으로 자리를 적고 그릴 때 끼워 넣는다.
  */
-export const FLEET_FEED_ROW = "fleet-feed";
+export const FLEET_FEED_ROW = FLEET_FEED_ROW_ID;
 const KEY = "fleet.feed.sidebarPlace.v1";
 
-/** `targetId`가 없으면 그 섹션의 끝이다. */
-export interface FleetFeedRowPlace { readonly sectionId: string | null; readonly targetId: string | null; readonly after: boolean }
+/** 이 줄의 바로 아래와 위에 있던 줄. 아래 줄이 다른 섹션으로 갔으면 위 줄을 따른다. 둘 다 없으면 그 섹션의 끝이다. */
+export interface FleetFeedRowPlace { readonly sectionId: string | null; readonly below: string | null; readonly above: string | null }
 
 const listeners = createListenerSet();
 let held: { readonly place: FleetFeedRowPlace | null } | null = null;
@@ -21,7 +22,8 @@ function load(): FleetFeedRowPlace | null {
   try {
     const saved = JSON.parse(getOptionalScreenStorage()?.device.get(KEY) ?? "null") as Partial<FleetFeedRowPlace> | null;
     if (!saved || typeof saved !== "object") return null;
-    return { sectionId: typeof saved.sectionId === "string" ? saved.sectionId : null, targetId: typeof saved.targetId === "string" ? saved.targetId : null, after: saved.after === true };
+    const id = (value: unknown): string | null => typeof value === "string" ? value : null;
+    return { sectionId: id(saved.sectionId), below: id(saved.below), above: id(saved.above) };
   } catch {
     return null;
   }
@@ -36,20 +38,19 @@ export function saveFleetFeedRowPlace(place: FleetFeedRowPlace | null): void {
 }
 export const useFleetFeedRowPlace = (): FleetFeedRowPlace | null => useSyncExternalStore(listeners.subscribe, read, read);
 
-/** 한 섹션(또는 섹션 없는 한 줄)의 차례에 이 줄을 끼운다. 곁에 있던 줄이 사라졌으면 그 섹션의 끝에 선다. */
+/** 한 섹션(또는 섹션 없는 한 줄)의 차례에 이 줄을 끼운다. */
 export function withFleetFeedRow(keys: readonly string[], place: FleetFeedRowPlace | null): readonly string[] {
   if (!place) return [FLEET_FEED_ROW, ...keys];
-  const at = place.targetId === null ? -1 : keys.indexOf(place.targetId);
-  const index = at < 0 ? keys.length : at + Number(place.after);
+  const below = place.below === null ? -1 : keys.indexOf(place.below);
+  const above = place.above === null ? -1 : keys.indexOf(place.above);
+  const index = below >= 0 ? below : above >= 0 ? above + 1 : keys.length;
   return [...keys.slice(0, index), FLEET_FEED_ROW, ...keys.slice(index)];
 }
 
-/** 이 줄이 낀 차례에서 그 자리를 곁의 줄로 적는다. 아래 줄을 먼저 본다. */
+/** 이 줄이 낀 차례에서 그 자리를 곁의 줄로 적는다. */
 export function placeInRow(shown: readonly string[], sectionId: string | null): FleetFeedRowPlace {
   const at = shown.indexOf(FLEET_FEED_ROW);
-  const next = shown[at + 1];
-  const before = shown[at - 1];
-  return next !== undefined ? { sectionId, targetId: next, after: false } : { sectionId, targetId: before ?? null, after: before !== undefined };
+  return { sectionId, below: shown[at + 1] ?? null, above: shown[at - 1] ?? null };
 }
 
 /** 보이는 차례에서 `source`를 놓은 자리로 옮긴다. `target`이 없으면 끝이다. */
