@@ -22,6 +22,7 @@ export interface DragonboatParts {
   readonly buoy: BufferGeometry;
   readonly buoyGlow: BufferGeometry;
   readonly pad: BufferGeometry;
+  readonly bollard?: BufferGeometry;
   readonly drumPost: BufferGeometry;
 }
 
@@ -37,10 +38,13 @@ export async function loadDragonboatParts(): Promise<DragonboatParts> {
   };
   const b = (name: string) => pick(boat.scene, name);
   const s = (name: string) => pick(scenery.scene, name);
+  // 다운로드에 실패해 이전 풍경을 쓸 때는 별도 말뚝 모델이 없다.
+  const bollard = scenery.scene.getObjectByName("Bollard");
   return {
     hull: b("Hull"), drum: b("Drum"), oar: b("Oar"), frog: b("Frog"), pearl: b("Pearl"),
     gate: s("Gate"), gateGlow: s("GateGlow"), landing: s("Landing"), landingGlow: s("LandingGlow"),
     buoy: s("Buoy"), buoyGlow: s("BuoyGlow"), pad: s("GiantPad"), drumPost: s("DrumPost"),
+    ...(bollard instanceof Mesh ? { bollard: bollard.geometry } : {}),
   };
 }
 
