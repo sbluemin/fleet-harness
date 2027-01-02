@@ -189,7 +189,7 @@ export function personTurnCount(commodoreId: string | null): number {
 
 /**
  * 사람의 차례마다 한 행 — 사령관의 질문(누르면 사령관 화면의 질문 카드)과 사령관이 사람에게 넘긴 항목. 확인 필요 화면의
- * 「결정」와 같은 원천·같은 판정(`myTurnItems`)이라 홈·도구의 건수가 그 목록과 어긋나지 않는다.
+ * 「결정」과 같은 원천·같은 판정(`myTurnItems`)이라 홈·도구의 건수가 그 목록과 어긋나지 않는다.
  * 호스트는 행의 값을 견주어 다시 그리므로 배열을 기억해 두지 않는다.
  */
 export function decisionAttentionItems(commodoreId: string | null, locale: ConsoleLocale): readonly RailEntryAttentionItem[] {
