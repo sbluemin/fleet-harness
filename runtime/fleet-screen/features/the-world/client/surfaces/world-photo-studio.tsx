@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import { usePhotoAlbum } from "./photo-album.js";
@@ -10,7 +11,7 @@ import {
   playEmoteSparkle,
   playPhotoShutter,
 } from "../engine/world-audio.js";
-import { getWorldT } from "../i18n/index.js";
+import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   clearPhotoSnapshotPreview,
   DEFAULT_PHOTO_FOV,
@@ -24,9 +25,13 @@ import {
   useWorldStore,
   type WorldPhotoSnapshotPreview,
 } from "../world-store.js";
-import { WorldIcon } from "./world-icons.js";
+import { KitButton, KitSwitch } from "./kit/world-kit.js";
+import { WorldIcon, type WorldIconName } from "./world-icons.js";
 import { TIME_MODES, WEATHER_MODES } from "./world-panel-data.js";
+import "./books/photo.css";
 
+// 바로 옆의 낮과 같은 해 그림을 쓰지 않는다.
+const PHOTO_WEATHER = WEATHER_MODES.map(item => item.id === "clear" ? { ...item, icon: "weather" as const } : item);
 const FLASH_DURATION_MS = 350;
 const POLAROID_PREVIEW_MS = 5_500;
 
@@ -72,13 +77,10 @@ async function composePostcardDataUrl(
           resolve(rawDataUrl);
           return;
         }
-        ctx.fillStyle = "#12151f";
+        // 화면에서 미리 보이는 흰 틀과 같은 모습으로 담는다.
+        ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, out.width, out.height);
         ctx.drawImage(img, pad, pad, w, h);
-
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-        ctx.lineWidth = Math.max(1, Math.round(w * 0.0012));
-        ctx.strokeRect(pad + 0.5, pad + 0.5, w - 1, h - 1);
 
         const now = new Date();
         const dateStr = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, "0")}.${String(now.getDate()).padStart(2, "0")}`;
@@ -87,12 +89,12 @@ async function composePostcardDataUrl(
         const metaSize = Math.max(12, Math.round(footerH * 0.27));
 
         ctx.textBaseline = "middle";
-        ctx.fillStyle = "#f4b942";
+        ctx.fillStyle = "#14233f";
         ctx.font = `700 ${titleSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "left";
         ctx.fillText("FLEET · THE WORLD", pad + 6, midY);
 
-        ctx.fillStyle = "rgba(241, 244, 252, 0.86)";
+        ctx.fillStyle = "#4b5c7c";
         ctx.font = `500 ${metaSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = "right";
         ctx.fillText(`${metaLine}  ·  ${dateStr}`, out.width - pad - 6, midY);
@@ -132,10 +134,8 @@ function dataUrlToPngBlob(dataUrl: string): Blob | null {
 }
 
 /**
- * 포토 스튜디오 플로팅 셔터 바 (`P`).
- *
- * 포토 모드(`is-photo-mode`)에서 다른 모든 HUD가 숨겨져도 이 컨트롤 바만 노출되며,
- * 단체 카메라 포즈 유도 · 선택형 엽서 프레임 합성 · 셔터 플래시 + PNG 저장/클립보드 복사 · 폴라로이드 프리뷰를 제공한다.
+ * 사진 찍는 막대 (`P`). 사진 모드에서는 다른 HUD가 모두 숨고 이 막대와 사진첩만 남는다.
+ * 찍으면 PNG로 내려받고 사진첩에도 담는다. 복사와 화각 되돌리기는 「더 보기」에 있다.
  */
 export const WorldPhotoStudio = memo(function WorldPhotoStudio({
   open,
@@ -166,6 +166,10 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
   const [flashNonce, setFlashNonce] = useState(0);
   const [flashing, setFlashing] = useState(false);
   const [postcardFrame, setPostcardFrame] = useState(true);
+  const [more, setMore] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  usePopupDismiss({ open: open && more, surfaceRef: moreRef, anchorRefs: [moreButtonRef], onDismiss: () => setMore(false) });
   const flashTimerRef = useRef<number | null>(null);
   const previewTimerRef = useRef<number | null>(null);
 
@@ -293,166 +297,71 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
 
   if (!open && !flashing && !snapshotPreview) return null;
 
+  const modes = <T extends string>(className: string, label: string, items: readonly { readonly id: T; readonly key: TheWorldMessageKey; readonly icon: WorldIconName }[],
+    active: T, onSelect: (mode: T) => void) => (
+    <div className={`twk-seg ${className}`} role="group" aria-label={label}>
+      {items.map(item => (
+        <KitButton key={item.id} icon={item.icon} label={t(item.key)} aria-label={t(item.key)} on={active === item.id} aria-pressed={active === item.id}
+          onClick={() => onSelect(item.id)}>
+          <span>{t(item.key)}</span>
+        </KitButton>
+      ))}
+    </div>
+  );
+  const weather = (className: string) =>
+    modes(className, t("theWorld.photo.weatherGroupAria"), PHOTO_WEATHER, activeWeather, handleSelectWeather);
+
   return (
     <>
       {flashing ? (
-        <div key={flashNonce} className="the-world-photo-flash" aria-hidden="true" />
+        <div key={flashNonce} className="twk-books2-flash" aria-hidden="true" />
       ) : null}
 
+      {open && postcardFrame ? <div className="twk-books2-frame" aria-hidden="true" /> : null}
+
       {snapshotPreview ? (
-        <div
-          className="the-world-polaroid-toast"
-          role="status"
-          aria-live="polite"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <img
-            className="the-world-polaroid-img"
-            src={snapshotPreview.dataUrl}
-            alt=""
-            aria-hidden="true"
-          />
-          <span className="the-world-polaroid-caption">{t("theWorld.photo.savedToast")}</span>
+        <div className="twk twk-books2-print" role="status" aria-live="polite" onPointerDown={(e) => e.stopPropagation()}>
+          <img src={snapshotPreview.dataUrl} alt="" aria-hidden="true" />
+          <span className="twk-one">{t("theWorld.photo.savedToast")}</span>
         </div>
       ) : null}
 
       {open && album.panel}
       {open ? (
-        <div
-          className="the-world-photo-studio-bar"
-          role="toolbar"
-          aria-label={t("theWorld.photo.studioAria")}
-          onPointerDown={(e) => e.stopPropagation()}
-          onWheel={(e) => e.stopPropagation()}
-        >
-          <div className="the-world-photo-studio-controls">
-            <div className="the-world-photo-studio-fov">
-              <label className="the-world-photo-studio-control-label" htmlFor="the-world-photo-fov-slider">
-                {t("theWorld.photo.fovLabel")}
-              </label>
-              <input
-                id="the-world-photo-fov-slider"
-                className="the-world-photo-studio-slider"
-                type="range"
-                min={MIN_PHOTO_FOV}
-                max={MAX_PHOTO_FOV}
-                step={1}
-                value={activeFov}
-                aria-label={t("theWorld.photo.fovSliderAria")}
-                onChange={(e) => handleFovInput(Number(e.target.value))}
-              />
-              <span className="the-world-photo-studio-fov-value">{activeFov}°</span>
-              <button
-                type="button"
-                className="the-world-photo-studio-mini-btn"
-                aria-label={t("theWorld.photo.fovResetAria")}
-                disabled={activeFov === DEFAULT_PHOTO_FOV}
-                onClick={handleFovReset}
-              >
-                {t("theWorld.photo.fovReset")}
+        <div className="twk twk-books2-photo" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+          {more ? (
+            <div ref={moreRef} className="twk-pop twk-in twk-books2-photo-more">
+              {weather("is-narrow")}
+              <button type="button" className="twk-row" aria-label={t("theWorld.photo.copyAria")} onClick={() => { setMore(false); handleCopyClipboard(); }}>
+                <WorldIcon name="scroll" size={16} /><span className="twk-main">{t("theWorld.books2.copyShot")}</span>
+              </button>
+              <button type="button" className="twk-row" aria-label={t("theWorld.photo.fovResetAria")} disabled={activeFov === DEFAULT_PHOTO_FOV} onClick={handleFovReset}>
+                <WorldIcon name="retry" size={16} /><span className="twk-main">{t("theWorld.books2.zoomReset")}</span>
+                <span className="twk-dim">{activeFov}°</span>
               </button>
             </div>
-
-            <span className="the-world-photo-studio-sep" aria-hidden="true" />
-
-            <div
-              className="the-world-photo-studio-group"
-              role="group"
-              aria-label={t("theWorld.photo.timeGroupAria")}
-            >
-              {TIME_MODES.map((item) => {
-                const active = activeTime === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`the-world-photo-studio-pill${active ? " is-active" : ""}`}
-                    aria-pressed={active}
-                    onClick={() => handleSelectTime(item.id)}
-                  >
-                    <WorldIcon name={item.icon} size={12} tone={active ? "amber" : item.tone} />
-                    <span>{t(item.key)}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <span className="the-world-photo-studio-sep" aria-hidden="true" />
-
-            <div
-              className="the-world-photo-studio-group"
-              role="group"
-              aria-label={t("theWorld.photo.weatherGroupAria")}
-            >
-              {WEATHER_MODES.map((item) => {
-                const active = activeWeather === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`the-world-photo-studio-pill${active ? " is-active" : ""}`}
-                    aria-pressed={active}
-                    onClick={() => handleSelectWeather(item.id)}
-                  >
-                    <WorldIcon name={item.icon} size={12} tone={active ? "amber" : item.tone} />
-                    <span>{t(item.key)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="the-world-photo-studio-actions">
-            <button
-              type="button"
-              className="the-world-photo-studio-btn is-pose"
-              onClick={handleGroupPose}
-            >
-              <WorldIcon name="cheer" size={14} tone="teal" />
-              <span>{t("theWorld.photo.groupPose")}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`the-world-photo-studio-btn is-frame${postcardFrame ? " is-active" : ""}`}
-              aria-label={t("theWorld.photo.frameAria")}
-              aria-pressed={postcardFrame}
-              onClick={() => setPostcardFrame((prev) => !prev)}
-            >
-              <WorldIcon name="sparkle" size={13} tone={postcardFrame ? "amber" : "inherit"} />
-              <span>{postcardFrame ? t("theWorld.photo.frameOn") : t("theWorld.photo.frameOff")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="the-world-photo-studio-btn is-snap"
-              disabled={album.busy}
-              onClick={handleCapture}
-            >
-              <WorldIcon name="camera" size={14} tone="inherit" />
-              <span>{t("theWorld.photo.snap")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="the-world-photo-studio-btn is-copy"
-              aria-label={t("theWorld.photo.copyAria")}
-              onClick={handleCopyClipboard}
-            >
-              <WorldIcon name="mail" size={13} tone="cerulean" />
-              <span>{t("theWorld.photo.copyBtn")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="the-world-photo-studio-btn is-exit"
-              aria-label={t("theWorld.photoMode.exitAria")}
-              onClick={handleExit}
-            >
-              <WorldIcon name="close" size={13} tone="inherit" />
-              <span>{t("theWorld.photo.exit")}</span>
-              <kbd className="the-world-keycap">Esc</kbd>
-            </button>
+          ) : null}
+          <div className="twk-bar" role="toolbar" aria-label={t("theWorld.photo.studioAria")}>
+            {modes("is-time", t("theWorld.photo.timeGroupAria"), TIME_MODES, activeTime, handleSelectTime)}
+            {weather("is-wide")}
+            <label className="twk-books2-zoom" title={t("theWorld.books2.zoom")}>
+              <WorldIcon name="zoomIn" size={16} />
+              <input type="range" min={MIN_PHOTO_FOV} max={MAX_PHOTO_FOV} step={1} value={activeFov}
+                aria-label={t("theWorld.photo.fovSliderAria")} onChange={(e) => handleFovInput(Number(e.target.value))} />
+            </label>
+            <button type="button" className="twk-books2-shutter" title={t("theWorld.books2.shoot")} aria-label={t("theWorld.books2.shoot")}
+              disabled={album.busy} onClick={handleCapture} />
+            <KitButton icon="rally" label={t("theWorld.books2.lookHere")} aria-label={t("theWorld.books2.lookHere")} onClick={handleGroupPose}>
+              <span>{t("theWorld.books2.lookHere")}</span>
+            </KitButton>
+            <KitSwitch className="twk-btn" on={postcardFrame} title={t("theWorld.books2.frame")} aria-label={t("theWorld.photo.frameAria")} onChange={setPostcardFrame}>
+              <span>{t("theWorld.books2.frame")}</span>
+            </KitSwitch>
+            <KitButton icon="gazette" label={t("theWorld.books2.album")} aria-label={t("theWorld.books2.album")} on={album.visible} aria-expanded={album.visible} onClick={album.toggle}>
+              <span>{t("theWorld.books2.album")}</span>{album.count}
+            </KitButton>
+            <KitButton ref={moreButtonRef} icon="more" label={t("theWorld.books2.more")} on={more} aria-expanded={more} onClick={() => setMore(value => !value)} />
+            <KitButton keyHint="Esc" aria-label={t("theWorld.photoMode.exitAria")} onClick={handleExit}>{t("theWorld.books2.exit")}</KitButton>
           </div>
         </div>
       ) : null}

@@ -59,9 +59,6 @@
 .twk-books-keys li > span { flex: 1; word-break: keep-all; }
 .twk-books-guide .twk-body > p { padding: 24px 8px; }
 
-/* 묶음 G의 소품·공방이 꽂히면 이 주석과 아래 두 줄을 지운다. */
-.twk-books-later { container: voyage-book / inline-size; display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 12px 12px; }
-.twk-books-later > .the-world-collection { flex: 1; min-height: 0; }
 
 @container world-stage (max-width: 900px) {
   .twk-books-seal { width: 64px; height: 64px; }
