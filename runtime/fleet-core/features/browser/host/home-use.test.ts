@@ -20,13 +20,15 @@ describe("browsers of the home computer, used from another machine", () => {
   });
 
   it("opens the address that leads to this machine, and nothing when the tunnel fails", async () => {
-    const at = (port: number, fresh = true) => vi.fn(async () => ({ port, fresh }));
+    const at = (port: number, remote = 5173) => vi.fn(async () => ({ port, remote, fresh: true }));
     const same = at(5173);
     await expect(openDevServer("http://localhost:5173/app?q=1", machine(), same)).resolves.toMatchObject({ url: "http://localhost:5173/app?q=1", tunnel: "new" });
     expect(same).toHaveBeenCalledWith(5173);
     const moved = await openDevServer("http://127.0.0.1:5173/app", machine(), at(40123));
     expect(moved.url).toBe("http://127.0.0.1:40123/app");
     expect(moved.note?.message?.en).toContain("40123");
+    // Opened again at the address it was given, it still names the machine's own port.
+    expect((await openDevServer("http://localhost:40123/settings", machine(), at(40123))).note?.agentInstruction).toContain("remote port 5173 to http://localhost:40123/settings");
     // The home computer's own server would answer at the same address.
     for (const broken of [async () => { throw new Error("desktop_shell_unsupported"); }, async () => null, async () => ({ port: 0 })]) {
       await expect(openDevServer("http://localhost:5173/", machine(), broken)).rejects.toBeInstanceOf(TunnelFailedError);
@@ -58,7 +60,7 @@ describe("browsers of the home computer, used from another machine", () => {
 
   it("settles every address of a batch before it runs, and explains each step in its own answer", async () => {
     const input = { actions: [{ name: "tabs_context", input: {} }, { name: "navigate", input: { url: "http://localhost:3000/", tabId: "t" } }, { name: "observe", input: {} }] };
-    const opened = await openDevServers(machine(), "browser_batch", input, async () => ({ port: 41000, fresh: false }));
+    const opened = await openDevServers(machine(), "browser_batch", input, async () => ({ port: 41000, remote: 3000, fresh: false }));
     expect(opened.input).toMatchObject({ actions: [{ name: "tabs_context" }, { input: { url: "http://localhost:41000/", tabId: "t" } }, { name: "observe" }] });
     const answer = opened.explain({ results: [{ value: { tabs: [] } }, { value: { url: "x" } }, { value: { snapshot: "y" } }] }, "ko") as { results: { value: Record<string, unknown> }[] };
     expect(answer.results.map(({ value }) => typeof value.agentInstruction)).toEqual(["string", "string", "undefined"]);

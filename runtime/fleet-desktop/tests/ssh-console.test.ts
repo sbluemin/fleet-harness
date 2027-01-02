@@ -135,10 +135,11 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
       expect(taken.fresh).toBe(true);
       expect(taken.port).not.toBe(port);
       await new Promise((resolve) => own.close(resolve));
-      // An open tab keeps the address it has.
-      await expect(host.openPort("build-box", port)).resolves.toEqual({ port: taken.port, fresh: false });
+      // An open tab keeps the address it has, and that address keeps leading to the same server.
+      await expect(host.openPort("build-box", port)).resolves.toEqual({ port: taken.port, remote: port, fresh: false });
+      await expect(host.openPort("build-box", taken.port)).resolves.toEqual({ port: taken.port, remote: port, fresh: false });
       host.closePorts("build-box");
-      await expect(host.openPort("build-box", port)).resolves.toEqual({ port: taken.port, fresh: true });
+      await expect(host.openPort("build-box", taken.port)).resolves.toEqual({ port: taken.port, remote: port, fresh: true });
       host.closePorts("build-box");
     }
     const free = await host.openPort("build-box", 20_000 + Math.floor(Math.random() * 20_000));

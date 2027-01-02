@@ -214,7 +214,7 @@ export interface SshHost extends WslHost {
   /** The loopback port here that reaches `remotePort` on the server's loopback. */
   forward(address: string, remotePort: number): Promise<number>;
   /** Reaches a development server on the machine's localhost from this computer's. */
-  openPort(address: string, remotePort: number): Promise<HomeTunnel>;
+  openPort(address: string, requested: number): Promise<HomeTunnel>;
   closePorts(address: string): void;
   /** Drops what a sleep or a network change left half-open and connects again at once. */
   reconnectAll(): void;
@@ -397,15 +397,17 @@ export function createSshHost(options: SshHostOptions): SshHost {
    * ssh binds beside a server that listens on one of the two addresses, or on all of them, without an error. This
    * computer's own localhost would then lead to the machine, so a port that answers here is left alone.
    */
-  async function openPort(address: string, remotePort: number): Promise<HomeTunnel> {
+  async function openPort(address: string, requested: number): Promise<HomeTunnel> {
     const entry = server(address);
+    // An address this gave out before, opened again: its port is this computer's, not the machine's.
+    const remotePort = entry.ports.has(requested) ? requested : [...entry.portChoices].find(([, localPort]) => localPort === requested)?.[0] ?? requested;
     const known = entry.ports.get(remotePort);
-    if (known) return { port: await known.opening, fresh: false };
+    if (known) return { port: await known.opening, remote: remotePort, fresh: false };
     if (entry.ports.size >= MAX_PORTS) throw new SshError("failed", "too_many_ports");
     const port: ForwardedPort = { child: null, silentSince: null, opening: Promise.resolve().then(() => listenFor(address, entry, remotePort, port)) };
     entry.ports.set(remotePort, port);
     watchPorts();
-    try { return { port: await port.opening, fresh: true }; }
+    try { return { port: await port.opening, remote: remotePort, fresh: true }; }
     catch (error) {
       if (entry.ports.get(remotePort) === port) entry.ports.delete(remotePort);
       throw error;

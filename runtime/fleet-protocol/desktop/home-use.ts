@@ -27,7 +27,13 @@ export interface HomeUseReport extends HomeUse {
 export const DESKTOP_HOME_TUNNEL = "Fleet.homeTunnel";
 export const FLEET_CHROME_TUNNEL = "tunnel";
 /** The port of the home computer's localhost that now leads there. It differs when the home computer already used the same one. */
-export interface HomeTunnel { readonly port: number; /** This request opened it. */ readonly fresh: boolean; }
+export interface HomeTunnel {
+  readonly port: number;
+  /** The machine's port it leads to. Not the requested one when that was the home-side port of a tunnel, as in an address opened again. */
+  readonly remote: number;
+  /** This request opened it. */
+  readonly fresh: boolean;
+}
 
 const MAX_NAME = 200;
 

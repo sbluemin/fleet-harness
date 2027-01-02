@@ -85,10 +85,10 @@ export async function openDevServer(raw: string, machine: RemoteMachine | null, 
   if (!machine.use.tunnel) return { url: raw, note: SSH_DEV_SERVER.homeLocal, tunnel: null };
   const port = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
   const tunnel = await open(port).catch(() => null) as Partial<HomeTunnel> | null;
-  if (!isTunnelPort(tunnel?.port)) throw new TunnelFailedError(port);
+  if (!isTunnelPort(tunnel?.port) || !isTunnelPort(tunnel.remote)) throw new TunnelFailedError(port);
   if (url.hostname === "0.0.0.0") url.hostname = "localhost";
   url.port = String(tunnel.port);
-  return { url: url.href, note: tunnel.port === port ? SSH_DEV_SERVER.forwarded : SSH_DEV_SERVER.remapped(port, url.href), tunnel: tunnel.fresh === true ? "new" : "open" };
+  return { url: url.href, note: tunnel.port === tunnel.remote ? SSH_DEV_SERVER.forwarded : SSH_DEV_SERVER.remapped(tunnel.remote, url.href), tunnel: tunnel.fresh === true ? "new" : "open" };
 }
 
 type ChromeInput = Record<string, unknown>;
