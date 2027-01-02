@@ -61,11 +61,11 @@ const SELECT_CLASS = {
 
 export function WorldPanelSelect(props: WorldSelectProps) {
   const { kind, value, options, ariaLabel, onChange } = props;
-  const disabled = kind === "page" || kind === "outfit" ? props.disabled ?? false : undefined;
+  const kit = kind === "page" || kind === "outfit";
+  const disabled = kit ? props.disabled ?? false : undefined;
   const dataAttr = kind === "trophy" ? props.dataAttr : undefined;
   const testId = kind === "trophy" || kind === "outfit" ? undefined : props.testId;
   const prefix = SELECT_CLASS[kind];
-  const inKit = kind === "page" || kind === "outfit";
   const select = useSelect({
     value,
     options,
@@ -85,7 +85,7 @@ export function WorldPanelSelect(props: WorldSelectProps) {
       <button
         {...select.triggerProps}
         type="button"
-        className={`${prefix}-btn${inKit ? " twk-btn is-soft" : ""}${kind === "outfit" ? " is-sm" : ""}`}
+        className={`${prefix}-btn${kit ? ` twk-btn is-soft${kind === "outfit" ? " is-sm" : ""}` : ""}`}
         aria-label={ariaLabel}
         data-testid={testId}
         {...(disabled !== undefined ? { disabled } : {})}
@@ -96,7 +96,7 @@ export function WorldPanelSelect(props: WorldSelectProps) {
       <PopupPortal open={select.isOpen} mode="modal">
         <ul
           {...select.listboxProps}
-          className={`${select.listboxProps.className} ${prefix}-popup${inKit ? " twk" : ""}`}
+          className={`${select.listboxProps.className} ${prefix}-popup${kit ? " twk" : ""}`}
           aria-label={ariaLabel}
         >
           {options.map((option, index) => (
