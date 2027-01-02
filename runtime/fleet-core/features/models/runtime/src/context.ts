@@ -3,20 +3,11 @@ import { findCatalogModel, toClaudeModelId, type CatalogModel } from "./models.j
 export const CLAUDE_COMPAT_CONTEXT_WINDOW = 1_000_000;
 export const CLAUDE_DEFAULT_CONTEXT_WINDOW = 200_000;
 export const PROVIDER_COMPACT_RESERVE = 16_000;
-/** A provider model whose real context window is at least 1M. */
-export function isClaudeOneMillionContextWindow(contextWindow: number | undefined): boolean {
-  return typeof contextWindow === "number"
-    && Number.isFinite(contextWindow)
-    && contextWindow >= CLAUDE_COMPAT_CONTEXT_WINDOW;
-}
 
 export function hasClaudeOneMillionMarker(modelId: string): boolean {
   return /\[1m\]$/i.test(modelId);
 }
 
-export function stripClaudeOneMillionMarker(modelId: string): string {
-  return modelId.replace(/\[1m\]$/i, "");
-}
 
 /** Tokens of the real provider window at which the session should compact (window − 16k). */
 export function compactThresholdTokens(window: number): number {

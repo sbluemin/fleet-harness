@@ -2288,19 +2288,7 @@
   outline: none;
 }
 
-.command-board-tray-who {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  color: var(--cb-tone-ink, var(--text-primary));
-}
 
-.command-board-tray-who .command-board-card-updated {
-  margin-left: auto;
-  font-weight: var(--weight-regular);
-}
 
 .command-board-presets {
   display: flex;
@@ -2346,19 +2334,7 @@
   cursor: default;
 }
 
-.command-board-composer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--control-field);
-}
 
-.command-board-composer:focus-within {
-  border-color: var(--hairline-strong);
-}
 
 .command-board-ref-chip {
   display: inline-flex;
@@ -2376,11 +2352,6 @@
   text-overflow: ellipsis;
 }
 
-.command-board-composer-row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-}
 
 .command-board-textarea {
   flex: 1;

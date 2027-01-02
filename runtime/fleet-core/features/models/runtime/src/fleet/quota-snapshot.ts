@@ -8,7 +8,6 @@
  * mirror the quota contract.
  */
 
-import type { QuotaWindowPressure } from "../quota/pressure.js";
 import { isQuotaScope, sanitizeWindowPeriod } from "../quota/windows.js";
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -60,7 +59,6 @@ export interface ModelQuotaWindow {
   readonly amounts?: { readonly used: string; readonly limit: string };
 }
 
-export type ModelWindowPressure = QuotaWindowPressure;
 
 export interface CatalogProviderQuota {
   readonly status: string;

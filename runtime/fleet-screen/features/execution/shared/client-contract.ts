@@ -4,9 +4,9 @@ import type { LocalizedText } from "@fleet-console/i18n";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ClientMobileObjectiveCapability } from "../../workbench/shared/mobile.js";
-import type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
+import type { ObjectiveActivity, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 
-export type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState };
+export type { ObjectiveActivity, ObjectiveRuntimeHydration, ObjectiveRuntimeState };
 
 export interface ClientObjectiveRecordsCapability {
   rename(objectiveId: string, title: string): Promise<ObjectiveRecord>;

@@ -37,13 +37,6 @@ export function formatAbsoluteDateTime(value: Date | string | number, locale: Co
   }).format(date);
 }
 
-export function formatDate(value: Date | string | number, locale: ConsoleLocale): string {
-  const date = toDate(value);
-  if (!isValidDate(date)) return rawText(value);
-  return new Intl.DateTimeFormat(LOCALE_TAG[locale], {
-    dateStyle: "medium",
-  }).format(date);
-}
 
 function toDate(value: Date | string | number): Date {
   return value instanceof Date ? value : new Date(value);

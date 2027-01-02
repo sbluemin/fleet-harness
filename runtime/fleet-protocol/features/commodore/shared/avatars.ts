@@ -329,26 +329,7 @@ export function sanitizeWorldCommodoreGifts(raw: unknown): WorldCommodoreGifts {
   return sanitized;
 }
 
-export function parseWorldCommodoreGiftsJson(raw: string | null | undefined): WorldCommodoreGifts {
-  if (typeof raw !== "string" || raw.length === 0) return {};
-  try {
-    return sanitizeWorldCommodoreGifts(JSON.parse(raw) as unknown);
-  } catch {
-    return {};
-  }
-}
 
-export function areWorldCommodoreGiftsEqual(a: WorldCommodoreGifts, b: WorldCommodoreGifts): boolean {
-  if (a === b) return true;
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  if (aKeys.length !== bKeys.length) return false;
-  for (let i = 0; i < aKeys.length; i += 1) {
-    const key = aKeys[i]!;
-    if (a[key] !== b[key]) return false;
-  }
-  return true;
-}
 
 /**
  * 홈 연결에서 컴패니언이 소비하는 외형 원천(전역 솜결·사령관 아바타) 쓰기가 실제 영속 값을 바꿨을 때

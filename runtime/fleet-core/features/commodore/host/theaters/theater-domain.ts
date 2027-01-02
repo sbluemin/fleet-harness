@@ -9,9 +9,6 @@ export function workspaceHash(canonicalCwd: string): string {
   return crypto.createHash("sha256").update(canonicalCwd).digest("hex").slice(0, 12);
 }
 
-export async function canonicalizeTheaterPath(cwd: string): Promise<string> {
-  return canonicalizeTheaterPathSync(cwd);
-}
 
 export function canonicalizeTheaterPathSync(cwd: string): string {
   const resolved = path.resolve(cwd);
@@ -22,9 +19,6 @@ export function canonicalizeTheaterPathSync(cwd: string): string {
   }
 }
 
-export function theaterLabel(cwd: string): string {
-  return path.basename(cwd) || cwd;
-}
 
 export interface TheaterRootResolution {
   readonly realRoot: string;

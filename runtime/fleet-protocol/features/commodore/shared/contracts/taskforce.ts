@@ -95,8 +95,6 @@ export type TaskforceLedgerEntry = {
   contextReferences?: TaskforcePluginReference[];
 };
 
-/** 쌓을 때 넘기는 모양 — seq·at 는 저장소가 찍는다. */
-export type TaskforceLedgerInput = Omit<TaskforceLedgerEntry, "seq" | "at">;
 
 /** 말 수 — 사람이 `person`, 사령관이 `commodore`. system 항목은 세지 않는다. */
 export type TaskforceCounts = {

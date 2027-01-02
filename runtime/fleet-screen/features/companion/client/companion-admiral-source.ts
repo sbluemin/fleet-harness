@@ -1,6 +1,10 @@
 import { renderOutfit } from "../../character/props/prop-outfit.js";
 import {
-  THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type TheWorldPersistedState, type WorldOutfit,
+  THE_WORLD_CHANNEL,
+  THE_WORLD_STATE_PATH,
+  sanitizeWorldWardrobe,
+  type TheWorldPersistedState,
+  type WorldOutfit,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   ADMIRAL_API_PATHS,
@@ -63,8 +67,6 @@ const NOTICE_EVENTS: ReadonlySet<string> = new Set([
   ADMIRAL_CHANNEL, APPROVAL_CHANNEL, COMMODORE_CHANNEL, OBJECTIVE_CHANNEL,
   "objective:archived", "objective:purged", "objective:restored",
 ]);
-/** 이 소스가 따르는 실시간 소식. 이미 열린 흐름을 나눠 쓰는 호스트가 골라 건넨다. */
-export const COMPANION_SOURCE_EVENTS: readonly string[] = ["settings:experiments", "settings:motion", THE_WORLD_CHANNEL, ...NOTICE_EVENTS];
 
 export interface CompanionAdmiralSourceOptions {
   readonly homeConnectionId: string | null;

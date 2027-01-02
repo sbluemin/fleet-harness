@@ -12,27 +12,9 @@ export interface ResolvedBinary {
 
 const DEFAULT_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const WINDOWS_PATH_SEPARATOR = ";";
-const POSIX_PATH_SEPARATOR = ":";
 const WINDOWS_SHIM_EXTENSIONS = new Set([".cmd", ".bat"]);
 const CMD_EXPANSION_SENSITIVE_PATTERN = /[%^]/;
 
-export function resolveBinary(defaultBin: string, overrideName: string, env: NodeJS.ProcessEnv, options: ResolveBinaryOptions = {}): ResolvedBinary {
-  const override = env[overrideName];
-  if (override && override.trim().length > 0) {
-    const resolvedOverride = resolvePathBinary(override, env, options);
-    if (!resolvedOverride) {
-      throw new Error(`${overrideName}="${override}" did not resolve to an executable; provide an absolute path or a name discoverable on PATH`);
-    }
-    return resolvedOverride;
-  }
-
-  const resolved = resolvePathBinary(defaultBin, env, options);
-  if (!resolved) {
-    throw new Error(`${defaultBin} binary not found; set ${overrideName} or install ${defaultBin} on PATH`);
-  }
-
-  return resolved;
-}
 
 export function resolvePathBinary(command: string, env: NodeJS.ProcessEnv, options: ResolveBinaryOptions = {}): ResolvedBinary | undefined {
   const resolved = findBinaryPath(command, env, options);
@@ -47,46 +29,6 @@ export function findBinaryPath(command: string, env: NodeJS.ProcessEnv, options:
   return findOnPath(command, pathValue, pathExts, platform);
 }
 
-export function createChildEnv(env: NodeJS.ProcessEnv, overlay: Readonly<Record<string, string | undefined>>): Record<string, string> {
-  const child: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined) {
-      child[key] = value;
-    }
-  }
-  for (const [key, value] of Object.entries(overlay)) {
-    if (value !== undefined) {
-      child[key] = value;
-    }
-  }
-  return child;
-}
-
-export function prependPathEntries(env: NodeJS.ProcessEnv, entries: readonly string[], options: ResolveBinaryOptions = {}): NodeJS.ProcessEnv {
-  const platform = options.platform ?? process.platform;
-  const isWindows = platform === "win32";
-  const pathKey = isWindows ? Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "Path" : "PATH";
-  const existingPath = isWindows ? (env.Path ?? env.PATH) : env.PATH;
-  const separator = isWindows ? WINDOWS_PATH_SEPARATOR : POSIX_PATH_SEPARATOR;
-  const seen = new Set<string>();
-  const pathEntries: string[] = [];
-  for (const entry of [...entries, ...(existingPath?.split(separator) ?? [])]) {
-    const trimmed = entry.trim();
-    if (trimmed.length === 0) continue;
-    const identity = isWindows ? trimmed.toLowerCase() : trimmed;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    pathEntries.push(trimmed);
-  }
-  const next = createChildEnv(env, {});
-  if (isWindows) {
-    for (const key of Object.keys(next)) {
-      if (key.toLowerCase() === "path") delete next[key];
-    }
-  }
-  if (pathEntries.length > 0) next[pathKey] = pathEntries.join(separator);
-  return next;
-}
 
 function wrapWindowsShim(resolved: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): ResolvedBinary {
   if (platform !== "win32" || !WINDOWS_SHIM_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {

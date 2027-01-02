@@ -4,10 +4,9 @@ import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { MobileSettingsRowLabelContext, Select, useMobileSettingsHost } from "./mobile-host.js";
 import { SegmentedThumb } from "@fleet-console/ui/react";
-import type { SettingsSectionDescriptor } from "../shared/types.js";
 
 // 실험 설정의 순수 도우미 — 브라우저 번들은 이 진입점만 공유 shim으로 노출되므로 여기서도 낸다.
-export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, EXPERIMENT_AIDES, EXPERIMENT_EFFORTS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 // 모바일 셸이 설정 화면에 주입하는 능력(선택 팝업) — 특수한 섹션이 직접 열 때 쓴다.
 export { MobileSettingsHostContext, useMobileSettingsHost } from "./mobile-host.js";
 export type { MobileChoiceOption, MobileChoiceSpec, MobileCoordinateChoiceProps, MobileInputSpec, MobileModelChoiceProps, MobileModelGroup, MobileModelReset, MobileSettingsHost, MobileSubScreenSpec } from "./mobile-host.js";
@@ -102,9 +101,6 @@ export interface SettingsSliderProps {
   readonly onReset?: () => void;
 }
 
-export function defineSettingsSection(descriptor: SettingsSectionDescriptor): SettingsSectionDescriptor {
-  return descriptor;
-}
 
 /**
  * 모바일 설명 줄 — 5줄까지는 그대로 다 보이고, 넘으면 4줄에서 말줄임하고 「더 보기」 글자 버튼이 그 자리에서 펼친다(P-2).

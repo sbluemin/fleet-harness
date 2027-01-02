@@ -117,20 +117,6 @@ export function resolveMapDetailNode(
   return null;
 }
 
-/** 전체 기억 목록의 무향 명시 링크 수 — `buildMapGraph({ links: true })`의 `link` 간선 수와 같다. */
-export function countMapExplicitLinks(memories: readonly MemoryEntry[]): number {
-  const refIds = new Set(memories.map((entry) => entry.ref));
-  const seen = new Set<string>();
-  for (const entry of memories) {
-    for (const target of entry.links) {
-      if (!refIds.has(target)) continue;
-      const a = `mem:${entry.ref}`;
-      const b = `mem:${target}`;
-      seen.add(a < b ? `${a} ${b}` : `${b} ${a}`);
-    }
-  }
-  return seen.size;
-}
 
 export function buildMapGraph(input: MapGraphInput): MapGraph {
   const now = input.now ?? Date.now();

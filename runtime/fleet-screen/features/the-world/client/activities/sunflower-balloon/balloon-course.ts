@@ -122,11 +122,6 @@ export function toWorld(p: FarmPoint, origin: { readonly x: number; readonly z: 
   return { x: origin.x + local.x, z: origin.z + local.z };
 }
 
-/** 농장 좌표 방향(du, dv)의 월드 yaw. */
-export function farmYaw(du: number, dv: number): number {
-  const d = point(du, dv);
-  return Math.atan2(d.x, d.z);
-}
 
 export function layerAt(course: BalloonCourse, y: number): number {
   const i = course.winds.findIndex(w => y < w.top);

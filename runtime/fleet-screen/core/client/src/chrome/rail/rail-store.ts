@@ -100,10 +100,6 @@ function useRailStoreField<K extends keyof RailStore>(key: K): RailStore[K] {
   return useSyncExternalStore(subscribeRailStore, () => ensureRailStoreHydrated(false).state[key]);
 }
 
-/** 그 엔트리가 지금 열려 있는가. */
-export function isRailPanelOpen(id: string): boolean {
-  return ensureRailStoreHydrated(false).state.activePanelId === id;
-}
 
 /** 그 패널을 연다. 다른 패널이 서 있으면 교체하고, 이미 서 있으면 그대로 둔다. */
 export function openRailPanel(id: string): void {
@@ -141,13 +137,6 @@ export function useRailSettledPx(): number {
   return useRailStoreField("railSettledPx");
 }
 
-/** 끄는 중인 폭이 확정 폭에서 벗어난 양. `follow`가 꺼져 있으면 0에 머물러 끌기가 구독자를 다시 그리지 않는다. */
-export function useRailDragDeltaPx(follow: boolean): number {
-  return useSyncExternalStore(subscribeRailStore, () => {
-    const state = ensureRailStoreHydrated(false).state;
-    return follow ? state.railOccupiedPx - state.railSettledPx : 0;
-  });
-}
 
 function readStoredActivePanelId(scope: KeyValueStore): string | null {
   try {

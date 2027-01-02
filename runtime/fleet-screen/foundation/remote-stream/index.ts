@@ -9,7 +9,6 @@
 export {
   createRemoteStreamRenderer,
   detectRemoteStreamCapabilities,
-  resetCachedRemoteStreamCapabilitiesForTest,
   type ImageBitmapLike,
   type RemoteStreamFrameMetrics,
   type RemoteStreamRenderer,

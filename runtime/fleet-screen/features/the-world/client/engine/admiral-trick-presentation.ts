@@ -32,13 +32,6 @@ function resolveSharedTrickDurationSec(trick: AdmiralTrick): number {
   return actorLeisurePreset(trick, true)?.durationSec ?? 1.2;
 }
 
-export const ADMIRAL_TRICK_DURATIONS_SEC: Readonly<Record<WorldAdmiralIdleTrick, number>> = {
-  tumble: resolveSharedTrickDurationSec("tumble"),
-  spin: resolveSharedTrickDurationSec("spin"),
-  barrel_roll: resolveSharedTrickDurationSec("barrel_roll"),
-  star_hop: resolveSharedTrickDurationSec("star_hop"),
-  wave: resolveSharedTrickDurationSec("wave"),
-};
 
 export interface AdmiralIdleTrickStepInput {
   readonly dtSec: number;

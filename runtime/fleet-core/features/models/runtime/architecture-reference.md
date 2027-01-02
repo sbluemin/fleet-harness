@@ -37,6 +37,6 @@ Objective 지휘관·구성원 배정은 [routing-batch.ts](src/fleet/routing-ba
 
 판단 뒤 최신 설정과 한도로 후보를 다시 좁힌다. 판단이 실패하거나 선택한 모델이 빠졌으면 새 후보 중 첫 모델을 쓴다. 일반 후보가 모두 `critical`일 때 남은 여유가 가장 큰 모델을 택하는 예외는 이 배정 경로에만 있다. 먼저 쓰기가 켜져 있으면 이때도 소진이 확인된 모델은 쓰지 않는다.
 
-Console은 지휘관과 구성원을 기동하기 전에 배정한다. 중첩 서브에이전트는 실행 중인 CLI가 관리하고, Workflow 단계별 배정은 폐지됐다. [routing-fallback.ts](src/fleet/routing-fallback.ts)의 코드 규칙은 이들 CLI 내부 호출을 가로채지 않는다.
+Console은 지휘관과 구성원을 기동하기 전에 배정한다. 중첩 서브에이전트는 실행 중인 CLI가 관리하고, Workflow 단계별 배정은 폐지됐다.
 
 판단 모델에 보내는 `model_pool`의 `scores`(지능 지수), `cost`(작업당 달러), `time`(작업당 분)은 노출한 `efforts`와 같은 순서다. 관측값이 없는 자리는 `null`로 두고, 노출한 강도에 관측값이 하나도 없는 지표는 생략한다.

@@ -5,7 +5,7 @@ import path from "node:path";
 import { describeRefusedConsoleLock } from "@fleet-console/protocol/lifecycle";
 import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 
-import { bootSessionsDiffer, currentConsoleBootSession } from "./boot-session.js";
+import { currentConsoleBootSession } from "./boot-session.js";
 import { isLockAuthorReplaced, isPidAlive } from "./process.js";
 import { currentUid, observeConsoleLockFile, type ConsoleLockFilePayload, type ConsoleLockTrustOptions } from "./lock-file.js";
 
@@ -310,11 +310,4 @@ function copyOwnedEntry(from: string, to: string): void {
   fs.cpSync(from, to, { recursive: true, dereference: false });
 }
 
-/** The boot session a lock payload recorded, when it has one. Shared so callers do not re-parse the file. */
-export function recordedBootSession(payload: ConsoleLockFilePayload): string | undefined {
-  return typeof payload.bootSession === "string" ? payload.bootSession : undefined;
-}
 
-export function lockAuthorFromPreviousBoot(payload: ConsoleLockFilePayload, current: string | null = currentConsoleBootSession()): boolean {
-  return bootSessionsDiffer(payload.bootSession, current);
-}

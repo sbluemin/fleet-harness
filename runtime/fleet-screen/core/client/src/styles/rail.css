@@ -184,24 +184,6 @@
 
 /* 사람의 손을 기다리는 수(엔트리의 attention) — 아이콘 오른쪽 위 모서리에 걸친 작은 수 배지. 결정 요청 표식과 같은
    brass 잉크이되 채우지 않고 테두리로만 말해, 아래 켜짐 선과 겹쳐도 켜짐으로 읽히지 않는다. */
-.right-rail-ico-badge {
-  position: absolute;
-  top: -4px;
-  right: -5px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border: 1px solid var(--brass);
-  border-radius: var(--radius-pill);
-  background: var(--ink-abyss);
-  color: var(--brass-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 13px;
-  text-align: center;
-  pointer-events: none;
-}
 
 /* ── 설정 톱니 ──────────────────────────────────────────────────
    톱니는 설정 표면의 문이다. 옛 컨텍스트 메뉴(플로팅·불투명도·폭·닫기)는 해체됐다 —
@@ -352,11 +334,6 @@ html[data-viewport-resizing="true"] .right-rail-panel-slot {
    (.right-rail-panel-slot::before)만 깔리면 다크에서 뒤 캔버스의 글자가 본문과 겹쳐 비친다.
    읽는 시트의 판독성 계약대로 확장 표면과 같은 재질을 불투명 --float-underlay 위에 깐다.
    목록(primary)은 슬롯 유리를 그대로 쓴다. 오버레이 창은 아래 .is-overlay가 덮는다. */
-.rail-pane.role-detail {
-  background:
-    linear-gradient(var(--glass-tint-expanded), var(--glass-tint-expanded)),
-    var(--float-underlay);
-}
 
 /* ── 분할선 ─────────────────────────────────────────────────────────────
    두 열 사이의 경계는 어느 쪽의 부속도 아니므로 표면이 그린다. 히트 영역은 4px이지만
@@ -409,83 +386,18 @@ html[data-viewport-resizing="true"] .right-rail-panel-slot {
   container-type: inline-size;
 }
 
-.pane-caption {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  height: 30px;
-  padding: 0 4px 0 10px;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--surface-panel);
-}
 
 /* 터치 동작이 44px로 커져도 본문 위로 넘치지 않도록 호스트 머리 행도 함께 확보한다. */
 @media (pointer: coarse) {
-  .pane-caption {
-    height: auto;
-    min-height: 44px;
-  }
 }
 
-.pane-caption-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text-secondary);
-}
 
-.pane-caption.is-focused .pane-caption-title {
-  color: var(--text-primary);
-}
 
-.pane-caption-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-}
 
-.pane-caption-control {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
-}
 
-.pane-caption-control svg {
-  width: 14px;
-  height: 14px;
-}
 
-.pane-caption-control:hover,
-.pane-caption-control:focus-visible {
-  background: var(--control-hover-fill);
-  color: var(--brass-ink);
-}
 
-.pane-caption-control:focus-visible {
-  box-shadow: var(--focus-face);
-}
 
-.right-rail.has-detail-overlay,
-.right-rail.has-detail-overlay .right-rail-panel-slot,
-.right-rail.has-detail-overlay .right-rail-section,
-.right-rail.has-detail-overlay .right-rail-panel-body {
-  overflow: visible;
-}
 
 .rail-surface {
   position: relative;
@@ -504,28 +416,11 @@ html[data-viewport-resizing="true"] .right-rail-panel-slot {
   box-shadow: var(--shadow-soft);
 }
 
-.right-rail.has-inset-detail-overlay .rail-pane.is-overlay {
-  inset-inline-end: 0;
-}
 
 /* 표면이 가운데 칸 안에 서는 배치(대화 중심 화면)의 대비 경로 — 문서를 칸 위로 펼치지 않고 레일 열 안에서 목록을 덮는다.
    열은 문서 폭까지 넓어지되(--rail-overlay-reach) 목록 표면은 카드 폭으로 오른쪽에 남아 자기 폭 기억을 지킨다. 문서는 떠 있는
    카드가 아니라 열의 다른 면이라 테두리·반경·그림자 없이 분할 detail과 같은 재질을 쓴다. */
-.right-rail.has-in-rail-detail-overlay .rail-surface {
-  width: calc(100% - var(--rail-overlay-reach, 0px));
-  margin-inline-start: auto;
-}
 
-.right-rail.has-in-rail-detail-overlay .rail-pane.is-overlay {
-  inset-inline-end: 0;
-  width: calc(100% + var(--rail-overlay-reach, 0px));
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background:
-    linear-gradient(var(--glass-tint-expanded), var(--glass-tint-expanded)),
-    var(--float-underlay);
-}
 
 /* 오버레이는 별도 창이다. 그 위에 남은 카드 손잡이가 문서의 터치를 가로채지 않게 한다. */
 .right-rail.has-detail-overlay .right-rail-resize-handle,

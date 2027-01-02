@@ -138,9 +138,6 @@ export function readFoldOverrides(entryKey: string, server: ServerStore | null):
   return readFrom(foldBucket.of(server), entryKey);
 }
 
-export function writeFoldOverrides(entryKey: string, next: FoldOverrides, server: ServerStore | null): void {
-  writeTo(foldBucket.of(server), entryKey, next);
-}
 
 /** 목표별 덮어쓰기를 구독한다. 가장 가까운 `MachineScope`의 버킷을 따른다. */
 export function useFoldOverrides(entryKey: string): readonly [FoldOverrides, (next: FoldOverrides) => void] {

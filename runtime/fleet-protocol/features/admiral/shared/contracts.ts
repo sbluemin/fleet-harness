@@ -23,8 +23,6 @@ import {
   type CommodoreMessageReference,
   type CommodoreRoutine,
   type RoutineInput,
-  type RoutineSchedule,
-  type RoutineUpdate,
 } from "../../commodore/shared/contracts/types.js";
 
 export { IDENTITY_TONES, isIdentityTone, WORLD_ADMIRAL_HATS, isWorldAdmiralHat };
@@ -106,9 +104,7 @@ export const FLEET_ADMIRAL_TOOL_GROUP = "fleet-admiral" as const;
 export const ADMIRAL_BROWSER_SCOPE_ID = "admiral:primary" as const;
 export const MAX_ADMIRAL_ROUTINES = MAX_ROUTINES;
 
-export type AdmiralRoutineSchedule = RoutineSchedule;
 export type AdmiralRoutineInput = RoutineInput;
-export type AdmiralRoutineUpdate = RoutineUpdate;
 export type AdmiralRoutine = CommodoreRoutine & { readonly pausedOnPromotion?: true | undefined };
 export type AdmiralContextDetail = CommodoreContextDetail;
 
@@ -144,7 +140,6 @@ export const ADMIRAL_API_PATHS = {
 } as const;
 
 export const MAX_ADMIRAL_TRANSCRIPT_TEXT = 16_000;
-export const MAX_ADMIRAL_TRANSCRIPT_DETAIL = 400;
 export const MAX_ADMIRAL_TRANSCRIPT_PAGE = 100;
 export const MAX_ADMIRAL_DELEGATIONS = 200;
 export const MAX_ADMIRAL_ACTIVITY = 200;

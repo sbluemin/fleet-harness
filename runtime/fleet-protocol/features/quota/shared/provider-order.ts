@@ -57,15 +57,6 @@ export function sanitizeProviderSet(value: unknown): ProviderId[] {
   return PROVIDER_ORDER_DEFAULT.filter((id) => seen.has(id));
 }
 
-/** 한 공급자를 집합에 넣거나 뺀다. 결과는 sanitize와 같은 기본 순서를 유지한다. */
-export function toggledProviderSet(
-  set: readonly ProviderId[],
-  id: ProviderId,
-): ProviderId[] {
-  const next = new Set(set);
-  if (!next.delete(id)) next.add(id);
-  return PROVIDER_ORDER_DEFAULT.filter((entry) => next.has(entry));
-}
 
 /**
  * 사용자가 고른 표시 순서. 집합과 달리 저장 순서를 유지한다.

@@ -153,9 +153,6 @@ export function isEditorEmpty(nodes: readonly ComposerEditorNode[]): boolean {
   return nodes.length === 0 || (nodes.length === 1 && nodes[0]!.type === "text" && nodes[0]!.text.length === 0);
 }
 
-export function hasSendableNodes(nodes: readonly ComposerEditorNode[]): boolean {
-  return nodes.some((node) => node.type === "mention" || (node.type === "text" && node.text.trim().length > 0));
-}
 
 export function editorNodesKey(nodes: readonly ComposerEditorNode[]): string {
   return JSON.stringify(nodes);

@@ -371,9 +371,6 @@ export function findObjective(objectiveId: string, current: ConsoleState): Objec
     ?? null;
 }
 
-export function nestedObjectiveRecordsOf(parentObjectiveId: string, current: ConsoleState): readonly ObjectiveRecord[] {
-  return current.nestedObjectiveRecords.filter((objectiveRecord) => objectiveRecord.parentObjectiveId === parentObjectiveId);
-}
 
 export function selectNestedBody(parentObjectiveId: string, objectiveId: string | null, server?: ServerStore | null): void {
   const bucket = bucketOfObjective(parentObjectiveId, server);
@@ -1005,12 +1002,6 @@ export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: str
   });
 }
 
-export function dismissNotificationsForObjective(objectiveId: string, server?: ServerStore | null): void {
-  const bucket = bucketOfObjective(objectiveId, server);
-  const objectiveRecordNotifications = removeNotificationForObjective(bucket.serverState.objectiveRecordNotifications, objectiveId);
-  if (objectiveRecordNotifications === bucket.serverState.objectiveRecordNotifications) return;
-  applyPatchToBucket(bucket, { objectiveRecordNotifications });
-}
 
 function removeNotificationForObjective(
   notifications: Readonly<Record<string, ObjectiveNotification>>,

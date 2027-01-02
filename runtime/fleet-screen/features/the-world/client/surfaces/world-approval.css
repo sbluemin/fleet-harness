@@ -617,104 +617,16 @@
 
 /* ── 제독 퀘스트 게시판 「긴급 처리」 유형·사령관 필터 & 인라인 승인 카드 ── */
 
-.the-world-qb-urgent-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 9px 11px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
-  background: var(--world-glass-well, var(--world-read-glass-sub, var(--surface-glass)));
-  box-shadow: var(--world-glass-well-shadow, none);
-}
 
-.the-world-qb-filter-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
 
-.the-world-qb-filter-row-label {
-  flex-shrink: 0;
-  min-width: 44px;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-muted, var(--text-secondary));
-}
 
-.the-world-qb-filter-chips {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
 
-.the-world-qb-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
-  background: var(--world-glass-chip, var(--world-read-chip, var(--surface-glass)));
-  box-shadow: var(--world-glass-chip-shadow, none);
-  color: var(--world-hud-ink, var(--text-primary));
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.2;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
-}
 
-.the-world-qb-filter-chip:hover {
-  background: var(--world-glass-chip-hover, var(--world-read-chip-hover, var(--surface-glass)));
-  border-color: var(--world-read-border, var(--world-hud-border, var(--surface-rim)));
-  color: var(--world-hud-ink-strong, var(--text-primary));
-}
 
-.the-world-qb-filter-chip:focus-visible {
-  outline: none;
-  border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
-}
 
-.the-world-qb-filter-chip.is-active {
-  border-color: var(--world-modal-pill-active-border, var(--world-glass-chip-active-border, var(--world-read-border, var(--surface-rim))));
-  background: var(--world-modal-pill-active-bg, var(--world-glass-chip-active-bg, var(--world-read-card, var(--surface-glass))));
-  box-shadow: var(--world-modal-pill-active-shadow, var(--world-glass-chip-shadow, none));
-  color: var(--world-hud-ink-strong, var(--text-primary));
-  font-weight: var(--weight-bold);
-}
 
-.the-world-qb-filter-chip.is-zero:not(.is-active) {
-  opacity: 0.62;
-}
 
-.the-world-qb-filter-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-glass-pill-meta, var(--surface-glass)) 62%, transparent);
-  color: var(--world-hud-ink-muted, var(--text-secondary));
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
-}
 
-.the-world-qb-filter-chip.is-active .the-world-qb-filter-count {
-  background: color-mix(in oklab, var(--world-hud-ink-strong, var(--text-primary)) 10%, transparent);
-  color: var(--world-hud-ink-strong, var(--text-primary));
-}
 
 .the-world-root .the-world-qb-section.is-approvals .the-world-qb-section-title .the-world-icon {
   color: var(--warn-ink);

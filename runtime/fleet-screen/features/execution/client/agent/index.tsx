@@ -65,7 +65,6 @@ export { ComposerTopEntries } from "./chat/composer-top-entries.js";
 /** 플러그인이 사람에게 묻는 결정 카드 — 코어가 플러그인 install 컨텍스트의 `chat.DecisionCard` 로 넘긴다. 그룹 대화의 결정 카드와 같은 컴포넌트다. */
 export { AgentDecisionCard } from "./chat/agent-decision-card.js";
 
-export const objectiveRecordKinds = [agentObjectiveKind] as const;
 
 export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
   const disposeViewState = installObjectiveViewState(pruneObjectiveMarks);

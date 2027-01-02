@@ -12,7 +12,6 @@ export interface ObjectiveDescriptionsResponse {
 }
 
 export const OBJECTIVE_ARCHIVE_CHANGED_EVENT = "objective:archive-changed";
-export const OBJECTIVE_ARCHIVED_EVENT = "objective:archived";
 export const OBJECTIVE_PURGED_EVENT = "objective:purged";
 export const OBJECTIVE_CLUSTER_CHANGED_EVENT = "objective:cluster-changed";
 
@@ -79,30 +78,9 @@ export interface ObjectiveArchiveRestoreResult {
   readonly revision: number;
 }
 
-export interface ObjectiveArchiveChangedEvent {
-  readonly revision: number;
-  readonly total: number;
-}
 
-export interface ObjectiveClusterChangedEvent {
-  readonly removedIds: readonly string[];
-  readonly objectiveRecords: readonly ObjectiveRecord[];
-}
 
-/** 공개 lifecycle 사건에는 경로·원본 payload·확장 기능별 상태를 넣지 않는다. */
-export interface ObjectivePurgedEvent {
-  readonly eventId: string;
-  readonly objectiveId: string;
-  readonly theaterId: string;
-  readonly pluginId: string | null;
-  readonly type: string;
-}
 
-export type ObjectiveArchiveErrorCode =
-  | "unknown_objectiveRecord" | "objectiveRecord_busy" | "pending_deletion"
-  | "archive_not_found" | "archive_revision_conflict" | "archive_undo_conflict"
-  | "archive_cluster_conflict" | "archive_recovery_required" | "archive_stop_failed"
-  | "objectiveRecord_not_archived" | "restore_parent_missing" | "invalid_archive_request" | "child_session_not_closable";
 
 /**
  * Host는 이 capability를 구현한다. get/list는 여전히 active 저장소만 읽는다.

@@ -1601,14 +1601,6 @@ export function isObjectiveBoardSettled(commodoreId: string | null | undefined, 
   return false;
 }
 
-export function useObjectiveBoard(commodoreId: string | null): OwnerState {
-  const machine = useMachine();
-  return useSyncExternalStore(
-    subscribeObjective,
-    () => readBoard(commodoreId, machine),
-    () => readBoard(commodoreId, machine),
-  );
-}
 
 /** 모든 사령관의 살아 있는(미보관·미제거) 목표 목록 — 지휘판이 단일 원천으로 구독한다. */
 export function readAllObjectives(store: ServerStore | null): readonly Objective[] {
@@ -1625,14 +1617,6 @@ export function readAllObjectives(store: ServerStore | null): readonly Objective
   return out;
 }
 
-export function useAllObjectives(): readonly Objective[] {
-  const machine = useMachine();
-  return useSyncExternalStore(
-    subscribeObjective,
-    () => readAllObjectives(machine),
-    () => readAllObjectives(machine),
-  );
-}
 
 /** 일반 목록의 Objective 과, 목표가 가리키는 보관 Objective 의 describe 요약. 참조는 바뀔 때만 새로 만든다. */
 export function objectiveRecordSummaries(store: ServerStore | null): readonly ConsoleObjectiveSummary[] {
@@ -1670,9 +1654,6 @@ export function viewedCommodoreId(): string | null {
   return installed?.consoleState.getViewedCommodoreId?.() ?? null;
 }
 
-export function activeObjectiveId(): string | null {
-  return installed?.consoleState.getActiveObjectiveId() ?? null;
-}
 
 /** 런타임 축의 신뢰도 — `ready` 가 아니면 요약 활동은 관측이 아니라 폴백이다. */
 export function runtimeHydration(store: ServerStore | null): ObjectiveRuntimeHydration {

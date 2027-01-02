@@ -47,8 +47,6 @@
 /* 하위 화면 — 세부 행에서 연 구역 본문. 스크롤 영역이 막대 몫만큼 위를 비운다. 재시도·오류 띠가 서면 호스트가 막대 아래에서 화면을 시작한다. */
 .objectives-cm[data-mobile-chrome="flow"] .objectives-cm-content { padding-top: var(--m-chrome-top, 0px); }
 .objectives-cm[data-mobile-chrome="flow"] .objectives-cm-sessions { padding-top: calc(8px + var(--m-chrome-top, 0px)); }
-.objectives-cm[data-mobile-chrome="flow"] .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-chat,
-.objectives-cm[data-mobile-chrome="flow"] .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-chat.is-center { padding-top: calc(8px + var(--m-chrome-top, 0px)); }
 
 /*
  * 대화(기본 화면) — 호스트 대화 화면(`ctx.chat.Conversation`, 그룹 대화와 같은 말풍선)이 남은 높이를 채운다. 머리는 호스트 막대의 대화 pill 이다.
@@ -63,19 +61,10 @@
 /* 세부와 하위 화면은 하단 탭 위에서 홈처럼 서서히 흐려진다. 대화와 지도는 제 독이 맡는다. */
 .objectives-cm-fill.is-panel::after { content: ""; position: absolute; right: 0; bottom: var(--m-safe-bottom, 0px); left: 0; z-index: 1; height: var(--m-bottom-fade-tail, 28px); pointer-events: none; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--m-bg) 72%, transparent) 68%, var(--m-bg)); }
 :root[data-mobile-gesture-nav] .objectives-cm-fill.is-panel::after { bottom: 0; height: calc(var(--m-safe-bottom, 0px) + var(--m-bottom-fade-tail, 28px)); background: var(--m-fade-up, var(--m-bg)); }
-.objectives-cm-chat { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 12px 16px 16px; overflow-y: auto; scrollbar-width: none; }
-.objectives-cm-chat::-webkit-scrollbar { display: none; }
 /* 「지휘관 세션」 — 세션 행은 홈 행 문법 그대로 가장자리까지 선다(행이 자기 안쪽 여백을 가진다). */
 .objectives-cm-sessions { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-bottom: calc(24px + var(--m-safe-bottom, 0px)); }
-.objectives-cm-chat.is-center { padding-top: 0; padding-bottom: 0; }
-.objectives-cm-head { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--m-text-muted); font-size: var(--m-fs-caption); }
-.objectives-cm-head b { color: var(--m-text-nav); font-weight: var(--weight-bold); }
-.objectives-cm-time { font-variant-numeric: tabular-nums; }
 .objectives-cm-note { margin: 0; color: var(--m-danger); font-size: var(--m-fs-caption); line-height: 18px; }
 .objectives-cm-note.is-dim { color: var(--m-text-faint); }
-.objectives-cm-msg { display: flex; flex-direction: column; align-items: flex-end; align-self: flex-end; gap: 4px; max-width: 82%; }
-.objectives-cm-bubble { max-width: 100%; margin: 0; padding: 11px 16px; border: 1px solid transparent; border-radius: 22px; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); font-size: var(--m-fs-list); line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; }
-:root[data-mobile-scheme="light"] .objectives-cm-bubble { border-color: transparent; background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
 .objectives-cm .objectives-cm-tbtn.is-center { align-self: center; }
 
 /*
@@ -162,13 +151,10 @@
     transparent calc(var(--m-safe-bottom, 0px) + 46px)
   );
 }
-.objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-chat { margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding-bottom: calc(16px + var(--m-dock-h, 0px)); }
 .objectives-cm-dock .conversation-composer-top { padding: 0; min-width: 0; }
 .objectives-cm-dock .fc-composer-notice { padding-bottom: 0; }
 .objectives-cm-dock .objectives-commodore-composer { max-width: none; }
 .objectives-cm-dock .objectives-commodore-composer-idle { max-width: none; margin: 0; padding: 0 8px; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
-.objectives-cm-msg-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.objectives-cm-msg-images img { display: block; width: 64px; height: 64px; border: 1px solid var(--m-hairline); border-radius: 12px; object-fit: cover; }
 .objectives-cm .fc-mention-chip { color: var(--m-text); }
 /* 말풍선 속 참조는 면 없는 인라인 멘션이다 — 보낸 말풍선(밝은 면)과 받은 말풍선의 글자색을 그대로 물려받는다. */
 .objectives-cm .fc-mention-chip:not(.fc-composer-capsule .fc-mention-chip) { color: inherit; }
@@ -181,12 +167,8 @@
 .objectives-commodore-ref-list.is-phone .fc-composer-deck-row.is-mention { min-height: 46px; padding: 0 10px; border-radius: 10px; color: var(--m-text); font-size: var(--m-fs-list); }
 .objectives-commodore-ref-list.is-phone .fc-composer-deck-row.is-mention .fc-composer-deck-lead { width: 24px; height: 24px; }
 .objectives-commodore-ref-list.is-phone .fc-composer-deck-row.is-mention .fc-composer-deck-lead > svg { width: 24px; height: 24px; }
-.objectives-commodore-ref-list.is-phone .objectives-commodore-ref-divider { margin: 4px 10px; background: var(--m-hairline); }
-.objectives-commodore-ref-list.is-phone .objectives-commodore-ref-commodore-name { color: var(--m-text); }
-.objectives-commodore-ref-list.is-phone .objectives-commodore-ref-objective-title { color: var(--m-text); }
 .objectives-commodore-ref-list.is-phone .objectives-commodore-ref-theaters,
 .objectives-commodore-ref-list.is-phone .objectives-commodore-ref-taken { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
-.objectives-commodore-ref-list.is-phone .objectives-commodore-ref-note { color: var(--m-awaiting); font-size: var(--m-fs-caption); }
 .objectives-commodore-ref-list.is-phone .fc-composer-deck-empty { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
 
 /* 상태 화면 — 불러오는 중 · 빈 기록 · 실험 기능 꺼짐. */
@@ -205,13 +187,9 @@
 .objectives-cm-pad-head[hidden] { display: none; }
 .objectives-cm-glab { margin: 0; padding: 6px 4px 0; color: var(--m-text-muted); font-size: var(--m-fs-secondary); font-weight: var(--weight-bold); }
 .objectives-cm-glab .is-light { font-weight: var(--weight-regular); }
-.objectives-cm-field { box-sizing: border-box; width: 100%; padding: 12px 14px; border: 1px solid var(--m-hairline-strong); border-radius: 14px; outline: none; resize: none; background: var(--m-bg); color: var(--m-text); font-family: var(--m-sans); font-size: var(--m-fs-list); line-height: 1.45; user-select: text; }
-.objectives-cm-field::placeholder { color: var(--m-text-muted); }
-.objectives-cm-field.is-tall { height: 176px; }
 .objectives-cm-secnote { margin: 0; padding: 0 4px; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-cm-secnote.is-dock { padding: 0 8px; }
 .objectives-cm-secnote.is-done { color: var(--m-idle); }
-.objectives-cm-crow { display: flex; align-items: center; gap: 8px; }
 .objectives-cm .is-grow { flex: 1; }
 .objectives-cm .objectives-cm-pill { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); text-decoration: none; }
 .objectives-cm .objectives-cm-pill.is-inverse { background: var(--m-inverse); color: var(--m-on-inverse); font-weight: var(--weight-bold); }
@@ -220,8 +198,6 @@
 .objectives-cm-gr { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: 10px 16px; border-radius: 4px; background: var(--m-surface); }
 /* 해제 확인 상태에서는 행 이름이 줄 첫머리에 남고, 확인 문구와 단추 묶음이 그 아래 줄로 내려간다. */
 .objectives-cm-gr.is-confirming { flex-wrap: wrap; }
-.objectives-cm-gr .commodore-theaters-confirm { flex: 1 1 100%; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.objectives-cm-gr .commodore-theaters-confirm > span:first-child { flex: 1; min-width: 0; }
 .objectives-cm-grp > .objectives-cm-gr:first-child { border-top-left-radius: 22px; border-top-right-radius: 22px; }
 .objectives-cm-grp > .objectives-cm-gr:last-child { border-bottom-left-radius: 22px; border-bottom-right-radius: 22px; }
 .objectives-cm-gr-tx { flex: 1; min-width: 0; font-size: var(--m-fs-list); overflow-wrap: anywhere; }
@@ -241,13 +217,9 @@
 .objectives-cm-settings { gap: 14px; min-width: 0; max-width: 100%; }
 
 /* 누름·키보드 포커스는 코어 누름 층(data-press, impl-spec S-52)이 그린다 — 여기서는 PR-2 표의 모양(--pr-inset·--pr-r)만 정한다. */
-.objectives-cm-field:focus-visible { box-shadow: var(--focus-face); }
 
 /* 사령관의 질문 — 그룹 대화와 같은 본문 끝 자리다. 카드 안이 아니라 대화 전체가 함께 스크롤한다. */
-.objectives-cm-asks { flex: none; display: flex; flex-direction: column; gap: 8px; }
 /* 넘긴 결정의 돌려주기·닫기·답하기가 안내 문구를 밀어내지 않게 각 줄에 자리를 준다. */
-.objectives-cm-asks .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
-.objectives-cm-asks .group-card-foot > :first-child:is(span) { flex-basis: 100%; }
 
 /* 기억 탭 — 폰 갈래 트리와 읽기 전용 항목 화면. */
 /* 검색 — 손가락 높이 44, 둥근 면. 항목이 하나라도 있을 때만 선다. */
@@ -290,14 +262,6 @@
 .objectives-cm-pool-sep { color: var(--m-text-faint); }
 
 /* 정보 화면의 「목표 기록」 — 데스크톱 섹션을 폰 글자 크기·터치 높이로 편다. */
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-row { padding-block: 11px; font-size: var(--m-fs-list); }
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-row-title { color: var(--m-text); font-size: var(--m-fs-body); }
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-row-last,
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-time,
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-empty { color: var(--m-text-faint); font-size: var(--m-fs-caption); }
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-entry { padding-block: 7px; font-size: var(--m-fs-list); }
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-row-open { padding: 8px 6px; font-size: var(--m-fs-caption); }
-.objectives-commodore-trail-section.is-phone .objectives-commodore-trail-more { padding: 12px; border: 0; border-radius: 14px; background: var(--m-surface); font-size: var(--m-fs-list); }
 
 /* 초상과 하단 탐색을 비운다. 통계는 지도 크기와 시점을 바꾸지 않고 위로 펼친다. */
 .objectives-cm .commodore-map-screen[data-mobile-panel] {

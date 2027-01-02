@@ -39,9 +39,6 @@ export const RAINBOW_TEXT = {
   },
 } as const;
 
-export function pickRainbowText(text: RainbowLocalizedText, locale: string | undefined): string {
-  return locale?.toLowerCase().startsWith("en") ? text.en : text.ko;
-}
 
 /**
  * 중앙 광장 주변의 열린 초원 후보지(비가 갠 뒤 60~90m 거리에서 따라가기 좋은 들판).
@@ -296,10 +293,6 @@ export function markRainbowReached(nowMs: number = Date.now()): RainbowSession |
   return activeSession;
 }
 
-export function resetRainbowSessionForTests(): void {
-  activeSession = null;
-  lastNotifiedKey = null;
-}
 
 export function computeRainbowVisibilityAlpha(session: RainbowSession, nowMs: number): number {
   const ageSec = Math.max(0, (nowMs - session.startedAtMs) / 1000);

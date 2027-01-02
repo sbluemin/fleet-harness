@@ -19,52 +19,10 @@ export const MENTION_CHIP_LABEL_CLASS = "fc-mention-chip-label";
 export const MENTION_CHIP_REMOVE_CLASS = "fc-mention-chip-x";
 const MENTION_CHIP_AT_CLASS = "fc-mention-chip-at";
 
-export interface MentionChipMarkup {
-  /** `@`를 붙이기 전의 이름·제목. 잘림은 CSS가 하고, 여기에는 전체를 싣는다. */
-  readonly label: string;
-  /** 말풍선 툴팁. 없으면 `@` + label. */
-  readonly title?: string;
-  /** 아바타 슬롯. contenteditable 경로는 비워 두고 호스트가 나중에 채운다. 기본은 둔다. */
-  readonly markSlot?: boolean;
-  /** 있으면 ✕를 둔다. 접근 이름이지, 보이는 글자는 항상 ×다. */
-  readonly removeLabel?: string;
-  /** 루트에 더하는 속성. `class`는 무시한다. */
-  readonly attributes?: Readonly<Record<string, string>>;
-}
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
 
-function extraAttributes(attributes: MentionChipMarkup["attributes"]): string {
-  return Object.entries(attributes ?? {})
-    .filter(([key]) => /^[A-Za-z_:][\w:.-]*$/.test(key) && key.toLowerCase() !== "class")
-    .map(([key, value]) => ` ${key}="${escapeHtml(value)}"`)
-    .join("");
-}
 
-/** contenteditable `insertHTML`용. React `MentionChip`과 같은 뼈대다. */
-export function mentionChipHtml(spec: MentionChipMarkup): string {
-  const shown = `@${spec.label}`;
-  const tip = spec.title ?? shown;
-  const bare = spec.markSlot === false;
-  const rootClass = bare ? `${MENTION_CHIP_CLASS} is-bare` : MENTION_CHIP_CLASS;
-  const mark = bare
-    ? ""
-    : `<span class="${MENTION_CHIP_MARK_CLASS}" aria-hidden="true">&#8203;</span>`;
-  // ✕는 button이 아니다. contenteditable의 insertHTML이 폼 컨트롤을 버리는 브라우저가 있어, 같은 클래스의 span으로 둔다.
-  const remove = spec.removeLabel
-    ? `<span role="button" tabindex="0" class="${MENTION_CHIP_REMOVE_CLASS}" aria-label="${escapeHtml(spec.removeLabel)}">×</span>`
-    : "";
-  return `<span class="${rootClass}" title="${escapeHtml(tip)}"${extraAttributes(spec.attributes)}>${mark}<span class="${MENTION_CHIP_LABEL_CLASS}"><span class="${MENTION_CHIP_AT_CLASS}">@</span>${escapeHtml(spec.label)}</span>${remove}</span>`;
-}
 
-/** `mentionChipHtml`과 같은 마크업의 원소. 초안 복원처럼 DOM을 직접 세울 때 쓴다. */
-export function mentionChipElement(doc: Document, spec: MentionChipMarkup): HTMLElement {
-  const template = doc.createElement("template");
-  template.innerHTML = mentionChipHtml(spec);
-  const node = template.content.firstElementChild;
-  if (!(node instanceof HTMLElement)) throw new Error("mention chip markup was empty");
-  return node;
-}
 
 /** 이름이 알아들을 톤 — 그룹 발화자 머리(`group-chat-name is-tone-*`)와 같은 여덟 가지. 모르면 본문색이다. */
 const MENTION_TONES = new Set(["teal", "amber", "plum", "moss", "cerulean", "rose", "indigo", "crimson"]);

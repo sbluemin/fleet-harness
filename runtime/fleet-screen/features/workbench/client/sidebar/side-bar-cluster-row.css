@@ -49,11 +49,6 @@
   opacity: 0.76;
   transition: opacity var(--duration-slow) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
 }
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-progress {
-  gap: 5px;
-  margin: 0 -4px 0 0;
-  padding: 3px 4px;
-}
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-fraction {
   color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   transition: color var(--duration-slow) var(--ease-soft);
@@ -73,9 +68,6 @@
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-fraction {
   color: color-mix(in oklch, var(--text-primary) 35%, var(--text-secondary));
   transition-duration: var(--duration-base);
-}
-.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-progress:hover .side-bar-cluster-row-fraction {
-  color: var(--text-primary);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-ring-track {
   stroke: color-mix(in oklch, var(--text-primary) 24%, transparent);

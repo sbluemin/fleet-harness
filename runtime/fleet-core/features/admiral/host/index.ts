@@ -96,4 +96,3 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   };
 }
 
-export type AdmiralFeature = ReturnType<typeof createAdmiralFeature>;

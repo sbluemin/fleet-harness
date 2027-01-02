@@ -5,22 +5,15 @@ export interface AgentCliMetadata {
   readonly label: string;
 }
 
-const DEFAULT_CLI_ID: AgentCliId = "claude";
 const LABELS: Record<AgentCliId, string> = {
   claude: "Claude",
 };
 
-export function resolveAgentCliId(env: NodeJS.ProcessEnv, options: { readonly cliId?: string } = {}): AgentCliId {
-  return parseEnvCliId(options.cliId) ?? parseEnvCliId(env.FLEET_AGENT_CLI) ?? DEFAULT_CLI_ID;
-}
 
 export function parseAgentCliId(value: string | undefined): AgentCliId | undefined {
   return parseEnvCliId(value);
 }
 
-export function getDefaultAgentCliId(): AgentCliId {
-  return DEFAULT_CLI_ID;
-}
 
 export function getAgentCliIds(): AgentCliId[] {
   return Object.keys(LABELS) as AgentCliId[];

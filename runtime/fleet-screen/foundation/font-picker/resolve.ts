@@ -102,11 +102,6 @@ export function forgetUnresolvedFonts(): void {
   }
 }
 
-export function clearFontResolutionCache(): void {
-  resolutionCache.clear();
-  coverageCache.clear();
-  baselineRasterCache.clear();
-}
 
 function measureFontWidth(context: CanvasRenderingContext2D, family: string): number {
   context.font = `28px ${family}`;

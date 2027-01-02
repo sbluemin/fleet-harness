@@ -4,7 +4,10 @@ import { createDurableJsonStore, writeAtomicSync } from "@fleet-console/infra";
 import { MAX_SIDEBAR_SECTION_NAME, MAX_SIDEBAR_SECTIONS } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { sanitizeLayoutBook, type StoredWorkbenchLayout } from "@fleet-console/protocol/features/workbench/shared/conversation";
 import {
-  isUnifiedSidebarLayout, UNIFIED_SIDEBAR_HOME, UNIFIED_SIDEBAR_MAX_ROWS, type UnifiedSidebarLayout,
+  isUnifiedSidebarLayout,
+  UNIFIED_SIDEBAR_HOME,
+  UNIFIED_SIDEBAR_MAX_ROWS,
+  type UnifiedSidebarLayout,
 } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 
 /**
@@ -22,7 +25,6 @@ export interface WorkbenchData {
   readonly conversations: Readonly<Record<string, StoredWorkbenchLayout>>;
 }
 
-export type WorkbenchStore = ReturnType<typeof createWorkbenchStore>;
 
 export function createWorkbenchStore(file: () => string) {
   return createDurableJsonStore<WorkbenchData>({ filePath: file, sanitize: sanitizeWorkbenchData, sensitivity: "sensitive" });

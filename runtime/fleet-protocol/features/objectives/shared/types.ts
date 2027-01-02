@@ -74,7 +74,6 @@ export function missionTitle(mission: { readonly title?: string; readonly text: 
 /** 달성 기준 — 목표가 이루어졌다고 말할 조건. 개수와 길이, 충족 근거 한 줄의 길이. */
 export const MAX_CRITERIA = 20;
 export const MAX_CRITERION_TEXT = 300;
-export const MAX_EVIDENCE = 300;
 /** 항해의 기준 — 한 회차에 세우는 수, 한 줄 길이, 필요한 증거 한 줄, 기준마다 봉인하는 증거 수, 바꾸거나 돌려보낸 이유. 옛 목표의 상한은 위 값 그대로다. */
 export const MAX_VOYAGE_CRITERIA = 5;
 export const MAX_VOYAGE_CRITERION_TEXT = 60;
@@ -649,15 +648,6 @@ export interface StoredPersonHold {
 /** 세션에 고정한 모델 속도 — 그 모델 id에만 묶인다. `standard`도 명시값이다. */
 export interface ObjectiveModelSpeed { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }
 
-/** 저장된 값의 모델 속도. 모양이 다르면 명시가 없는 것이다. 옛 `fast` 불리언은 Fast·일반으로 읽는다. */
-export function readObjectiveModelSpeed(value: unknown): ObjectiveModelSpeed | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { model, speed, fast } = value as Record<string, unknown>;
-  if (typeof model !== "string" || model.length === 0) return undefined;
-  if (speed === "standard" || speed === "fast" || speed === "ultrafast") return { model, speed };
-  if (typeof fast === "boolean") return { model, speed: fast ? "fast" : "standard" };
-  return undefined;
-}
 
 export interface PendingCommander {
   /** 옛 레코드는 생략하거나 false일 수 있다. 기동 시에는 항상 자동 메모리를 끈다. */
@@ -1158,21 +1148,6 @@ export function commanderMode(missions: readonly { readonly done?: boolean; read
   return assigned === open.length ? "coordinate" : "mixed";
 }
 
-/** 간선 추가가 순환을 만드는지 — `from` 이 `to` 의 후손이면 순환. */
-export function wouldCycle(missions: readonly GraphMission[], from: string, to: string): boolean {
-  if (from === to) return true;
-  const byId = new Map(missions.map((mission) => [mission.id, mission]));
-  const seen = new Set<string>();
-  const stack = [from];
-  while (stack.length) {
-    const current = stack.pop()!;
-    if (current === to) return true;
-    if (seen.has(current)) continue;
-    seen.add(current);
-    for (const parent of byId.get(current)?.prerequisites ?? []) stack.push(parent);
-  }
-  return false;
-}
 
 /** 편성에 아직 자리가 없는 임무 — 사람이 선행 없이 더했고 끝나지 않았다. 그래프의 「미분류」 칸과 목록 맨 아래에 선다. */
 export const isLoose = (mission: GraphMission): boolean => !!mission.unplaced && !mission.done;

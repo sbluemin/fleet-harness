@@ -26,7 +26,6 @@ import {
   type RemoteStreamPacket,
 } from "./contract.js";
 
-export const REMOTE_STREAM_WIRE_MAGIC = "FRS1" as const;
 
 const MAGIC_0 = 0x46; // 'F'
 const MAGIC_1 = 0x52; // 'R'

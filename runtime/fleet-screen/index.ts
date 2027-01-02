@@ -35,7 +35,6 @@ export {
   deriveToneFromConnectionId,
   isConnectionClosedError,
   isConnectionStoppedError,
-  isConnectionUnavailableError,
   isMonitoringReadOnlyError,
   isNoActiveConnectionError,
   isSocketOpenError,
@@ -50,7 +49,6 @@ export {
 } from "./core/client/src/runtime/server-store.js";
 
 export {
-  getKeyboardConvention,
   primaryModifierLabel,
   usesAppleCommandKey,
   usesWindowsSelectionCopy,
@@ -67,7 +65,6 @@ export {
   useScreenSlots,
   useScreenStorage,
   useServerRegistry,
-  useServerStores,
   useSlotValue,
   type ScreenRuntimeValue,
 } from "./core/client/src/runtime/screen-context.js";
@@ -98,7 +95,6 @@ export {
   SERVER_BOOT_RETAIN_KEY,
   getServerBootState,
   isServerBootAuthorized,
-  listRegisteredServerBootHooks,
   markServerSettingsBooted,
   registerServerBootHook,
   resetServerBootState,
@@ -115,10 +111,8 @@ export {
   captureElementScrollSnapshot,
   getServerScrollMemory,
   restoreElementScrollSnapshot,
-  useServerScrollMemory,
   type ScrollSnapshot,
   type ServerScrollMemory,
-  type UseServerScrollMemoryOptions,
 } from "./core/client/src/runtime/scroll-memory.js";
 
 export {

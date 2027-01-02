@@ -127,9 +127,6 @@ export function removeSession(sessionId: string, server: ServerStore | null): vo
   }, server);
 }
 
-export function selectSession(sessionId: string | null, server: ServerStore | null): void {
-  setAgentState({ activeSessionId: sessionId }, server);
-}
 
 // ── 지금 하는 일(step) — 세션 목록과 따로 산다. 몽글 아바타만 Objective 하나씩 구독한다. ──
 

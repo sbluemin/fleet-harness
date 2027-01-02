@@ -830,37 +830,9 @@
   overflow-wrap: anywhere;
 }
 
-.commander-flow-alert-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding-top: var(--space-1);
-}
 
-.commander-flow-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--hairline-strong);
-  background: var(--surface-panel);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
-}
 
-.commander-flow-action-btn:hover {
-  background: var(--wash-hover);
-}
 
-.commander-flow-action-btn.is-coral {
-  border-color: color-mix(in oklab, var(--coral) 54%, transparent);
-  color: var(--coral-ink);
-}
 
 /* ── 세로 진행선 단계 본문 (말풍선 없이 지점 옆으로 흐르는 지휘관·보고 본문) ─ */
 

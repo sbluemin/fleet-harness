@@ -121,9 +121,6 @@ export function resetMobileStoreSession(): void {
 
 let mobileSplitWidth: number | null = null;
 
-export function getMobileSplitWidth(): number | null {
-  return mobileSplitWidth;
-}
 
 export function useMobileSplitWidth(): number | null {
   return useSyncExternalStore(subscribe, () => mobileSplitWidth);

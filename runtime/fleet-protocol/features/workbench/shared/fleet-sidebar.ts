@@ -29,7 +29,6 @@ export const UNIFIED_SIDEBAR_COMMANDS_QUERY = "?commands=1";
 export const FLEET_SIDEBAR_PATH = "/api/v1/fleet-sidebar";
 export const UNIFIED_SIDEBAR_MAX_SECTIONS = 100;
 export const UNIFIED_SIDEBAR_MAX_ROWS = 200;
-export const UNIFIED_SIDEBAR_MAX_FRAME = 65_536;
 /** Matches the commodore alias cap. The protocol package cannot import the commodore feature. */
 export const UNIFIED_CREATE_ALIAS_MAX = 40;
 export const UNIFIED_CREATE_REASONS = ["unreachable", "untrusted", "access", "unavailable", "invalid", "unsupported"] as const;
@@ -125,12 +124,7 @@ export type UnifiedSidebarCommand =
   | { readonly op: "collapse"; readonly sectionId: string | null; readonly collapsed: boolean }
   | { readonly op: "delete"; readonly sectionId: string; readonly confirm: true };
 
-/** Optional face chosen in the create dialog. Absent: the machine keeps its own default. An old shell ignores it. */
-export interface UnifiedCommodoreLook { readonly base: number; readonly tone: string | null }
 
-export type ConsoleCommodoreCreateResult =
-  | { readonly v: 1; readonly request: string; readonly consoleId: string; readonly ok: true; readonly commodoreId: string }
-  | { readonly v: 1; readonly request: string; readonly consoleId: string; readonly ok: false; readonly reason: UnifiedCreateReason };
 
 export interface UnifiedSeedHome {
   readonly sections: readonly { readonly id: string; readonly name: string; readonly collapsed: boolean }[];
@@ -436,38 +430,6 @@ export function projectUnifiedSidebar(layout: UnifiedSidebarLayout, snapshots: r
   return { v: 1, layout, machines, rows };
 }
 
-/** Published frame only. The stored layout is never trimmed. */
-export function fitUnifiedSidebarState(state: UnifiedSidebarState): UnifiedSidebarState {
-  let rows = [...state.rows];
-  const bytes = () => new TextEncoder().encode(JSON.stringify({ ...state, rows })).length;
-  const trim = (apply: (row: UnifiedSidebarRow) => UnifiedSidebarRow | null): boolean => {
-    for (let index = rows.length - 1; index >= 0; index -= 1) {
-      const row = rows[index];
-      const next = row ? apply(row) : null;
-      if (!next) continue;
-      rows = rows.map((item, cursor) => cursor === index ? next : item);
-      return true;
-    }
-    return false;
-  };
-  while (bytes() > UNIFIED_SIDEBAR_MAX_FRAME) {
-    const droppedPreview = trim((row) => {
-      if (row.preview === undefined) return null;
-      const { preview: _preview, ...rest } = row;
-      return rest;
-    });
-    if (droppedPreview) continue;
-    const droppedCommander = trim((row) => {
-      const list = row.commanders;
-      if (!list || list.length === 0) return null;
-      return { ...row, commanders: list.slice(0, -1), moreCommanders: (row.moreCommanders ?? 0) + 1 };
-    });
-    if (droppedCommander) continue;
-    if (rows.length === 0) break;
-    rows = rows.slice(0, -1);
-  }
-  return { ...state, rows };
-}
 
 export function isUnifiedSidebarLayout(value: unknown): value is UnifiedSidebarLayout {
   if (!record(value) || value.v !== 1 || typeof value.seeded !== "boolean" || typeof value.unsectionedCollapsed !== "boolean") return false;
@@ -498,41 +460,5 @@ export function isUnifiedSidebarLayout(value: unknown): value is UnifiedSidebarL
   return true;
 }
 
-const statusOk = (value: unknown): value is UnifiedSidebarMachine["status"] => value === null || value === "ready" || value === "unreachable" || value === "untrusted" || value === "stopping" || value === "slow";
-const reasonOk = (value: unknown): value is UnifiedCreateReason => typeof value === "string" && (UNIFIED_CREATE_REASONS as readonly string[]).includes(value);
-const runOk = (value: unknown): boolean => value === "working" || value === "waiting" || value === "quiet";
 
-export function isUnifiedSidebarState(value: unknown): value is UnifiedSidebarState {
-  if (!record(value) || value.v !== 1 || !isUnifiedSidebarLayout(value.layout)) return false;
-  if (!Array.isArray(value.machines) || value.machines.length > 100 || !Array.isArray(value.rows) || value.rows.length > UNIFIED_SIDEBAR_MAX_ROWS) return false;
-  try { if (new TextEncoder().encode(JSON.stringify(value)).length > UNIFIED_SIDEBAR_MAX_FRAME) return false; } catch { return false; }
-  const machineOk = value.machines.every((machine) => record(machine) && consoleIdOk(machine.consoleId) && clean(machine.label, 120) && clean(machine.address, 255)
-    && typeof machine.home === "boolean" && (machine.kind === "local" || machine.kind === "remote") && statusOk(machine.status) && typeof machine.creatable === "boolean"
-    && (machine.path === undefined || machine.path === "loopback" || machine.path === "wsl" || machine.path === "remote")
-    && (machine.createBlock === undefined || reasonOk(machine.createBlock))
-    && (machine.entryId === undefined || clean(machine.entryId, 128)));
-  if (!machineOk) return false;
-  return value.rows.every((row: unknown) => {
-    if (!record(row) || !asRef(row) || !clean(row.name, 120) || typeof row.home !== "boolean" || !clean(row.machineLabel, 120) || !clean(row.machineAddress, 255) || !statusOk(row.status)) return false;
-    if (row.entryId !== undefined && !clean(row.entryId, 128)) return false;
-    if (row.run !== undefined && !runOk(row.run)) return false;
-    if (row.preview !== undefined && !clean(row.preview, 160)) return false;
-    const more = row.moreCommanders;
-    if (more !== undefined && (typeof more !== "number" || !Number.isSafeInteger(more) || more < 0)) return false;
-    const look = row.look;
-    if (look !== undefined && look !== null && !(record(look) && typeof look.base === "number" && Number.isSafeInteger(look.base) && look.base >= 0 && (look.tone === null || clean(look.tone, 64)))) return false;
-    if (row.commanders === undefined) return true;
-    return Array.isArray(row.commanders) && row.commanders.length <= 8 && row.commanders.every((commander: unknown) => {
-      if (!record(commander) || !clean(commander.id, 128) || !clean(commander.title, 120) || !runOk(commander.run)) return false;
-      const done = commander.done;
-      const total = commander.total;
-      return typeof done === "number" && typeof total === "number" && Number.isSafeInteger(done) && Number.isSafeInteger(total) && done >= 0 && total >= done;
-    });
-  });
-}
 
-export function isConsoleCommodoreCreateResult(value: unknown): value is ConsoleCommodoreCreateResult {
-  if (!record(value) || value.v !== 1 || !clean(value.request, 128) || !consoleIdOk(value.consoleId) || typeof value.ok !== "boolean") return false;
-  if (value.ok === true) return clean(value.commodoreId, 128);
-  return reasonOk(value.reason);
-}

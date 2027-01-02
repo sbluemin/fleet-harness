@@ -11,7 +11,6 @@ export const DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY = "browser-remote-control
  * 로컬 관리 브라우저의 표시·에이전트 스크린샷에는 쓰이지 않는다.
  */
 export type ViewerCaptureQuality = "low" | "balanced" | "high";
-export const VIEWER_CAPTURE_QUALITIES: readonly ViewerCaptureQuality[] = ["low", "balanced", "high"];
 /** 캡처 프로필 — 출력 JPEG 품질, 출력 가로 상한, 최소 캡처 간격(ms). `balanced` 가 지금까지의 동작이다. */
 export interface ViewerCaptureProfile { readonly quality: number; readonly maxWidth: number; readonly maxHeight: number; readonly intervalMs: number }
 export const VIEWER_CAPTURE_PROFILES: Readonly<Record<ViewerCaptureQuality, ViewerCaptureProfile>> = {

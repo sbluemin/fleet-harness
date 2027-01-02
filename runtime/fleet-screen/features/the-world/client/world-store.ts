@@ -578,16 +578,6 @@ function readInitialCommodoreGifts(store: KeyValueStore | null): Readonly<Record
   }
 }
 
-function persistCommodoreGifts(
-  gifts: Readonly<Record<string, WorldAdmiralHat>>,
-  server?: ServerStore | null,
-): void {
-  try {
-    readServerStorage(server)?.set(COMMODORE_GIFTS_STORAGE_KEY, JSON.stringify(gifts));
-  } catch {
-    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
-  }
-}
 
 function persistSoundMuted(muted: boolean): void {
   updateDevicePref("soundMuted", muted);
@@ -2793,9 +2783,6 @@ export async function craftWorldPropResult(id: string): Promise<"crafted" | "ins
   return "crafted";
 }
 
-export async function craftWorldProp(id: string): Promise<boolean> {
-  return (await craftWorldPropResult(id)) === "crafted";
-}
 
 // 세트와 랜덤은 기존 기본 소품까지 덮어쓰므로 한 차림 전체가 한 번에 저장되어야 한다.
 export async function equipWorldOutfit(target: PropTarget, replace: WorldOutfitSlots, undo: boolean): Promise<boolean> {
@@ -2898,7 +2885,6 @@ function useServerWorldSelector<T>(server: ServerStore | null, select: (snap: Wo
 }
 
 const selectSnapshot = (snap: WorldStoreSnapshot): WorldStoreSnapshot => snap;
-const selectWorldLifecycle = (snap: WorldStoreSnapshot): WorldLifecycleState => snap.lifecycle;
 const selectWorldLoaded = (snap: WorldStoreSnapshot): boolean => isWorldLoadedLifecycle(snap.lifecycle);
 const selectWorldForeground = (snap: WorldStoreSnapshot): boolean => isWorldForegroundLifecycle(snap.lifecycle);
 const selectVillageBiomes = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageBiome>> => snap.villageBiomes;
@@ -3077,9 +3063,6 @@ export function resolveWorldActorEffectiveHat(
   return resolveEffectiveCommodoreHat(actor.hat, weatherMode);
 }
 
-export function useWorldLifecycle(): WorldLifecycleState {
-  return useWorldSelector(selectWorldLifecycle);
-}
 
 export function useWorldLoaded(): boolean {
   return useWorldSelector(selectWorldLoaded);
@@ -3901,9 +3884,6 @@ export function openActorDialogue(actorId: string): void {
   openActorPanel(actorId, "chat", null);
 }
 
-export function isAdmiralActorId(actorId: string | null | undefined): boolean {
-  return actorId === WORLD_ADMIRAL_ACTOR_ID;
-}
 
 export function openAdmiralCommandRoom(options?: {
   readonly openActivity?: boolean | undefined;
@@ -3987,34 +3967,7 @@ export function returnFromDrawerOrigin(): WorldDrawerReturnOrigin | null {
   }
 }
 
-export function returnToAdmiralCommandRoom(): void {
-  const top = storeRef.state.drawerReturnStack.at(-1);
-  if (top?.kind === "admiral") {
-    returnFromDrawerOrigin();
-    return;
-  }
-  openAdmiralCommandRoom({ openActivity: false });
-}
 
-export function triggerAdmiralDelegationBeam(
-  commodoreId: string,
-  kind: "delegate" | "report" | "ask" = "delegate",
-  label?: string,
-  delegationId?: string,
-): void {
-  if (!commodoreId) return;
-  storeRef.state = {
-    ...storeRef.state,
-    admiralDelegationBeam: {
-      nonce: nextNonce(),
-      commodoreId,
-      kind,
-      ...(label !== undefined ? { label } : {}),
-      ...(delegationId !== undefined ? { delegationId } : {}),
-    },
-  };
-  emit();
-}
 
 export function openActorPanel(
   actorId: string,
@@ -4306,11 +4259,6 @@ export function updateWarRoomViewState(patch: Partial<WorldWarRoomViewState>): v
   };
 }
 
-export function resetWarRoomViewState(): void {
-  const { bucket } = resolveBucket();
-  if (bucket.disposed) return;
-  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
-}
 
 export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
   const current = readAdmiralStyle();
@@ -4544,28 +4492,6 @@ export function toggleBgm(): void {
   setBgmEnabled(!storeRef.state.bgmEnabled);
 }
 
-export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | null): void {
-  if (!commodoreId) return;
-  if (hat !== null && !isWorldAdmiralHat(hat)) return;
-  const { bucket, server } = resolveBucket();
-  const current = bucket.state.commodoreGifts[commodoreId] ?? null;
-  if (current === hat) return;
-  const next: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
-  if (hat === null) {
-    delete next[commodoreId];
-  } else {
-    next[commodoreId] = hat;
-  }
-  bumpCommodoreWorldSeq(bucket, commodoreId, "giftHat");
-  if (!isWorldServerStoragePersisted(bucket)) {
-    persistCommodoreGifts(next, server);
-  }
-  bucket.state = { ...bucket.state, commodoreGifts: next };
-  emitBucket(bucket, server);
-  if (server) {
-    void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, { giftHat: hat });
-  }
-}
 
 export function setOutfitTarget(target: PropTarget): void {
   if (storeRef.state.outfitTarget === target) return;
@@ -5443,9 +5369,6 @@ export function cycleMinimapMode(): void {
   setMinimapMode(next);
 }
 
-export function setMinimapCollapsed(collapsed: boolean): void {
-  setMinimapMode(collapsed ? "collapsed" : "compact");
-}
 
 export function markMailboxRead(keys: readonly string[]): void {
   if (keys.length === 0) return;

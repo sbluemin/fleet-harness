@@ -114,18 +114,10 @@
   min-width: 0;
 }
 /* 묻는 이의 얼굴은 방패 아래 아이콘 칸에 선다. */
-.approval-entry-avatar { flex: none; display: grid; place-items: center; width: 18px; margin-left: -34px; margin-right: 2px; }
-.approval-entry-avatar + .approval-entry-summary { flex: 1; }
 .approval-entry-summary {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.approval-entry-status {
-  flex: none;
-  color: var(--warn-ink);
-  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 .approval-entry-timer {
@@ -455,9 +447,6 @@
 .approval-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .approval-effect { flex: 1 1 140px; margin: 0; font-size: var(--t-xs); color: var(--text-tertiary); line-height: 1.5; }
 .approval-error { margin: 0; font-size: var(--t-sm); color: var(--coral-ink); }
-.approval-link { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-lg); box-shadow: inset 0 0 0 0.5px var(--hairline); font-size: var(--t-md); color: var(--text-secondary); }
-.approval-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.approval-link button { border: 0; background: none; color: var(--text-primary); font: inherit; font-size: var(--t-sm); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
 .approval-toasts { position: fixed; z-index: 50; right: 16px; bottom: 16px; display: grid; gap: 8px; width: min(360px, calc(100 * var(--console-vw) - 32px)); }
 .approval-toasts p { margin: 0; padding: 10px 14px; border-radius: var(--radius-lg); background: var(--surface-panel-raised); color: var(--text-primary); box-shadow: inset 0 0 0 0.5px var(--hairline-strong); font-size: var(--t-md); }
 .num { font-variant-numeric: tabular-nums; }

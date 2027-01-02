@@ -251,7 +251,6 @@ const derivedProvider = registry.providers[DERIVED_PROVIDER];
 /** The native families the derived provider serves, in the native order. */
 const derivedFamilies = nativeFamilies.filter((family) => derivedProvider.families.includes(family.modelId));
 
-export const CATALOG_MODELS_UPDATED_AT = registry.updatedAt;
 
 /** Human-readable provider names as declared by the model registry. */
 export const CATALOG_PROVIDER_NAMES: Readonly<Record<CatalogProvider, string>> = Object.freeze({
@@ -556,7 +555,6 @@ export interface ModelSpeedChoice {
   readonly speed: ModelSpeed;
 }
 
-export const CODEX_SUBSCRIPTION_MODELS = providerModels("codex");
 
 /** Accept persisted launch spellings at the catalog boundary; never emit the retired prefix. */
 export function findCatalogModel(
@@ -709,9 +707,6 @@ function catalogAliases(scopedId: string, own: readonly string[] | undefined): s
   return [...(own ?? []), ...retired];
 }
 
-function providerModels(provider: CatalogProvider): readonly CatalogModel[] {
-  return Object.freeze(CATALOG_MODELS.filter((model) => model.provider === provider));
-}
 
 function validateRegistry(value: CatalogModelsRegistry): void {
   const lookupIds = new Set<string>();

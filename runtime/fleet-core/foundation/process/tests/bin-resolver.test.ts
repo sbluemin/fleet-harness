@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { findBinaryPath, prependPathEntries, resolvePathBinary } from "../src/bin-resolver.js";
+import { findBinaryPath, resolvePathBinary } from "../src/bin-resolver.js";
 
 const TEMP_DIRS: string[] = [];
 

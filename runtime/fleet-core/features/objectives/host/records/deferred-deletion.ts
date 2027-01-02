@@ -16,10 +16,6 @@ export interface DeferredDeletionReceipt {
   readonly archivedObjectiveCount?: number;
 }
 
-export interface DeferredDeletionResponse {
-  readonly ok: true;
-  readonly deletion: DeferredDeletionReceipt | null;
-}
 
 export interface DeferredRestoreResponse {
   readonly ok: true;

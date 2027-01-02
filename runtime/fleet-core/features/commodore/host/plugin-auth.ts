@@ -518,4 +518,3 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     },
   };
 }
-export type CommodorePluginAuth = ReturnType<typeof createCommodorePluginAuth>;

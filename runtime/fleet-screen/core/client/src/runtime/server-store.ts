@@ -63,9 +63,6 @@ export class ConnectionUnavailableError extends Error {
   }
 }
 
-export function isConnectionUnavailableError(error: unknown): error is ConnectionUnavailableError {
-  return error instanceof ConnectionUnavailableError;
-}
 
 /** `closed`·`unauthorized`·`incompatible` 정지 상태로 서버에 닿지 않고 멈춘 오류인지 판별한다. */
 export function isConnectionStoppedError(error: unknown): error is ConnectionClosedError | ConnectionUnavailableError {

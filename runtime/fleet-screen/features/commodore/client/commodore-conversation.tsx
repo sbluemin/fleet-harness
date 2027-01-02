@@ -71,7 +71,6 @@ export {
   COMMODORE_SURFACE_ID,
   clearCommodoreAskFocus,
   commodoreHomeTheater,
-  commodoreRailTab,
   connectCommodoreConversation,
   isCommodoreConversationActive,
   isCommodoreConversationOpen,
@@ -85,7 +84,6 @@ export {
   revealCommodoreTurn,
   subscribeCommodoreConversationActive,
   useCommodoreAskFocus,
-  useCommodoreConversationActive,
   type CommodoreConversationOptions,
 } from "./commodore-conversation-nav.js";
 

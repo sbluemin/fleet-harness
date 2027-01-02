@@ -33,7 +33,6 @@ export {
   type CatalogProviderQuota,
   type ModelQuotaSnapshot,
   type ModelQuotaWindow,
-  type ModelWindowPressure,
 } from "./fleet/quota-snapshot.js";
 export {
   type ModelAssignmentExposure,

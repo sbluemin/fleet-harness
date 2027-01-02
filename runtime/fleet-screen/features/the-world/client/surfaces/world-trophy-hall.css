@@ -103,12 +103,6 @@
   border-radius: var(--radius-pill);
 }
 
-.the-world-th-search-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
 
 .the-world-th-search-wrap {
   display: flex;
@@ -221,13 +215,6 @@
   overflow-y: auto;
 }
 
-.the-world-th-section-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
 
 .the-world-th-section-tabs {
   display: flex;
@@ -236,28 +223,8 @@
   gap: 6px;
 }
 
-.the-world-th-summary-meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  font-size: var(--t-2xs);
-  color: var(--th-ink-muted);
-}
 
-.the-world-th-summary-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
 
-.the-world-th-summary-num {
-  font-family: var(--font-code);
-  font-weight: var(--weight-bold);
-  color: var(--th-ink-strong);
-}
 
 .the-world-th-section-chip {
   display: inline-flex;

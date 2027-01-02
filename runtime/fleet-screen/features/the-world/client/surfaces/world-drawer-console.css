@@ -1046,15 +1046,7 @@
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
 
-.the-world-root .the-world-real-chat-host .commander-flow-action-btn {
-  border-color: var(--wdc-border);
-  background: var(--wdc-card);
-  color: var(--wdc-ink-strong);
-}
 
-.the-world-root .the-world-real-chat-host .commander-flow-action-btn:hover {
-  background: var(--wdc-card-hover);
-}
 
 /* 좁은 서랍의 단독 답변에 표가 있으면 발화자 열의 여백만 남긴다. */
 @container group-chat (max-width: 600px) {
@@ -1225,11 +1217,6 @@
   color: var(--wdc-ink-muted);
 }
 
-.the-world-root .the-world-real-chat-host .agent-chat-browser-line {
-  border-color: var(--wdc-border-subtle);
-  background: var(--wdc-card);
-  color: var(--wdc-ink);
-}
 
 .the-world-root .the-world-real-chat-host .agent-chat-browser-handoff {
   border-color: var(--wdc-border);
@@ -1435,22 +1422,8 @@
 }
 
 /* V9: 드로어 헤더 < 2/18 > 스테퍼 · 상태 배지 · 하단 기준 배지 · 컴포저 원형 버튼 · 대화 칩/임무 번호 유리 통일 */
-.the-world-root .the-world-drawer .the-world-drawer-switcher {
-  border-color: var(--wdc-border);
-  background: var(--wdc-glass-chip);
-  box-shadow: inset 0 1px 0 var(--wdc-highlight);
-}
 
-.the-world-root .the-world-drawer .the-world-drawer-switch-btn:hover,
-.the-world-root .the-world-drawer .the-world-drawer-jump-count-btn:hover {
-  background: var(--wdc-glass-chip-hover);
-  color: var(--wdc-ink-strong);
-}
 
-.the-world-root .the-world-drawer .the-world-drawer-jump-count-btn.is-open {
-  background: var(--wdc-glass-active-bg);
-  color: var(--wdc-ink-strong);
-}
 
 .the-world-root .the-world-drawer .the-world-rpg-status,
 .the-world-root .the-world-drawer .the-world-objective-status-pill {
@@ -1760,28 +1733,14 @@
   --admiral-thought-face: var(--surface-panel-raised);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-real-chat-host .admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 92%, var(--text-primary) 8%);
-}
 
-.the-world-root[data-sky-phase="day"] .the-world-real-chat-host .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
-}
 
 .the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host .admiral-thought-wrap,
 .the-world-root[data-sky-phase="night"] .the-world-real-chat-host .admiral-thought-wrap {
   --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
 }
 
-.the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host .admiral-thought-wrap:has(.admiral-thought-bubble:hover),
-.the-world-root[data-sky-phase="night"] .the-world-real-chat-host .admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 80%, var(--text-primary) 20%);
-}
 
-.the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible),
-.the-world-root[data-sky-phase="night"] .the-world-real-chat-host .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
-  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 76%, var(--text-primary) 24%);
-}
 
 .the-world-root .the-world-real-chat-host[data-role="admiral"] .the-world-admiral-host {
   position: relative;

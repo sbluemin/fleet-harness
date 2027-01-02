@@ -359,13 +359,6 @@ const STAMP_TITLE_KEYS: Readonly<Record<WorldStampId, TheWorldMessageKey>> = {
   objective_celebration: "theWorld.stamps.item.objective_celebration.title",
 };
 
-const BIOME_LABEL_KEYS: Readonly<Record<WorldVillageBiome, TheWorldMessageKey>> = {
-  meadow: "theWorld.biome.meadow",
-  sakura: "theWorld.biome.sakura",
-  citadel: "theWorld.biome.citadel",
-  autumn: "theWorld.biome.autumn",
-  snow: "theWorld.biome.snow",
-};
 
 const EMPTY_TASKFORCES: readonly WorldTaskforceSummary[] = [];
 function useFallbackTaskforces(): readonly WorldTaskforceSummary[] {

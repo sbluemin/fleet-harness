@@ -1,6 +1,5 @@
 .commodore-global-mark { display: inline-block; width: 12px; height: 12px; flex: none; vertical-align: middle; }
 .commodore-plugins-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; transform: translateY(-50%); white-space: nowrap; pointer-events: none; }
-.commodore-global-lede { margin: 0; padding: 0 20px 12px; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
 
 .commodore-plugins-nav { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: var(--weight-medium) var(--t-md)/1 var(--font-ui); text-align: left; cursor: pointer; }
 .commodore-plugins-nav:hover { background: var(--wash-hover); color: var(--text-primary); }

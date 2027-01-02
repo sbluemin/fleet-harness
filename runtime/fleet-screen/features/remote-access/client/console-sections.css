@@ -8,12 +8,6 @@
 /* 꺼진 관리 대상을 다시 켜는 단추. */
 .side-console-start { flex: none; margin-right: 6px; border: 0; border-radius: 8px; padding: 3px 8px; background: var(--wash-hover); color: var(--text-primary); font: inherit; font-size: var(--t-xs); white-space: nowrap; cursor: pointer; }
 .side-console-start:hover { background: var(--control-rest-hover); }
-.side-console-form { display: grid; gap: 8px; min-width: 0; }
-.side-console-form input { width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--surface-rim-strong); border-radius: 8px; background: var(--canvas-side); color: var(--text-primary); font: inherit; font-size: var(--t-md); }
-.side-console-form > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.side-console-form button { padding: 4px 10px; border: 0; border-radius: 8px; background: var(--wash-hover); color: var(--text-secondary); font-size: var(--t-xs); cursor: pointer; }
-.side-console-form button:disabled { cursor: default; opacity: .5; }
-.side-console-form .is-danger { color: var(--coral-ink); }
 .side-console-more { padding: 2px 18px; font-size: var(--t-xs); color: var(--text-tertiary); }
 .side-console-note { display: flex; flex-direction: column; gap: 6px; margin: 2px 10px 4px; padding: 8px 10px; border-radius: 10px; background: var(--wash-hover); font-size: var(--t-xs); line-height: 1.5; color: var(--text-secondary); }
 .side-console-note p { margin: 0; }
@@ -64,5 +58,4 @@
 .unified-machine-notice-actions .side-console-start { align-self: auto; margin-right: 0; }
 
 /* 모바일 콘솔 목록·시트에서 공유하는 작업 중 표식 점. */
-.side-server-working-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--aurora-ink); }
 .objective-records-side-bar.is-compact :is(.side-console-tag, .side-console-more, .side-console-note, .screen-attention-pill, .side-server-working-dot, .side-console-start) { display: none; }

@@ -36,10 +36,6 @@ function resolvePlatform(source?: KeyboardPlatformSource | null): KeyboardConven
   return convention;
 }
 
-/** 현재 기기의 OS 키보드 관례를 돌려준다. */
-export function getKeyboardConvention(source?: KeyboardPlatformSource | null): KeyboardConvention {
-  return resolvePlatform(source);
-}
 
 /** 주 명령 수식키가 ⌘(Meta)인지 여부. 단축키 표시·파싱·터미널 검색 단축키가 쓴다. */
 export function usesAppleCommandKey(source?: KeyboardPlatformSource | null): boolean {

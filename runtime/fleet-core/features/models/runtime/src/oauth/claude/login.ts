@@ -309,4 +309,3 @@ export function createClaudeCliLogin(deps: ClaudeCliLoginDeps) {
   };
 }
 
-export type ClaudeCliLogin = ReturnType<typeof createClaudeCliLogin>;

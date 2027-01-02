@@ -1123,9 +1123,6 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-card-handed { margin: 0; padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs); background: var(--control-wash); color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .group-card-handed-label { margin-right: 6px; font-weight: var(--weight-bold); color: var(--text-primary); }
 .group-card-route { font-size: var(--t-xs); color: var(--text-tertiary); }
-.group-card-glyph { display: inline-flex; width: 16px; height: 16px; color: var(--text-secondary); }
-.group-card-timer { flex: none; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
-.group-card-timer.is-soon { color: var(--warn-ink); }
 .group-card-source { font-size: var(--t-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
 .group-card-question { display: flex; flex-direction: column; gap: var(--space-1); container-type: inline-size; }
 /* 질문 머리말 — 묻는 이가 붙인 짧은 이름표. 분류일 뿐이라 신호색 없이 옅은 면 위 무채색 잉크. */
@@ -1226,15 +1223,9 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
   color: var(--text-primary);
 }
 .group-card-own:focus-visible { box-shadow: var(--focus-face); }
-.group-card-lead,
-.group-card-tools,
-.group-card-fine { margin: 0; color: var(--text-secondary); }
-.group-card-tools { font-family: var(--font-code); font-size: var(--t-xs); }
-.group-card-fine { font-size: var(--t-xs); color: var(--text-tertiary); }
 .group-card-foot { display: flex; align-items: center; gap: var(--space-2); }
 .group-card.is-decision:has(.group-card-source) .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 .group-card-foot > :first-child:is(span) { flex: 1 1 auto; }
-.group-card-gap { flex: 1 1 auto; }
 .group-card-send {
   flex: none;
   padding: 6px var(--space-4);
@@ -1402,8 +1393,6 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 /* 진행 줄의 도구 꼬리 — 「구현 작업하는 중 · 컴퓨터 사용」. */
 .group-chat-working-tool { flex: none; color: var(--text-tertiary); white-space: nowrap; }
 /* 허용 요청 카드 머리 — 요청한 참여자를 겹친 표식으로. */
-.group-card-stack { display: inline-flex; flex: none; }
-.group-card-stack > * + * { margin-left: -5px; }
 
 /* 사령관·지휘관 이름표만 TF와 같은 잉크를 쓴다. 사람·구성원과 말풍선 면은 바꾸지 않는다. */
 :root :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { --speaker-name-ink: var(--text-primary); --speaker-name-face: var(--text-primary); color: var(--speaker-name-ink); }
@@ -1448,12 +1437,6 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 :root[data-view-mode="mobile"] .group-chat-dock:has(> .group-chat-working.is-empty)::before,
 :root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before { top: calc(36px - var(--m-bottom-fade-tail, 28px)); }
 :root[data-view-mode="mobile"] .group-composer-wrap { padding: 4px 16px 10px; }
-:root[data-view-mode="mobile"] .group-ledger { position: relative; --group-ledger-inset: calc(var(--m-chrome-top, 0px) + var(--space-3) + var(--group-ledger-head, 0px)); }
-:root[data-view-mode="mobile"] .group-ledger-head { position: absolute; top: calc(var(--m-chrome-top, 0px) + var(--space-3)); right: 16px; left: 16px; z-index: 2; width: auto; margin: 0 auto; border-color: var(--m-hairline-strong); border-radius: var(--group-chat-radius-mobile-ledger); background: var(--m-surface); color: var(--m-text-muted); }
-:root[data-view-mode="mobile"] .group-ledger-body { --m-chrome-top: var(--group-ledger-inset); }
-:root[data-view-mode="mobile"] .group-ledger > .group-ledger-operators { position: relative; z-index: 2; margin-top: var(--group-ledger-inset); }
-:root[data-view-mode="mobile"] .group-ledger-operators > span { min-width: 0; }
-:root[data-view-mode="mobile"] .group-ledger:has(> .group-ledger-operators) > .group-ledger-body { position: relative; --m-chrome-top: 0px; }
 :root[data-view-mode="mobile"] .group-chat-working:where(:not(.is-capsule)) { min-height: 36px; padding: 4px 16px; }
 :root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty, .is-capsule) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }

@@ -269,4 +269,3 @@ function deckPlan(plan: AdmiralPlan, nameOf: (id: string) => string) {
   };
 }
 
-export type PlanCouncil = ReturnType<typeof createPlanCouncil>;

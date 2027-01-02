@@ -31,4 +31,3 @@ export function resolveMobileSplitWidth(
   return Math.min(MOBILE_SPLIT_MAX_LIST_WIDTH_DP, maxByContent, Math.max(MOBILE_SPLIT_MIN_LIST_WIDTH_DP, preferred));
 }
 
-export const foldListWidth = resolveMobileSplitWidth;

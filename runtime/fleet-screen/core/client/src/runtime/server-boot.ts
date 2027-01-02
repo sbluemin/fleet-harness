@@ -171,9 +171,6 @@ export function registerServerBootHook(key: string, run: ServerBootHook): () => 
   };
 }
 
-export function listRegisteredServerBootHooks(): readonly string[] {
-  return [...registeredHooks.keys()];
-}
 
 /**
  * 등록된 부팅 훅 가운데 이 서버에서 아직 돌지 않은 것만 실행한다.

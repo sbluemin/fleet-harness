@@ -698,12 +698,6 @@
   color: var(--text-primary);
 }
 
-.commodore-map-picked {
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs);
-  background: var(--wash-selected);
-}
 
 .commodore-map-summary-desc {
   display: block;
@@ -1025,28 +1019,8 @@
   outline: none;
 }
 
-.commodore-map-search-item-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
 
-.commodore-map-search-item-head .commodore-map-panel-link-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-}
 
-.commodore-map-search-item-head small {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-}
 
 .commodore-map-search-excerpt {
   margin: 0;

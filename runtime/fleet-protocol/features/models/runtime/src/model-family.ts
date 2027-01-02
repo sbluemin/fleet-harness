@@ -15,9 +15,6 @@ export type ModelSpeed = (typeof MODEL_SPEEDS)[number];
 export const MODEL_SPEED_TIERS = ["fast", "ultrafast"] as const;
 export type ModelSpeedTier = (typeof MODEL_SPEED_TIERS)[number];
 
-export function isModelSpeed(value: unknown): value is ModelSpeed {
-  return typeof value === "string" && (MODEL_SPEEDS as readonly string[]).includes(value);
-}
 
 export function isModelSpeedTier(value: unknown): value is ModelSpeedTier {
   return value === "fast" || value === "ultrafast";

@@ -109,10 +109,6 @@ export function resolveAgentCliBinary(options: {
   };
 }
 
-export function agentCliCommandForId(cliId: string | undefined): string | null {
-  if (cliId === "claude" || cliId === "claude-gateway" || cliId === "claude-native") return "claude";
-  return null;
-}
 
 function resolveConfiguredPath(
   executablePath: string,

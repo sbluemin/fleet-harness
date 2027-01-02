@@ -1476,9 +1476,6 @@
   gap: 8px;
 }
 
-.command-board-sheet-subhead-none {
-  font-weight: var(--weight-regular);
-}
 
 /* ── 브리핑 축약 ── */
 .command-board-sheet-sec[data-sheet-section="brief"] {

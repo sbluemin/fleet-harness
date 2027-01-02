@@ -195,14 +195,6 @@ p.admiral-line-body { margin: 0; }
 .admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
 .admiral-delegation-drill-btn:focus-visible { box-shadow: var(--focus-face); }
 
-.admiral-report-link-group {
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-width: 0;
-  max-width: 100%;
-}
 
 .admiral-report-decide {
   display: inline-flex;

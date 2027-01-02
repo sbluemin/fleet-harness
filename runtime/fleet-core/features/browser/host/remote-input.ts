@@ -488,4 +488,3 @@ export function createRemotePermissionBridge(options: RemotePermissionBridgeOpti
   };
 }
 
-export type RemotePermissionBridge = ReturnType<typeof createRemotePermissionBridge>;

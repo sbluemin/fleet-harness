@@ -18,7 +18,6 @@
  * cannot be read as either.
  */
 export type ConsoleManagementRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
-export const CONSOLE_MANAGEMENT_RELATIONS: readonly ConsoleManagementRelation[] = ["this-desktop", "other-desktop", "cli", "unknown"];
 
 /**
  * How a Console is reached from this Desktop. `loopback` is this computer's own OS; `wsl` is a Linux distribution on
@@ -27,15 +26,12 @@ export const CONSOLE_MANAGEMENT_RELATIONS: readonly ConsoleManagementRelation[] 
  * behind a pinned certificate.
  */
 export type ConsoleAccessPath = "loopback" | "wsl" | "ssh" | "remote";
-export const CONSOLE_ACCESS_PATHS: readonly ConsoleAccessPath[] = ["loopback", "wsl", "ssh", "remote"];
 
 /** What the person sees a managed Console doing. A Console this Desktop does not manage reports none. */
 export type ConsoleManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
-export const CONSOLE_MANAGED_LIFECYCLES: readonly ConsoleManagedLifecycle[] = ["running", "stopped", "starting", "stopping", "failed"];
 
 /** Progress phase between lifecycles. Takes precedence over lifecycle when determining display state. */
 export type ConsoleManagedPhase = "installing" | "starting" | "stopping" | "restarting" | "updating" | "moving";
-export const CONSOLE_MANAGED_PHASES: readonly ConsoleManagedPhase[] = ["installing", "starting", "stopping", "restarting", "updating", "moving"];
 
 /** Single display state shown by both the management dialog header and the sidebar card. */
 export type ConsoleManagedDisplayState = ConsoleManagedLifecycle | ConsoleManagedPhase;
@@ -50,7 +46,6 @@ export function managedDisplayState(input: {
 
 /** The lifecycle actions a managing Desktop may take for the person. */
 export type ConsoleLifecycleAction = "start" | "stop" | "restart";
-export const CONSOLE_LIFECYCLE_ACTIONS: readonly ConsoleLifecycleAction[] = ["start", "stop", "restart"];
 
 /**
  * Reads the owner record a Console published in its lock. The owner id is adoption policy, not a credential: it names
@@ -87,6 +82,3 @@ export function consoleLifecycleActions(input: {
   return input.home ? ["restart"] : ["restart", "stop"];
 }
 
-export function isConsoleLifecycleAction(value: unknown): value is ConsoleLifecycleAction {
-  return typeof value === "string" && (CONSOLE_LIFECYCLE_ACTIONS as readonly string[]).includes(value);
-}

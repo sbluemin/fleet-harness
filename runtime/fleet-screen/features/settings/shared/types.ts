@@ -55,7 +55,7 @@ export interface SettingsSectionMobile {
   readonly subscribe?: (listener: () => void) => () => void;
 }
 
-export type { ConsoleExperimentSettings, ExperimentAideId, ExperimentAideSelection, ExperimentEffort, ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
-export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, EXPERIMENT_AIDES, EXPERIMENT_EFFORTS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+export type { ConsoleExperimentSettings, ExperimentAideId, ExperimentAideSelection, ExperimentEffort } from "@fleet-console/protocol/features/settings/shared/experiments";
+export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 export type { ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 export { SHORTCUT_CHORD_PATTERN, SHORTCUT_CHORDS_PER_COMMAND_MAX, isShortcutBindingsInput, isShortcutChord, sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";

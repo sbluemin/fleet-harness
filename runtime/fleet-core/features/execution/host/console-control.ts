@@ -2,13 +2,9 @@ import { sameObjectiveLaunchSource } from "../../objectives/shared/records/launc
 import { randomUUID } from "node:crypto";
 import { sanitizeLaunchPrompt } from "@fleet-console/agent-runtime/fleet";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ConsoleCaller, ConsoleActionInput, ConsoleActionResult, ConsoleActivity, ConsoleCoordinates, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnEnd } from "@fleet-console/protocol/features/execution/shared/control";
+import type { ConsoleCaller, ConsoleActionInput, ConsoleActionResult, ConsoleCoordinates, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnEnd } from "@fleet-console/protocol/features/execution/shared/control";
 import { z } from "zod";
 
-const callerSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("objectiveRecord"), objectiveId: z.string().min(1).max(128) }).strict(),
-  z.object({ kind: z.literal("plugin"), pluginId: z.string().min(1).max(128) }).strict(),
-]);
 const sameCaller = (a: ConsoleCaller, b: ConsoleCaller) => a.kind === "objectiveRecord" && b.kind === "objectiveRecord"
   ? a.objectiveId === b.objectiveId : a.kind === "plugin" && b.kind === "plugin" && a.pluginId === b.pluginId;
 const actionObjectSchema = z.object({

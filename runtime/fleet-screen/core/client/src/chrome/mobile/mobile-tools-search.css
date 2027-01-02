@@ -207,18 +207,6 @@
 }
 
 /* 도구 시트(레일 페인 · 확대 표면) 안전 영역 보강 */
-.mobile-tool-sheet {
-  background: var(--m-bg);
-}
-.mobile-tool-sheet-bar {
-  padding-top: var(--m-safe-top, 0px);
-  padding-inline: calc(var(--space-2) + var(--m-safe-left, 0px)) calc(var(--space-2) + var(--m-safe-right, 0px));
-  background: var(--m-bg);
-  border-bottom-color: var(--m-hairline);
-}
-.mobile-tool-sheet-body {
-  padding-bottom: var(--m-safe-bottom, 0px);
-}
 
 /* ── 검색: 최근 항목 가로 카드 + 하단 검색 바(첨부 4) ──────────────────────── */
 .mobile-search-screen.is-bottom-search {
@@ -586,22 +574,6 @@
   font-size: var(--m-fs-body);
   text-align: center;
   background: var(--m-bg);
-}
-.mobile-tools-embedded-rail {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--m-bg);
-}
-.mobile-tools-embedded-rail-body {
-  flex: 1;
-  min-height: 0;
-  padding-top: var(--m-chrome-top, 0px);
-  padding-bottom: var(--m-safe-bottom, 0px);
-  padding-right: var(--m-safe-right, 0px);
-  overflow: auto;
 }
 .mobile-frame[data-fold-split] .mobile-settings-page.is-embedded .mobile-settings-detail {
   padding-bottom: calc(24px + var(--m-safe-bottom, 0px));

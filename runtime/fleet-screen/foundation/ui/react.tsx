@@ -561,14 +561,6 @@ export function SegmentedThumb({
 }
 
 
-/**
- * 막대 몫(`--m-chrome-top`)을 위 안쪽 여백으로 품는 떠 있는 줄(목차·탭 머리)의 제 높이 — 테두리 상자 높이에서 그 위 여백을 뺀다.
- * 막대 높이가 바뀌는 커밋(막대 변형 전환)이 이 줄을 그린 컴포넌트의 커밋과 달라도 값이 흔들리지 않게, 스크롤 영역은 막대 몫과 이 값을 더해 쓴다.
- * `useChromeHeightProperty`의 `measure`로 넘긴다.
- */
-export function chromeRowHeight(node: HTMLElement): number {
-  return node.getBoundingClientRect().height - (Number.parseFloat(getComputedStyle(node).paddingTop) || 0);
-}
 
 
 /**

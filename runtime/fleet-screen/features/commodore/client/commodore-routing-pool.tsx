@@ -25,14 +25,12 @@ import {
   type ModelCatalogProvider,
   type ModelPoolModelSelection,
   type ModelProviderId,
-  type ModelPoolSettings,
 } from "../../settings/client/execution-settings.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { effortWord, hasAnyScore, qualifying, type IntelligenceScores } from "./commodore-intelligence.js";
 
 type T = Translate<CommodoreMessageKey>;
 
-export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   fable: "commodore.pool.sub.fable",

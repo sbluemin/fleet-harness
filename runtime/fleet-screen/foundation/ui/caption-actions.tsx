@@ -50,16 +50,6 @@ export function CaptionBrowserUseGlyph() {
   );
 }
 
-/** 채팅 뷰 — 오가는 말의 줄. 마지막 줄이 짧아 목록이 아니라 글로 읽힌다. */
-export function CaptionChatGlyph() {
-  return (
-    <CaptionGlyph>
-      <path d="M3.6 5.4h8.8" {...STROKE} />
-      <path d="M3.6 8h8.8" {...STROKE} />
-      <path d="M3.6 10.6h5.6" {...STROKE} />
-    </CaptionGlyph>
-  );
-}
 
 /** 더 월드 — 사이드바 더 월드 입구(`TheWorldGlyph`)와 같은 20면체(D20) 로우폴리 와이어프레임. */
 export function CaptionWorldGlyph() {

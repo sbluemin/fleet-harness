@@ -173,13 +173,7 @@ export const ONSEN_WEATHER_SCENES: Readonly<Record<WorldWeatherMode, OnsenWeathe
   },
 };
 
-export function getOnsenPoolWaterLevel(pool: OnsenPoolSpecData): number {
-  return POOLS[pool.poolIndex].level;
-}
 
-export function getOnsenPoolRadius(pool: OnsenPoolSpecData): number {
-  return POOLS[pool.poolIndex].r;
-}
 
 export function getOnsenPoolWorldCoords(pool: OnsenPoolSpecData): {
   readonly poolCenterX: number;

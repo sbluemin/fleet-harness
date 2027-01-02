@@ -937,7 +937,6 @@ export interface CommodoreMemoryConsolidationResult {
 }
 
 const EMPTY_MEMORY: CommodoreMemoryView = { entries: [], loaded: false, failed: false };
-const EMPTY_MEMORY_MAP: Readonly<Record<string, CommodoreMemoryView>> = {};
 
 export function loadCommodoreMemory(commodoreId: string, server: ServerStore | null = serverOfCommodore(commodoreId)): Promise<void> {
   const bucket = buckets.of(server);
@@ -1025,54 +1024,6 @@ export function useCommodoreMemory(commodoreId: string | null): CommodoreMemoryV
   return useCommodoreSelector(select);
 }
 
-/** 여러 사령관의 `fleet-memory`를 통합 구독한다. `enabled`일 때 미로드 사령관만 읽기를 건다. */
-export function useAllCommodoreMemories(
-  commodoreIds: readonly string[],
-  enabled = true,
-): Readonly<Record<string, CommodoreMemoryView>> {
-  const server = useMachine();
-  const idsKey = commodoreIds.join("\0");
-  const cacheRef = useRef<{
-    readonly key: string;
-    readonly value: Readonly<Record<string, CommodoreMemoryView>>;
-  }>({ key: "", value: EMPTY_MEMORY_MAP });
-
-  useEffect(() => {
-    if (!enabled || commodoreIds.length === 0) return;
-    for (const id of commodoreIds) {
-      if (id && !readCommodoreMemory(id, server).loaded) void loadCommodoreMemory(id, server);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- idsKey가 commodoreIds 순서·구성을 대표한다.
-  }, [enabled, idsKey, server]);
-
-  const select = useCallback(
-    (bucket: CommodoreStateBucket): Readonly<Record<string, CommodoreMemoryView>> => {
-      if (commodoreIds.length === 0) return EMPTY_MEMORY_MAP;
-      const prev = cacheRef.current;
-      if (prev.key === idsKey) {
-        let same = true;
-        for (const id of commodoreIds) {
-          const currentView = bucket.memories.get(id) ?? EMPTY_MEMORY;
-          if (prev.value[id] !== currentView) {
-            same = false;
-            break;
-          }
-        }
-        if (same) return prev.value;
-      }
-      const next: Record<string, CommodoreMemoryView> = {};
-      for (const id of commodoreIds) {
-        if (!id) continue;
-        next[id] = bucket.memories.get(id) ?? EMPTY_MEMORY;
-      }
-      cacheRef.current = { key: idsKey, value: next };
-      return next;
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- idsKey가 commodoreIds 순서·구성을 대표한다.
-    [idsKey],
-  );
-  return useCommodoreSelector(select);
-}
 
 /** 실험 기능 「자율 운영」을 읽었는가와 켜져 있는가 — Theater Inbox 섹션이 리액트 밖에서 읽는다(부수효과 없음). */
 const EXPERIMENT_STATES = {
@@ -1102,14 +1053,7 @@ export const commodoreDestinationShown = {
   },
 };
 
-/** 지도(캔버스) 영역의 가로 인셋 — 서랍이 지도를 넘지 않게 폭을 정한다. 모르는 호스트면 창 전체가 지도다. */
-export function commodoreMapInsets(): { readonly left: number; readonly right: number } {
-  return installed?.consoleState.getMapInsets?.() ?? { left: 0, right: 0 };
-}
 
-export function subscribeCommodoreMapInsets(listener: () => void): () => void {
-  return installed?.consoleState.subscribeMapInsets?.(listener) ?? (() => undefined);
-}
 
 /** 별칭은 UUID 소유 상태다 — 없거나 지웠으면 null. 아직 상태를 읽지 않았으면 사령관 목록의 같은 UUID 행을 쓴다. */
 export function commodoreOwnerAlias(commodoreId: string, server: ServerStore | null = serverOfCommodore(commodoreId)): string | null {
@@ -1236,9 +1180,6 @@ export function useCommodoreRetryWakeAt(id: string | null): number | undefined {
   }, id);
 }
 
-export function useCommodoreNeedsRetry(id: string | null): boolean {
-  return useCommodoreRetryPhase(id) === "needed";
-}
 
 // 같은 서버·사령관의 모든 화면에서 재시도와 건너뛰기를 한 번에 하나만 보낸다.
 async function recoverCommodore(id: string, action: "retry" | "retry-new-session" | "skip-failed", server: ServerStore | null = serverOfCommodore(id)): Promise<void> {

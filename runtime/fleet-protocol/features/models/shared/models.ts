@@ -19,7 +19,6 @@ import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../
  */
 export type ModelRosterTarget = "launch" | "agent";
 
-export const MODEL_ROSTER_TARGETS: readonly ModelRosterTarget[] = ["launch", "agent"];
 
 export function isModelRosterTarget(value: unknown): value is ModelRosterTarget {
   return value === "launch" || value === "agent";

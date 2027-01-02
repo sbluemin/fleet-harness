@@ -9,7 +9,7 @@
  * 지휘관·사령관 입력창으로 가므로 자기 모델 좌표가 없다.
  */
 
-import { AGENT_EFFORTS, isAgentEffort, type AgentEffort } from "../../models/shared/models.js";
+import { isAgentEffort, type AgentEffort } from "../../models/shared/models.js";
 
 /**
  * 모델·강도 좌표를 가진 보조 AI 표면. 사령관의 자율 운영은 Theater 별로 켜고 끈다.
@@ -17,13 +17,7 @@ import { AGENT_EFFORTS, isAgentEffort, type AgentEffort } from "../../models/sha
  */
 export type ExperimentAideId = "analyst" | "commodore";
 
-export const EXPERIMENT_AIDES: readonly ExperimentAideId[] = ["commodore"];
 
-/**
- * 보조 AI의 강도 어휘 — Agent SDK 세션이 받는 사다리 전체(low…max). 화면은 고른 모델의 사다리를 보이고, 실행은
- * 그 사다리 안으로 클램프한다(저장값은 고쳐 쓰지 않는다). `ultra`는 Claude Code 하네스 센티넬이라 여기 없다.
- */
-export const EXPERIMENT_EFFORTS = AGENT_EFFORTS;
 export type ExperimentEffort = AgentEffort;
 
 export interface ExperimentAideSelection {
@@ -79,19 +73,6 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
   admiral: true,
 };
 
-/**
- * 모델 선택지 — 플러그인이 내놓는 모델 한 줄. id는 Claude Code `--model`에 그대로 들어가는 값이다.
- * 나머지 필드는 설정 화면의 ModelPicker가 밴드·메타·강도 사다리를 그리는 데 쓰는 선택 정보다 —
- * 없으면 밴드는 id 형식(`codex--…`)에서 읽고, 메타와 사다리는 비운다.
- */
-export interface ExperimentModelOption {
-  readonly id: string;
-  readonly label: string;
-  /** 프로바이더 밴드를 id 형식 대신 명시할 때. 런치 글리프 id(`claude`·`codex`…)여야 한다. */
-  readonly provider?: string;
-  readonly contextWindow?: number | null;
-  readonly effortLevels?: readonly string[];
-}
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._\-\[\]:]{0,127}$/u;
 

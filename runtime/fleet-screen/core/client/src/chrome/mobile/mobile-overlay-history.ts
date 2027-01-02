@@ -46,11 +46,6 @@ function dropFromStack(id: number): boolean {
   return false;
 }
 
-/** 현재 history 맨 위가 이 모듈이 쌓은 오버레이 항목인지. */
-export function hasActiveOverlayHistory(): boolean {
-  const top = stack.at(-1);
-  return top !== undefined && isOnTop(top.id);
-}
 
 /** 맨 위 오버레이의 history 항목이 실제로 서 있으면 즉시 걷고 true, 없으면 false. */
 export function releaseTopOverlayHistory(): boolean {

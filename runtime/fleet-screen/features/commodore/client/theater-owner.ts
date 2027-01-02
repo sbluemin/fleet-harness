@@ -23,5 +23,4 @@ export {
   theaterFolderName,
   theaterLabelOf,
   theaterLabelOrNull,
-  theaterOwnerParam,
 } from "./theater-labels.js";

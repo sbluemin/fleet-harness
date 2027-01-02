@@ -423,9 +423,6 @@ export function readStoneTowerCount(records: Readonly<Record<string, number>> | 
   return clampStoneTowerCount(records[STONE_TOWER_RECORD_ID] ?? 0);
 }
 
-export function canStackAnotherStone(records: Readonly<Record<string, number>> | null | undefined): boolean {
-  return readStoneTowerCount(records) < MAX_STONE_TOWER_STONES;
-}
 
 /**
  * 상한(`MAX_STONE_TOWER_STONES`)을 넘지 않도록 보장하는 `set` 연산을 반환한다.
