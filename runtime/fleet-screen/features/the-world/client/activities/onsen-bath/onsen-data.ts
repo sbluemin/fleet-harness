@@ -6,7 +6,6 @@ import type { ActivityLocalizedText, WorldSeatSpec } from "../activity-contract.
 export type OnsenPoolId = "onsen:lower" | "onsen:middle" | "onsen:upper";
 
 export interface OnsenWeatherScene {
-  readonly badge: ActivityLocalizedText;
   readonly title: ActivityLocalizedText;
   readonly line: ActivityLocalizedText;
   readonly steamOpacity: number;
@@ -120,7 +119,6 @@ export const ONSEN_POOLS_BY_ID: Readonly<Record<string, OnsenPoolSpecData>> = Ob
 
 export const ONSEN_WEATHER_SCENES: Readonly<Record<WorldWeatherMode, OnsenWeatherScene>> = {
   clear: {
-    badge: { ko: "맑음", en: "Clear" },
     title: { ko: "햇살과 비취빛 온천 김", en: "Sunlit Jade Steam" },
     line: {
       ko: "맑은 하늘 아래 투명한 물결이 일렁이고, 대나무 물통 소리와 함께 하얀 김이 잔잔히 오릅니다.",
@@ -133,7 +131,6 @@ export const ONSEN_WEATHER_SCENES: Readonly<Record<WorldWeatherMode, OnsenWeathe
     sparkleHex: 0xd8fff7,
   },
   sakura: {
-    badge: { ko: "벚꽃", en: "Blossom" },
     title: { ko: "꽃잎이 떠다니는 봄빛 노천탕", en: "Floating Petals on Warm Water" },
     line: {
       ko: "분홍 벚꽃잎이 김 서린 수면 위로 내려앉아 잔물결을 따라 느리게 맴돕니다.",
@@ -146,7 +143,6 @@ export const ONSEN_WEATHER_SCENES: Readonly<Record<WorldWeatherMode, OnsenWeathe
     sparkleHex: 0xffb8d2,
   },
   rain: {
-    badge: { ko: "비", en: "Rain" },
     title: { ko: "빗방울 파문이 번지는 안개 온천", en: "Raindrop Rings in Misty Steam" },
     line: {
       ko: "따뜻한 탕 위로 빗방울이 잔잔한 동심원을 그리고, 버섯 갓 너머로 촉촉한 물안개가 번집니다.",
@@ -159,7 +155,6 @@ export const ONSEN_WEATHER_SCENES: Readonly<Record<WorldWeatherMode, OnsenWeathe
     sparkleHex: 0xaadcf5,
   },
   snow: {
-    badge: { ko: "눈", en: "Snow" },
     title: { ko: "함박눈 속 포근한 설경 온천", en: "Snowfall Over Thick Hot Steam" },
     line: {
       ko: "차가운 눈송이가 닿기 전에 짙은 하얀 김이 피어오르며, 눈 쌓인 버섯숲의 겨울 정취를 품습니다.",
@@ -222,9 +217,8 @@ export function findOnsenPoolForSeat(seat: WorldSeatSpec | null): OnsenPoolSpecD
 
 const ONSEN_FACE_VECTOR_M = 5.0;
 
-export function buildOnsenSeatSpec(pool: OnsenPoolSpecData, weather: WorldWeatherMode): WorldSeatSpec {
+export function buildOnsenSeatSpec(pool: OnsenPoolSpecData): WorldSeatSpec {
   const coords = getOnsenPoolWorldCoords(pool);
-  const weatherScene = ONSEN_WEATHER_SCENES[weather];
   const dx = coords.faceX - coords.seatX;
   const dz = coords.faceZ - coords.seatZ;
   const dist = Math.hypot(dx, dz) || 1;
@@ -251,17 +245,6 @@ export function buildOnsenSeatSpec(pool: OnsenPoolSpecData, weather: WorldWeathe
       orbitSpeed: pool.camera.orbitSpeed,
       lookHeight: pool.camera.lookHeight,
       initialYaw: faceYaw + pool.camera.yawOffset,
-    },
-    bannerLabel: {
-      ko: `온천 ${pool.name.ko} · ${weatherScene.title.ko}`,
-      en: `${pool.name.en} · ${weatherScene.title.en}`,
-    },
-    getBannerLabel: ({ weatherMode }) => {
-      const liveScene = ONSEN_WEATHER_SCENES[weatherMode];
-      return {
-        ko: `온천 ${pool.name.ko} · ${liveScene.title.ko}`,
-        en: `${pool.name.en} · ${liveScene.title.en}`,
-      };
     },
   };
 }

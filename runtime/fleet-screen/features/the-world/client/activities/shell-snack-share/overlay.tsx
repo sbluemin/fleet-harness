@@ -9,8 +9,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { PlayCard, PlayRow } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitSeg } from "../../surfaces/kit/world-kit.js";
 import { WorldIcon } from "../../surfaces/world-icons.js";
-import type { WorldActivityOverlayProps } from "../activity-contract.js";
+import type { ActivityLocalizedText, WorldActivityOverlayProps } from "../activity-contract.js";
 import {
   BEACH_FINDS,
   FLAVOR_SPECS,
@@ -38,10 +40,10 @@ import {
 import {
   DONENESS_META,
   ROAST_CYCLE_DURATION_MS,
+  ROAST_ZONE_BOUNDS,
   evaluateRoastDoneness,
 } from "./roast-game.js";
 import type { RoastFxCommandPayload, RoastViewCommandPayload, ShareReactionCommandPayload } from "./stage.js";
-import "./shell-snack-share.css";
 
 export interface ShellSnackOverlayPayload {
   readonly mode?: "roast" | "share" | "codex" | undefined;
@@ -363,521 +365,129 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
   const previewDiscovered = ctx.storage.getRecord(previewSnack.recipeId) > 0 || selectedIngredients.length === 0;
   const previewFlavor = resolveSnackFlavor(previewSnack, selectedIngredients);
 
-  const discoveredRecipeCount = useMemo(
-    () => SNACK_RECIPES.filter((r) => ctx.storage.getRecord(r.recipeId) > 0).length,
-    [ctx.storage],
-  );
-  const discoveredBeachCount = useMemo(
-    () => BEACH_FINDS.filter((b) => ctx.storage.getRecord(b.codexId) > 0).length,
-    [ctx.storage],
-  );
+  const met = (recordId: string, itemId: string) => ctx.storage.getRecord(recordId) > 0 || ctx.storage.getItemCount(itemId) > 0;
+  const finds = BEACH_FINDS.filter((find) => met(find.codexId, find.id));
+  const discoveredRecipeCount = SNACK_RECIPES.filter((recipe) => met(recipe.recipeId, recipe.id)).length;
   const totalSharedCount = ctx.storage.getRecord("snack_share:given");
 
+  const say = (text: ActivityLocalizedText) => pickActivityText(text, ctx.locale);
+  const go = (next: OverlayTab) => { setTab(next); setErrorMsg(null); };
+  const taste = activeMonggle ? resolveMonggleTasteProfile(activeMonggle) : null;
+  const tasteKnown = taste !== null && ctx.storage.getRecord(taste.tasteRecordId) > 0;
+  const missingFinds = BEACH_FINDS.length - finds.length;
+
+  const line = errorMsg ? <b role="alert">{errorMsg}</b>
+    : tab === "codex" ? (isEn ? `Recipes ${discoveredRecipeCount}/${SNACK_RECIPES.length}, ${totalSharedCount} snacks shared` : `간식 ${discoveredRecipeCount}/${SNACK_RECIPES.length}가지를 구웠고 ${totalSharedCount}개를 나눴어요.`)
+    : tab === "share" ? (
+      shareOutcome ? <span role="status"><b>{shareOutcome.monggleName}</b> {isEn ? `“${shareOutcome.reaction.speech}”` : `「${shareOutcome.reaction.speech}」`}</span>
+        : !activeMonggle ? (isEn ? "No one is resting right now." : "지금 쉬고 있는 몽글이 없어요.")
+        : tasteKnown ? say(taste.title)
+        : isEn ? `Share a snack to learn what ${activeMonggle.name} likes.` : `나눠 주면 ${activeMonggle.name}의 입맛을 알 수 있어요.`)
+    : rawNotice ? <span role="status">{say(DONENESS_META.raw.summary)}</span>
+    : isEn ? "Pull it off when it turns golden. Too long and it burns." : "노릇해지면 꺼내세요. 너무 구우면 타요.";
+
+  const action = tab === "roast" ? (roasting ? (
+    <KitButton size="lg" tone="pri" keyHint="Space" disabled={mutating} onClick={() => { void handlePullSkewer(); }}>{isEn ? "Pull it off" : "지금 꺼내기"}</KitButton>
+  ) : (
+    <KitButton size="lg" tone="pri" icon="fire" disabled={mutating || !seatedAtCampfire} onClick={handleStartRoast}>
+      {mutating ? (isEn ? "Saving" : "저장하는 중") : !seatedAtCampfire ? (isEn ? "Sit by the campfire to roast" : "모닥불에 앉으면 구울 수 있어요") : isEn ? "Roast" : "굽기"}
+    </KitButton>
+  )) : tab === "share" && heldSnacks.length === 0 ? (
+    <KitButton size="lg" tone="pri" icon="fire" onClick={() => go("roast")}>{isEn ? "Roast a snack" : "간식 구우러 가기"}</KitButton>
+  ) : null;
+
   return (
-    <section
-      className="the-world-shell-snack-sheet"
-      role="dialog"
-      aria-label={isEn ? "Campfire Snacks & Sharing" : "모닥불 간식과 나누기"}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <header className="the-world-shell-snack-header">
-        <div className="the-world-shell-snack-title-wrap">
-          <WorldIcon
-            name={tab === "share" ? "gift" : tab === "codex" ? "scroll" : "fire"}
-            size={16}
-            tone={tab === "share" ? "rose" : tab === "codex" ? "cerulean" : "amber"}
-          />
-          <div>
-            <h2 className="the-world-shell-snack-title">
-              {tab === "share"
-                ? (isEn ? "Share Snacks" : "간식 나누기")
-                : tab === "codex"
-                  ? (isEn ? "Shore Finds & Recipes" : "바닷가·간식 도감")
-                  : (isEn ? "Campfire Roasting" : "모닥불 간식 굽기")}
-            </h2>
-            <div className="the-world-shell-snack-subtitle">
-              {isEn
-                ? `Recipes ${discoveredRecipeCount}/${SNACK_RECIPES.length} · Shared ${totalSharedCount}`
-                : `레시피 ${discoveredRecipeCount}/${SNACK_RECIPES.length} · 나눈 간식 ${totalSharedCount}개`}
-            </div>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="the-world-shell-snack-close"
-          aria-label={isEn ? "Close" : "닫기"}
-          onClick={onClose}
-        >
-          <WorldIcon name="close" size={14} />
-        </button>
-      </header>
+    <PlayCard locale={ctx.locale} icon={tab === "share" ? "gift" : "fire"} name={isEn ? "Campfire snacks" : "모닥불 간식"} line={line} onClose={onClose} action={action}>
+      {roasting ? null : (
+        <KitSeg value={tab} label={isEn ? "What to do" : "할 일"} onChange={go} options={[
+          { value: "roast", label: isEn ? "Roast" : "굽기" }, { value: "share", label: isEn ? "Share" : "나누기" }, { value: "codex", label: isEn ? "Codex" : "도감" },
+        ]} />
+      )}
 
-      <nav className="the-world-shell-snack-tabs" aria-label={isEn ? "Activity tabs" : "활동 탭"}>
-        <button
-          type="button"
-          className={`the-world-shell-snack-tab${tab === "roast" ? " is-active" : ""}`}
-          onClick={() => { setTab("roast"); setErrorMsg(null); }}
-        >
-          <WorldIcon name="fire" size={13} tone="amber" />
-          <span>{isEn ? "Roast" : "굽기"}</span>
-        </button>
-        <button
-          type="button"
-          className={`the-world-shell-snack-tab${tab === "share" ? " is-active" : ""}`}
-          onClick={() => { setTab("share"); setErrorMsg(null); }}
-        >
-          <WorldIcon name="gift" size={13} tone="rose" />
-          <span>{isEn ? "Share" : "나누기"}</span>
-        </button>
-        <button
-          type="button"
-          className={`the-world-shell-snack-tab${tab === "codex" ? " is-active" : ""}`}
-          onClick={() => { setTab("codex"); setErrorMsg(null); }}
-        >
-          <WorldIcon name="scroll" size={13} tone="cerulean" />
-          <span>{isEn ? "Codex" : "도감"}</span>
-        </button>
-      </nav>
-
-      <div className="the-world-shell-snack-body">
-        {errorMsg ? (
-          <div className="the-world-shell-snack-banner is-error" role="alert">
-            <span>{errorMsg}</span>
-          </div>
-        ) : null}
-
-        {tab === "roast" ? (
-          <>
-            <div className="the-world-shell-snack-section">
-              <div className="the-world-shell-snack-section-head">
-                <span className="the-world-shell-snack-label">
-                  {isEn ? "Skewer slots (optional)" : "꼬치 재료 (비우면 기본 마시멜로)"}
-                </span>
-                <span className="the-world-shell-snack-count">{selectedIngredients.length}/2</span>
+      {tab === "roast" ? (
+        <>
+          {roasting ? null : (
+            <>
+              <div className="twk-acts-wrap">
+                <b className="twk-sp">{previewDiscovered ? say(previewSnack.name) : isEn ? "A new mix" : "새로운 조합"}</b>
+                <span className="twk-sub">{say(FLAVOR_SPECS[previewFlavor].label)}</span>
               </div>
-              <div className="the-world-shell-snack-skewer">
-                {[0, 1].map((slotIdx) => {
-                  const id = selectedIngredients[slotIdx];
-                  const info = id ? resolveRoastIngredient(id) : null;
-                  return (
-                    <button
-                      key={slotIdx}
-                      type="button"
-                      className={`the-world-shell-snack-slot${info ? " is-filled" : ""}`}
-                      disabled={!info || roasting || mutating}
-                      onClick={() => handleRemoveSlot(slotIdx)}
-                    >
-                      <span>
-                        {info
-                          ? pickActivityText(info.name, ctx.locale)
-                          : (isEn ? `Slot ${slotIdx + 1}` : `재료 ${slotIdx + 1}`)}
-                      </span>
-                      {info ? <WorldIcon name="close" size={11} /> : null}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="the-world-shell-snack-preview">
-                <span>
-                  {previewDiscovered
-                    ? pickActivityText(previewSnack.name, ctx.locale)
-                    : (isEn ? "??? Undiscovered Combo" : "??? 새로운 조합")}
-                </span>
-                <span className={`the-world-shell-snack-flavor is-tone-${FLAVOR_SPECS[previewFlavor].tone}`}>
-                  {pickActivityText(FLAVOR_SPECS[previewFlavor].label, ctx.locale)}
-                </span>
-              </div>
-            </div>
-
-            <div className="the-world-shell-snack-section">
-              <div className="the-world-shell-snack-section-head">
-                <span className="the-world-shell-snack-label">
-                  {isEn ? "Ingredients (shells, drift, mushrooms)" : "가진 재료 (조개 · 표류물 · 버섯)"}
-                </span>
-              </div>
-              {heldIngredients.length === 0 ? (
-                <p className="the-world-shell-snack-note">
-                  {isEn
-                    ? "No harbor shells or mushrooms yet — you can still roast a classic Campfire Marshmallow right away!"
-                    : "아직 조개나 버섯이 없어도 괜찮아요. 빈 꼬치로 기본 모닥불 마시멜로를 바로 구울 수 있어요!"}
-                </p>
-              ) : (
-                <div className="the-world-shell-snack-chips">
+              {selectedIngredients.length > 0 || heldIngredients.length > 0 ? (
+                <div className="twk-acts-wrap" role="group" aria-label={isEn ? "Ingredients, up to two" : "재료. 두 개까지"}>
+                  {selectedIngredients.map((id, slot) => {
+                    const info = resolveRoastIngredient(id);
+                    return <KitButton key={`${slot}-${id}`} size="sm" tone="soft" on icon="close" disabled={mutating} onClick={() => handleRemoveSlot(slot)}>{info ? say(info.name) : id}</KitButton>;
+                  })}
                   {heldIngredients.map((item) => {
-                    const picked = selectedIngredients.filter((id) => id === item.id).length;
-                    const remaining = item.count - picked;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`the-world-shell-snack-chip${picked > 0 ? " is-selected" : ""}`}
-                        disabled={roasting || mutating || selectedIngredients.length >= 2 || remaining <= 0}
-                        onClick={() => handleAddIngredient(item.id)}
-                      >
-                        <span>{pickActivityText(item.name, ctx.locale)}</span>
-                        <span className="the-world-shell-snack-count">×{remaining}</span>
-                      </button>
-                    );
+                    const remaining = item.count - selectedIngredients.filter((id) => id === item.id).length;
+                    return remaining > 0 && selectedIngredients.length < 2
+                      ? <KitButton key={item.id} size="sm" tone="soft" icon="plus" disabled={mutating} onClick={() => handleAddIngredient(item.id)}>{say(item.name)} {remaining}</KitButton> : null;
                   })}
                 </div>
-              )}
-            </div>
-
-            <div className="the-world-shell-snack-gauge-wrap">
-              <div className="the-world-shell-snack-gauge" aria-label={isEn ? "Roasting gauge" : "굽기 타이밍 게이지"}>
-                <div className="the-world-shell-snack-zone is-raw" />
-                <div className="the-world-shell-snack-zone is-toasty-early" />
-                <div className="the-world-shell-snack-zone is-perfect" />
-                <div className="the-world-shell-snack-zone is-toasty-late" />
-                <div className="the-world-shell-snack-zone is-charred" />
-                <div
-                  className="the-world-shell-snack-needle"
-                  style={{ left: `${Math.round(gauge01 * 1000) / 10}%` }}
-                />
-              </div>
-              <div className="the-world-shell-snack-gauge-legend">
-                <span>{isEn ? "Raw" : "덜 익음"}</span>
-                <span>{isEn ? "Toasty" : "노릇"}</span>
-                <span>{isEn ? "Golden ×2" : "딱 알맞음 ×2"}</span>
-                <span>{isEn ? "Charred" : "바삭"}</span>
-              </div>
-            </div>
-
-            <div className="the-world-shell-snack-actions">
-              {roasting ? (
-                <button
-                  type="button"
-                  className="the-world-shell-snack-btn is-primary"
-                  disabled={mutating}
-                  onClick={() => { void handlePullSkewer(); }}
-                >
-                  <WorldIcon name="sparkle" size={14} />
-                  <span>{isEn ? "Pull Off Fire (Space)" : "지금 꺼내기! (Space)"}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="the-world-shell-snack-btn is-primary"
-                  disabled={mutating || !seatedAtCampfire}
-                  onClick={handleStartRoast}
-                >
-                  <WorldIcon name="fire" size={14} />
-                  <span>
-                    {mutating
-                      ? (isEn ? "Saving…" : "저장 중…")
-                      : !seatedAtCampfire
-                        ? (isEn ? "Sit by Campfire to Roast" : "모닥불에 앉으면 구울 수 있어요")
-                        : (isEn ? "Start Roasting" : "굽기 시작")}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {rawNotice ? (
-              <div className="the-world-shell-snack-banner" role="status">
-                <div className="the-world-shell-snack-banner-head">
-                  <span>{pickActivityText(DONENESS_META.raw.label, ctx.locale)}</span>
-                </div>
-                <p className="the-world-shell-snack-note">
-                  {pickActivityText(DONENESS_META.raw.summary, ctx.locale)}
-                </p>
-              </div>
-            ) : null}
-
-            {roastOutcome ? (
-              <div className="the-world-shell-snack-banner" role="status">
-                <div className="the-world-shell-snack-banner-head">
-                  <span>
-                    {pickActivityText(roastOutcome.snack.name, ctx.locale)} +{roastOutcome.yieldCount}
-                  </span>
-                  <span className={`the-world-shell-snack-flavor is-tone-${FLAVOR_SPECS[roastOutcome.flavor].tone}`}>
-                    {pickActivityText(DONENESS_META[roastOutcome.doneness].label, ctx.locale)}
-                  </span>
-                </div>
-                <p className="the-world-shell-snack-note">
-                  {roastOutcome.newlyDiscovered
-                    ? (isEn ? "New recipe added to your book! " : "새 레시피를 발견했어요! ")
-                    : ""}
-                  {pickActivityText(DONENESS_META[roastOutcome.doneness].summary, ctx.locale)}
-                </p>
-                <div className="the-world-shell-snack-actions">
-                  <button
-                    type="button"
-                    className="the-world-shell-snack-btn"
-                    disabled={mutating || roastOutcome.ateOne || ctx.storage.getItemCount(roastOutcome.snack.id) <= 0}
-                    onClick={() => { void handleEatCookedSnack(); }}
-                  >
-                    <span>
-                      {roastOutcome.ateOne
-                        ? (isEn ? "Tasted!" : "잘 먹었어요!")
-                        : (isEn ? "Take a Bite" : "한 입 먹기")}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="the-world-shell-snack-btn"
-                    disabled={mutating}
-                    onClick={() => { setTab("share"); setErrorMsg(null); }}
-                  >
-                    <WorldIcon name="gift" size={13} tone="rose" />
-                    <span>{isEn ? "Share with Monggles" : "몽글에게 나누기"}</span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-
-        {tab === "share" ? (
-          <>
-            <div className="the-world-shell-snack-section">
-              <div className="the-world-shell-snack-section-head">
-                <span className="the-world-shell-snack-label">
-                  {isEn ? "Resting Monggles" : "쉬고 있는 몽글"}
-                </span>
-                <span className="the-world-shell-snack-count">
-                  {sortedRestingMonggles.length}
-                </span>
-              </div>
-
-              {sortedRestingMonggles.length === 0 ? (
-                <p className="the-world-shell-snack-note">
-                  {isEn
-                    ? "No resting Monggles right now. Busy Monggles are left undisturbed!"
-                    : "지금 쉬고 있는 몽글이 없어요. 일하는 몽글은 방해하지 않고 그대로 둡니다."}
-                </p>
-              ) : (
-                <>
-                  <div className="the-world-shell-snack-chips">
-                    {sortedRestingMonggles.slice(0, 8).map((monggle) => {
-                      const isSelected = activeMonggle?.id === monggle.id;
-                      return (
-                        <button
-                          key={monggle.id}
-                          type="button"
-                          className={`the-world-shell-snack-chip${isSelected ? " is-selected" : ""}`}
-                          disabled={mutating}
-                          onClick={() => {
-                            setSelectedMonggleId(monggle.id);
-                            setShareOutcome(null);
-                            setErrorMsg(null);
-                          }}
-                        >
-                          <span>{monggle.name}</span>
-                          <span className="the-world-shell-snack-count">
-                            {Math.round(monggle.dist)}m
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {activeMonggle ? (() => {
-                    const profile = resolveMonggleTasteProfile(activeMonggle);
-                    const known = ctx.storage.getRecord(profile.tasteRecordId) > 0;
-                    const favSpec = FLAVOR_SPECS[profile.favoriteFlavor];
-                    return (
-                      <div className="the-world-shell-snack-monggle-card">
-                        <div className="the-world-shell-snack-monggle-meta">
-                          <span className="the-world-shell-snack-row-title">{activeMonggle.name}</span>
-                          {known ? (
-                            <span className={`the-world-shell-snack-flavor is-tone-${favSpec.tone}`}>
-                              {isEn
-                                ? `Loves ${favSpec.label.en}`
-                                : `${favSpec.label.ko} 취향`}
-                            </span>
-                          ) : (
-                            <span className="the-world-shell-snack-flavor">
-                              {isEn ? "Taste undiscovered" : "취향 탐색 전"}
-                            </span>
-                          )}
-                        </div>
-                        <p className="the-world-shell-snack-note">
-                          {known
-                            ? pickActivityText(profile.title, ctx.locale)
-                            : (isEn
-                              ? "Share a snack to see their reaction and discover what flavor they love!"
-                              : "간식을 나눠 주면 어떤 맛을 좋아하는지 반응으로 알 수 있어요!")}
-                        </p>
-                      </div>
-                    );
-                  })() : null}
-                </>
-              )}
-            </div>
-
-            {shareOutcome ? (
-              <div className="the-world-shell-snack-banner" role="status">
-                <div className="the-world-shell-snack-banner-head">
-                  <span>{shareOutcome.monggleName} · {shareOutcome.snackName}</span>
-                  <span
-                    className={`the-world-shell-snack-flavor is-tone-${
-                      shareOutcome.reaction.tier === "love"
-                        ? "moss"
-                        : shareOutcome.reaction.tier === "like"
-                          ? "amber"
-                          : "cerulean"
-                    }`}
-                  >
-                    {pickActivityText(shareOutcome.reaction.badge, ctx.locale)}
-                  </span>
-                </div>
-                <p className="the-world-shell-snack-quote">“{shareOutcome.reaction.speech}”</p>
-              </div>
-            ) : null}
-
-            <div className="the-world-shell-snack-section">
-              <div className="the-world-shell-snack-section-head">
-                <span className="the-world-shell-snack-label">
-                  {isEn ? "Snacks in your pouch" : "가진 간식"}
-                </span>
-                <span className="the-world-shell-snack-count">{heldSnacks.length}</span>
-              </div>
-
-              {heldSnacks.length === 0 ? (
-                <div className="the-world-shell-snack-banner">
-                  <p className="the-world-shell-snack-note">
-                    {isEn
-                      ? "No snacks ready yet. Sit by the plaza campfire to roast one!"
-                      : "나눠 줄 간식이 아직 없어요. 광장 모닥불에서 간식을 구워 볼까요?"}
-                  </p>
-                  <button
-                    type="button"
-                    className="the-world-shell-snack-btn"
-                    onClick={() => setTab("roast")}
-                  >
-                    <WorldIcon name="fire" size={13} tone="amber" />
-                    <span>{isEn ? "Go to Roasting" : "간식 구우러 가기"}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="the-world-shell-snack-list">
-                  {heldSnacks.map((snack) => {
-                    const flavorSpec = FLAVOR_SPECS[snack.flavor];
-                    return (
-                      <div key={snack.id} className="the-world-shell-snack-row">
-                        <div className="the-world-shell-snack-row-main">
-                          <span className="the-world-shell-snack-row-title">
-                            {pickActivityText(snack.name, ctx.locale)} ×{snack.count}
-                          </span>
-                          <span className="the-world-shell-snack-row-desc">
-                            <span className={`the-world-shell-snack-flavor is-tone-${flavorSpec.tone}`}>
-                              {pickActivityText(flavorSpec.label, ctx.locale)}
-                            </span>
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="the-world-shell-snack-give-btn"
-                          disabled={!activeMonggle || mutating}
-                          onClick={() => { void handleShareSnack(snack); }}
-                        >
-                          {mutating
-                            ? (isEn ? "…" : "…")
-                            : (isEn ? "Share" : "나눠 주기")}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
-        ) : null}
-
-        {tab === "codex" ? (
-          <>
-            <div className="the-world-shell-snack-section">
-              <div className="the-world-shell-snack-section-head">
-                <span className="the-world-shell-snack-label">
-                  {isEn ? "Naval Base Slipway Finds" : "해군기지 조개 · 표류물"}
-                </span>
-                <span className="the-world-shell-snack-count">
-                  {discoveredBeachCount}/{BEACH_FINDS.length}
-                </span>
-              </div>
-              <div className="the-world-shell-snack-list">
-                {BEACH_FINDS.map((find) => {
-                  const foundCount = ctx.storage.getRecord(find.codexId);
-                  const heldCount = ctx.storage.getItemCount(find.id);
-                  const discovered = foundCount > 0 || heldCount > 0;
-                  const flavorSpec = FLAVOR_SPECS[find.flavor];
-                  return (
-                    <div
-                      key={find.id}
-                      className={`the-world-shell-snack-row${discovered ? "" : " is-undiscovered"}`}
-                    >
-                      <div className="the-world-shell-snack-row-main">
-                        <span className="the-world-shell-snack-row-title">
-                          {discovered
-                            ? pickActivityText(find.name, ctx.locale)
-                            : (isEn ? "??? Slipway Find" : "??? 회수 경사로")}
-                        </span>
-                        <span className="the-world-shell-snack-row-desc">
-                          {discovered
-                            ? pickActivityText(find.description, ctx.locale)
-                            : (isEn ? "Search the slipway south of the naval base plaza." : "해군기지 광장 남쪽 회수 경사로에서 찾아보세요.")}
-                        </span>
-                      </div>
-                      {discovered ? (
-                        <span className={`the-world-shell-snack-flavor is-tone-${flavorSpec.tone}`}>
-                          ×{heldCount}
-                        </span>
-                      ) : null}
-                    </div>
-                  );
-                })}
+              ) : <p className="twk-sub twk-acts-pad">{isEn ? "Shells and mushrooms you gather make other snacks." : "조개나 버섯을 주워 오면 다른 간식도 구울 수 있어요."}</p>}
+            </>
+          )}
+          <div className="twk-acts-gauge" role="img" aria-label={isEn ? "Roasting gauge" : "굽기 눈금"}>
+            <i className="is-good" style={{ left: percent(ROAST_ZONE_BOUNDS.rawEnd), width: percent(ROAST_ZONE_BOUNDS.toastyLateEnd - ROAST_ZONE_BOUNDS.rawEnd) }} />
+            <i className="is-best" style={{ left: percent(ROAST_ZONE_BOUNDS.toastyEarlyEnd), width: percent(ROAST_ZONE_BOUNDS.perfectEnd - ROAST_ZONE_BOUNDS.toastyEarlyEnd) }} />
+            <i className="is-over" style={{ left: percent(ROAST_ZONE_BOUNDS.toastyLateEnd), right: 0 }} />
+            <i className="is-now" style={{ left: percent(gauge01) }} />
+          </div>
+          <p className="twk-acts-ends twk-dim"><span>{isEn ? "Raw" : "덜 익음"}</span><span>{isEn ? "Golden, two snacks" : "딱 좋음, 두 개"}</span><span>{isEn ? "Burnt" : "탐"}</span></p>
+          {roastOutcome && !roasting ? (
+            <div role="status">
+              <PlayRow done name={`${say(roastOutcome.snack.name)} +${roastOutcome.yieldCount}`} note={say(DONENESS_META[roastOutcome.doneness].label)}
+                sub={`${roastOutcome.newlyDiscovered ? (isEn ? "A new recipe! " : "새로운 간식이에요! ") : ""}${say(DONENESS_META[roastOutcome.doneness].summary)}`} />
+              <div className="twk-acts-wrap">
+                <KitButton size="sm" tone="soft" disabled={mutating || roastOutcome.ateOne || ctx.storage.getItemCount(roastOutcome.snack.id) <= 0} onClick={() => { void handleEatCookedSnack(); }}>
+                  {roastOutcome.ateOne ? (isEn ? "Tasty!" : "잘 먹었어요!") : isEn ? "Take a bite" : "한 입 먹기"}
+                </KitButton>
+                <KitButton size="sm" tone="soft" icon="gift" disabled={mutating} onClick={() => go("share")}>{isEn ? "Share it" : "나누기"}</KitButton>
               </div>
             </div>
+          ) : null}
+        </>
+      ) : null}
 
-            <div className="the-world-shell-snack-section">
-              <div className="the-world-shell-snack-section-head">
-                <span className="the-world-shell-snack-label">
-                  {isEn ? "Campfire Snack Recipes" : "모닥불 간식 조합 도감"}
-                </span>
-                <span className="the-world-shell-snack-count">
-                  {discoveredRecipeCount}/{SNACK_RECIPES.length}
-                </span>
-              </div>
-              <div className="the-world-shell-snack-list">
-                {SNACK_RECIPES.map((recipe) => {
-                  const cooked = ctx.storage.getRecord(recipe.recipeId);
-                  const held = ctx.storage.getItemCount(recipe.id);
-                  const discovered = cooked > 0 || held > 0;
-                  const flavorSpec = FLAVOR_SPECS[recipe.flavor];
-                  return (
-                    <div
-                      key={recipe.id}
-                      className={`the-world-shell-snack-row${discovered ? "" : " is-undiscovered"}`}
-                    >
-                      <div className="the-world-shell-snack-row-main">
-                        <span className="the-world-shell-snack-row-title">
-                          {discovered
-                            ? pickActivityText(recipe.name, ctx.locale)
-                            : (isEn ? "??? Secret Recipe" : "??? 미발견 간식 조합")}
-                        </span>
-                        <span className="the-world-shell-snack-row-desc">
-                          {discovered
-                            ? pickActivityText(recipe.description, ctx.locale)
-                            : pickActivityText(recipe.hint, ctx.locale)}
-                        </span>
-                      </div>
-                      {discovered ? (
-                        <span className={`the-world-shell-snack-flavor is-tone-${flavorSpec.tone}`}>
-                          {pickActivityText(flavorSpec.label, ctx.locale)}
-                        </span>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </>
-        ) : null}
-      </div>
-    </section>
+      {tab === "share" ? (
+        <>
+          <div className="twk-acts-wrap" role="group" aria-label={isEn ? "Who gets it" : "받을 몽글"}>
+            {sortedRestingMonggles.slice(0, 8).map((monggle) => {
+              const on = activeMonggle?.id === monggle.id;
+              return (
+                <KitButton key={monggle.id} size="sm" tone="soft" on={on} aria-pressed={on} disabled={mutating} onClick={() => {
+                  setSelectedMonggleId(monggle.id);
+                  setShareOutcome(null);
+                  setErrorMsg(null);
+                }}>{monggle.name}</KitButton>
+              );
+            })}
+          </div>
+          {heldSnacks.length === 0 ? <p className="twk-sub twk-acts-pad">{isEn ? "You have no snacks to share yet." : "나눠 줄 간식이 아직 없어요."}</p> : heldSnacks.map((snack) => (
+            <PlayRow key={snack.id} art={<WorldIcon name="gift" size={16} />} name={say(snack.name)} sub={say(FLAVOR_SPECS[snack.flavor].label)} note={isEn ? `${snack.count} left` : `${snack.count}개`}
+              end={<KitButton size="sm" tone="soft" disabled={!activeMonggle || mutating} onClick={() => { void handleShareSnack(snack); }}>{isEn ? "Give" : "나눠 주기"}</KitButton>} />
+          ))}
+        </>
+      ) : null}
+
+      {tab === "codex" ? (
+        <>
+          <div className="twk-cap">{isEn ? "From the slipway" : "회수 경사로에서 주운 것"} {finds.length}/{BEACH_FINDS.length}</div>
+          {finds.map((find) => (
+            <PlayRow key={find.id} done name={say(find.name)} sub={say(find.description)} note={isEn ? `${ctx.storage.getItemCount(find.id)} held` : `${ctx.storage.getItemCount(find.id)}개`} />
+          ))}
+          {missingFinds > 0 ? <p className="twk-sub twk-acts-pad">{isEn ? `${missingFinds} more wait on the slipway south of the naval base plaza.` : `${missingFinds}가지가 해군기지 광장 남쪽 경사로에 더 있어요.`}</p> : null}
+          <div className="twk-cap">{isEn ? "Snacks" : "간식"} {discoveredRecipeCount}/{SNACK_RECIPES.length}</div>
+          {SNACK_RECIPES.map((recipe) => {
+            const known = met(recipe.recipeId, recipe.id);
+            return <PlayRow key={recipe.id} done={known} quiet={!known} name={known ? say(recipe.name) : say(recipe.hint)} sub={known ? say(recipe.description) : null} note={known ? say(FLAVOR_SPECS[recipe.flavor].label) : null} />;
+          })}
+        </>
+      ) : null}
+    </PlayCard>
   );
 }
+
+const percent = (value: number) => `${Math.round(value * 1000) / 10}%`;
 
 export { SNACK_BY_ID };

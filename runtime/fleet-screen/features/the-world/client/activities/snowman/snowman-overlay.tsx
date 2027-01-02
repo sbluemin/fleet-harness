@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitSeg } from "../../surfaces/kit/world-kit.js";
 import {
   ARM_OPTIONS,
   describeSnowmanShell,
@@ -19,7 +20,6 @@ import {
   type SnowmanLocalizedText,
   type SnowmanShellSlot,
 } from "./snowman-logic.js";
-import "./snowman.css";
 
 export interface SnowmanOverlayStorage {
   readonly items: Readonly<Record<string, number>>;
@@ -108,209 +108,56 @@ export function SnowmanOverlay({
     onToast?.(SNOWMAN_TEXT.shellRemovedToast);
   };
 
+  if (isMelting) {
+    return <PlayCard locale={locale === "en" ? "en" : "ko"} icon="snow" name={t(SNOWMAN_TEXT.title)} line={t(SNOWMAN_TEXT.meltingBanner)} onClose={onClose} />;
+  }
+  const options = <T extends string>(list: readonly { readonly id: T; readonly label: SnowmanLocalizedText }[]) => list.map((item) => ({ value: item.id, label: t(item.label) }));
   return (
-    <aside
-      className="the-world-snowman-panel"
-      role="dialog"
-      aria-label={t(SNOWMAN_TEXT.title)}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div className="the-world-crest" />
-      <header className="the-world-snowman-header">
-        <div className="the-world-snowman-title-wrap">
-          <WorldIcon name="snow" size={16} tone="cerulean" />
-          <div className="the-world-snowman-heading">
-            <h3 className="the-world-snowman-title">{t(SNOWMAN_TEXT.title)}</h3>
-            {builtCount > 0 && (
-              <span className="the-world-snowman-meta">
-                {t(SNOWMAN_TEXT.builtCountLabel(builtCount))}
-              </span>
-            )}
-          </div>
+    <PlayCard locale={locale === "en" ? "en" : "ko"} icon="snow" name={t(SNOWMAN_TEXT.title)} line={t(SNOWMAN_TEXT.subtitle)} onClose={onClose}>
+      <div className="twk-acts-set">
+        <b>{t(SNOWMAN_TEXT.sectionScarf)}</b>
+        <div className="twk-fx" role="radiogroup" aria-label={t(SNOWMAN_TEXT.sectionScarf)}>
+          {SCARF_OPTIONS.map((opt) => (
+            <button key={opt.id} type="button" role="radio" aria-checked={runtimeState.decoration.scarf === opt.id} className="twk-acts-swatch" aria-label={t(opt.label)} title={t(opt.label)}
+              style={{ backgroundColor: `#${opt.hex.toString(16).padStart(6, "0")}` }}
+              onClick={() => {
+                updateSnowmanStyle({ scarf: opt.id });
+                onPlaySfx?.("select");
+                onDecorated?.(opt.hex);
+              }} />
+          ))}
         </div>
-        <button
-          type="button"
-          className="the-world-snowman-close"
-          onClick={onClose}
-          aria-label={t(SNOWMAN_TEXT.close)}
-        >
-          <WorldIcon name="close" size={14} />
-        </button>
-      </header>
-
-      <p className="the-world-snowman-subtitle">{t(SNOWMAN_TEXT.subtitle)}</p>
-
-      {isMelting && (
-        <div className="the-world-snowman-melting-banner" role="status">
-          <WorldIcon name="sun" size={14} tone="amber" />
-          <span>{t(SNOWMAN_TEXT.meltingBanner)}</span>
+      </div>
+      <div className="twk-acts-set">
+        <b>{t(SNOWMAN_TEXT.sectionHat)}</b>
+        <KitSeg value={runtimeState.decoration.hat} options={options(HAT_OPTIONS)} label={t(SNOWMAN_TEXT.sectionHat)}
+          onChange={(hat) => { updateSnowmanStyle({ hat }); onPlaySfx?.("select"); onDecorated?.(); }} />
+      </div>
+      <div className="twk-acts-set">
+        <b>{t(SNOWMAN_TEXT.sectionNose)}</b>
+        <KitSeg value={runtimeState.decoration.nose} options={options(NOSE_OPTIONS)} label={t(SNOWMAN_TEXT.sectionNose)}
+          onChange={(nose) => { updateSnowmanStyle({ nose }); onPlaySfx?.("select"); }} />
+      </div>
+      <div className="twk-acts-set">
+        <b>{t(SNOWMAN_TEXT.sectionArms)}</b>
+        <KitSeg value={runtimeState.decoration.arms} options={options(ARM_OPTIONS)} label={t(SNOWMAN_TEXT.sectionArms)}
+          onChange={(arms) => { updateSnowmanStyle({ arms }); onPlaySfx?.("select"); }} />
+      </div>
+      <div className="twk-acts-set">
+        <b>{t(SNOWMAN_TEXT.sectionShells)}</b>
+        <KitSeg value={activeSlot} label={t(SNOWMAN_TEXT.sectionShells)} onChange={setActiveSlot}
+          options={SHELL_SLOT_OPTIONS.map((slot) => ({ value: slot.id, label: t(slot.label), count: runtimeState.decoration.shells[slot.id] ? "✓" : undefined }))} />
+      </div>
+      {ownedShells.length === 0 ? <p className="twk-sub twk-acts-pad">{t(SNOWMAN_TEXT.shellEmptyHint)}</p> : (
+        <div className="twk-acts-wrap">
+          {ownedShells.map((shell) => (
+            <KitButton key={shell.id} size="sm" tone="soft" on={currentSlotShellId === shell.id} aria-pressed={currentSlotShellId === shell.id} disabled={busyShellId !== null}
+              onClick={() => { void handleAttachShell(shell.id); }}>{t(shell.label)} {shell.count}</KitButton>
+          ))}
+          {currentSlotShellId ? <KitButton size="sm" icon="close" onClick={handleClearSlot}>{t(SNOWMAN_TEXT.clearSlot)}</KitButton> : null}
         </div>
       )}
-
-      <div className="the-world-snowman-body">
-        <section className="the-world-snowman-section">
-          <div className="the-world-snowman-section-label">{t(SNOWMAN_TEXT.sectionScarf)}</div>
-          <div className="the-world-snowman-chip-row">
-            {SCARF_OPTIONS.map((opt) => {
-              const selected = runtimeState.decoration.scarf === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={isMelting}
-                  className={`the-world-snowman-chip${selected ? " is-selected" : ""}`}
-                  onClick={() => {
-                    updateSnowmanStyle({ scarf: opt.id });
-                    onPlaySfx?.("select");
-                    onDecorated?.(opt.hex);
-                  }}
-                >
-                  <span
-                    className="the-world-snowman-swatch"
-                    style={{ backgroundColor: `#${opt.hex.toString(16).padStart(6, "0")}` }}
-                    aria-hidden="true"
-                  />
-                  <span>{t(opt.label)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="the-world-snowman-section">
-          <div className="the-world-snowman-section-label">{t(SNOWMAN_TEXT.sectionHat)}</div>
-          <div className="the-world-snowman-chip-row">
-            {HAT_OPTIONS.map((opt) => {
-              const selected = runtimeState.decoration.hat === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={isMelting}
-                  className={`the-world-snowman-chip${selected ? " is-selected" : ""}`}
-                  onClick={() => {
-                    updateSnowmanStyle({ hat: opt.id });
-                    onPlaySfx?.("select");
-                    onDecorated?.();
-                  }}
-                >
-                  {t(opt.label)}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <div className="the-world-snowman-split">
-          <section className="the-world-snowman-section">
-            <div className="the-world-snowman-section-label">{t(SNOWMAN_TEXT.sectionNose)}</div>
-            <div className="the-world-snowman-chip-row">
-              {NOSE_OPTIONS.map((opt) => {
-                const selected = runtimeState.decoration.nose === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={isMelting}
-                    className={`the-world-snowman-chip${selected ? " is-selected" : ""}`}
-                    onClick={() => {
-                      updateSnowmanStyle({ nose: opt.id });
-                      onPlaySfx?.("select");
-                    }}
-                  >
-                    {t(opt.label)}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="the-world-snowman-section">
-            <div className="the-world-snowman-section-label">{t(SNOWMAN_TEXT.sectionArms)}</div>
-            <div className="the-world-snowman-chip-row">
-              {ARM_OPTIONS.map((opt) => {
-                const selected = runtimeState.decoration.arms === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={isMelting}
-                    className={`the-world-snowman-chip${selected ? " is-selected" : ""}`}
-                    onClick={() => {
-                      updateSnowmanStyle({ arms: opt.id });
-                      onPlaySfx?.("select");
-                    }}
-                  >
-                    {t(opt.label)}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-
-        <section className="the-world-snowman-section the-world-snowman-shells">
-          <div className="the-world-snowman-section-head">
-            <span className="the-world-snowman-section-label">
-              <WorldIcon name="sparkle" size={13} tone="amber" />
-              {t(SNOWMAN_TEXT.sectionShells)}
-            </span>
-            {currentSlotShellId && !isMelting && (
-              <button
-                type="button"
-                className="the-world-snowman-link-btn"
-                onClick={handleClearSlot}
-              >
-                {t(SNOWMAN_TEXT.clearSlot)}
-              </button>
-            )}
-          </div>
-
-          <div className="the-world-snowman-slot-tabs" role="tablist">
-            {SHELL_SLOT_OPTIONS.map((slot) => {
-              const attachedId = runtimeState.decoration.shells[slot.id];
-              const isSelected = activeSlot === slot.id;
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  className={`the-world-snowman-slot-tab${isSelected ? " is-selected" : ""}`}
-                  onClick={() => setActiveSlot(slot.id)}
-                >
-                  <span>{t(slot.label)}</span>
-                  {attachedId && <span className="the-world-snowman-slot-dot" aria-hidden="true" />}
-                </button>
-              );
-            })}
-          </div>
-
-          {ownedShells.length === 0 ? (
-            <p className="the-world-snowman-empty">{t(SNOWMAN_TEXT.shellEmptyHint)}</p>
-          ) : (
-            <div className="the-world-snowman-shell-grid">
-              {ownedShells.map((shell) => {
-                const isEquipped = currentSlotShellId === shell.id;
-                return (
-                  <button
-                    key={shell.id}
-                    type="button"
-                    disabled={isMelting || busyShellId !== null}
-                    className={`the-world-snowman-shell-item${isEquipped ? " is-selected" : ""}`}
-                    onClick={() => {
-                      void handleAttachShell(shell.id);
-                    }}
-                  >
-                    <span className="the-world-snowman-shell-name">{t(shell.label)}</span>
-                    <span className="the-world-snowman-shell-count">×{shell.count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </div>
-    </aside>
+      {builtCount > 0 ? <p className="twk-sub twk-acts-pad">{t(SNOWMAN_TEXT.builtCountLabel(builtCount))}</p> : null}
+    </PlayCard>
   );
 }

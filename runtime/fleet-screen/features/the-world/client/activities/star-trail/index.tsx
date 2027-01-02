@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getWorldT } from "../../i18n/index.js";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitPips } from "../../surfaces/kit/world-kit.js";
 import { visitShard } from "./travel.js";
 import { pickActivityText, type WorldActivityDefinition, type WorldActivityOverlayProps } from "../activity-contract.js";
 import { chapters, nextChapter, STAR_RECORD, trailTitle } from "./chapters.js";
@@ -50,34 +51,22 @@ function Chapter({ session, ctx, onClose }: WorldActivityOverlayProps) {
     visitShard(ctx.storage.getRecord(STAR_RECORD));
   }
 
+  const action = finale ? { label: en ? "Return to the observatory" : "천문대로 돌아가기", press: onClose }
+    : !saved ? { label: en ? "Pick up the star fragment" : "별 조각 줍기", press: () => void collect() }
+    : last ? { label: en ? "Connect the stars" : "별자리 잇기", press: onward }
+    : { label: en ? "Follow the clue" : "단서 따라가기", press: onward };
   return (
-    <section className="the-world-star-trail-panel" role="dialog" aria-label={pickActivityText(trailTitle, ctx.locale)}
-      onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-      <header>
-        <WorldIcon name="sparkle" tone="amber" size={19} />
-        <strong>{t(`theWorld.region.${page.region}`)}</strong>
-        <span>{en ? "Star fragments" : "별 조각"} {index + Number(saved)}/{chapters.length}</span>
-        <button type="button" className="the-world-btn is-icon-only" aria-label={en ? "Close" : "닫기"} onClick={onClose}>
-          <WorldIcon name="close" size={14} />
-        </button>
-      </header>
-      {last && !finale
+    <PlayCard locale={ctx.locale} icon="sparkle" name={pickActivityText(trailTitle, ctx.locale)} onClose={onClose}
+      line={last && !finale
         ? (en ? "The last fragment hums in tune with the seven in your hands." : "손안의 일곱 조각과 마지막 조각이 같은 소리로 울린다.")
         : pickActivityText(page.story, ctx.locale)}
-      {finale ? (
-        <button type="button" className="the-world-prop-primary" onClick={onClose}>
-          {en ? "Return to the observatory" : "천문대로 돌아가기"}
-        </button>
-      ) : !saved ? (
-        <button type="button" className="the-world-prop-primary" onClick={() => void collect()} disabled={saving}>
-          {en ? "Collect star fragment" : "별 조각 줍기"}
-        </button>
-      ) : (
-        <button type="button" className="the-world-prop-primary" onClick={onward}>
-          {last ? (en ? "Connect the stars" : "별자리 잇기") : (en ? "Follow the clue" : "단서 따라가기")}
-        </button>
-      )}
-    </section>
+      action={<KitButton size="lg" tone="pri" disabled={saving} onClick={action.press}>{action.label}</KitButton>}>
+      <p className="twk-fx twk-sub twk-acts-pad">
+        <KitPips done={index + Number(saved)} total={chapters.length} />
+        {en ? "Star fragments" : "별 조각"} {index + Number(saved)}/{chapters.length}
+        <span className="twk-sp" />{t(`theWorld.region.${page.region}`)}
+      </p>
+    </PlayCard>
   );
 }
 

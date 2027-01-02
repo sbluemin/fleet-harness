@@ -38,7 +38,7 @@ export const STONE_SKIP_PRESETS: readonly StonePreset[] = [
   {
     id: "flat",
     label: { ko: "납작돌", en: "Flat Slate" },
-    hint: { ko: "균형 잡힌 탄성 · 최대 10회", en: "Balanced skip · up to 10" },
+    hint: { ko: "고르게 튀어요. 최대 10번", en: "Steady. Up to 10" },
     gaugeSpeed: 1.32,
     sweetHalfWidth: 0.11,
     goodHalfWidth: 0.26,
@@ -50,7 +50,7 @@ export const STONE_SKIP_PRESETS: readonly StonePreset[] = [
   {
     id: "thin",
     label: { ko: "얇은 편암", en: "Thin Shale" },
-    hint: { ko: "빠른 손맛 · 최대 14회", en: "Fast flick · up to 14" },
+    hint: { ko: "빠르고 좁아요. 최대 14번", en: "Fast and narrow. Up to 14" },
     gaugeSpeed: 1.78,
     sweetHalfWidth: 0.075,
     goodHalfWidth: 0.21,
@@ -62,7 +62,7 @@ export const STONE_SKIP_PRESETS: readonly StonePreset[] = [
   {
     id: "round",
     label: { ko: "둥근 자갈", en: "Smooth Pebble" },
-    hint: { ko: "넓은 판정 · 최대 7회", en: "Forgiving arc · up to 7" },
+    hint: { ko: "느리고 넓어요. 최대 7번", en: "Slow and wide. Up to 7" },
     gaugeSpeed: 0.96,
     sweetHalfWidth: 0.16,
     goodHalfWidth: 0.33,
@@ -80,19 +80,17 @@ export function getStonePreset(id: StonePresetId): StonePreset {
 export const STONE_SKIP_COPY = {
   spotPrompt: { ko: "E · 물수제비 던지기", en: "E · Skip Stones" },
   title: { ko: "물수제비", en: "Stone Skipping" },
-  subtitle: { ko: "반딧불 습지 자갈 물가", en: "Firefly Wetland Pebble Shore" },
+  stones: { ko: "던질 돌", en: "Stone" },
   bestLabel: { ko: "내 최고 기록", en: "Personal Best" },
-  bestEmpty: { ko: "기록 없음", en: "No record yet" },
   throwButton: { ko: "던지기", en: "Throw" },
   throwingButton: { ko: "튕기는 중…", en: "Skipping…" },
-  closeButton: { ko: "그만하기", en: "Done" },
-  hintKey: { ko: "가운데 빛나는 구간에서 Space 또는 버튼으로 던지세요", en: "Press Space or Throw in the sweet spot" },
+  hintKey: { ko: "빛나는 가운데에 왔을 때 던지세요.", en: "Throw when it reaches the glowing middle." },
   newRecordBadge: { ko: "새 최고 기록!", en: "New Personal Best!" },
   saveRejected: { ko: "최고 기록을 저장하지 못했어요.", en: "Couldn’t save your new best." },
   gradePerfect: { ko: "완벽한 각도!", en: "Perfect flick!" },
   gradeGood: { ko: "경쾌한 물결!", en: "Clean skip!" },
   gradeSoft: { ko: "살짝 퐁당", en: "Soft splash" },
-  iceHint: { ko: "얼어붙은 수면 위를 미끄러지며 튕깁니다", en: "Skips across the frozen marsh surface" },
+  iceHint: { ko: "물이 얼어 미끄러지며 튕겨요.", en: "The water is frozen, so stones slide and skip." },
 } as const;
 
 export function pickText(text: ActivityLocalizedText, locale: ConsoleLocale | undefined): string {
@@ -103,12 +101,12 @@ export function formatSkipCount(count: number, locale: ConsoleLocale | undefined
   if (locale === "en") {
     return count === 1 ? "1 skip" : `${count} skips`;
   }
-  return `${count}회`;
+  return `${count}번`;
 }
 
 export function formatLiveBounce(count: number, locale: ConsoleLocale | undefined): string {
   if (locale === "en") {
     return count === 1 ? "1 skip!" : `${count} skips!`;
   }
-  return `${count}회!`;
+  return `${count}번!`;
 }

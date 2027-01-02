@@ -6004,16 +6004,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
   justify-content: center;
 }
 
-.the-world-activity-seat-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  max-width: 100%;
-  pointer-events: auto;
-}
-
 /* 하늘 조망(M) 마을→마을 드래그 합동 연락 조준선 SVG */
 .the-world-overview-drag-svg {
   position: absolute;
@@ -16121,7 +16111,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
   .the-world-district-card,
   .the-world-overview-banner,
   .the-world-campfire-banner,
-  .the-world-activity-seat-actions,
   .the-world-quick-menu,
   .the-world-companion-pill,
   .the-world-sky-hover-card,
