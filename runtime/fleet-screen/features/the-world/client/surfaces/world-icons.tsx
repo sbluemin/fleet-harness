@@ -55,6 +55,7 @@ export type WorldIconName =
   | "camera"
   | "flag"
   | "sparkle"
+  | "bobber"
   | "warRoom"
   | "weather"
   | "rain"
@@ -441,6 +442,13 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
     <>
       <path d="M12 3.2l2.1 5.9 5.9 2.1-5.9 2.1L12 19.2l-2.1-5.9L4 11.2l5.9-2.1L12 3.2Z" fill="currentColor" fillOpacity="0.28" />
       <path d="M18.6 4.4v2.6M17.3 5.7h2.6M5.4 16.8v2.2M4.3 17.9h2.2" />
+    </>
+  ),
+  bobber: () => (
+    <>
+      <path d="M12 2.4v4.2M12 17.4v3.8" />
+      <circle cx="12" cy="12" r="5.4" />
+      <path d="M6.6 12h10.8a5.4 5.4 0 0 1-10.8 0Z" fill="currentColor" fillOpacity="0.45" />
     </>
   ),
   warRoom: () => (
