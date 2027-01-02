@@ -1,21 +1,25 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
+import { formatCommodoreStatusLabel, resolveCommodoreStatusFromActor, type CommodoreStatusKind } from "../../shared/commodore-status-projection.js";
 import type { WorldActorSpec, WorldDistrictSpec, WorldVillageSpec } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictSelect, playFlagPlant, playSend } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
-import { resolveVillageAuraState } from "../village-aura-state.js";
 import {
   pushActorSpeech,
+  resolveWorldActorEffectiveHat,
   setOperationFlag,
   useOperationFlag,
   type WorldOperationFlag,
   type WorldOperationFlagDeployInput,
   type WorldSkyQuickMenu,
 } from "../world-store.js";
+import { KitButton, KitCount, KitField, KitStatus, type KitStatusKind } from "./kit/world-kit.js";
+import "./moves/moves.css";
 import { WorldIcon } from "./world-icons.js";
 
 export type { WorldOperationFlagDeployInput };
@@ -58,20 +62,40 @@ function clampPosition(x: number, y: number, width: number, height: number): { r
   return { left, top };
 }
 
-function resolveStatusDotClass(village: WorldVillageSpec, actor: WorldActorSpec | null): string {
-  const aura = resolveVillageAuraState(village, actor ? [actor] : undefined);
-  if (aura === "error") return "is-error";
-  if (aura === "attention") return "is-attention";
-  if (aura === "working") return "is-working";
-  return "";
+const STATUS_KIND: Readonly<Record<CommodoreStatusKind, KitStatusKind>> = { error: "err", decision: "ask", running: "work", queued: "idle", idle: "idle" };
+
+/** 마을 주인의 얼굴, 이름, 가리킨 구역, 지금 하는 일. */
+function SkyHead({ village, district, actor, locale }: {
+  readonly village: WorldVillageSpec;
+  readonly district: WorldDistrictSpec | null;
+  readonly actor: WorldActorSpec | null;
+  readonly locale: ConsoleLocale | undefined;
+}) {
+  const status = actor ? resolveCommodoreStatusFromActor(actor) : null;
+  return (
+    <>
+      {actor ? (
+        <MongleAvatar
+          base={actor.baseId}
+          tone={actor.tone}
+          role={actor.role}
+          state={actor.state}
+          activity={actor.activity}
+          hat={resolveWorldActorEffectiveHat(actor, null)}
+          size={36}
+          label={actor.name}
+          decorative
+        />
+      ) : null}
+      <div className="twk-main">
+        <div className="twk-one"><b>{actor?.name ?? village.label}</b>{district ? <span className="twk-sub"> {district.label}</span> : null}</div>
+        {status ? <KitStatus kind={STATUS_KIND[status.kind]}>{formatCommodoreStatusLabel(status, locale, { includeStep: false })}</KitStatus> : null}
+      </div>
+    </>
+  );
 }
 
-/**
- * 하늘 비행(`overviewMode`) 전용 스카이 커맨드 UI.
- *
- * - 공중 호버 스캔 카드(`.the-world-sky-hover-card`): 마우스 근접 미니 상태 카드
- * - 공중 우클릭 퀵 커맨드 팝오버(`.the-world-sky-cmd-popover`): 인라인 1줄 지시 · 질문 바로 답하기 · 유성 착지 · 작전 수첩 열기
- */
+/** 별빛 비행 중 마을에 커서를 올리면 나오는 카드와, 오른쪽 버튼으로 여는 명령. */
 export const WorldSkyCommand = memo(function WorldSkyCommand({
   overviewMode,
   hoverTarget,
@@ -146,11 +170,11 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
     : null;
 
   const hoverPos = hoverTarget && !quickMenu
-    ? clampPosition(hoverTarget.x + 18, hoverTarget.y + 18, 280, 138)
+    ? clampPosition(hoverTarget.x + 18, hoverTarget.y + 18, 280, 132)
     : null;
 
   const menuPos = quickMenu && menuVillage
-    ? clampPosition(quickMenu.x + 8, quickMenu.y + 8, 320, 250)
+    ? clampPosition(quickMenu.x + 8, quickMenu.y + 8, 320, 290)
     : null;
 
   const handleSubmitOrder = async (event: React.FormEvent) => {
@@ -179,268 +203,180 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
     }
   };
 
+  // 글칸에서는 월드 단축키가 돌지 않게 막고, 조합 중인 Enter와 Esc는 글자판에 맡긴다.
+  const holdKeys = (onEscape: () => void) => (event: KeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    if (event.key === "Enter" && composing) event.preventDefault();
+    if (event.key === "Escape" && !composing) {
+      event.preventDefault();
+      onEscape();
+    }
+  };
+  const menuActorId = menuActor?.id ?? quickMenu?.actorId ?? "";
+  const menuName = menuActor?.name ?? menuVillage?.label ?? "";
+  const flagHere = activeOperationFlag && menuVillage
+    ? menuDistrict ? activeOperationFlag.districtId === menuDistrict.id : activeOperationFlag.villageId === menuVillage.id
+    : false;
+
+  const handleDeployFlag = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!quickMenu || !menuVillage || sending) return;
+    const directive = flagDirective.trim();
+    if (!directive) return;
+    const payload: WorldOperationFlagDeployInput = {
+      villageId: menuVillage.id,
+      districtId: menuDistrict?.id,
+      commodoreId: quickMenu.commodoreId,
+      commodoreName: menuName,
+      label: menuDistrict?.label ?? menuVillage.label,
+      directive,
+      x: menuDistrict ? menuDistrict.x : menuVillage.x,
+      z: menuDistrict ? menuDistrict.z : menuVillage.z,
+    };
+    playFlagPlant();
+    if (onDeployOperationFlag) {
+      onDeployOperationFlag(payload);
+    } else {
+      setOperationFlag({ ...payload, id: `opflag:${Date.now()}`, createdAt: Date.now() });
+      void deps.sendMessageToCommodore(quickMenu.commodoreId, directive);
+    }
+    setFlagDirective("");
+    setFlagFormOpen(false);
+    onCloseQuickMenu();
+  };
+
   return (
     <>
       {hoverTarget && hoverPos ? (
-        <div
-          className="the-world-sky-hover-card"
-          style={{ left: `${hoverPos.left}px`, top: `${hoverPos.top}px` }}
-          aria-hidden="true"
-        >
-          <div className="the-world-sky-hover-head">
-            <div className="the-world-sky-hover-title">
-              <span className={`the-world-sky-hover-dot ${resolveStatusDotClass(hoverTarget.village, hoverTarget.actor)}`} />
-              <span className="the-world-sky-hover-name">{hoverTarget.actor?.name ?? hoverTarget.village.label}</span>
-            </div>
-            <span className="the-world-sky-hover-sub">
-              {hoverTarget.district
-                ? hoverTarget.district.label
-                : t("theWorld.tier.badge", { tier: hoverTarget.village.overallTier })}
-            </span>
+        <div className="twk twk-pop twk-moves-sky is-hover twk-in" style={hoverPos} data-testid="world-sky-hover" aria-hidden="true">
+          <div className="twk-moves-sky-head">
+            <SkyHead village={hoverTarget.village} district={hoverTarget.district} actor={hoverTarget.actor} locale={locale} />
           </div>
-
-          <div className="the-world-sky-hover-chips">
-            <span className="the-world-sky-hover-chip">
-              <WorldIcon name="questMap" size={11} tone="cerulean" />
-              <span>{t("theWorld.skyCmd.openGoals", { count: hoverTarget.village.activeObjectiveCount })}</span>
-            </span>
-            {hoverTarget.village.openAsksCount > 0 ? (
-              <span className="the-world-sky-hover-chip is-urgent">
-                <WorldIcon name="bell" size={11} tone="amber" />
-                <span>{t("theWorld.skyCmd.pendingAsks", { count: hoverTarget.village.openAsksCount })}</span>
-              </span>
-            ) : null}
+          <div className="twk-moves-sky-facts">
+            <span>{t("theWorld.skyCmd.openGoals", { count: hoverTarget.village.activeObjectiveCount })}</span>
+            {hoverTarget.village.openAsksCount > 0 ? <span>{t("theWorld.skyCmd.pendingAsks", { count: hoverTarget.village.openAsksCount })}</span> : null}
           </div>
-
-          <div className="the-world-sky-hover-hint">
-            {t("theWorld.skyCmd.rightClickHint")}
-          </div>
+          <span className="twk-dim">{t("theWorld.skyCmd.rightClickHint")}</span>
         </div>
       ) : null}
 
       {quickMenu && menuVillage && menuPos ? (
         <section
           ref={popoverRef}
-          className="the-world-sky-cmd-popover"
-          style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }}
+          className="twk twk-pop twk-moves-sky is-menu twk-in"
+          style={menuPos}
           role="dialog"
           aria-label={t("theWorld.skyCmd.title")}
+          data-testid="world-sky-command"
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
         >
-          <header className="the-world-sky-cmd-head">
-            <div className="the-world-sky-cmd-identity">
-              <span className="the-world-sky-cmd-kicker">{t("theWorld.skyCmd.title")}</span>
-              <span className="the-world-sky-cmd-who">
-                {menuActor?.name ?? menuVillage.label}
-                {menuDistrict ? ` · ${menuDistrict.label}` : ""}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="the-world-sky-cmd-close"
-              aria-label={t("theWorld.panel.closeAria")}
-              onClick={onCloseQuickMenu}
-            >
-              <WorldIcon name="close" size={13} />
-            </button>
+          <header className="twk-moves-sky-head">
+            <SkyHead village={menuVillage} district={menuDistrict} actor={menuActor} locale={locale} />
+            <KitButton icon="close" label={t("theWorld.panel.closeAria")} onClick={onCloseQuickMenu} />
           </header>
 
-          <div className="the-world-sky-cmd-stats">
-            <span className="the-world-sky-hover-chip">
-              <WorldIcon name="questMap" size={11} tone="cerulean" />
-              <span>{t("theWorld.skyCmd.openGoals", { count: menuVillage.activeObjectiveCount })}</span>
-            </span>
-            {menuVillage.openAsksCount > 0 ? (
-              <span className="the-world-sky-hover-chip is-urgent">
-                <WorldIcon name="bell" size={11} tone="amber" />
-                <span>{t("theWorld.skyCmd.pendingAsks", { count: menuVillage.openAsksCount })}</span>
-              </span>
-            ) : null}
-          </div>
-
-          <form className="the-world-sky-cmd-form" onSubmit={(e) => void handleSubmitOrder(e)}>
-            <input
+          <form className="twk-moves-sky-form" onSubmit={(e) => void handleSubmitOrder(e)}>
+            <KitField
               ref={inputRef}
-              type="text"
-              className="the-world-sky-cmd-input"
+              icon={null}
               value={draft}
               disabled={sending}
-              placeholder={t("theWorld.skyCmd.quickOrderPlaceholder", { name: menuActor?.name ?? menuVillage.label })}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
-                  e.preventDefault();
-                  return;
-                }
-                if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                  e.preventDefault();
-                  onCloseQuickMenu();
-                }
-              }}
-              onChange={(e) => setDraft(e.target.value)}
+              label={t("theWorld.skyCmd.quickOrderPlaceholder", { name: menuName })}
+              onKeyDown={holdKeys(onCloseQuickMenu)}
+              onChange={setDraft}
             />
-            <button
-              type="submit"
-              className="the-world-sky-cmd-send"
-              disabled={sending || draft.trim().length === 0}
-            >
-              {t("theWorld.skyCmd.sendOrder")}
-            </button>
+            <KitButton type="submit" tone="pri" style={{ height: 36 }} disabled={sending || draft.trim().length === 0}>{t("theWorld.skyCmd.sendOrder")}</KitButton>
           </form>
 
-          <div className="the-world-sky-cmd-actions">
+          <div className="twk-moves-sky-rows">
             {menuVillage.openAsksCount > 0 ? (
               <button
                 type="button"
-                className="the-world-sky-cmd-btn is-ask"
+                className="twk-row"
                 onClick={() => {
                   playDistrictSelect();
-                  const targetActorId = menuActor?.id ?? quickMenu.actorId;
                   onCloseQuickMenu();
-                  onAnswerAsk(targetActorId);
+                  onAnswerAsk(menuActorId);
                 }}
               >
-                <WorldIcon name="question" size={13} tone="amber" />
-                <span>{t("theWorld.skyCmd.answerAsk")}</span>
+                <WorldIcon name="question" size={16} />
+                <span className="twk-main">{t("theWorld.skyCmd.answerAsk")}</span>
+                <KitCount>{menuVillage.openAsksCount}</KitCount>
               </button>
             ) : null}
-
             <button
               type="button"
-              className="the-world-sky-cmd-btn is-dive"
+              className="twk-row"
               onClick={() => {
-                const landX = menuDistrict
-                  ? menuDistrict.x
-                  : menuVillage.x + Math.cos(menuVillage.gateAngle) * Math.max(2.0, menuVillage.radius * 0.45);
-                const landZ = menuDistrict
-                  ? menuDistrict.z
-                  : menuVillage.z + Math.sin(menuVillage.gateAngle) * Math.max(2.0, menuVillage.radius * 0.45);
-                const label = menuDistrict?.label ?? menuVillage.label;
+                const gate = Math.max(2.0, menuVillage.radius * 0.45);
+                const landX = menuDistrict ? menuDistrict.x : menuVillage.x + Math.cos(menuVillage.gateAngle) * gate;
+                const landZ = menuDistrict ? menuDistrict.z : menuVillage.z + Math.sin(menuVillage.gateAngle) * gate;
                 onCloseQuickMenu();
-                onDiveToTarget(landX, landZ, label);
+                onDiveToTarget(landX, landZ, menuDistrict?.label ?? menuVillage.label);
               }}
             >
-              <WorldIcon name="sparkle" size={13} tone="amber" />
-              <span>{t("theWorld.skyCmd.diveHere")}</span>
+              <WorldIcon name="sparkle" size={16} />
+              <span className="twk-main">{t("theWorld.skyCmd.diveHere")}</span>
             </button>
-
             <button
               type="button"
-              className="the-world-sky-cmd-btn is-notebook"
+              className="twk-row"
               onClick={() => {
                 playDistrictSelect();
-                const targetActorId = menuActor?.id ?? quickMenu.actorId;
                 onCloseQuickMenu();
-                onOpenNotebook(targetActorId);
+                onOpenNotebook(menuActorId);
               }}
             >
-              <WorldIcon name="chat" size={13} tone="cerulean" />
-              <span>{t("theWorld.skyCmd.openNotebook")}</span>
+              <WorldIcon name="chat" size={16} />
+              <span className="twk-main">{t("theWorld.skyCmd.openNotebook")}</span>
             </button>
-
-            {activeOperationFlag
-              && (menuDistrict
-                ? activeOperationFlag.districtId === menuDistrict.id
-                : activeOperationFlag.villageId === menuVillage.id) ? (
+            {flagHere ? (
               <button
                 type="button"
-                className="the-world-sky-cmd-btn is-opflag-clear"
+                className="twk-row"
                 onClick={() => {
                   playDistrictSelect();
-                  if (onClearOperationFlag) {
-                    onClearOperationFlag();
-                  } else {
-                    setOperationFlag(null);
-                  }
+                  if (onClearOperationFlag) onClearOperationFlag();
+                  else setOperationFlag(null);
                   onCloseQuickMenu();
                 }}
               >
-                <WorldIcon name="flag" size={13} tone="rose" />
-                <span>{t("theWorld.skyCmd.clearFlag")}</span>
+                <WorldIcon name="flag" size={16} />
+                <span className="twk-main">{t("theWorld.skyCmd.clearFlag")}</span>
               </button>
             ) : (
               <button
                 type="button"
-                className={`the-world-sky-cmd-btn is-opflag${flagFormOpen ? " is-active" : ""}`}
+                className={`twk-row${flagFormOpen ? " is-open" : ""}`}
+                aria-expanded={flagFormOpen}
+                data-testid="world-sky-flag"
                 onClick={() => {
                   playDistrictSelect();
-                  if (!flagFormOpen && !flagDirective && draft.trim()) {
-                    setFlagDirective(draft.trim());
-                  }
+                  if (!flagFormOpen && !flagDirective && draft.trim()) setFlagDirective(draft.trim());
                   setFlagFormOpen((prev) => !prev);
                 }}
               >
-                <WorldIcon name="flag" size={13} tone="amber" />
-                <span>{t("theWorld.skyCmd.plantFlagOrder")}</span>
+                <WorldIcon name="flag" size={16} />
+                <span className="twk-main">{t("theWorld.skyCmd.plantFlagOrder")}</span>
+                <WorldIcon name={flagFormOpen ? "chevronUp" : "chevronDown"} size={14} />
               </button>
             )}
           </div>
 
           {flagFormOpen ? (
-            <form
-              className="the-world-opflag-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!menuVillage || sending) return;
-                const directive = flagDirective.trim();
-                if (!directive) return;
-                const targetX = menuDistrict ? menuDistrict.x : menuVillage.x;
-                const targetZ = menuDistrict ? menuDistrict.z : menuVillage.z;
-                const targetLabel = menuDistrict?.label ?? menuVillage.label;
-                const commodoreName = menuActor?.name ?? menuVillage.label;
-                const payload: WorldOperationFlagDeployInput = {
-                  villageId: menuVillage.id,
-                  districtId: menuDistrict?.id,
-                  commodoreId: quickMenu.commodoreId,
-                  commodoreName,
-                  label: targetLabel,
-                  directive,
-                  x: targetX,
-                  z: targetZ,
-                };
-                playFlagPlant();
-                if (onDeployOperationFlag) {
-                  onDeployOperationFlag(payload);
-                } else {
-                  setOperationFlag({
-                    ...payload,
-                    id: `opflag:${Date.now()}`,
-                    createdAt: Date.now(),
-                  });
-                  void deps.sendMessageToCommodore(quickMenu.commodoreId, directive);
-                }
-                setFlagDirective("");
-                setFlagFormOpen(false);
-                onCloseQuickMenu();
-              }}
-            >
-              <input
+            <form className="twk-moves-sky-form" data-testid="world-sky-flag-form" onSubmit={handleDeployFlag}>
+              <KitField
                 ref={flagInputRef}
-                type="text"
-                className="the-world-sky-cmd-input"
+                icon={null}
                 value={flagDirective}
                 maxLength={240}
-                placeholder={t("theWorld.skyCmd.flagPlaceholder")}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
-                    e.preventDefault();
-                    return;
-                  }
-                  if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                    setFlagFormOpen(false);
-                  }
-                }}
-                onChange={(e) => setFlagDirective(e.target.value)}
+                label={t("theWorld.skyCmd.flagPlaceholder")}
+                onKeyDown={holdKeys(() => setFlagFormOpen(false))}
+                onChange={setFlagDirective}
               />
-              <button
-                type="submit"
-                className="the-world-sky-cmd-send"
-                disabled={flagDirective.trim().length === 0}
-              >
-                {t("theWorld.skyCmd.flagDeploy")}
-              </button>
+              <KitButton type="submit" tone="soft" style={{ height: 36 }} disabled={flagDirective.trim().length === 0}>{t("theWorld.skyCmd.flagDeploy")}</KitButton>
             </form>
           ) : null}
         </section>
