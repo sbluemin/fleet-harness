@@ -679,6 +679,19 @@
   --world-night-kit-veil: rgba(8, 14, 48, 0.34);
   --world-night-kit-window: rgba(23, 32, 82, 0.92);
 
+  /* 더 월드에 드나드는 화면의 하늘(`portal-entry.css`). 월드 본체보다 먼저 뜨므로 `world-kit.css` 없이 쓴다. */
+  --world-day-entry-sky: linear-gradient(#4f8df7, #a9d2ff 70%, #e6f4ff);
+  --world-day-entry-ink: #0f2350;
+  --world-day-entry-cloud: rgba(255, 255, 255, 0.75);
+  --world-sunset-entry-sky: linear-gradient(#6b3f8f, #e2739a 55%, #ffc38f);
+  --world-sunset-entry-ink: rgb(255 255 255);
+  --world-sunset-entry-cloud: rgba(255, 224, 196, 0.55);
+  --world-night-entry-sky: linear-gradient(#0c1440, #2a3c86 65%, #5a6fc0);
+  --world-night-entry-ink: rgb(255 255 255);
+  --world-entry-star: #e8efff;
+  --world-entry-rain: rgba(104, 128, 158, 0.55);
+  --world-entry-snow: rgba(226, 238, 250, 0.3);
+
   /* `--twk-*`는 지금 시간대의 값이다. 여기 밤 값은 `world-kit.css`가 시간대를 고르기 전의 기본이다. */
   --twk-ink: var(--world-night-kit-ink);
   --twk-ink2: var(--world-night-kit-ink2);

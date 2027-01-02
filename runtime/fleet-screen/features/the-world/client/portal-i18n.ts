@@ -30,6 +30,9 @@ export type TheWorldPortalKey =
   | "stage.errorTitle"
   | "stage.errorSub"
   | "stage.retry"
+  | "stage.retryEco"
+  | "stage.pausedTitle"
+  | "stage.pausedSub"
   | "assets.errorTitle"
   | `assets.${WorldAssetsProblem}`;
 
@@ -45,19 +48,22 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.restTitle": "Close The World completely",
   "portal.restAria": "Close The World completely",
   "portal.continueInVillage": "Continue chat in this village",
-  "stage.loadingTitle": "Heading to Starlight Meadow",
+  "stage.loadingTitle": "On the way to Starlight Meadow",
   "stage.loadingLong": "Taking a little longer",
   "stage.downloading": "Downloading The World",
-  "stage.returnConsole": "Return to Console",
+  "stage.returnConsole": "Back to Console",
   "stage.errorTitle": "Could not open The World",
-  "stage.errorSub": "Try again or return to Console.",
-  "stage.retry": "Retry",
+  "stage.errorSub": "It stopped while getting the graphics ready.\nIf opening it again does not help, try lower graphics.",
+  "stage.retry": "Open again",
+  "stage.retryEco": "Open with lower graphics",
+  "stage.pausedTitle": "The World has paused",
+  "stage.pausedSub": "The graphics stopped for a moment.\nIt carries on by itself, or you can open it again.",
   "assets.errorTitle": "Could not download The World",
-  "assets.offline": "Check your internet connection and retry. Chat and Flow keep working.",
-  "assets.storage": "This computer could not save the files. Check its free space and retry.",
-  "assets.release": "The files are not available right now. Retry in a little while.",
-  "assets.outdated": "Update the Console on this computer to enter The World.",
-  "assets.unknown": "The Console did not answer. Retry in a little while.",
+  "assets.offline": "The files did not arrive because there is no internet.\nCheck your connection and open it again.",
+  "assets.storage": "This computer could not save the files.\nCheck its free space and open it again.",
+  "assets.release": "The files are not available right now.\nOpen it again in a little while.",
+  "assets.outdated": "The Console on this computer is too old for The World.\nUpdate it and open it again.",
+  "assets.unknown": "The Console did not answer.\nOpen it again in a little while.",
 };
 
 const KO: Readonly<Record<TheWorldPortalKey, string>> = {
@@ -72,19 +78,22 @@ const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.restTitle": "월드 완전히 닫기",
   "portal.restAria": "월드 완전히 닫기",
   "portal.continueInVillage": "이 마을에서 대화 이어가기",
-  "stage.loadingTitle": "별빛 초원으로 가고 있어요",
+  "stage.loadingTitle": "별빛 초원으로 가는 중",
   "stage.loadingLong": "조금 더 걸리고 있어요",
-  "stage.downloading": "더 월드를 내려받고 있어요",
+  "stage.downloading": "더 월드를 내려받는 중",
   "stage.returnConsole": "콘솔로 돌아가기",
   "stage.errorTitle": "더 월드를 열지 못했어요",
-  "stage.errorSub": "다시 시도하거나 콘솔로 돌아가세요.",
-  "stage.retry": "다시 시도",
+  "stage.errorSub": "그래픽을 준비하다 멈췄어요.\n다시 열어도 안 되면 그래픽을 낮춰 보세요.",
+  "stage.retry": "다시 열기",
+  "stage.retryEco": "그래픽 낮춰서 열기",
+  "stage.pausedTitle": "더 월드가 잠시 멈췄어요",
+  "stage.pausedSub": "그래픽이 잠깐 끊겼어요.\n기다리면 저절로 이어지고, 바로 다시 열 수도 있어요.",
   "assets.errorTitle": "더 월드를 내려받지 못했어요",
-  "assets.offline": "인터넷 연결을 확인하고 다시 시도해 주세요. 채팅과 플로우는 그대로 쓸 수 있어요.",
-  "assets.storage": "이 컴퓨터에 파일을 저장하지 못했어요. 남은 공간을 확인하고 다시 시도해 주세요.",
-  "assets.release": "지금은 파일을 받을 수 없어요. 잠시 뒤 다시 시도해 주세요.",
-  "assets.outdated": "이 컴퓨터의 콘솔을 업데이트하면 들어갈 수 있어요.",
-  "assets.unknown": "콘솔이 응답하지 않았어요. 잠시 뒤 다시 시도해 주세요.",
+  "assets.offline": "인터넷이 끊겨 파일을 받지 못했어요.\n연결을 확인하고 다시 열어 주세요.",
+  "assets.storage": "이 컴퓨터에 파일을 저장하지 못했어요.\n남은 공간을 확인하고 다시 열어 주세요.",
+  "assets.release": "지금은 파일을 받을 수 없어요.\n잠시 뒤 다시 열어 주세요.",
+  "assets.outdated": "이 컴퓨터의 콘솔이 오래되어 들어갈 수 없어요.\n콘솔을 업데이트하고 다시 열어 주세요.",
+  "assets.unknown": "콘솔이 응답하지 않았어요.\n잠시 뒤 다시 열어 주세요.",
 };
 
 export function getPortalT(locale: ConsoleLocale | undefined): (key: TheWorldPortalKey) => string {

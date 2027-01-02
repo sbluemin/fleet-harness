@@ -72,7 +72,7 @@ import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
-import { WorldPondCard } from "./world-stage.js";
+import { WorldPondCard } from "./moves/fishing.js";
 import { WorldWarRoom } from "./world-war-room.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -594,18 +594,18 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         ));
       });
       flushRaf();
-      const orderInput = mountNode!.querySelector<HTMLInputElement>(".the-world-sky-cmd-input")!;
+      const orderInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-sky-command"] input')!;
       expect(document.activeElement).toBe(orderInput);
 
-      const flagToggle = mountNode!.querySelector<HTMLButtonElement>(".the-world-sky-cmd-btn.is-opflag")!;
+      const flagToggle = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-sky-flag"]')!;
       act(() => { flagToggle.click(); });
       flushRaf();
-      const flagInput = mountNode!.querySelector<HTMLInputElement>(".the-world-opflag-form input")!;
+      const flagInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-sky-flag-form"] input')!;
       expect(flagInput).not.toBeNull();
       expect(document.activeElement).toBe(flagInput);
 
       pressKey(flagInput, "Escape");
-      expect(mountNode!.querySelector(".the-world-opflag-form")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-sky-flag-form"]')).toBeNull();
       expect(onSkyClose).toHaveBeenCalledTimes(0);
 
       pressKey(document, "Escape");
@@ -998,37 +998,37 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<PondHarness />)); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       expect(mountNode!.querySelector(".the-world-pond-banner")).toBeNull();
       pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(1);
 
       // Clicking the pond card leave button closes pond view.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
-      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>(".the-world-pond-card-actions button")[1]!;
+      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>('[data-testid="world-pond-card"] button')[1]!;
       act(() => { leaveBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(2);
 
       // Reopen + external modal stacked -> 2x Escape closes top-down.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
 
       // Reopen + dismissAllLayers() closes pond card.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
     });
 
     it(`closes representative TheWorld surfaces on dismissAllLayers and preserves 1-layer/2-layer Escape LIFO (${mode})`, () => {

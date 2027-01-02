@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 
@@ -42,7 +42,6 @@ import {
   openTrophyHall,
   openWarRoom,
   resetWorldProgressData,
-  setCinemaPickerOpen,
   setDebugPopoverOpen,
   setToolsMenuOpen,
   setWeatherMode,
@@ -51,9 +50,7 @@ import {
   setWorldTimeMode,
   toggleAuroraEnabled,
   toggleBgm,
-  toggleCinemaActiveOnly,
   toggleCinemaMode,
-  toggleCinemaPickerOpen,
   toggleEmoteWheel,
   toggleFocusTimer,
   toggleGazette,
@@ -112,42 +109,6 @@ export interface WorldWarpOptions {
   readonly interactTarget?: WorldLandmarkInteractTarget | undefined;
 }
 
-export interface WorldFlightRingGuideProps {
-  readonly containerRef: RefObject<HTMLDivElement | null>;
-  readonly chevronRef: RefObject<HTMLSpanElement | null>;
-  readonly distRef: RefObject<HTMLSpanElement | null>;
-  readonly altRef?: RefObject<HTMLSpanElement | null> | undefined;
-  readonly locale: ConsoleLocale | undefined;
-}
-
-/**
- * 별빛 비행 중 화면 가장자리에 표시되는 다음 황금 별빛 링 방향·거리 가이드.
- * Wave 2 `world-stage.tsx`에서 `ringGuideElRef` / `ringGuideChevronRef` / `ringGuideDistRef` / `ringGuideAltRef`를 연결해 사용한다.
- */
-export const WorldFlightRingGuide = memo(function WorldFlightRingGuide({
-  containerRef,
-  chevronRef,
-  distRef,
-  altRef,
-  locale,
-}: WorldFlightRingGuideProps) {
-  const t = getWorldT(locale);
-  return (
-    <div
-      ref={containerRef}
-      className="the-world-ring-guide-arrow"
-      data-visible="false"
-      aria-hidden="true"
-    >
-      <span ref={chevronRef} className="the-world-ring-guide-chevron">➤</span>
-      <WorldIcon name="sparkle" size={12} tone="amber" />
-      <span className="the-world-ring-guide-label">{t("theWorld.flight.ringGuideLabel")}</span>
-      <span ref={distRef} className="the-world-ring-guide-dist">0m</span>
-      {altRef ? <span ref={altRef} className="the-world-ring-guide-alt" style={{ display: "none" }} /> : null}
-    </div>
-  );
-});
-
 export interface WorldHudProps {
   readonly snapshot: WorldSnapshot;
   readonly locale: ConsoleLocale | undefined;
@@ -197,11 +158,6 @@ export interface WorldHudProps {
   readonly controlsGuideOpen?: boolean | undefined;
   readonly onOpenGazette?: (() => void) | undefined;
   readonly onToggleCinemaMode?: (() => void) | undefined;
-  readonly onStepCinemaSpotlight?: ((delta: -1 | 1) => void) | undefined;
-  readonly onToggleCinemaPaused?: (() => void) | undefined;
-  readonly onToggleCinemaActiveOnly?: (() => void) | undefined;
-  readonly onSelectCinemaSpotlight?: ((key: string) => void) | undefined;
-  readonly onChatCinemaSpotlight?: ((actorId: string) => void) | undefined;
   readonly onToggleBgm?: (() => void) | undefined;
   readonly unreadMailCount?: number | undefined;
   readonly pendingMailCount?: number | undefined;
@@ -269,11 +225,6 @@ export const WorldHud = memo(function WorldHud({
   controlsGuideOpen = false,
   onOpenGazette,
   onToggleCinemaMode,
-  onStepCinemaSpotlight,
-  onToggleCinemaPaused,
-  onToggleCinemaActiveOnly,
-  onSelectCinemaSpotlight,
-  onChatCinemaSpotlight,
   onToggleBgm,
   unreadMailCount = 0,
   pendingMailCount,
@@ -291,19 +242,6 @@ export const WorldHud = memo(function WorldHud({
   const [dangerOpen, setDangerOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const hudTopRef = useRef<HTMLDivElement | null>(null);
-  const cinemaPillRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!store.cinemaPickerOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (cinemaPillRef.current && event.target instanceof Node && cinemaPillRef.current.contains(event.target)) {
-        return;
-      }
-      setCinemaPickerOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [store.cinemaPickerOpen]);
   const workingCycleIdxRef = useRef(0);
   const t = getWorldT(locale);
 
@@ -1597,264 +1535,6 @@ export const WorldHud = memo(function WorldHud({
           </section>
         ) : null}
       </div>
-
-      {/* 관전 / 작업 동반자 모드 하단 중앙 디렉터 컨트롤 필 */}
-      {store.cinemaMode ? (() => {
-        const spotlightLabel = store.cinemaSpotlight || t("theWorld.cinema.defaultSpotlight");
-        const canStep = store.cinemaSpotlightTotal > 1 && Boolean(onStepCinemaSpotlight);
-        const canPick = store.cinemaStops.length > 0 && Boolean(onSelectCinemaSpotlight);
-        const activeFilterDisabled = store.cinemaActiveCount === 0 && !store.cinemaActiveOnly;
-        const activeFilterAria = activeFilterDisabled
-          ? t("theWorld.cinema.activeOnlyEmptyAria")
-          : t("theWorld.cinema.activeOnlyAria");
-        const pauseAria = store.cinemaPaused
-          ? t("theWorld.cinema.resumeAria")
-          : t("theWorld.cinema.pauseAria");
-        const statusLabelFor = (status: "attention" | "working" | "idle" | "landmark"): string => {
-          switch (status) {
-            case "attention":
-              return t("theWorld.cinema.statusAttention");
-            case "working":
-              return t("theWorld.cinema.statusWorking");
-            case "landmark":
-              return t("theWorld.cinema.statusLandmark");
-            default:
-              return t("theWorld.cinema.statusIdle");
-          }
-        };
-        return (
-          <div
-            ref={cinemaPillRef}
-            className="the-world-cinema-pill"
-            role="region"
-            aria-label={t("theWorld.cinema.badge")}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {store.cinemaPickerOpen && canPick ? (
-              <div
-                className="the-world-cinema-picker"
-                role="listbox"
-                aria-label={t("theWorld.cinema.pickerAria")}
-                onPointerDown={(e) => e.stopPropagation()}
-                onWheel={(e) => e.stopPropagation()}
-              >
-                <div className="the-world-cinema-picker-head">
-                  <span className="the-world-cinema-picker-title">{t("theWorld.cinema.pickerTitle")}</span>
-                  <span className="the-world-cinema-picker-meta">
-                    {store.cinemaSpotlightIndex + 1}/{store.cinemaStops.length}
-                  </span>
-                </div>
-                <div className="the-world-cinema-picker-list">
-                  {store.cinemaStops.map((stop, idx) => {
-                    const isCurrent = idx === store.cinemaSpotlightIndex;
-                    return (
-                      <button
-                        key={stop.key}
-                        type="button"
-                        role="option"
-                        aria-selected={isCurrent}
-                        className={`the-world-cinema-picker-item${isCurrent ? " is-current" : ""}`}
-                        onClick={(e) => {
-                          blurIfPointerClick(e);
-                          onSelectCinemaSpotlight?.(stop.key);
-                        }}
-                      >
-                        <span
-                          className={`the-world-cinema-picker-dot is-${stop.status}`}
-                          aria-hidden="true"
-                        />
-                        <span className="the-world-cinema-picker-name">{stop.label}</span>
-                        <span className={`the-world-cinema-picker-status is-${stop.status}`}>
-                          {statusLabelFor(stop.status)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
-
-            <span className="the-world-cinema-badge">
-              <span
-                className={`the-world-cinema-dot${store.cinemaPaused ? " is-paused" : ""}`}
-                aria-hidden="true"
-              />
-              <WorldIcon name="cinema" size={13} tone="amber" />
-              <span>{store.cinemaPaused ? t("theWorld.cinema.pausedTag") : t("theWorld.cinema.badge")}</span>
-            </span>
-
-            <div className="the-world-cinema-controls">
-              {canStep ? (
-                <button
-                  type="button"
-                  className="the-world-cinema-icon-btn"
-                  aria-label={t("theWorld.cinema.prevAria")}
-                  title={t("theWorld.cinema.prevAria")}
-                  onClick={(e) => {
-                    blurIfPointerClick(e);
-                    onStepCinemaSpotlight?.(-1);
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M7.5 2.5L4 6l3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-              ) : null}
-
-              {canPick ? (
-                <button
-                  type="button"
-                  className={`the-world-cinema-spotlight-btn${store.cinemaPickerOpen ? " is-open" : ""}`}
-                  aria-label={t("theWorld.cinema.pickerAria")}
-                  aria-haspopup="listbox"
-                  aria-expanded={store.cinemaPickerOpen}
-                  title={t("theWorld.cinema.pickerAria")}
-                  onClick={(e) => {
-                    blurIfPointerClick(e);
-                    playDistrictHover();
-                    toggleCinemaPickerOpen();
-                  }}
-                >
-                  <span className="the-world-cinema-spotlight" aria-live="polite">
-                    {spotlightLabel}
-                  </span>
-                  {store.cinemaSpotlightTotal > 1 ? (
-                    <span className="the-world-cinema-count">
-                      {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
-                    </span>
-                  ) : null}
-                  <svg
-                    className={`the-world-cinema-chevron${store.cinemaPickerOpen ? " is-open" : ""}`}
-                    width="10"
-                    height="10"
-                    viewBox="0 0 10 10"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <path d="M2.2 6.2L5 3.4l2.8 2.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-              ) : (
-                <div className="the-world-cinema-spotlight-wrap">
-                  <span className="the-world-cinema-spotlight" aria-live="polite">
-                    {spotlightLabel}
-                  </span>
-                  {store.cinemaSpotlightTotal > 1 ? (
-                    <span className="the-world-cinema-count">
-                      {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
-                    </span>
-                  ) : null}
-                </div>
-              )}
-
-              {canStep ? (
-                <button
-                  type="button"
-                  className="the-world-cinema-icon-btn"
-                  aria-label={t("theWorld.cinema.nextAria")}
-                  title={t("theWorld.cinema.nextAria")}
-                  onClick={(e) => {
-                    blurIfPointerClick(e);
-                    onStepCinemaSpotlight?.(1);
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M4.5 2.5L8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                className={`the-world-cinema-filter-btn${store.cinemaActiveOnly ? " is-active" : ""}`}
-                aria-label={activeFilterAria}
-                aria-pressed={store.cinemaActiveOnly}
-                title={activeFilterAria}
-                disabled={activeFilterDisabled}
-                onClick={(e) => {
-                  blurIfPointerClick(e);
-                  if (onToggleCinemaActiveOnly) onToggleCinemaActiveOnly();
-                  else toggleCinemaActiveOnly();
-                }}
-              >
-                <span className="the-world-cinema-filter-dot" aria-hidden="true" />
-                <span>{t("theWorld.cinema.activeOnly")}</span>
-                {store.cinemaActiveCount > 0 ? (
-                  <span className="the-world-cinema-filter-count">{store.cinemaActiveCount}</span>
-                ) : null}
-              </button>
-
-              {onToggleCinemaPaused ? (
-                <button
-                  type="button"
-                  className={`the-world-cinema-icon-btn${store.cinemaPaused ? " is-active" : ""}`}
-                  aria-label={pauseAria}
-                  aria-pressed={store.cinemaPaused}
-                  title={pauseAria}
-                  onClick={(e) => {
-                    blurIfPointerClick(e);
-                    onToggleCinemaPaused();
-                  }}
-                >
-                  {store.cinemaPaused ? (
-                    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                      <path d="M3.2 2.2l6.4 3.8-6.4 3.8V2.2z" />
-                    </svg>
-                  ) : (
-                    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                      <rect x="2.6" y="2.2" width="2.4" height="7.6" rx="0.7" />
-                      <rect x="7" y="2.2" width="2.4" height="7.6" rx="0.7" />
-                    </svg>
-                  )}
-                </button>
-              ) : null}
-            </div>
-
-            {store.cinemaSpotlightActorId && onChatCinemaSpotlight ? (
-              <button
-                type="button"
-                className="the-world-cinema-action-btn"
-                aria-label={t("theWorld.cinema.talkAria", { name: spotlightLabel })}
-                title={t("theWorld.cinema.talkAria", { name: spotlightLabel })}
-                onClick={() => onChatCinemaSpotlight(store.cinemaSpotlightActorId!)}
-              >
-                <WorldIcon name="chat" size={12} tone="cerulean" />
-                <span>{t("theWorld.cinema.talkBtn")}</span>
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              className={`the-world-cinema-icon-btn${store.bgmEnabled ? " is-active" : ""}`}
-              aria-label={t("theWorld.cinema.bgmAria")}
-              aria-pressed={store.bgmEnabled}
-              title={t("theWorld.cinema.bgmAria")}
-              onClick={() => {
-                if (onToggleBgm) onToggleBgm();
-                else toggleBgm();
-              }}
-            >
-              <WorldIcon name="music" size={13} tone={store.bgmEnabled ? "amber" : "inherit"} />
-            </button>
-
-            <span className="the-world-cinema-sep" aria-hidden="true" />
-
-            <button
-              type="button"
-              className="the-world-cinema-exit-btn"
-              aria-label={t("theWorld.cinema.exitAria")}
-              onClick={() => {
-                playDistrictSelect();
-                if (onToggleCinemaMode) onToggleCinemaMode();
-                else toggleCinemaMode();
-              }}
-            >
-              <span>{t("theWorld.cinema.exit")}</span>
-              <kbd className="the-world-keycap">Esc</kbd>
-            </button>
-          </div>
-        );
-      })() : null}
     </>
   );
 });

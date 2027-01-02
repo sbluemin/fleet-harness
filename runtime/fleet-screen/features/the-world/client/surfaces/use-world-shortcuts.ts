@@ -349,7 +349,7 @@ export function blurStrandedHudControl(rootEl: HTMLElement | null): void {
   }
   if (!rootEl?.contains(active)) return;
   if (
-    active.closest(".the-world-hud-top, .the-world-quick-bar, .the-world-minimap, .the-world-cinema-pill, .the-world-opflag-hud")
+    active.closest(".the-world-hud-top, .the-world-quick-bar, .the-world-minimap, .twk-moves-dock, .the-world-opflag-hud")
   ) {
     active.blur();
   }
