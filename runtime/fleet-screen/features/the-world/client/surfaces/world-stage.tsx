@@ -7938,6 +7938,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || roundtableMeetingOpen
               || anyModalOpen
               || store.cinemaMode
+              || (challenge.run !== null && !store.chatActive)
               || store.photoMode
               || store.standupOpen
               || pondViewOpen

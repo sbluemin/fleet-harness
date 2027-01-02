@@ -128,11 +128,12 @@ export function ChallengePicker({ sailingDay, activity, alternate, onAlternate, 
             <button type="button" key={value} role="radio" aria-checked={tier === value} disabled={locked} className="twk-acts-tier"
               data-rarity={WORLD_CHALLENGE_RARITY[value]} onClick={() => setTier(value)}
               onDoubleClick={() => { if (!missing) onStart(value); }}>
-              <span className={`twk-acts-no${done ? " is-clear" : ""}`} role="img" aria-label={tierName(value, locale)}>{value}</span>
+              <span className={`twk-acts-no${done ? " is-clear" : ""}`} role="img" aria-label={done ? `${tierName(value, locale)}, ${say(copy.cleared)}` : tierName(value, locale)}>{value}</span>
               <span>
                 {locked ? say(copy.locked) : say(spec.goal)}
-                {done && <small>{say(perfect >= value ? copy.flawlessDone : copy.cleared)}</small>}
-                {!locked && spec.perfect && perfect < value && <small>{say(copy.perfect)}: {say(spec.perfect)}</small>}
+                {locked ? null : spec.perfect && perfect < value
+                  ? <small>{say(copy.perfect)}: {say(spec.perfect)}</small>
+                  : done ? <small>{say(spec.perfect ? copy.flawlessDone : copy.cleared)}</small> : null}
               </span>
               <span className="twk-acts-loot" title={t(`theWorld.collection.${WORLD_CHALLENGE_RARITY[value]}`)}>{[...rewards.clear, ...rewards.perfect].map(art)}</span>
             </button>

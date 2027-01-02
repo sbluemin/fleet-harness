@@ -58,24 +58,28 @@ export function PlayCard({ locale, icon, name, label, line, tools, leave, onClos
 }
 
 /** 카드의 목록 한 줄. 끝낸 것은 체크로, 하는 일이 있으면 줄 전체가 버튼이다. */
-export function PlayRow({ done = false, art, name, note, end, on = false, onPress, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "name" | "onClick"> & {
+export function PlayRow({ done = false, art, name, sub, note, end, on = false, quiet = false, onPress, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "name" | "onClick"> & {
   readonly done?: boolean | undefined;
   /** 체크 자리에 설 그림. */
   readonly art?: ReactNode;
   readonly name: ReactNode;
+  /** 이름 아래의 작은 글. */
+  readonly sub?: ReactNode;
   readonly note?: ReactNode;
   readonly end?: ReactNode;
   readonly on?: boolean | undefined;
+  /** 아직 만나지 못한 것. 이름 대신 단서를 적는다. */
+  readonly quiet?: boolean | undefined;
   readonly onPress?: (() => void) | undefined;
 }) {
   const body = (
     <>
       {art ?? <span className="twk-acts-done" aria-hidden="true">{done ? <WorldIcon name="check" size={14} /> : null}</span>}
-      <b className="twk-acts-name">{name}</b>
+      <span className="twk-acts-name"><b>{name}</b>{sub ? <small>{sub}</small> : null}</span>
       {note !== undefined && note !== null ? <span className="twk-acts-note twk-dim">{note}</span> : null}
     </>
   );
-  if (!onPress) return <div className={`twk-row twk-acts-row is-still${on ? " is-at" : ""}`}>{body}{end}</div>;
+  if (!onPress) return <div className={`twk-row twk-acts-row is-still${on ? " is-at" : ""}${quiet ? " is-quiet" : ""}`}>{body}{end}</div>;
   if (!end) return <button type="button" {...rest} className={`twk-row twk-acts-row${on ? " is-on" : ""}`} onClick={onPress}>{body}</button>;
   return (
     <div className={`twk-row twk-acts-row${on ? " is-on" : ""}`}>
@@ -88,11 +92,24 @@ export function PlayRow({ done = false, art, name, note, end, on = false, onPres
 const PART = /\s·\s|,\s/;
 const KEY = /(?<![A-Za-z])(WASD|Shift|Space|Enter|Esc|[WASDEQ]|[←→↑↓])(?![A-Za-z])/;
 
+/** 끊어 쓴 자리로 나누되, 자판만 있는 조각은 뒤의 글에 붙인다(「A · D 방향」은 하나다). */
+function keyParts(text: string): string[] {
+  const parts: string[] = [];
+  let held = "";
+  for (const part of text.split(PART)) {
+    held = held ? `${held} ${part}` : part;
+    if (!held.split(KEY).some((piece, at) => at % 2 === 0 && piece.trim())) continue;
+    parts.push(held);
+    held = "";
+  }
+  return held ? [...parts, held] : parts;
+}
+
 /** 조작 안내 한 줄. 글 속의 자판 이름을 자판 모양으로 그리고, 끊어 쓴 자리는 여백으로 나눈다. */
 export function PlayKeys({ text, className }: { readonly text: string; readonly className?: string | undefined }) {
   return (
     <p className={`twk-acts-keys${className ? ` ${className}` : ""}`}>
-      {text.split(PART).map((part, index) => (
+      {keyParts(text).map((part, index) => (
         <span key={index}>
           {part.split(KEY).map((piece, at) => {
             if (at % 2) return <kbd key={at} className="twk-key">{piece}</kbd>;
@@ -114,7 +131,7 @@ export function PlayRideBar({ locale, rideId, text, onStop }: {
   readonly text: string;
   readonly onStop: () => void;
 }) {
-  const parts = text.split(PART);
+  const parts = keyParts(text);
   const keys = parts.filter((part) => KEY.test(part)).join();
   const [seen, setSeen] = useState("");
   useEffect(() => {

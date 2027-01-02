@@ -54,7 +54,7 @@
 .twk-acts-values:empty { display: none; }
 .twk-acts-value { display: inline-flex; flex: none; align-items: baseline; gap: 5px; white-space: nowrap; }
 .twk-acts-value > b { min-width: 1ch; font-size: var(--t-xl); line-height: 1; letter-spacing: -0.02em; }
-.twk-acts-value.is-time > b { min-width: 2.6em; }
+.twk-acts-value.is-time > b { min-width: 2.1em; }
 .twk-acts-value.is-time[data-urgent="true"] > b { color: var(--twk-err); }
 .twk-acts-perfect { display: inline-flex; align-items: center; gap: 4px; color: var(--twk-ask); font-weight: var(--weight-bold); white-space: nowrap; }
 .twk-acts-perfect[data-on="false"] { color: var(--twk-ink3); text-decoration: line-through; }
@@ -84,10 +84,6 @@
 .twk-acts-result.twk-in { animation-name: twk-acts-result; }
 @keyframes twk-acts-result { from { opacity: 0; transform: translate(-50%, -49%) scale(0.985); } }
 .twk-acts-result > * { flex: none; }
-.twk-acts-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; margin: 0; color: var(--twk-ink2); }
-.twk-acts-stats > div { display: flex; align-items: baseline; gap: 5px; }
-.twk-acts-stats :is(dt, dd) { margin: 0; }
-.twk-acts-stats dd { color: var(--twk-ink); font-weight: var(--weight-bold); }
 .twk-acts-prizes { display: grid; gap: 4px; width: 100%; margin-top: 12px; }
 .twk .twk-acts-prize { min-height: 72px; background: var(--twk-wash); text-align: left; animation: twk-in 400ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
 .twk-acts-prize .the-world-prop-art { flex: none; width: 60px; }

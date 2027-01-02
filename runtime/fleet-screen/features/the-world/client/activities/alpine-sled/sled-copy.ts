@@ -19,7 +19,6 @@ export const SLED_RIDE_BANNER_FALLBACK: ActivityLocalizedText = {
 
 export interface SledRouteCopy {
   readonly name: ActivityLocalizedText;
-  readonly tag: ActivityLocalizedText;
   readonly description: ActivityLocalizedText;
   readonly distanceLabel: ActivityLocalizedText;
 }
@@ -27,7 +26,6 @@ export interface SledRouteCopy {
 export const SLED_ROUTE_COPY: Readonly<Record<SledRouteId, SledRouteCopy>> = {
   "summit-trail": {
     name: { ko: "산길 본선 코스", en: "Main Alpine Trail" },
-    tag: { ko: "파란 깃발 · 전체 완주", en: "Blue Flags · Full Run" },
     description: {
       ko: "전망대 능선에서 눈사람·대피소·얼음 문·나무다리를 지나 산기슭까지 미끄러집니다.",
       en: "Carve the full mountain spiral from the summit ridge through the Ice Arch and wooden bridge.",
@@ -36,7 +34,6 @@ export const SLED_ROUTE_COPY: Readonly<Record<SledRouteId, SledRouteCopy>> = {
   },
   "summit-chute": {
     name: { ko: "서쪽 활강로 지름길", en: "West Timber Chute" },
-    tag: { ko: "붉은 깃발 · 갈림길 급강하", en: "Red Flags · Steep Fork" },
     description: {
       ko: "대피소 갈림길에서 왼쪽 나무 활강로로 꺾어 서쪽 들판까지 단숨에 내려옵니다.",
       en: "Steer left at the Shelter fork onto the elevated timber chute for a fast drop to the west meadow.",
@@ -45,7 +42,6 @@ export const SLED_ROUTE_COPY: Readonly<Record<SledRouteId, SledRouteCopy>> = {
   },
   "shelter-chute": {
     name: { ko: "대피소 활강로 직행", en: "Shelter Chute Express" },
-    tag: { ko: "붉은 깃발 · 빠른 질주", en: "Red Flags · Express" },
     description: {
       ko: "대피소 광장에서 곧바로 서쪽 나무 활강로를 타고 서쪽 들판으로 내려갑니다.",
       en: "Drop straight from Shelter Plaza down the west timber toboggan chute to the west meadow.",
@@ -54,7 +50,6 @@ export const SLED_ROUTE_COPY: Readonly<Record<SledRouteId, SledRouteCopy>> = {
   },
   "shelter-trail": {
     name: { ko: "대피소 하단 산길", en: "Lower Alpine Trail" },
-    tag: { ko: "파란 깃발 · 얼음 문·다리", en: "Blue Flags · Arch & Bridge" },
     description: {
       ko: "대피소에서 얼음 동굴 벽과 얼음 문, 나무다리를 거쳐 산기슭 들머리까지 내려옵니다.",
       en: "Ride past the Ice Gallery, under the Ice Arch, and across the wooden bridge to the foot gate.",
@@ -66,27 +61,24 @@ export const SLED_ROUTE_COPY: Readonly<Record<SledRouteId, SledRouteCopy>> = {
 export const SLED_UI_COPY = {
   title: { ko: "고산 눈썰매", en: "Alpine Sledding" },
   subtitleSummit: {
-    ko: "눈 덮인 고산 정상 출발대 · 내려오다 대피소 갈림길에서 다른 길로 바꿀 수도 있어요.",
-    en: "Summit launch dock · You can also steer into the Shelter fork mid-run.",
+    ko: "내려오다 대피소 갈림길에서 길을 바꿀 수 있어요.",
+    en: "You can switch routes at the shelter fork.",
   },
   subtitleShelter: {
-    ko: "대피소 출발대 · 왼쪽 서쪽 활강로와 오른쪽 산길 하단 중 원하는 길을 고르세요.",
-    en: "Shelter launch dock · Pick the steep West Chute or the scenic lower trail.",
+    ko: "왼쪽은 가파른 활강로, 오른쪽은 산길이에요.",
+    en: "Steep chute on the left, trail on the right.",
   },
   bestTimePrefix: { ko: "최고 기록", en: "Best" },
-  noRecordYet: { ko: "아직 완주 전", en: "No run yet" },
   startButton: { ko: "눈썰매 타기", en: "Launch Sled" },
-  closeButton: { ko: "닫기", en: "Close" },
   controlsHint: {
-    ko: "W/Shift 가속 · S 브레이크(멈춤) · A/D 조향 · Space 점프 · E/Esc 내리기",
-    en: "W/Shift Tuck/Boost · S Brake to stop · A/D Carve · Space Hop · E/Esc Dismount",
+    ko: "W/Shift 빠르게 · S 멈추기 · A/D 방향 · Space 점프",
+    en: "W/Shift faster · S stop · A/D steer · Space hop",
   },
   finishTitle: { ko: "완주!", en: "Run Complete!" },
   finishNewBest: { ko: "새 최고 기록", en: "New Personal Best" },
   statTime: { ko: "소요 시간", en: "Time" },
   statTopSpeed: { ko: "최고 속도", en: "Top Speed" },
   statGates: { ko: "통과 깃발", en: "Gates" },
-  tryOtherRoute: { ko: "다른 길 도전", en: "Try Other Route" },
   rideAgain: { ko: "다시 타기", en: "Ride Again" },
   dismountHere: { ko: "여기서 내리기", en: "Step Off Here" },
   toastForkChute: { ko: "서쪽 활강로 진입!", en: "Entered the West Timber Chute!" },
