@@ -148,6 +148,7 @@ export function SpacesPopover({
       lang={state.lang}
       surfaceRef={panelRef}
       initialFocusRef={currentTileRef}
+      anchorRefs={returnFocusTo ? [returnFocusTo] : undefined}
       returnFocusRef={returnFocusTo}
       autoFocus
       trapTab

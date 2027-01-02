@@ -175,6 +175,7 @@ export function MoreMenu({
       backdrop="transparent"
       lang={state.lang}
       surfaceRef={menuRef}
+      anchorRefs={returnFocusTo ? [returnFocusTo] : undefined}
       returnFocusRef={returnFocusTo}
       autoFocus
       trapTab
