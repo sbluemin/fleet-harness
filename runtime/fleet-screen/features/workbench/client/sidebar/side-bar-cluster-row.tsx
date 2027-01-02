@@ -15,6 +15,8 @@ import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/cl
 import { getServerConsoleState, sortObjectiveRecordsByOrder, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
+import { conversationStateWord } from "../../../../core/client/src/chrome/mobile/mobile-conversation-row.js";
+import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
 import { pointOnText } from "./objective-records-side-bar-hit-test.js";
 import { useLongPress } from "@fleet-console/ui/long-press";
 import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../../../objectives/client/objective-clusters.js";
@@ -264,7 +266,10 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   // 제목 아래에는 진척 게이지·분모·상태 문구를 한 줄로 둔다.
   // 사람의 차례가 된 까닭은 접근 이름에 남기고, 보이는 줄은 사람의 차례를 말한다.
   const personNote = row.personTurnAt !== undefined && row.personNote ? resolveLocalizedText(row.personNote, locale) : "";
-  const conversationLine = (row.personTurnAt !== undefined
+  const conversationLine = getViewModeSnapshot().effective === "mobile"
+    // 모바일은 막대·상세·검색과 같은 상태 이름 한 벌만 쓴다.
+    ? conversationStateWord(row.personTurnAt !== undefined && state !== "review" ? "awaiting" : state, t)
+    : (row.personTurnAt !== undefined
     ? t("commanderTab.status.awaiting")
     : state === "review" ? t("commanderTab.status.review")
       : state === "running" ? conversationActivityPhrase(t, activity)

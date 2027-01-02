@@ -966,7 +966,8 @@
 
 /* 접힌 화면의 답변은 표와 목록이 들어가도록 화면 폭 가까이 쓴다. */
 @media (max-width: 400px) {
-  :root[data-view-mode="mobile"] .group-chat-bubble.is-agent { max-width: 96%; }
+  html:root[data-view-mode="mobile"] :is(.group-chat-agent, .group-chat-agent.is-solo) .group-chat-agent-box { padding-right: 12px; }
+  html:root[data-view-mode="mobile"] .group-chat-bubble.is-agent { max-width: 100%; }
 }
 
 /* 연결·상태 띠(S-34) — 전체 폭, 최소 높이 32, 면 bg-deep, 글자 muted 13, 동작은 오른쪽 끝 글자 버튼. */
@@ -1043,7 +1044,7 @@ html[data-view-mode="mobile"] .app-toast {
 }
 html[data-view-mode="mobile"] .app-toast-dot,
 html[data-view-mode="mobile"] .app-toast-progress { display: none; }
-html[data-view-mode="mobile"] .app-toast-title { font-size: var(--t-md); font-weight: var(--weight-regular); }
+html[data-view-mode="mobile"] .app-toast-title { font-size: var(--t-md); font-weight: var(--weight-regular); word-break: keep-all; overflow-wrap: anywhere; }
 html[data-view-mode="mobile"] .app-toast-message { font-size: 0; }
 html[data-view-mode="mobile"] .app-toast-message .app-toast-link,
 html[data-view-mode="mobile"] .app-toast-action {
