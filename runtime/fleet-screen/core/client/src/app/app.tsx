@@ -480,7 +480,7 @@ function ConnectedApp({ managed, stopOverlayOpen = false }: AppProps) {
   );
 
   const floating = windowChat !== null;
-  /** 바탕화면에 세 칸으로 펼쳐져 있다. 화면을 덮는 안내와 스쳐 가는 알림은 콘솔에서만 뜬다. 바탕화면에서는 캐릭터가 알린다. */
+  /** 바탕화면에 두 칸으로 펼쳐져 있다. 화면을 덮는 안내와 스쳐 가는 알림은 콘솔에서만 뜬다. 바탕화면에서는 캐릭터가 알린다. */
   const onDesk = windowChat?.desk != null;
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const bindConsoleAreaRef = useCallback((node: HTMLDivElement | null) => {

@@ -486,7 +486,7 @@ export function mountCompanionOverlayDocument(
           if (id === "list") void bridge.companion.toggleDesk?.({ part: "left" }).catch(() => {});
           else void bridge.companion.talk({ event: { type: id }, connectionId, anchor }).catch(() => {});
         },
-        onSidePanel: bridge.companion.toggleDesk && (() => { void bridge.companion.toggleDesk!({ part: "right" }).catch(() => {}); }),
+        onSidePanel: bridge.companion.toggleDesk && (() => { void bridge.companion.toggleDesk!({ part: "work" }).catch(() => {}); }),
         onOpenLink: bridge.companion.openLink && ((url) => { void bridge.companion.openLink!({ url }).catch(() => {}); }),
         onWordsShown() {
           void bridge.companion.wordsShown?.().catch(() => {});

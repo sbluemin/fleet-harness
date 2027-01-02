@@ -28,6 +28,7 @@ import { CommandBoardGlyph } from "../../../flow/client/command-board-glyph.js";
 import { toggleCommandBoard, useCommandBoardOpen } from "../../../flow/client/command-board-store.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
+import { BrowserSidebarEntry } from "./browser-entry.js";
 import type { SidebarRowNavigation } from "./sidebar-headers.js";
 import { UnifiedSidebarList } from "./unified-sidebar-sections.js";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
@@ -344,6 +345,11 @@ export function ObjectiveRecordsSideBar({
 
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />
+        <BrowserSidebarEntry
+          compact={compact}
+          commodoreId={owningCommodoreId}
+          objectiveId={typeof surface?.params.objectiveId === "string" ? surface.params.objectiveId : surface ? null : openObjective?.objectiveId ?? null}
+        />
         {topEntries}
         <FlowSidebarEntry compact={compact} />
         {lastTopEntries}

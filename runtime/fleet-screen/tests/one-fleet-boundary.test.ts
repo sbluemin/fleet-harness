@@ -56,6 +56,8 @@ const CONVERSATION_READERS = new Set([
   "features/workbench/client/conversation/conversation-surface-store.ts",
   "features/workbench/client/conversation/conversation-shell.tsx",
   "features/workbench/client/workbench-desktop.tsx",
+  // 목록에 서 있지만 지금 대화의 브라우저를 여는 단추.
+  "features/workbench/client/sidebar/browser-entry.tsx",
 ]);
 
 const CONVERSATION_NAMES = new Set(["getConversationMachine", "useConversationMachine", "subscribeConversationMachine", "moveConversation", "onConversationMoved", "ConversationScope"]);

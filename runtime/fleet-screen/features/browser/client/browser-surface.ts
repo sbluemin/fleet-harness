@@ -800,7 +800,7 @@ export function useBrowserHandoffs(): readonly BrowserHandoffItem[] {
   return useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS);
 }
 
-/** 이 머신에서 사람을 기다리는 핸드오프. 내 차례와 더 월드가 모든 머신의 것을 함께 보인다. */
+/** 이 머신에서 사람을 기다리는 핸드오프. 결정과 더 월드가 모든 머신의 것을 함께 보인다. */
 export const browserHandoffsOf = (server: ServerStore): readonly BrowserHandoffItem[] => surfaceBuckets.of(server)?.handoffs ?? EMPTY_HANDOFFS;
 export function subscribeBrowserHandoffsOf(server: ServerStore, listener: () => void): () => void {
   const store = surfaceBuckets.of(server);

@@ -1,32 +1,40 @@
 import * as React from "react";
+import { useLayoutEffect } from "react";
+import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { PopupPortal, getOwnerWindow, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import {
   buildFleetBrowserDeepLink,
   DESKTOP_BROWSER_OPEN_PATH,
   parseFleetBrowserDeepLink,
 } from "@fleet-console/protocol/desktop/browser-surface";
-import { useConsoleLocale, useT } from "../../../../../core/client/src/i18n/index.js";
-import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
-import { useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
-import { useBrowserEngine, type BrowserExecutionHost } from "../../../../browser/client/browser-engine.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
+import { ConversationScope } from "../../../../core/client/src/runtime/conversation-machine.js";
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
+import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
+import { useBrowserEngine, type BrowserExecutionHost } from "../../../browser/client/browser-engine.js";
 import {
   openBrowserWindow,
   useBrowserDriving,
   useBrowserSurface,
-} from "../../../../browser/client/browser-surface.js";
-import { getT as getBrowserT } from "../../../../browser/client/i18n.js";
+} from "../../../browser/client/browser-surface.js";
+import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "@fleet-console/ui/caption-actions";
-import { drainResponse } from "../../../../../connection/response-body.js";
+import { drainResponse } from "../../../../connection/response-body.js";
+import { getEngagedStageComposerConversationId, restoreStageComposerFocus } from "../conversation/conversation-composer-focus.js";
+import "@fleet-console/ui/anchored-popover.css";
+import "./browser-entry.css";
 
 /** 도움말·원격 설정과 같은 공식 최신 Desktop 아티팩트 진입점. */
 export const FLEET_DESKTOP_RELEASES_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
 
-/** 레일 칩·말풍선이 함께 읽는 플릿 브라우저 상태. */
-export interface BrowserRailChipModel {
-  /** 말풍선 제목(플릿 브라우저). */
+/** 사이드바의 플릿 브라우저 단추가 읽는 상태. */
+interface BrowserEntryModel {
+  /** 전체 이름(플릿 브라우저). */
   readonly title: string;
-  /** 칩 아래 짧은 이름. */
+  /** 단추에 적는 짧은 이름. */
   readonly label: string;
-  /** 말풍선 한 줄 — 지금 상태, 또는 쓸 수 없는 까닭. */
+  /** 한 줄 설명. 지금 상태, 또는 쓸 수 없는 까닭. */
   readonly detail: string;
   /** 독립 창으로 열려 있다(활성 하이라이트). */
   readonly open: boolean;
@@ -34,7 +42,7 @@ export interface BrowserRailChipModel {
   readonly driving: boolean;
   /** 이 화면에서 열 수 없다. 까닭은 `detail`이 말한다. */
   readonly unavailable: boolean;
-  /** 비네이티브 화면(웹 등 `pages === null`)에서 클릭 시 Fleet Desktop 진입 경로 안내 패널을 연다. */
+  /** 비네이티브 화면(웹 등 `pages === null`)에서 누르면 Fleet Desktop 진입 경로 안내를 연다. */
   readonly desktopEntry: boolean;
   /** 현재 Console이 관리 Desktop과 연결되어 있는지(웹 진입 안내 문구 정밀화). */
   readonly executionStatus: BrowserExecutionHost["status"] | null;
@@ -42,10 +50,10 @@ export interface BrowserRailChipModel {
 }
 
 /**
- * 대화 우측 레일 맨 아래의 플릿 브라우저 칩 상태. 옛 사이드바 둥근 단추와 같은 판정이다 — 누르면 독립 창을 열거나 앞으로 부르고,
- * 원격 Desktop에서는 보기·원격 셸을 열며, 네이티브 페이지 슬롯이 없는 웹에서는 비활성으로 잠그지 않고 Fleet Desktop 진입 경로 안내를 연다.
+ * 누르면 독립 창을 열거나 앞으로 부르고, 원격 Desktop에서는 보기·원격 셸을 연다.
+ * 네이티브 페이지 슬롯이 없는 웹에서는 비활성으로 잠그지 않고 Fleet Desktop 진입 경로 안내를 연다.
  */
-export function useBrowserRailChip(): BrowserRailChipModel {
+function useBrowserEntry(): BrowserEntryModel {
   const t = getBrowserT(useConsoleLocale());
   const server = useMachine();
   const engine = useBrowserEngine();
@@ -82,55 +90,114 @@ export function useBrowserRailChip(): BrowserRailChipModel {
   };
 }
 
+const GUIDE_WIDTH_PX = 352;
+const GUIDE_GAP_PX = 10;
+const GUIDE_EDGE_PX = 8;
+
 /**
- * 레일 칩 문법(58px, 아이콘 + 짧은 이름)의 플릿 브라우저 단추. 열려 있으면 활성 하이라이트(aria-pressed)로 서고,
- * 에이전트가 쓰는 동안은 오른쪽 위 오로라 점이 말한다 — 위치(열림)와 상태(에이전트) 두 채널을 한 색으로 합치지 않는다.
- * 웹(`desktopEntry`)에서는 눌러서 Fleet Desktop 진입 경로 패널을 여닫는 버튼(`aria-expanded`)으로 동작한다.
+ * 왼쪽 목록에서 「결정」 바로 아래에 서는 플릿 브라우저 단추. 열려 있으면 활성 하이라이트(aria-pressed)로 서고,
+ * 에이전트가 쓰는 동안은 오로라 점이 말한다. 위치(열림)와 상태(에이전트) 두 채널을 한 색으로 합치지 않는다.
+ * 웹(`desktopEntry`)에서는 눌러서 Fleet Desktop 진입 안내를 여닫는다(`aria-expanded`).
+ * 목록에 서 있어도 지금 대화의 브라우저다. 다른 머신의 사령관과 이야기하는 동안은 그 머신의 것을 읽고 연다.
  */
-export function BrowserRailChip({ model, guideOpen = false, onPress, onToggleGuide, onHover, onFocusChange }: {
-  readonly model: BrowserRailChipModel;
-  /** 웹 진입 안내 플라이아웃이 열려 있는지. */
-  readonly guideOpen?: boolean;
-  /** 누를 때 레일이 할 일(떠 있는 카드 닫기). 브라우저 여닫기는 칩이 한다. */
-  readonly onPress: () => void;
-  /** 웹(`desktopEntry`)에서 눌렀을 때 진입 안내 플라이아웃 토글. */
-  readonly onToggleGuide?: () => void;
-  readonly onHover: (hover: boolean) => void;
-  readonly onFocusChange: (focused: boolean) => void;
-}) {
-  const isGuide = model.desktopEntry;
+export function BrowserSidebarEntry(props: BrowserSidebarEntryProps) {
+  return <ConversationScope><BrowserEntryButton {...props} /></ConversationScope>;
+}
+
+interface BrowserSidebarEntryProps {
+  readonly compact: boolean;
+  /** 지금 보는 대화. 안내에서 앱을 열면 그 대화 곁에서 브라우저가 열린다. */
+  readonly commodoreId: string | null;
+  readonly objectiveId: string | null;
+}
+
+function BrowserEntryButton({ compact, commodoreId, objectiveId }: BrowserSidebarEntryProps) {
+  const model = useBrowserEntry();
+  const [open, setOpen] = React.useState(false);
+  const buttonRef = React.useRef<HTMLButtonElement | null>(null);
+  /** 쓰던 입력창. 안내를 닫으면 커서를 거기로 되돌린다. */
+  const composer = React.useRef<string | null>(null);
+  const guide = open && model.desktopEntry;
+  const { present, surfaceRef } = useAnchoredPopover({
+    side: "right",
+    active: guide && buttonRef.current ? { id: "browser", anchor: buttonRef.current, value: true } : null,
+    onSuperseded: () => setOpen(false),
+  });
+  const shown = present !== null;
+  const layerId = usePopupLayerId();
+  const close = (): void => {
+    const conversationId = composer.current;
+    composer.current = null;
+    setOpen(false);
+    if (conversationId === null || !restoreStageComposerFocus(conversationId)) buttonRef.current?.focus({ preventScroll: true });
+  };
+  usePopupDismiss({
+    open: guide, layerId, surfaceRef, anchorRefs: [buttonRef],
+    onDismiss: (reason) => {
+      if (reason === "escape") { close(); return; }
+      composer.current = null;
+      setOpen(false);
+    },
+  });
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const button = buttonRef.current;
+    if (!shown || !surface || !button) return undefined;
+    const place = (): void => {
+      const area = getConsoleAreaRect(getOwnerWindow(button));
+      const origin = getFixedOrigin(surface);
+      const at = button.getBoundingClientRect();
+      const edge = button.closest(".objective-records-side-bar")?.getBoundingClientRect().right ?? at.right;
+      const width = Math.min(GUIDE_WIDTH_PX, area.width - GUIDE_EDGE_PX * 2);
+      const top = Math.max(area.top + GUIDE_EDGE_PX, Math.min(at.top, area.bottom - GUIDE_EDGE_PX - surface.scrollHeight));
+      surface.style.width = `${width}px`;
+      surface.style.left = `${Math.min(edge + GUIDE_GAP_PX, area.right - GUIDE_EDGE_PX - width) - origin.x}px`;
+      surface.style.top = `${top - origin.y}px`;
+      surface.style.maxHeight = `${area.bottom - GUIDE_EDGE_PX - top}px`;
+    };
+    place();
+    return subscribeConsoleAreaResize(place);
+  }, [compact, shown, surfaceRef]);
   return (
-    <button
-      type="button"
-      className={`context-rail-chip is-extra is-browser${model.open ? " is-open" : ""}${model.driving ? " is-driving" : ""}`}
-      data-context-rail-keep={isGuide ? "" : undefined}
-      data-edge-chip="browser"
-      aria-expanded={isGuide ? guideOpen : undefined}
-      aria-pressed={isGuide ? undefined : model.open}
-      aria-disabled={model.unavailable || undefined}
-      aria-label={`${model.title}. ${model.detail}`}
-      onClick={() => {
-        if (isGuide) {
-          onToggleGuide?.();
-          return;
-        }
-        onPress();
-        model.toggle();
-      }}
-      onPointerEnter={() => onHover(true)}
-      onPointerLeave={() => onHover(false)}
-      onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
-      onBlur={() => onFocusChange(false)}
-    >
-      {model.driving ? <span className="context-rail-browser-live" aria-hidden="true" /> : null}
-      <span className="context-rail-extra-icon" aria-hidden="true"><CaptionBrowserUseGlyph /></span>
-      <span className="context-rail-extra-val">{model.label}</span>
-    </button>
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`side-bar-flow-entry side-bar-browser-entry${compact ? " is-compact" : ""}`}
+        data-testid="side-bar-browser-entry"
+        aria-expanded={model.desktopEntry ? guide : undefined}
+        aria-pressed={model.desktopEntry ? undefined : model.open}
+        aria-disabled={model.unavailable || undefined}
+        aria-label={`${model.title}. ${model.detail}`}
+        title={`${model.title}. ${model.detail}`}
+        onPointerDown={() => { if (!guide) composer.current = getEngagedStageComposerConversationId(); }}
+        onClick={() => {
+          if (!model.desktopEntry) model.toggle();
+          else if (guide) close();
+          else setOpen(true);
+        }}
+      >
+        <CaptionBrowserUseGlyph />
+        {compact ? null : <span>{model.label}</span>}
+        {model.driving ? <span className="side-bar-browser-live" aria-hidden="true" /> : null}
+      </button>
+      <PopupPortal open={shown} layerId={layerId} mode="passive">
+        {shown ? (
+          <div ref={surfaceRef} className="browser-entry-guide-surface anchored-popover" inert={!guide}>
+            <div className="anchored-popover-window">
+              <div className="anchored-popover-content">
+                <BrowserDesktopEntryPanel executionStatus={model.executionStatus} commodoreId={commodoreId} objectiveId={objectiveId} onClose={close} />
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </PopupPortal>
+    </>
   );
 }
 
 /**
- * 웹 콘솔에서 우측 레일 브라우저 칩을 눌렀을 때 열리는 Fleet Desktop 진입 경로 안내 패널.
+ * 웹 콘솔에서 사이드바의 브라우저를 눌렀을 때 열리는 Fleet Desktop 진입 경로 안내 패널.
  * 이미 설치된 앱으로 전환·실행해 같은 대화 곁에서 브라우저를 여는 동선을 먼저 안내하고,
  * 설치가 필요한 경우 기존 공식 GitHub 최신 릴리스 다운로드 경로를 바로 제공한다.
  */
@@ -232,58 +299,56 @@ export function BrowserDesktopEntryPanel({
 
   return (
     <section
-      className="context-rail-panel context-rail-browser-entry"
+      className="browser-entry-guide"
       data-browser-desktop-entry="true"
       aria-label={t("terminal.browser.title")}
     >
-      <header className="context-rail-panel-head">
-        <div className="context-rail-panel-title-group">
-          <strong className="context-rail-panel-title">{t("terminal.browser.title")}</strong>
-          <span className="context-rail-panel-sub">{t("terminal.browser.desktopEntry.subtitle")}</span>
+      <header className="browser-entry-guide-head">
+        <div className="browser-entry-guide-heading">
+          <strong className="browser-entry-guide-title">{t("terminal.browser.title")}</strong>
+          <span className="browser-entry-guide-sub">{t("terminal.browser.desktopEntry.subtitle")}</span>
         </div>
-        <div className="context-rail-panel-actions">
-          <button
-            type="button"
-            className="context-rail-panel-close"
-            aria-label={coreT("conversation.rail.closePanel")}
-            title={coreT("conversation.rail.closePanel")}
-            onClick={onClose}
-          >✕</button>
-        </div>
+        <button
+          type="button"
+          className="browser-entry-guide-close"
+          aria-label={coreT("conversation.rail.closePanel")}
+          title={coreT("conversation.rail.closePanel")}
+          onClick={onClose}
+        >✕</button>
       </header>
-      <div className="context-rail-panel-body context-rail-browser-entry-body">
+      <div className="browser-entry-guide-body">
         {isConnected || isDisconnected ? (
-          <p className={`context-rail-browser-entry-status${isConnected ? " is-connected" : " is-disconnected"}`}>
-            <span className="context-rail-browser-entry-dot" aria-hidden="true" />
+          <p className={`browser-entry-guide-status${isConnected ? " is-connected" : " is-disconnected"}`}>
+            <span className="browser-entry-guide-dot" aria-hidden="true" />
             <span>{t(isConnected ? "terminal.browser.desktopEntry.statusConnected" : "terminal.browser.desktopEntry.statusDisconnected")}</span>
           </p>
         ) : (
-          <p className="context-rail-browser-entry-lead">{t("terminal.browser.desktopEntry.lead")}</p>
+          <p className="browser-entry-guide-lead">{t("terminal.browser.desktopEntry.lead")}</p>
         )}
 
-        <div className="context-rail-browser-entry-group">
-          <span className="context-rail-browser-entry-eyebrow">{t("terminal.browser.desktopEntry.installedLabel")}</span>
+        <div className="browser-entry-guide-group">
+          <span className="browser-entry-guide-eyebrow">{t("terminal.browser.desktopEntry.installedLabel")}</span>
           <a
-            className="context-rail-browser-entry-action"
+            className="browser-entry-guide-action"
             data-browser-desktop-open="true"
             href={deepLinkUrl}
             aria-busy={feedback?.kind === "opening" || undefined}
             onClick={handleOpenClick}
           >
-            <span className="context-rail-browser-entry-icon is-action" aria-hidden="true">
+            <span className="browser-entry-guide-icon is-action" aria-hidden="true">
               <DesktopAppGlyph />
             </span>
-            <span className="context-rail-browser-entry-copy">
+            <span className="browser-entry-guide-copy">
               <strong>{stepTitle}</strong>
               <span>{stepDesc}</span>
             </span>
-            <span className="context-rail-browser-entry-ext" aria-hidden="true">
+            <span className="browser-entry-guide-ext" aria-hidden="true">
               <ExternalArrowGlyph />
             </span>
           </a>
           {feedback ? (
             <p
-              className={`context-rail-browser-entry-feedback${feedback.kind === "opened" ? " is-opened" : ""}`}
+              className={`browser-entry-guide-feedback${feedback.kind === "opened" ? " is-opened" : ""}`}
               data-browser-desktop-feedback={feedback.kind}
               role="status"
               aria-live="polite"
@@ -293,23 +358,23 @@ export function BrowserDesktopEntryPanel({
           ) : null}
         </div>
 
-        <div className="context-rail-browser-entry-group is-divided">
-          <span className="context-rail-browser-entry-eyebrow">{t("terminal.browser.desktopEntry.installLabel")}</span>
+        <div className="browser-entry-guide-group is-divided">
+          <span className="browser-entry-guide-eyebrow">{t("terminal.browser.desktopEntry.installLabel")}</span>
           <a
-            className="context-rail-browser-entry-link"
+            className="browser-entry-guide-link"
             data-browser-desktop-download="true"
             href={FLEET_DESKTOP_RELEASES_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            <span className="context-rail-browser-entry-icon is-action" aria-hidden="true">
+            <span className="browser-entry-guide-icon is-action" aria-hidden="true">
               <DownloadGlyph />
             </span>
-            <span className="context-rail-browser-entry-copy">
+            <span className="browser-entry-guide-copy">
               <strong>{t("terminal.browser.desktopEntry.downloadTitle")}</strong>
               <span>{t("terminal.browser.desktopEntry.downloadDesc")}</span>
             </span>
-            <span className="context-rail-browser-entry-ext" aria-hidden="true">
+            <span className="browser-entry-guide-ext" aria-hidden="true">
               <ExternalArrowGlyph />
             </span>
           </a>

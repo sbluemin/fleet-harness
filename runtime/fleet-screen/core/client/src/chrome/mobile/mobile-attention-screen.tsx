@@ -55,7 +55,7 @@ type FilterTab = typeof FILTER_TABS[number];
 
 const FILTER_COPY = {
   ko: {
-    turn: "내 차례",
+    turn: "결정",
     running: "진행 중",
     done: "완료",
     all: "전체",
@@ -69,7 +69,7 @@ const FILTER_COPY = {
     fresh: "시작 전",
   },
   en: {
-    turn: "My turn",
+    turn: "Decisions",
     running: "Running",
     done: "Done",
     all: "All",
@@ -96,7 +96,7 @@ const NO_IDS: ReadonlySet<string> = new Set();
 const finishedRevisionOf = (server: ServerStore): number => finishedObjectivesRevision(server);
 
 /**
- * S-35 「확인 필요 / 내 차례」 전체 화면 — 0.31.0 목록 문법 위에 #4021 거르기(내 차례 · 진행 중 · 완료 · 전체)와
+ * S-35 「확인 필요 / 결정」 전체 화면 — 0.31.0 목록 문법 위에 #4021 거르기(결정 · 진행 중 · 완료 · 전체)와
  * 검색, 사령관 질문 바로 답하기(#4011)를 결합한다.
  */
 export function MobileAttentionScreen({ embedded = false }: { readonly embedded?: boolean } = {}) {
@@ -234,7 +234,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     return options;
   }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, t]);
 
-  // 홈·도구가 세는 행과 같은 수: 내 차례에 허용 요청과 답을 기다리는 지휘관을 더한다.
+  // 홈·도구가 세는 행과 같은 수: 결정에 허용 요청과 답을 기다리는 지휘관을 더한다.
   const turnCount = turnItems.length + rows.filter((row) => row.kind !== "plugin").length;
   const nonPluginAttentionRows = rows.filter((row) => row.kind !== "plugin" && matches(
     row.kind === "objectiveRecord" ? row.objectiveRecord.title : row.title,

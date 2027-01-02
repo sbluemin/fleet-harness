@@ -1852,7 +1852,7 @@
   background: var(--positive);
 }
 
-/* 검토 대기(일반) vs 내 차례(personHold) — 보라 채움 제거, 2px 좌측선 + 보라 글자·이유·바로가기 */
+/* 검토 대기(일반) vs 결정(personHold) — 보라 채움 제거, 2px 좌측선 + 보라 글자·이유·바로가기 */
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduce-motion="on"]) :is(.command-board-holds-stack, .command-board-dispatch-bar, .command-board-empty-card.is-requested) {
     animation: command-board-fade-in var(--duration-base) ease;

@@ -1904,15 +1904,15 @@ describe("mountScreen in a floating window", () => {
     }
   });
 
-  it("spreads the Console into three desktop cards that take clicks only where they stand, and folds the center on a press outside", async () => {
+  it("spreads the Console into two desktop cards that take clicks only where they stand, and folds the center on a press outside", async () => {
     const { connection } = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
     const shapes: CompanionDeskShape[] = [];
-    const desk = { left: true, center: false, right: false };
-    const pins = { left: true, center: false, right: true };
+    const desk = { left: true, center: false };
+    const pins = { left: true, center: false };
     const away = ({ pins: pinned, outside, ...patch }: Parameters<CompanionDeskHost["open"]>[0]) => {
       Object.assign(pins, pinned);
-      Object.assign(desk, patch, outside ? { left: desk.left && pins.left, center: desk.center && pins.center, right: desk.right && pins.right } : {});
+      Object.assign(desk, patch, outside ? { left: desk.left && pins.left, center: desk.center && pins.center } : {});
       return target = { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, pins: { ...pins }, ...(outside ? { outside } : {}), ...(target?.desk?.ask ? { ask: target.desk.ask } : {}) } };
     };
     act(() => {
@@ -1948,7 +1948,7 @@ describe("mountScreen in a floating window", () => {
     // The center leaves with everything it held. The list stays.
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
     await settled(1);
-    expect(desk).toEqual({ left: true, center: false, right: false });
+    expect(desk).toEqual({ left: true, center: false });
     expect(root.querySelector(".media-viewer")).toBeNull();
 
     // A file opened with nothing under it takes the center away when it closes.
@@ -1962,7 +1962,7 @@ describe("mountScreen in a floating window", () => {
     act(() => { openCommodoreConversation(COMMODORE_A); });
     await settled(2);
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-center-pin"]')!.click(); });
-    expect(pins).toEqual({ left: true, center: true, right: true });
+    expect(pins).toEqual({ left: true, center: true });
     expect(root.querySelector('[data-testid="desk-out"]')).toBeNull();
     // Its buttons slide out from the corner. The place they come to rest takes the press, not the one they left.
     const close = root.querySelector<HTMLElement>('[data-testid="desk-center-close"]')!;
@@ -2045,8 +2045,8 @@ describe("mountScreen in a floating window", () => {
   it("brings back the card a wide page pushed out when that page closes, but not when the Admiral goes to rest", async () => {
     const { connection } = createCompanionFixture({ admiral: true });
     const { slots } = createFakeScreenSlots({ connections: [connection], home: connection, preferred: "home" });
-    let desk = { left: false, center: false, right: true };
-    const pins = { left: true, center: false, right: true };
+    let desk = { left: true, center: false };
+    const pins = { left: true, center: false };
     const show = ({ outside, pins: _, ...patch }: Parameters<CompanionDeskHost["open"]>[0], dismissed = false) => {
       desk = { ...desk, ...patch, ...(outside ? { center: false } : {}) };
       return { ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { ...desk, from: null, pins, ...(outside ? { outside } : {}), ...(dismissed ? { dismissed } : {}) } };
@@ -2060,39 +2060,24 @@ describe("mountScreen in a floating window", () => {
     });
     const press = () => act(() => { root.click(); openMachines(); });
     await flushUi();
-    // A card folded before it came out is let go at once. The right card has no width here, so it never starts out.
-    expect(root.querySelector('[data-testid="desk-right"]')).toBeTruthy();
-    act(() => { handle!.setTarget(show({ right: false })); });
-    expect(root.querySelector('[data-testid="desk-right"]')).toBeNull();
-    act(() => { handle!.setTarget(show({ right: true })); });
-    await flushUi();
+    // On a display too narrow for the list and a wide page, the list makes room and comes back after it.
     // The center lets go of its page as well, so the same page opens again. Nothing waits between the two presses.
     press();
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
     expect(getActiveStageViewId()).toBeNull();
     press();
     await flushUi();
-    expect(desk).toEqual({ left: false, center: true, right: false });
+    expect(desk).toEqual({ left: false, center: true });
     act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
     await flushUi();
-    expect(desk).toEqual({ left: false, center: false, right: true });
+    expect(desk).toEqual({ left: true, center: false });
 
     press();
     await flushUi();
-    expect(desk).toEqual({ left: false, center: true, right: false });
+    expect(desk).toEqual({ left: false, center: true });
     act(() => { handle!.setTarget(show({ center: false }, true)); });
     await flushUi();
-    expect(desk).toEqual({ left: false, center: false, right: false });
-
-    // On a display too narrow for the list and a wide page, the list makes room as well and comes back after it.
-    act(() => { handle!.setTarget(show({ left: true })); });
-    await flushUi();
-    press();
-    await flushUi();
-    expect(desk).toEqual({ left: false, center: true, right: false });
-    act(() => { root.querySelector<HTMLElement>('[data-testid="desk-out"]')!.click(); });
-    await flushUi();
-    expect(desk).toEqual({ left: true, center: false, right: false });
+    expect(desk).toEqual({ left: false, center: false });
 
     // A result being read in the center goes on in the Console window.
     act(() => { openUnifiedViewer({ context: "shared-folder", items: [{ kind: "text", id: "notes.md", title: "notes.md", text: "Shared notes" }] }); });
@@ -2120,7 +2105,7 @@ describe("mountScreen in a floating window", () => {
         expect(region(root.querySelector(selector)!)).not.toBe("no-drag");
       }
 
-      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { left: true, center: true, right: false, from: null, pins: { left: true, center: false, right: true } } }); });
+      act(() => { handle!.setTarget({ ...openTarget("home"), talk: ADMIRAL_TALK_AWAY, desk: { left: true, center: true, from: null, pins: { left: true, center: false } } }); });
       await flushUi();
       for (const name of ["desk-left", "desk-center"]) {
         const card = root.querySelector(`[data-testid="${name}"]`)!;

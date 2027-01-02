@@ -10,13 +10,13 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 |---|---|
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
 | Boards vs real activity | `objectives` creates two boards. `activity` commences the first. [`details`](../scripts/seed/details.mjs) starts one Voyage with shared files, a log and image sealed on the first criterion and a second criterion still open. |
-| Your turn (내 차례) | Run [`inbox`](../scripts/seed/inbox.mjs), open `/console/objectives` and select **Your turn** in the sidebar. Look for the question **Include internal refactors in the note?** and **Inbox review** with **Complete after review** (검토 후 완료). |
+| Decisions (결정) | Run [`inbox`](../scripts/seed/inbox.mjs), open `/console/objectives` and select **Decisions** in the sidebar. Look for the question **Include internal refactors in the note?** and **Inbox review** with **Complete after review** (검토 후 완료). |
 | A taskforce | `taskforce` makes two Commodores without Theaters. |
 | Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. It creates **no Objective records**. For a running Objective to rename, use `activity`. |
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
-New Swarms skip planning. For the review to appear in **Your turn**, the Commander submits `swarm_report` and the Commodore calls `objective_review` with `hand_to_person` targeting `review`. The question comes from a separate `ask` on **Inbox question**.
+New Swarms skip planning. For the review to appear in **Decisions**, the Commander submits `swarm_report` and the Commodore calls `objective_review` with `hand_to_person` targeting `review`. The question comes from a separate `ask` on **Inbox question**.
 
 `--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. For a different roster or custom goals see [custom taskforces](#custom-taskforces) or [offline boards](#customize-an-offline-seed). The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
 

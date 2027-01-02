@@ -16,7 +16,7 @@ If you already know who should do the work, select a Commodore in the sidebar an
 
 ## Follow the work
 
-- **My turn** in the sidebar collects the questions and reviews that need you. Once a review is yours, only you can complete it or return it.
+- **Decisions** in the sidebar collects the questions and reviews that need you. Once a review is yours, only you can complete it or return it.
 - **Flow** shows every objective by status: not started, active, in review and done. Open it with `Cmd+B` on a Mac.
 - Select an objective under its Commodore to read the Commander’s messages, success criteria and shared files.
 

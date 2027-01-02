@@ -244,7 +244,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   }], extras, {
     accent,
     control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />,
-    // 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링(브라우저 칩 아래)을 싣는다.
+    // 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링을 싣는다.
     ...(view ? {
       settings: (
         <CommodoreComposerSettings
@@ -378,7 +378,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
     ...taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore: openMember, separateFromSessions: false }),
   ];
 
-  // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 브라우저 칩 아래에 선다(데스크톱).
+  // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 맨 아래에 선다(데스크톱).
   return <>{children(sessions, extras, { accent: taskforceAccent, quota: true })}</>;
 };
 

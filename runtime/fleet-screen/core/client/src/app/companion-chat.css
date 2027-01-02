@@ -38,7 +38,7 @@
   border-radius: 0;
 }
 
-/* 콘솔도 세 칸도 물러나 있는 동안 같은 앱과 연결은 유지한다. */
+/* 콘솔도 두 칸도 물러나 있는 동안 같은 앱과 연결은 유지한다. */
 .companion-chat-card:not([data-form="chat"], [data-form="desk"]) > .screen-root-frame {
   display: none;
 }

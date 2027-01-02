@@ -611,12 +611,6 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
   const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
   const [recallFailedTaskId, setRecallFailedTaskId] = useState<string | null>(null);
   const lastObjectiveRowRef = useRef<string | null>(null);
-  const hostDetail = host?.detail;
-  const [heardDetail, setHeardDetail] = useState(0);
-  if (hostDetail && hostDetail.nonce !== heardDetail) {
-    setHeardDetail(hostDetail.nonce);
-    setExpandedObjectiveId(hostDetail.objectiveId);
-  }
 
   const panel = useObjectivePanelList(
     "admiral", expandedObjectiveId, railVisible, lastObjectiveRowRef, "data-admiral-objective-item", "origin",

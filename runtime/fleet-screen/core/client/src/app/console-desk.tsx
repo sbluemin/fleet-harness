@@ -4,24 +4,17 @@ import { plainRowId, taskforceRowId } from "@fleet-console/protocol/features/wor
 import { popupSurfaces, usePopupLayer } from "@fleet-console/ui/popup-layer";
 import type { CompanionDeskAsk, CompanionDeskPerson, CompanionDeskPins, CompanionDeskView, ScreenWindowHost } from "../../../../slots/index.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
-import { AdmiralNavigationContext, type AdmiralNavigationOverrides } from "../../../../features/admiral/client/admiral-nav-context.js";
-import { focusAdmiralReport, openAdmiralRailOverview, useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
+import { focusAdmiralReport, useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
 import { COMMODORE_SURFACE_ID, openCommodoreConversation, revealCommodoreTurn } from "../../../../features/commodore/client/commodore-conversation-nav.js";
-import { serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { clampUnit } from "../../../../features/commodore/client/commodore-objective-panel-spring.js";
-import { setExpandedObjective } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
-import { CommodorePanelHostContext, CommodorePanelSeatContext, type CommodorePanelHost, type CommodorePanelSeat } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { useCommodore } from "../../../../features/commodore/client/commodore-state.js";
-import { PanelFadeSwitch } from "../../../../features/commodore/client/panel-fade.js";
 import { openTaskforce, TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
 import { taskforceServer } from "../../../../features/commodore/client/taskforce/state.js";
 import { closeCommandBoard, isCommandBoardOpen, subscribeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
-import { openCommanderConversation } from "../../../../features/objectives/client/commanders/commander-navigation.js";
-import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { getSettingsModalSnapshot, subscribeSettingsModal, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { getConversationSurface, subscribeConversationSurface, useConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
-import { InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workbench/client/conversation/in-place-navigation.js";
-import { OwnerPanel, type PanelOwner } from "../../../../features/workbench/client/conversation/owner-panel.js";
+import type { PanelOwner } from "../../../../features/workbench/client/conversation/owner-panel.js";
 import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { getActiveStageViewId, subscribeStageView, useActiveStageViewId } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { SideBarBackdropContext, sideBarOccupiedWidth, useSideBarState } from "../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
@@ -29,13 +22,11 @@ import { useOpenObjective } from "../../../../features/workbench/client/sidebar/
 import { closeUnifiedViewer, getUnifiedViewerState, subscribeUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { useConsoleLocale, useT } from "../i18n/index.js";
 import { useFeatureRegistry } from "../integration/feature-registry.js";
-import { findFleetObjective } from "../integration/fleet-read.js";
 import { getChromeState, subscribeChromeState } from "../integration/store.js";
 import { useFleetLead } from "../runtime/fleet.js";
 import { usesAppleCommandKey } from "../runtime/keyboard-convention.js";
-import { MachineScope } from "../runtime/machine-scope.js";
-import { DESKTOP_CENTER_SIZE_KEY, DESKTOP_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
-import { ConversationPresenceSurface, useOptionalScreenStorage } from "../runtime/screen-context.js";
+import { DESKTOP_CENTER_SIZE_KEY } from "../runtime/screen-storage.js";
+import { useOptionalScreenStorage } from "../runtime/screen-context.js";
 import { DeskContext, publishDeskPageRoot, type DeskControls, type DeskOpen } from "./console-desk-context.js";
 import { DeskEdge, type DeskSide } from "./console-desk-edge.js";
 import { centerFits, DESK_EDGE, keepCenter, placeCenter, readDeskWanted, scaleCenter, type DeskCenter } from "./console-desk-layout.js";
@@ -43,13 +34,11 @@ import { createGlide, type Glide } from "./desktop-glide.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import "./console-desk.css";
 
-const CLOSED: DeskOpen = { left: false, center: false, right: false };
+const CLOSED: DeskOpen = { left: false, center: false };
 /** 사람이 고정을 바꾸기 전의 값. */
-const PINS: CompanionDeskPins = { left: true, center: false, right: true };
-const DESK_SIDES: readonly DeskSide[] = ["left", "center", "right"];
+const PINS: CompanionDeskPins = { left: true, center: false };
+const DESK_SIDES: readonly DeskSide[] = ["left", "center"];
 const ADMIRAL: PanelOwner = { commodoreId: null, taskforceId: null };
-/** 오른쪽 칸을 재기 전에 어림하는 폭. */
-const RIGHT_WIDTH = 388;
 /** 숨어 있던 창이 화면에 오르기를 기다리는 한도. 먼저 움직이면 나오는 앞부분이 보이지 않는다. */
 const SHOW_LIMIT_MS = 400;
 /** 가운데 칸이 나오고 돌아가는 점의 크기. 제독 곁 칩의 지름이다. */
@@ -64,8 +53,6 @@ const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly:not([
 /** 창마다 마지막으로 따른 말. 다른 함대로 가면 화면이 새로 서므로 창에 적어 둔다. */
 const heardAsks = new WeakMap<ScreenWindowHost, number>();
 
-const sameOwner = (a: PanelOwner, b: PanelOwner): boolean => a.commodoreId === b.commodoreId && a.taskforceId === b.taskforceId;
-const ownerKey = ({ commodoreId, taskforceId }: PanelOwner): string => taskforceId !== null ? taskforceRowId(taskforceId) : commodoreId ?? "admiral";
 
 /** 바탕화면의 캐릭터는 단체방을 사이드바 줄의 이름으로 부른다. */
 function ownerOf({ commodoreId }: CompanionDeskAsk["person"]): PanelOwner {
@@ -113,7 +100,7 @@ function useSelection(): { readonly owner: PanelOwner; readonly objectiveId: str
 }
 
 /**
- * 콘솔의 왼쪽, 가운데, 오른쪽을 바탕화면의 세 칸으로 펼친다. 안은 콘솔의 것 그대로이고 고른 대화도 하나다.
+ * 콘솔의 왼쪽과 가운데를 바탕화면의 두 칸으로 펼친다. 안은 콘솔의 것 그대로이고 고른 대화도 하나다. 대화의 옆 패널도 콘솔처럼 가운데 칸 안에서 나뉜다.
  * 여기서는 칸의 자리와 크기, 나오고 물러나는 움직임, 접는 규칙만 맡는다. 콘솔 창과 페이지에서는 두 칸을 그대로 지나친다.
  */
 export function ConsoleDesk({ left, center, notices }: {
@@ -131,16 +118,15 @@ export function ConsoleDesk({ left, center, notices }: {
   const veiled = chat?.veiled === true;
   // 갑판이 화면을 쓰는 동안에는 물러나 있는다. 접힌 것은 아니다.
   const shown = active && chat?.deck !== true ? target : CLOSED;
-  const { left: leftOpen, center: centerOpen, right: rightOpen } = shown;
+  const { left: leftOpen, center: centerOpen } = shown;
   const dismissed = target?.dismissed === true;
   const outside = target?.outside === true;
   const pins = target?.pins ?? PINS;
-  const open = useMemo<DeskOpen>(() => ({ left: leftOpen, center: centerOpen, right: rightOpen }), [centerOpen, leftOpen, rightOpen]);
+  const open = useMemo<DeskOpen>(() => ({ left: leftOpen, center: centerOpen }), [centerOpen, leftOpen]);
   const setOpen = useCallback((patch: Partial<DeskOpen>) => host?.open(patch), [host]);
   const popupRoot = chat?.popupRoot ?? null;
 
   const korean = useConsoleLocale() === "ko";
-  const language = korean ? "ko" : "en";
   const lead = useFleetLead();
   const { theWorld } = useFeatureRegistry();
   const storage = useOptionalScreenStorage()?.device ?? null;
@@ -148,9 +134,8 @@ export function ConsoleDesk({ left, center, notices }: {
   const selection = useSelection();
   const leftRef = useRef<HTMLDivElement | null>(null);
   const centerRef = useRef<HTMLDivElement | null>(null);
-  const rightRef = useRef<HTMLDivElement | null>(null);
   const noticesRef = useRef<HTMLDivElement | null>(null);
-  const edgeRefs = useRef<Record<DeskSide, HTMLDivElement | null>>({ left: null, center: null, right: null });
+  const edgeRefs = useRef<Record<DeskSide, HTMLDivElement | null>>({ left: null, center: null });
   /** 커서가 가까이 온 손잡이. */
   const [near, setNear] = useState<DeskSide | null>(null);
 
@@ -158,15 +143,12 @@ export function ConsoleDesk({ left, center, notices }: {
   /** 가운데 칸이 다 물러날 때까지 보던 것을 그대로 둔다. */
   const [centerKept, setCenterKept] = useState(false);
   if (centerOpen && !centerKept) setCenterKept(true);
-  const [rightKept, setRightKept] = useState(false);
-  if (rightOpen && !rightKept) setRightKept(true);
-  /** 오른쪽 칸이 고른 대화와 따로 보이는 사람. 캐릭터의 칩을 눌렀거나, 가운데를 접어 고른 대화가 없어졌다. */
-  const [pinned, setPinned] = useState<PanelOwner | null>(null);
-  const owner = pinned ?? selection.owner;
   const talking = view === "talk" && selection.objectiveId === null ? selection.owner : null;
+  /** 가운데 대화가 옆에 일을 펼쳐 두었다. */
+  const [working, setWorking] = useState(false);
   const zoom = windowHost?.getZoomFactor?.() ?? 1;
-  const latest = useRef({ active, open, centerKept, owner, view, talking, zoom, resizing: false });
-  latest.current = { ...latest.current, active, open, centerKept, owner, view, talking, zoom };
+  const latest = useRef({ active, open, centerKept, view, talking, working, zoom, resizing: false });
+  latest.current = { ...latest.current, active, open, centerKept, view, talking, working, zoom };
   const readPerson = useCallback((person: PanelOwner): CompanionDeskPerson => {
     const { commodoreId, taskforceId } = person;
     const connectionId = (taskforceId !== null ? taskforceServer(taskforceId) : commodoreId !== null ? serverOfCommodore(commodoreId) : null)?.id ?? lead?.id;
@@ -194,11 +176,6 @@ export function ConsoleDesk({ left, center, notices }: {
     if (heardAsks.get(windowHost) === ask.seq) return;
     heardAsks.set(windowHost, ask.seq);
     const person = ownerOf(ask.person);
-    if (ask.to === "work") {
-      setPinned(person);
-      return;
-    }
-    setPinned(null);
     if (ask.to === "flow") return;
     bringTalk(() => {
       if (person.taskforceId !== null) openTaskforce(person.taskforceId);
@@ -210,7 +187,7 @@ export function ConsoleDesk({ left, center, notices }: {
 
   /** 설정이나 결과만 보려고 편 칸이다. 아래에 보던 화면이 없으므로 그것을 닫으면 칸도 함께 접힌다. */
   const [alone, setAlone] = useState(false);
-  // 목록, 오른쪽 칸, 찾기, 퀵 입력 어디서든 콘솔의 화면을 고르면 가운데 칸이 올라온다.
+  // 목록, 찾기, 퀵 입력 어디서든 콘솔의 화면을 고르면 가운데 칸이 올라온다.
   useEffect(() => {
     if (!listening) return undefined;
     const read = () => ({
@@ -230,8 +207,6 @@ export function ConsoleDesk({ left, center, notices }: {
       if (quiet.current) return;
       const talks = now.surface > was.surface || now.objective > was.objective;
       if (!talks && !(now.stage !== null && now.stage !== was.stage) && !(now.board && !was.board) && !(now.world && !was.world) && !(now.settings && !was.settings) && !(now.viewer && !was.viewer)) return;
-      // 오른쪽 칸은 새로 고른 사람을 따라간다.
-      if (talks) setPinned(null);
       const stands = talks || now.stage !== was.stage || now.board && !was.board || now.world && !was.world;
       if (stands) setAlone(false);
       else if (!latest.current.open.center) setAlone(true);
@@ -244,7 +219,7 @@ export function ConsoleDesk({ left, center, notices }: {
     return () => { for (const off of offs) off(); };
   }, [listening, setOpen, theWorld]);
 
-  // 「결정」과 「채팅에서 보고 보기」는 가운데의 제독 대화에서 이어지고, 작전을 펼치는 일은 오른쪽 칸이 받는다.
+  // 「결정」과 「채팅에서 보고 보기」, 작전을 펼치는 일은 가운데의 제독 대화에서 이어진다.
   const admiral = useAdmiralSettled();
   const requests = `${admiral.requestedAsk?.nonce ?? 0}:${admiral.requestedReport?.nonce ?? 0}`;
   const railRequests = admiral.railOpenRequestNonce;
@@ -253,126 +228,74 @@ export function ConsoleDesk({ left, center, notices }: {
     const was = heardRequests.current;
     heardRequests.current = { requests, railRequests };
     if (!active) return;
-    if (railRequests !== was.railRequests) {
-      setPinned(ADMIRAL);
-      setOpen({ right: true });
-    }
-    if (requests === was.requests || admiral.requestedAsk === null && admiral.requestedReport === null) return;
+    const asks = requests !== was.requests && (admiral.requestedAsk !== null || admiral.requestedReport !== null);
+    if (!asks && railRequests === was.railRequests) return;
     bringTalk(selectAdmiral);
     setOpen({ center: true });
   }, [active, admiral.requestedAsk, admiral.requestedReport, bringTalk, railRequests, requests, setOpen]);
-
-  // 지휘관의 대화를 열면 오른쪽 칸에도 그 목표를 펼친다.
-  const { objectiveId } = selection;
-  useEffect(() => {
-    if (active && pinned === null && objectiveId !== null && selection.owner.commodoreId !== null) setExpandedObjective(selection.owner.commodoreId, objectiveId);
-  }, [active, objectiveId, pinned, selection.owner.commodoreId]);
-  const [detail, setDetail] = useState<{ readonly objectiveId: string; readonly nonce: number } | null>(null);
-  const showDetail = useCallback((id: string) => {
-    const commodoreId = findFleetObjective(id)?.item.commodoreId ?? null;
-    if (sameOwner(owner, ADMIRAL)) setDetail((current) => ({ objectiveId: id, nonce: (current?.nonce ?? 0) + 1 }));
-    else if (commodoreId !== null) {
-      setExpandedObjective(commodoreId, id);
-      if (commodoreId !== owner.commodoreId) setPinned({ commodoreId, taskforceId: null });
-    }
-    setOpen({ right: true });
-  }, [owner, setOpen]);
 
   // ── 자리 ──
   const width = useSyncExternalStore(subscribeSize, readWidth);
   const height = useSyncExternalStore(subscribeSize, readHeight);
   const leftWidth = sideBarOccupiedWidth(useSideBarState());
-  const [panelWidth, setPanelWidth] = useState(0);
-  const rightWidth = panelWidth || RIGHT_WIDTH;
   const [wanted, setWanted] = useState(() => readDeskWanted(storage?.get(DESKTOP_CENTER_SIZE_KEY)));
-  const space = { width, height, left: leftOpen ? leftWidth : 0, right: rightOpen ? rightWidth : 0 };
+  const space = { width, height, left: leftOpen ? leftWidth : 0 };
   /** 고정한 가운데 칸이 지키는 자리. 끄는 동안에는 비운다. */
   const heldPlace = useRef<DeskCenter | null>(null);
   const place = (pins.center && centerOpen ? keepCenter(heldPlace.current, space, wide) : null) ?? placeCenter(space, wide, wanted);
   useLayoutEffect(() => { heldPlace.current = centerOpen ? place : null; });
 
-  // 폭이 모자라면 나중에 편 것을 남기고 먼저 편 옆 칸을 접는다. 자리가 나면 돌려놓는다.
-  const stash = useRef<{ readonly sides: readonly ("left" | "right")[]; readonly by: "left" | "center" | "right" } | null>(null);
-  const last = useRef<"left" | "center" | "right">("center");
+  // 가운데 칸이 설 폭이 모자라면 먼저 펴 둔 목록을 접는다. 자리가 나면 돌려놓는다.
+  const tucked = useRef(false);
+  const last = useRef<DeskSide>("center");
   const was = useRef({ open: CLOSED, view });
-  const ownMove = useRef<Partial<DeskOpen> | null>(null);
+  const ownMove = useRef<boolean | null>(null);
   useLayoutEffect(() => {
     // 콘솔을 열었다 닫아도 접어 둔 칸을 기억한다.
     if (!active) return;
     const before = was.current;
     was.current = { open, view };
     if (dismissed) {
-      stash.current = null;
+      tucked.current = false;
       ownMove.current = null;
       return;
     }
-    // 밖을 눌러 접었다. 밀려나 있던 칸은 고정한 것만 돌아온다.
-    if (outside && stash.current) {
-      const sides = stash.current.sides.filter((side) => pins[side]);
-      stash.current = sides.length > 0 ? { ...stash.current, sides } : null;
-    }
-    const moved = ownMove.current;
-    const byPerson = (side: "left" | "right"): boolean => open[side] !== before.open[side] && moved?.[side] !== open[side] && !(outside && !open[side]);
-    if (moved && (moved.left === undefined || moved.left === open.left) && (moved.right === undefined || moved.right === open.right)) ownMove.current = null;
-    const move = (patch: Partial<DeskOpen>): void => {
-      ownMove.current = patch;
-      setOpen(patch);
-    };
-    const bring = (sides: readonly ("left" | "right")[]): void => move(Object.fromEntries(sides.map((side) => [side, true])));
-    const tuck = (side: "left" | "right"): void => {
-      const held = stash.current;
-      stash.current = { sides: [...held?.by === last.current ? held.sides : [], side], by: last.current };
-      move({ [side]: false });
-    };
-    for (const side of ["left", "right"] as const) {
-      if (!byPerson(side)) continue;
-      const held = stash.current;
-      stash.current = null;
-      if (open[side]) last.current = side;
-      else if (held && held.by === side) {
-        bring(held.sides);
-        return;
-      }
+    // 밖을 눌러 접었다. 밀려나 있던 목록은 고정했을 때만 돌아온다.
+    if (outside && !pins.left) tucked.current = false;
+    const byPerson = open.left !== before.open.left && ownMove.current !== open.left && !(outside && !open.left);
+    if (ownMove.current === open.left) ownMove.current = null;
+    if (byPerson) {
+      tucked.current = false;
+      if (open.left) last.current = "left";
     }
     if (open.center && (!before.open.center || before.view !== view)) last.current = "center";
-    const fits = (keepsLeft: boolean, keepsRight: boolean): boolean => !open.center
-      || centerFits({ width, height, left: keepsLeft ? leftWidth : 0, right: keepsRight ? rightWidth : 0 }, wide);
-    if (open.right && !fits(open.left, true)) {
-      if (last.current !== "right") tuck("right");
-      else if (open.left) tuck("left");
-    } else if (open.left && last.current === "center" && !fits(true, open.right)) {
-      // 목록만으로도 모자란 좁은 화면이다. 목록을 덮은 채 두지 않고, 사람이 다시 펴면 그때는 위에 겹친다.
-      tuck("left");
-    } else if (open.left && !open.right && last.current === "right") {
-      last.current = "left";
-    } else if (stash.current && !(open.center && wide)) {
-      const { sides, by } = stash.current;
-      const back = [sides, ...sides.map((side) => [side])].find((some) => fits(open.left || some.includes("left"), open.right || some.includes("right")));
-      if (!back) return;
-      const rest = sides.filter((side) => !back.includes(side));
-      stash.current = rest.length > 0 ? { sides: rest, by } : null;
-      bring(back);
-    }
-  }, [active, dismissed, height, leftWidth, open, outside, pins, rightWidth, setOpen, view, wide, width]);
+    const move = (left: boolean): void => {
+      tucked.current = !left;
+      ownMove.current = left;
+      setOpen({ left });
+    };
+    const fits = !open.center || centerFits({ width, height, left: leftWidth }, wide);
+    // 목록만으로도 모자란 좁은 화면이다. 목록을 덮은 채 두지 않고, 사람이 다시 펴면 그때는 위에 겹친다.
+    if (open.left && last.current === "center" && !fits) move(false);
+    else if (!open.left && tucked.current && fits && !(open.center && wide)) move(true);
+  }, [active, dismissed, height, leftWidth, open, outside, pins, setOpen, view, wide, width]);
 
   // ── 움직임 ──
   const origin = useRef({ x: 0, y: 0 });
   // 돌아갈 자리는 접는 때의 것이다. 다 돌아간 뒤에는 알 수 없으므로 마지막 자리를 쥔다.
   if (target?.from) origin.current = { x: target.from.x / zoom, y: target.from.y / zoom };
   else if (centerOpen && !centerKept) origin.current = { x: place.x + place.width / 2, y: place.y + place.height / 2 };
-  const geometry = useRef({ leftWidth, rightWidth, place });
-  geometry.current = { leftWidth, rightWidth, place };
+  const geometry = useRef({ leftWidth, place });
+  geometry.current = { leftWidth, place };
   const settleRef = useRef<() => void>(() => undefined);
   const [glides] = useState(() => {
     const onSettled = (): void => settleRef.current();
     // 손잡이는 칸과 함께 미끄러진다.
-    const slide = (side: "left" | "right", element: () => HTMLElement | null, away: () => number): Glide => createGlide([element, () => edgeRefs.current[side]].map((part) => ({
-      element: part,
-      at: (value: number) => ({ transform: value === 1 ? "none" : `translate3d(${(1 - value) * away()}px, 0, 0)`, opacity: clampUnit(value * 3.3) }),
-    })), { surface: element, onSettled });
     return {
-      left: slide("left", () => leftRef.current, () => -(geometry.current.leftWidth + 40)),
-      right: slide("right", () => rightRef.current, () => geometry.current.rightWidth + 40),
+      left: createGlide([() => leftRef.current, () => edgeRefs.current.left].map((element) => ({
+        element,
+        at: (value: number) => ({ transform: value === 1 ? "none" : `translate3d(${(value - 1) * (geometry.current.leftWidth + 40)}px, 0, 0)`, opacity: clampUnit(value * 3.3) }),
+      })), { surface: () => leftRef.current, onSettled }),
       center: createGlide([{
         element: () => centerRef.current,
         at: (value) => {
@@ -392,14 +315,14 @@ export function ConsoleDesk({ left, center, notices }: {
       }], { omega: 17, surface: () => centerRef.current, onSettled }),
     };
   });
-  const moving = useCallback((): boolean => glides.left.moving() || glides.center.moving() || glides.right.moving(), [glides]);
+  const moving = useCallback((): boolean => glides.left.moving() || glides.center.moving(), [glides]);
 
   /** 누를 수 있는 자리와 덮은 곳을 알린다. */
   const told = useRef("");
   const tell = useCallback(() => {
     const now = latest.current;
     if (!host || !now.active) return;
-    const { leftWidth: fromLeft, rightWidth: fromRight, place: at } = geometry.current;
+    const { leftWidth: fromLeft, place: at } = geometry.current;
     const areaWidth = readWidth();
     const areaHeight = readHeight();
     const dip = (x0: number, y0: number, right: number, bottom: number): CompanionBounds[] => {
@@ -417,7 +340,6 @@ export function ConsoleDesk({ left, center, notices }: {
     const card = dip(at.x, at.y, at.x + at.width, at.y + at.height)[0] ?? null;
     const rects = now.resizing ? dip(0, 0, areaWidth, areaHeight) : [
       ...now.open.left ? dip(0, DESK_EDGE, fromLeft, areaHeight - DESK_EDGE) : [],
-      ...now.open.right ? dip(areaWidth - fromRight, DESK_EDGE, areaWidth, areaHeight - DESK_EDGE) : [],
       ...now.open.center && card ? [card] : [],
       ...DESK_SIDES.flatMap((side) => [...edgeRefs.current[side]?.querySelectorAll("[data-desk-hit]") ?? []]).flatMap(around),
       ...popupSurfaces(popupRoot).flatMap(around),
@@ -426,11 +348,10 @@ export function ConsoleDesk({ left, center, notices }: {
     const shape = {
       rects,
       left: now.open.left ? Math.round(fromLeft * now.zoom) : 0,
-      right: now.open.right ? Math.round(fromRight * now.zoom) : 0,
       center: now.open.center ? card : null,
       view: now.open.center ? now.view : null,
-      owner: readPerson(now.owner),
       talking: now.open.center && now.talking ? readPerson(now.talking) : null,
+      ...(now.open.center && now.talking && now.working ? { working: true as const } : {}),
       heard: heard.current,
       ...(moving() ? {} : { settled: true as const }),
     };
@@ -444,8 +365,6 @@ export function ConsoleDesk({ left, center, notices }: {
   const clearCenter = useCallback(() => {
     quiet.current = true;
     try {
-      // 고른 대화가 없어져도 오른쪽 칸은 보던 사람을 지킨다.
-      setPinned(latest.current.owner);
       closeUnifiedViewer();
       showConsoleChat();
       closeCommandBoard();
@@ -457,27 +376,25 @@ export function ConsoleDesk({ left, center, notices }: {
     const now = latest.current;
     if (!now.active) return;
     if (!now.open.center && now.centerKept && glides.center.target() === 0 && !glides.center.moving()) clearCenter();
-    if (!now.open.right && glides.right.target() === 0 && !glides.right.moving()) setRightKept(false);
     tell();
   };
 
   useLayoutEffect(() => {
     if (!active) return undefined;
     told.current = "";
-    for (const glide of [glides.left, glides.center, glides.right]) glide.place(0);
+    for (const glide of [glides.left, glides.center]) glide.place(0);
     // 콘솔에서 보던 것이 가운데에 돌아오지 않으면 함께 걷는다.
     if (!latest.current.open.center) clearCenter();
     const elements = [leftRef.current, centerRef.current];
     return () => {
-      for (const glide of [glides.left, glides.center, glides.right]) glide.place(0);
+      for (const glide of [glides.left, glides.center]) glide.place(0);
       for (const element of elements) for (const name of ["transform", "opacity", "visibility"]) element?.style.removeProperty(name);
       setCenterKept(false);
-      setRightKept(false);
     };
   }, [active, clearCenter, glides]);
 
   /** 안쪽이 그려지고 창이 화면에 오른 뒤에 나온다. 접는 것은 기다리지 않는다. */
-  const drive = useCallback((glide: Glide, goesOut: boolean, ready: boolean): (() => void) | undefined => {
+  const drive = useCallback((glide: Glide, goesOut: boolean): (() => void) | undefined => {
     if (!goesOut) {
       if (glide.target() === 1 || glide.moving()) {
         glide.to(0);
@@ -493,7 +410,7 @@ export function ConsoleDesk({ left, center, notices }: {
       glide.to(1);
       tell();
     };
-    if (!ready || glide.target() === 1) {
+    if (glide.target() === 1) {
       tell();
       return undefined;
     }
@@ -506,9 +423,8 @@ export function ConsoleDesk({ left, center, notices }: {
     // 가린 창이 드러나면 이 자리로 다시 온다.
     return veiled ? undefined : waitPresentedThen(document.body, start, SHOW_LIMIT_MS);
   }, [tell, veiled]);
-  useLayoutEffect(() => active ? drive(glides.left, leftOpen, true) : undefined, [active, drive, glides, leftOpen]);
-  useLayoutEffect(() => active ? drive(glides.center, centerOpen, true) : undefined, [active, centerOpen, drive, glides]);
-  useLayoutEffect(() => active ? drive(glides.right, rightOpen, panelWidth > 0) : undefined, [active, drive, glides, panelWidth, rightOpen]);
+  useLayoutEffect(() => active ? drive(glides.left, leftOpen) : undefined, [active, drive, glides, leftOpen]);
+  useLayoutEffect(() => active ? drive(glides.center, centerOpen) : undefined, [active, centerOpen, drive, glides]);
 
   // 가운데 칸이 떠 있는 채 자리나 크기가 바뀌면 옮겨 간다. 안은 새 크기로 바로 놓고 겉모습만 이어 준다.
   const placed = useRef(place);
@@ -518,7 +434,6 @@ export function ConsoleDesk({ left, center, notices }: {
     const element = centerRef.current;
     if (!active || !element) return;
     glides.left.refresh();
-    glides.right.refresh();
     if (glides.center.moving()) glides.center.refresh();
     else if (centerOpen && glides.center.target() === 1 && !latest.current.resizing && typeof element.animate === "function"
       && (from.x !== place.x || from.y !== place.y || from.width !== place.width || from.height !== place.height)
@@ -535,31 +450,8 @@ export function ConsoleDesk({ left, center, notices }: {
       ], { duration: SHIFT_MS, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
     }
     tell();
-  }, [active, centerOpen, glides, place.height, place.width, place.x, place.y, leftWidth, rightWidth, tell]); // eslint-disable-line react-hooks/exhaustive-deps -- `place`는 그릴 때마다 새 객체다.
-  useLayoutEffect(() => { tell(); }, [near, owner, talking, tell, view, zoom]);
-
-  // 오른쪽 칸의 폭은 콘솔에서처럼 사람이 끌어 정한다. 여기서는 재기만 한다.
-  useLayoutEffect(() => {
-    const panel = rightKept ? rightRef.current : null;
-    if (!panel || typeof ResizeObserver === "undefined") return undefined;
-    const measure = (): void => {
-      const layer = panel.querySelector<HTMLElement>('.panel-fade-layer[data-hidden="false"] [data-objective-panel-split]');
-      if (layer && layer.offsetWidth > 0) setPanelWidth(layer.offsetWidth);
-    };
-    const sizes = new ResizeObserver(measure);
-    const watch = (): void => {
-      sizes.disconnect();
-      for (const split of panel.querySelectorAll("[data-objective-panel-split]")) sizes.observe(split);
-      measure();
-    };
-    const changes = new MutationObserver(watch);
-    changes.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-hidden"] });
-    watch();
-    return () => {
-      changes.disconnect();
-      sizes.disconnect();
-    };
-  }, [rightKept]);
+  }, [active, centerOpen, glides, place.height, place.width, place.x, place.y, leftWidth, tell]); // eslint-disable-line react-hooks/exhaustive-deps -- `place`는 그릴 때마다 새 객체다.
+  useLayoutEffect(() => { tell(); }, [near, talking, tell, view, working, zoom]);
 
   // 메뉴와 알림이 뜨고 지면 누를 수 있는 자리가 바뀐다.
   useEffect(() => {
@@ -594,7 +486,7 @@ export function ConsoleDesk({ left, center, notices }: {
     wasOpen.current = open;
     // 보던 결과를 콘솔로 가져간 것이면 거기서 이어 본다.
     if (!active && viewerOpen()) return;
-    if (before.left && !open.left || before.center && !open.center || before.right && !open.right) popupLayer?.dismissAllLayers();
+    if (before.left && !open.left || before.center && !open.center) popupLayer?.dismissAllLayers();
   }, [active, open, popupLayer]);
   const overlaidWas = useRef(overlaid);
   useEffect(() => {
@@ -639,7 +531,7 @@ export function ConsoleDesk({ left, center, notices }: {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const { open: now, view: current } = latest.current;
       const focused = document.activeElement;
-      if ((popupRoot?.childElementCount ?? 0) > 0 || rightRef.current?.contains(focused)) return;
+      if ((popupRoot?.childElementCount ?? 0) > 0) return;
       const inCenter = focused === null || focused === document.body || centerRef.current?.contains(focused) === true;
       if (now.center) {
         // 월드의 Esc는 월드 안의 것을 닫는다. 플로우는 안에서 열린 것부터 스스로 물러난다.
@@ -702,9 +594,9 @@ export function ConsoleDesk({ left, center, notices }: {
       // 저장소가 가득 차도 지금 크기는 바뀐다.
     }
   };
-  /** 오른쪽 칸의 선을 끄는 동안. 놓을 때까지 누를 수 있는 자리를 넓게 둔다. */
+  /** 목록의 폭을 끄는 동안. 놓을 때까지 누를 수 있는 자리를 넓게 둔다. */
   const holdDivider = (event: React.PointerEvent): void => {
-    if (event.button !== 0 || !(event.target instanceof Element) || !event.target.closest(".column-split-divider, .objective-records-side-bar-resize-handle")) return;
+    if (event.button !== 0 || !(event.target instanceof Element) || !event.target.closest(".objective-records-side-bar-resize-handle")) return;
     latest.current.resizing = true;
     tell();
     const release = (): void => {
@@ -715,12 +607,12 @@ export function ConsoleDesk({ left, center, notices }: {
     for (const type of ["pointerup", "pointercancel", "blur"]) globalThis.addEventListener(type, release);
   };
 
-  /** 바깥의 선을 잡으면 그 칸의 폭을 바꾸는 콘솔의 손잡이를 잡은 것으로 한다. */
-  const pullDivider = (event: React.PointerEvent, within: HTMLElement | null): void => {
+  /** 바깥의 선을 잡으면 목록의 폭을 바꾸는 콘솔의 손잡이를 잡은 것으로 한다. */
+  const pullDivider = (event: React.PointerEvent): void => {
     if (event.button !== 0) return;
     event.preventDefault();
     const { pointerId, pointerType, isPrimary, clientX, clientY } = event;
-    within?.querySelector('.objective-records-side-bar-resize-handle, .panel-fade-layer[data-hidden="false"] .column-split-divider')
+    leftRef.current?.querySelector(".objective-records-side-bar-resize-handle")
       ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId, pointerType, isPrimary, clientX, clientY, button: 0, buttons: 1 }));
   };
 
@@ -729,57 +621,14 @@ export function ConsoleDesk({ left, center, notices }: {
   const edgeAt: Readonly<Record<DeskSide, React.ComponentProps<typeof DeskEdge>["at"]>> = {
     left: { left: leftWidth },
     center: { left: place.x + place.width, top: place.y },
-    right: { right: rightWidth },
   };
   const edgeGrip: Readonly<Record<DeskSide, React.ComponentProps<typeof DeskEdge>["grip"]>> = {
-    left: { onPointerDown: (event) => pullDivider(event, leftRef.current) },
+    left: { onPointerDown: pullDivider },
     center: { onPointerDown: beginResize, onPointerMove: (event) => resize(event, 1, -1), onLostPointerCapture: endResize },
-    right: { onPointerDown: (event) => pullDivider(event, rightRef.current) },
   };
 
-  // ── 오른쪽 칸의 길 ──
-  const here = useMemo<InPlaceNavigation>(() => ({
-    openObjective: (id, commodoreId) => openCommanderConversation(commodoreId ?? "", id),
-    openObjectiveDetail: ({ objectiveId: id, ...request }) => host ? showDetail(id) : openObjectiveDetail({ objectiveId: id, ...request }),
-    openCommodore: (id) => openCommodoreConversation(id),
-    openTaskforce: (id, seq) => openTaskforce(id, seq === undefined ? {} : { requestSeq: seq, focusComposer: false }),
-  }), [host, showDetail]);
-  const navigation = useMemo<AdmiralNavigationOverrides>(() => ({
-    openObjective: (id, commodoreId) => openCommanderConversation(commodoreId ?? "", id),
-    openCommodore: (id, options) => options?.objectiveId ? openCommanderConversation(id, options.objectiveId) : openCommodoreConversation(id, options?.askId ? { askId: options.askId } : {}),
-    openTaskforce: (id) => openTaskforce(id),
-    openOperation: (taskId) => openAdmiralRailOverview(true, taskId),
-    openPlanning: () => windowHost?.onTalk({ type: "planning", on: true }),
-  }), [windowHost]);
-  const ownerCommodoreId = owner.commodoreId;
-  const panelHost = useMemo<CommodorePanelHost>(() => ({
-    open: true,
-    setOpen: (next) => setOpen({ right: next }),
-    isDrawer: false,
-    dockStageWidth: width,
-    areaWidth: width,
-    widthKey: DESKTOP_PANEL_WIDTH_KEY,
-    escapesInside: true,
-    closesOutside: true,
-    openObjective: (id, commodoreId = ownerCommodoreId ?? "") => openCommanderConversation(commodoreId, id),
-    openCommodore: (id) => openCommodoreConversation(id),
-    detail,
-  }), [detail, ownerCommodoreId, setOpen, width]);
-  const readMachine = useCallback(() => owner.taskforceId !== null ? taskforceServer(owner.taskforceId)
-    : owner.commodoreId !== null ? serverOfCommodore(owner.commodoreId) ?? lead : lead, [lead, owner]);
-  const machine = useSyncExternalStore(subscribeCommodoreList, readMachine, readMachine);
-
   const centerShown = centerOpen || centerKept;
-  const controls = useMemo<DeskControls | null>(() => active ? { ...open, centerShown, setOpen } : null, [active, centerShown, open, setOpen]);
-  /** 가운데의 대화는 옆 패널을 제 안에 그리지 않고 오른쪽 칸에 맡긴다. */
-  const seat = useMemo<CommodorePanelSeat | null>(() => active ? {
-    open: rightOpen,
-    setOpen: (right) => setOpen({ right }),
-    toggle: () => setOpen({ right: !rightOpen }),
-    isDrawer: false,
-    openDetail: (request) => showDetail(request.objectiveId),
-    inside: false,
-  } : null, [active, rightOpen, setOpen, showDetail]);
+  const controls = useMemo<DeskControls | null>(() => active ? { ...open, centerShown, setOpen, setWorking } : null, [active, centerShown, open, setOpen]);
   const bounds = { left: place.x, top: place.y, width: place.width, height: place.height };
   return (
     <DeskContext.Provider value={controls}>
@@ -803,7 +652,7 @@ export function ConsoleDesk({ left, center, notices }: {
         style={active ? bounds : undefined}
         {...(active ? { ...view === "world" ? { role: "region" } : { role: "dialog", tabIndex: -1 }, "aria-label": korean ? "가운데 칸" : "Center", "data-view": view, "data-testid": "desk-center" } : {})}
       >
-        <CommodorePanelSeatContext.Provider value={seat}>{center}</CommodorePanelSeatContext.Provider>
+        {center}
         {active ? <div ref={publishDeskPageRoot} className="desk-page-root" data-alone={alone || undefined} /> : null}
       </div>
       {centerOpen ? (
@@ -819,31 +668,6 @@ export function ConsoleDesk({ left, center, notices }: {
             />
           ))}
         </div>
-      ) : null}
-      {rightKept && active ? (
-        <ConversationPresenceSurface.Provider value={rightOpen ? "companion" : null}>
-          <InPlaceNavigationContext.Provider value={here}>
-            <AdmiralNavigationContext.Provider value={navigation}>
-              <CommodorePanelHostContext.Provider value={panelHost}>
-                <div
-                  ref={rightRef}
-                  className="console-right"
-                  role="complementary"
-                  aria-label={korean ? "오른쪽 칸" : "Right panel"}
-                  data-testid="desk-right"
-                  data-owner={ownerKey(owner)}
-                  inert={!rightOpen || undefined}
-                  style={{ width: panelWidth || undefined, visibility: "hidden" }}
-                  onPointerDownCapture={holdDivider}
-                >
-                  <PanelFadeSwitch>
-                    <MachineScope key={ownerKey(owner)} machine={machine}><OwnerPanel owner={owner} language={language} /></MachineScope>
-                  </PanelFadeSwitch>
-                </div>
-              </CommodorePanelHostContext.Provider>
-            </AdmiralNavigationContext.Provider>
-          </InPlaceNavigationContext.Provider>
-        </ConversationPresenceSurface.Provider>
       ) : null}
       {active ? DESK_SIDES.map((side) => (
         <DeskEdge

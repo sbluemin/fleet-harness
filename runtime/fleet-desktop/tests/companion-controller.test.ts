@@ -3048,7 +3048,7 @@ describe("companion.openMainWindow argument validation", () => {
     }
   });
 
-  it("keeps the side cards up while the person works elsewhere, folds the center on any press outside, and brings them back after the Console", async () => {
+  it("keeps the list up while the person works elsewhere, folds the center on any press outside, and brings them back after the Console", async () => {
     const chat = createFakeScreen();
     const showMainWindow = vi.fn();
     const emit = vi.fn();
@@ -3081,15 +3081,15 @@ describe("companion.openMainWindow argument validation", () => {
     const center = { x: 300, y: 60, width: 700, height: 780 };
     const open = () => {
       const desk = controller.getChatTarget().desk;
-      return desk ? [desk.left && "left", desk.center && "center", desk.right && "right"].filter(Boolean).join(" ") : null;
+      return desk ? [desk.left && "left", desk.center && "center"].filter(Boolean).join(" ") : null;
     };
     const ask = () => controller.getChatTarget().desk?.ask;
     // 화면이 칸을 다 편 뒤에 알리는 모습.
-    const draw = (view: CompanionDeskView, talking: CompanionDeskPerson | null, owner: CompanionDeskPerson = talking ?? {}) => {
-      const { left, center: middle, right } = controller.getChatTarget().desk!;
+    const draw = (view: CompanionDeskView, talking: CompanionDeskPerson | null, working = false) => {
+      const { left, center: middle } = controller.getChatTarget().desk!;
       controller.setDesk({
-        rects: [], left: left ? 290 : 0, right: right ? 418 : 0, center: middle ? center : null,
-        view: middle ? view : null, owner, talking: middle ? talking : null, heard: ask()?.seq ?? 0, settled: true,
+        rects: [], left: left ? 290 : 0, center: middle ? center : null,
+        view: middle ? view : null, talking: middle ? talking : null, heard: ask()?.seq ?? 0, ...(middle && working ? { working: true as const } : {}), settled: true,
       });
     };
     vi.useFakeTimers();
@@ -3098,22 +3098,32 @@ describe("companion.openMainWindow argument validation", () => {
       controller.setCommodoreOut({ ...near, out: true });
       controller.setCommodoreOut({ ...far, out: true });
 
-      // 목록과 오른쪽 칸은 뒤 앱을 써도, 퀵 입력을 열고 닫아도 남는다.
+      // 발밑의 칩은 그 사람의 대화를 가운데에 세우고 옆에 일을 펴 달라고 한다. 펴 둔 것을 다시 누르면 가운데가 접힌다.
       controller.toggleDesk({ part: "left" });
-      controller.toggleDesk({ part: "right", commodore: near });
-      draw("talk", null, { commodore: near });
-      expect(controller.getState().desk).toEqual({ left: 290, right: 1022, owner: { commodore: near } });
-      displays.setWorkArea({ ...area, width: 1280 });
-      expect(controller.getState().desk?.right).toBe(862);
-      displays.setWorkArea(area);
+      controller.toggleDesk({ part: "work", commodore: near });
+      expect(open()).toBe("left center");
+      expect(ask()).toMatchObject({ to: "talk", person: near });
+      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 1, commodoreId: "near" });
+      draw("talk", { commodore: near }, true);
+      expect(controller.getState().desk).toEqual({ left: 290, center, view: "talk", work: { commodore: near } });
+      // 옆을 접은 채 대화만 보고 있으면 접지 않고 편다.
+      draw("talk", { commodore: near });
+      controller.toggleDesk({ part: "work", commodore: near });
+      expect(open()).toBe("left center");
+      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 2, commodoreId: "near" });
+      draw("talk", { commodore: near }, true);
+      controller.toggleDesk({ part: "work", commodore: near });
+      expect(open()).toBe("left");
+      draw("talk", null);
+
+      // 목록은 뒤 앱을 써도, 퀵 입력을 열고 닫아도 남는다.
       chat.panel.emit("blur");
       controller.talk({ event: { type: "press" }, connectionId: "home", anchor: at });
       const { card } = controller.getChatTarget();
       expect(card.x).toBeGreaterThanOrEqual(290);
-      expect(card.x + card.width).toBeLessThanOrEqual(1022);
       controller.talk({ event: { type: "outside" } });
       vi.advanceTimersByTime(2000);
-      expect(open()).toBe("left right");
+      expect(open()).toBe("left");
       expect(chat.panel.win.isVisible()).toBe(true);
 
       // 펴 둔 목록에서 꺼내면 그 줄에서 뛰어나오고, 바탕화면에서 돌려보내면 화면에 자리를 물어 그리로 뛰어든다. 목록이 없으면 바로 들어간다.
@@ -3141,7 +3151,7 @@ describe("companion.openMainWindow argument validation", () => {
       controller.talk({ event: { type: "sent" } }, true);
       controller.talk({ event: { type: "toggle-chat" }, connectionId: "home", anchor: at });
       vi.advanceTimersByTime(2000);
-      expect(open()).toBe("left center right");
+      expect(open()).toBe("left center");
       expect(ask()).toMatchObject({ to: "talk", person: { connectionId: "home" } });
       expect(controller.getState().chatOpen).toBe(false);
       expect(chat.console.win.isVisible()).toBe(false);
@@ -3156,7 +3166,7 @@ describe("companion.openMainWindow argument validation", () => {
 
       // 다른 앱이나 다른 모니터를 누르면 가운데만 접힌다. 그 뒤의 답은 다시 곁에 뜬다.
       chat.panel.emit("blur");
-      expect(open()).toBe("left right");
+      expect(open()).toBe("left");
       draw("talk", null);
       controller.talk({ event: { type: "relayed" }, connectionId: "home" });
       expect(words()).toMatchObject({ phase: "reply" });
@@ -3170,7 +3180,7 @@ describe("companion.openMainWindow argument validation", () => {
       draw("flow", null);
       expect(ask()?.to).toBe("flow");
       controller.talk({ event: { type: "flow" }, connectionId: "home" });
-      expect(open()).toBe("left right");
+      expect(open()).toBe("left");
 
       // 월드가 가운데에 보여도 바탕화면의 제독은 사령관처럼 남는다.
       controller.setWorldVisible(true);
@@ -3188,13 +3198,13 @@ describe("companion.openMainWindow argument validation", () => {
       controller.revealScreen();
       expect(controller.getState().desk).toBeUndefined();
       expect(controller.getChatTarget()).toMatchObject({ talk: { form: "chat" }, carried: true });
-      controller.toggleDesk({ part: "right", commodore: near });
+      controller.toggleDesk({ part: "work", commodore: near });
       expect(showMainWindow).toHaveBeenLastCalledWith("near", undefined, "home");
-      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 1, commodoreId: "near" });
+      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 3, commodoreId: "near" });
       emit.mockClear();
       controller.closeScreen();
       vi.advanceTimersByTime(4000);
-      expect(open()).toBe("left center right");
+      expect(open()).toBe("left center");
       // 세 칸 없이 물러난 모습을 사이에 알리면 화면이 가운데에 이어 둔 것을 내려놓는다.
       const told = emit.mock.calls.filter(([topic]) => topic === "companion.chatTargetChanged").map(([, target]) => target as CompanionChatTarget);
       expect(told.filter((target) => target.talk.form === "away" && !target.desk && !target.chatClosing)).toEqual([]);
@@ -3207,13 +3217,13 @@ describe("companion.openMainWindow argument validation", () => {
       focused = true;
       controller.openDesk({ center: false });
       await vi.advanceTimersByTimeAsync(0);
-      expect(open()).toBe("left right");
+      expect(open()).toBe("left");
       expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);
       expect(chat.panel.blurCalls).not.toHaveBeenCalled();
 
       // 마지막 칸까지 접으면 창도 숨는다.
       restoreFrontmostApp.mockClear();
-      controller.openDesk({ left: false, center: false, right: false });
+      controller.openDesk({ left: false, center: false });
       await vi.advanceTimersByTimeAsync(0);
       expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);
       draw("talk", null);
@@ -3249,24 +3259,24 @@ describe("companion.openMainWindow argument validation", () => {
     });
     const open = () => {
       const desk = controller.getChatTarget().desk;
-      return desk ? [desk.left && "left", desk.center && "center", desk.right && "right"].filter(Boolean).join(" ") : null;
+      return desk ? [desk.left && "left", desk.center && "center"].filter(Boolean).join(" ") : null;
     };
     const draw = () => {
-      const { left, center, right } = controller.getChatTarget().desk!;
+      const { left, center } = controller.getChatTarget().desk!;
       controller.setDesk({
-        rects: left ? [{ x: 10, y: 10, width: 280, height: 880 }] : [], left: left ? 290 : 0, right: right ? 418 : 0,
-        center: center ? { x: 300, y: 60, width: 700, height: 780 } : null, view: center ? "talk" : null, owner: {}, talking: center ? {} : null, heard: 0, settled: true,
+        rects: left ? [{ x: 10, y: 10, width: 280, height: 880 }] : [], left: left ? 290 : 0,
+        center: center ? { x: 300, y: 60, width: 700, height: 780 } : null, view: center ? "talk" : null, talking: center ? {} : null, heard: 0, settled: true,
       });
     };
     vi.useFakeTimers();
     try {
       controller.start();
-      controller.openDesk({ left: true, center: true, right: true });
+      controller.openDesk({ left: true, center: true });
       draw();
       // A center that is not pinned takes the press itself, so the app behind never sees it.
       expect(chat.panel.ignoreCalls.at(-1)).not.toBe(true);
       controller.openDesk({ outside: true });
-      expect(open()).toBe("left right");
+      expect(open()).toBe("left");
 
       // Pinned, it stays through a press outside and through losing focus, and the press reaches the app behind.
       controller.openDesk({ center: true, pins: { center: true } });
@@ -3275,12 +3285,12 @@ describe("companion.openMainWindow argument validation", () => {
       expect(chat.panel.ignoreCalls.at(-1)).toBe(true);
       controller.openDesk({ outside: true });
       chat.panel.emit("blur");
-      expect(open()).toBe("left center right");
+      expect(open()).toBe("left center");
 
       // The list let go of closes alone, whether the window loses focus or macOS says nothing about the press.
       controller.openDesk({ pins: { left: false } });
       chat.panel.emit("blur");
-      expect(open()).toBe("center right");
+      expect(open()).toBe("center");
       controller.openDesk({ left: true });
       draw();
       vi.advanceTimersByTime(200);
@@ -3288,13 +3298,13 @@ describe("companion.openMainWindow argument validation", () => {
       vi.advanceTimersByTime(200);
       pressed = true;
       vi.advanceTimersByTime(200);
-      expect(open()).toBe("left center right");
+      expect(open()).toBe("left center");
       pressed = false;
       cursor = { x: 1200, y: 800 };
       vi.advanceTimersByTime(200);
       pressed = true;
       vi.advanceTimersByTime(200);
-      expect(open()).toBe("center right");
+      expect(open()).toBe("center");
 
       // Closing the last card let go of leaves the focus with someone who may be writing in the pinned center.
       controller.openDesk({ left: true });
@@ -3302,7 +3312,7 @@ describe("companion.openMainWindow argument validation", () => {
       restoreFrontmostApp.mockClear();
       controller.openDesk({ left: false });
       await vi.advanceTimersByTimeAsync(0);
-      expect(open()).toBe("center right");
+      expect(open()).toBe("center");
       expect(restoreFrontmostApp).not.toHaveBeenCalled();
 
       // Pressing the Admiral while a pinned center is open opens Quick Input beside it without closing the center, and closing Quick Input keeps the center open.
@@ -3312,10 +3322,10 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away" }, desk: { center: true } });
       controller.openDesk({ center: false });
       await vi.advanceTimersByTimeAsync(0);
-      expect(open()).toBe("right");
+      expect(open()).toBe("");
       expect(restoreFrontmostApp).toHaveBeenCalledWith(11);
       controller.dispose();
-      expect(store.load().deskPins).toEqual({ left: false, center: true, right: true });
+      expect(store.load().deskPins).toEqual({ left: false, center: true });
     } finally {
       vi.useRealTimers();
     }
@@ -3344,7 +3354,7 @@ describe("companion.openMainWindow argument validation", () => {
       controller.setSnoozed(true);
       // The screen may say once more that the center folded. The cards are told to bring nothing back.
       controller.openDesk({ center: false });
-      expect(desk()).toMatchObject({ left: false, center: false, right: false, dismissed: true });
+      expect(desk()).toMatchObject({ left: false, center: false, dismissed: true });
       vi.advanceTimersByTime(4000);
       expect(desk()).toBeUndefined();
       expect(chat.panel.win.isVisible()).toBe(false);

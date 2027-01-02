@@ -152,7 +152,7 @@ function nextAdmiralRoutineWord(
 
 /**
  * 제독 대화의 우측 컨텍스트 레일 제공자.
- * 사령관 `CommodoreContextRail`과 같은 구조(모델 설정 칩 · 활동 카드 · 루틴 카드 · 보고 카드 · 브라우저 칩 · 쿼터 링)를 공유한다.
+ * 사령관 `CommodoreContextRail`과 같은 구조(모델 설정 칩 · 활동 카드 · 루틴 카드 · 보고 카드 · 쿼터 링)를 공유한다.
  */
 const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const language: AdmiralLanguage = useConsoleLocale() === "ko" ? "ko" : "en";

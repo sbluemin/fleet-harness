@@ -148,7 +148,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       render: () => null,
     });
   }
-  // 기록된 목표의 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
+  // 기록된 목표의 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래에 세운다.
   return <>{children(sessions, extras.length > 0 ? extras : undefined, { accent, quota: board?.recordedObjective === true || panelHost !== null })}</>;
 };
 
