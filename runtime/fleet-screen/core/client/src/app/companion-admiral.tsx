@@ -144,7 +144,9 @@ export function focusPartnerComposer(stage: HTMLElement | null, commander = fals
     if (doc.querySelector('[aria-modal="true"]:not([hidden]):not([inert])')) return;
     const active = doc.activeElement;
     // 닫히며 inert가 된 목록(상대 찾기 등)에 남은 초점은 첫 프레임에 아직 activeElement일 수 있다.
-    if (active instanceof HTMLElement && !active.closest("[inert], [hidden]") && active.closest(PARTNER_FOCUS_KEEP)) {
+    // 바탕화면의 가운데 칸은 그 자체가 대화 상자다. 칸 안의 단추에 남은 초점까지 지키지는 않는다.
+    const kept = active instanceof HTMLElement && !active.closest("[inert], [hidden]") ? active.closest(PARTNER_FOCUS_KEEP) : null;
+    if (active && kept && !kept.contains(stage)) {
       const inStageComposer = stage.contains(active)
         && active.closest(PARTNER_COMPOSER_HOST) !== null
         && !active.closest(".commodore-decision-shell");
@@ -547,7 +549,7 @@ function CompanionAdmiralStageContent({
   const walking = useRef(false);
   /**
    * 바탕화면에 아무도 나와 있지 않으면 빈 퀵 입력에서 Tab이 전체 채팅으로 데려간다. 추천 목록이 떠 있거나 한글을 조합하는 동안에는 입력칸의 것이고,
-   * 콘솔 창이 떠 있으면 거기 가운데 화면이 있다. Shift+Tab으로 단추에 간 사람에게는 하던 대로 다음 단추로 간다. 첨부와 모델에 그렇게 닿는다.
+   * 콘솔 창이 떠 있으면 거기 가운데 화면이 있다. Shift+Tab으로 단추에 간 사람에게는 하던 대로 다음 단추로 간다. 첨부에 그렇게 닿는다.
    */
   const tabToFeed = (event: KeyboardEvent<HTMLElement>): void => {
     if (!quick) return;

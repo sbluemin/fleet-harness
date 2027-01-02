@@ -845,6 +845,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const hasLoose = (): boolean => isLoose("left") || isLoose("center");
   /** 마지막으로 접은 것이 밖을 눌러서였다. */
   let deskOutside = false;
+  /** 퀵 입력을 접고 바로 같은 창에 칸을 편다. */
+  let deskFollows = false;
   let lastConsoleObstacle: CompanionBounds | null = null;
   let stopConsoleObstacleWatch: (() => void) | null = null;
   let chatPlanning = false;
@@ -1308,7 +1310,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   /** 두 칸이 펼쳐져 있거나 아직 물러나는 중이다. 퀵 입력과 갑판이 물러나도 투명한 창을 남길 까닭이다. */
-  const panelStays = (): boolean => isDeskOpen() || deskGoneTimer !== null;
+  const panelStays = (): boolean => isDeskOpen() || deskGoneTimer !== null || deskFollows;
 
   /** Windows에서 말풍선 사이 빈 곳과 칸 그림자 자리의 클릭을 아래 앱·캐릭터로 넘기려고 커서를 살핀다. */
   const winNeedsHitPoll = (): boolean => {
@@ -2626,6 +2628,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   /**
+   * 퀵 입력이나 갑판을 접고 가운데 칸에 자리를 내준다. 제독이 나와 있지 않으면 접으면서 창을 숨기는데, 바로 다시 띄워도
+   * macOS의 blur가 뒤늦게 와서 막 편 칸을 바깥을 누른 것으로 알고 접는다. 창을 숨기지 않고 그대로 이어 쓴다.
+   */
+  const yieldQuickToDesk = (): void => {
+    deskFollows = true;
+    try { closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" })); }
+    finally { deskFollows = false; }
+  };
+
+  /**
    * 가운데 칸에 그 사람의 대화나 플로우를 세운다. 바탕화면에 나와 있지 않은 사령관도 된다.
    * 콘솔이 열려 있으면 문서가 하나라 콘솔을 접고 편다.
    */
@@ -2644,7 +2656,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         resetAvatar();
         finishChatClose();
       }
-    } else if (chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+    } else if (chatOpen) yieldQuickToDesk();
     deskConnectionId = fleetLeadConnectionId(person.commodore?.connectionId ?? null)
       ?? (to === "flow" ? fleetLeadConnectionId(pendingFlowRequest?.connectionId ?? null) : undefined)
       ?? serverConnectionId();
@@ -4720,7 +4732,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       // 퀵 입력에서 다른 대화를 골랐다. 퀵 입력을 접고 가운데 칸이 받는다.
-      if (patch.center && chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+      if (patch.center && chatOpen) yieldQuickToDesk();
       const { pins, outside, ...sides } = patch;
       if (pins) {
         deskPins = { ...deskPins ?? DESK_PINS, ...pins };
