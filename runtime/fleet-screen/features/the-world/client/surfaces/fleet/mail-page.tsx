@@ -219,7 +219,7 @@ export const WorldMailPage = memo(function WorldMailPage({
                   <PageFace actor={actor} />
                   <span className="twk-main">
                     <span className="twk-one twk-mail-title"><SwarmGlyph mode={item.executionMode} />{item.title}</span>
-                    <span className="twk-sub twk-one">{item.kind === "completed" ? t("theWorld.fleet2.mail.doneBy", { name: item.commodoreName }) : stripInlineMarkdown(item.summary)}</span>
+                    <span className="twk-sub twk-one">{item.kind === "completed" ? t("theWorld.fleet2.mail.doneBy", { name: item.commodoreName }) : open ? item.commodoreName : stripInlineMarkdown(item.summary)}</span>
                   </span>
                 </button>
                 <span className="twk-acts">

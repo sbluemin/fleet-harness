@@ -25,6 +25,7 @@
 .twk-page-acts { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
 .twk-page-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .twk-page-item .twk-main > .twk-sub { display: block; }
+.twk-page-item.is-open :is(.twk-mail-title, .twk-page-name > b) { overflow-wrap: anywhere; white-space: normal; }
 
 /* ── 루틴: 다음 시각이 맨 앞에 크게 선다 ── */
 .twk .twk-rout-row { min-height: 60px; }
@@ -46,7 +47,8 @@
 /* ── 우체통: 새 소식은 노란 점과 굵은 글자 ── */
 .twk .twk-mail-row { min-height: 50px; }
 .twk-page-item:not(.is-unread) > .twk-mail-row .twk-dot { visibility: hidden; }
-.twk-mail-title { display: flex; align-items: center; gap: 6px; }
+.twk-mail-title { display: block; }
+.twk-mail-title > svg { margin-right: 6px; vertical-align: -2px; }
 .twk-page-item.is-unread .twk-mail-title { font-weight: var(--weight-bold); }
 .twk-mail-more { padding-left: 63px; }
 
