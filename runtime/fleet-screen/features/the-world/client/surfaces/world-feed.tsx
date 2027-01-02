@@ -284,21 +284,22 @@ function FeedPanel({ groups, language, t, listener, mapOpen, onSent, onOpenSpeak
 
   const resize = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const panel = panelRef.current;
-    if (event.button !== 0 || !panel) return;
+    // 바로 위 협업 표시는 display: contents라서 패널의 배치 기준인 월드를 잰다.
+    const room = panel?.offsetParent;
+    if (event.button !== 0 || !panel || !room?.clientWidth || !room.clientHeight) return;
     event.preventDefault();
     const grip = event.currentTarget;
     const from = { x: event.clientX, y: event.clientY, width: panel.offsetWidth, height: panel.offsetHeight };
-    const room = panel.parentElement?.getBoundingClientRect();
-    const left = panel.getBoundingClientRect().left - (room?.left ?? 0);
+    const scale = room.getBoundingClientRect().width / room.clientWidth;
     const most = {
-      width: Math.max(SIZE.minWidth, Math.min(SIZE.maxWidth, (room?.width ?? SIZE.maxWidth) - left - MAP_ROOM)),
-      height: Math.max(SIZE.minHeight, Math.min(SIZE.maxHeight, (room?.height ?? SIZE.maxHeight) - 72)),
+      width: Math.max(SIZE.minWidth, Math.min(SIZE.maxWidth, room.clientWidth - panel.offsetLeft - MAP_ROOM)),
+      height: Math.max(SIZE.minHeight, Math.min(SIZE.maxHeight, room.clientHeight - 72)),
     };
     grip.setPointerCapture(event.pointerId);
     const move = (next: PointerEvent): void => setLook((current) => ({
       ...current,
-      customWidth: Math.round(Math.max(SIZE.minWidth, Math.min(most.width, from.width + next.clientX - from.x))),
-      customHeight: Math.round(Math.max(SIZE.minHeight, Math.min(most.height, from.height - (next.clientY - from.y)))),
+      customWidth: Math.round(Math.max(SIZE.minWidth, Math.min(most.width, from.width + (next.clientX - from.x) / scale))),
+      customHeight: Math.round(Math.max(SIZE.minHeight, Math.min(most.height, from.height - (next.clientY - from.y) / scale))),
     }));
     const end = (): void => {
       grip.removeEventListener("pointermove", move);

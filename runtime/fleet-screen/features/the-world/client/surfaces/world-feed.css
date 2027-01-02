@@ -30,6 +30,7 @@
 
 /* ── 펼쳤을 때 ── */
 .twk-feed {
+  container: twk-feed / inline-size;
   display: flex;
   flex-direction: column;
   width: var(--twk-feed-w, 440px);
@@ -39,8 +40,13 @@
 }
 .twk-feed.is-ghost { background: none; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .twk-feed.is-soft { background: var(--twk-glass2); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
-.twk-feed-head { position: relative; z-index: 2; display: flex; flex: none; align-items: center; gap: 2px; height: 44px; padding: 0 8px 0 14px; }
+.twk-feed-head { position: relative; z-index: 2; display: flex; flex: none; align-items: center; gap: 2px; height: 44px; padding: 0 20px 0 14px; }
 .twk-feed-head > h3 { margin-right: 8px; white-space: nowrap; }
+@container twk-feed (max-width: 430px) {
+  .twk-feed-head { padding-left: 8px; }
+  .twk-feed-head > h3 { display: none; }
+  .twk-feed-head > .twk-seg .twk-btn { padding-inline: 6px; }
+}
 .twk-feed-grip { position: absolute; top: 0; right: 0; z-index: 3; width: 20px; height: 20px; cursor: nesw-resize; touch-action: none; }
 .twk-feed-grip::before {
   content: "";
