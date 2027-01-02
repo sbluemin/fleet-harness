@@ -4,8 +4,8 @@ branch: fix/mobile-polish
 
 ### fleet-console
 #### Changed
-- Phone screens now use one set of status names, one search bar position and the same card, sheet and list shapes throughout.
-  ko: 휴대폰 화면의 상태 이름, 검색칸 자리, 카드·시트·목록 모양을 하나로 맞췄습니다.
+- Phone screens now use one set of status names and the same card and list shapes throughout.
+  ko: 휴대폰 화면의 상태 이름과 카드·목록 모양을 하나로 맞췄습니다.
 - The Evidence tab on a phone lists every file, including videos, before you open one.
   ko: 휴대폰의 증거 탭에서 영상을 포함한 파일 목록을 먼저 보고 골라 열 수 있습니다.
 - Previews of replies no longer show raw table symbols.
