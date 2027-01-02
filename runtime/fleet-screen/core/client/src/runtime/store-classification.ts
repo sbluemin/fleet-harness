@@ -107,6 +107,10 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/commodore/client/theaters/theater-inbox/store.ts", category: "per-server", owner: "feature-a", retainKey: "commodore:theater-inbox" },
 
   { path: "core/client/src/runtime/companion-entry-guide.ts", category: "device", owner: "skeleton", note: "데스크톱 컴패니언 최초 진입·복귀 1회 안내 확인 상태(storage.device)" },
+  { path: "features/fleet-feed/client/feed-source.ts", category: "device", owner: "feature-b", note: "함대 모두의 말을 시각순으로 모은 한 줄. 보는 화면이 있을 때만 모으고 대표가 바뀌면 비운다" },
+  { path: "features/fleet-feed/client/feed-prefs.ts", category: "device", owner: "feature-b", note: "전체 채팅에서 볼 것(storage.device)" },
+  { path: "features/fleet-feed/client/feed-reads.ts", category: "device", owner: "feature-b", note: "전체 채팅을 어디까지 읽었는지(storage.device)" },
+  { path: "features/fleet-feed/client/nav.ts", category: "device", owner: "feature-b", note: "전체 채팅에서 얼굴을 눌러 간 상대. 돌아가는 길에만 쓴다" },
   { path: "core/client/src/runtime/screen-runtime.ts", category: "device", owner: "skeleton", note: "mountScreen 소유 호스트 포트(ScreenSlots·ScreenStorage) 정식 접근자" },
   { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "서버 추가 모달 일시 UI 상태" },
   { path: "core/client/src/runtime/fleet.ts", category: "device", owner: "skeleton", note: "마운트가 묶는 함대 접근자" },

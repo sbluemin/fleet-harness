@@ -94,10 +94,13 @@ import "./group-chat.css";
 export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & { readonly entries: readonly AgentConversationEntry[] };
 
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
+/** 얼굴이나 이름을 누르면 그 사람과의 대화로 가는 대화(전체 채팅)만 준다. 없으면 얼굴과 이름은 지금처럼 글자와 그림이다. */
+export const ConversationSpeakerOpen = React.createContext<AgentConversationProps["openSpeaker"]>(undefined);
 
 export interface GroupConversationProps {
   readonly inheritAccent?: AgentConversationProps["inheritAccent"];
   readonly presence?: AgentConversationProps["presence"];
+  readonly readingPlace?: AgentConversationProps["readingPlace"];
   readonly snapshot: ConversationLogSnapshot;
   readonly language: ConsoleLocale | undefined;
   readonly accessibleNames?: AgentConversationProps["accessibleNames"];
@@ -187,7 +190,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ inheritAccent, presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
+export function GroupConversation({ inheritAccent, presence, readingPlace, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -203,6 +206,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   // 태스크포스는 가운데 화면이 아닌 창에도 선다. 가운데에 무엇이 열려 있든 자기 자리를 쓴다.
   const taskforceId = presence?.scope === "group" ? presence.conversationId : null;
   const scrollKey = React.useMemo<string | null>(() => {
+    if (readingPlace) return readingPlace;
     if (taskforceId) return `surface-chat:taskforce:${taskforceId}`;
     if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
     if (commodore?.commodoreId === "admiral") return "admiral-chat";
@@ -218,7 +222,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       return `surface-chat:${activeSurface.surfaceId}:${surfaceTarget}`;
     }
     return null;
-  }, [taskforceId, snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
+  }, [readingPlace, taskforceId, snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
   const scrollBindingId = server && scrollKey ? `${server.id}\0${scrollKey}` : null;
   const appliedScrollBindingRef = React.useRef<string | null>(null);
   const pendingScrollRestoreRef = React.useRef<{ readonly snapshot: ScrollSnapshot; initialGrowth: string | null } | null>(null);
@@ -1946,6 +1950,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const t = getGroupT(language);
   const content = React.useContext(ConversationMessageContent)?.(entry);
   const sectionOf = React.useContext(ConversationSpeakerSection);
+  const openSpeaker = React.useContext(ConversationSpeakerOpen);
   // 답 단추는 이 말의 화자에게 보낸다 — 훅은 이른 반환보다 앞에 선다.
   const replySpeaker = entry.speaker;
   const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text, replySpeaker) : undefined), [onOpenUISend, replySpeaker]);
@@ -1984,6 +1989,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
                   label={recipient.name}
                   mark={<SpeakerMark speaker={recipient} size="sm" />}
                   tone={speakerTone(recipient)}
+                  {...(openSpeaker ? { onActivate: () => openSpeaker.open(recipient, entry.id), ariaLabel: openSpeaker.label(recipient) } : {})}
                 />
               ))}
               {via}
@@ -2003,11 +2009,13 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // 역할 이름인 사령관은 이 화면의 언어로 부른다 — 원장이 실어 오는 이름은 언어를 모른다. 별칭은 그대로 둔다.
   const speaker = entry.speaker.kind === "commodore" ? { ...entry.speaker, name: commodoreDisplayName(entry.speaker.name, t("group.commodore")) } : entry.speaker;
   // 표식은 묶음 꼬리(마지막으로 서는 말풍선) 옆에 선다 — 묶음 왼쪽 아래.
-  const mark = !tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />;
+  const opens = (face: React.ReactNode, kind: string): React.ReactNode => !openSpeaker || !face ? face
+    : <button type="button" className={`group-chat-speaker-open ${kind}`} aria-label={openSpeaker.label(speaker)} title={openSpeaker.label(speaker)} onClick={() => openSpeaker.open(speaker, entry.id)}>{face}</button>;
+  const mark = opens(!tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />, "is-mark");
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
   const body = <ConversationMessageContents entry={entry} parts={content} language={language} onOpenReportObjective={onOpenReportObjective} onOpenUISend={reply} onOpenUIDraft={draft} />;
-  const name = <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />;
+  const name = opens(<SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />, "is-name");
   // 보고 꼬리표 — 은은한 보조 낱말. 말풍선과 문면이 다를 수 있으므로 누르면 보낸 보고 전문이 그 아래에 펼쳐진다.
   const reportTag = report ? (
     <button type="button" className="group-chat-report-tag" aria-expanded={reportOpen} aria-controls={reportOpen ? reportId : undefined} onClick={() => setReportOpen((current) => !current)}>

@@ -35,6 +35,8 @@ import {
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
+import { resetFleetFeedView, setFleetFeedTopics, toggleFleetFeedPref, useFleetFeedPrefs } from "../../../fleet-feed/client/feed-prefs.js";
+import { fleetFeedTopicOf, matchesFleetFeedQuery, selectFleetFeed, type FleetFeedTopic } from "../../../fleet-feed/shared/feed.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
@@ -55,22 +57,10 @@ import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons
 import { WorldInlineMarkdown } from "./world-inline-markdown.js";
 import { isExplicitMailboxReport, type WorldMailboxItem } from "./world-mailbox.js";
 
-type ChatFilterKey =
-  | "commodoreSpeech"
-  | "playerWhisper"
-  | "crewSpeech"
-  | "peerMail"
-  | "asks"
-  | "tools"
-  | "systemWake"
-  | "systemError";
-
 type ChatBackdropMode = "ghost" | "soft" | "solid";
 
-type TabFilterMap = Record<WorldChatChannel, Record<ChatFilterKey, boolean>>;
-
+/** 월드의 겉모습만 여기에 둔다. 볼 것은 콘솔과 함께 쓰는 `feed-prefs.ts`에 있다. */
 interface StoredChatPrefs {
-  readonly filters: TabFilterMap;
   readonly showTime: boolean;
   readonly backdrop: ChatBackdropMode;
   readonly expanded: boolean;
@@ -163,7 +153,7 @@ const ROLE_LABEL_KEY: Record<WorldActorSpec["role"], TheWorldMessageKey> = {
 };
 
 interface FilterItemMeta {
-  readonly key: ChatFilterKey;
+  readonly key: FleetFeedTopic;
   readonly labelKey: TheWorldMessageKey;
   readonly tone: "plain" | "teal" | "cerulean" | "plum" | "amber" | "moss" | "warn";
 }
@@ -201,54 +191,8 @@ const FILTER_GROUPS: readonly {
   },
 ];
 
-function createDefaultFilters(): TabFilterMap {
-  return {
-    all: {
-      commodoreSpeech: true,
-      playerWhisper: true,
-      crewSpeech: true,
-      peerMail: true,
-      asks: true,
-      tools: false,
-      systemWake: false,
-      systemError: false,
-    },
-    chat: {
-      commodoreSpeech: true,
-      playerWhisper: true,
-      crewSpeech: true,
-      peerMail: true,
-      asks: true,
-      tools: false,
-      systemWake: false,
-      systemError: false,
-    },
-    system: {
-      commodoreSpeech: false,
-      playerWhisper: false,
-      crewSpeech: false,
-      peerMail: false,
-      asks: true,
-      tools: false,
-      systemWake: true,
-      systemError: true,
-    },
-    action: {
-      commodoreSpeech: false,
-      playerWhisper: false,
-      crewSpeech: false,
-      peerMail: true,
-      asks: false,
-      tools: true,
-      systemWake: true,
-      systemError: true,
-    },
-  };
-}
-
 function loadPrefs(): StoredChatPrefs {
   const defaults: StoredChatPrefs = {
-    filters: createDefaultFilters(),
     showTime: true,
     backdrop: "soft",
     expanded: false,
@@ -259,13 +203,6 @@ function loadPrefs(): StoredChatPrefs {
     const raw = getOptionalScreenStorage()?.device.get(PREFS_STORAGE_KEY) ?? null;
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<StoredChatPrefs>;
-    const baseFilters = createDefaultFilters();
-    const merged: TabFilterMap = {
-      all: { ...baseFilters.all, ...(parsed.filters?.all ?? {}) },
-      chat: { ...baseFilters.chat, ...(parsed.filters?.chat ?? {}) },
-      system: { ...baseFilters.system, ...(parsed.filters?.system ?? {}) },
-      action: { ...baseFilters.action, ...(parsed.filters?.action ?? {}) },
-    };
     const customWidth = typeof parsed.customWidth === "number" && Number.isFinite(parsed.customWidth)
       ? Math.round(Math.max(CHAT_MIN_WIDTH, Math.min(CHAT_MAX_WIDTH, parsed.customWidth)))
       : null;
@@ -273,7 +210,6 @@ function loadPrefs(): StoredChatPrefs {
       ? Math.round(Math.max(CHAT_MIN_HEIGHT, Math.min(CHAT_MAX_HEIGHT, parsed.customHeight)))
       : null;
     return {
-      filters: merged,
       showTime: parsed.showTime === true,
       backdrop: parsed.backdrop === "ghost" || parsed.backdrop === "solid" ? parsed.backdrop : "soft",
       expanded: parsed.expanded === true,
@@ -282,26 +218,6 @@ function loadPrefs(): StoredChatPrefs {
     };
   } catch {
     return defaults;
-  }
-}
-
-function classifyFilterKey(entry: WorldChatFeedEntry): ChatFilterKey {
-  switch (entry.kind) {
-    case "player":
-      return "playerWhisper";
-    case "speech":
-      return entry.actorRole === "commodore" ? "commodoreSpeech" : "crewSpeech";
-    case "peer":
-      return "peerMail";
-    case "ask":
-      return "asks";
-    case "action":
-      return "tools";
-    case "system-wake":
-    case "system-info":
-      return "systemWake";
-    case "system-error":
-      return "systemError";
   }
 }
 
@@ -380,12 +296,15 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
   readonly onCourierEvent?: ((fromActorId: string, targetName: string) => void) | undefined;
   readonly onReportsChanged?: ((items: readonly WorldMailboxItem[]) => void) | undefined;
 }) {
-  const chatFeed = deps.useWorldChatFeed(actors);
+  const chatFeed = deps.useWorldChatFeed();
   const t = getWorldT(deps.commodore.language());
   const mountedAtRef = useRef(Date.now());
   const lastBubbleSigRef = useRef<Record<string, string>>({});
   const seenLiveEventIdsRef = useRef<Set<string>>(new Set());
   const lastReportsSigRef = useRef<string>("");
+
+  // 월드에 서 있지 않은 구성원의 말은 그 목표의 지휘관 머리 위에 뜬다.
+  const standing = useMemo(() => new Set(actors.map((actor) => actor.id)), [actors]);
 
   useEffect(() => {
     const mountAt = mountedAtRef.current;
@@ -423,7 +342,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
 
       if (entry.kind === "player") continue;
       if (entry.at < cutoff && !entry.streaming) continue;
-      latestByActor.set(entry.actorId, entry);
+      latestByActor.set(standing.has(entry.actorId) || !entry.rootObjectiveId ? entry.actorId : `commander:${entry.rootObjectiveId}`, entry);
     }
 
     if (seen.size > 400) {
@@ -481,7 +400,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
         onReportsChanged(bounded);
       }
     }
-  }, [actors, chatFeed, onCourierEvent, onPushSpeech, onReportsChanged, t]);
+  }, [actors, chatFeed, onCourierEvent, onPushSpeech, onReportsChanged, standing, t]);
 
   return null;
 });
@@ -2499,7 +2418,7 @@ export const WorldChatLog = memo(function WorldChatLog({
   const store = useWorldStore();
   const ambientCollapsed = useAmbientChatCollapsed();
   const chatActive = store.chatActive && !hidden;
-  const subscribedFeed = deps.useWorldChatFeed(actors);
+  const subscribedFeed = deps.useWorldChatFeed();
   const feed = feedProp ?? subscribedFeed;
   const subscribeCommodores = deps.subscribeCommodores ?? NOOP_SUBSCRIBE;
   const readCommodores = deps.readCommodores ?? readEmptyCommodoreSummaries;
@@ -2713,32 +2632,13 @@ export const WorldChatLog = memo(function WorldChatLog({
     return [...feed, ...pending].sort((a, b) => a.at - b.at);
   }, [feed, optimisticEntries]);
 
-  const activeFilters = prefs.filters[channel];
-  const filtered = useMemo(
-    () => mergedFeed.filter((entry) => {
-      const key = classifyFilterKey(entry);
-      if (activeFilters[key]) return true;
-      // 제독 채팅 턴 오류·중지는 별도 시스템 탭으로 숨기지 않고 대화 탭(일반·대화)에서도 같은 채팅 흐름에 표시한다.
-      if (entry.channel === "chat" && (entry.kind === "system-error" || entry.kind === "system-info")) {
-        return activeFilters.commodoreSpeech;
-      }
-      return false;
-    }),
-    [activeFilters, mergedFeed],
+  const { filters } = useFleetFeedPrefs();
+  const filtered = useMemo(() => selectFleetFeed(mergedFeed, { filters, view: channel }), [channel, filters, mergedFeed]);
+  const normalizedSearch = searchOpen ? searchQuery.trim() : "";
+  const visibleEntries = useMemo(
+    () => normalizedSearch ? filtered.filter((entry) => matchesFleetFeedQuery(entry, normalizedSearch)) : filtered,
+    [filtered, normalizedSearch],
   );
-  const normalizedSearch = searchOpen ? searchQuery.trim().toLowerCase() : "";
-  const visibleEntries = useMemo(() => {
-    if (!normalizedSearch) return filtered;
-    return filtered.filter((entry) => {
-      if (entry.text.toLowerCase().includes(normalizedSearch)) return true;
-      if (entry.actorName.toLowerCase().includes(normalizedSearch)) return true;
-      if (entry.ownerCommodoreName && entry.ownerCommodoreName.toLowerCase().includes(normalizedSearch)) return true;
-      if (entry.objectiveTitle && entry.objectiveTitle.toLowerCase().includes(normalizedSearch)) return true;
-      if (entry.targetName && entry.targetName.toLowerCase().includes(normalizedSearch)) return true;
-      if (entry.badge && entry.badge.toLowerCase().includes(normalizedSearch)) return true;
-      return false;
-    });
-  }, [filtered, normalizedSearch]);
   const ambientEntries = useMemo(
     () => filtered.slice(ambientHovered ? -4 : -2),
     [ambientHovered, filtered],
@@ -2772,12 +2672,12 @@ export const WorldChatLog = memo(function WorldChatLog({
     for (const entry of mergedFeed) {
       if (entry.at <= mountAt || seen.has(entry.id)) continue;
       seen.add(entry.id);
-      const filterKey = classifyFilterKey(entry);
+      const filterKey = fleetFeedTopicOf(entry);
       const severity: "info" | "error" = entry.kind === "system-error" || entry.failed ? "error" : "info";
-      if (channel !== "system" && prefs.filters.system[filterKey]) {
+      if (channel !== "system" && filters.system[filterKey]) {
         if (severity === "error" || nextSystem === "none") nextSystem = severity;
       }
-      if (channel !== "action" && prefs.filters.action[filterKey]) {
+      if (channel !== "action" && filters.action[filterKey]) {
         if (severity === "error" || nextAction === "none") nextAction = severity;
       }
     }
@@ -2804,7 +2704,7 @@ export const WorldChatLog = memo(function WorldChatLog({
         return { system: mergedSystem, action: mergedAction };
       });
     }
-  }, [channel, mergedFeed, prefs.filters]);
+  }, [channel, mergedFeed, filters]);
 
   const selectChannel = useCallback((nextChannel: WorldChatChannel) => {
     setChannel(nextChannel);
@@ -2971,45 +2871,13 @@ export const WorldChatLog = memo(function WorldChatLog({
     }
   }, []);
 
-  const toggleFilter = (tab: WorldChatChannel, key: ChatFilterKey) => {
-    setPrefs((prev) => ({
-      ...prev,
-      filters: {
-        ...prev.filters,
-        [tab]: {
-          ...prev.filters[tab],
-          [key]: !prev.filters[tab][key],
-        },
-      },
-    }));
+  const toggleFilter = toggleFleetFeedPref;
+
+  const toggleGroupFilters = (tab: WorldChatChannel, keys: readonly FleetFeedTopic[]) => {
+    setFleetFeedTopics(tab, keys, !keys.every((key) => filters[tab][key]));
   };
 
-  const toggleGroupFilters = (tab: WorldChatChannel, keys: readonly ChatFilterKey[]) => {
-    setPrefs((prev) => {
-      const currentTab = prev.filters[tab];
-      const allChecked = keys.every((k) => currentTab[k]);
-      const nextTab = { ...currentTab };
-      for (const k of keys) nextTab[k] = !allChecked;
-      return {
-        ...prev,
-        filters: {
-          ...prev.filters,
-          [tab]: nextTab,
-        },
-      };
-    });
-  };
-
-  const resetTabFilters = (tab: WorldChatChannel) => {
-    const defaults = createDefaultFilters();
-    setPrefs((prev) => ({
-      ...prev,
-      filters: {
-        ...prev.filters,
-        [tab]: defaults[tab],
-      },
-    }));
-  };
+  const resetTabFilters = resetFleetFeedView;
 
   const resetChatSize = useCallback(() => {
     resizeCleanupRef.current?.();
@@ -3150,7 +3018,7 @@ export const WorldChatLog = memo(function WorldChatLog({
   }, [t]);
 
   const activeChannelMeta = CHANNELS.find((c) => c.id === channel) ?? CHANNELS[0]!;
-  const editingFilters = prefs.filters[settingsTab];
+  const editingFilters = filters[settingsTab];
   const effectiveWidth = resizeDraft?.width ?? prefs.customWidth;
   const effectiveHeight = resizeDraft?.height ?? prefs.customHeight;
   const hasCustomWidth = effectiveWidth !== null;

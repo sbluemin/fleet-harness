@@ -26,6 +26,7 @@ import type {
   WorldVillageLandmark,
   WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type { FleetFeedEntry, FleetFeedKind, FleetFeedView } from "../../fleet-feed/shared/feed.js";
 import type {
   ResolvedWorldActorAppearance,
   WorldActorAppearance,
@@ -155,40 +156,10 @@ export type WorldActorPanelMode = "chat" | "goals" | "info" | "settings";
 
 export type WorldInteractionMode = "closed" | "radial" | "dialogue" | WorldActorPanelMode;
 
-export type WorldChatChannel = "all" | "chat" | "system" | "action";
-
-export type WorldChatFeedKind =
-  | "player"
-  | "speech"
-  | "peer"
-  | "system-wake"
-  | "system-info"
-  | "system-error"
-  | "action"
-  | "ask";
-
-export interface WorldChatFeedEntry {
-  readonly id: string;
-  readonly at: number;
-  readonly channel: "chat" | "system" | "action";
-  readonly kind: WorldChatFeedKind;
-  readonly actorId: string;
-  readonly actorName: string;
-  readonly actorRole: MongleRole;
-  readonly actorTone: IdentityTone;
-  readonly ownerCommodoreName?: string | undefined;
-  readonly executionMode?: ExecutionMode | undefined;
-  readonly objectiveTitle?: string | undefined;
-  readonly targetName?: string | undefined;
-  readonly badge?: string | undefined;
-  readonly text: string;
-  readonly detail?: string | undefined;
-  /** 원본 대화가 OpenUI를 허용한 답만 발화 당시의 탐색 범위를 갖는다. */
-  readonly openUIOrigin?: { readonly kind: "commodore" | "objective" | "admiral"; readonly id: string } | undefined;
-  readonly streaming?: boolean | undefined;
-  readonly failed?: boolean | undefined;
-  readonly askId?: string | undefined;
-}
+/** 전체 채팅의 줄. 모으는 일과 고르는 일은 `features/fleet-feed`가 하고 월드는 읽기만 한다. */
+export type WorldChatChannel = FleetFeedView;
+export type WorldChatFeedKind = FleetFeedKind;
+export type WorldChatFeedEntry = FleetFeedEntry;
 
 export type WorldActorEmote = "greet" | "cheer" | "highfive";
 
