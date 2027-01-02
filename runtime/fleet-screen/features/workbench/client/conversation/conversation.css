@@ -318,8 +318,7 @@
 
 /* 가운데 열의 맨 위 줄 — 레이아웃에서 자리를 차지하지 않는 투명 오버레이다. pill 과 단추만 그 위에 떠 있고, 대화는 창 맨 위(0px)부터
    그 밑으로 흘러 올라간다(Grok Bot). 빈 자리는 클릭을 내용에 넘긴다 — Desktop 에서는 그 빈 자리가 창을 끄는 영역이다.
-   pill 은 대화 칸의 가운데에 선다 — 도구 분할이 열리면 대화 칸과 함께 왼쪽으로 옮겨 가고, 분할 위의 맨 위 줄은 브라우저 영역이고 그 오른쪽 끝에
-   지구본이 선다. 칩 옆 도구는 칩과 함께 옮겨 간다. */
+   pill 은 대화 칸의 가운데에 선다. 칩 옆 단추는 칩과 함께 옮겨 간다. */
 .conversation-pill-row {
   position: absolute;
   top: 0;
@@ -334,24 +333,19 @@
   gap: var(--space-2);
   min-width: 0;
   height: var(--conversation-top-row);
-  /* 오른쪽 예약 A(--conv-a) — 지구본(+주소줄 최소 폭)이 이 줄 오른쪽 끝에서 대화 칸 위로 들어오는 몫이다. 그 몫은 오른쪽 끝 묶음의 오른쪽
-     여백·Windows 캡션 버튼 몫까지 이미 센 폭이라 캡션 몫을 다시 더하지 않는다. 도구가 없을 때만 캡션 몫이 남는다. 분할이 열려
-     도구모음이 분할 위로 비키면 그만큼 덜 비운다. 칩 옆 도구 몫(tools-space)은 양쪽에 같이 비운다.
-     pill 은 가운데가 "선호"일 뿐 필수가 아니다 — 왼쪽 여백은 A 를 min(A, 64px)까지만 대칭으로 비우고, 그 이상은 pill 이 가운데에서 왼쪽으로 쏠리게
-     둔다(예약을 양쪽에 두 번 먹이지 않는다). 주소줄이 맨 위 줄에 서 있어도 칩 묶음·컨텍스트·알림 단추는 채팅 칸의 가운데에 서고, 주소줄 몫(nav-space)은 그 칸 밖에서 모자랄 때만 오른쪽 예약으로 센다. */
-  --conv-a: max(var(--conversation-quota-space), var(--conversation-caption-reserve));
-  --conv-shift: 0px;
-  padding: 0 calc(var(--conv-a) + var(--conversation-tools-space, 0px)) 0 calc(min(var(--conv-a), 64px) + var(--conversation-tools-space, 0px));
+  /* 오른쪽은 Windows 캡션 버튼 몫을 비우고, 왼쪽은 그 몫을 64px까지만 대칭으로 비운다. 그 이상은 pill 이 가운데에서 왼쪽으로 쏠린다.
+     칩 옆 단추 몫(tools-space)은 양쪽에 같이 비운다. */
+  padding: 0 calc(var(--conversation-caption-reserve) + var(--conversation-tools-space, 0px)) 0 calc(min(var(--conversation-caption-reserve), 64px) + var(--conversation-tools-space, 0px));
   box-sizing: border-box;
   pointer-events: none;
 }
 
-/* 칩 묶음이 대칭 여백 안에 들어가지 않으면 가운데를 포기한다 — 왼쪽 여백(칩 옆 도구 몫 + min(A, 64px))을 space-4 로 접어 칩이 왼쪽으로 쏠리며 폭을 얻는다.
+/* 칩 묶음이 대칭 여백 안에 들어가지 않으면 가운데를 포기한다 — 왼쪽 여백(칩 옆 단추 몫 + 캡션 몫)을 space-4 로 접어 칩이 왼쪽으로 쏠리며 폭을 얻는다.
    줄임 순서에서 제일 먼저 쓰이고(부제·도구·이름보다 앞), 측정이 매번 이 속성을 지우고 다시 판정한다. */
 .conversation-pill-row[data-left-relax] { padding-left: var(--space-4); }
-/* 마지막 수단 — 칩이 아바타만 남고 「⋯」까지 접어도 들어가지 않으면(예약이 극단) 칩 묶음이 지구본·주소줄 몫 앞에서 잘린다. 겹침보다 잘림이 낫다.
-   오른쪽 자름선은 줄 오른쪽 끝에서 (A − 지구본 앞 drag 이동분)이고, 아래·왼쪽·위로는 자르지 않는다(「⋯」 메뉴·말풍선이 줄 밖으로 내려온다). */
-.conversation-pill-row[data-clip] { clip-path: inset(-100vh calc(var(--conv-a) - var(--conv-shift)) -100vh calc(-100 * var(--console-vw))); }
+/* 마지막 수단 — 칩이 아바타만 남아도 들어가지 않으면 칩 묶음을 캡션 버튼 몫 앞에서 자른다. 겹침보다 잘림이 낫다.
+   아래·왼쪽·위로는 자르지 않는다(말풍선이 줄 밖으로 내려온다). */
+.conversation-pill-row[data-clip] { clip-path: inset(-100vh var(--conversation-caption-reserve) -100vh calc(-100 * var(--console-vw))); }
 
 .conversation-pill-row > * { pointer-events: auto; }
 
@@ -1027,13 +1021,9 @@ button.conversation-pill-details {
 /* Computer Use 와 시선 말풍선은 면 없는 선반에 선다 — 별도 동작 캡슐을 되살리지 않는다. */
 .conversation-caption-shelf { gap: 2px; }
 
-/* 공통 도구모음 — 평면 도구다(Theater │ Console ⋯). 면·캡슐 없이 구분선만 남기고, 켜짐은 기존 레일의 brass 링을 따른다.
-   두 묶음이다: 오른쪽 끝 묶음(-end, 지구본 + 브라우저 도구 자리)은 작업 영역 맨 위 줄 오른쪽 끝에, 칩 옆 묶음(-chip)은 pill 바로 오른쪽에 선다.
-   실제 남는 자리가 모자라면 칩 옆 묶음의 도구를 오른쪽 끝부터 「⋯」로 걷는다. */
+/* 칩 옆 단추 묶음 — 면·캡슐 없이 pill 바로 오른쪽에 선다. 켜짐은 기존 레일의 brass 링을 따른다. */
 .conversation-pill-tools {
   position: absolute;
-  top: calc((var(--conversation-top-row) - 30px) / 2);
-  right: calc(var(--space-3) + var(--conversation-caption-reserve));
   z-index: 4;
   pointer-events: auto;
   flex: none;
@@ -1049,7 +1039,7 @@ button.conversation-pill-details {
 /* 칩 옆 묶음의 자리 표식 — 폭 0 이라 줄의 가운데 정렬(칩의 자리)을 밀지 않는다. 음수 여백은 줄 gap 을 되돌려 묶음이 칩(과 선반)에 틈 하나로 붙게
    하고, 묶음 자체는 표식에서 오른쪽으로 뻗는다. 뻗은 폭은 ConversationToolbar 가 줄의 양쪽 여백(--conversation-tools-space)으로 예약한다. */
 .conversation-pill-tools-anchor { position: relative; flex: none; align-self: center; width: 0; height: 30px; margin-left: calc(-1 * var(--space-2)); }
-.conversation-pill-tools.conversation-pill-tools-chip { top: 0; right: auto; left: var(--space-2); }
+.conversation-pill-tools.conversation-pill-tools-chip { top: 0; left: var(--space-2); }
 
 .conversation-pill-tools :is(.right-rail-ico, .fleet-caption-action) {
   flex: none;
@@ -1087,7 +1077,7 @@ button.conversation-pill-details {
 /* 도구 줄의 캡션 버튼은 이 줄의 도구 말풍선(toolbar-tip.tsx)이 이름을 말한다 — 캡션 자리의 이름표까지 서면 모양이 다른 풍선이 겹친다. */
 .conversation-pill-tools .fleet-caption-tip { display: none; }
 
-/* 머리 줄 버튼(전환·지구본)의 겨눔·켜짐은 이 줄의 도구(.conversation-pill-tools .right-rail-ico)와 같은 모양이다.
+/* 머리 줄 전환 버튼의 겨눔·켜짐은 이 줄의 도구(.conversation-pill-tools .right-rail-ico)와 같은 모양이다.
    공용 .fleet-caption-action(브라우저 패널·리더·문서 칸)은 그대로 둔다. */
 :is(.conversation-column > .conversation-pill-row, .conversation-pill-tools) .fleet-caption-action {
   border-radius: var(--radius-pill);
@@ -1939,16 +1929,9 @@ button.conversation-pill-details {
 
 .conversation-panel-tabs .right-rail-ico.is-text.is-active::before { display: none; }
 
-/* 맨 위 줄 오른쪽 도구모음은 작업 영역 전체 폭에 선다. pill 은 그 실제 폭을 양쪽에 예약해 가운데에 남는다. */
 .console-body.is-conversation {
   /* 이 줄 오른쪽 끝이 Windows 캡션 버튼에게 비워 주는 폭 — 아래 Desktop 셸 규칙이 심는다. */
   --conversation-caption-reserve: 0px;
-}
-
-.conversation-stage {
-  /* 이름은 이전 Quota 자리에서 이어진다. 지금은 오른쪽 끝 지구본 폭 + 오른쪽 여백·Windows 캡션 몫 + 틈이며,
-     ConversationToolbar 가 실제 폭으로 심는다(칩 옆 도구 몫은 --conversation-tools-space). */
-  --conversation-quota-space: 56px;
 }
 
 .conversation-band {
@@ -1956,12 +1939,6 @@ button.conversation-pill-details {
   top: 0;
   z-index: 2;
   height: var(--conversation-top-row);
-  /* 오른쪽 끝에서부터 쌓인다 — 오른쪽 끝 묶음(지구본, 오른쪽 여백·Windows 캡션 몫 앞). */
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  box-sizing: border-box;
-  padding-right: calc(var(--space-3) + var(--conversation-caption-reserve));
   pointer-events: none;
   transition: left var(--duration-base) ease, right var(--duration-base) var(--ease-spring);
 }
@@ -2160,7 +2137,7 @@ button.conversation-pill-details {
 /* ── 프레임 없는 창(계약 6.2 TitleBar): 맨 위 줄은 창을 끄는 자리, 네이티브 컨트롤과 한 줄 ── */
 /* 가운데·사이드바의 맨 위 줄은 내용 위에 겹친 투명 줄이다. Electron 의 app-region 은 휠을 아래 내용으로 넘기므로 그 줄 위에서도
    스크롤은 되지만, 클릭·드래그 선택은 창 끌기가 가져간다 — 그래서 drag 는 단추·pill 을 뺀 빈 자리뿐이고 높이는 bandHeight 한 줄이다.
-   작업 영역 맨 위 줄(.conversation-band)도 같다 — 도구 분할 위의 빈 자리도 창을 끈다.
+   작업 영역 맨 위 줄(.conversation-band)도 같다.
    오른쪽 세부 정보 머리는 맨 위 줄(.conversation-panel-toolbar)만 끈다 — 머리 전체(아바타·이름·탭, 200px 남짓)를 끌면
    그 아래 내용을 잡아도 창이 움직인다. */
 html[data-window-drag="true"] .console-shell.is-objective-records-view :is(.conversation-band, .conversation-pill-row, .command-board-shell-bar, .side-bar-top-strip, .right-rail-panel-header .conversation-panel-toolbar) {
@@ -2181,13 +2158,10 @@ html[data-window-drag="true"] :is([role="dialog"], [role="alertdialog"], [role="
   -webkit-app-region: no-drag;
 }
 
-/* 오른쪽 끝 묶음(지구본)은 맨 위 줄로 portal 된다. 뒤 DOM 인 pill 줄의 drag 사각형을 대화 칸 위로 들어온 그 폭 앞에서 끝내,
-   지구본의 no-drag 를 덮지 않게 한다(#1966·#1967). 오른쪽 안쪽 여백은 오른쪽 예약에서 끝을 당긴 만큼(--conv-shift)을 뺀 값이라 내용 상자의
-   오른쪽 끝(줄 오른쪽 끝 − 예약 − 도구 몫)은 그대로다. */
+/* Desktop 에서 이 줄은 대화 칸 오른쪽 끝까지 닿는다. 상대 대화의 줄(.companion-tools)이 접어 둔 오른쪽 자리보다 앞선다. */
 html[data-window-drag="true"] .console-shell.is-objective-records-view .conversation-pill-row {
-  --conv-shift: var(--conversation-quota-space);
-  right: var(--conv-shift);
-  padding-right: calc(var(--conv-a) - var(--conv-shift) + var(--conversation-tools-space, 0px));
+  right: 0;
+  padding-right: calc(var(--conversation-caption-reserve) + var(--conversation-tools-space, 0px));
 }
 
 html[data-window-drag="true"] .console-shell.is-objective-records-view .conversation-pill-tools,
@@ -2265,11 +2239,11 @@ html[data-window-drag="true"] {
 
 @media (prefers-reduced-motion: reduce) {
   .conversation-stage,
-  :is(.conversation-band, .conversation-nav-band) { transition: none; }
+  .conversation-band { transition: none; }
 }
 
 html[data-viewport-resizing="true"] .conversation-stage,
-html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-band) {
+html[data-viewport-resizing="true"] .conversation-band {
   transition: none;
 }
 

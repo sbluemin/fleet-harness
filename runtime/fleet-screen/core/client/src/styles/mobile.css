@@ -1285,7 +1285,7 @@ html[data-view-mode="mobile"] .app-toast-action {
    머리의 높이(--m-screen-head)는 화면이 재서 적는다. 머리 빈 자리의 누름은 뒤의 목록으로 지나간다. */
 .mobile-screen-head { position: absolute; top: var(--m-chrome-top); right: 0; left: 0; z-index: 1; pointer-events: none; background: transparent; }
 .mobile-screen-head::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: 84px; pointer-events: none; background: var(--m-fade-down); }
-.mobile-screen-head > :not(.mobile-conv-gap) { pointer-events: auto; }
+.mobile-screen-head > * { pointer-events: auto; }
 /* 폰의 입력 원은 기존 엄지 크기와 글리프를 유지한다. */
 :root[data-view-mode="mobile"] .fc-composer-capsule { --fc-composer-circle: 34px; }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-circle svg { width: 16px; height: 16px; }
