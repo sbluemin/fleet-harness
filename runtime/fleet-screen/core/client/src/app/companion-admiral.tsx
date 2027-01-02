@@ -5,6 +5,7 @@ import { CommodoreChatLinks } from "../../../../features/execution/client/agent/
 import { CommodoreConversationBody } from "../../../../features/commodore/client/commodore-conversation.js";
 import { publishBrowserPluginAttach } from "../../../../features/browser/client/browser-engine.js";
 import { readAdmiralDraft } from "../../../../features/admiral/client/admiral-draft.js";
+import { useAdmiralDesktop } from "../../../../features/admiral/client/admiral-desktop.js";
 import { attachToCommodoreComposer } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { browserServices } from "../../../../features/execution/client/agent/index.js";
 import { useSlotValue } from "../runtime/screen-context.js";
@@ -50,6 +51,7 @@ import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../
 import { useCommodoreView, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
 import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { OwnerPanel } from "../../../../features/workbench/client/conversation/owner-panel.js";
+import { useOutCommodores } from "../../../../features/workbench/client/sidebar/commodore-desktop.js";
 import { TASKFORCE_SURFACE_ID, openTaskforce } from "../../../../features/commodore/client/taskforce/nav.js";
 import { cameFromFleetFeed, FLEET_FEED_SURFACE_ID, forgetFleetFeedOrigin, leaveFleetFeedFor, openFleetFeed, useFleetFeedOrigin } from "../../../../features/fleet-feed/client/nav.js";
 import type { FleetFeedTarget } from "../../../../features/fleet-feed/shared/call.js";
@@ -548,6 +550,28 @@ function CompanionAdmiralStageContent({
     event.preventDefault();
     event.stopPropagation();
   };
+  const nobodyOut = !useAdmiralDesktop().isOut && useOutCommodores().length === 0;
+  /** 퀵 입력에서 Tab으로 단추 사이를 다니는 중이다. */
+  const walking = useRef(false);
+  /**
+   * 바탕화면에 아무도 나와 있지 않으면 빈 퀵 입력에서 Tab이 전체 채팅으로 데려간다. 추천 목록이 떠 있거나 한글을 조합하는 동안에는 입력칸의 것이고,
+   * 콘솔 창이 떠 있으면 거기 가운데 화면이 있다. Shift+Tab으로 단추에 간 사람에게는 하던 대로 다음 단추로 간다. 첨부와 모델에 그렇게 닿는다.
+   */
+  const tabToFeed = (event: KeyboardEvent<HTMLElement>): void => {
+    if (!quick) return;
+    const walked = walking.current;
+    const field = (event.target as Element).closest('[data-testid="admiral-composer-input"]');
+    walking.current = event.key === "Shift" ? walked : event.key === "Tab" && (walked || event.shiftKey || !field);
+    const desk = windowHost?.desk;
+    if (!desk || !nobodyOut || !field || walking.current || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || field.getAttribute("aria-expanded") === "true" || (windowChat?.main && !windowChat.desk)) return;
+    const draft = readAdmiralDraft();
+    const { text, references, report } = draft.read();
+    if (text.trim() || references.length > 0 || report || draft.attachments.read().items.length > 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    desk.open({ feed: true });
+  };
   const pickPartner = (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean): void => {
     heldEnter.current = byKey;
     afterComposition(() => {
@@ -653,7 +677,7 @@ function CompanionAdmiralStageContent({
       <CommodorePanelHostContext.Provider value={panelHost}>
         <div
           className={`companion-chat-body conversation-column companion-admiral${headed ? " has-partner has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
-          onKeyDownCapture={holdEnter}
+          onKeyDownCapture={(event) => { holdEnter(event); tabToFeed(event); }}
         >
           <div
             className="companion-chat-handle"

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { FLEET_FEED_ROW_ID } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { clearObjectiveSelection } from "../../../core/client/src/integration/store.js";
 import { createListenerSet } from "../../../core/client/src/integration/listener-set.js";
 import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
@@ -6,7 +7,7 @@ import { getConversationSurface, openConversationSurface } from "../../workbench
 import type { ClientConversationCapability } from "../../workbench/shared/conversation-surfaces.js";
 
 /** 가운데 화면의 대화 종류. 저장된 자리와 목록의 줄이 이 이름을 쓴다. */
-export const FLEET_FEED_SURFACE_ID = "fleet-feed";
+export const FLEET_FEED_SURFACE_ID = FLEET_FEED_ROW_ID;
 /** 읽던 자리의 이름. 첫 사령관이나 제독의 자리를 덮지 않게 이 대화만의 것을 쓴다. */
 export const FLEET_FEED_READING_PLACE = "fleet-feed";
 /** 쓰던 글의 이름. */

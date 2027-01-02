@@ -121,6 +121,7 @@ export interface CompanionOutCommodore extends CompanionCommodoreRef {
 }
 
 /** 사이드바가 세는 안 읽음과 같은 값이다. */
+/** 바탕화면에 꺼낸 단체방이나 전체 채팅(`FLEET_FEED_ROW_ID`)에 읽지 않은 말이 있는지. */
 export interface CompanionUnreadInput extends CompanionCommodoreRef {
   readonly unread: boolean;
 }
@@ -210,11 +211,13 @@ export interface CompanionStateSnapshot {
   readonly commodores?: readonly CompanionOutCommodore[];
   /** 바탕화면에 펼친 두 칸. 모두 접혀 있으면 싣지 않는다. */
   readonly desk?: CompanionDeskState;
+  /** 전체 채팅에 읽지 않은 말이 있다. */
+  readonly feedUnread?: true;
   /** 같은 모니터에 떠 있는 콘솔 창이 덮는 자리(작업 영역 기준 DIP). 꺼낸 사령관·단체방이 비켜 서거나 숨는 데 쓴다. */
   readonly consoleObstacle?: CompanionBounds;
 }
 
-/** `commodore`가 없으면 제독이다. 단체방이면 사이드바 줄의 이름(`taskforceRowId`)이 사령관 자리에 든다. */
+/** `commodore`가 없으면 제독이다. 단체방이면 사이드바 줄의 이름(`taskforceRowId`), 전체 채팅이면 `FLEET_FEED_ROW_ID`가 사령관 자리에 든다. */
 export interface CompanionDeskPerson {
   readonly commodore?: CompanionCommodoreRef;
 }
@@ -253,6 +256,8 @@ export interface CompanionDeskPatch {
   readonly pins?: Partial<CompanionDeskPins>;
   /** 두 칸 밖을 눌렀다. 고정하지 않은 칸이 모두 닫힌다. */
   readonly outside?: true;
+  /** 가운데에 전체 채팅을 세운다. */
+  readonly feed?: true;
 }
 
 /** 화면이 그린 두 칸. `rects`는 누를 수 있는 자리이고 창 왼쪽 위에서 잰다. 나머지는 자리를 잡은 뒤의 값이다. */
@@ -555,6 +560,7 @@ export interface CompanionOverlayBootstrapData {
   readonly shortcut?: CompanionShortcutState;
   readonly commodores?: readonly CompanionOutCommodore[];
   readonly desk?: CompanionDeskState;
+  readonly feedUnread?: true;
   readonly consoleObstacle?: CompanionBounds;
 }
 
@@ -795,8 +801,8 @@ function validateDeskPatchArgs(raw: unknown): CompanionDeskPatch | null {
   if (!isPlainRecord(raw)) return null;
   const sides = readDeskSides(raw);
   const pins = raw.pins === undefined ? undefined : isPlainRecord(raw.pins) ? readDeskSides(raw.pins) : null;
-  if (!sides || pins === null || (raw.outside !== undefined && raw.outside !== true)) return null;
-  return { ...sides, ...(pins ? { pins } : {}), ...(raw.outside ? { outside: true as const } : {}) };
+  if (!sides || pins === null || (raw.outside !== undefined && raw.outside !== true) || (raw.feed !== undefined && raw.feed !== true)) return null;
+  return { ...sides, ...(pins ? { pins } : {}), ...(raw.outside ? { outside: true as const } : {}), ...(raw.feed ? { feed: true as const } : {}) };
 }
 
 function validateDeskShapeArgs(raw: unknown): CompanionDeskShape | null {
