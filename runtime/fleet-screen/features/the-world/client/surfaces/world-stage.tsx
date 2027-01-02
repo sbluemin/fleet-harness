@@ -6569,7 +6569,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     );
 
   const playCardOpen = (activeActivitySession !== null && !relayRunning) || (effectiveSeat !== null && !store.sittingAtCampfire) || challenge.run !== null;
-
   // 바퀴 뒤에는 글이 비치지 않게 한다.
   const wheelOpen = store.interactionMode === "radial" || store.emoteWheelOpen;
   const minimapVisible =
@@ -6672,7 +6671,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onDismiss: dismissLiveEventChip,
       } : null);
   // 지도 곁에 쌓이는 줄이 물러나는 때. 큰 지도는 그 자리를 혼자 쓴다.
-  const alongHidden = store.photoMode || store.cinemaMode || anyModalOpen || tacticalMapOpen;
+  const alongHidden = store.photoMode || store.cinemaMode || anyModalOpen || tacticalMapOpen || playCardOpen || wheelOpen;
   const flagHidden = alongHidden || pondViewOpen || worldDrawerOpen || store.interactionMode !== "closed";
 
   return (
@@ -7005,6 +7004,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <WorldRecapCard
               items={recapItems}
               actors={snapshot.actors}
+              below={notice !== null}
               locale={locale}
               onSelectItem={handleSelectRecapItem}
               onDismiss={handleDismissRecap}
