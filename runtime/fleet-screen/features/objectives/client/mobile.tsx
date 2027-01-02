@@ -357,7 +357,7 @@ function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex
     : has("start") || has("resume")
       ? { kind, reason: !launchAvailable ? t("objectives.band.reason.unavailable") : null, primary }
       : choices.gated ? { kind, reason: t("objectives.band.gated", { count: objective.criteriaProposals.length }), primary }
-        : working ? { kind, reason: t("objectives.mobile.commence.working"), primary } : null;
+        : null;
   const finish: ObjectiveActions["finish"] = done || !objective.awaitingReview ? null : {
     blocked: choices.primary === "complete" && !choices.gated ? null
       : commanderAwaiting ? "awaiting"
