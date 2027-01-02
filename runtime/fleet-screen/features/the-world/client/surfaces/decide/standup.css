@@ -1,0 +1,103 @@
+/* 아침 점호, 점호 작은 막대, 오늘의 한마디. 카드와 얼굴 줄의 옷은 `decide.css`가 정한다. */
+.twk-stand {
+  position: absolute;
+  bottom: 12px;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  z-index: 8;
+  width: 640px;
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  max-height: calc(100% - 72px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  animation: twk-stand-in var(--twk-open);
+}
+
+@keyframes twk-stand-in {
+  from { opacity: 0; transform: translate(-50%, 16px); }
+}
+
+.twk-stand:focus-visible { box-shadow: var(--twk-edge-line), var(--twk-shade); }
+.twk-stand-head { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; padding: 8px 8px 8px 20px; }
+.twk-stand-head > h3 { white-space: nowrap; }
+.twk-stand-body { flex: 1; padding: 4px 20px 8px; }
+.twk-stand-who { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0 16px; align-items: start; }
+.twk-stand-who > .twk-badge { width: 88px; height: 88px; }
+.twk .twk-stand-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 2px; }
+.twk-stand-log { margin-top: 6px; }
+.twk-stand-log > li { padding-left: 12px; }
+.twk-stand-log > li::before { content: ""; float: left; width: 4px; height: 4px; margin: 0.6em 0 0 -12px; border-radius: 50%; background: var(--twk-ink3); }
+.twk-stand .twk-stand-clear { flex-direction: row; justify-content: center; margin: 12px 0 4px; }
+.twk-stand-clear > .the-world-icon { color: var(--twk-done); }
+.twk-stand-review { margin-top: 12px; }
+.twk-stand-foot { display: flex; flex: none; align-items: center; gap: 4px; min-height: 64px; padding: 12px; }
+.twk-stand:has(.approval-action-btns > :nth-child(4)) .twk-stand-foot { align-items: flex-end; min-height: 100px; }
+.twk-stand .twk-decide-card .group-card-question { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+.twk-stand .twk-decide-card :is(.approval-action-btns, .group-card-foot) { max-width: calc(100% - 290px); }
+
+/* 점호에서는 승인과 완료도 Enter로 누른다. */
+.twk-stand .twk-decide-card :is(.approval-btn.is-primary, .group-card-foot > .group-card-send:not(.is-quiet))::after {
+  content: "Enter" / "";
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--twk-star-ink) 14%, transparent);
+  font-size: var(--t-sm);
+  line-height: 20px;
+}
+
+.twk-stand-rest { flex: 1; padding: 4px 12px 8px; }
+.twk .twk-stand-rest > h3 { padding: 0 8px 4px; }
+.twk .twk-stand-rest .twk-row { min-height: 38px; }
+.twk-stand-rest .twk-row-hit > b { flex: none; width: 64px; }
+.twk-stand-resting { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 0; }
+.twk .twk-stand-resting .twk-btn { padding: 0 8px 0 4px; color: var(--twk-ink2); font-weight: var(--weight-regular); }
+
+.twk-stand-sum { display: flex; align-items: flex-start; gap: 20px; padding: 22px 20px 8px; }
+.twk-stand-sum dl { display: flex; gap: 28px; margin: 12px 0 0; }
+.twk-stand-sum dl > div { display: flex; flex-direction: column; }
+.twk-stand-sum dd { margin: 0; font-size: calc(28px * var(--font-ui-scale)); font-weight: var(--weight-bold); line-height: 1.1; letter-spacing: -0.03em; }
+
+/* ── 작은 막대: 대화 서랍 오른쪽, 위쪽 가운데 ── */
+.twk-stand-mini {
+  position: absolute;
+  top: 60px;
+  left: calc(var(--world-drawer-edge, var(--world-sidebar-inset, 0px)) + (100% - var(--world-drawer-edge, var(--world-sidebar-inset, 0px))) / 2);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  animation-name: twk-stand-in;
+}
+.twk-stand-steps { display: flex; }
+.twk-stand-mini.twk .twk-btn { border-radius: var(--radius-pill); }
+
+/* ── 오늘의 한마디 ── */
+.twk-note-body { flex: 1; padding: 4px 20px 8px; }
+.twk-note-to { display: flex; align-items: center; gap: 2px; margin: 10px 0 4px; }
+.twk-note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 2px; }
+.twk .twk-note-grid > button { display: flex; align-items: center; gap: 6px; min-width: 0; height: 38px; padding: 0 6px; border-radius: 10px; font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.twk .twk-note-grid > button:hover { background: var(--twk-wash); }
+.twk .twk-note-grid > [aria-checked="true"] { background: var(--twk-hl); }
+.twk .twk-note-said { margin-bottom: 8px; padding: 10px 12px; border-radius: 10px; background: var(--twk-wash); white-space: pre-wrap; overflow-wrap: anywhere; }
+.twk .twk-note-body .twk-row { min-height: 38px; }
+
+@container world-stage (max-width: 900px) or (max-height: 620px) {
+  .twk-stand-head { padding-block: 4px; }
+  .twk-stand-body { padding-inline: 16px; }
+  .twk-stand-who { grid-template-columns: 52px minmax(0, 1fr); gap: 0 12px; align-items: center; }
+  .twk-stand-who > :first-child { zoom: 0.59; }
+  .twk-stand .twk-decide-card { margin-top: 6px; }
+  .twk-stand-foot { min-height: 56px; padding-block: 8px; }
+  .twk-stand .twk-decide-card :is(.approval-action-btns, .group-card-own-row > .group-card-send, .group-card-foot:has(> .group-card-send:not(.is-quiet)), .taskforce-paused > span:last-child) { bottom: 8px; }
+  .twk-stand-sum { padding-top: 16px; }
+}
+
+@container world-stage (max-width: 900px) {
+  .twk-stand-note-label { display: none; }
+}

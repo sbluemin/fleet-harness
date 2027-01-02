@@ -17,6 +17,7 @@ import type {
   WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
+  WorldPersonDecision,
   WorldQuestBoardData,
   WorldQuestBoardTab,
   WorldRoutineTranscriptSignal,
@@ -164,6 +165,11 @@ export interface TheWorldBridgeDeps {
   readonly toggleApprovals?: (() => void) | undefined;
   readonly isApprovalsOpen?: (() => boolean) | undefined;
   readonly subscribeApprovalsOpen?: ((listener: () => void) => () => void) | undefined;
+  /** 월드가 앞에 있는 동안 왼쪽 목록의 「결정」이 월드의 서랍을 여닫게 한다. 되돌리는 함수를 준다. */
+  readonly hostApprovals?: (() => () => void) | undefined;
+  readonly usePersonDecisions?: (() => readonly WorldPersonDecision[]) | undefined;
+  /** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」(`person`)과 제독 지휘실(`admiral`)이 쓰는 부품 그대로다. */
+  readonly renderDecision?: ((source: "person" | "admiral", key: string) => ReactNode) | undefined;
   /** 세션별 실시간 작업 여부·계열(`step`)과 정규화·마스킹 1줄 도구 요약(`detail`) 조회·구독. */
   readonly getSessionWorkStep?: ((sessionId: string) => {
     readonly working: boolean;
@@ -351,16 +357,6 @@ export interface TheWorldBridgeDeps {
   }) => ReactNode) | undefined;
   /** `WorldChatLog` 등 비드로어 표면에서 제독에게 즉시 지시 전송. */
   readonly sendMessageToAdmiral?: ((text: string) => Promise<WorldMessageResult>) | undefined;
-  /** `WorldApprovalCard`·질문 도크 등에서 제독 위임 질문(`openAsks`) 원클릭 응답. */
-  readonly answerAdmiralDelegatedAsk?: ((
-    delegationId: string,
-    askId: string,
-    answer: {
-      readonly selected?: readonly string[] | undefined;
-      readonly text?: string | undefined;
-      readonly custom?: string | undefined;
-    },
-  ) => Promise<WorldMessageResult>) | undefined;
   /** 제독 지휘실 질문 도크의 특정 위임 질문(`delegationId`/`askId`)으로 초점 이동. */
   readonly focusAdmiralDelegatedAsk?: ((delegationId: string, askId: string) => void) | undefined;
   /** 완료 상태 제독 확인 처리(`POST /api/v1/admiral/acknowledge`). */

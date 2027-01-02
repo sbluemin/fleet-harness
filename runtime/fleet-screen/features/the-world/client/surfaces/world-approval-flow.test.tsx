@@ -8,7 +8,9 @@ import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "
 import type { TheWorldClientDeps } from "../deps.js";
 import type { WorldActorSpec, WorldApprovalDecision, WorldQuestApprovalSummary, WorldQuestBoardData, WorldSnapshot } from "../../shared/world-types.js";
 import { buildStandupEntries, hasStandupAgenda } from "../standup/standup-status-adapter.js";
-import { WorldApprovalCard } from "./world-approval-card.js";
+import { WorldDecisionDrawer } from "./decide/decision-drawer.js";
+import { collectWorldDecisions } from "./decide/decisions.js";
+import { WorldApprovalItem } from "./world-approval-card.js";
 import { WorldHud } from "./world-hud.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
@@ -99,8 +101,6 @@ describe("in-world permission approval flow", () => {
   it("shows requested tools and target before allow on computer.use and submits always/declined", async () => {
     const { render, mountNode: container } = setupMount();
     const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
-    const onOpenDrawer = vi.fn();
-    const onFocusActor = vi.fn();
     const deps = makeDeps(answerApproval);
 
     const computerApproval: WorldQuestApprovalSummary = {
@@ -116,15 +116,16 @@ describe("in-world permission approval flow", () => {
     };
 
     render(
-      <WorldApprovalCard
-        approvals={[computerApproval]}
+      <WorldApprovalItem
+        approval={computerApproval}
         deps={deps}
-        onOpenDrawer={onOpenDrawer}
-        onFocusActor={onFocusActor}
+        now={Date.now()}
+        allowTestId="world-approval-allow"
+        denyTestId="world-approval-deny"
       />,
     );
 
-    const card = container.querySelector('[data-testid="world-approval-mini-card"]');
+    const card = container;
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("데스크톱 UI 점검");
     expect(card?.textContent).toContain("computer_state");
@@ -151,7 +152,6 @@ describe("in-world permission approval flow", () => {
   it("shows before/after description diff with unified labels on commodore.description and submits approve/reject or focuses actor", async () => {
     const { render, mountNode: container } = setupMount();
     const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
-    const onOpenDrawer = vi.fn();
     const onFocusActor = vi.fn();
     const deps = makeDeps(answerApproval);
 
@@ -170,15 +170,18 @@ describe("in-world permission approval flow", () => {
     };
 
     render(
-      <WorldApprovalCard
-        approvals={[descApproval]}
+      <WorldApprovalItem
+        approval={descApproval}
         deps={deps}
-        onOpenDrawer={onOpenDrawer}
+        now={Date.now()}
         onFocusActor={onFocusActor}
+        allowTestId="world-approval-allow"
+        denyTestId="world-approval-deny"
+        focusTestId="world-approval-focus-actor"
       />,
     );
 
-    const card = container.querySelector('[data-testid="world-approval-mini-card"]');
+    const card = container;
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("알파 사령관 → 베타 사령관");
     expect(card?.textContent).toContain("지금");
@@ -211,63 +214,58 @@ describe("in-world permission approval flow", () => {
     expect(answerApproval).toHaveBeenCalledWith("appr-desc-1", "reject");
   });
 
-  it("cycles multiple approvals with prev/next buttons and collapses temporarily via header control", async () => {
+  it("shows one decision at a time in the drawer, advances when it is answered or put off, and answers by number key and Enter but never approves by Enter", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
     const { render, mountNode: container } = setupMount();
-    const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
-    const onOpenDrawer = vi.fn();
-    const onCollapse = vi.fn();
-    const deps = makeDeps(answerApproval);
-
-    const first: WorldQuestApprovalSummary = {
-      id: "appr-1",
-      type: "commodore.description",
-      createdAt: Date.now() - 3_000,
-      proposerName: "토리",
-      targetName: "꽃이",
-      currentText: "기존 A",
-      proposedText: "제안 A",
+    const onClose = vi.fn();
+    const sent = vi.fn();
+    const approve = vi.fn();
+    const deps = {
+      renderApprovalCard: ({ approvalId }: { readonly approvalId: string }) => (
+        <article data-testid={`card-${approvalId}`}><button type="button" className="approval-btn is-primary" onClick={approve}>승인</button></article>
+      ),
+      renderDecision: (_source: "person" | "admiral", key: string) => (
+        <section data-testid={`card-${key}`}>
+          {["하나", "둘"].map((label) => <button key={label} type="button" className="group-card-choice-pick" onClick={(event) => event.currentTarget.setAttribute("aria-pressed", "true")}>{label}</button>)}
+          <div className="group-card-own-row"><button type="button" className="group-card-send" onClick={() => sent(key)}>답하기</button></div>
+        </section>
+      ),
     };
-    const second: WorldQuestApprovalSummary = {
-      id: "appr-2",
-      type: "commodore.description",
-      createdAt: Date.now() - 1_000,
-      proposerName: "도리",
-      targetName: "돌이",
-      currentText: "기존 B",
-      proposedText: "제안 B",
-    };
-
-    render(
-      <WorldApprovalCard
-        approvals={[first, second]}
-        deps={deps}
-        onOpenDrawer={onOpenDrawer}
-        onCollapse={onCollapse}
-      />,
+    const timed: WorldQuestApprovalSummary = { id: "timed", type: "computer.use", createdAt: 9, expiresAt: Date.now() + 90_000, commodoreId: "tori" };
+    const ask = { key: "ask:1", kind: "ask" as const, at: 1, commodoreId: "bori", taskforceId: null, objectiveId: null, name: null, about: null };
+    const draw = (decisions: ReturnType<typeof collectWorldDecisions>) => render(
+      <WorldDecisionDrawer decisions={decisions} actors={[]} deps={deps} locale="ko" onOpenChat={vi.fn()} onFocusActor={vi.fn()} onOpenObjective={vi.fn()} onClose={onClose} />,
     );
+    const shown = () => container.querySelector<HTMLElement>('[data-testid="world-decision-drawer"]')!.dataset.decisionKey;
+    const press = (key: string) => act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
-    expect(container.querySelector('[data-testid="world-approval-counter"]')?.textContent).toBe("1 / 2");
-    expect(container.querySelector('[data-testid="world-approval-mini-card"]')?.textContent).toContain("토리 → 꽃이");
+    // 시간이 정해진 승인이 먼저다. Enter로는 승인되지 않는다.
+    draw(collectWorldDecisions([timed], [ask], []));
+    expect(shown()).toBe("approval:timed");
+    vi.mocked(performance.now).mockReturnValue(20_000);
+    press("Enter");
+    expect(approve).not.toHaveBeenCalled();
 
-    expect(container.querySelector<HTMLButtonElement>('[data-testid="world-approval-next"]')).not.toBeNull();
-    expect(container.querySelector<HTMLButtonElement>('[data-testid="world-approval-prev"]')).not.toBeNull();
-    expect(container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')).not.toBeNull();
+    // 미루면 다음 것이 나온다.
+    act(() => { container.querySelector<HTMLButtonElement>(".twk-decide-foot button")!.click(); });
+    expect(shown()).toBe("ask:1");
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-next"]')!.click();
-    });
-    expect(container.querySelector('[data-testid="world-approval-counter"]')?.textContent).toBe("2 / 2");
-    expect(container.querySelector('[data-testid="world-approval-mini-card"]')?.textContent).toContain("도리 → 돌이");
+    // 새로 뜬 직후의 Enter는 무시하고, 숫자 키로 고른 뒤의 Enter는 답한다.
+    press("Enter");
+    expect(sent).not.toHaveBeenCalled();
+    press("2");
+    expect(container.querySelectorAll(".group-card-choice-pick")[1]!.getAttribute("aria-pressed")).toBe("true");
+    vi.mocked(performance.now).mockReturnValue(30_000);
+    press("Enter");
+    expect(sent).toHaveBeenCalledWith("ask:1");
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-prev"]')!.click();
-    });
-    expect(container.querySelector('[data-testid="world-approval-counter"]')?.textContent).toBe("1 / 2");
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')!.click();
-    });
-    expect(onCollapse).toHaveBeenCalledTimes(1);
+    // 답한 것이 목록에서 빠지면 남은 것으로 넘어가고, 남은 것이 없으면 그렇다고 말한다.
+    draw(collectWorldDecisions([timed], [], []));
+    expect(shown()).toBe("approval:timed");
+    draw([]);
+    expect(shown()).toBeUndefined();
+    expect(container.textContent).toContain("모두 정했어요");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("filters urgent items by type and commodore and submits inline approval decisions without closing the quest board", async () => {
@@ -476,6 +474,7 @@ describe("in-world permission approval flow", () => {
       ["bori", 1, 1],
     ]);
 
+    const onCheckOff = vi.fn();
     const renderStandup = (focusedCommodoreId: string) => {
       render(
         <WorldStandupOverlay
@@ -483,20 +482,14 @@ describe("in-world permission approval flow", () => {
           sessionOpen
           entries={agendaEntries}
           allEntries={entries}
-          filterMode="agenda"
-          agendaCount={agendaEntries.length}
-          agendaApprovalsCount={approvals.length}
-          agendaAttentionItemsCount={1}
           totalCommodoreCount={entries.length}
           focusedCommodoreId={focusedCommodoreId}
           clearedIds={new Set()}
-          celebratedCommodoreId={null}
           deps={deps}
           locale="ko"
-          onChangeFilter={vi.fn()}
           onSelectCommodore={vi.fn()}
           onStepCommodore={vi.fn()}
-          onCheckOffCommodore={vi.fn()}
+          onCheckOffCommodore={onCheckOff}
           onOpenChat={vi.fn()}
           onOpenObjective={vi.fn()}
           onResetCleared={vi.fn()}
@@ -505,36 +498,30 @@ describe("in-world permission approval flow", () => {
       );
     };
 
-    // Approval-only commodore (도리) renders inline diff, supports defer -> answer -> approve without double-counting, and submits approve/reject
+    // 승인만 있는 사령관(도리): 바뀌는 글을 보이고, 미뤘다가 다시 와서 승인하면 한 번만 센다.
     renderStandup("dori");
-    expect(container.querySelector('[data-standup-approval-items="3"]')).not.toBeNull();
     expect(container.querySelector('[data-standup-commodore="dori"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="world-standup-approval-item-appr-dori"]')?.textContent).toContain("도리 → 돌이");
-    expect(container.querySelector('[data-testid="world-standup-approval-item-appr-dori"]')?.textContent).toContain("새 돌이 설명");
+    expect(container.querySelector('[data-standup-item="approval:appr-dori"]')?.textContent).toContain("도리 → 돌이");
+    expect(container.querySelector('[data-standup-item="approval:appr-dori"]')?.textContent).toContain("새 돌이 설명");
 
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-standup-defer-key="approval:appr-dori"]')!.click();
     });
-    expect(container.querySelector('[data-standup-deferred-key="approval:appr-dori"]')).not.toBeNull();
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-standup-answer-key="approval:appr-dori"]')!.click();
-    });
+    expect(onCheckOff).toHaveBeenCalledWith("dori", { quiet: true });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-allow-appr-dori"]')!.click();
     });
     expect(answerApproval).toHaveBeenCalledWith("appr-dori", "approve");
-    expect(container.querySelector('[data-standup-deferred-key="approval:appr-dori"]')).toBeNull();
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>(".the-world-standup-close-btn")!.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="world-standup-end"]')!.click();
     });
     expect(container.querySelector('[data-standup-summary-handled="1"]')).not.toBeNull();
     expect(container.querySelector('[data-standup-summary-deferred="0"]')).not.toBeNull();
 
-    // Return to standup and verify reject + computer.use approval flow
+    // 점호로 돌아와 거절한다.
     await act(async () => {
-      container.querySelector<HTMLButtonElement>(".the-world-standup-finale-actions .the-world-standup-secondary-btn")!.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="world-standup-again"]')!.click();
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-deny-appr-dori"]')!.click();
@@ -543,7 +530,7 @@ describe("in-world permission approval flow", () => {
 
     // computer.use approval inside standup renders tool summary and submits always/declined
     renderStandup("bori");
-    expect(container.querySelector('[data-testid="world-standup-approval-item-appr-bori-cu"]')?.textContent).toContain("computer_state");
+    expect(container.querySelector('[data-standup-item="approval:appr-bori-cu"]')?.textContent).toContain("computer_state");
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-allow-appr-bori-cu"]')!.click();
     });
@@ -614,15 +601,11 @@ describe("in-world permission approval flow", () => {
         sessionOpen
         entries={agendaOnlyEntries}
         allEntries={agendaOnlyEntries}
-        filterMode="agenda"
-        agendaCount={1}
         totalCommodoreCount={allCommodores.length}
         focusedCommodoreId="tori"
         clearedIds={new Set()}
-        celebratedCommodoreId={null}
         deps={deps}
         locale="ko"
-        onChangeFilter={vi.fn()}
         onSelectCommodore={vi.fn()}
         onStepCommodore={vi.fn()}
         onCheckOffCommodore={vi.fn()}
@@ -643,7 +626,7 @@ describe("in-world permission approval flow", () => {
 
     // Deselect bori so only tori and mongi are targeted
     await act(async () => {
-      container.querySelector<HTMLInputElement>('[data-testid="world-muster-note-recipient-bori"] input')!.click();
+      container.querySelector<HTMLInputElement>('[data-testid="world-muster-note-recipient-bori"]')!.click();
     });
 
     const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="world-muster-note-textarea"]')!;
@@ -652,26 +635,18 @@ describe("in-world permission approval flow", () => {
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    // Review -> Escape returns to compose without sending or closing standup
+    // 쓰던 글이 있는 입력칸의 Esc는 칸에서만 나온다. 보내지도, 점호를 닫지도 않는다.
+    textarea.focus();
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-review"]')!.click();
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(container.querySelector('[data-testid="world-muster-note-confirm-panel"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="world-muster-note-confirm-target-bori"]')).toBeNull();
-    expect(container.querySelector('[data-testid="world-muster-note-confirm-message"]')?.textContent).toBe("오늘 오후 3시까지 PR 정리");
-
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    });
-    expect(container.querySelector('[data-testid="world-muster-note-confirm-panel"]')).toBeNull();
+    expect(document.activeElement).not.toBe(textarea);
+    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="world-muster-note-textarea"]')!.value).toBe("오늘 오후 3시까지 PR 정리");
     expect(sendMessageToCommodore).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 
-    // Confirm again and trigger two synchronous clicks on send: immediate lock must prevent duplicate dispatch
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-review"]')!.click();
-    });
-    const sendBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-confirm-send"]')!;
+    // 잇달아 두 번 눌러도 한 번만 보낸다.
+    const sendBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-send"]')!;
     await act(async () => {
       sendBtn.click();
       sendBtn.click();
@@ -731,18 +706,14 @@ describe("in-world permission approval flow", () => {
       render(
         <WorldStandupOverlay
           open={open}
-          sessionOpen={open}
+          sessionOpen
           entries={[]}
           allEntries={[]}
-          filterMode="all"
-          agendaCount={0}
           totalCommodoreCount={allCommodores.length}
           focusedCommodoreId={null}
           clearedIds={new Set()}
-          celebratedCommodoreId={null}
           deps={deps}
           locale="ko"
-          onChangeFilter={vi.fn()}
           onSelectCommodore={vi.fn()}
           onStepCommodore={vi.fn()}
           onCheckOffCommodore={vi.fn()}
@@ -765,10 +736,7 @@ describe("in-world permission approval flow", () => {
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-review"]')!.click();
-    });
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-confirm-send"]')!.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-send"]')!.click();
     });
 
     expect(container.querySelector('[data-testid="world-muster-note-result-row-tori"]')?.getAttribute("data-delivery-status")).toBe("sent");
@@ -811,61 +779,6 @@ describe("in-world permission approval flow", () => {
     });
     expect(container.querySelector('[data-testid="world-muster-note-textarea"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
-  });
-
-  it("reuses Console renderApprovalCard in floating WorldApprovalCard for approvals and browser handoffs", async () => {
-    const { render, mountNode: container } = setupMount();
-    const renderApprovalCard = vi.fn(({ approvalId, actions }: {
-      readonly approvalId: string;
-      readonly actions?: React.ReactNode;
-    }) => (
-      <article className="approval-card" data-testid={`shared-card-${approvalId}`}>
-        <span>{approvalId}</span>
-        {actions}
-      </article>
-    ));
-    const onCollapse = vi.fn();
-    const onFocusActor = vi.fn();
-    const deps = {
-      ...makeDeps(vi.fn().mockResolvedValue(undefined)),
-      renderApprovalCard,
-    } as unknown as TheWorldClientDeps;
-
-    const handoff: WorldQuestApprovalSummary = {
-      id: "browser:space-1",
-      type: "browser.handoff",
-      createdAt: Date.now() - 4_000,
-      expiresAt: Date.now() + 90_000,
-      actorId: "commodore:tori",
-      commodoreId: "tori",
-      subjectName: "토리",
-      browserSpaceId: "space-1",
-      browserTabTitle: "로그인 페이지",
-      browserReason: "2단계 인증 완료 후 반환해 주세요",
-    };
-
-    render(
-      <WorldApprovalCard
-        approvals={[handoff]}
-        deps={deps}
-        onOpenDrawer={vi.fn()}
-        onFocusActor={onFocusActor}
-        onCollapse={onCollapse}
-      />,
-    );
-
-    expect(container.querySelector('[data-testid="shared-card-browser:space-1"]')).not.toBeNull();
-    expect(container.querySelector(".the-world-approval-card.is-shared-card")).not.toBeNull();
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-focus-actor"]')!.click();
-    });
-    expect(onFocusActor).toHaveBeenCalledWith("commodore:tori");
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')!.click();
-    });
-    expect(onCollapse).toHaveBeenCalledTimes(1);
   });
 
   it("shows countdown and <=30s low warning on collapsed WorldHud approval chip", () => {

@@ -1,0 +1,53 @@
+/* 구역 패널과 구역 빠른 메뉴. */
+.twk-district {
+  position: absolute;
+  top: calc(var(--district-hud-bottom, 52px) + 12px);
+  right: 12px;
+  z-index: 8;
+  width: 320px;
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  max-height: calc(100% - var(--district-hud-bottom, 52px) - 24px);
+  pointer-events: auto;
+}
+
+.twk-district-head { display: flex; flex: none; align-items: center; gap: 4px; padding: 12px 8px 4px 16px; }
+.twk-district-head > .twk-dim { white-space: nowrap; }
+.twk-district-body { flex: 1; padding: 0 8px 4px; }
+.twk-district-pad { padding: 0 8px; }
+.twk-district-pad > .twk-btn { margin-top: 6px; }
+.twk-district-size { padding: 8px; }
+.twk-district-size dl { display: flex; gap: 24px; margin: 0 0 8px; }
+.twk-district-size dl > div { display: flex; flex-direction: column; }
+.twk-district-size dd { margin: 0; font-size: var(--t-lg); font-weight: var(--weight-bold); line-height: 1.5; }
+.twk-district-size .twk-prog { --twk-prog: var(--twk-star2); }
+.twk-district-size > .twk-status { margin-top: 8px; }
+.twk .twk-district-goal { min-height: 36px; }
+.twk .twk-district-more { min-height: 36px; margin-top: 4px; color: var(--twk-ink2); }
+
+.twk-district-owners { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 8px; }
+.twk-district-owners > .twk-sub { margin-right: 4px; }
+.twk .twk-district-owners .twk-btn:not(.is-soft) { padding: 0 8px 0 4px; }
+.twk-district-owners.is-pick { padding: 0 0 8px; }
+
+.twk-district-picks { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 8px 2px; }
+.twk-district-picks > .twk-sub { flex-basis: 100%; }
+.twk .twk-district-picks .twk-btn { padding: 0 8px; color: var(--twk-ink2); font-weight: var(--weight-regular); }
+.twk .twk-district-picks .twk-btn.is-on { color: var(--twk-ink); font-weight: var(--weight-bold); }
+.twk-district-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 12px 8px 4px; }
+
+.twk-district-foot { flex: none; padding: 8px 12px 12px; }
+.twk-district-foot > .twk-btn { width: 100%; }
+.twk-district-send { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 8px; }
+.twk .twk-district-send .twk-check { width: auto; padding: 0 6px; font-size: var(--t-sm); white-space: nowrap; }
+.twk .twk-district-error { margin-top: 6px; color: var(--twk-err); }
+
+.twk-district-menu {
+  position: absolute;
+  z-index: 24;
+  width: 216px;
+  max-width: calc(100% - 24px);
+  padding: 6px;
+  pointer-events: auto;
+}
+.twk-district-menu > .twk-cap { padding-top: 6px; }
+.twk-district-menu.twk .twk-row { min-height: 36px; font-weight: var(--weight-bold); }
