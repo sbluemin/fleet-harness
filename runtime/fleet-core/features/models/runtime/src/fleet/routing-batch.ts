@@ -98,7 +98,6 @@ export async function decideModelRoutingBatch(
   abort();
   for (const decision of decisions) {
     const model = visible.find(model => canonicalModelCandidateId(model) === decision.model)!;
-    latest.providerLoad?.set(model.provider, (latest.providerLoad.get(model.provider) ?? 0) + 1);
     latest.distribution?.record(model.provider, latest);
   }
   return decisions;

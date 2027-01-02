@@ -6,7 +6,7 @@ import type { RuntimeContextUsage, RuntimeEvent, RuntimeSession } from "@fleet-c
 import { describe, expect, it } from "vitest";
 
 import {
-  chatEventsFromSdkMessage,
+  chatEventsFromRuntimeEvent,
   chatEventsFromTranscriptLine,
   summarizeToolInput,
   summarizeToolResult,
@@ -33,6 +33,10 @@ const CHAT_JOURNAL_VECTORS = JSON.parse(
   readonly pluginOriginWithAttachment: unknown;
   readonly writeSummary: unknown;
 };
+
+/** 런타임이 낸 사건 하나를 라이브 대화가 쓰는 문으로 지난다. */
+const fromRuntime = (event: Record<string, unknown>, options?: Parameters<typeof chatEventsFromRuntimeEvent>[1]) =>
+  chatEventsFromRuntimeEvent({ sequence: 1, turnId: "turn-1", ...event } as RuntimeEvent, options);
 
 describe("chat transcript mapping", () => {
   it("maps a plain user line to a dispatch", () => {
@@ -131,20 +135,23 @@ describe("chat transcript mapping", () => {
     const cwd = path.join(os.tmpdir(), "fleet-chat-detail");
     const source = `${cwd}/src/example.ts`;
     const input = { file_path: source, content: `const token = "sk-abcdefghijklmnopqrstuvwxyz";\nconst api_key = "private-value";\nconst password = "correct horse battery staple";\nconst private_key = \`-----BEGIN PRIVATE KEY-----\nSYNTHETIC-PEM-BODY-XYZ\n-----END PRIVATE KEY-----\`;\n${"line\n".repeat(240)}` };
-    const assistant = { type: "assistant", message: { content: [{ type: "tool_use", id: "call-1", name: "Write", input }] } };
     const opts = { cwd, toolNames: new Map([["call-1", "Write"]]) };
-    const live = chatEventsFromSdkMessage(assistant, opts);
-    const replayed = chatEventsFromTranscriptLine(JSON.stringify(assistant), opts);
+    const live = fromRuntime({ kind: "tool-start", call: { id: "call-1", tool: { source: "builtin", name: "Write" } }, input }, opts);
+    const replayed = chatEventsFromTranscriptLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "call-1", name: "Write", input }] } }), opts);
     expect(live).toEqual(replayed);
+    // 입력이 시작 뒤에 완성되는 런타임도 같은 가림을 지난다.
+    expect(fromRuntime({ kind: "tool-update", callId: "call-1", input }, opts)).toEqual(live);
     expect({ seq: 1, event: live[0] }).toEqual(CHAT_JOURNAL_VECTORS.writeSummary);
     expect(live[0]?.kind).toBe("tool");
-    const result = { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call-1", content: "Wrote the file." }] } };
-    expect(chatEventsFromSdkMessage(result, opts)).toEqual(chatEventsFromTranscriptLine(JSON.stringify(result), opts));
+    const output = "Wrote the file.\npassword=private-value";
+    const result = fromRuntime({ kind: "tool-end", callId: "call-1", status: "success", output }, opts);
+    expect(result).toEqual(chatEventsFromTranscriptLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call-1", content: output }] } }), opts));
+    expect(JSON.stringify(result)).not.toContain("private-value");
     expect(live[0]).toMatchObject({ change: { added: 0, removed: 0, written: 246 } });
     expect(JSON.stringify(live)).not.toContain("private-value");
     expect(JSON.stringify(live)).not.toContain(cwd);
     expect(live[0]).not.toHaveProperty("toolDetail");
-    const relay = chatEventsFromSdkMessage({ type: "assistant", message: { content: [{ type: "tool_use", id: "relay", name: "mcp__fleet-commander__member_message", input: { to: "Verifier", text: "password=private-value" } }] } }, opts);
+    const relay = fromRuntime({ kind: "tool-start", call: { id: "relay", tool: { source: "mcp", server: "fleet-commander", name: "member_message" } }, input: { to: "Verifier", text: "password=private-value" } }, opts);
     expect(JSON.stringify(relay)).toContain("[가림]");
     expect(JSON.stringify(relay)).not.toContain("private-value");
   });
@@ -179,22 +186,15 @@ describe("summarizeToolResult", () => {
   });
 });
 
-describe("chat SDK job mapping", () => {
-  it("does not treat a workflow_progress model pin as the actual model", () => {
-    expect(chatEventsFromSdkMessage({
-      type: "system",
-      subtype: "task_progress",
-      task_id: "wf-1",
+describe("chat job mapping", () => {
+  it("does not treat a workflow model pin as the actual model", () => {
+    expect(fromRuntime({
+      kind: "task",
+      phase: "updated",
+      taskId: "wf-1",
       description: "running",
-      usage: { total_tokens: 12, tool_uses: 1, duration_ms: 40 },
-      workflow_progress: [{
-        type: "workflow_agent",
-        label: "composer-run",
-        phaseTitle: "Measure",
-        model: "claude-gateway--codex--gpt-6",
-        agentId: "a1b2c3d4e5f6a7b8",
-        state: "done",
-      }],
+      usage: { tokens: 12, toolCalls: 1, durationMs: 40 },
+      steps: [{ type: "agent", phase: "Measure", label: "composer-run", state: "done", model: "claude-gateway--codex--gpt-6", agentId: "a1b2c3d4e5f6a7b8" }],
     })).toEqual([{
       kind: "job-progress",
       id: "wf-1",

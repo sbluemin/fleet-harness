@@ -36,20 +36,12 @@ export {
   type ModelWindowPressure,
 } from "./fleet/quota-snapshot.js";
 export {
-  delegationCandidateModels,
-  visibleDelegationModels,
-  parseModelAssignmentRequest,
-  type ModelAssignmentDecision,
   type ModelAssignmentExposure,
-  type ModelAssignmentRequest,
-  type ModelAssignmentSurface,
 } from "./fleet/routing-assignment.js";
 export {
-  allowanceUnreadable,
   compareModelAllowance,
   evaluateModelCandidateModels,
   evaluateModelAllowance,
-  modelPressure,
   type EvaluatedModelCandidateModel,
   type ModelCandidatePressure,
   type CatalogModelAllowance,
@@ -57,14 +49,7 @@ export {
 export {
   canonicalModelCandidateId,
 } from "./fleet/model-loadout.js";
-export {
-  decideModelRoutingAssignment,
-  canRouteDelegation,
-} from "./fleet/routing-decision.js";
-
 export { ModelRoutingDistribution } from "./fleet/routing-assignment.js";
-export { fallbackModelRoutingAssignment, routingTierFor, requestTierEffort } from "./fleet/routing-fallback.js";
-export { TIER_EFFORT as CATALOG_TIER_EFFORT } from "./fleet/routing-table.js";
 export { createClaudeNativeModelSync } from "./fleet/claude-native-sync.js";
 export type { ClaudeNativeModelSync, ClaudeNativeModelSyncDeps } from "./fleet/claude-native-sync.js";
 
