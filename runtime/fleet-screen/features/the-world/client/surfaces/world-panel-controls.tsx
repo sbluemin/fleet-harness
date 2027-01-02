@@ -1,6 +1,6 @@
 import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 
 export function useWorldPanelDismiss(
   open: boolean,
@@ -42,7 +42,7 @@ type WorldSelectProps = {
   readonly ariaLabel: string;
   readonly onChange: (value: string) => void;
 } & (
-  | { readonly kind: "outfit"; readonly disabled: boolean; readonly icon?: ReactNode; readonly triggerLabel?: string }
+  | { readonly kind: "outfit"; readonly disabled: boolean; readonly triggerLabel?: string }
   | { readonly kind: "quest"; readonly testId: string; readonly triggerLabel?: string | undefined }
   | { readonly kind: "trophy"; readonly dataAttr: "commodore" | "theater" }
   | {
@@ -53,7 +53,7 @@ type WorldSelectProps = {
 );
 
 const SELECT_CLASS = {
-  outfit: "the-world-qb-select",
+  outfit: "twk-select",
   quest: "the-world-qb-select",
   trophy: "the-world-th-select",
   page: "twk-select",
@@ -61,7 +61,8 @@ const SELECT_CLASS = {
 
 export function WorldPanelSelect(props: WorldSelectProps) {
   const { kind, value, options, ariaLabel, onChange } = props;
-  const disabled = kind === "page" || kind === "outfit" ? props.disabled ?? false : undefined;
+  const kit = kind === "page" || kind === "outfit";
+  const disabled = kit ? props.disabled ?? false : undefined;
   const dataAttr = kind === "trophy" ? props.dataAttr : undefined;
   const testId = kind === "trophy" || kind === "outfit" ? undefined : props.testId;
   const prefix = SELECT_CLASS[kind];
@@ -84,19 +85,18 @@ export function WorldPanelSelect(props: WorldSelectProps) {
       <button
         {...select.triggerProps}
         type="button"
-        className={`${prefix}-btn${kind === "page" ? " twk-btn is-soft" : ""}`}
+        className={`${prefix}-btn${kit ? ` twk-btn is-soft${kind === "outfit" ? " is-sm" : ""}` : ""}`}
         aria-label={ariaLabel}
         data-testid={testId}
         {...(disabled !== undefined ? { disabled } : {})}
       >
-        {props.kind === "outfit" && props.icon}
         <span className={`${prefix}-text`}>{currentLabel}</span>
         <ChevronGlyph direction="down" className={`${prefix}-chevron`} />
       </button>
       <PopupPortal open={select.isOpen} mode="modal">
         <ul
           {...select.listboxProps}
-          className={`${select.listboxProps.className} ${prefix}-popup${kind === "page" ? " twk" : ""}`}
+          className={`${select.listboxProps.className} ${prefix}-popup${kit ? " twk" : ""}`}
           aria-label={ariaLabel}
         >
           {options.map((option, index) => (

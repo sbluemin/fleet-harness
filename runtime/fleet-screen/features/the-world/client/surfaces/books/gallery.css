@@ -1,0 +1,23 @@
+/* 소품 전시관: 진열장을 보며 고르는 오른쪽 서랍. 카메라가 서랍의 왼쪽 끝을 재서 진열장을 가운데에 둔다. */
+.twk-books2-gallery { position: absolute; inset: 0; z-index: 44; display: flex; align-items: flex-start; justify-content: flex-end; container: gallery / size; pointer-events: auto; }
+.twk-books2-gallery > section { width: clamp(280px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.5), 368px); max-height: calc(100% - 24px); margin: max(12px, min(44px, var(--titlebar-trailing-width, 0px))) 12px 12px; animation: twk-in var(--twk-open); }
+.twk-books2-gallery .twk-seg { display: flex; margin: 0 12px 10px; }
+.twk .twk-books2-gallery .twk-seg .twk-btn,
+.twk.twk-books2-gallery .twk-seg .twk-btn { flex: 1 1 auto; padding: 0 4px; }
+.twk-books2-gallery section > p { padding: 4px 16px 16px; }
+.twk-books2-gallery .twk-scroll { padding: 2px 12px 8px; }
+.twk-books2-slots4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.twk-books2-slots4 > .twk-cell { justify-content: center; min-height: 76px; overflow-wrap: anywhere; word-break: keep-all; line-height: 1.35; }
+.twk-books2-slots4 > [data-empty] { border: 1.5px dashed var(--twk-line); color: var(--twk-ink3); }
+.twk .twk-books2-slots4 > span.twk-cell:hover { background: none; }
+.twk-books2-slots4 > .twk-cell:disabled { opacity: 0.4; }
+.twk-books2-slots4 canvas { width: min(100%, 56px); height: auto; aspect-ratio: 1; }
+.twk-books2-slots4 .the-world-prop-art { width: 52px; }
+.twk-books2-pager { margin-block: 12px 8px; }
+.twk-books2-pager > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; }
+.twk-books2-gallery > section > .twk-foot { border-top: 1px solid var(--twk-line); word-break: keep-all; }
+
+@container gallery (max-aspect-ratio: 6/5) {
+  .twk-books2-gallery > section { align-self: flex-end; width: 100%; max-height: 50%; margin: 8px; }
+  .twk-books2-slots4 { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
