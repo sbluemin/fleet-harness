@@ -9,17 +9,6 @@
   white-space: nowrap;
 }
 
-/* 추론 강도 사다리 — 설정 모달의 범위 선택(settings-pane.css .segmented)과 같은 평평한 글자 줄이다.
-   켜진 단계는 진한 잉크와 brass 밑줄로 말한다 — 여기서 brass는 상태가 아니라 사다리 위의 위치다.
-   여럿을 켤 수 있으므로 자리(thumb)를 세우지 않는다. 다섯 칸이 좁은 카드보다 넓어지면 감추지 않고 접힌다. */
-.models-effort {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px var(--space-4);
-  min-width: 0;
-}
-
 /* 1차 버튼 — 모델 추가(머리 줄·팔레트 바닥)·로그인 제출이 쓴다. 다른 팝업·대화상자의 1차 동작과 같은 문장이다:
    중립 컨트롤 면 + 금색 글자, 13px/600, 라운드 10px, 테두리 없음. */
 .models-add-button {
@@ -59,23 +48,12 @@
    크기는 사용자가 정한다: 기본 720px × 목록 460px, 변·모서리를 끌어 바꾸고 브라우저가 기억한다.
    폭의 상한은 기준 상자(머리 줄)라 카드 밖으로 나가지 않는다. */
 
-/* 터치 화면에는 방향키·Enter가 없다 — 힌트를 세우지 않는다. */
-
 .models-key-input:focus-visible { box-shadow: var(--focus-face);
 }
 
 .models-key-input:disabled {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
-}
-
-/* 순위 셀렉트의 말풍선 — 라벨은 축 이름만 말하고, hover·키보드 포커스에서 뜻을 말한 뒤 목록이
-   열리면 물러난다(열린 목록 위에 겹치면 두 층이 같은 자리를 다툰다). 기준 상자는 이 래퍼다. */
-.models-priority-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 /* ── 프로바이더 설정 컨트롤(로스터 머리글) ─────────────────────── */
@@ -194,8 +172,6 @@ button.models-login:hover { color: var(--text-primary); }
 /* 모바일 판정 감싸개 — 상자를 만들지 않는다. 본문 루트(.agent-stream-host)가 데스크톱과 같은 자리·크기로 서고,
    이 요소는 [data-mobile-surface] 범위 표식으로만 남는다. */
 .agent-mobile-surface { display: contents; }
-
-/* ── 모바일 상태 글리프(impl-spec S-01) — 대기: 12dp 원 + 가운데 점 + 맥동 후광. 사람을 부르는 유일한 움직임. */
 
 /* ── 모바일 허용 요청 카드(impl-spec S-28·D25) — 입력창 바로 위, 입력과 간격 8. */
 [data-mobile-surface] .use-request-stack {

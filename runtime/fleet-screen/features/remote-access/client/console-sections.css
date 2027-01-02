@@ -57,5 +57,4 @@
 .unified-machine-notice-actions .side-console-cert,
 .unified-machine-notice-actions .side-console-start { align-self: auto; margin-right: 0; }
 
-/* 모바일 콘솔 목록·시트에서 공유하는 작업 중 표식 점. */
 .objective-records-side-bar.is-compact :is(.side-console-tag, .side-console-more, .side-console-note, .side-console-start) { display: none; }

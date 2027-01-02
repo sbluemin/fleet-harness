@@ -510,21 +510,14 @@
 }
 
 .command-board-sheet-badge.is-warn,
-.command-board-sheet-badge.is-mission-awaiting,
-.command-board-sheet-badge.is-member-awaiting {
+.command-board-sheet-badge.is-mission-awaiting {
   background: var(--warn-glow);
   color: var(--warn-ink);
 }
 
-.command-board-sheet-badge.is-mission-running,
-.command-board-sheet-badge.is-member-running {
+.command-board-sheet-badge.is-mission-running {
   background: var(--aurora-glow);
   color: var(--aurora-ink);
-}
-
-.command-board-sheet-badge.is-member-failed {
-  background: var(--coral-glow);
-  color: var(--coral-ink);
 }
 
 .command-board-sheet-btn {
@@ -668,14 +661,6 @@
 
 .command-board-sheet-criterion-notice {
   padding: 0 0 4px 28px;
-}
-
-.command-board-sheet-criterion-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .command-board-sheet-criterion-text {

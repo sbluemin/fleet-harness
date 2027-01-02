@@ -69,7 +69,6 @@
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
 }
 .objectives-menu::-webkit-scrollbar { display: none; }
-.objectives-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (forced-colors: active) {
 .objectives-btn { border-color: ButtonBorder; }
 }
@@ -895,7 +894,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 
 /* ── 사령관 플러그인 — 설정 칸 목록(Theater 목록과 같은 줄 문법)과 추가 팔레트, 플러그인 관리 창 「마켓플레이스」 ──
    색은 채널 규칙을 따른다: 상태(받는 중·실패·설치함·꺼짐)만 signal 잉크, 추가·선택·포커스는 brass, 마켓플레이스·플러그인에 정체성 색을 입히지 않는다. */
-.commodore-plugins-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 /* 행 자체가 메뉴의 손잡이다(클릭·키보드·우클릭). 메뉴가 가리키는 행은 brass 빛으로 위치를 말한다. */
 .commodore-plugins-update-trust { display: grid; gap: 8px; padding: 6px 10px 8px; color: var(--text-secondary); font-size: var(--t-xs); }
 .commodore-plugins-update-trust p, .commodore-plugins-update-trust ul { margin: 0; }

@@ -86,7 +86,6 @@
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
 }
 .objectives-menu::-webkit-scrollbar { display: none; }
-.objectives-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 2단계 머리 — ‹ 는 왼쪽에 두고, 글리프와 모델명은 가운데로 모은다. 강도 낱말은 아래 트랙이 말하므로 여기 두지 않는다. */
 .objectives-launch-provider.is-claude { --launch-provider-tone: var(--provider-claude); }
 .objectives-launch-provider.is-codex { --launch-provider-tone: var(--provider-codex); }

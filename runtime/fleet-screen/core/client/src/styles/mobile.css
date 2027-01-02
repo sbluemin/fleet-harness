@@ -277,26 +277,6 @@
   gap: var(--space-2);
 }
 
-.mobile-settings-group-label {
-  margin: 0;
-  padding: 0 var(--space-1);
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-/* 한 그룹은 이어진 한 판이고 행 사이의 선이 경계다 — 행마다 카드를 세우면 목록이 다시 더미가 된다. */
-.mobile-settings-rows {
-  display: grid;
-  overflow: hidden;
-  background: var(--ink-deep);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-}
-
 .mobile-settings-row {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
@@ -320,39 +300,6 @@
 .mobile-settings-row:active {
   background: var(--ink-mid);
   outline: none;
-}
-
-.mobile-settings-row-icon {
-  display: grid;
-  place-items: center;
-  color: var(--brass-ink);
-}
-
-.mobile-settings-row-icon svg {
-  width: 17px;
-  height: 17px;
-}
-
-.mobile-settings-row-copy {
-  display: grid;
-  min-width: 0;
-}
-
-.mobile-settings-row-copy strong,
-.mobile-settings-row-copy span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mobile-settings-row-copy strong {
-  font-weight: var(--weight-medium);
-}
-
-.mobile-settings-row-copy span {
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
 }
 
 /*
@@ -680,10 +627,6 @@
   --gauge-face-lift: 0 0 0 transparent;
 }
 
-
-/* 모델별 추론 강도 칩(AI Gateway 하위 화면) — 제목 아래 한 줄로 전체 폭을 쓴다. */
-/* AI Gateway 모델 추가 — 폰에서는 팔레트가 대화의 모델 시트(.mobile-sheet)와 같은 바텀시트로 선다: 덮개 + 위가 둥근 면.
-   목록은 남은 높이를 다 쓰고, 터치에는 없는 방향키 힌트와 크기 손잡이는 서지 않는다. */
 
 /* 입력 시트(P-4) — 설명 → 입력칸 → 오류 줄, 발 왼쪽에 「지우기」. */
 .mobile-input-desc { margin: 0 0 12px; color: var(--m-text-muted); font-size: var(--m-fs-secondary); line-height: 21px; }

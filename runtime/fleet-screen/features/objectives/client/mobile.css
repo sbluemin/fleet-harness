@@ -299,12 +299,11 @@ html[data-mobile-scheme="light"] .objectives-m-toast { border: 1px solid var(--m
 @keyframes objectives-m-fade { from { opacity: 0; } }
 @keyframes objectives-m-sheet-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold, .objectives-m-brief-wrap, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
+  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-brief-wrap, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
 }
 :root[data-reduce-motion="on"] .objectives-m-sheet,
 :root[data-reduce-motion="on"] .objectives-m-scrim,
 :root[data-reduce-motion="on"] .objectives-m-toast,
-:root[data-reduce-motion="on"] .objectives-m-field.is-unfold,
 :root[data-reduce-motion="on"] .objectives-m-brief-wrap,
 :root[data-reduce-motion="on"] .objectives-m-more-ic,
 :root[data-reduce-motion="on"] .objectives-m-meter i { animation: none; transition: none; }

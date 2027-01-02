@@ -1408,10 +1408,6 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 5px;
 }
 
-.the-world-debug-pill.is-span-2 {
-  grid-column: span 2;
-}
-
 .the-world-debug-pill {
   display: inline-flex;
   align-items: center;
@@ -4791,11 +4787,6 @@ html[data-window-drag="true"] .the-world-root :is(
 :root .the-world-real-chat-host .group-chat-dock .objectives-commodore-foot,
 :root .the-world-real-chat-host .group-chat-dock .taskforce-foot {
   padding-inline: 0;
-}
-
-.the-world-panel-search {
-  max-width: 220px;
-  height: 28px;
 }
 
 .the-world-panel-empty {
@@ -9726,17 +9717,6 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
 }
 
-.the-world-mailbox-section-title {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--t-sm);
-  font-weight: var(--weight-bold);
-  color: oklch(92% 0.012 85);
-  letter-spacing: 0.02em;
-}
-
 .the-world-mailbox-list {
   display: flex;
   flex-direction: column;
@@ -14093,12 +14073,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: oklch(99% 0.004 85);
 }
 
-.the-world-standup-finale-desc {
-  margin: 2px 0 0;
-  font-size: var(--t-xs);
-  color: oklch(82% 0.012 255);
-}
-
 .the-world-standup-finale-actions {
   display: flex;
   align-items: center;
@@ -16775,8 +16749,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-standup-review-progress,
 .the-world-root .the-world-standup-order-hint,
-.the-world-root .the-world-standup-empty-text,
-.the-world-root .the-world-standup-finale-desc {
+.the-world-root .the-world-standup-empty-text {
   color: var(--world-hud-ink-muted);
 }
 
@@ -18703,7 +18676,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 /* (c) 함대 우체통 */
-.the-world-root .the-world-mailbox-section-title,
 .the-world-root .the-world-mailbox-item-title,
 .the-world-root .the-world-mailbox-empty-title {
   color: var(--world-hud-ink-strong);
@@ -19147,7 +19119,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
     -webkit-backdrop-filter 0s linear var(--duration-fast);
 }
 
-/* 온보딩 힌트·연못 카드는 포토·시네마 모드에서 기존에도 트랜지션 없이 즉시 숨김(opacity: 0)이므로 블러도 즉시 해제한다. */
+/* 연못 카드는 포토·시네마 모드에서 기존에도 트랜지션 없이 즉시 숨김(opacity: 0)이므로 블러도 즉시 해제한다. */
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) .the-world-pond-card {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -23171,7 +23143,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root[data-display-scale="large"] .the-world-mailbox-modal .the-world-dialogue-sub,
-.the-world-root[data-display-scale="large"] .the-world-mailbox-section-title,
 .the-world-root[data-display-scale="large"] .the-world-mailbox-item-time {
   font-size: var(--t-md);
 }

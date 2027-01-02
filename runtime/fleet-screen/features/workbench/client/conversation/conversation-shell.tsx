@@ -547,7 +547,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     }
   }
   useEffect(() => { publishConversationStandIn(standInId); }, [standInId]);
-  // 플러그인 대화의 에이전트 세션이 Session 브라우저를 쓰면(사령관) 머리 지구본과 분할 칸이 그 세션의 scope 로 브라우저를 찾는다.
+  // 플러그인 대화의 에이전트 세션이 Session 브라우저를 쓰면(사령관) 그 세션의 scope 로 브라우저를 찾는다.
   // 플러그인 id 는 호스트가 붙인 등록 id 다 — 대화가 다른 플러그인의 scope 를 가리킬 수 없다.
   let sessionScopeId: string | null = null;
   let sessionAttach: ((files: readonly File[]) => void) | null = null;

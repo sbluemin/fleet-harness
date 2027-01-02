@@ -16,7 +16,6 @@
 /* 활동 칸 본문 맨 처음의 빈 상태 — 이름 머리와 첫 글자 사이만 붙인다. 「루틴」 머리 아래 빈 상태는 그대로 둔다. */
 .commodore-routines-error { color: var(--coral-ink); font-size: var(--t-sm); }
 .commodore-routines-menu { position: fixed; z-index: calc(var(--z-overlay) + 3); width: var(--popover-width); max-height: calc(100dvh - 32px); overflow-y: auto; padding: var(--popover-pad); border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); min-width: var(--popover-min-width); gap: var(--popover-list-gap); --focus-face: inset 0 0 0 100vmax var(--wash-hover); max-width: calc(100 * var(--console-vw) - 32px); display: flex; flex-direction: column; }
-.commodore-routines-menu-title { color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .commodore-routines-menu button { display: flex; align-items: center; gap: var(--popover-row-gap); width: 100%; border: 0; border-radius: var(--popover-row-radius); padding: 0 var(--popover-row-inline); background: none; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; min-height: var(--popover-row); font-size: var(--popover-font-size); line-height: var(--popover-line-height); letter-spacing: 0; }
 .commodore-routines-menu button:hover, .commodore-routines-menu button:focus-visible { background: var(--wash-hover); box-shadow: none; }
 .commodore-routines-menu button.is-danger { color: var(--coral-ink); }
@@ -29,5 +28,4 @@
 .commodore-routines-separator { height: var(--popover-divider-width); margin: var(--popover-divider-space); background: var(--popover-divider); flex: none; }
 .commodore-routines-scrim { position: fixed; inset: 0; z-index: calc(var(--z-overlay) + 3); background: rgb(0 0 0 / .4); }
 .commodore-routines-menu.is-sheet { inset: auto 0 0; width: auto; border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: 12px 8px calc(18px + var(--m-safe-bottom, 0px)); }
-.commodore-routines-menu.is-sheet .commodore-routines-menu-title { font-size: var(--t-md); }
 .commodore-routines-menu.is-sheet button { padding: 14px; }

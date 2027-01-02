@@ -831,17 +831,6 @@ p.admiral-line-body { margin: 0; }
   .admiral-task-report-link { min-height: 40px; }
 }
 
-.admiral-operation-hold {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--warn-glow);
-}
-
 .admiral-operation-upcoming {
   margin-top: 10px;
 }

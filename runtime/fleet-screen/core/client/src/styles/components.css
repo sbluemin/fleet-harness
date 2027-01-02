@@ -5177,12 +5177,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   font-size: var(--t-sm);
 }
 
-/* 구역 머리글 글리프 — 스크롤 중 위치를 알린다. 잉크는 머리글과 같다. */
-.objective-search-section-note {
-  flex: none;
-  color: var(--text-tertiary);
-}
-
 /* 행 글리프 — 28px 슬롯 안에 선 글리프·레일 아이콘이 같은 자리에 선다. 잉크는 한 채널이고
    선택 행만 본문색으로 올라가며, 파괴 행만 coral(위험 신호)이다. */
 .objective-search-command-glyph svg {
@@ -6523,11 +6517,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 /* ─── Expanded Surface ───────────────────────────────────────────────────────
    캔버스 좌표 상자 안에 정박하는 비모달 작업면. 콘텐츠를 모르는 프레임이다
    — 슬롯 본문은 표면 기여자가 그린다. */
-
-/* ── 부유 조작 ──────────────────────────────────────────────────────────
-   머리 줄이 없으므로 본문이 페인의 위 가장자리까지 채운다. 닫기(호스트 소유)와 표면의 tools는
-   본문 위 오른쪽 모서리에 떠 있다 — 본문과 같은 재질 위에서 읽히도록 유리 칩 한 장을 두른다.
-   포인터는 칩만 받고 나머지 띠는 본문으로 통과시킨다. */
 
 /* ── 분할선 ─────────────────────────────────────────────────────────────────
    콘솔 최초의 드래그 분할선. 히트 영역은 gap보다 넓게 잡고(포인터 정확도),
@@ -8441,50 +8430,6 @@ button.fc-inline-ref:focus-visible {
   }
 }
 
-.launch-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  /* 이름 길이가 카드 폭을 정하면 바가 아니라 화면이 밀린다. 자리가 남는 동안은 한 글자도 깎지
-     않고(flex-basis auto = 이름 폭), 한 줄 예산이 모자랄 때만 줄어들어 라벨이 말줄임된다 —
-     전송이 줄을 옮기는 것보다 이름 끝이 잘리는 쪽이 싼 손실이고, 전체 이름은 메뉴와 title에 남는다.
-     하한은 마크·캐럿·여백에 이름 몇 글자를 더한 값이라 빈 알약이 되지 않는다. */
-  flex: 0 1 auto;
-  min-width: 92px;
-  max-width: 100%;
-  padding: 6px 11px;
-  /* 쉬는 컨트롤은 면만 — 테두리는 상태가 소유한다(Quiet Controls C′). */
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: var(--t-md);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  transition:
-    color var(--duration-fast) var(--ease-spring),
-    border-color var(--duration-fast) var(--ease-spring);
-}
-
-/* 열림 상태는 상태가 소유하므로 hover에서 뺀다 — 빼지 않으면 열린 칩 위에서
-   brass 테두리와 glow가 hover 면에 묻힌다. */
-.launch-chip:hover:not(:disabled):not([aria-expanded="true"]) {
-  border-color: transparent;
-  background: var(--control-rest-hover);
-  color: var(--text-primary);
-}
-
-.launch-chip:disabled {
-  opacity: 0.45;
-}
-
-.launch-chip[aria-expanded="true"] {
-  border-color: var(--brass);
-  background: var(--brass-glow);
-  color: var(--brass-ink);
-}
-
 /* 좁은 폭에서 선택 줄은 전송 버튼과 한 줄을
    다투다 자기 폭 아래로 짜부라지고, 접힘용 overflow: hidden이 추론강도 트랙을 잘라 낸다.
    줄을 통째로 내주면 트랙이 온전히 서고 전송은 아래 줄로 내려간다. */
@@ -8495,7 +8440,6 @@ button.fc-inline-ref:focus-visible {
     animation: none;
   }
 
-  .launch-chip,
   .effort-track-apex-seam,
   .effort-track-stop[data-apex-rung="true"],
   .effort-track-apex-toggle,
@@ -8743,8 +8687,7 @@ button.fc-inline-ref:focus-visible {
 @media (forced-colors: active) {
   .global-settings-shortcut-chord,
   .settings-help-tip__glyph,
-  .fc-settings-reset,
-  .launch-chip{ border-color: ButtonBorder; }
+  .fc-settings-reset { border-color: ButtonBorder; }
 }
 
 /* ── 보관함 ─────────────────────────────────────────────────────────────
@@ -9533,7 +9476,7 @@ kbd { font-variant-numeric: tabular-nums; }
    동작 줄이기에서는 변형 없이 배경만 바뀐다(theme.css 의 전역 reduced-motion 이 길이를 0 으로 접는다). */
 :root :is(
   .conversation-round, .fc-composer-circle,
-  .side-bar-cluster-row, .theater-menu-item, .launch-chip
+  .side-bar-cluster-row, .theater-menu-item
 ) {
   transition:
     background-color var(--motion-tap) var(--ease-soft),
@@ -9548,7 +9491,7 @@ kbd { font-variant-numeric: tabular-nums; }
   transition-timing-function: var(--ease-soft);
 }
 :root :is(
-  .side-bar-cluster-row:not(:has(.computer-use-stop-button:active)), .theater-menu-item, .launch-chip,
+  .side-bar-cluster-row:not(:has(.computer-use-stop-button:active)), .theater-menu-item,
   /* 사령관·TF 머리도 지휘관 행과 같은 눌림을 쓴다 — 머리 고유의 box-shadow 전이를 지키려고
      위 transition 목록이 아니라 눌림·동작 줄이기 규칙에만 든다. 드래그 중에는 눌림이
      translateY+scale(1.015) 을 덮지 않게 빠진다. */
@@ -9561,13 +9504,10 @@ kbd { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   :root :is(
     .conversation-round, .fc-composer-circle,
-    .side-bar-cluster-row, .theater-menu-item, .launch-chip,
+    .side-bar-cluster-row, .theater-menu-item,
     .side-bar-theater-header:not(.side-bar-theater-header--dragging)
   ):active:not(:disabled) {
     /* 눌림 규칙과 같은 명시도여야 이긴다 — :not(:disabled) 가 빠지면 동작 줄이기에서도 축소가 남는다. */
     transform: none;
   }
 }
-
-
-/* ── Restored 0.31.0 mobile rules ── */

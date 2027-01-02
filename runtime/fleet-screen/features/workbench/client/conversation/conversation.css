@@ -2194,8 +2194,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation .objective-reco
 }
 
 /* 오른쪽 위 네이티브 창 버튼 예약(`titleBar.cutouts.trailing`, 계약 6.2절).
-   맨 오른쪽 열(세부 정보가 열렸으면 그 맨 위 줄, 닫혔으면 작업 영역 맨 위 줄 — 도구모음이 그 바로 왼쪽에 선다)이 그 폭을 비운다.
-   도구 분할은 맨 위 줄 아래만 쓰므로 띠에 덮이지 않는다. */
+   맨 오른쪽 열(세부 정보가 열렸으면 그 맨 위 줄, 닫혔으면 작업 영역 맨 위 줄)이 그 폭을 비운다. */
 html[data-titlebar-trailing="true"] .console-body.is-conversation {
   --conversation-caption-width: var(--titlebar-trailing-width);
 }
@@ -2214,11 +2213,11 @@ html[data-titlebar-trailing="true"] .console-body.is-conversation .conversation-
   --conversation-caption-reserve: 0px;
 }
 
-/* 세부 정보가 열렸으면 캡션 띠는 스크롤하지 않는 패널 맨 위 줄에 앉는다. 닫히고 도구 분할·도킹 목표 패널도 옆에 없으면 띠가 가운데 열 오른쪽 위에
+/* 세부 정보가 열렸으면 캡션 띠는 스크롤하지 않는 패널 맨 위 줄에 앉는다. 닫히고 도킹 목표 패널도 옆에 없으면 띠가 가운데 열 오른쪽 위에
    서서, 그 밑으로 흘러 올라가는 말풍선이 띠의 불투명 사각형 가장자리에서 칼같이 잘린다. 본문을 맨 위 줄 아래로 내리면 이번엔 열 전체
    폭에 가로 경계선이 생기므로, 본문은 다른 배치처럼 그대로 흐르게 두고 띠 둘레만 대화 바탕색으로 왼쪽·아래로 흐려 띠에 잇는다.
    띠와 같은 색이라 띠 안쪽은 이어지고, 잘리던 가장자리는 그라디언트가 된다. `--titlebar-trailing-width`가 0px로 접히면 폭도 0px가 된다. */
-html[data-titlebar-trailing="true"] .console-body.is-conversation:not(:has(.right-rail.is-open)):not(:has(.conversation-workbench:is([data-mode="side"], [data-mode="stacked"]))):not(:has(.commodore-objective-panel-split)) .conversation-column::after {
+html[data-titlebar-trailing="true"] .console-body.is-conversation:not(:has(.right-rail.is-open)):not(:has(.commodore-objective-panel-split)) .conversation-column::after {
   content: "";
   position: absolute;
   top: 0;

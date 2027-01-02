@@ -403,7 +403,7 @@
 .approval-open:focus-visible { outline: none; box-shadow: var(--focus-face); }
 .approval-card.is-decision .approval-lead { font-size: var(--t-sm); overflow-wrap: anywhere; }
 /* 원래 화면의 처리 칸이 지닌 면·테두리·배지와 머리의 되풀이를 걷어 한 카드로 잇는다. */
-.approval-card.is-decision :is(.admiral-approval-deck, .admiral-approval-card, .admiral-operation-hold, .taskforce-paused) { margin: 0; padding: 0; border: 0; background: none; }
+.approval-card.is-decision :is(.admiral-approval-deck, .admiral-approval-card, .taskforce-paused) { margin: 0; padding: 0; border: 0; background: none; }
 .approval-card.is-decision :is(.admiral-approval-emoji, .admiral-approval-titles strong) { display: none; }
 .approval-card.is-decision .admiral-approval-titles p { margin: 0; font-size: var(--t-sm); }
 .approval-card.is-decision .admiral-approval-items { max-height: none; overflow-y: visible; }

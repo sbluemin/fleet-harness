@@ -347,10 +347,6 @@
   flex: none;
 }
 
-.commodore-map-sw.is-sq {
-  border-radius: 2px;
-}
-
 .commodore-map-sw.is-diamond {
   width: 7px;
   height: 7px;
