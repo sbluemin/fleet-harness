@@ -1,5 +1,4 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createRequire } from "node:module";
 import crypto from "node:crypto";
 import os from "node:os";
 import fs from "node:fs";
@@ -763,14 +762,6 @@ async function waitForHealthyConsole(lockFile: string, timeoutMs: number): Promi
     await new Promise((resolve) => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))));
   }
   throw new Error(`Console did not become healthy within ${timeoutMs}ms`);
-}
-
-async function waitForFileGone(file: string, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (fs.existsSync(file)) {
-    if (Date.now() >= deadline) throw new Error(`${path.basename(file)} was still present after ${timeoutMs}ms`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
 }
 
 async function waitForFile(file: string, timeoutMs: number): Promise<void> {

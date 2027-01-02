@@ -17,7 +17,7 @@ import { useFleetCommodoresLoaded } from "./mobile-fleet.js";
 import { MobileRequestBanner } from "./mobile-request-banner.js";
 import { MobileToastHost } from "./mobile-toast.js";
 import { MobileSheetHost } from "./mobile-sheet-host.js";
-import { MobileChoicePopup, MobileCoordinateChoice, MobileModelChoice } from "./mobile-choice-popup.js";
+import { MobileChoicePopup, MobileCoordinateChoice } from "./mobile-choice-popup.js";
 import { reportShellChrome } from "./mobile-chrome.js";
 import { openMobileChoice, useMobileChoice } from "./mobile-choice-store.js";
 import { installMobilePressFeedback } from "./mobile-input-modality.js";
@@ -221,7 +221,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   // 시스템 바 색(S-03): 시트가 열리면 아래가 시트 면. 앱이면 네이티브가 칠하고 브라우저는 무시한다.
   const topSheetKind = useMobileSheetStack().at(-1)?.kind;
   const t = useT();
-  const settingsHost = useMemo(() => ({ moreLabel: t("mobile.settings.more"), openChoice: openMobileChoice, openInput: openMobileInput, openSubScreen: openMobileSubScreen, ModelChoice: MobileModelChoice, CoordinateChoice: MobileCoordinateChoice }), [t]);
+  const settingsHost = useMemo(() => ({ moreLabel: t("mobile.settings.more"), openChoice: openMobileChoice, openInput: openMobileInput, openSubScreen: openMobileSubScreen, CoordinateChoice: MobileCoordinateChoice }), [t]);
   const connection = state.connection;
   const choiceOpen = useMobileChoice() !== null;
   const reportChrome = reportShellChrome;

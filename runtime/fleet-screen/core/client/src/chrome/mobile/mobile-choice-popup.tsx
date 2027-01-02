@@ -176,19 +176,16 @@ function ChoiceCard({ choice }: { readonly choice: MobileChoiceState }) {
 }
 
 /**
- * 모델 팝업(P-1 변형) — 제공자별 묶음, 구분선, 「추론 강도」 글자 탭. 모델을 골라도 열린 채다(강도까지 고르게).
- * 값은 `ModelPicker`가 다시 그려 줄 때마다 갱신된다. 닫기는 바깥 탭·뒤로·Esc다.
- */
-/**
- * 코어 안에서만 쓰는 확장 — 고르는 것이 곧 확정인 탭이면 그 값을 알린 뒤 시트가 스스로 닫힌다(✓가 옮겨 그려진 뒤).
- * 좌표 시트가 「강도 탭 = 확정 + 닫힘」을 이 자리로 낸다. 호스트 계약(`MobileModelChoiceProps`)은 그대로다.
+ * 모델 팝업(P-1 변형) — 제공자별 묶음, 구분선, 「추론 강도」 글자 탭. 닫기는 바깥 탭·뒤로·Esc다.
+ * 고르는 것이 곧 확정인 탭이면 그 값을 알린 뒤 시트가 스스로 닫힌다(✓가 옮겨 그려진 뒤).
+ * 좌표 시트가 「강도 탭 = 확정 + 닫힘」을 이 자리로 낸다.
  */
 type MobileModelChoiceInternalProps = MobileModelChoiceProps & {
   readonly closeAfterSelect?: (value: string) => boolean;
   readonly closeAfterEffort?: boolean;
 };
 
-export function MobileModelChoice({ title, groups, value, onSelect, effort, reset, onClose, closeAfterSelect, closeAfterEffort = false }: MobileModelChoiceInternalProps) {
+function MobileModelChoice({ title, groups, value, onSelect, effort, reset, onClose, closeAfterSelect, closeAfterEffort = false }: MobileModelChoiceInternalProps) {
   const titleId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   return (

@@ -9,11 +9,9 @@ import {
   Line,
   LineBasicMaterial,
   Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  RingGeometry,
+  MeshBasicMaterial, RingGeometry,
   Scene,
-  Vector3,
+  Vector3
 } from "three";
 import { type BrookLifePart, brookLifeGeometry, createBrookLifeMaterial } from "./brook-life-models.js";
 import { paintWaterRipple } from "./world-prop-geometry.js";

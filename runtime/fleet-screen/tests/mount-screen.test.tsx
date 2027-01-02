@@ -77,7 +77,7 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
   const stubClusterSource = { subscribe: () => () => undefined, get: () => EMPTY_CLUSTERS };
   const stubRegistry = {
     objectives: {},
-    theWorld: { isActive: () => false, subscribeActive: () => () => undefined, getContext: () => "console", subscribeContext: () => () => undefined, isLoaded: () => false, subscribeLoaded: () => () => undefined, suspend: () => undefined, unload: () => undefined, toggleShortcut: () => undefined, open: () => undefined, close: () => undefined },
+    theWorld: { isActive: () => false, subscribeActive: () => () => undefined, getContext: () => "console", subscribeContext: () => () => undefined, isLoaded: () => false, suspend: () => undefined, unload: () => undefined, toggleShortcut: () => undefined, open: () => undefined, close: () => undefined },
     install: () => () => undefined,
     commodore: {},
     providers: [],

@@ -393,7 +393,7 @@ export function buildRoadNetwork(ctx: SceneContext, pass: WorldRebuildPass): voi
   const eastNorth = fromBridgeLocal(BRIDGE_EAST, 0, -BRIDGE_EAST.halfSpan - 0.35);
   const eastSouth = (pass.eastSouth = fromBridgeLocal(BRIDGE_EAST, 0, BRIDGE_EAST.halfSpan + 0.45));
   const westNorth = fromBridgeLocal(BRIDGE_WEST, 0, -BRIDGE_WEST.halfSpan - 0.35);
-  const westSouth = (pass.westSouth = fromBridgeLocal(BRIDGE_WEST, 0, BRIDGE_WEST.halfSpan + 0.45));
+  pass.westSouth = fromBridgeLocal(BRIDGE_WEST, 0, BRIDGE_WEST.halfSpan + 0.45);
 
   // 중앙 광장 → 중앙 목교 2기 진입로 + 전체 목교 직선 교량 구간
   ctx.roads.roadSegments.push({ ax: NAVAL_BASE_ENABLED ? 0 : 1.6, az: NAVAL_BASE_ENABLED ? 0 : 2.0, bx: eastNorth.x, bz: eastNorth.z, width: 1.45, curveAmp: 1.35, curvePhase: 0.45 });

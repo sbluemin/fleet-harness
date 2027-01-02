@@ -1,9 +1,9 @@
-import type { OpenUIDraftPort, OpenUIOpenPort, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
-export type { OpenUIDraftPort, OpenUIEntityAvatarState, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
+import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import type { PresenceConversationScope } from "@fleet-console/protocol/foundation/presence/contract";
 import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ClientNavigateCapability } from "../../workbench/shared/navigation.js";
 import type { ComponentType, ReactNode } from "react";
+export type { OpenUIDraftPort, OpenUIEntityAvatarState, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 
 import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ConversationDecision, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "./conversation/types.js";

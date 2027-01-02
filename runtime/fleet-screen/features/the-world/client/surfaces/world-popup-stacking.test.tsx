@@ -2725,7 +2725,6 @@ describe("World drawer composer auto-focus contract", () => {
             <div role="menu">
               {villageMenu?.({
                 theater: { id: commodoreId, label: commodoreId },
-                active: true,
                 language: "ko",
                 onClose,
               })}

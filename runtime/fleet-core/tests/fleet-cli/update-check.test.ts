@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchConsoleRelease } from "@fleet-console/updates";
 
 import { readCachedLatestVersion, writeCachedLatestVersion } from "../../cli/update/cache.js";
-import { checkForUpdate, checkUpdateStatus } from "../../cli/update/check.js";
+import { checkUpdateStatus } from "../../cli/update/check.js";
 import { fetchFleetCliRelease } from "../../cli/update/registry.js";
 
 vi.mock("../../cli/update/cache.js", () => ({

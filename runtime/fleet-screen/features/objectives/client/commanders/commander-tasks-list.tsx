@@ -1,5 +1,4 @@
 import type { CommodoreTasksListProps } from "../../../commodore/client/deps.js";
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
 import { CommodoreCommanderList } from "./commander-list.js";
 import { openObjectiveDetail } from "../unified-detail-nav.js";
@@ -11,15 +10,12 @@ import type { SideBarRowItem } from "../../../workbench/client/sidebar/side-bar-
  * commodore feature가 workspace 목록을 직접 가져오면 순환이 생기므로, 이 모듈 한 곳에서만 잇는다.
  */
 export function TasksCommanderList({ commodoreId, selectedId, heading, showBar = true, flat = false, compactObjective = false, onSelect }: CommodoreTasksListProps) {
-  const state = useConsoleState();
-
   const openConversation = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     if (onSelect) {
       onSelect({
         objectiveId,
         open: item.layout.cluster.open,
-        hasRecord: objectiveId !== null && state.objectiveRecords.some((record) => record.id === objectiveId),
       });
       return;
     }

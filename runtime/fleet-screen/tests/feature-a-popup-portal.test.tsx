@@ -117,12 +117,6 @@ function pressEscape() {
   });
 }
 
-function pointerDown(target: Element) {
-  act(() => {
-    target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
-  });
-}
-
 describe("ConversationProfilePopover", () => {
   it("ConversationProfilePopover portals into Console area popup root, obeys LIFO Escape with AvatarEditor and inline rename, and closes on dismissAllLayers", () => {
     const host = setupHost();

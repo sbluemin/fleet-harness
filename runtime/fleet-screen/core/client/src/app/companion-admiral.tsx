@@ -18,11 +18,10 @@ import { WindowChatContext } from "./window-chat-context.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { admiralContextSession } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
-import { collectAdmiralAskItems, directAskDelegationId } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
   AdmiralNavigationContext,
   type AdmiralNavigationOverrides,
@@ -31,9 +30,7 @@ import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
   closeAdmiralRailDrawer,
-  enterAdmiralPlanning,
-  focusAdmiralAsk,
-  focusAdmiralComposer,
+  enterAdmiralPlanning, focusAdmiralComposer,
   hasVisibleAdmiralTranscript,
   isAdmiralRailVisible,
   loadAdmiralState,
@@ -41,7 +38,7 @@ import {
   readAdmiralSnapshot,
   setAdmiralRailOpen,
   toggleAdmiralRail,
-  useAdmiralSettled,
+  useAdmiralSettled
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admiral-panel-layout.js";
@@ -69,14 +66,9 @@ import { FreshCommanderBody, useCommanderSession, useCompanionCommander } from "
 import { TaskforceSurfaceBody } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import {
   CompanionNoticeCards,
-  useApprovalOwners,
-  useCompanionApprovals,
-  useCompanionDirectAsks,
-  useCompanionReviews,
-  type CompanionNoticeFocus,
+  useApprovalOwners
 } from "./companion-notice-cards.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
-import { useReviewFold } from "./companion-review-fold.js";
 import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { companionChatSignals } from "./companion-chat-target.js";

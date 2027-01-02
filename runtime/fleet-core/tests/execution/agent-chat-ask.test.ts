@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentChatAskFromToolInput, type AgentChatJournalEvent } from "../../features/execution/host/agent/chat-events.js";
+import { type AgentChatJournalEvent } from "../../features/execution/host/agent/chat-events.js";
 import { AgentChatRegistry, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
 
 /**

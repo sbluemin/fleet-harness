@@ -4,7 +4,6 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -18,20 +17,18 @@ import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
 import { DESKTOP_SHELL_PATH } from "../core/host/shell/desktop-contract.js";
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV } from "../core/host/shell/desktop-protocol.js";
-import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, DESKTOP_RESOURCE_ROOT_MARKER, LOCAL_KEY_HEADER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
-import { deriveObjectiveLabel } from "../features/execution/host/agent/auto-name.js";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import { createConsoleObservabilityStore } from "../features/execution/host/agent/observability-store.js";
-import { createDurableJsonStore } from "@fleet-console/infra";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import type { ObjectiveRecord } from "../features/objectives/host/records/objective-records-domain.js";
-import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } from "../features/objectives/host/records/durable-state.js";
+import { STATE_VERSION } from "../features/objectives/host/records/durable-state.js";
 import { createConsoleServeLifecycle } from "../core/host/bootstrap/serve-lifecycle.js";
 import { createConsoleServer, SERVER_API_CATALOG, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
 import { ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
 import { captureObjectiveRecords } from "./fixtures/objective-records.js";
 import type { AgentCliDetector } from "../features/execution/host/agent/agent-cli-detect.js";
-import { canonicalizeTheaterPathSync, workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
+import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 import type { TheaterRegistration } from "../features/commodore/host/theaters/theater-domain.js";
 import { createChatUpgradeHandler } from "../features/execution/host/agent/chat-transport.js";
 import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
@@ -83,19 +80,6 @@ interface ServerFixture {
   readonly lock: ConsoleLockPayload;
   /** `claudeAccount`로 만든 가짜 Claude CLI. 로그인된 claude.ai 계정으로 답한다. */
   readonly fakeClaude?: string;
-}
-
-interface FakeConsoleRuntime {
-  readonly dedicatedMcpSession: {
-    getEndpoint(): Promise<{ readonly servers: readonly { readonly name: string; readonly url: string }[] }>;
-    issueSessionToken(request: { readonly label: string; readonly cwd: string }): readonly { readonly name: string; readonly token: string }[];
-    releaseSessionToken(label: string): void;
-  };
-  readonly mcpRegistry: {
-    getAllAgentTools(): readonly unknown[];
-  };
-  readonly cleanup: ReturnType<typeof vi.fn>;
-  emit(event: unknown): void;
 }
 
 // Process lifecycle known-defect ratchet, shared with tests/built/fleet-built-smoke.test.ts (which explains it): a listed case
@@ -1462,10 +1446,6 @@ function seedDurableObjectives(fleetDataDir: string, theater: TheaterRegistratio
   return storage;
 }
 
-async function startReminderFixture(options: Parameters<typeof startFixture>[0] = {}): Promise<ServerFixture> {
-  return startFixture(options);
-}
-
 const MANAGED_ROOTS: string[] = [];
 afterEach(() => { for (const dir of MANAGED_ROOTS.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
@@ -1555,25 +1535,6 @@ function createDeferred<T>(): { readonly promise: Promise<T>; resolve(value: T):
   return { promise, resolve, reject };
 }
 
-async function createObjective(fixture: ServerFixture, theaterId: string, input: { readonly type: string; readonly pluginId: string }): Promise<{ readonly id: string }> {
-  const response = await fetch(`${fixture.endpoint}api/v1/objectives`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      theaterId,
-      type: input.type,
-      pluginId: input.pluginId,
-      title: input.type === "shell" ? "Shell" : "Agent",
-      payload: {},
-    }),
-  });
-  expect(response.status).toBe(201);
-  const payload = await response.json() as { readonly objectiveRecord?: { readonly id?: unknown } };
-  const objectiveId = payload.objectiveRecord?.id;
-  expect(typeof objectiveId).toBe("string");
-  return { id: objectiveId as string };
-}
-
 async function issueTheaterFolderGrant(fixture: ServerFixture, cwd: string, headers: Record<string, string> = { "Content-Type": "application/json" }): Promise<{ readonly folderGrantId: string }> {
   const response = await fetch(`${fixture.endpoint}api/v1/theaters/folder-grants`, {
     method: "POST",
@@ -1596,60 +1557,10 @@ async function createTheater(fixture: ServerFixture, cwd: string): Promise<{ rea
   return { id: (await response.json() as { theaterId: string }).theaterId, commodoreId };
 }
 
-async function fetchWithBlockedPortRetry(request: (fixture: ServerFixture) => Promise<Response>): Promise<Response> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const fixture = await startFixture();
-    try {
-      return await request(fixture);
-    } catch (error) {
-      lastError = error;
-      if (!String(error).includes("bad port")) throw error;
-    }
-  }
-  throw lastError;
-}
-
-function createFakeConsoleRuntime(
-  issuedLabels: string[],
-  releasedLabels: string[],
-  tokenRequests: Array<{ readonly label: string; readonly cwd: string }> = [],
-): FakeConsoleRuntime {
-  const handlers = new Set<(event: unknown) => void>();
-  return {
-    dedicatedMcpSession: {
-      getEndpoint: async () => ({ servers: [{ name: "fleet-host", url: "http://127.0.0.1/fleet-host" }] }),
-      issueSessionToken(request) {
-        issuedLabels.push(request.label);
-        tokenRequests.push(request);
-        return [{ name: "fleet-host", token: `token-${request.label}` }];
-      },
-      releaseSessionToken(label) {
-        releasedLabels.push(label);
-      },
-    },
-    mcpRegistry: {
-      getAllAgentTools: () => [{ name: "carrier_dispatch" }],
-    },
-    cleanup: vi.fn(async () => undefined),
-    emit(event) {
-      for (const handler of handlers) handler(event);
-    },
-  };
-}
-
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   expect(response.status).toBe(200);
   return response.json() as Promise<T>;
-}
-
-async function readObserverChunk(fixture: ServerFixture, pathname = "observer/events"): Promise<string> {
-  const controller = new AbortController();
-  const response = await fetch(`${fixture.endpoint}${pathname}`, { signal: controller.signal });
-  const chunk = new TextDecoder().decode((await response.body!.getReader().read()).value);
-  controller.abort();
-  return chunk;
 }
 
 function ensureStaticIndex(content = "<!doctype html><title>console-test-index</title>"): string {
@@ -1671,10 +1582,6 @@ function restoreStaticIndex(): void {
     fs.writeFileSync(indexPath, previousStaticIndex);
   }
   previousStaticIndex = undefined;
-}
-
-function putWithHost(url: URL, origin: string, host: string, body: unknown): Promise<number> {
-  return requestWithHost(url, origin, host, "PUT", body);
 }
 
 function requestWithHost(url: URL, origin: string, host: string, method: string, body?: unknown): Promise<number> {

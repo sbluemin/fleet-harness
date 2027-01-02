@@ -146,10 +146,6 @@ function createTestRegistry(base: FeatureRegistry, options: {
         return () => { worldListeners.delete(listener); };
       },
       isLoaded: () => options.worldActiveRef.current,
-      subscribeLoaded: (listener) => {
-        worldListeners.add(listener);
-        return () => { worldListeners.delete(listener); };
-      },
       suspend: () => {
         if (!options.worldActiveRef.current) return;
         options.worldActiveRef.current = false;

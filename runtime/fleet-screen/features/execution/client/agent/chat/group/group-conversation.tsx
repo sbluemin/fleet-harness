@@ -65,7 +65,6 @@ import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
 import { ConversationMessageContents } from "./message-content.js";
-import { type ChatInlineMark } from "./chat-inline-header.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../../../../browser/client/fleet-chrome-recovery-note.js";

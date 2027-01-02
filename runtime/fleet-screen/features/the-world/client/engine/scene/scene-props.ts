@@ -1,7 +1,7 @@
 /** 여러 곳에서 되풀이해 놓는 소품(가로등·벤치·이정표·울타리·지붕·창·접지 그림자). */
 
 import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
-import { Euler, Group, Mesh, type MeshStandardMaterial, Quaternion, Vector3 } from "three";
+import { Euler, Group, type MeshStandardMaterial, Quaternion, Vector3 } from "three";
 
 import { groundTiltInto } from "../ground-tilt.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";

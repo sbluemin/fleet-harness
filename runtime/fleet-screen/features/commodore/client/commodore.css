@@ -1704,14 +1704,6 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-check.commodore-composer-chosen-tick { margin-left: 0; }
 .commodore-composer-panel-theaters { padding: 0 8px 4px; }
 .commodore-composer-panel-theaters .objectives-commodore-section-title { display: none; }
-/* 팝오버가 열린 동안 — 위로 읽는 중이어도 칩 줄은 붙잡아 둔다. */
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top { transform: none; opacity: 1; }
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top,
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top * { pointer-events: auto; }
-/* 결정 대기 중에는 읽는 동안 양끝 칸만 따로 비켜난다(group-chat.css `.has-decision`) — 팝오버가 열린 동안은 그 칸도 붙잡아 둔다. */
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) { transform: none; opacity: 1; }
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision),
-.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) * { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
   /* 모델·강도 펼침은 칩 줄의 상태 선택자와 theme.css의 전역 transition-duration !important를 함께 이겨야 바로 바뀐다. */
   .commodore-composer-chip-words, .commodore-composer-chip-words > span, .commodore-composer-chip { transition: none !important; }

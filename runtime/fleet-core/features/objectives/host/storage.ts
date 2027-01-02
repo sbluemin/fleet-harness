@@ -600,7 +600,6 @@ export function createObjectiveStorage(deps: {
     return { touched: imported.touched };
   }
   function readScope(owner: ObjectiveOwner): Scope {
-    const existing = exists(owner.directory);
     safeDir(owner.directory);
     const archiveFile = path.join(owner.directory, "archive.json");
     const scope: Scope = { owner, documents: new Map(), archive: emptyArchive(), unreadable: new Set() };

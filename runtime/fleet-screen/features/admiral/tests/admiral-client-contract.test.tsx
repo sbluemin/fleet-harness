@@ -55,7 +55,7 @@ import { objectiveSummaryChipTone } from "../../objectives/client/objective-stat
 import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
-import { getGlobalSettingsStoreState, hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
+import { hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { ensureServerSseConnected } from "../../../core/client/src/integration/objective-records-sse.js";
 import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";

@@ -1,12 +1,9 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ServerAdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useFleetName, useFleets, useOtherFleetsWaiting, type Fleet } from "../../../../core/client/src/runtime/fleets.js";
-import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
-import { getServerConsoleState, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
-import { useOptionalScreenRuntime, useSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
+import { useOptionalScreenRuntime } from "../../../../core/client/src/runtime/screen-context.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
-import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { openMachines } from "../machines/open-machines.js";
 import { SectionMenu } from "./commodore-sidebar-sections.js";
 import { LinkIcon, MachineIcon } from "./sidebar-menu-icons.js";

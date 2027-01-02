@@ -21,15 +21,15 @@ import { computerReferenceAllowed, type ComposerTools } from "../../execution/ho
 import { messageReferencesSchema, resolveMessageReferences } from "./message-references.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import { personModelRow } from "./creation.js";
+import type { RouteHandler } from "@fleet-console/infra/http/routing";
+import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { z } from "zod";
+import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 export interface CommodoreRouteContext {
   readonly sendReceiptsFile: string;
   readonly host: { readonly experiments?: ExperimentsHost; readonly attachments?: AttachmentHost; readonly http: HttpPort; readonly security: HttpSecurityPort; };
 }
-import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentModelId, type ExperimentAideSelection } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { z } from "zod";
-import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 import { commodoreErrorResponse, CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { isCustomMcp, MAX_GLOBAL_PLUGINS, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -50,6 +50,8 @@ import {
   WORLD_VILLAGE_LANDMARKS,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { requirePersonForCommands, requirePersonForSecrets } from "../../console-use/host/person-only.js";
+import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
  * 「사령관 기록」 서랍이 부르는 라우트 — 이미지 사본 읽기만 GET이고 나머지는 POST + JSON, 같은 origin 의 Console 만 지난다. 화면은 응답이 아니라
@@ -67,8 +69,6 @@ export interface CommodoreRoute {
 }
 
 export type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { requirePersonForCommands, requirePersonForSecrets } from "../../console-use/host/person-only.js";
-import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 감독자가 라우트에 꽂는 손 — 메시지는 실제 runner가 있을 때만 받는다. */
 export interface CommodoreRouteHooks {
@@ -95,7 +95,6 @@ export interface CommodoreRouteHooks {
   readonly summary?: (id: string) => ConsoleCommodoreSummary;
   readonly addTheater?: (id: string, folderGrantId: string) => Promise<string>;
   readonly removeTheater?: (id: string, theaterId: string) => void;
-  readonly createForAlias?: (theaterId: string) => string;
   readonly theaterIds?: (commodoreId: string) => readonly string[];
   /** 사람 메시지 한 턴을 받을 수 있는가. */
   readonly acceptsMessage?: (commodoreId: string) => boolean;

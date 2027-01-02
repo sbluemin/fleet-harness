@@ -18,7 +18,6 @@ import {
 } from "./canyon-layout.js";
 import { buildFarCliffGeometry, buildLandmarkRockGeometry, buildNearRock, createRockMaterial } from "./canyon-rock.js";
 import {
-  GORGE_WATER_Y,
   PLATEAU_Y,
   canyonBlocked,
   canyonDeckHeight,
@@ -27,7 +26,7 @@ import {
   hillRise,
   looseSoil,
   mesaRadius,
-  smooth,
+  smooth
 } from "./canyon-shape.js";
 import { buildFallsGeometry, buildRiverGeometry, createWaterMaterial } from "./canyon-water.js";
 

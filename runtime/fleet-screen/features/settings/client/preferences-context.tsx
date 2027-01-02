@@ -76,13 +76,6 @@ export interface SettingsSliderProps {
   readonly onCommit: (next: number) => void;
   readonly label: string;
   readonly formatValue: (value: number) => string;
-  /**
-   * @deprecated −/+ 스테퍼는 퇴역했다 — 한 단계는 방향키, 큰 단계는 Shift+방향키·PageUp/Down이
-   * 맡는다. 이미 배포된 플러그인이 넘기는 값을 깨뜨리지 않으려고 받기만 하고 쓰지 않는다.
-   */
-  readonly decreaseLabel?: string;
-  /** @deprecated `decreaseLabel`과 같다 — 받기만 하고 쓰지 않는다. */
-  readonly increaseLabel?: string;
   readonly disabled?: boolean;
   /**
    * 기본값. 주면 값 뒤에 "기본값" 버튼이 서고, 값이 기본값과 같을 때 비활성이다. 되돌리는 길은

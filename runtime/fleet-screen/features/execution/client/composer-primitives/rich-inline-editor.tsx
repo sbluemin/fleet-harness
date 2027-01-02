@@ -62,7 +62,6 @@ export interface RichInlineEditorHandle {
     options?: { readonly replacePredicate?: (existing: ComposerInlineRef) => boolean },
   ) => void;
   replaceRange: (start: number, end: number, text: string) => void;
-  getNodes: () => readonly ComposerEditorNode[];
   /** 조합 중 미뤄 둔 DOM 변경을 즉시 onChange로 내보낸다. */
   flush: () => readonly ComposerEditorNode[];
   /** 전송 직후 입력창을 비울 때 활성 IME 조합을 끝내고 DOM과 초점을 정리한다. */
@@ -835,10 +834,6 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         const insert = text ? nodesFromPlainText(text) : [];
         const next = spliceEditorNodes(nodes, start, end, insert);
         applyAndEmitNodes(next, start + totalEditorUnits(insert), { focus: true });
-      },
-      getNodes: () => {
-        const root = rootRef.current;
-        return root ? serializeDomToNodes(root) : latest.current.value;
       },
       flush: () => {
         const root = rootRef.current;

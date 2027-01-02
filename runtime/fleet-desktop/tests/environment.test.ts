@@ -2,14 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
+import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_DEVELOPMENT_ENV } from "@fleet-console/protocol/desktop";
 import { CONSOLE_RELEASE_TAG_OVERRIDE_ENV } from "@fleet-console/protocol/release";
 
 import { prependPathEntries, withNodeSystemCa } from "../src/child-env.js";
 import { computerUseHelperConfiguration } from "../src/computer-use-host.js";
-import { createDesktopEnvironment, createHydratedDesktopEnvironment, desktopExecutableSearchPaths, migrateLegacyBrowserProfileRoot, readInteractiveLoginShellPath, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveWindowsComputerUseHelperArch, sanitizeEnvironment } from "../src/environment.js";
+import { createDesktopEnvironment, createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveWindowsComputerUseHelperArch, sanitizeEnvironment } from "../src/environment.js";
 
 const TEMP_DIRS: string[] = [];
 

@@ -10,10 +10,8 @@
 import {
   PRESENCE_RATE_LIMITS,
   parsePresenceDevicesFrame,
-  parsePresenceDevicesPayload,
-  type PresenceCursorClientPayload,
-  type PresenceDevicesPayload,
-  type PresenceParseResult,
+  parsePresenceDevicesPayload, type PresenceDevicesPayload,
+  type PresenceParseResult
 } from "./contract.js";
 
 export type PresenceRateKind = keyof typeof PRESENCE_RATE_LIMITS;

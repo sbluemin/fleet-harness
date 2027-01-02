@@ -13,12 +13,6 @@ interface InstalledHydrator {
   releaseDiagramHydrator: (root: ParentNode) => void;
 }
 
-type DialogConstructor = typeof HTMLDialogElement;
-type DialogPrototypePatch = HTMLElement & {
-  close?: () => void;
-  showModal?: () => void;
-};
-
 const { renderMock, initializeMock } = vi.hoisted(() => ({
   renderMock: vi.fn(),
   initializeMock: vi.fn(),
@@ -52,81 +46,6 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void
 
 function placeholderHtml(source: string): string {
   return `<div class="diagram-block" data-mermaid-source="${encodeMermaidSource(source)}" data-diagram-state="pending"></div>`;
-}
-
-async function renderDiagram(svg: string, source = "graph TD; A-->B"): Promise<HTMLElement> {
-  renderMock.mockResolvedValue({ svg });
-  document.body.innerHTML = `<main id="app-shell">${placeholderHtml(source)}</main>`;
-  const { installDiagramHydrator } = await loadHydrator();
-  installDiagramHydrator(document.body);
-  const block = document.querySelector<HTMLElement>(".diagram-block")!;
-  await waitFor(() => block.dataset.diagramState === "rendered");
-  return block;
-}
-
-function dispatchCancelable(element: EventTarget, event: Event): boolean {
-  return element.dispatchEvent(event);
-}
-
-function numberAttr(element: Element, name: string): number {
-  return Number(element.getAttribute(name));
-}
-
-function setElementBox(element: HTMLElement, width: number, height: number): void {
-  Object.defineProperty(element, "clientWidth", { configurable: true, value: width });
-  Object.defineProperty(element, "clientHeight", { configurable: true, value: height });
-  element.getBoundingClientRect = () =>
-    ({
-      bottom: height,
-      height,
-      left: 0,
-      right: width,
-      top: 0,
-      width,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    }) as DOMRect;
-}
-
-function pointerEvent(type: string, init: MouseEventInit & { pointerId?: number } = {}): Event {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
-  Object.defineProperty(event, "pointerId", { configurable: true, value: init.pointerId ?? 1 });
-  return event;
-}
-
-function installDialogStub(): () => void {
-  const originalCtor = globalThis.HTMLDialogElement;
-  const prototype = HTMLElement.prototype as DialogPrototypePatch;
-  const originalShowModal = prototype.showModal;
-  const originalClose = prototype.close;
-  class TestDialogElement extends HTMLElement {}
-  Object.defineProperty(globalThis, "HTMLDialogElement", {
-    configurable: true,
-    value: TestDialogElement as unknown as DialogConstructor,
-  });
-  prototype.showModal = function showModal() {
-    this.setAttribute("open", "");
-  };
-  prototype.close = function close() {
-    this.removeAttribute("open");
-  };
-  return () => {
-    Object.defineProperty(globalThis, "HTMLDialogElement", {
-      configurable: true,
-      value: originalCtor,
-    });
-    if (originalShowModal) {
-      prototype.showModal = originalShowModal;
-    } else {
-      delete prototype.showModal;
-    }
-    if (originalClose) {
-      prototype.close = originalClose;
-    } else {
-      delete prototype.close;
-    }
-  };
 }
 
 describe("diagram hydrator security", () => {

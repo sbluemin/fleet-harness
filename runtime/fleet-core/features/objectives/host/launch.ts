@@ -21,7 +21,7 @@ import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, 
 import { COMMANDER_TOOL_RENAMES, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER, FLEET_SWARM_COMMANDER_MCP_SERVER, MEMBER_TOOL_RENAMES, SWARM_COMMANDER_TOOL_RENAMES } from "./objective-tools.js";
 import { checkedVoyageCriteria, lacksReportTool, newObjectiveMode, ObjectiveStoreError, type ObjectiveInit, type ObjectiveStore } from "./store.js";
 import { describeQuietMission, expectsReport, memberFailureReason, objectiveUnderway, quietElapsed, quietSince, REPORT_QUIET_MS } from "@fleet-console/protocol/features/objectives/shared/signals";
-import { COMMANDER_PRESET, MAX_CRITERIA, runsWithoutMissions, type VoyageCriteriaChange, type VoyageCriterionInput, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMember, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMANDER_PRESET, MAX_CRITERIA, runsWithoutMissions, type VoyageCriteriaChange, type VoyageCriterionInput, heldNextOutcome, missionReady, notAppliedFailure, type MemberLaunch, type MemberNext, type MemberPatchInput, type MemberPreset, type ObjectiveModelSpeed, type ObjectiveActor, type Objective, type ObjectiveMessageDelivery, type ObjectiveMessageParty, type ObjectiveMemberUnreported, type PlanInput, type MissionAddInput, type MissionPatchInput } from "@fleet-console/protocol/features/objectives/shared/types";
 import { deriveFailedOutcome } from "./views.js";
 
 // Match the CLI's model-error result, not arbitrary assistant text or the quota state.
@@ -1899,7 +1899,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const notice = await openCommander(objectiveId, options);
     // 따로 만든 Objective 도 지휘관이 될 수 있다.
     rememberLanguage(objectiveId, language);
-    const direct = !current.planning && !current.commenced && !current.actionCounts?.plan && !current.actions?.some(action => action.kind === "plan");
     // 개시는 구상을 끝내고 구성원을 먼저 대기 기동·재개한다.
     if (current.planning) current = store.setPlanning(objectiveId, false);
     if (current.criteriaOpen) current = store.setCriteriaOpen(objectiveId, false);

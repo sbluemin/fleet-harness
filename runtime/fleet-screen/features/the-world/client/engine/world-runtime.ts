@@ -412,19 +412,6 @@ export interface WorldRuntimeConfig {
   readonly onActivityToast?: ((message: string | ActivityLocalizedText) => void) | undefined;
 }
 
-export interface WorldPlayerScreenSpot {
-  /** 발 가운데 viewport CSS 좌표. */
-  readonly x: number;
-  readonly y: number;
-  /** 발에서 정수리까지의 화면 높이(CSS px). */
-  readonly size: number;
-}
-
-export interface WorldPlayerScreenSpotReading {
-  readonly spot: WorldPlayerScreenSpot | null;
-  readonly sceneHidden: boolean;
-}
-
 interface FlightLanding {
   readonly village: WorldVillageSpec | null;
   readonly district: WorldDistrictSpec | null;
@@ -474,8 +461,6 @@ export interface WorldRuntimeHandle {
   triggerAdmiralIdleTrick(trick: WorldAdmiralIdleTrick): boolean;
   /** 캔버스 좌표가 내 캐릭터(`playerRig`) 히트 영역에 닿았는지 판정한다. */
   pickPlayerAt(clientX: number, clientY: number): boolean;
-  /** 내 캐릭터(`playerRig`)의 발 가운데 viewport CSS 좌표와 화면 높이를 반환한다. */
-  getPlayerScreenSpot(): WorldPlayerScreenSpotReading;
   /** 콘솔·갑판 전환 중 3D 월드 제독(및 오라·피킹)을 일시 숨긴다. */
   setAdmiralHandoffHidden(hidden: boolean): void;
   setCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void;
@@ -1556,16 +1541,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     workingCommodoreIds: [],
     suppressIdleTricks: false,
   };
-  const PLAYER_ADMIRAL_WORLD_HEIGHT = 1.45 * 0.94;
   let playerHitX = 0;
   let playerHitY = 0;
   let playerHitRadius = 34;
   let playerHitVisible = false;
-  let lastPlayerFootY = 0;
-  let hasPlayerFootY = false;
   const projPlayerBody: PlaceProjection = { x: 0, y: 0, w: 1 };
-  const projPlayerFoot: PlaceProjection = { x: 0, y: 0, w: 1 };
-  const projPlayerCrown: PlaceProjection = { x: 0, y: 0, w: 1 };
   const emitAdmiralTrickStatus = (): void => {
     const st = admiralTrickScheduler.getStatus();
     config.onAdmiralTrickStatusChange?.({
@@ -4065,7 +4045,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerHatPos = clampSigned(playerHatPos + playerHatVel * dt, 0.18);
 
     // 플레이어 전용 애니메이션 모드 & 표정 결정
-    const sittingCampfire = playerCtrl.isSittingAtCampfire();
     const sittingAny = playerCtrl.isSitting();
     const ridingAny = activeRidePoseNow !== null;
     let playerAnim: WorldAnimMode = "idle";
@@ -4190,8 +4169,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.groundY = pGround;
     poseScratch.liftY = pTotalLift;
     poseScratch.z = p.z;
-    lastPlayerFootY = pGround + pTotalLift;
-    hasPlayerFootY = true;
     poseScratch.yaw = p.yaw;
     poseScratch.state = p.walking || p.flying || p.diving ? "running" : "idle";
     poseScratch.activity = p.sprinting || p.boosting ? "run" : null;
@@ -7276,51 +7253,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (projPlayerBody.w >= MAX_PLAYER_LABEL_DIST) return false;
       const fallbackRadius = Math.max(28, Math.min(72, 380 / projPlayerBody.w));
       return Math.hypot(mx - projPlayerBody.x, my - projPlayerBody.y) <= fallbackRadius;
-    },
-    getPlayerScreenSpot() {
-      if (
-        disposed
-        || !firstFrameNotified
-        || currentLifecycle === "closed"
-        || currentLifecycle === "suspended"
-      ) {
-        return { spot: null, sceneHidden: false };
-      }
-      const hiddenByScene =
-        pondViewOpen
-        || districtFocusActive
-        || (customizerOpen && customizerFocusActorId !== null)
-        || cinemaMode
-        || playerCtrl.isOverviewMode();
-      if (hiddenByScene) {
-        return { spot: null, sceneHidden: true };
-      }
-      const rect = config.canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) {
-        return { spot: null, sceneHidden: false };
-      }
-      syncViewProjAndDecorFrustum();
-      const footY = hasPlayerFootY ? lastPlayerFootY : playerCtrl.player.y;
-      tempPos.set(playerCtrl.player.x, footY, playerCtrl.player.z);
-      if (
-        !projectPointInto(tempPos, viewProj, rect.width, rect.height, projPlayerFoot)
-        || projPlayerFoot.w >= MAX_PLAYER_LABEL_DIST
-        || !isInsideViewport(projPlayerFoot.x, projPlayerFoot.y, rect.width, rect.height)
-      ) {
-        return { spot: null, sceneHidden: currentLifecycle === "open" };
-      }
-      tempPos.set(playerCtrl.player.x, footY + PLAYER_ADMIRAL_WORLD_HEIGHT, playerCtrl.player.z);
-      if (!projectPointInto(tempPos, viewProj, rect.width, rect.height, projPlayerCrown)) {
-        return { spot: null, sceneHidden: currentLifecycle === "open" };
-      }
-      return {
-        spot: {
-          x: rect.left + projPlayerFoot.x,
-          y: rect.top + projPlayerFoot.y,
-          size: Math.max(20, projPlayerFoot.y - projPlayerCrown.y),
-        },
-        sceneHidden: false,
-      };
     },
     setAdmiralHandoffHidden(hidden) {
       if (admiralHandoffHidden === hidden) return;

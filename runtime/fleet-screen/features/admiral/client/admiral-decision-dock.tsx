@@ -396,7 +396,6 @@ export function useAdmiralDecisionDock({
 }): AdmiralDecisionDock | null {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
-  const nav = useAdmiralNavigation();
   const drafts = askDrafts.of(useFleetLead());
   const [pending, setPending] = useState<{
     item: AdmiralAskItem;

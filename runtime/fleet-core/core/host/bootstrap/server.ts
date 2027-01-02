@@ -662,8 +662,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const remoteEndpointStore = createRemoteEndpointStore(durablePaths.dir);
   const executionApiCatalog: ApiCatalogEntry[] = [];
   let coreLaunchKinds: ObjectiveLaunchCatalogProvider = () => [];
-  // 실행 기능이 서야 생긴다. 그 전의 별칭 고정은 받은 값을 돌려준다.
-  let runtimeHomes: Awaited<ReturnType<typeof startConsoleExecution>>["homes"] | undefined;
   let ensureClaudeNativeModels: (() => Promise<void>) | undefined;
   let resolveClaudeExecutable: (() => Promise<string | undefined>) | undefined;
   let readCatalogProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
@@ -2547,7 +2545,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function handleStatus(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const commodoreId = readUrl(req).searchParams.get("commodoreId");
     const payload: ConsoleObserverStatus = {
       name: consoleLabel(),
       workspaces: objectiveRecords.list().length,
@@ -3458,7 +3455,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
       });
-      runtimeHomes = execution.homes;
       coreLaunchKinds = execution.launchKinds;
       attachmentsForPlugin = execution.attachmentsForPlugin;
       ensureClaudeNativeModels = execution.ensureClaudeNativeModels;

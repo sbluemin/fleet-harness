@@ -56,7 +56,7 @@ export function TheaterContributionMenuItems({ theater, onClose }: TheaterContri
   const language = useConsoleLocale();
   const menus = theaterContributions.filter((contribution) => contribution.menu);
   if (menus.length === 0) return null;
-  const base = { theater: { id: theater.id, label: theater.label }, active: true, language, onClose };
+  const base = { theater: { id: theater.id, label: theater.label }, language, onClose };
   return (
     <>
       {menus.map((contribution) => (
@@ -100,7 +100,7 @@ export function useTheaterContributionMark(theater: ConsoleTheaterSummary): Reac
   const pick = useCallback(() => {
     for (const contribution of marks) {
       try {
-        if (contribution.mark?.({ theater, active: true, language, boardPersonDecisionCount, theaterInbox: scopedTheaterInbox(contribution.id) }) != null) return contribution.id;
+        if (contribution.mark?.({ theater, language, boardPersonDecisionCount, theaterInbox: scopedTheaterInbox(contribution.id) }) != null) return contribution.id;
       } catch {
         // 한 기여의 실패는 다음 기여에게 자리를 넘긴다.
       }
@@ -112,7 +112,7 @@ export function useTheaterContributionMark(theater: ConsoleTheaterSummary): Reac
   if (!owner?.mark) return null;
   return (
     <FeatureErrorBoundary fallback={<></>}>
-      {owner.mark({ theater, active: true, language, boardPersonDecisionCount, theaterInbox: scopedTheaterInbox(owner.id) })}
+      {owner.mark({ theater, language, boardPersonDecisionCount, theaterInbox: scopedTheaterInbox(owner.id) })}
     </FeatureErrorBoundary>
   );
 }

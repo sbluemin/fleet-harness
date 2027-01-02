@@ -58,8 +58,6 @@ export interface PersistentComponentDescriptor {
 /** 사이드바가 보여 주는 Theater와 화면 언어. 모든 등록 Theater는 동등하게 사용할 수 있다. */
 export interface TheaterContributionContext {
   readonly theater: ConsoleTheaterSummary;
-  /** @deprecated Mount는 없다. 등록된 모든 Theater에 대해 true이다. */
-  readonly active: boolean;
   readonly language: "en" | "ko";
   /**
    * The host's Theater Inbox, scoped to the contributing plugin: `open` takes this plugin's own section id (the `id`

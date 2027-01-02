@@ -16,13 +16,11 @@ import {
   closeStandup,
   enterTheWorld,
   exitTheWorld,
-  getLastWorldAdmiralScreenSpot,
   getWorldStoreSnapshot,
   holdWorldEntry,
   isWorldForegroundLifecycle,
   isWorldLoadedLifecycle,
   openAdmiralCommandRoom,
-  readWorldAdmiralScreenSpot,
   reportWorldEntryProgress,
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
@@ -36,8 +34,6 @@ import {
   useWorldLoaded,
   useWorldServerKey,
   useWorldStore,
-  type WorldAdmiralScreenSpot,
-  type WorldAdmiralSpotReading,
   type WorldStoreSnapshot,
 } from "./world-store.js";
 
@@ -449,7 +445,6 @@ export interface TheWorldClient {
   readonly subscribeContext: (listener: () => void) => () => void;
   /** 3D 씬·WebGL 리소스가 메모리에 상주 중인지 여부(`open` | `diving` | `suspended` | `escaping`). */
   readonly isLoaded: () => boolean;
-  readonly subscribeLoaded: (listener: () => void) => () => void;
   /** 백그라운드 절전 상주로 전환한다(리소스는 유지, 포그라운드만 즉시 `"console"`로 전환). */
   readonly suspend: () => void;
   /** WebGL 컨텍스트·지오메트리·텍스처·리스너를 즉시 완전 언로드(`closed`)한다. */
@@ -463,8 +458,6 @@ export interface TheWorldClient {
   readonly openTaskforce: (taskforceId: string) => void;
   readonly enterTaskforceRoundtable: (taskforceId: string) => void;
   readonly openAdmiralCommandRoom: () => void;
-  readonly readAdmiralScreenSpot: () => WorldAdmiralSpotReading;
-  readonly getLastAdmiralScreenSpot: () => WorldAdmiralScreenSpot | null;
   readonly setAdmiralHandoffHidden: typeof setWorldAdmiralHandoffHidden;
   readonly toggleShortcut: () => boolean;
 }
@@ -780,7 +773,6 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     getContext,
     subscribeContext: subscribeWorldStore,
     isLoaded,
-    subscribeLoaded: subscribeWorldStore,
     suspend,
     unload,
     close,
@@ -791,8 +783,6 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     openTaskforce,
     enterTaskforceRoundtable,
     openAdmiralCommandRoom: () => openAdmiralCommandRoom(),
-    readAdmiralScreenSpot: readWorldAdmiralScreenSpot,
-    getLastAdmiralScreenSpot: getLastWorldAdmiralScreenSpot,
     setAdmiralHandoffHidden: setWorldAdmiralHandoffHidden,
     toggleShortcut,
   };

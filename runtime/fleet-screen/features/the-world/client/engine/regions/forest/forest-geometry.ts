@@ -9,7 +9,7 @@ import {
   Vector3,
 } from "three";
 import { getUnitGeometries } from "../../instanced-buckets.js";
-import { FALLEN_GIANT, TOWER, hash2 } from "./forest-layout.js";
+import { FALLEN_GIANT, TOWER } from "./forest-layout.js";
 
 /** 숲 전용 지오메트리. 여러 조각을 정점 색과 함께 하나로 합쳐 draw call을 줄인다. */
 

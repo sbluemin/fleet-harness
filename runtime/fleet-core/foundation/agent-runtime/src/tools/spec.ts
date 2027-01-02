@@ -21,7 +21,6 @@ export interface AgentToolSpec {
   readonly whenToUse: readonly string[];
   readonly whenNotToUse: readonly string[];
   readonly usageGuidelines: readonly string[];
-  readonly guardrails?: readonly string[];
   readonly parameters: unknown;
   /**
    * agy(Antigravity CLI)가 읽지 못하는 `parameters`를 대신할 agy용 정의. 없으면 `parameters`를 그대로 쓴다.

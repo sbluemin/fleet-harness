@@ -1,4 +1,3 @@
-import type http from "node:http";
 
 import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";

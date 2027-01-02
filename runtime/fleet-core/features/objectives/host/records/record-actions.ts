@@ -7,7 +7,7 @@ const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
 
 export interface ObjectiveRecordActions {
-  close?(objectiveId: string, by?: ConsoleCaller): Promise<import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectiveArchiveReceipt | null> | { readonly deletionId: string; readonly undoUntil: string } | null;
+  close?(objectiveId: string, by?: ConsoleCaller): Promise<import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectiveArchiveReceipt | null> | null;
   rename?(objectiveId: string, title: string): boolean;
   using?(): { readonly computer: string | null; readonly browser: readonly string[] };
   reveal?(objectiveId: string, reason: string, caller?: ConsoleCaller): void;

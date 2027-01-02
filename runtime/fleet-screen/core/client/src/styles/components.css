@@ -8366,8 +8366,6 @@ button.fc-inline-ref:focus-visible {
 /* ── ModelPicker — 설정에서 모델 하나를 고르는 단일 문법 ───────────────────────────
    fc-select의 트리거·팝업 레시피 위에 글리프·메타·프로바이더 밴드를 얹고, 강도는 세그먼트가 이어
    붙는다. 크기 변형은 없다: 34px 한 높이가 설정 행의 스위치·칩과 같은 무게로 선다. */
-/* 저장 중 입력 잠금은 유지하되 실험 카드 전체를 흐렸다 되돌리지 않는다. */
-.global-settings-card[data-saving] { --control-disabled-opacity: 1; }
 /* 팝업은 body 포털이다 — 설정 모달(z 90) 안에서 열리므로 fc-select 기본 층(40)이 아니라 오버레이 층에 선다. */
 .fc-model-picker__popup { z-index: var(--z-overlay); }
 

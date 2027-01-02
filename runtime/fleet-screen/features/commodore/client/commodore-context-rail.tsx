@@ -297,7 +297,6 @@ export function useTaskforceContextSessions(members: readonly string[] | undefin
  * 사령관 합동 채팅(TaskForce)의 컨텍스트 레일 제공자. 참여 사령관마다 카드 한 장이고, 내용은 사령관 대화의 카드와 같다.
  */
 const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
-  const chromeT = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
   const { state } = useTaskforce(taskforceId ?? "");

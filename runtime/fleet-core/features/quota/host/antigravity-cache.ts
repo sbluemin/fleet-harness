@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import os from "node:os";
-import path from "node:path";
 
 import {
   MAX_WINDOWS,

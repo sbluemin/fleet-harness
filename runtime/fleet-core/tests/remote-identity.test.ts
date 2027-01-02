@@ -7,14 +7,11 @@ import tls from "node:tls";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { encodeAccessLink, parseAccessLink } from "../features/remote-access/host/access-link.js";
 import { createAccessRegistry, listenerOrigin, type ListenerIdentity } from "../features/remote-access/host/auth.js";
 import { createPairedDeviceStore, PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devices.js";
 import { createPairingRoutes } from "../features/remote-access/host/pairing-routes.js";
 import { createRemoteJoinGuard } from "../features/remote-access/host/remote-join-guard.js";
-import { createRemoteEndpointStore } from "../features/remote-access/host/remote-endpoint.js";
-import { createRemoteHostStore } from "../features/remote-access/host/remote-hosts.js";
-import { createRemoteIdentityStore, fingerprintOf, fingerprintsMatch, normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
+import { createRemoteIdentityStore, fingerprintsMatch, normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 
 const tempDirs: string[] = [];
 

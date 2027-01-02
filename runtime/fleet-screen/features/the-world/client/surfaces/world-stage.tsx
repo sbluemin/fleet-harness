@@ -2341,7 +2341,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     runtimeRef.current = runtime;
     const unregisterAdmiralBridge = registerWorldAdmiralHandoffBridge({
-      readSpot: () => runtime.getPlayerScreenSpot(),
       setHidden: (hidden) => runtime.setAdmiralHandoffHidden(hidden),
     });
     return () => {
@@ -3516,7 +3515,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return soonest;
   }, [questBoardData.pendingApprovals]);
   const attentionItemsCount = decisionSummary.attentionCount;
-  const attentionCommodoreIds = decisionSummary.attentionCommodoreIds;
 
   const memoryCommodoreIds = useMemo(() => {
     const ids: string[] = [];
@@ -6445,12 +6443,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const panelMode = (selectedActor !== null || isAdmiralSelected) ? resolveDrawerMode(store.interactionMode) : null;
   /** 좌측(사이드바 오른쪽) 풀하이트 인월드 드로어(사령관 작전 수첩·원탁 회의) 중 하나가 열려 있는지. */
   const worldDrawerOpen = panelMode !== null || roundtableMeetingOpen;
-  const activeDrawerVillage = useMemo(() => {
-    if (panelMode === null || !selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) {
-      return null;
-    }
-    return snapshot.villages.find((v) => v.commodoreId === selectedActor.commodoreId) ?? null;
-  }, [panelMode, selectedActor, snapshot.villages]);
 
   useEffect(() => {
     if (store.lifecycle !== "open" || panelMode === null) return;

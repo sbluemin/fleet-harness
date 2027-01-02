@@ -9,7 +9,7 @@ import { MAX_LAUNCH_PROMPT_CHARS } from "@fleet-console/agent-runtime/fleet";
 import type { ObjectiveRecordCreateInput, ObjectiveRecord, ObjectiveRecordPatchInput } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleRuntimeContext } from "../../features/execution/host/context.js";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { registerAgentRoutes } from "../../features/execution/host/agent/routes.js";
 import { createConsoleControl } from "../../features/execution/host/console-control.js";

@@ -96,7 +96,7 @@ export function createForestSwingStage(ctx: WorldActivityEngineContext, visual: 
     BELL_COLORS.forEach((hex, i) => bells?.setColorAt(i, tint.setHex(hex)));
   }).catch((error: unknown) => console.warn("[the-world] Failed to load the vine swing", error));
 
-  const dots = pool("dots", new SphereGeometry(0.1, 8, 6), dotMaterial, PREVIEW_DOTS, false);
+  pool("dots", new SphereGeometry(0.1, 8, 6), dotMaterial, PREVIEW_DOTS, false);
   const ring = new Mesh(new RingGeometry(0.86, 1, 36), guide);
   ring.visible = false;
   near.add(ring);
