@@ -218,7 +218,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     if (path !== "/objectives" || currentDest.kind !== "home") {
       if (currentDest.kind === "info") closeMobileConversationInfo();
       else {
-        const returnTo = currentDest.kind === "plugin" && currentDest.entryId === "objectives" ? consumeMobileReturnDestination() : null;
+        const returnTo = (currentDest.kind === "plugin" && currentDest.entryId === "objectives") || currentDest.kind === "taskforce" ? consumeMobileReturnDestination() : null;
         setMobileDestination(returnTo ?? taskforceMemberReturn(currentDest) ?? { kind: "home" });
       }
       if (path !== "/objectives") navigate("/objectives", { replace: true });

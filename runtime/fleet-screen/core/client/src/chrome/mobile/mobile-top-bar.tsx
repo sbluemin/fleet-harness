@@ -27,7 +27,7 @@ function TopBar() {
   const destination = useMobileDestination();
   const pendingReturn = useMobileReturnDestination();
   const memberReturn = taskforceMemberReturn(destination);
-  const canReturnRoom = (destination.kind === "plugin" && destination.entryId === "commodore") || destination.kind === "admiral";
+  const canReturnRoom = (destination.kind === "plugin" && destination.entryId === "commodore") || destination.kind === "admiral" || destination.kind === "taskforce";
   const roomReturn = memberReturn ?? (canReturnRoom ? pendingReturn : null);
   // 독립 목표 화면은 하위 탭 부제와 메뉴에 목표 제목을 싣는다.
   const detailId = destination.kind === "plugin" && destination.entryId === "objectives" ? destination.params?.objectiveId : undefined;
