@@ -39,6 +39,7 @@ import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodo
 import {
   commodoreConversationRenderer,
   commodoreMessageContent,
+  keepCommodoreTranscript,
   loadCommodore,
   loadTranscript,
   messageCommodore,
@@ -188,6 +189,7 @@ export function CommodoreChatPane({
     if (!autoLoad) return;
     void loadCommodore(commodoreId, false, server);
     if (transcriptNeeded(commodoreId, server)) void loadTranscript(commodoreId, { server });
+    else keepCommodoreTranscript(commodoreId, server);
   }, [autoLoad, commodoreId, server]);
 
   const splitActive = separateObjectives && !readOnly;

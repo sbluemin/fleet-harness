@@ -63,6 +63,7 @@
 .twk .twk-fleet-shot:is(:hover, :focus-within) > .twk-btn { opacity: 1; }
 @media (hover: none) { .twk .twk-fleet-shot > .twk-btn { opacity: 1; } }
 
+.twk-fleet-veil { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
 .twk-fleet-preview { width: 720px; max-height: 100%; }
 .twk-fleet-preview:has(.twk-fleet-media) { width: 960px; }
 /* 초점은 확대 키를 받으려고 창에 둔다. 테두리로 알릴 것은 없다. */

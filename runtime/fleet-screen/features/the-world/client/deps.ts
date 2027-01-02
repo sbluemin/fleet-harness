@@ -152,7 +152,7 @@ export interface TheWorldBridgeDeps {
   readonly subscribeTheaterMetrics: (listener: () => void) => () => void;
   readonly isTheaterMetricsLoading: () => boolean;
   readonly ensureTheaterMetrics: (options?: { readonly refresh?: boolean }) => Promise<void>;
-  readonly useWorldChatFeed: (actors: readonly WorldActorSpec[]) => readonly WorldChatFeedEntry[];
+  readonly useWorldChatFeed: () => readonly WorldChatFeedEntry[];
   readonly renderChatMarkdown: (entry: WorldChatFeedEntry, language: ConsoleLocale) => ReactNode;
   readonly useWorldQuestBoard: (
     actors: readonly WorldActorSpec[],

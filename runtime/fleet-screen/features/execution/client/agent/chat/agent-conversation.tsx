@@ -3,7 +3,7 @@ import type { AgentConversationProps } from "../../../shared/chat-renderer.js";
 import * as React from "react";
 
 import { ChatReferenceContext } from "./chat-reference.js";
-import { ConversationMessageContent, GroupConversation, type BoardActionRecordRequest, type ConversationLogSnapshot } from "./group/group-conversation.js";
+import { ConversationMessageContent, ConversationSpeakerOpen, GroupConversation, type BoardActionRecordRequest, type ConversationLogSnapshot } from "./group/group-conversation.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, useLocalizedSnapshot } from "./group/speaker-mark.js";
 
 /**
@@ -12,7 +12,7 @@ import { ConversationCommodoreContext, ConversationSpeakerSection, useLocalizedS
  * 화면 문법(말풍선·발화자 표식·가운데 줄·진행 줄·입력 자리)은 그룹 대화(`GroupConversation`) 하나가 진다. 여기는 플러그인이 준
  * 줄을 스냅숏 모양으로 감싸 발화자 이름을 화면 언어로 고치고(그룹 대화와 같은 `useLocalizedSnapshot`), 사령관 표식이 쓸 정체성(사령관 UUID)을 알려 준다. 플러그인의 카드는 그룹 대화와 같은 본문 끝 자리에 선다.
  */
-export function AgentConversation({ inheritAccent, presence, entries, participants, speakerMarks, speakerNames, working, language, commodoreId, speakerSection = null, commodoreActivity = null, loading = false, empty, accessibleNames, older = null, reveal = null, onOpenReportObjective, openBoardAction = null, commodoreExchanges = false, cards, overlay = null, decision = null, decisionInComposer = false, messageContent, composer, inlineWorking = false, workingCapsule, composerTopEntries = false, composerLead = null, references, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentConversationProps) {
+export function AgentConversation({ inheritAccent, presence, readingPlace, openSpeaker, entries, participants, speakerMarks, speakerNames, working, language, commodoreId, speakerSection = null, commodoreActivity = null, loading = false, empty, accessibleNames, older = null, reveal = null, onOpenReportObjective, openBoardAction = null, commodoreExchanges = false, cards, overlay = null, decision = null, decisionInComposer = false, messageContent, composer, inlineWorking = false, workingCapsule, composerTopEntries = false, composerLead = null, references, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentConversationProps) {
   const snapshot = useLocalizedSnapshot(React.useMemo<ConversationLogSnapshot>(() => ({
     rootObjectiveId: null,
     entries,
@@ -35,13 +35,11 @@ export function AgentConversation({ inheritAccent, presence, entries, participan
       if (entry?.kind === "board-action") openBoardAction.open(entry);
     };
   }, [openBoardAction]);
-  // 답 단추 — 플러그인 대화의 받는 이는 그 입력창 하나라 화자는 묻지 않는다.
-  const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text) : undefined), [onOpenUISend]);
-  const draft = React.useMemo(() => (onOpenUIDraft ? (text: string) => onOpenUIDraft(text) : undefined), [onOpenUIDraft]);
   const conversation = (
     <GroupConversation
       inheritAccent={inheritAccent}
       presence={presence}
+      {...(readingPlace ? { readingPlace } : {})}
       snapshot={snapshot}
       language={language}
       onOpenReportObjective={onOpenReportObjective}
@@ -62,8 +60,8 @@ export function AgentConversation({ inheritAccent, presence, entries, participan
       {...(speakerMarks !== undefined ? { speakerMarks } : {})}
       {...(speakerNames !== undefined ? { speakerNames } : {})}
       {...(commodoreExchanges ? { commodoreExchanges } : {})}
-      {...(reply ? { onOpenUISend: reply } : {})}
-      {...(draft ? { onOpenUIDraft: draft } : {})}
+      {...(onOpenUISend ? { onOpenUISend } : {})}
+      {...(onOpenUIDraft ? { onOpenUIDraft } : {})}
       commodoreActivity={commodoreActivity}
     />
   );
@@ -72,7 +70,9 @@ export function AgentConversation({ inheritAccent, presence, entries, participan
       <ChatReferenceContext.Provider value={references ?? null}>
         <ConversationMessageContent.Provider value={messageContent}>
           <ConversationSpeakerSection.Provider value={speakerSection}>
-            {conversation}
+            <ConversationSpeakerOpen.Provider value={openSpeaker}>
+              {conversation}
+            </ConversationSpeakerOpen.Provider>
           </ConversationSpeakerSection.Provider>
         </ConversationMessageContent.Provider>
       </ChatReferenceContext.Provider>
