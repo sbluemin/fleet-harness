@@ -177,6 +177,15 @@
   box-sizing: border-box;
 }
 
+.commodore-objective-panel:focus {
+  outline: none;
+}
+
+.commodore-objective-panel:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
 .commodore-objective-panel.is-drawer {
   flex: 1 1 auto;
   min-height: 0;
@@ -326,7 +335,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   background: var(--hairline);
 }
 
-/* 상단 검색·필터·닫기 바 (기존 둥근 목표 패널 카드 원형 유지) */
+/* 상단 검색·필터 바 (서랍에서는 닫기 버튼 포함) */
 .commodore-objective-panel-search-wrap {
   flex: none;
   display: flex;
@@ -729,6 +738,7 @@ html[data-viewport-resizing="true"] :is(
   .commodore-objective-panel-tab[aria-selected="true"] .commodore-objective-panel-tab-icon {
     color: SelectedItemText;
   }
+  .commodore-objective-panel:focus-visible,
   .commodore-objective-panel-tab:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: -2px;

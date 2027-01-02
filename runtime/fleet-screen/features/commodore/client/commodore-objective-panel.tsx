@@ -197,6 +197,12 @@ const CloseGlyph = () => (
   </svg>
 );
 
+interface ObjectivePanelCloseControl {
+  readonly label: string;
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly onClose: () => void;
+}
+
 interface ObjectivePanelSearchProps<Filter extends string> {
   readonly state: { readonly searchQuery: string; readonly filter: Filter; readonly filterOpen: boolean };
   readonly options: readonly Filter[];
@@ -205,20 +211,18 @@ interface ObjectivePanelSearchProps<Filter extends string> {
   readonly placeholder: string;
   readonly filterAria: string;
   readonly clearLabel: string;
-  readonly closeLabel: string;
-  readonly closeButtonRef: RefObject<HTMLButtonElement | null>;
+  readonly close?: ObjectivePanelCloseControl | undefined;
   readonly onSearch: (query: string) => void;
   readonly onFilter: (filter: Filter | "all") => void;
   readonly onToggle: () => void;
-  readonly onClose: () => void;
   readonly className?: string;
   readonly testId?: string;
 }
 
 function ObjectivePanelSearch<Filter extends string>({
   state: { searchQuery, filter, filterOpen }, options, filterLabel, summary,
-  placeholder, filterAria, clearLabel, closeLabel, closeButtonRef,
-  onSearch, onFilter, onToggle, onClose, className, testId,
+  placeholder, filterAria, clearLabel, close,
+  onSearch, onFilter, onToggle, className, testId,
   hidden,
 }: ObjectivePanelSearchProps<Filter> & { readonly hidden?: boolean }) {
   const active = filter !== "all";
@@ -253,7 +257,7 @@ function ObjectivePanelSearch<Filter extends string>({
             {active ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
           </button>
         </div>
-        <ObjectivePanelClose buttonRef={closeButtonRef} label={closeLabel} onClose={onClose} />
+        {close ? <ObjectivePanelClose buttonRef={close.buttonRef} label={close.label} onClose={close.onClose} /> : null}
       </div>
       {filterOpen ? (
         <div className="commodore-objective-panel-filters" role="group" aria-label={filterAria}>
@@ -324,12 +328,14 @@ export function ObjectivePanelBody<Filter extends string>({
   const sheetClose = useRef<HTMLButtonElement | null>(null);
   // 교차하는 동안에는 두 닫기 버튼 중 보이는 쪽만 서랍의 초점 대상이다.
   useLayoutEffect(() => {
-    if (coverSearch) search.closeButtonRef.current = detailOpen ? sheetClose.current : listClose.current;
+    if (coverSearch && search.close) {
+      search.close.buttonRef.current = detailOpen ? sheetClose.current : listClose.current;
+    }
   });
   const header = (
     <ObjectivePanelSearch
       {...search}
-      closeButtonRef={coverSearch ? listClose : search.closeButtonRef}
+      close={search.close ? { ...search.close, buttonRef: coverSearch ? listClose : search.close.buttonRef } : undefined}
       hidden={coverSearch ? detailOpen : undefined}
     />
   );
@@ -362,8 +368,8 @@ export function ObjectivePanelBody<Filter extends string>({
               closing={!visible}
               showCommanderAvatar={showCommanderAvatar}
               autoFocusClose={autoFocusClose || detail.autoFocusClose === true}
-              headerAction={coverSearch ? (
-                <ObjectivePanelClose buttonRef={sheetClose} label={search.closeLabel} onClose={search.onClose} />
+              headerAction={coverSearch && search.close ? (
+                <ObjectivePanelClose buttonRef={sheetClose} label={search.close.label} onClose={search.close.onClose} />
               ) : undefined}
             />
           ) : null}
@@ -405,6 +411,7 @@ export function ObjectivePanelShell({
   accent,
   panelMode,
   closeButtonRef,
+  panelRef,
   onCloseDrawer,
   onEscape,
   renderBody,
@@ -422,6 +429,7 @@ export function ObjectivePanelShell({
   readonly accent: CSSProperties | undefined;
   readonly panelMode: "list" | "detail" | "single";
   readonly closeButtonRef: RefObject<HTMLButtonElement | null>;
+  readonly panelRef?: RefObject<HTMLElement | null>;
   readonly onCloseDrawer: () => void;
   readonly onEscape: (event: globalThis.KeyboardEvent) => void;
   readonly renderBody: () => ReactNode;
@@ -856,9 +864,11 @@ export function ObjectivePanelShell({
         />
       </div>
       <aside
+        ref={panelRef}
         id={goalsPanelId}
         role="tabpanel"
         aria-labelledby={goalsTabId}
+        tabIndex={panelRef ? -1 : undefined}
         className={`commodore-objective-panel workbench-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
         data-objective-panel=""
         data-testid={testId}
@@ -952,6 +962,7 @@ export function CommanderObjectivePanel({
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = host ?? stage;
   const panelState = useCommanderObjectivePanelState();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const server = useMachine();
   const readLive = useCallback(() => findAnyObjective(objectiveId, server), [objectiveId, server]);
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
@@ -1005,7 +1016,7 @@ export function CommanderObjectivePanel({
   useEffect(() => {
     if (!visible || !focus?.autoFocus || focus.decisionTarget) return;
     const frame = requestAnimationFrame(() => {
-      closeButtonRef.current?.focus({ preventScroll: true });
+      (closeButtonRef.current ?? panelRef.current)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [visible, focus?.autoFocus, focus?.decisionTarget, focus?.nonce]);
@@ -1023,6 +1034,7 @@ export function CommanderObjectivePanel({
       accent={accent ?? undefined}
       panelMode="single"
       closeButtonRef={closeButtonRef}
+      panelRef={panelRef}
       onCloseDrawer={handleCloseDrawer}
       onEscape={handleEscape}
       {...(host ? { widthKey: host.widthKey } : {})}
@@ -1043,9 +1055,9 @@ export function CommanderObjectivePanel({
           onClose={handleClosePanel}
           onOpenObjective={null}
           onOpenCommodore={resolvedCommodoreId ? handleOpenCommodore : undefined}
-          headerAction={(
+          headerAction={isDrawerViewport ? (
             <ObjectivePanelClose buttonRef={closeButtonRef} label={t("commodore.panel.closeToggle")} onClose={handleClosePanel} />
-          )}
+          ) : undefined}
         />
       )}
     />
@@ -1302,12 +1314,10 @@ export function CommodoreObjectivePanel({
             placeholder: t("commodore.panel.searchPlaceholder"),
             filterAria: t("commodore.panel.filterAria"),
             clearLabel: t("commodore.panel.clearFilter"),
-            closeLabel: t("commodore.panel.closeToggle"),
-            closeButtonRef,
+            close: isDrawerViewport ? { label: t("commodore.panel.closeToggle"), buttonRef: closeButtonRef, onClose: handleClosePanel } : undefined,
             onSearch: (value) => setObjectivePanelSearchQuery(commodoreId, value),
             onFilter: setObjectivePanelFilter,
             onToggle: toggleObjectivePanelFilterOpen,
-            onClose: handleClosePanel,
           }}
           sheet={(expandedId) => ({
             language,
