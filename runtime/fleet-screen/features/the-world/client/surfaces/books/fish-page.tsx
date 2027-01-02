@@ -54,7 +54,7 @@ export function WorldFishPage({ caughtFishCounts, records, locale, onFishTrip, o
         options={[{ value: "all", label: t("theWorld.books2.book.allWaters") }, ...WATERS.map(({ id, trip: spot }) => ({ value: id, label: waterName(spot) }))]} />
     </>}>
       <div className="twk-two">
-        <div className="twk-cells twk-scroll" key={water}>
+        <div className="twk-cells twk-books-fishes twk-scroll" key={water}>
           {fishes.map(({ id }) => {
             const met = caughtCount(id) > 0;
             const name = met ? t(`theWorld.fishing.fish.${id}.title`) : "?";

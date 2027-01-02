@@ -46,6 +46,7 @@
 .twk-books-sailings .the-world-icon { position: absolute; top: 10px; right: 10px; }
 .twk-books-plays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
 .twk .twk-books-plays .twk-row { min-height: 40px; cursor: var(--tw-cursor-pointer, pointer); }
+.twk-books-plays .twk-acts { flex: none; justify-content: flex-end; min-width: 48px; }
 
 /* ── 조작 안내: 읽고 찾는 자리라 눌리는 줄을 만들지 않는다 ── */
 .twk-books-guide { width: 720px; max-width: 100%; max-height: 100%; }
@@ -58,7 +59,7 @@
 .twk-books-keys li > span { flex: 1; word-break: keep-all; }
 .twk-books-guide .twk-body > p { padding: 24px 8px; }
 
-/* 묶음 G의 소품·공방이 꽂히면 이 아래 네 줄과 함께 지운다. */
+/* 묶음 G의 소품·공방이 꽂히면 이 주석과 아래 두 줄을 지운다. */
 .twk-books-later { container: voyage-book / inline-size; display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 12px 12px; }
 .twk-books-later > .the-world-collection { flex: 1; min-height: 0; }
 
@@ -67,6 +68,8 @@
   .twk-books-seal .the-world-icon { width: 26px; height: 26px; }
   .twk-books-stamps > li { padding: 8px 4px; }
   .twk .twk-books-sailings > button { min-height: 76px; padding: 10px 12px; }
+  .twk .twk-books-waters .twk-btn { padding: 0 5px; }
+  .twk-books-fishes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @container world-stage (max-width: 640px) {

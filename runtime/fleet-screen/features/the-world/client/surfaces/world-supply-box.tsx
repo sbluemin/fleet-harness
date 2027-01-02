@@ -50,6 +50,8 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   const [oddsOpen, setOddsOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  // Enter must not open crates by surprise, so only 「더 열기」 hands the focus on.
+  const [again, setAgain] = useState(false);
   const [receipt, setReceipt] = useState<WorldBoxReceipt | null>(null);
   // A committed opening may reach us through the state refresh or live event after a lost response.
   const [unconfirmed, setUnconfirmed] = useState<{ opened: number; count: number } | null>(null);
@@ -90,6 +92,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
 
   /** 나온 것을 다 봤으니 남은 상자 앞으로 돌아간다. */
   function openMore() {
+    setAgain(true);
     setReceipt(null);
     setUnconfirmed(null);
     setError("");
@@ -151,19 +154,19 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   const actions = (
     <footer className="twk-books-sup-acts">
       {opening.phase ? (
-        <KitButton size="lg" tone="soft" autoFocus>{t("theWorld.supply.skip")}</KitButton>
+        <KitButton key="skip" size="lg" tone="soft" autoFocus>{t("theWorld.supply.skip")}</KitButton>
       ) : pending ? (
         <span className="twk-sub">{t("theWorld.supply.busy")}</span>
       ) : result || count === 0 ? (
         count > 0
-          ? <KitButton size="lg" tone="pri" autoFocus onClick={openMore}>{t("theWorld.books2.sup.more", { count })}</KitButton>
-          : <KitButton size="lg" tone="pri" autoFocus onClick={onClose}>{t("theWorld.supply.done")}</KitButton>
+          ? <KitButton key="more" size="lg" tone="pri" autoFocus onClick={openMore}>{t("theWorld.books2.sup.more", { count })}</KitButton>
+          : <KitButton key="done" size="lg" tone="pri" autoFocus onClick={onClose}>{t("theWorld.supply.done")}</KitButton>
       ) : <>
         {batch > 1 && <KitButton size="lg" tone="soft" onClick={() => void open(1)}>{t("theWorld.books2.sup.openOne")}</KitButton>}
         {canOpenAll && count > batch && (
           <KitButton size="lg" tone="soft" onClick={() => void open(batch)}>{t("theWorld.supply.open", { count: batch })}</KitButton>
         )}
-        <KitButton size="lg" tone="pri" onClick={() => void open(canOpenAll ? count : batch)}>
+        <KitButton key="open" size="lg" tone="pri" autoFocus={again} onClick={() => void open(canOpenAll ? count : batch)}>
           {canOpenAll ? t("theWorld.books2.sup.openAll") : batch > 1 ? t("theWorld.supply.open", { count: batch }) : t("theWorld.books2.sup.openOne")}
         </KitButton>
       </>}
