@@ -83,7 +83,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       ...(boardCounts.review > 0 ? { badge: { text: String(boardCounts.review), tone: "awaiting" as const } } : {}),
       disabled: false,
       run: () => {
-        setMobileReturnDestination(null);
+        setMobileReturnDestination({ kind: "plugins" });
         setMobileDestination({ kind: "command-board" });
       },
     },
