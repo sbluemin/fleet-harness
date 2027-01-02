@@ -26,6 +26,7 @@ const PATHS = {
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.6v.4" /></>,
   send: <path d="M12 19V5M6 11l6-6 6 6" />,
   pencil: <path d="M4 20h4L19 9l-4-4L4 16z" />,
+  undo: <><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
   swap: <path d="M4 8h13l-3-3M20 16H7l3 3" />,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M5 16V6a2 2 0 0 1 2-2h9" /></>,
   minus: <path d="M6 12h12" />,

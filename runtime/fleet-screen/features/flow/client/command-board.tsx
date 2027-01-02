@@ -16,7 +16,6 @@ import { FlowNavigationContext, type FlowNavigation } from "./flow-navigation.js
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot } from "../../settings/client/settings-door.js";
-import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { getObjectiveArchiveState, subscribeObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
 import { FleetScope } from "../../../core/client/src/integration/fleet-read.js";
 import { getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
@@ -2839,7 +2838,16 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   );
 }
 
-/** 모바일 지휘판(아바타 사령관 필터 + 움직이는 밑줄 상태 탭 + 좌우 슬라이드 심리스 목록 + 모바일 상세 시트). */
+interface MobileCommandBoardMemory {
+  selectedCommodore: string | null;
+  tab: { id: CommandBoardColumnId; manual: boolean } | null;
+  readonly scrollTops: Partial<Record<CommandBoardColumnId, number>>;
+}
+
+/** 모바일 플로우에서 통일 상세로 다녀올 때 사령관 필터·활성 탭·열 스크롤을 유지한다. */
+const mobileCommandBoardMemory = new Map<string, MobileCommandBoardMemory>();
+
+/** 모바일 지휘판(아바타 사령관 필터 + 움직이는 밑줄 상태 탭 + 좌우 슬라이드 심리스 목록). */
 export function MobileCommandBoard(props: ComponentProps<typeof FleetMobileCommandBoard>) {
   return <FleetScope><FleetMobileCommandBoard {...props} /></FleetScope>;
 }
@@ -2857,11 +2865,10 @@ function FleetMobileCommandBoard({
   const store = useCommandBoardState();
   const board = useCommandBoardData(true);
   const toneOf = useAvatarToneOf();
-  const [tab, setTab] = useState<{ id: CommandBoardColumnId; manual: boolean } | null>(null);
-  const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
-  const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
+  const memoryKey = initialCommodoreId ?? "__all__";
+  const savedMemory = mobileCommandBoardMemory.get(memoryKey);
+  const [tab, setTab] = useState<{ id: CommandBoardColumnId; manual: boolean } | null>(() => savedMemory?.tab ?? null);
+  const [selectedCommodore, setSelectedCommodore] = useState<string | null>(() => savedMemory ? savedMemory.selectedCommodore : initialCommodoreId);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef(new Map<CommandBoardColumnId, HTMLButtonElement>());
   const tabInnerRefs = useRef(new Map<CommandBoardColumnId, HTMLSpanElement>());
@@ -2875,16 +2882,32 @@ function FleetMobileCommandBoard({
   const pendingFilterChangeRef = useRef(false);
   const filterAnimsRef = useRef(new Set<Animation>());
   const tabFadeAnimRef = useRef<Animation | null>(null);
-  const { beginDispatch, dispatchFor } = useCardDispatches(boardServer, store.moves);
-  const [toast, setToast] = useState<string | null>(null);
-  const [renderedToast, setRenderedToast] = useState<string | null>(null);
-  const mobileToastMotion = usePresenceMotion(toast !== null);
-  const activeMobileToast = toast ?? renderedToast;
+  const { dispatchFor } = useCardDispatches(boardServer, store.moves);
+
+  const ensureMemory = useCallback((): MobileCommandBoardMemory => {
+    let entry = mobileCommandBoardMemory.get(memoryKey);
+    if (!entry) {
+      entry = { selectedCommodore, tab, scrollTops: {} };
+      mobileCommandBoardMemory.set(memoryKey, entry);
+    }
+    return entry;
+  }, [memoryKey, selectedCommodore, tab]);
+
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), DISPATCH_NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
+    const entry = ensureMemory();
+    entry.selectedCommodore = selectedCommodore;
+    entry.tab = tab;
+  }, [ensureMemory, selectedCommodore, tab]);
+
+  useLayoutEffect(() => {
+    const entry = mobileCommandBoardMemory.get(memoryKey);
+    if (!entry) return;
+    for (const col of COMMAND_BOARD_COLUMNS) {
+      const savedTop = entry.scrollTops[col.id];
+      const panel = panelRefs.current.get(col.id);
+      if (panel && savedTop !== undefined && savedTop > 0) panel.scrollTop = savedTop;
+    }
+  }, [memoryKey]);
 
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
   const visible = useMemo(
@@ -2907,16 +2930,16 @@ function FleetMobileCommandBoard({
   }
   const tabDirection = tabDirectionRef.current;
   const tabCountsKey = COMMAND_BOARD_COLUMNS.map((col) => itemsByColumn.get(col.id)?.length ?? 0).join(",");
-  const activeCard = selectedCardId ? board.items.find((item) => item.id === selectedCardId) ?? null : null;
-  const activeCardCommodore = activeCard ? commodoreMap.get(activeCard.commodoreId) ?? null : null;
-  const mobileSheet = useCardSheetPresentation(activeCard, activeCardCommodore);
   const cardActionsFor = useCallback((item: CommandBoardCardItem): CardActions => ({
     onAnswer: () => undefined,
-    onSelect: (_, target) => {
-      setDecisionTarget(target === "criteria" || target === "review" || target === "followup" ? target : undefined);
-      setSelectedCardId(item.id);
+    onSelect: () => {
+      const entry = ensureMemory();
+      entry.selectedCommodore = selectedCommodore;
+      entry.tab = tab;
+      for (const [colId, panel] of panelRefs.current) entry.scrollTops[colId] = panel.scrollTop;
+      onOpenObjective?.(item);
     },
-  }), []);
+  }), [ensureMemory, onOpenObjective, selectedCommodore, tab]);
 
   const syncIndicator = useCallback((animate: boolean) => {
     const tabsEl = tabsRef.current;
@@ -3124,19 +3147,6 @@ function FleetMobileCommandBoard({
     tabFadeAnimRef.current?.cancel();
   }, [cancelFilterAnimations]);
 
-  const closeMobileSheet = useCallback(() => setSelectedCardId(null), []);
-  const leaveCardSheet = useMobileOverlayBack(selectedCardId !== null, closeMobileSheet, false);
-  usePopupDismiss({
-    open: selectedCardId !== null,
-    surfaceRef: mobileInspectorRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: (reason) => {
-      if (reason !== "escape") mobileSheet.dismissImmediately();
-      setSelectedCardId(null);
-    },
-  });
-
   const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
@@ -3255,6 +3265,9 @@ function FleetMobileCommandBoard({
                 inert={!isCurrent}
                 data-column={col.id}
                 className={`command-board-mobile-cards${isCurrent ? " is-active" : ""}`}
+                onScroll={(event) => {
+                  ensureMemory().scrollTops[col.id] = event.currentTarget.scrollTop;
+                }}
               >
                 {colItems.length > 0 ? colItems.map((item) => {
                   const comm = commodoreMap.get(item.commodoreId);
@@ -3268,7 +3281,7 @@ function FleetMobileCommandBoard({
                       commodore={comm}
                       tone={toneOf(commodoreAvatarKey(comm.id))}
                       language={language}
-                      selected={selectedCardId === item.id}
+                      selected={false}
                       dragging={false}
                       movePending={pendingDispatch !== null}
                       pendingDispatch={pendingDispatch}
@@ -3283,70 +3296,6 @@ function FleetMobileCommandBoard({
           })}
         </div>
       </div>
-
-      {mobileSheet.presented ? (
-        <div
-          ref={mobileInspectorRef}
-          className={`command-board-mobile-sheet${mobileSheet.closing ? " is-closing" : ""}`}
-          data-sheet-state={mobileSheet.closing ? "closing" : "open"}
-          role="dialog"
-          aria-modal="true"
-          aria-label={mobileSheet.presented.card.title}
-          onClick={(event) => { if (event.target === event.currentTarget) setSelectedCardId(null); }}
-        >
-          <div
-            ref={mobileSheet.panelRef}
-            className="command-board-sheet-panel"
-            onAnimationEnd={mobileSheet.handlePanelAnimationEnd}
-          >
-            <MachineScope key={mobileSheet.presented.card.id} machine={mobileSheet.presented.card.server}><CommandBoardCardSheet
-              item={mobileSheet.presented.card}
-              decisionTarget={decisionTarget}
-              objectiveId={mobileSheet.presented.card.id}
-              language={language}
-              phone
-              onClose={() => setSelectedCardId(null)}
-              onOpenObjective={onOpenObjective ? () => { const card = mobileSheet.presented!.card; leaveCardSheet(() => { setSelectedCardId(null); onOpenObjective(card); }); } : undefined}
-              onSelectObjective={(nextId) => {
-                if (!board.items.some((entry) => entry.id === nextId)) return false;
-                setDecisionTarget(undefined);
-                setSelectedCardId(nextId);
-                return true;
-              }}
-              onDispatch={async (value) => {
-                const targetCard = mobileSheet.presented!.card;
-                const targetCommodore = mobileSheet.presented!.commodore;
-                const finish = beginDispatch(targetCard, null);
-                if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: targetCommodore.name }));
-                setToast(null);
-                try {
-                  const receipt = await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, value, targetCard.server);
-                  finish(true, receipt);
-                  const sentText = t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title });
-                  setRenderedToast(sentText);
-                  setToast(sentText);
-                } catch (caught) {
-                  finish(false);
-                  throw caught;
-                }
-              }}
-            /></MachineScope>
-          </div>
-        </div>
-      ) : null}
-
-      {mobileToastMotion.mounted && activeMobileToast ? (
-        <div
-          className={`command-board-toast${mobileToastMotion.closing ? " is-closing" : ""}`}
-          data-motion-state={mobileToastMotion.motionState}
-          role="status"
-          onAnimationEnd={(event) => {
-            if (mobileToastMotion.closing && event.target === event.currentTarget) mobileToastMotion.finishClosing();
-          }}
-        >
-          {activeMobileToast}
-        </div>
-      ) : null}
     </div>
   );
 }
