@@ -46,9 +46,10 @@ import {
   resolveVisibleWorldSignpostElement,
   type WorldPresencePanel,
 } from "../world-presence.js";
-import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { KitCount, type KitStatusKind } from "./kit/world-kit.js";
+import { WorldIcon, type WorldIconName } from "./world-icons.js";
 import { stripInlineMarkdown } from "./world-inline-markdown.js";
-import "./world-live-ticker.css";
+import "./hud/hud.css";
 
 /**
  * Direct-DOM 3D 투영 라벨 오버레이 (`translate3d` 0Hz 갱신 + 거리 LOD `opacity`/`scale`).
@@ -63,8 +64,8 @@ const POS_DEADZONE_PX = 0.5;
 const LOD_EPSILON = 0.02;
 const COLLIDE_X_THRESHOLD_PX = 128;
 const COLLIDE_Y_THRESHOLD_PX = 30;
-const ATTENTION_EXTRA_HEIGHT_PX = 28;
-const WORK_TICKER_EXTRA_HEIGHT_PX = 26;
+const ATTENTION_EXTRA_HEIGHT_PX = 30;
+const WORK_TICKER_EXTRA_HEIGHT_PX = 28;
 const WORK_TICKER_BOX_WIDTH_PX = 192;
 const SPEECH_EXTRA_HEIGHT_PX = 66;
 const SPEECH_LONG_EXTRA_HEIGHT_PX = 86;
@@ -103,14 +104,12 @@ const ACTOR_FLIGHT_CAM_HIDE_DISTANCE_M = 22;
 const EDGE_SAFE_PADDING_PX = 14;
 const TOP_HUD_CLEARANCE_PX = 80;
 const TOP_HUD_HARD_HIDE_PX = 64;
-const TOP_HUD_RIGHT_WIDTH_PX = 560;
+const TOP_HUD_RIGHT_WIDTH_PX = 720;
 const TOP_HUD_LEFT_WIDTH_PX = 380;
-const ONBOARDING_HINT_CLEARANCE_PX = 104;
-const ONBOARDING_HINT_HARD_HIDE_PX = 82;
-const MINIMAP_CLEARANCE_W_PX = 196;
-const MINIMAP_CLEARANCE_H_PX = 196;
-const TACTICAL_MAP_FALLBACK_W_PX = 468;
-const TACTICAL_MAP_FALLBACK_H_PX = 476;
+const MINIMAP_CLEARANCE_W_PX = 176;
+const MINIMAP_CLEARANCE_H_PX = 212;
+const TACTICAL_MAP_FALLBACK_W_PX = 452;
+const TACTICAL_MAP_FALLBACK_H_PX = 464;
 const FLIGHT_BANNER_CLEARANCE_H_PX = 68;
 const FLIGHT_BANNER_SAFE_PAD_PX = 12;
 /** 좌하단 고정 채팅(left: 사이드바 + 12px) 기준 펼친 채팅 기본 폭·접힌 앰비언트 폴백 폭. */
@@ -124,13 +123,13 @@ const AMBIENT_CHAT_MAX_LIFT_PX = 260;
 const AMBIENT_CHAT_MAX_SIDE_SHIFT_PX = 140;
 const STANDUP_CARD_BOX_WIDTH_PX = 180;
 const STANDUP_CARD_BOX_HEIGHT_PX = 76;
-const STANDUP_PILL_BOX_HEIGHT_PX = 22;
-const STANDUP_PILL_MIN_WIDTH_PX = 44;
-const STANDUP_PILL_MAX_WIDTH_PX = 104;
+const STANDUP_PILL_BOX_HEIGHT_PX = 24;
+const STANDUP_PILL_MIN_WIDTH_PX = 48;
+const STANDUP_PILL_MAX_WIDTH_PX = 116;
 const STANDUP_CARD_MAX_SHIFT_PX = 108;
 /** 5명 이상 다열 점호에서는 뒷줄 사령관 얼굴 가림을 막기 위해 상단 풀 요약 카드를 접고 콤팩트 필로 통일한다. */
 const STANDUP_FULL_CARD_MAX_PARTICIPANTS = 4;
-/** 다열 점호 콤팩트 이름표 레인 수직 간격(22px 필 + 4px 여백). */
+/** 다열 점호 콤팩트 이름표 레인 수직 간격(24px 이름표 + 2px 여백). */
 const STANDUP_PILL_LANE_STEP_Y = 26;
 /** 다열 점호 콤팩트 이름표가 대열 실제 정수리 위 최대 4레인 띠 안에서 겹침 없이 펼쳐지도록 허용한다. */
 const STANDUP_PILL_MAX_ABOVE_HEADS_PX = 112;
@@ -187,7 +186,7 @@ function estimateStandupPillWidthPx(name: string, hasBadge: boolean): number {
   for (let i = 0; i < name.length; i += 1) {
     units += name.charCodeAt(i) > 0x7f ? 1.05 : 0.65;
   }
-  const estimated = Math.ceil(26 + units * 11 + (hasBadge ? 18 : 0));
+  const estimated = Math.ceil(30 + units * 12 + (hasBadge ? 22 : 0));
   return Math.max(STANDUP_PILL_MIN_WIDTH_PX, Math.min(STANDUP_PILL_MAX_WIDTH_PX, estimated));
 }
 
@@ -226,46 +225,45 @@ function clearUnusedDeclutterSlots(pool: DeclutterSlot[], fromIndex: number): vo
   }
 }
 
-const SPEECH_BADGES: Readonly<Record<string, { readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
-  wake: { icon: "systemWake", tone: "amber" },
-  ask: { icon: "question", tone: "amber" },
-  tool: { icon: "tool", tone: "cerulean" },
-  warn: { icon: "warning", tone: "warn" },
-  chat: { icon: "chat", tone: "teal" },
-  quest: { icon: "scroll", tone: "amber" },
-  rally: { icon: "rally", tone: "amber" },
-  gift: { icon: "crate", tone: "rose" },
-  baton: { icon: "baton", tone: "cerulean" },
-  party: { icon: "confetti", tone: "amber" },
-  greet: { icon: "greet", tone: "rose" },
-  cheer: { icon: "cheer", tone: "amber" },
-  highfive: { icon: "highfive", tone: "rose" },
+const SPEECH_BADGES: Readonly<Record<string, WorldIconName>> = {
+  wake: "systemWake",
+  ask: "question",
+  tool: "tool",
+  warn: "warning",
+  chat: "chat",
+  quest: "scroll",
+  rally: "rally",
+  gift: "crate",
+  baton: "baton",
+  party: "confetti",
+  greet: "greet",
+  cheer: "cheer",
+  highfive: "highfive",
   // 현장 활동 말풍선(choreography-director.ts resolveFieldActivityCallout) 8종 매핑
-  think: { icon: "sparkle", tone: "cerulean" },
-  read: { icon: "inspect", tone: "cerulean" },
-  edit: { icon: "tool", tone: "teal" },
-  run: { icon: "fire", tone: "amber" },
-  review: { icon: "scroll", tone: "amber" },
-  fetch: { icon: "compass", tone: "cerulean" },
-  delegate: { icon: "rally", tone: "amber" },
-  work: { icon: "sparkle", tone: "teal" },
+  think: "sparkle",
+  read: "inspect",
+  edit: "tool",
+  run: "fire",
+  review: "scroll",
+  fetch: "compass",
+  delegate: "rally",
+  work: "sparkle",
 };
 
-const LIVE_STEP_STYLE: Readonly<Record<string, { readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
-  think: { icon: "sparkle", tone: "cerulean" },
-  read: { icon: "inspect", tone: "cerulean" },
-  edit: { icon: "tool", tone: "teal" },
-  run: { icon: "fire", tone: "amber" },
-  fetch: { icon: "compass", tone: "cerulean" },
-  delegate: { icon: "rally", tone: "amber" },
-  text: { icon: "chat", tone: "teal" },
-  compact: { icon: "memory", tone: "cerulean" },
+const LIVE_STEP_ICON: Readonly<Record<string, WorldIconName>> = {
+  think: "sparkle",
+  read: "inspect",
+  edit: "tool",
+  run: "fire",
+  fetch: "compass",
+  delegate: "rally",
+  text: "chat",
+  compact: "memory",
 };
 
 interface ResolvedLiveWorkTicker {
   readonly step: string | null;
   readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
   readonly label: string;
 }
 
@@ -276,53 +274,47 @@ function resolveLiveWorkTicker(
   if (lbl.state !== "running") return null;
   const locale = isEn ? "en" : "ko";
   const rawStep = lbl.workTicker?.step ?? lbl.workStep ?? null;
-  const style = rawStep ? LIVE_STEP_STYLE[rawStep] : undefined;
   const tickerLabel = lbl.workTicker?.label?.trim();
   const fallbackLabel = isCommodoreRunStep(rawStep)
     ? formatCommodoreStepLabel(rawStep, locale)
     : formatCommodoreStepLabel(null, locale);
   return {
     step: rawStep,
-    icon: style?.icon ?? "sparkle",
-    tone: style?.tone ?? "teal",
+    icon: (rawStep ? LIVE_STEP_ICON[rawStep] : undefined) ?? "sparkle",
     label: tickerLabel && tickerLabel.length > 0 ? tickerLabel : fallbackLabel,
   };
-}
-
-function resolveReviewBadge(
-  state: WorldActorLabelMeta["state"],
-  isEn: boolean,
-): { readonly icon: WorldIconName; readonly tone: WorldIconTone; readonly label: string } | null {
-  if (state === "review") {
-    return { icon: "scroll", tone: "amber", label: isEn ? "Awaiting Review" : "검토 대기" };
-  }
-  return null;
 }
 
 function resolveAdmiralStatusBadge(
   starState: WorldAdmiralStarState,
   hasError: boolean,
   isEn: boolean,
-): { readonly icon: WorldIconName; readonly tone: WorldIconTone; readonly label: string } | null {
+): { readonly icon: WorldIconName; readonly kind: KitStatusKind; readonly label: string } | null {
   if (hasError) {
-    return { icon: "warning", tone: "warn", label: isEn ? "Error" : "오류" };
+    return { icon: "warning", kind: "err", label: isEn ? "Error" : "오류" };
   }
   switch (starState) {
     case "working":
-      return { icon: "sparkle", tone: "teal", label: isEn ? "Working" : "작업 중" };
+      return { icon: "sparkle", kind: "work", label: isEn ? "Working" : "일하는 중" };
     case "complete":
-      return { icon: "confetti", tone: "teal", label: isEn ? "Complete" : "완료" };
+      return { icon: "check", kind: "done", label: isEn ? "Complete" : "완료" };
     case "attention":
-      return { icon: "question", tone: "amber", label: isEn ? "Needs input" : "확인 필요" };
+      return { icon: "question", kind: "ask", label: isEn ? "Needs input" : "확인 필요" };
     default:
       return null;
   }
 }
 
-function parseSpeech(raw: string): {
-  readonly badge: { readonly icon: WorldIconName; readonly tone: WorldIconTone } | null;
-  readonly text: string;
-} {
+/** 마을 이름 곁의 노란 물음표: 제독에게 맡긴 일에서 그 사령관이 답을 기다린다. */
+function askMark(commodoreId: string, count: number) {
+  return count > 0 ? (
+    <span className="twk-count" data-testid="world-village-ask-badge" data-commodore-id={commodoreId} data-ask-count={count} aria-hidden="true">
+      {count > 1 ? `?${count}` : "?"}
+    </span>
+  ) : null;
+}
+
+function parseSpeech(raw: string): { readonly badge: WorldIconName | null; readonly text: string } {
   const trimmed = raw.trimStart();
   const match = /^\[([a-z][a-z0-9_-]+)\]\s*(.*)$/i.exec(trimmed);
   if (match) {
@@ -402,8 +394,6 @@ export interface WorldLabelsOverlayProps {
   readonly suppressAllLabels?: boolean | undefined;
   /** 별빛 비행 모드 여부 (`false` 지상 시점에서는 28m 초과 원경 타 마을 푯말을 숨김). */
   readonly overviewMode?: boolean | undefined;
-  /** 좌상단 1회성 조작 힌트 필 노출 여부(겹침 방지 안전 여백 확장). */
-  readonly onboardingHintVisible?: boolean | undefined;
   /** 우하단 원형 레이더 미니맵 펼침 여부(미니맵 뒤 라벨 자동 페이드). */
   readonly minimapVisible?: boolean | undefined;
   /** 우하단 `[M]` 확장 전술 지도 열림 여부(전술 지도 뒤 라벨 자동 페이드). */
@@ -494,17 +484,18 @@ function PlaceSign({ place, register, onClick, locale }: {
   locale: ConsoleLocale | undefined;
 }) {
   const ref = useCallback((el: HTMLDivElement | null) => register(place.key, el), [register, place.key]);
+  // 세는 것이 일인 보급 상자만 수를 적는다. 게시판과 우체통은 새것이 있다는 점만 둔다.
   const count = place.count ?? 0;
-  const countText = place.kind === "supply" ? "× " + count : String(count);
+  const counted = place.kind === "supply" && count > 0;
   return (
     <div ref={ref} className="the-world-actor-anchor the-world-place" data-place={place.key}>
-      <button type="button" className="the-world-place-sign"
-        aria-label={count ? place.title + " " + countText : place.title}
+      <button type="button" className={`twk-hud-sign${counted ? " has-count" : ""}`}
+        aria-label={count ? `${place.title} ${count}` : place.title}
         onClick={() => onClick(place)}>
-        <WorldIcon name={place.icon} size={18} tone={place.tone ?? "amber"} />
-        <span className="the-world-place-title">{place.title}</span>
-        {place.salts && <span className="the-world-place-salts">{pickActivityText(place.salts.spot.prompt, locale)}</span>}
-        {count > 0 && <span className="the-world-notice-sign-badge">{countText}</span>}
+        <WorldIcon name={place.icon} size={18} />
+        <span className="twk-hud-sign-name">{place.title}</span>
+        {place.salts && <span className="twk-hud-sign-salts">{pickActivityText(place.salts.spot.prompt, locale)}</span>}
+        {counted ? <KitCount>{count}</KitCount> : count > 0 && (place.kind === "mailbox" || place.kind === "notice-board") ? <i className="twk-dot" /> : null}
       </button>
     </div>
   );
@@ -540,7 +531,6 @@ export const WorldLabelsOverlay = memo(
       activeInteractTarget,
       suppressAllLabels = false,
       overviewMode = false,
-      onboardingHintVisible = false,
       minimapVisible = false,
       tacticalMapOpen = false,
       chatActive = false,
@@ -579,8 +569,6 @@ export const WorldLabelsOverlay = memo(
         setWorldPerfSkyPins(0);
       }
     }, [overviewMode]);
-    const onboardingHintVisibleRef = useRef(onboardingHintVisible);
-    onboardingHintVisibleRef.current = onboardingHintVisible;
     const standupOpenRef = useRef(standupOpen);
     standupOpenRef.current = standupOpen;
     const standupDockClearanceRef = useRef<number>(STANDUP_DOCK_CLEARANCE_H_PX);
@@ -843,7 +831,7 @@ export const WorldLabelsOverlay = memo(
       labelsRootRef, flightBannerRectRef, ".twk-moves-dock", overviewMode && lifecycle === "open",
     ), [lifecycle, overviewMode]);
     useEffect(() => observeOverlayBounds(
-      labelsRootRef, tacticalMapRectRef, ".the-world-minimap.is-expanded", tacticalMapOpen && lifecycle === "open",
+      labelsRootRef, tacticalMapRectRef, ".twk-hud-map.is-large", tacticalMapOpen && lifecycle === "open",
     ), [lifecycle, tacticalMapOpen]);
     const initialArea = getConsoleAreaRect();
     const viewportSizeRef = useRef<{ width: number; height: number }>({
@@ -1398,7 +1386,7 @@ export const WorldLabelsOverlay = memo(
       }
 
       if (prev.speechOffsetY !== speechOffsetY) {
-        const speechEl = el.querySelector<HTMLElement>(".the-world-speech");
+        const speechEl = el.querySelector<HTMLElement>(".twk-hud-speech");
         if (speechEl) {
           speechEl.style.transform = speechOffsetY !== 0 ? `translateY(${speechOffsetY}px)` : "";
         }
@@ -1698,7 +1686,7 @@ export const WorldLabelsOverlay = memo(
           const activeSpeech = hasSpeech && !hideSpeech;
           const hasTicker = !activeSpeech && tickerActors.has(p.actorId);
           // 지상 시점에서는 반경 26m 초과, 별빛 비행 시에는 근접 저공 통과 외 원거리 비긴급 이름표를 숨겨
-          // 지붕 투시 겹침과 항공 마을 하늘 핀(.the-world-sky-pin)과의 혼동을 차단한다.
+          // 지붕 투시 겹침과 항공 마을 하늘 핀(`.twk-hud-tag.is-pin`)과의 혼동을 차단한다.
           // 우선순위(선택·근접·확인 필요), 활성 말풍선, 실시간 작업 티커는 유지한다.
           const actorPlayerDist = p.playerDist ?? p.distance;
           if (!isPriority && !activeSpeech && !hasTicker) {
@@ -2122,14 +2110,11 @@ export const WorldLabelsOverlay = memo(
           const computeStandupHudCeiling = (cx: number, halfW: number): number => {
             const inTopRightHud = cx + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
             const inTopLeftHud = cx - halfW < topLeftHudRight;
-            const topLeftHasHint = inTopLeftHud && onboardingHintVisibleRef.current;
             return inTopRightHud
               ? TOP_HUD_CLEARANCE_PX + 6
-              : topLeftHasHint
-                ? ONBOARDING_HINT_CLEARANCE_PX
-                : inTopLeftHud
-                  ? TOP_HUD_CLEARANCE_PX
-                  : TOP_HUD_CLEARANCE_PX - 4;
+              : inTopLeftHud
+                ? TOP_HUD_CLEARANCE_PX
+                : TOP_HUD_CLEARANCE_PX - 4;
           };
 
           const placed: DeclutterSlot[] = [];
@@ -2495,12 +2480,6 @@ export const WorldLabelsOverlay = memo(
         }
 
         const topLeftHudRight = sidebarInsetRef.current + TOP_HUD_LEFT_WIDTH_PX;
-        const resolveHudHardHide = (slotX: number, boxWidth: number): number => {
-          const inTopLeftHud = slotX - boxWidth * 0.5 < topLeftHudRight;
-          return inTopLeftHud && onboardingHintVisibleRef.current
-            ? ONBOARDING_HINT_HARD_HIDE_PX
-            : TOP_HUD_HARD_HIDE_PX;
-        };
 
         const hasOverlapAtY = (curr: DeclutterSlot, candY: number, limit: number): boolean => {
           const candTop = candY - curr.boxHeight;
@@ -2544,7 +2523,7 @@ export const WorldLabelsOverlay = memo(
           const effectiveMaxShift = collidesSpeech || curr.priority <= 0
             ? Math.max(curr.maxShift, SPEECH_AVOID_MAX_SHIFT_PX)
             : curr.maxShift;
-          const hudHardHide = resolveHudHardHide(curr.x, curr.boxWidth);
+          const hudHardHide = TOP_HUD_HARD_HIDE_PX;
           const minY = Math.max(curr.baseY - effectiveMaxShift, hudHardHide + curr.boxHeight);
           const maxY = Math.min(curr.baseY + effectiveMaxShift, vh - 14);
 
@@ -2698,15 +2677,12 @@ export const WorldLabelsOverlay = memo(
           const boxTop = slot.y - slot.boxHeight;
           const inTopRightHud = slot.x + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
           const inTopLeftHud = slot.x - halfW < topLeftHudRight;
-          const topLeftHasHint = inTopLeftHud && onboardingHintVisibleRef.current;
-          const hudHardHide = resolveHudHardHide(slot.x, slot.boxWidth);
+          const hudHardHide = TOP_HUD_HARD_HIDE_PX;
           const hudCeiling = inTopRightHud
             ? TOP_HUD_CLEARANCE_PX + 6
-            : topLeftHasHint
-              ? ONBOARDING_HINT_CLEARANCE_PX
-              : inTopLeftHud
-                ? TOP_HUD_CLEARANCE_PX
-                : TOP_HUD_CLEARANCE_PX - 4;
+            : inTopLeftHud
+              ? TOP_HUD_CLEARANCE_PX
+              : TOP_HUD_CLEARANCE_PX - 4;
 
           if (boxTop < hudHardHide) {
             slot.opacity = 0;
@@ -2996,7 +2972,7 @@ export const WorldLabelsOverlay = memo(
     const offlineCommodores = new Set(villages.flatMap((village) => (village.offlineMachine ? [village.commodoreId] : [])));
 
     return (
-      <div ref={labelsRootRef} className="the-world-labels">
+      <div ref={labelsRootRef} className="the-world-labels twk">
         {showPlayerOverlay ? (
           <div
             ref={setPlayerAnchorRef}
@@ -3007,7 +2983,7 @@ export const WorldLabelsOverlay = memo(
             {admiralOpenAsksCount > 0 ? (
               <button
                 type="button"
-                className="the-world-urgent-beacon the-world-admiral-ask-badge"
+                className="twk-hud-ask"
                 data-testid="world-admiral-player-ask-badge"
                 data-ask-count={admiralOpenAsksCount}
                 aria-label={
@@ -3020,25 +2996,24 @@ export const WorldLabelsOverlay = memo(
                 <span aria-hidden="true">?</span>
               </button>
             ) : null}
-            {admiralStatusBadge ? (
+            {admiralStatusBadge && admiralOpenAsksCount === 0 ? (
               <button
                 type="button"
-                className="the-world-work-chip the-world-admiral-status-badge"
+                className="twk-hud-doing"
                 data-testid="world-admiral-status-badge"
                 data-star-state={admiralLiveState?.starState}
-                data-tone={admiralStatusBadge.tone}
-                aria-label={`${t("theWorld.labels.playerSelf")} · ${admiralStatusBadge.label}`}
+                data-kind={admiralStatusBadge.kind}
+                aria-label={`${t("theWorld.labels.playerSelf")}, ${admiralStatusBadge.label}`}
                 onClick={() => (onOpenAdmiralCommandRoom ?? onOpenAdmiralCustomizer)()}
               >
-                <span className="the-world-work-chip-dot" aria-hidden="true" />
-                <WorldIcon name={admiralStatusBadge.icon} size={11} tone={admiralStatusBadge.tone} />
+                <WorldIcon name={admiralStatusBadge.icon} size={13} />
                 <span>{admiralStatusBadge.label}</span>
               </button>
             ) : null}
             {playerLabelRevealed ? (
               <button
                 type="button"
-                className="the-world-nametag is-player"
+                className="twk-hud-tag is-player"
                 aria-label={t("theWorld.hud.admiralStyleAria")}
                 onClick={() =>
                   admiralEnabled && onOpenAdmiralCommandRoom
@@ -3076,7 +3051,7 @@ export const WorldLabelsOverlay = memo(
                 >
                   <button
                     type="button"
-                    className={`the-world-sky-pin${village.offlineMachine ? " is-machine-off" : ""}${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
+                    className={`twk-hud-tag is-pin${village.offlineMachine ? " is-machine-off" : ""}${dragTargetVillageId === village.id ? " is-drag-target" : ""}`}
                     data-village-id={village.id}
                     data-aura-state={auraState}
                     aria-label={t("theWorld.skyPin.aria", {
@@ -3087,46 +3062,13 @@ export const WorldLabelsOverlay = memo(
                     onPointerDown={(e) => onVillageSignPointerDown(village, e)}
                     onClick={() => onVillageSignClick(village)}
                   >
-                    <span className="the-world-sky-pin-icon" aria-hidden="true">
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-                        <path
-                          d="M2.2 7.6L8 2.8l5.8 4.8v5.4a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V7.6Z"
-                          fill="currentColor"
-                          fillOpacity="0.22"
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          strokeLinejoin="round"
-                        />
-                        <path
-                          d="M6.4 14v-3.4h3.2V14"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                    <i className="twk-hud-tag-dot" data-aura-state={auraState} aria-hidden="true" />
+                    <span className="twk-one">{village.label}</span>
+                    <span className="twk-dim">
+                      {village.offlineMachine ? t("theWorld.machine.offline") : t("theWorld.hud2.level", { tier: village.overallTier })}
                     </span>
-                    <span
-                      className="the-world-sky-pin-dot"
-                      data-aura-state={auraState}
-                      aria-hidden="true"
-                    />
-                    <span className="the-world-sky-pin-name">{village.label}</span>
-                    <span className="the-world-sky-pin-tier">
-                      {village.offlineMachine ? t("theWorld.machine.offline") : t("theWorld.skyPin.tierShort", { tier: village.overallTier })}
-                    </span>
-                    {delegatedAskCount > 0 ? (
-                      <span
-                        className="the-world-notice-sign-badge the-world-sky-pin-ask-badge"
-                        data-testid="world-village-ask-badge"
-                        data-commodore-id={village.commodoreId}
-                        data-ask-count={delegatedAskCount}
-                        aria-hidden="true"
-                      >
-                        {delegatedAskCount > 1 ? `?${delegatedAskCount}` : "?"}
-                      </span>
-                    ) : null}
-                    <span className="the-world-sky-pin-stem" aria-hidden="true" />
+                    {askMark(village.commodoreId, delegatedAskCount)}
+                    <span className="twk-hud-tag-stem" aria-hidden="true" />
                   </button>
                 </div>
               );
@@ -3139,39 +3081,24 @@ export const WorldLabelsOverlay = memo(
               >
                 <button
                   type="button"
-                  className={`the-world-village-sign${village.offlineMachine ? " is-machine-off" : ""}${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
+                  className={`twk-hud-tag is-village${village.offlineMachine ? " is-machine-off" : ""}${dragTargetVillageId === village.id ? " is-drag-target" : ""}`}
                   data-village-id={village.id}
                   aria-label={t("theWorld.village.warpAria", { name: village.label })}
                   onPointerDown={(e) => onVillageSignPointerDown(village, e)}
                   onClick={() => onVillageSignClick(village)}
                 >
                   <span className="the-world-tone-dot" data-tone={village.tone} />
-                  <span>{village.label}</span>
-                  <span className="the-world-village-sign-tier">
+                  <span className="twk-one">{village.label}</span>
+                  <span className="twk-dim">
                     {village.offlineMachine
                       ? t("theWorld.machine.offline")
-                      : village.districts.length === 1
-                      ? t("theWorld.village.signSubtitleOne", {
-                        tier: village.overallTier,
-                      })
                       : village.districts.length > 1
-                        ? t("theWorld.village.signSubtitle", {
-                          tier: village.overallTier,
-                          count: village.districts.length,
-                        })
-                        : t("theWorld.village.emptyDistricts")}
+                        ? t("theWorld.hud2.levelDistricts", { tier: village.overallTier, count: village.districts.length })
+                        : village.districts.length === 1
+                          ? t("theWorld.hud2.level", { tier: village.overallTier })
+                          : t("theWorld.village.emptyDistricts")}
                   </span>
-                  {delegatedAskCount > 0 ? (
-                    <span
-                      className="the-world-notice-sign-badge the-world-village-ask-badge"
-                      data-testid="world-village-ask-badge"
-                      data-commodore-id={village.commodoreId}
-                      data-ask-count={delegatedAskCount}
-                      aria-hidden="true"
-                    >
-                      {delegatedAskCount > 1 ? `?${delegatedAskCount}` : "?"}
-                    </span>
-                  ) : null}
+                  {askMark(village.commodoreId, delegatedAskCount)}
                 </button>
               </div>
             );
@@ -3185,13 +3112,13 @@ export const WorldLabelsOverlay = memo(
         {showDistrictTooltip && hoveredDistrict ? (
           <div
             ref={setDistrictTooltipRef}
-            className="the-world-district-tooltip"
+            className="twk-hud-tip"
             aria-hidden="true"
           >
-            <span className="the-world-tone-dot" data-tone={hoveredDistrict.tone} />
-            <span>{hoveredDistrict.label}</span>
-            <span className="the-world-district-tooltip-tier">
-              {t("theWorld.tier.badge", { tier: hoveredDistrict.tier })}
+            <span className="twk-hud-tag">
+              <span className="the-world-tone-dot" data-tone={hoveredDistrict.tone} />
+              <span className="twk-one">{hoveredDistrict.label}</span>
+              <span className="twk-dim">{t("theWorld.hud2.level", { tier: hoveredDistrict.tier })}</span>
             </span>
           </div>
         ) : null}
@@ -3199,28 +3126,26 @@ export const WorldLabelsOverlay = memo(
         {showDistrictTooltip && hoveredTrophyVillage ? (
           <div
             ref={setTrophyPlaqueRef}
-            className="the-world-trophy-plaque-anchor"
+            className="twk-hud-tip"
           >
             <button
               type="button"
-              className="the-world-trophy-plaque"
+              className="twk-hud-tag"
               data-trophy-plaque-village-id={hoveredTrophyVillage.id}
               data-trophy-plaque-commodore-id={hoveredTrophyVillage.commodoreId}
               aria-label={t("theWorld.trophyStatue.plaqueAria", { name: hoveredTrophyVillage.label })}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => onOpenTrophyStatue?.(hoveredTrophyVillage)}
             >
-              <WorldIcon name="trophy" size={12} tone="amber" />
-              <span className="the-world-trophy-plaque-title">
-                {t("theWorld.trophyStatue.plaqueTitle", { name: hoveredTrophyVillage.label })}
-              </span>
-              <span className="the-world-trophy-plaque-meta">
+              <WorldIcon name="trophy" size={14} />
+              <span className="twk-one">{t("theWorld.trophyStatue.plaqueTitle", { name: hoveredTrophyVillage.label })}</span>
+              <span className="twk-dim">
                 {t("theWorld.trophyStatue.plaqueCounts", {
                   completed: hoveredTrophyVillage.completedObjectiveCount,
                   followups: hoveredTrophyVillage.openFollowupCount ?? 0,
                 })}
               </span>
-              <span className="the-world-trophy-plaque-key">E</span>
+              <kbd className="twk-key">E</kbd>
             </button>
           </div>
         ) : null}
@@ -3269,7 +3194,7 @@ export const WorldLabelsOverlay = memo(
                       <button
                         type="button"
                         data-tone={standupEntry.tone}
-                        className={`the-world-standup-card${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                        className={`twk-hud-standcard${isFocused ? " is-focused" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                         aria-pressed={isFocused}
                         aria-label={t("theWorld.standup.overheadCardAria", {
                           name: standupEntry.name,
@@ -3282,35 +3207,22 @@ export const WorldLabelsOverlay = memo(
                         onPointerEnter={() => syncStandupBodyHover(lbl.actorId, true)}
                         onPointerLeave={() => syncStandupBodyHover(lbl.actorId, false)}
                       >
-                        <div className="the-world-standup-card-head">
+                        <span className="twk-fx">
                           <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
-                          <span className="the-world-standup-card-name">{standupEntry.name}</span>
-                          <span
-                            className={`the-world-standup-status-pill is-${standupEntry.status}${isCleared ? " is-cleared" : ""}`}
-                          >
-                            {isCleared ? t("theWorld.standup.clearedBadge") : standupEntry.statusLabel}
-                          </span>
-                        </div>
-                        <div className="the-world-standup-card-metrics">
-                          <span className="the-world-standup-metric is-done">
-                            <span className="the-world-standup-metric-label">{t("theWorld.standup.metricDone")}</span>
-                            <strong className="the-world-standup-metric-val">{standupEntry.doneCount}</strong>
-                          </span>
-                          <span className="the-world-standup-metric is-progress">
-                            <span className="the-world-standup-metric-label">{t("theWorld.standup.metricInProgress")}</span>
-                            <strong className="the-world-standup-metric-val">{standupEntry.inProgressCount}</strong>
-                          </span>
-                          <span className={`the-world-standup-metric is-attention${standupEntry.attentionCount > 0 ? " has-count" : ""}`}>
-                            <span className="the-world-standup-metric-label">{t("theWorld.standup.metricAttention")}</span>
-                            <strong className="the-world-standup-metric-val">{standupEntry.attentionCount}</strong>
-                          </span>
-                        </div>
+                          <b className="twk-one">{standupEntry.name}</b>
+                          <span className="twk-sub">{isCleared ? t("theWorld.standup.clearedBadge") : standupEntry.statusLabel}</span>
+                        </span>
+                        <span className="twk-hud-standcard-nums">
+                          <span>{t("theWorld.standup.metricDone")} <b>{standupEntry.doneCount}</b></span>
+                          <span>{t("theWorld.standup.metricInProgress")} <b>{standupEntry.inProgressCount}</b></span>
+                          <span className={standupEntry.attentionCount > 0 ? "is-ask" : undefined}>{t("theWorld.standup.metricAttention")} <b>{standupEntry.attentionCount}</b></span>
+                        </span>
                       </button>
                     ) : (
                       <button
                         type="button"
                         data-tone={standupEntry.tone}
-                        className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isWorking ? " is-working" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                        className={`twk-hud-tag is-standup${isFocused ? " is-focused" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                         aria-pressed={isFocused}
                         aria-label={t("theWorld.standup.overheadCardAria", {
                           name: standupEntry.name,
@@ -3323,17 +3235,9 @@ export const WorldLabelsOverlay = memo(
                         onPointerEnter={() => syncStandupBodyHover(lbl.actorId, true)}
                         onPointerLeave={() => syncStandupBodyHover(lbl.actorId, false)}
                       >
-                        {isWorking ? (
-                          <span className="the-world-working-dot" aria-hidden="true" />
-                        ) : (
-                          <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
-                        )}
-                        <span className="the-world-standup-pill-name">{standupEntry.name}</span>
-                        {isCleared ? (
-                          <span className="the-world-standup-pill-check" aria-hidden="true">✓</span>
-                        ) : standupEntry.attentionCount > 0 ? (
-                          <span className="the-world-standup-pill-count">{standupEntry.attentionCount}</span>
-                        ) : null}
+                        <span className={`the-world-tone-dot${isWorking ? " is-working" : ""}`} data-tone={standupEntry.tone} />
+                        <span className="twk-one">{standupEntry.name}</span>
+                        {isCleared ? <WorldIcon name="check" size={12} /> : standupEntry.attentionCount > 0 ? <KitCount>{standupEntry.attentionCount}</KitCount> : null}
                       </button>
                     )}
                   </div>
@@ -3362,9 +3266,9 @@ export const WorldLabelsOverlay = memo(
               {lbl.speech ? (() => {
                 const parsed = parseSpeech(lbl.speech);
                 return (
-                  <span className="the-world-speech">
-                    {parsed.badge ? <WorldIcon name={parsed.badge.icon} size={13} tone={parsed.badge.tone} /> : null}
-                    <span className="the-world-speech-text">{parsed.text}</span>
+                  <span className="twk-hud-speech">
+                    {parsed.badge ? <WorldIcon name={parsed.badge} size={14} /> : null}
+                    <span className="twk-hud-speech-text">{parsed.text}</span>
                   </span>
                 );
               })() : null}
@@ -3376,27 +3280,23 @@ export const WorldLabelsOverlay = memo(
                 if (liveTicker) {
                   return (
                     <span
-                      className="the-world-work-ticker"
+                      className="twk-hud-doing"
                       data-testid="world-work-ticker"
                       data-actor-id={lbl.actorId}
                       data-step={liveTicker.step ?? "working"}
-                      data-tone={liveTicker.tone}
                       title={liveTicker.label}
                       aria-label={t("theWorld.ticker.aria", { name: lbl.name, label: liveTicker.label })}
                     >
-                      <span className="the-world-work-ticker-dot" aria-hidden="true" />
-                      <WorldIcon name={liveTicker.icon} size={11} tone={liveTicker.tone} />
-                      <span className="the-world-work-ticker-label">{liveTicker.label}</span>
+                      <WorldIcon name={liveTicker.icon} size={13} />
+                      <span className="twk-one">{liveTicker.label}</span>
                     </span>
                   );
                 }
-                const reviewBadge = resolveReviewBadge(lbl.state, locale === "en");
-                if (!reviewBadge) return null;
+                if (lbl.state !== "review") return null;
                 return (
-                  <span className="the-world-work-chip" data-tone={reviewBadge.tone}>
-                    <span className="the-world-work-chip-dot" aria-hidden="true" />
-                    <WorldIcon name={reviewBadge.icon} size={11} tone={reviewBadge.tone} />
-                    <span>{reviewBadge.label}</span>
+                  <span className="twk-hud-doing" data-kind="ask">
+                    <WorldIcon name="scroll" size={13} />
+                    <span>{locale === "en" ? "Awaiting review" : "검토 대기"}</span>
                   </span>
                 );
               })()}
@@ -3416,7 +3316,7 @@ export const WorldLabelsOverlay = memo(
                 return (
                   <button
                     type="button"
-                    className="the-world-urgent-beacon"
+                    className="twk-hud-ask"
                     data-delegated-ask={actorDelegatedAskCount > 0 ? "true" : undefined}
                     data-ask-count={actorDelegatedAskCount > 0 ? actorDelegatedAskCount : undefined}
                     aria-label={t("theWorld.urgent.beaconAria", { name: lbl.name })}
@@ -3436,7 +3336,7 @@ export const WorldLabelsOverlay = memo(
               })()}
               <button
                 type="button"
-                className={`the-world-nametag${machineOff ? " is-machine-off" : ""}${lbl.isSelected ? " is-selected" : ""}${showActorEPrompt ? " has-interact-key" : ""}`}
+                className={`twk-hud-tag${machineOff ? " is-machine-off" : ""}${lbl.isSelected ? " is-selected" : ""}`}
                 data-interact-prompt={showActorEPrompt ? "true" : undefined}
                 aria-label={showActorEPrompt ? t("theWorld.labels.interactShortcutAria", { name: lbl.name }) : actorInteractAria}
                 onClick={() => onInteractActor(lbl.actorId)}
@@ -3450,18 +3350,9 @@ export const WorldLabelsOverlay = memo(
                 }}
               >
                 <span className="the-world-tone-dot" data-tone={lbl.tone} />
-                <WorldIcon
-                  name={lbl.quaker ? "quaker" : lbl.role === "commodore" ? "commodore" : lbl.role === "commander" ? "commander" : "member"}
-                  size={12}
-                  tone={lbl.quaker ? "moss" : lbl.role === "commodore" ? "amber" : lbl.role === "commander" ? "cerulean" : "inherit"}
-                />
-                <span>{lbl.name}</span>
-                {machineOff ? <span className="the-world-machine-off-note">{t("theWorld.machine.offline")}</span> : null}
-                {showActorEPrompt ? (
-                  <span className="the-world-nametag-interact" aria-hidden="true">
-                    <kbd className="the-world-keycap">E</kbd>
-                  </span>
-                ) : null}
+                <span className="twk-one">{lbl.name}</span>
+                {machineOff ? <span className="twk-dim">{t("theWorld.machine.offline")}</span> : null}
+                {showActorEPrompt ? <kbd className="twk-key" aria-hidden="true">E</kbd> : null}
               </button>
             </div>
           );

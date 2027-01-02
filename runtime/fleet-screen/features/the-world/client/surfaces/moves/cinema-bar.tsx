@@ -142,7 +142,7 @@ export const WorldCinemaBar = memo(function WorldCinemaBar({ actors, locale, onS
           </KitButton>
         ) : null}
         <KitButton icon="music" label={t("theWorld.cinema.bgmAria")} on={store.bgmEnabled} aria-pressed={store.bgmEnabled} onClick={onToggleBgm} />
-        <KitButton icon="clock" label={t("theWorld.focusTimer.label")} on={store.focusTimerOpen} aria-pressed={store.focusTimerOpen} onClick={toggleFocusTimer} />
+        <KitButton icon="clock" label={t("theWorld.hud2.focus")} on={store.focusTimerOpen} aria-pressed={store.focusTimerOpen} onClick={toggleFocusTimer} />
         <KitButton
           keyHint="Esc"
           onClick={() => {
