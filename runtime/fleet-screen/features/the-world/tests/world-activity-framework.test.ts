@@ -1178,7 +1178,7 @@ describe("world activity framework contracts", () => {
     // While overlay is open: extra seat actions are hidden inside seat dock.
     render();
     expect(container.querySelector(".the-world-seat-dock")).not.toBeNull();
-    expect(container.querySelector(".the-world-activity-seat-actions")).toBeNull();
+    expect(container.querySelector("[data-activity-seat-action]")).toBeNull();
 
     // Pressing Esc while focused inside an overlay input closes ONLY the overlay and keeps seated state.
     const input = container.querySelector('[data-testid="demo-input"]') as HTMLInputElement;
@@ -1190,17 +1190,17 @@ describe("world activity framework contracts", () => {
     expect(stoodUp).toBe(0);
     expect(getWorldStoreSnapshot().sittingAtCampfire).toBe(true);
 
-    // Re-rendering after overlay closes restores the 3 seat action buttons without inline styles.
+    // Re-rendering after overlay closes restores the 3 seat action buttons next to the way out of the seat.
     render();
-    const actionsEl = container.querySelector(".the-world-activity-seat-actions") as HTMLElement | null;
+    const actionsEl = container.querySelector('[role="toolbar"]') as HTMLElement | null;
     expect(actionsEl).not.toBeNull();
-    expect(actionsEl?.getAttribute("style")).toBeNull();
-    expect(actionsEl?.querySelectorAll("button").length).toBe(3);
+    expect(actionsEl?.querySelectorAll("[data-activity-seat-action]").length).toBe(3);
+    expect(container.querySelector(`[data-activity-seat-banner="${seat.id}"]`)).not.toBeNull();
 
     // Also verify non-input Esc while overlay is open closes ONLY the overlay.
     sessionOpen = true;
     render();
-    expect(container.querySelector(".the-world-activity-seat-actions")).toBeNull();
+    expect(container.querySelector("[data-activity-seat-action]")).toBeNull();
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });

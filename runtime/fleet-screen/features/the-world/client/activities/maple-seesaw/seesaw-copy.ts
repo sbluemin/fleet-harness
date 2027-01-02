@@ -10,7 +10,6 @@ export const SEESAW_COPY = {
     ko: "사령관이 일하러 돌아가서 널뛰기를 멈췄어요.",
     en: "Your Commodore was called to duty, so the seesaw stopped.",
   },
-  leave: { ko: "널에서 내리기", en: "Step off the board" },
   controls: {
     ko: "누구든 널에 닿는 순간 Space · 공중에서 W 묘기, A와 D 좌우",
     en: "Space when either of you lands · In the air, W for a trick, A and D to steer",

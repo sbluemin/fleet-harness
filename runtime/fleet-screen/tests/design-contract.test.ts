@@ -913,7 +913,9 @@ describe("Console core design contract", () => {
   // 미정의 var 참조는 조용히 무효화되어 의도와 다르게 상속되므로 정의 또는 명시된 런타임 주입이 필요하다.
   it("requires every referenced custom property to have a CSS definition or runtime injection", () => {
     const globallyDefined = new Set(
-      CSS_THEME_SOURCES.flatMap((theme) => [...customPropertyDefinitions(externalSource(theme))]),
+      // `world-kit.css`의 `--twk-*`는 더 월드의 모든 시트가 물려받는 한 벌이다.
+      [...CSS_THEME_SOURCES, new URL("../features/the-world/client/surfaces/kit/world-kit.css", import.meta.url)]
+        .flatMap((theme) => [...customPropertyDefinitions(externalSource(theme))]),
     );
     const violations: string[] = [];
     for (const file of listProductCssFiles()) {
