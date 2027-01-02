@@ -97,7 +97,7 @@ export function WorldFleetWindow({ page, snapshot, questData, deps, locale, mail
       onSelect={onSelect}
       onClose={onClose}
       closeLabel={t("theWorld.fleet2.close")}
-      escape={page === "war" ? "close" : "blur-editable"}
+      escape={page === "war" || page === "news" ? "close" : page === "rout" || page === "mem" ? "blur-controls" : "blur-editable"}
       testId="world-fleet-window"
     >
       {body}

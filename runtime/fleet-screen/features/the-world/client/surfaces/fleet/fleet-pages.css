@@ -1,13 +1,23 @@
 /*
- * 함대 창의 루틴, 우체통, 일보, 기억 서고.
+ * 함대 창의 화면이 함께 쓰는 것과 루틴, 우체통, 일보, 기억 서고. 상황실, 퀘스트, 전과는 `fleet.css`에 있다.
  * 줄·버튼·칸은 `world-kit.css`의 것을 쓰고 여기에는 화면마다 다른 놓기만 둔다.
  */
 
-/* ── 네 화면이 함께 쓰는 것 ── */
+/* ── 화면들이 함께 쓰는 것 ── */
 .twk-page-search { position: relative; display: flex; flex: 1; min-width: 104px; }
 .twk-page-search:has(.twk-page-search-clear) .twk-field { padding-right: 36px; }
 .twk .twk-page-search-clear { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--twk-r1); color: var(--twk-ink2); }
 .twk .twk-page-search-clear:hover { background: var(--twk-wash2); }
+.twk-page-search > [role="status"] { position: absolute; top: 0; right: 12px; line-height: 36px; pointer-events: none; }
+.twk-page-search:has(.twk-page-search-clear) > [role="status"] { right: 38px; }
+.twk-page-search:has(.twk-page-search-clear):has([role="status"]) .twk-field { padding-right: 64px; }
+
+/* 줄의 「더 보기」와 제목 줄의 「거르기」. 떠 있는 층에 서지만 창 밖으로 나가지 않는다. */
+.twk-page-menu { position: fixed; width: 236px; padding: 6px; }
+.twk.twk-page-menu .twk-row { min-height: 34px; padding: 4px 8px; font-weight: var(--weight-bold); }
+.twk.twk-page-menu .twk-row:focus-visible { background: var(--twk-wash); }
+.twk-page-menu .twk-cap { padding-top: 8px; }
+.twk-page-check { display: grid; flex: none; place-items: center; width: 16px; color: var(--twk-done); }
 
 .twk-page-face-gone { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--twk-wash); color: var(--twk-ink2); }
 .twk-page-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; color: var(--twk-ink2); text-align: center; }
@@ -97,4 +107,8 @@
   .twk .twk-page-tool { width: 32px; padding: 0; }
   .twk-page-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .twk-mem-compare { grid-template-columns: 190px minmax(0, 1fr); }
+}
+
+@container twk-page (max-width: 600px) {
+  .twk-title > .twk-page-search { order: 1; flex: 1 0 100%; }
 }

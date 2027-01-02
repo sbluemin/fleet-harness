@@ -34,7 +34,8 @@ import {
 import { KitButton, KitPage, KitSeg, KitStatus } from "../kit/world-kit.js";
 import { WorldIcon } from "../world-icons.js";
 import { indexCommodoreActors } from "../world-panel-data.js";
-import { FleetEmpty, FleetFace, FleetMenu, FleetSearch, matchesSearch, splitSearch } from "./fleet-parts.js";
+import { PageEmpty, PageFace, PageMenu, PageSearch, matchesSearch, splitSearch } from "./page-parts.js";
+import "./fleet.css";
 
 export interface WorldWarPageProps {
   readonly snapshot: WorldSnapshot;
@@ -337,7 +338,7 @@ export const WorldWarPage = memo(function WorldWarPage({
             />
           ) : null}
           {villages ? (
-            <FleetSearch
+            <PageSearch
               key="villages"
               value={commodoreQuery}
               onChange={changeCommodoreQuery}
@@ -347,7 +348,7 @@ export const WorldWarPage = memo(function WorldWarPage({
               testId="world-war-room-commodore-search"
             />
           ) : (
-            <FleetSearch
+            <PageSearch
               key="districts"
               value={atlasQuery}
               onChange={changeAtlasQuery}
@@ -357,7 +358,7 @@ export const WorldWarPage = memo(function WorldWarPage({
               testId="world-war-room-atlas-search"
             />
           )}
-          <FleetMenu
+          <PageMenu
             icon="filter"
             label={t(villages ? "theWorld.fleet2.war.sort" : "theWorld.fleet2.war.scope")}
             groups={menuGroups}
@@ -372,8 +373,8 @@ export const WorldWarPage = memo(function WorldWarPage({
     >
       <div ref={listRef} className="twk-body twk-scroll" data-testid="world-war-room-list" onScroll={handleScroll}>
         {villages ? (
-          rows.length === 0 ? <FleetEmpty>{t("theWorld.fleet2.war.empty")}</FleetEmpty>
-            : visibleRows.length === 0 ? <FleetEmpty>{t("theWorld.fleet2.war.noCommodore", { query: commodoreQuery.trim() })}</FleetEmpty>
+          rows.length === 0 ? <PageEmpty>{t("theWorld.fleet2.war.empty")}</PageEmpty>
+            : visibleRows.length === 0 ? <PageEmpty>{t("theWorld.fleet2.war.noCommodore", { query: commodoreQuery.trim() })}</PageEmpty>
               : WAR_GROUPS.map((group) => {
                 const members = visibleRows.filter((row) => row.group === group);
                 if (members.length === 0) return null;
@@ -389,7 +390,7 @@ export const WorldWarPage = memo(function WorldWarPage({
                         onMouseEnter={playDistrictHover}
                       >
                         <button type="button" className="twk-row-hit" aria-label={onChatVillage ? t("theWorld.warRoom.chatAria", { name: village.label }) : t("theWorld.warRoom.visitAria", { name: village.label })} onClick={() => chat(village)}>
-                          <FleetFace actor={actor} tone={village.tone} size={32} />
+                          <PageFace actor={actor} size={32} />
                           <span className="twk-main">
                             <span className="twk-fleet-name">
                               <b className="twk-one">{village.label}</b>
@@ -432,11 +433,11 @@ export const WorldWarPage = memo(function WorldWarPage({
                 );
               })
         ) : visibleTheaters.length === 0 ? (
-          <FleetEmpty>
+          <PageEmpty>
             {atlasTokens.length > 0
               ? t("theWorld.fleet2.war.noDistrict", { query: atlasQuery.trim() })
               : t(districtScope === "dirty" ? "theWorld.fleet2.war.noDirty" : "theWorld.fastTravel.districtAtlasEmpty")}
-          </FleetEmpty>
+          </PageEmpty>
         ) : visibleTheaters.map((entry) => {
           const primary = entry.owners[0];
           if (!primary) return null;
@@ -494,7 +495,7 @@ export const WorldWarPage = memo(function WorldWarPage({
                     aria-label={t("theWorld.fastTravel.districtAtlasVisitOwnerAria", { commodore: owner.commodoreName, district: entry.label })}
                     onClick={() => visitDistrict(entry.theaterId, owner.district, owner.village)}
                   >
-                    <FleetFace actor={actorByCommodoreId.get(owner.commodoreId)} tone={owner.villageTone} size={24} />
+                    <PageFace actor={actorByCommodoreId.get(owner.commodoreId)} size={24} />
                   </button>
                 ))}
               </span>

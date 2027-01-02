@@ -4922,11 +4922,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     let cursor: HTMLElement | null = openerEl?.parentElement ?? null;
     while (cursor && cursor !== root) {
       if (cursor.scrollHeight > cursor.clientHeight + 1) {
-        const scrollContainerSelector = cursor.classList.contains("twk-body")
-          ? ".twk-window .twk-body"
-            : cursor.classList.contains("the-world-panel-body")
-              ? ".the-world-panel-body"
-              : undefined;
+        const scrollContainerSelector = cursor.classList.contains("twk-body") ? ".twk-window .twk-body" : undefined;
         return {
           scrollTop: cursor.scrollTop,
           ...(scrollContainerSelector ? { scrollContainerSelector } : {}),

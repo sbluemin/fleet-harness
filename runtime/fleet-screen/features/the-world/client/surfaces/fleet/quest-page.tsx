@@ -17,7 +17,8 @@ import { KitButton, KitPage, KitProgress, KitSeg } from "../kit/world-kit.js";
 import { useApprovalClock, WorldApprovalItem } from "../world-approval-card.js";
 import { WorldIcon } from "../world-icons.js";
 import { indexCommodoreActors } from "../world-panel-data.js";
-import { FLEET_RETURN_SELECTOR, FleetEmpty, FleetFace, FleetMenu, FleetSearch, matchesSearch, splitSearch } from "./fleet-parts.js";
+import { FLEET_RETURN_SELECTOR, PageEmpty, PageFace, PageMenu, PageSearch, matchesSearch, splitSearch } from "./page-parts.js";
+import "./fleet.css";
 
 type QuestTab = "urgent" | "active" | "dormant";
 type UrgentType = "all" | "approvals" | "asks" | "reviews";
@@ -194,7 +195,7 @@ export const WorldQuestPage = memo(function WorldQuestPage({
           data-world-detail-opener={mission.objectiveId ? `qb:${kind}:${mission.objectiveId}` : undefined}
           onClick={() => toggle(mission.id)}
         >
-          <FleetFace actor={actorByCommodoreId.get(mission.commodoreId ?? "")} tone={mission.commodoreTone} size={28} />
+          <PageFace actor={actorByCommodoreId.get(mission.commodoreId ?? "")} size={28} />
           <span className="twk-main">
             <b className="twk-fleet-title"><SwarmGlyph mode={mission.executionMode} /><span className="twk-one">{mission.title}</span></b>
             <span className="twk-sub twk-fleet-line">
@@ -220,7 +221,7 @@ export const WorldQuestPage = memo(function WorldQuestPage({
               <ul>
                 {steps.map((step) => (
                   <li key={step.id} className={step.done ? "is-done" : undefined}>
-                    <span className="twk-fleet-check">{step.done ? <WorldIcon name="check" size={14} /> : null}</span>
+                    <span className="twk-page-check">{step.done ? <WorldIcon name="check" size={14} /> : null}</span>
                     {stepName(step.label)}
                   </li>
                 ))}
@@ -234,15 +235,15 @@ export const WorldQuestPage = memo(function WorldQuestPage({
   };
 
   let firstUrgent = true;
-  /** 정할 것의 줄. 노란 버튼은 맨 앞 하나뿐이다. */
+  /** 정할 것의 줄. 노란 버튼은 하나뿐이라, 펼친 것이 있으면 그 안의 답하기가 갖는다. */
   const urgentRow = (id: string, head: { readonly actor: WorldActorSpec | null | undefined; readonly tone: WorldActorSpec["tone"]; readonly title: string; readonly line: string; readonly button: string; readonly testId: string }, acts: ReactNode, body: () => ReactNode) => {
     const open = openId === id;
-    const pri = firstUrgent;
+    const pri = firstUrgent && openId === null;
     firstUrgent = false;
     return (
       <div key={id} className={`twk-row twk-fleet-fold${open ? " is-open" : ""}`} data-testid={head.testId} onMouseEnter={playDistrictHover}>
         <button type="button" className="twk-row-hit" aria-expanded={open} onClick={() => toggle(id)}>
-          <FleetFace actor={head.actor} tone={head.tone} size={32} />
+          <PageFace actor={head.actor} size={32} />
           <span className="twk-main">
             <b className="twk-fleet-line">{head.title}</b>
             <span className="twk-sub twk-fleet-line">{head.line}</span>
@@ -334,7 +335,7 @@ export const WorldQuestPage = memo(function WorldQuestPage({
                 title={t("theWorld.fleet2.consoleReturns")}
                 onClick={() => openDetail(mission, "review", true)}
               >
-                <FleetFace actor={actorByCommodoreId.get(mission.commodoreId ?? "")} tone={mission.commodoreTone} size={32} />
+                <PageFace actor={actorByCommodoreId.get(mission.commodoreId ?? "")} size={32} />
                 <span className="twk-main">
                   <b className="twk-fleet-title"><SwarmGlyph mode={mission.executionMode} /><span className="twk-one">{mission.title}</span></b>
                   <span className="twk-sub twk-fleet-line">{t("theWorld.fleet2.quest.allDone", { name: mission.commodoreName })}</span>
@@ -394,20 +395,20 @@ export const WorldQuestPage = memo(function WorldQuestPage({
             testId={(value) => `world-quest-tab-${value}`}
             onChange={changeTab}
           />
-          <FleetSearch value={query} onChange={setQuery} label={t("theWorld.fleet2.quest.find")} clearLabel={t("theWorld.fleet2.clearSearch")} count={tab === "urgent" ? urgentCount : missions.length} testId="world-quest-search" />
+          <PageSearch value={query} onChange={setQuery} label={t("theWorld.fleet2.quest.find")} clearLabel={t("theWorld.fleet2.clearSearch")} count={tab === "urgent" ? urgentCount : missions.length} testId="world-quest-search" />
           {tab === "urgent" && data.totalUrgentCount > 0 ? (
-            <FleetMenu icon="filter" label={t("theWorld.fleet2.filter")} groups={filterGroups} on={urgentFiltered} testId="world-quest-filter" />
+            <PageMenu icon="filter" label={t("theWorld.fleet2.filter")} groups={filterGroups} on={urgentFiltered} testId="world-quest-filter" />
           ) : null}
         </>
       )}
     >
       <div ref={bodyRef} className="twk-body twk-scroll" data-testid={`world-quest-list-${tab}`}>
         {tab === "urgent" ? (
-          data.totalUrgentCount === 0 ? <FleetEmpty>{t("theWorld.fleet2.quest.urgentEmpty")}</FleetEmpty>
-            : urgentCount === 0 ? <FleetEmpty action={t("theWorld.fleet2.showAll")} onAction={resetUrgent} testId="world-quest-filter-empty">{t("theWorld.fleet2.noMatch")}</FleetEmpty>
+          data.totalUrgentCount === 0 ? <PageEmpty>{t("theWorld.fleet2.quest.urgentEmpty")}</PageEmpty>
+            : urgentCount === 0 ? <PageEmpty action={<KitButton tone="soft" size="sm" data-testid="world-quest-filter-reset" onClick={resetUrgent}>{t("theWorld.fleet2.showAll")}</KitButton>} testId="world-quest-filter-empty">{t("theWorld.fleet2.noMatch")}</PageEmpty>
               : urgent()
         ) : missions.length > 0 ? missions.map((mission) => missionRow(mission, tab))
-          : <FleetEmpty>{t(tokens.length > 0 ? "theWorld.fleet2.noMatch" : tab === "active" ? "theWorld.fleet2.quest.runningEmpty" : "theWorld.fleet2.quest.dormantEmpty")}</FleetEmpty>}
+          : <PageEmpty>{t(tokens.length > 0 ? "theWorld.fleet2.noMatch" : tab === "active" ? "theWorld.fleet2.quest.runningEmpty" : "theWorld.fleet2.quest.dormantEmpty")}</PageEmpty>}
       </div>
     </KitPage>
   );

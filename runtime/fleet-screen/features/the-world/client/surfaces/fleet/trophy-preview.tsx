@@ -123,7 +123,7 @@ export function TrophyPreview({ item, language, t, render, onClose }: {
             ) : (
               <div className="twk-body twk-scroll twk-fleet-shared">
                 {render?.({ objectiveId: item.objectiveId, resultId: item.id, evidenceId: item.evidenceId, fileName: item.name, language, plain }) ?? (
-                  <div className="twk-fleet-empty">
+                  <div className="twk-page-empty">
                     <p>{t("previewUnavailable")}</p>
                     <a className="twk-btn is-sm is-soft" href={item.mediaUrl} target="_blank" rel="noopener noreferrer">{t("previewOpenRawLink")}</a>
                   </div>

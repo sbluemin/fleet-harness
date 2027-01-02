@@ -13,7 +13,6 @@
 .twk-fleet-ratio { flex: none; width: 32px; text-align: right; }
 .twk-fleet-owner { flex: none; width: 76px; text-align: right; }
 .twk-fleet-trophy { flex: none; color: var(--twk-star2); }
-.twk-fleet-check { display: grid; flex: none; place-items: center; width: 16px; color: var(--twk-done); }
 
 .twk-fleet-faces { display: flex; flex: none; }
 .twk .twk-fleet-faces > button { border-radius: 50%; transition: transform var(--twk-go); }
@@ -50,20 +49,8 @@
 .twk-fleet-answer .twk-decide-card .is-on .group-card-key::before { content: "✓" / ""; }
 .twk-fleet-answer .twk-decide-card .group-card-send::after { content: none; }
 
-/* ── 찾기, 더 보기, 거르기 ── */
-.twk-fleet-search { position: relative; display: flex; flex: 1; align-items: center; min-width: 96px; }
-.twk-fleet-search > [role="status"] { position: absolute; right: 12px; pointer-events: none; }
-.twk-fleet-search.is-filled > [role="status"] { right: 38px; }
-.twk-fleet-search.is-filled .twk-field { padding-right: 64px; }
-.twk .twk-fleet-search > .twk-btn { position: absolute; right: 4px; }
-
-.twk-fleet-menu { position: fixed; width: 236px; padding: 6px; }
-.twk .twk-fleet-menu .twk-row { min-height: 34px; padding: 4px 8px; font-weight: var(--weight-bold); }
-.twk .twk-fleet-menu .twk-row:focus-visible { background: var(--twk-wash); }
-.twk-fleet-menu .twk-cap { padding-top: 8px; }
-
+/* ── 목록 둘레 ── */
 .twk-fleet-note { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; }
-.twk-fleet-empty { display: grid; justify-items: center; gap: 12px; padding: 72px 16px; color: var(--twk-ink2); text-align: center; }
 .twk-fleet-loadmore { display: flex; justify-content: center; padding: 12px 0 4px; }
 
 /* ── 결과물 ── */
