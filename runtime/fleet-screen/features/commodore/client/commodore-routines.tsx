@@ -3,6 +3,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
+import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { messageCommodore, removeCommodoreRoutine, toggleCommodoreRoutine, useCommodoreView, useCommodoreOnline } from "./commodore-state.js";
@@ -78,7 +79,7 @@ export function SharedRoutinesPanel({
       trigger.focus({ preventScroll: true });
     }
   };
-  useMobileOverlayBack(isMobile && isOpen, close, false);
+  useMobileOverlayBack(isMobile && isOpen, close);
   const open = (routine: CommodoreRoutine, trigger: HTMLElement, x: number, y: number, anchored = false) => { cancelPress(); setArmed(false); setMenu({ id: routine.id, trigger, x, y, anchored }); };
   const toggleMenu = (routine: CommodoreRoutine, trigger: HTMLElement) => {
     if (menu?.id === routine.id) { close(); return; }
@@ -88,7 +89,7 @@ export function SharedRoutinesPanel({
   useEffect(() => () => cancelPress(), []);
   const anchorRefs = useMemo(() => [triggerRef] as const, []);
   usePopupDismiss({
-    open: isOpen,
+    open: isOpen && !isMobile,
     layerId,
     surfaceRef: menuRef,
     anchorRefs,
@@ -96,7 +97,7 @@ export function SharedRoutinesPanel({
     onDismiss: () => close(),
   });
   usePopupFocus({
-    open: isOpen,
+    open: isOpen && !isMobile,
     layerId,
     containerRef: menuRef,
     autoFocus: true,
@@ -105,7 +106,7 @@ export function SharedRoutinesPanel({
   });
   useLayoutEffect(() => {
     const node = menuRef.current;
-    if (!node || !menu) return;
+    if (!node || !menu || isMobile) return;
     const area = getConsoleAreaRect(getOwnerWindow(menu.trigger));
     const origin = getFixedOrigin(node);
     const rect = node.getBoundingClientRect();
@@ -158,10 +159,10 @@ export function SharedRoutinesPanel({
     </>}
     {notice ? <p role="status" className="commodore-routines-hint">{notice}</p> : null}
     {failure ? <p role="alert" className="commodore-routines-error">{failure}</p> : null}
-    <PopupPortal open={isOpen} layerId={layerId} mode="modal" blocking={false}>
-      {menu && selected ? (
-        <div data-context-rail-keep="" className="commodore-routines-menu-host">
-          <div ref={menuRef} className="commodore-routines-menu" role="menu" aria-label={selected.name} onKeyDown={onMenuKey}>
+    {isMobile ? (
+      isOpen && selected ? (
+        <MobileSheet title={selected.name} focusInputOnTouch={false} onClose={close}>
+          <div className="commodore-routines-sheet-actions" role="menu" aria-label={selected.name}>
             <button type="button" role="menuitem" disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
             <button type="button" role="menuitem" disabled={!online || busy || !selected.enabled} onClick={() => runNow(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true"><PlayIcon /></span><span>{t("commodore.routines.runNow")}</span></button>
             <div className="commodore-routines-separator" role="separator" />
@@ -170,9 +171,25 @@ export function SharedRoutinesPanel({
               void act(() => onRemove(selected.id));
             }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
           </div>
-        </div>
-      ) : null}
-    </PopupPortal>
+        </MobileSheet>
+      ) : null
+    ) : (
+      <PopupPortal open={isOpen} layerId={layerId} mode="modal" blocking={false}>
+        {menu && selected ? (
+          <div data-context-rail-keep="" className="commodore-routines-menu-host">
+            <div ref={menuRef} className="commodore-routines-menu" role="menu" aria-label={selected.name} onKeyDown={onMenuKey}>
+              <button type="button" role="menuitem" disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
+              <button type="button" role="menuitem" disabled={!online || busy || !selected.enabled} onClick={() => runNow(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true"><PlayIcon /></span><span>{t("commodore.routines.runNow")}</span></button>
+              <div className="commodore-routines-separator" role="separator" />
+              <button type="button" role="menuitem" className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
+                if (!armed) { setArmed(true); return; }
+                void act(() => onRemove(selected.id));
+              }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
+            </div>
+          </div>
+        ) : null}
+      </PopupPortal>
+    )}
   </div>;
 }
 
