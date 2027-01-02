@@ -42,7 +42,6 @@ import { createComputerUseRemoteStreamAdapter } from "../../../features/computer
 import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERED_BYTES, EVENTS_WS_PATH, encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { PRESENCE_NEGOTIATION_HEADER_LOWER, isMobilePresenceDeviceKind, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
-import { OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER, parseObjectivePhoneHandoffHeader } from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
 import { createPresenceHub, type PresenceConnectionContext } from "../transport/presence-hub.js";
@@ -1851,8 +1850,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           ? { kind: negotiated.kind, profileKey: negotiated.profileKey }
           : { kind: negotiated.kind })
         : null;
-      const handoffNegotiated = parseObjectivePhoneHandoffHeader(req.headers[OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER]);
-      const objectiveHandoffVersion = handoffNegotiated.status === "supported" ? handoffNegotiated.version : null;
       if (listener.audience === "remote") {
         const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
         if (session === null) return { ok: false, status: 401, error: "unauthorized" };
@@ -1866,7 +1863,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             remoteDesktop: session.access === "full" && client === "desktop",
             pairingId: session.pairingId,
             presence,
-            objectiveHandoffVersion,
           },
         };
       }
@@ -1880,7 +1876,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           remoteDesktop: false,
           pairingId: null,
           presence,
-          objectiveHandoffVersion: null,
         },
       };
     },
@@ -1925,7 +1920,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           access: context.access,
           kind: context.presence.kind,
           ...(context.presence.profileKey !== undefined ? { profileKey: context.presence.profileKey } : {}),
-          objectiveHandoffVersion: context.objectiveHandoffVersion ?? null,
           send: (event, payload) => writeConsoleEvent(subscriber, event, payload),
           isLive: () => {
             if (!consoleEventSubscribers.has(subscriber)) return false;
@@ -3707,11 +3701,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreCoordinates: commodore.host.coordinates,
         objectivePlugins: commodore.objectivePlugins,
         composerTools,
-        phoneHandoff: {
-          listTargets: () => presenceHub.listPhoneHandoffTargets(),
-          send: (deviceId, payload) => presenceHub.sendPhoneHandoff(deviceId, payload),
-          commodoreName: (commodoreId) => commodore?.label(commodoreId) || null,
-        },
       });
       consoleAgentOwners.add("objectives");
       const lastBroadcastMode = new Map<string, string | undefined>();

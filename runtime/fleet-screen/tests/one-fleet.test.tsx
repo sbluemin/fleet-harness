@@ -2,7 +2,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workbench/shared/conversation";
 import { UNIFIED_SIDEBAR_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { createFakeScreenSlots, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
@@ -469,8 +468,6 @@ describe("one fleet over several machines (real App)", () => {
     expect(talk()?.textContent?.trim()).toBe("");
     await openCommodore(HOME);
     expect(talk()?.textContent).toBe("home words");
-    const layouts = (machine: Machine) => machine.sent.filter(({ method, path }) => method === "PUT" && path === CONVERSATION_WORKBENCH_API_PATH);
-    expect(layouts(box).some(({ body }) => body.includes(commodoreOf(BOX)))).toBe(true);
     expect(home.sent.some(({ path }) => path.startsWith("/api/v1/agent/attachments"))).toBe(false);
     expect([...home.sent, ...box.sent].some(({ method }) => method === "DELETE")).toBe(false);
     expectNoCrossing(home, box);

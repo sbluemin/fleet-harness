@@ -58,7 +58,6 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   // 팝업 아님: 공용 `contenteditable` 리치 입력창의 토큰 노드에 인라인 아이콘을 꽂음.
   "features/execution/client/composer-primitives/rich-inline-editor.tsx",
   // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.
-  "features/workbench/client/conversation/conversation-shell.tsx",
   // 팝업 아님: 물러난 대화(`inert`) 옆 자리에 채팅창의 플로우를 꽂음.
   "core/client/src/app/companion-admiral.tsx",
   // 팝업 아님: 바탕화면에 꺼낸 사령관의 퀵 입력을 투명한 창의 카드에 놓음.

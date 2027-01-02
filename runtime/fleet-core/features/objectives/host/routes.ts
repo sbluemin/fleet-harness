@@ -2,7 +2,7 @@ import { createSendReceipts, ReceiptConflict, receiptQuery } from "../../executi
 import { SEND_RECEIPT_PATH } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import { inputIssues } from "../../execution/shared/tools.js";
 import fs from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type http from "node:http";
 import { pipeline } from "node:stream/promises";
 
@@ -18,16 +18,10 @@ import { createLaunchService, type LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { encodeSharedFilename, inspectShared, isSharedText, isUnsafeSharedPath, listSharedFolder, openSharedFile, sameSharedFile, SHARED_HEAD_BYTES, UnknownSharedFile } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import { SHARED_FOLDER_LIMITS, type SharedFileChunk, type SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import { type SharedFileChunk, type SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "./archive/objective-archive-storage.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { MAX_CONTEXT, MAX_RETURN_ANNOTATION, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
-import {
-  OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
-  OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
-  OBJECTIVE_PHONE_HANDOFF_VERSION,
-  sanitizePhoneHandoffText,
-} from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
 import { followupSelectionSchema, memberPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
 /**
@@ -351,60 +345,8 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "shared/chunk", method: "GET", summary: "Read a bounded generation-checked chunk of a shared file.", handler: sharedChunk },
     { name: "shared/file", method: "GET", summary: "Read one file from an objective's shared folder by relative path (read-only).", handler: sharedFile },
     { name: "attachment/remove", method: "POST", summary: "Remove an image from an objective's brief.", handler: json(objectiveRef.extend({ attachmentId: ids }), steerable(() => true, ({ objectiveId, attachmentId }) => edited(objectiveId, ["note"], () => store.attachmentRemove(objectiveId, attachmentId)))) },
-    {
-      name: "phone-handoff/targets",
-      method: "POST",
-      summary: "List online full-control mobile devices connected to this Console that support objective handoff.",
-      handler: json(z.object({}).strict(), () => ({ targets: ctx.phoneHandoff?.listTargets() ?? [] })),
-    },
-    {
-      name: "phone-handoff/send",
-      method: "POST",
-      summary: "Send an objective reference to one designated online full-control phone connected to this Console.",
-      handler: json(
-        z.object({ objectiveId: ids, commodoreId: ids, deviceId: ids }).strict(),
-        ({ objectiveId, commodoreId, deviceId }) => {
-          const found = store.find(objectiveId);
-          if (!found || found.removed || found.commodoreId !== commodoreId) {
-            throw new ObjectiveStoreError("unknown_objective");
-          }
-          if (!ctx.phoneHandoff) {
-            throw new ObjectiveStoreError("target_not_found");
-          }
-          const sentAt = Date.now();
-          const handoffId = randomUUID();
-          const commodoreName = sanitizePhoneHandoffText(
-            ctx.phoneHandoff.commodoreName(found.commodoreId),
-            "Commodore",
-            OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
-          );
-          const objectiveTitle = sanitizePhoneHandoffText(
-            found.title,
-            found.id,
-            OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
-          );
-          const outcome = ctx.phoneHandoff.send(deviceId, {
-            v: OBJECTIVE_PHONE_HANDOFF_VERSION,
-            handoffId,
-            commodoreId: found.commodoreId,
-            objectiveId: found.id,
-            commodoreName,
-            objectiveTitle,
-            sentAt,
-          });
-          if (!outcome.ok) {
-            throw new ObjectiveStoreError(outcome.code);
-          }
-          return {
-            ok: true as const,
-            handoffId,
-            deviceId: outcome.deviceId,
-            deviceName: outcome.deviceName,
-            kind: outcome.kind,
-            sentAt,
-          };
-        },
-      ),
-    },
+    // 휴대폰으로 넘기는 기능은 없앴다. 이미 나간 화면이 두 주소를 부르므로 받을 기기가 없다는 답만 남긴다(전송 계약 5절).
+    { name: "phone-handoff/targets", method: "POST", summary: "Always lists no phones: handing an objective to a phone was retired.", handler: json(z.object({}).strict(), () => ({ targets: [] })) },
+    { name: "phone-handoff/send", method: "POST", summary: "Always answers target_not_found: handing an objective to a phone was retired.", handler: json(z.object({ objectiveId: ids, commodoreId: ids, deviceId: ids }).strict(), () => { throw new ObjectiveStoreError("target_not_found"); }) },
   ];
 }
