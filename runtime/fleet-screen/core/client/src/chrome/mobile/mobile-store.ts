@@ -35,7 +35,7 @@ export type MobileDestination =
   | { readonly kind: "archive" }
   | { readonly kind: "search"; readonly scope?: "archive" }
   | { readonly kind: "plugins" }
-  | { readonly kind: "plugin"; readonly entryId: string; readonly fromTaskforce?: string; readonly params?: Readonly<Record<string, string>> };
+  | { readonly kind: "plugin"; readonly entryId: string; readonly fromTaskforce?: string; readonly fromAdmiral?: boolean; readonly params?: Readonly<Record<string, string>> };
 
 interface MobileNavBucket {
   destination: MobileDestination;
@@ -221,20 +221,22 @@ export function consumeMobileSettingsReturn(): string | null {
   return value;
 }
 
-/** 멤버 명단에서 연 개인 대화에만 붙는 일시적인 복귀 주소다. URL에는 싣지 않는다. */
+/** 멤버 명단·제독 대화에서 연 개인 대화에만 붙는 일시적인 복귀 주소다. URL에는 싣지 않는다. */
 export function taskforceMemberReturn(destination: MobileDestination): MobileDestination | null {
-  return destination.kind === "plugin" && destination.entryId === "commodore" && destination.fromTaskforce
-    ? { kind: "taskforce", id: destination.fromTaskforce, showMembers: true }
-    : null;
+  if (destination.kind !== "plugin" || destination.entryId !== "commodore") return null;
+  if (destination.fromTaskforce) return { kind: "taskforce", id: destination.fromTaskforce, showMembers: true };
+  if (destination.fromAdmiral) return { kind: "admiral" };
+  return null;
 }
 
 export function setMobileDestination(next: MobileDestination): void {
   const bucket = getBucket();
   const destination = bucket.destination;
-  // 같은 사령관의 페인이 params를 정리해도 명단 복귀 주소는 보존한다.
-  if (destination.kind === "plugin" && destination.fromTaskforce && next.kind === "plugin"
-    && next.entryId === "commodore" && next.params?.commodoreId === destination.params?.commodoreId && !next.fromTaskforce) {
-    next = { ...next, fromTaskforce: destination.fromTaskforce };
+  // 같은 사령관의 페인이 params를 정리해도 복귀 주소는 보존한다.
+  if (destination.kind === "plugin" && next.kind === "plugin"
+    && next.entryId === "commodore" && next.params?.commodoreId === destination.params?.commodoreId) {
+    if (destination.fromTaskforce && !next.fromTaskforce) next = { ...next, fromTaskforce: destination.fromTaskforce };
+    if (destination.fromAdmiral && !next.fromAdmiral) next = { ...next, fromAdmiral: destination.fromAdmiral };
   }
   if (destination.kind === next.kind && (destination as { entryId?: string }).entryId === (next as { entryId?: string }).entryId && (destination as { scope?: string }).scope === (next as { scope?: string }).scope
     && (destination as { tab?: string }).tab === (next as { tab?: string }).tab

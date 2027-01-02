@@ -9,7 +9,7 @@ import { enterAdmiralPlanning, useAdmiralSettled } from "../../../../../features
 import { AdmiralDeck } from "../../../../../features/admiral/client/deck/admiral-deck.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
 import { openCommanderOnPhone, openOwnedObjectiveOnPhone } from "../../../../../features/commodore/client/board.js";
-import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
+import { setCommodoreMobileTab } from "../../../../../features/commodore/client/commodore-state.js";
 import { openTaskforce } from "../../../../../features/commodore/client/taskforce/nav.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 
@@ -171,7 +171,8 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
         openOwnedObjectiveOnPhone(commodoreId, options.objectiveId);
         return;
       }
-      openCommodoreMobile("log", commodoreId);
+      setCommodoreMobileTab("log");
+      setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId }, fromAdmiral: true });
     },
     openObjective: (objectiveId, commodoreId) => {
       setMobileReturnDestination({ kind: "admiral" });
