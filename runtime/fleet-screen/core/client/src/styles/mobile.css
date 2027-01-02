@@ -956,10 +956,6 @@
   }
 }
 .mobile-frame-head:not(:has(> .mobile-top-bar))::before { height: auto; bottom: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) 100%); }
-/* 상세가 닫히는 동안에도 바깥 뒤로와 페이드만 감춘다. 목록의 상단 여백과 연결 띠는 유지한다. */
-.mobile-frame:has(.mobile-route-base:not(.is-covered) :is(.mobile-detail-layer:not(.is-pop-exit), .mobile-tab-pane:not([aria-hidden])) .command-board-mobile-sheet) > .mobile-frame-head {
-  & > .mobile-top-bar, &::before { visibility: hidden; }
-}
 :is(.mobile-frame-head, .mobile-home-head) .console-shell-bars { display: flex; flex-direction: column; pointer-events: auto; }
 /* 시트·선택 팝업은 화면이 아니라 겹침이다 — 그 안에 서는 화면 부품(프로필 시트의 설정 목록·도구 시트의 플러그인 본문)은 막대 몫을 비우지 않는다. */
 .mobile-sheet, .mobile-choice-scrim { --m-chrome-top: 0px; }
