@@ -1770,7 +1770,8 @@ function ObjectiveDetailBody({
       </div>
   );
 
-  const showWorldShortcut = !hideWorldShortcut
+  const showWorldShortcut = !phone
+    && !hideWorldShortcut
     && !theWorldActive
     && typeof theWorld?.enterObjectiveQuest === "function";
   const worldQuestLabel = t("conversation.pill.openInWorld");
