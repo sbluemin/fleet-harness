@@ -142,13 +142,15 @@ function readObjectiveMobileRowValues(objectiveId: string, locale: ConsoleLocale
     if (activity === "running") running += 1;
     else if (activity === "awaiting") awaiting += 1;
   }
+  const videoCount = objective.criteria.reduce((sum, criterion) => sum + (criterion.seal?.videos?.length ?? 0), 0);
+  const totalResults = objective.results.length + videoCount;
   const value: ObjectiveMobileRowValues = {
     goal: objective.criteria.length > 0 ? { text: t("objectives.mobile.criteria", { met: criteriaMet(objective), total: objective.criteria.length }) } : null,
     crew: unseen > 0 ? { text: t("objectives.tabs.unseenDot"), tone: "awaiting" }
       : awaiting > 0 ? { text: t("objectives.awaiting.word"), tone: "awaiting" }
       : running > 0 ? { text: t("objectives.mobile.crewWorking", { count: running }) }
       : { text: t("objectives.mobile.row.members", { members: objective.members.length }) },
-    results: objective.results.length > 0 ? { text: t("objectives.results.count", { count: objective.results.length }) } : null,
+    results: totalResults > 0 ? { text: t("objectives.results.count", { count: totalResults }) } : null,
     foot: objective.criteria.length > 0
       ? t("objectives.mobile.row.summary", { members: objective.members.length, met: criteriaMet(objective), total: objective.criteria.length })
       : t("objectives.mobile.row.members", { members: objective.members.length }),
@@ -580,7 +582,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     const menu = usable ? { menu: { label: t("objectives.mobile.menuLabel"), caption: title, items } } : {};
     // 프로필은 둥근 ‹ · ⋮ 만 — 이름·상태는 본문 머리가 말한다. 구역은 한 단 더 깊고, ‹ 는 프로필로 돌아온다.
     if (section === null) mobileBar.set({ title: "", round: true, depth: 0, onBack: handleRootBack, ...menu });
-    else mobileBar.set({ title: t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
+    else mobileBar.set({ title: section === "evidence" ? t("objectives.results.title") : t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
   }, [mobileBar, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive, handleRootBack]);
 
   // 대화 정보 화면은 호스트가 고른 구역(`detailTab`)만 그린다. `mobileFace=strip` 은 그 화면의 프로필에 오늘·마감과 지금 할 일만 싣는다.
@@ -648,12 +650,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
             <div className="objectives-m-rows">
               <DetailRow tab="goal" icon={<GoalIcon />} label={t("objectives.tabs.goal")} value={rows.goal} onOpen={pickTab} />
               <DetailRow tab="crew" icon={<CrewIcon />} label={t("objectives.tabs.crew")} value={rows.crew} onOpen={pickTab} />
-              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openResultViewer(objective.id, "", event.currentTarget, { server: machine })}>
-                <span className="objectives-m-prow-ic"><ResultsIcon /></span>
-                <span className="objectives-m-prow-lb">{t("objectives.results.title")}</span>
-                {rows.results ? <span className={`objectives-m-prow-val${rows.results.tone ? ` is-${rows.results.tone}` : ""}`}>{rows.results.text}</span> : null}
-                <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
-              </button>
+              <DetailRow tab="evidence" icon={<ResultsIcon />} label={t("objectives.results.title")} value={rows.results} onOpen={pickTab} />
               <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, firstSharedPath, event.currentTarget, { server: machine })}>
                 <span className="objectives-m-prow-ic"><FolderIcon /></span>
                 <span className="objectives-m-prow-lb">{t("objectives.shared.title")}</span>
@@ -687,10 +684,11 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
           <BriefCard objective={objective} t={t} language={language} say={say} />
           <CriteriaCard objective={objective} t={t} />
           <ProposalsCard objective={objective} t={t} language={language} say={say} />
-          <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
           <DecisionHistory objective={objective} t={t} />
           <FollowupResults objective={objective} t={t} language={language} say={say} onOpenObjective={(targetId) => leave(() => openObjectiveOnPhone(targetId, objective.theaterId, machine))} />
-        </> : activeTab === "crew" ? <>
+        </> : activeTab === "evidence" ? (
+          <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
+        ) : activeTab === "crew" ? <>
           <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} onOpenSession={openSession} />
           {/* 임무 — 구성원 탭 맨 아래. 폰은 그래프 대신 글 목록이다 — 머리는 맡은 사람(구성원이 없으면 지휘관), 끝남은 줄 끝의 체크가 말한다. */}
           {objective.missions.length > 0 ? (
@@ -741,6 +739,7 @@ const CrewIcon = () => <Icon><circle cx="12" cy="8" r="3" /><path d="M5 19v-1.2A
 const ResultsIcon = ({ size }: { readonly size?: number }) => <Icon size={size ?? 20}><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></Icon>;
 const FolderIcon = () => <Icon><path d="M3 6h6l2 2h10v11H3z" /></Icon>;
 const ImageIcon = () => <Icon><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.5" /><path d="m20.5 16-4.8-4.8L9 18" /></Icon>;
+const VideoIcon = () => <Icon><rect x="3.5" y="5.5" width="13" height="13" rx="2" /><path d="m16.5 10 4-2.5v9l-4-2.5" /></Icon>;
 const PennantIcon = () => <Icon><path d="M5.5 21V3.5" /><path d="M5.5 4.5h13l-3.6 4.25 3.6 4.25h-13" /></Icon>;
 
 function DetailRow({ tab, icon, label, value, onOpen }: {
@@ -1263,16 +1262,18 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
 }) {
   const machine = useMachine();
   const resolveMedia = (path: string) => machine?.mediaUrl(path) ?? path;
-  const hasResults = objective.results.length > 0;
+  const videos = objective.criteria.flatMap((criterion) => criterion.seal?.videos ?? []);
+  const totalResults = objective.results.length + videos.length;
+  const hasResults = totalResults > 0;
   const hasShared = sharedOrdered.length > 0 || sharedFailed;
-  if (!hasResults && !hasShared) return null;
+  if (!hasResults && !hasShared) return <p className="objectives-m-secnote">{t("objectives.results.window.empty")}</p>;
   return (
     <>
       {hasResults ? (
         <section className="objectives-m-section" aria-label={t("objectives.results.title")}>
           <h2 className="objectives-m-glab">
             <span>{t("objectives.results.title")}</span>
-            <span className="objectives-m-glab-count">{objective.results.length}</span>
+            <span className="objectives-m-glab-count">{totalResults}</span>
           </h2>
           <div className="objectives-m-grp">
             {objective.results.map((entry) => {
@@ -1296,6 +1297,16 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                 </button>
               );
             })}
+            {videos.map((video) => (
+              <button key={video.id} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" onClick={(event) => openResultViewer(objective.id, video.id, event.currentTarget, { server: machine })}>
+                <ArtifactThumb src={null} fallback={<VideoIcon />} />
+                <span className="objectives-m-tx">
+                  <span className="objectives-m-row-title">{video.label ?? video.name}</span>
+                  {video.label ? <span className="objectives-m-detail">{video.name}</span> : null}
+                </span>
+                <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
+              </button>
+            ))}
           </div>
         </section>
       ) : null}
