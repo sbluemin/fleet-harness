@@ -43,6 +43,7 @@ import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sh
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { useMobileOverlayBack } from "../../../settings/client/mobile-overlay-back.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MobileContextRail } from "../../../workbench/client/conversation/context-rail/mobile.js";
 import { machineLabelOf } from "../../../../core/client/src/runtime/machine-label.js";
@@ -311,6 +312,8 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   const [picking, setPicking] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false);
+  const sheet = useViewMode().effective === "mobile" && appearance !== "world-light";
+  const leaveSheet = useMobileOverlayBack(sheet, () => { if (!busy) onClose(); });
   const currentMembers = members.filter((id) => commodores.some((row) => row.id === id));
   const candidates = commodores.filter((row) => !currentMembers.includes(row.id));
   const selected = currentMembers.filter((id) => recipients?.includes(id));
@@ -334,12 +337,14 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
     try {
       const input: TaskforceCreateInput = { topic: topic.trim(), name: name.trim(), members: currentMembers };
       if (askNow) input.initialQuestion = { text: question.trim(), mentions: selected };
-      if (adapter) { await adapter.create(input); onClose(); }
+      if (adapter) { await adapter.create(input); leaveSheet(onClose); }
       else {
         const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined, host);
         if (state) {
-          onClose();
-          if (onCreated) onCreated(state.id); else openTaskforce(state.id, {}, host);
+          leaveSheet(() => {
+            onClose();
+            if (onCreated) onCreated(state.id); else openTaskforce(state.id, {}, host);
+          });
         }
       }
     } catch { setFailed(true); } finally { setBusy(false); }
@@ -1265,6 +1270,8 @@ export interface TaskforceDetailsProps {
 export function TaskforceDetails({ id, tab, language, onOpenCommodore }: TaskforceDetailsProps) {
   const t = taskforceT(language); const snapshot = useTaskforce(id); const { state, judging } = snapshot;
   const server = useMachine(); const commodores = useRoomCommodores(); const [topic, setTopic] = useState(() => readTaskforceTopicDraft(id, server) ?? ""); const [editingTopic, setEditingTopic] = useState(() => readTaskforceTopicDraft(id, server) !== undefined); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
+  const isMobile = useViewMode().effective === "mobile";
+  useMobileOverlayBack(isMobile && removing !== null, () => { if (!busy) setRemoving(null); }, false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (tab === "settings") { setAdding(false); setRemoving(null); }
