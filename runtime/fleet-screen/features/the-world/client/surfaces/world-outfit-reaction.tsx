@@ -90,7 +90,7 @@ export function WorldOutfitReaction({ actor, pending, wardrobe, runtime, locale,
   }
   if (!active) return null;
   return (
-    <div className="the-world-speech the-world-outfit-speech">
+    <div className="twk twk-hud-speech the-world-outfit-speech">
       <WorldIcon name={favorite ? "sparkle" : "gift"} size={18} tone={favorite ? "amber" : "teal"} />
       {line}
     </div>
