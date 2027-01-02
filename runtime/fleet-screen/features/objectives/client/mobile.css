@@ -166,8 +166,7 @@
 .objectives-m-sheet-layer .objectives-m-pill2::before { content: ""; position: absolute; inset: -2px 0; }
 .objectives-m-fault { margin: 0; font-size: var(--m-fs-caption); color: var(--m-danger); }
 
-/* 보조 알약 — 받는 사람 칩, 시트의 「보내기」(.is-inv). */
-.objectives-m-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+/* 보조 알약 — 시트의 「보내기」(.is-inv). */
 .objectives-m-sheet-layer button { font: inherit; color: inherit; background: none; border: 0; margin: 0; padding: 0; cursor: pointer; }
 .objectives-m-sheet-layer .objectives-m-pill2 { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); }
 .objectives-m-sheet-layer .objectives-m-pill2.is-inv { background: var(--m-inverse); color: var(--m-on-inverse); font-weight: var(--weight-bold); }

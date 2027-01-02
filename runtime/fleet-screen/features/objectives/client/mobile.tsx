@@ -80,13 +80,11 @@ const Icon = ({ children, size = 20 }: { readonly children: ReactNode; readonly 
   <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
 );
 const Chevron = ({ open, size }: { readonly open: boolean; readonly size?: number }) => <Icon size={size ?? 22}><path d={open ? "M6 9l6 6 6-6" : "M9 6l6 6-6 6"} /></Icon>;
-const MessageIcon = () => <Icon><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" /><path d="M12 7.5v6M9 10.5h6" /></Icon>;
 const CheckIcon = ({ size }: { readonly size?: number }) => <MenuCheckGlyph size={size ?? 20} strokeWidth={1.7 / 1.5} />;
 const ExtendIcon = () => <Icon><path d="M12 5v14M5 12h14" /><path d="M4 4h4M4 4v4M20 20h-4M20 20v-4" /></Icon>;
 const SendIcon = () => <Icon><path d="M12 19V5M6 11l6-6 6 6" /></Icon>;
 const ReturnIcon = () => <Icon><path d="M9 14 4 9l5-5" /><path d="M20 20v-7a4 4 0 0 0-4-4H4" /></Icon>;
 const FollowupIcon = () => <Icon><path d="M4 12a8 8 0 1 0 2.3-5.6L4 9" /><path d="M4 4.5V9h4.5" /></Icon>;
-const StopIcon = () => <Icon><rect x="7.5" y="7.5" width="9" height="9" rx="1.5" fill="currentColor" stroke="none" /></Icon>;
 const CloseIcon = () => <Icon><path d="M6 6l12 12M18 6L6 18" /></Icon>;
 const LockIcon = () => <Icon size={14}><rect x="5.5" y="10.5" width="13" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></Icon>;
 
@@ -324,18 +322,14 @@ export function objectiveMemberRole(objectiveId: string): string | null {
 
 // ── 상세 ──
 
-interface Recipient { readonly id: string; readonly role: string; readonly state: string }
 /** 띠가 지금 「완료」를 세우지 못하는 사정 — 누르기 전의 상태다(거절 문구가 아니다). */
 type FinishBlock = "awaiting" | "working" | "gated" | "steer" | "notInReview";
 
 interface ObjectiveActions {
-  readonly recipients: readonly Recipient[];
-  readonly message: boolean;
   /** 범위 넓히기 — 데스크톱 띠(`choose`)와 같은 판정: 검토 대기이거나 완료한 목표에서 고를 수 있다. 한마디(필수)는 시트가 받는다. */
   readonly extend: boolean;
   readonly complete: boolean;
   readonly handOff: boolean;
-  readonly stop: boolean;
   /** 개시 카드 — null 이면 서지 않는다. 띠가 개시·재개를 고를 수 있으면 누를 수 있고, 아니면 reason 이 막힌 사정을 말한다. */
   readonly commence: { readonly kind: "start" | "resume"; readonly reason: string | null; readonly primary: boolean } | null;
   /**
@@ -346,29 +340,25 @@ interface ObjectiveActions {
 }
 
 /**
- * ⋮ 의 사람 동작 — 데스크톱 하단 띠와 같은 판정에서, 폰에서 의미 있는 다섯(메시지·범위 넓히기·완료·검토로 넘기기·중단)만 고른다.
- * 개시는 ⋮ 가 아니라 본문 카드로 세운다(누름 한 번). 덧붙일 말 칸은 폰에 없으므로 바로 `/commander/start` 를 보낸다.
- * 제안 대기(띠가 잠김)·작업 중에는 카드가 막힌 채 서서 이유를 말하고, 그 밖의 다른 할 일이 먼저인 상태에서는 서지 않는다.
+ * 목표 탭의 사람 동작 — 데스크톱 하단 띠와 같은 판정에서, 상세에서 쓸 완료·범위 넓히기·검토로 넘기기만 고른다.
+ * 개시는 본문 카드로 세운다(누름 한 번). 덧붙일 말 칸은 폰에 없으므로 바로 `/commander/start` 를 보낸다.
  */
 function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex, t: T, launchAvailable: boolean): ObjectiveActions {
   const done = !!objective.done;
   if (objective.archived) {
-    return { recipients: [], message: false, extend: false, complete: false, handOff: false, stop: false, commence: null, finish: null };
+    return { extend: false, complete: false, handOff: false, commence: null, finish: null };
   }
   const working = !done && (WORKING.has(ownActivityOf(objectiveRecords, objective.id)) || objective.members.some((member) => member.sessionName !== null && WORKING.has(activityOf(objectiveRecords, member.id))));
   const commanderAwaiting = !done && ownActivityOf(objectiveRecords, objective.id) === "awaiting";
   const awaitingMember = done ? undefined : objective.members.find((member) => member.sessionName !== null && activityOf(objectiveRecords, member.id) === "awaiting");
   const memberMission = awaitingMember ? objective.missions.findIndex((mission) => !mission.done && mission.member === awaitingMember.id) : -1;
   const memberAwaiting = awaitingMember ? { objectiveId: awaitingMember.id, role: awaitingMember.role, mission: memberMission >= 0 ? memberMission + 1 : null } : null;
-  // 완료한 목표는 지휘관에게만 — 구성원은 임무를 닫았다. 보관된 지휘관(closed)도 서버가 휴면으로 되살려 전하므로 휴면으로 보인다.
   const commanderState = ownActivityOf(objectiveRecords, objective.id);
-  const recipients = done
-    ? (objective.commander.started ? [{ id: objective.id, role: t("objectives.graph.commander"), state: commanderState === "closed" ? "ended" : commanderState }] : [])
-    : [
-      { id: objective.id, role: t("objectives.graph.commander"), state: commanderState },
-      ...objective.members.filter((member) => member.sessionName !== null).map((member) => ({ id: member.id, role: member.role, state: activityOf(objectiveRecords, member.id) })),
-    ].filter((recipient) => recipient.state !== "closed");
-  const choices = bandChoices({ objective, working, commanderAwaiting, memberAwaiting, commanderExists: activityOf(objectiveRecords, objective.id) !== "closed", recipientCount: recipients.length });
+  const recipientCount = done
+    ? (objective.commander.started ? 1 : 0)
+    : (commanderState !== "closed" ? 1 : 0)
+      + objective.members.filter((member) => member.sessionName !== null && activityOf(objectiveRecords, member.id) !== "closed").length;
+  const choices = bandChoices({ objective, working, commanderAwaiting, memberAwaiting, commanderExists: activityOf(objectiveRecords, objective.id) !== "closed", recipientCount });
   const has = (key: (typeof choices.alts)[number]) => choices.primary === key || choices.alts.includes(key);
   const kind: "start" | "resume" = !has("start") && objective.commander.started ? "resume" : "start";
   // 띠의 주 동작이 개시·재개일 때 개시 카드가 주 단추다 — 폰에 있는 다른 할 일(답·인계·완료 등)이 먼저면 보조 단추로 내려 다음 걸음이 둘로 갈리지 않게 한다.
@@ -389,11 +379,11 @@ function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex
     followups: choices.followupAvailable,
   };
   // 후속 후보가 있으면 완료는 띠처럼 곧바로 하지 않고 후보 고르기 시트를 거친다(finish.followups).
-  return { recipients, message: has("message"), extend: has("extend"), complete: has("complete"), handOff: has("handOff"), stop: has("stop"), commence, finish };
+  return { extend: has("extend"), complete: has("complete"), handOff: has("handOff"), commence, finish };
 }
 
-/** 폰 상세가 직접 세우는 띠의 걸음 — 결정 답(본문 카드)과 동작 줄의 메시지·완료·검토로 넘기기·중단. 구상·스티어링은 폰에 없다(범위 넓히기는 ⋮ 의 시트로 받는다). */
-const PHONE_STEPS: ReadonlySet<string> = new Set(["decide", "decideMember", "message", "complete", "handOff", "stop"]);
+/** 폰 상세가 직접 세우는 띠의 걸음 — 결정 답(본문 카드)과 동작 줄의 완료·검토로 넘기기. */
+const PHONE_STEPS: ReadonlySet<string> = new Set(["decide", "decideMember", "complete", "handOff"]);
 
 /** 가려진 입력을 끌어올린 뒤 키보드 윗변과 남기는 틈. */
 const FIELD_GAP_PX = 8;
@@ -471,15 +461,12 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   // 막대가 없으면 대화 정보 화면에 심긴 것이다 — 상단 막대와 탭은 호스트가 그린다.
   const embedded = !mobileBar;
   const title = objective?.title ?? t("objectives.panel.title");
-  const [sheet, setSheet] = useState(false);
   const [extendSheet, setExtendSheet] = useState(false);
-  const [messageDraft, setMessageDraft] = useState("");
   const [extendDraft, setExtendDraft] = useState("");
   const [standaloneTab, setStandaloneTab] = useState<DetailTab | "info">("goal");
   const [returningReview, setReturningReview] = useState(false);
   const [restoring, setRestoring] = useState(false);
   useEffect(() => {
-    setMessageDraft("");
     setExtendDraft("");
     setStandaloneTab("goal");
     setReturningReview(false);
@@ -526,15 +513,13 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     const { objectiveId: id, say: speak, language: locale, t: translate } = latest.current;
     void post(machine, path, { objectiveId: id, language: locale }).catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
   }, [machine]);
-  // 목표 탭의 사람 동작 — 대화 입력창과 겹치는 메시지·중단은 빼고, 완료·사령관에게 돌려주기·후속 고르기·범위 넓히기·검토로 넘기기만 둔다.
+  // 목표 탭의 사람 동작 — 완료·범위 넓히기·검토로 넘기기만 둔다.
   const personActions = useCallback((current: ObjectiveActions | null): MobileBarMenuItem[] => {
     if (!current) return [];
     const items: MobileBarMenuItem[] = [];
-    if (current.message) items.push({ id: "message", label: t("objectives.message"), icon: <MessageIcon />, run: () => setSheet(true) });
     if (current.complete) items.push({ id: "complete", label: t("objectives.review.complete"), icon: <CheckIcon />, run: () => { if (latest.current.actions?.finish?.followups) setFollowupSheet(true); else act("/objective/complete"); } });
     if (current.extend) items.push({ id: "extend", label: t("objectives.extend.action"), icon: <ExtendIcon />, run: () => setExtendSheet(true) });
     if (current.handOff) items.push({ id: "handOff", label: t("objectives.handoff.send"), icon: <SendIcon />, run: () => act("/objective/hand-off") });
-    if (current.stop) items.push({ id: "stop", label: t("objectives.stop"), icon: <StopIcon />, run: () => act("/commander/stop") });
     return items;
   }, [act, t]);
   const fresh = !!objective && !archived && !objective.done && !objective.awaitingReview && !objective.commander.started && !objectiveRecords.has(objective.id);
@@ -649,7 +634,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     return embedded ? <div ref={rootRef} className="objectives-m is-embedded" /> : <div ref={rootRef} className="objectives-m" data-mobile-chrome="flow" />;
   }
   const locale = language === "ko" ? "ko" : "en";
-  const baseGoalActions = personActions(actions).filter((item) => item.id !== "message" && item.id !== "stop");
+  const baseGoalActions = personActions(actions);
   const goalActions: MobileBarMenuItem[] = [];
   for (const item of baseGoalActions) {
     goalActions.push(item);
@@ -686,7 +671,6 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     <>
       {followupSheet && followupCount > 0 ? <FollowupSheet objective={objective} finish={actions.finish} t={t} language={language} onClose={() => setFollowupSheet(false)} /> : null}
       {extendSheet ? <ExtendSheet t={t} objectiveId={objective.id} language={language} say={say} draft={extendDraft} onDraftChange={setExtendDraft} onClose={() => setExtendSheet(false)} /> : null}
-      {sheet ? <MessageSheet t={t} objectiveId={objective.id} recipients={actions.recipients} language={language} say={say} draft={messageDraft} onDraftChange={setMessageDraft} onClose={() => setSheet(false)} /> : null}
       <PopupPortal open={toast !== null} mode="passive">
         {toast ? <div key={toast.at} className="objectives-m-toast" role="status">{toast.text}</div> : null}
       </PopupPortal>
@@ -819,7 +803,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
             <div className="mobile-group">
               {archived ? (
                 <button type="button" className="mobile-group-row" disabled={restoring} onClick={restore}>
-                  <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="swap" /></span>
+                  <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="undo" /></span>
                   <span className="mobile-group-row-copy">{coreT("mobile.archive.restore")}</span>
                 </button>
               ) : (
@@ -1807,14 +1791,7 @@ function BottomSheet({ sheet, t, title, busy, focusOnOpen, children, foot }: { r
   );
 }
 
-// ── 메시지 시트 ──
-
-const HOW_KEYS: Readonly<Record<string, ObjectiveMessageKey>> = {
-  running: "objectives.band.message.how.working",
-  background: "objectives.band.message.how.working",
-  ended: "objectives.band.message.how.dormant",
-  awaiting: "objectives.band.message.how.awaiting",
-};
+// ── 범위 넓히기 시트 ──
 
 /**
  * 「범위 넓히기」 하단 시트 — 한마디(필수)를 받아 `/objective/extend`로 보낸다. 보드 띠의 범위 넓히기와 같은 길이라, 사령관이 넘긴 검토면
@@ -1868,75 +1845,6 @@ function ExtendSheet({ t, objectiveId, language, say, draft, onDraftChange, onCl
         onChange={(event) => { setText(event.target.value); setError(null); }}
       />
       {error ? <p className="objectives-m-fault" role="status">{error}</p> : null}
-    </BottomSheet>
-  );
-}
-
-/**
- * 「메시지」 하단 시트 — 받는 사람 칩 줄 + 여러 줄 입력칸 + 「보내기」. 보드 띠의 메시지와 같은 `/commander/message`다.
- * 허용 요청을 기다리는 받는 이는 호스트가 거절하므로 보내기를 잠그고 그 사정을 한 줄로 보인다.
- */
-function MessageSheet({ t, objectiveId, recipients, language, say, draft, onDraftChange, onClose }: {
-  readonly t: T;
-  readonly objectiveId: string;
-  readonly recipients: readonly Recipient[];
-  readonly language: ConsoleLocale;
-  readonly say: (text: string) => void;
-  readonly draft: string;
-  readonly onDraftChange: (value: string) => void;
-  readonly onClose: () => void;
-}) {
-  const machine = useMachine();
-  const [to, setTo] = useState(recipients[0]?.id ?? "");
-  const text = draft;
-  const setText = onDraftChange;
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const sheet = useBottomSheet(onClose);
-  const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const recipient = recipients.find((candidate) => candidate.id === to) ?? recipients[0] ?? null;
-  const blocked = recipient?.state === "awaiting";
-
-  useEffect(() => { fieldRef.current?.focus({ preventScroll: true }); }, []);
-
-  const send = async () => {
-    if (!recipient || blocked || sending || !text.trim()) return;
-    setSending(true);
-    setError(null);
-    try {
-      await post(machine, "/commander/message", { objectiveId, memberId: recipient.id === objectiveId ? null : recipient.id, text: text.trim(), language });
-      setText("");
-      say(t("objectives.message.sent", { role: recipient.role }));
-      sheet.close();
-    } catch (failure) {
-      setError(bandFailure(t, failure, { message: true, talk: true }));
-    } finally { setSending(false); }
-  };
-
-  const how = recipient ? `${t(HOW_KEYS[recipient.state] ?? "objectives.band.message.how.idle")}${recipient.id !== objectiveId && !blocked ? t("objectives.band.message.alsoCommander") : ""}` : "";
-  return (
-    <BottomSheet sheet={sheet} t={t} title={t("objectives.message")}
-      foot={(
-        <button type="button" data-press="r3" className="objectives-m-pill2 is-inv" disabled={!recipient || blocked || sending || !text.trim()} onClick={() => void send()}>
-          {t(sending ? "objectives.decision.sending" : "objectives.mobile.message.send")}
-        </button>
-      )}>
-      <div className="objectives-m-chips" role="radiogroup" aria-label={t("objectives.message")}>
-        {recipients.map((candidate) => (
-          <button key={candidate.id} type="button" role="radio" aria-checked={candidate.id === recipient?.id} data-press="r3" className={`objectives-m-pill2${candidate.id === recipient?.id ? " is-inv" : ""}`} onClick={() => { setTo(candidate.id); setError(null); }}>{candidate.role}</button>
-        ))}
-      </div>
-      <textarea
-        ref={fieldRef}
-        className="objectives-m-field"
-        maxLength={8000}
-        disabled={sending}
-        value={text}
-        aria-label={t("objectives.band.message.ph", { role: recipient?.role ?? "" })}
-        placeholder={t("objectives.band.message.ph", { role: recipient?.role ?? "" })}
-        onChange={(event) => { setText(event.target.value); setError(null); }}
-      />
-      {error ? <p className="objectives-m-fault" role="status">{error}</p> : how ? <p className="objectives-m-secnote">{how}</p> : null}
     </BottomSheet>
   );
 }

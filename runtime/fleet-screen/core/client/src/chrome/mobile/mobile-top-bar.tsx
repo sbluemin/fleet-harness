@@ -29,7 +29,7 @@ function TopBar() {
   const memberReturn = taskforceMemberReturn(destination);
   const canReturnRoom = (destination.kind === "plugin" && destination.entryId === "commodore") || destination.kind === "admiral" || destination.kind === "taskforce";
   const roomReturn = memberReturn ?? (canReturnRoom ? pendingReturn : null);
-  // 독립 목표 화면은 하위 탭 부제와 메뉴에 목표 제목을 싣는다.
+  // 독립 목표 화면은 제목 앞에 목표 방식 그림을 싣는다.
   const detailId = destination.kind === "plugin" && destination.entryId === "objectives" ? destination.params?.objectiveId : undefined;
   const bar = claimed ?? DEFAULT_BAR;
   const showMenu = bar.leading === "menu" && !roomReturn;
@@ -79,8 +79,8 @@ function TopBar() {
     <ConversationPill key={titleKey} mobile takeover={bar.pill.takeover ?? null} label={bar.pill.label} onPress={() => getLiveMobileBar()?.pill?.onPress()}>{bar.pill.node}</ConversationPill>
   ) : (
     <h1 key={titleKey} className="mobile-top-bar-title mobile-top-bar-swap">
-      <span className="mobile-top-bar-name"><SwarmGlyph mode={bar.objectiveMode} />{bar.title}</span>
-      {bar.subtitle ? <small><SwarmGlyph referenceId={detailId} />{bar.subtitle}</small> : null}
+      <span className="mobile-top-bar-name">{bar.objectiveMode ? <SwarmGlyph mode={bar.objectiveMode} /> : detailId ? <SwarmGlyph referenceId={detailId} /> : null}{bar.title}</span>
+      {bar.subtitle ? <small>{bar.subtitle}</small> : null}
     </h1>
   );
 
