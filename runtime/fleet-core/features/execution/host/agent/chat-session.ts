@@ -3273,7 +3273,11 @@ class AgentChatSession {
     if (event.kind === "command-progress" && event.phase === "compacting" && !this.turnOpen && !this.settlingStoppedTurn) {
       this.openTurn("child");
     }
-    if (!this.turnOpen && opensChatTurn(event)) this.openTurn("child");
+    if (!this.turnOpen && opensChatTurn(event)) {
+      // 중지한 턴이 결말을 내기 전에 흘린 것은 그 턴의 것이다. 새 턴을 열면 멈춘 일이 오류나 완료로 끝난 것처럼 남는다.
+      if (this.settlingStoppedTurn) return;
+      this.openTurn("child");
+    }
     if (this.turnOpen) this.stepReporter?.observe(event);
     this.rememberTool(event);
     this.trackJob(event);
