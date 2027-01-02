@@ -22,6 +22,7 @@
 }
 .objectives-m-profile { padding: 0 16px calc(28px + var(--m-safe-bottom, 0px)); }
 .objectives-m-hero { display: flex; flex-direction: column; align-items: center; padding: 8px 0 20px; text-align: center; }
+.objectives-m-hero .objectives-avatar { width: 104px; height: 104px; }
 .objectives-m-hero-name { margin: 14px 0 0; max-width: 100%; color: var(--m-text); font-size: var(--m-fs-heading); font-weight: var(--weight-bold); line-height: 1.3; overflow-wrap: anywhere; }
 .objectives-m-hero-status { margin: 4px 0 0; color: var(--m-text-muted); font-size: var(--m-fs-caption); line-height: 18px; }
 .objectives-m .objectives-m-edit { position: relative; margin-top: 14px; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); --pr-r: 22px; }
