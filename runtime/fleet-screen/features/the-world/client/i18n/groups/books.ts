@@ -1,3 +1,5 @@
+import { FLEET_FEED_NAME } from "../../../../fleet-feed/client/identity.js";
+
 /** 항해 수첩, 보급 상자, 꾸미기, 사진, 조작 안내의 문구. 키는 `theWorld.books2.`로 시작한다. */
 export const booksEn = {
   "theWorld.books2.book.tabStamps": "Stamps",
@@ -86,9 +88,9 @@ export const booksEn = {
   "theWorld.books2.key.roll": "Roll over",
   "theWorld.books2.key.land": "Land on a spot",
   "theWorld.books2.key.skyMenu": "Give a village work from the sky",
-  "theWorld.books2.key.chat": "Open chat",
+  "theWorld.books2.key.chat": `Open ${FLEET_FEED_NAME.en}`,
   "theWorld.books2.key.slash": "Pick a command",
-  "theWorld.books2.key.chatSearch": "Search in chat",
+  "theWorld.books2.key.chatSearch": `Search in ${FLEET_FEED_NAME.en}`,
   "theWorld.books2.key.map": "Change the map",
   "theWorld.books2.key.photo": "Photo",
   "theWorld.books2.key.cinema": "Spectate",
@@ -247,9 +249,9 @@ export const booksKo: Record<keyof typeof booksEn, string> = {
   "theWorld.books2.key.roll": "한 바퀴 돌기",
   "theWorld.books2.key.land": "땅을 눌러 착지",
   "theWorld.books2.key.skyMenu": "하늘에서 마을에 일 맡기기",
-  "theWorld.books2.key.chat": "채팅 열기",
+  "theWorld.books2.key.chat": `${FLEET_FEED_NAME.ko} 열기`,
   "theWorld.books2.key.slash": "명령 고르기",
-  "theWorld.books2.key.chatSearch": "채팅에서 찾기",
+  "theWorld.books2.key.chatSearch": `${FLEET_FEED_NAME.ko}에서 찾기`,
   "theWorld.books2.key.map": "지도 바꾸기",
   "theWorld.books2.key.photo": "사진",
   "theWorld.books2.key.cinema": "관전",

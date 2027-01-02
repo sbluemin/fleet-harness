@@ -413,13 +413,6 @@
 @media (hover: none) { .twk-acts { opacity: 1; } }
 
 /* 보기 하나 고르기 */
-.twk .twk-opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 10px; background: var(--twk-wash); transition: background var(--twk-go); }
-.twk .twk-opt + .twk-opt { margin-top: 4px; }
-.twk .twk-opt:hover { background: var(--twk-wash2); }
-.twk .twk-opt:is([aria-pressed="true"], [aria-checked="true"]) { background: var(--twk-hl); box-shadow: inset 0 0 0 1.5px var(--twk-star2); }
-.twk-opt > span:last-child { flex: 1; }
-.twk-opt b { display: block; }
-.twk-opt small { display: block; color: var(--twk-ink2); font-size: var(--t-sm); }
 
 /* 펼쳐 고르기(`WorldPanelSelect`). 목록은 창 밖에 뜬다. */
 .twk-select-wrap { display: inline-flex; flex: none; min-width: 0; }
