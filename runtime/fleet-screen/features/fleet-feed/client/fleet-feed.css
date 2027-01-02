@@ -25,3 +25,16 @@
 
 /* 질문 카드의 답하기. 폰의 큰 누름 자리는 이 화면에 맞지 않는다. */
 .fleet-feed .commodore-ask-action { min-width: 0; min-height: 32px; font-size: var(--t-sm); }
+
+/* 왼쪽 목록의 줄. 얼굴 자리에 그림이 서고, 새 말은 줄 끝의 점으로 알린다. */
+.fleet-feed-row-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--text-secondary); background: var(--wash-hover); }
+.fleet-feed-dot { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--brass); }
+
+/* 찾는 동안 입력칸 위에 선다. */
+.fleet-feed-finding {
+  display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: 28px; margin: 0 auto var(--space-2); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill);
+  background: var(--wash-hover); color: var(--text-secondary); font: inherit; font-size: var(--t-sm); cursor: pointer;
+}
+.fleet-feed-finding > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-feed-finding > strong { flex: none; color: var(--text-primary); font-weight: var(--weight-medium); }
+.fleet-feed-finding:focus-visible { box-shadow: var(--focus-face); outline: none; }

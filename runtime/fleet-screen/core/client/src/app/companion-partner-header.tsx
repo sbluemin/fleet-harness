@@ -15,6 +15,7 @@ import { CommodoreAvatar } from "../../../../features/commodore/client/commodore
 import { useCommodoreMongleState } from "../../../../features/commodore/client/commodore-header.js";
 import { taskforceAccent } from "../../../../features/commodore/client/taskforce/taskforce-accent.js";
 import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
+import { FleetFeedGlyph } from "../../../../features/fleet-feed/client/identity.js";
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { AvatarContextPill } from "../../../../features/workbench/client/conversation/context-rail/avatar-context-pill.js";
 import { useOutCommodores } from "../../../../features/workbench/client/sidebar/commodore-desktop.js";
@@ -30,25 +31,25 @@ const TEXT = {
   ko: {
     change: (name: string) => `지금 상대 ${name}. 눌러서 바꾸기`,
     back: "제독에게 돌아가기", backWaiting: "제독에게 돌아가기. 확인할 일이 있어요",
-    backToFlow: "플로우로 돌아가기",
+    backToFlow: "플로우로 돌아가기", backToFeed: (name: string) => `${name}의 읽던 자리로 돌아가기`,
     changeCommander: (title: string) => `지금 상대 ${title} 지휘관. 눌러서 바꾸기`, nowCommander: (title: string) => `이제 ${title} 지휘관에게 말해요`,
     list: "말할 상대", find: "이름이나 마지막 말로 찾기", none: "검색 결과가 없어요.",
     asks: (name: string) => `${name}, 답을 기다려요`, replied: (name: string) => `${name}, 새 답을 남겼어요`,
     more: (n: number) => `${n}명 더 보기`,
     current: "지금 상대", ask: "답 기다림", new: "새 답", running: "답하는 중", draft: "쓰던 글",
-    now: (name: string) => `이제 ${name}에게 말해요`, nowRoom: (name: string, n: number) => `이제 ${name}의 ${n}명에게 함께 말해요`,
+    now: (name: string) => `이제 ${name}에게 말해요`, nowRoom: (name: string, n: number) => `이제 ${name}의 ${n}명에게 함께 말해요`, nowFeed: (name: string) => `지금 보는 곳은 ${name}`,
     people: (n: number) => `${n}명`, paused: "이어갈지 확인", asksRoom: (name: string) => `${name}, 논의를 이어갈지 기다려요`,
   },
   en: {
     change: (name: string) => `Talking to ${name}. Press to change`,
     back: "Back to Admiral", backWaiting: "Back to Admiral. Something is waiting for you",
-    backToFlow: "Back to Flow",
+    backToFlow: "Back to Flow", backToFeed: (name: string) => `Back to where you were reading in ${name}`,
     changeCommander: (title: string) => `Talking to the Commander of ${title}. Press to change`, nowCommander: (title: string) => `Now talking to the Commander of ${title}`,
     list: "Who to talk to", find: "Find by name or last message", none: "No matches.",
     asks: (name: string) => `${name} is waiting for your answer`, replied: (name: string) => `${name} left a new reply`,
     more: (n: number) => `Show ${n} more`,
     current: "Talking now", ask: "Needs answer", new: "New reply", running: "Working", draft: "Draft",
-    now: (name: string) => `Now talking to ${name}`, nowRoom: (name: string, n: number) => `Now talking to all ${n} in ${name}`,
+    now: (name: string) => `Now talking to ${name}`, nowRoom: (name: string, n: number) => `Now talking to all ${n} in ${name}`, nowFeed: (name: string) => `Now reading ${name}`,
     people: (n: number) => `${n} people`, paused: "Continue?", asksRoom: (name: string) => `${name} is waiting for you to continue`,
   },
 } as const;
@@ -69,11 +70,17 @@ function CommodoreFace({ id, size, name }: { readonly id: string; readonly size:
   return <CommodoreAvatar commodoreId={id} state={useCommodoreMongleState(id)} size={size} label={name} decorative figure={size === AVATAR_PX} />;
 }
 
+/** 전체 채팅의 얼굴. 머리에서는 마지막에 말한 사람들이, 줄에서는 그 그림이 선다. */
+function FeedFace({ partner, size }: { readonly partner: CompanionPartner; readonly size: number }) {
+  return size === AVATAR_PX ? <TaskforceStack members={(partner.members ?? []).slice(0, 4)} size={size} />
+    : <span className="companion-partner-feed" style={{ width: size, height: size }} aria-hidden="true"><FleetFeedGlyph size={Math.round(size * 0.56)} /></span>;
+}
+
 /** 태스크포스는 겹쳐 선 여럿으로, 사령관은 한 명으로 보인다. 상태는 그 상대의 머신에서 읽는다. */
 function PartnerFace({ partner, size }: { readonly partner: CompanionPartner; readonly size: number }) {
   return (
     <MachineScope machine={partner.server}>
-      {partner.members ? <TaskforceStack members={partner.members} size={size} /> : <CommodoreFace id={partner.id} size={size} name={partner.name} />}
+      {partner.fleetFeed ? <FeedFace partner={partner} size={size} /> : partner.members ? <TaskforceStack members={partner.members} size={size} /> : <CommodoreFace id={partner.id} size={size} name={partner.name} />}
     </MachineScope>
   );
 }
@@ -268,14 +275,18 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
   const byId = useMemo(() => new Map(partners.map((partner) => [partner.id, partner])), [partners]);
   const ids = useMemo(() => {
     const known = new Set(order);
-    const all = [...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
+    // 전체 채팅은 제독 다음에 선다.
+    const feed = (id: string): boolean => byId.get(id)?.fleetFeed === true;
+    const listed = [...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
+    const all = [...listed.filter(feed), ...listed.filter((id) => !feed(id))];
     const names: (string | null)[] = matchesPartnerText(admiralName, query) ? [null] : [];
     const messages: string[] = [];
     for (const id of all) {
       const partner = byId.get(id);
       if (!partner) continue;
       if (matchesPartnerText(partner.name, query)) names.push(id);
-      else if (matchesPartnerText(partner.last, query)) messages.push(id);
+      // 전체 채팅의 마지막 말은 누군가의 말이다. 그 말로 찾으면 그 사람이 나온다.
+      else if (!partner.fleetFeed && matchesPartnerText(partner.last, query)) messages.push(id);
     }
     return [...names, ...messages];
   }, [admiralName, byId, order, partners, query]);
@@ -458,13 +469,15 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, origin = null, flightRef, session, memberSessions, admiralFace, admiralWaiting, onPick, onBack }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, backToFeed = false, origin = null, flightRef, session, memberSessions, admiralFace, admiralWaiting, onPick, onBack }: {
   readonly language: AdmiralLanguage;
   /** 지금 상대. 제독이면 `null`이고, 지휘관이면 `commanderKey`다. */
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
   readonly commander: CompanionCommander | null;
   readonly backToFlow: boolean;
+  /** 전체 채팅에서 얼굴을 눌러 왔다. 돌아가는 자리에 제독 대신 그 그림이 선다. */
+  readonly backToFeed?: boolean;
   /** 이 대화를 연 화면. 있으면 제독 대신 그리로 돌아가고, 제독과 말하는 중에도 돌아갈 길이 선다. */
   readonly origin?: PartnerOrigin | null;
   /** 이 머리 밖에서 상대를 바꾸기 직전에 부른다. 지금의 얼굴이 돌아가는 자리로 물러난다. */
@@ -503,7 +516,9 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   // 목록에 아직 없는 상대(머신이 늦게 붙을 때)를 제독이라 부르지 않는다.
   const name = commander?.title ?? partner?.name ?? (partnerId === null ? admiralName : session.name);
   const wayBack: PartnerOrigin | null = origin ?? (backToFlow ? { label: text.backToFlow, icon: <FlowGlyph /> } : null);
-  const backLabel = wayBack?.label ?? (admiralWaiting ? text.backWaiting : text.back);
+  const feed = partners.find((one) => one.fleetFeed);
+  const toFeed = backToFeed && !wayBack && feed !== undefined;
+  const backLabel = wayBack?.label ?? (toFeed ? text.backToFeed(feed.name) : admiralWaiting ? text.backWaiting : text.back);
   useLayoutEffect(() => {
     flightRef.current = flight.prepare;
     return () => { flightRef.current = null; };
@@ -540,7 +555,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [list]);
 
-  const callers = useMemo(() => orderPartners(partners.filter(({ id, state }) => id !== partnerId && (state === "ask" || state === "new"))), [partnerId, partners]);
+  const callers = useMemo(() => orderPartners(partners.filter(({ id, state, fleetFeed }) => id !== partnerId && !fleetFeed && (state === "ask" || state === "new"))), [partnerId, partners]);
   // 가리키는 동안에는 바꾸지 않아 엉뚱한 사람을 누르지 않게 한다.
   const pointed = useRef<string | null>(null);
   const [, release] = useState(0);
@@ -553,7 +568,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   return (
     <div className="companion-partner-host" data-list={list === "open" || undefined} data-testid="companion-partner-header">
       <div ref={rowRef} className="companion-partner conversation-avatar-header">
-        {partnerId !== null || origin ? (
+        {partnerId !== null || origin || toFeed ? (
           <button
             ref={backRef}
             type="button"
@@ -561,20 +576,20 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
             aria-label={backLabel}
             title={backLabel}
             data-testid="companion-partner-back"
-            data-back-to={origin ? "origin" : backToFlow ? "flow" : "admiral"}
-            data-out-away={admiralDesktop.away ? "" : undefined}
-            onContextMenu={openDesktopMenu}
+            data-back-to={origin ? "origin" : backToFlow ? "flow" : toFeed ? "feed" : "admiral"}
+            data-out-away={admiralDesktop.away && !toFeed ? "" : undefined}
+            onContextMenu={toFeed ? undefined : openDesktopMenu}
             onClick={(event) => {
-              if (!wayBack) { pick(null, event.currentTarget, event.detail === 0); return; }
+              if (!wayBack) { pick(toFeed ? feed.id : null, event.currentTarget, event.detail === 0); return; }
               onBack(event.detail === 0, () => {
                 flight.prepare(null);
                 close(false);
               });
             }}
           >
-            <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />
+            {toFeed ? <FeedFace partner={feed} size={38} /> : <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />}
             {wayBack ? <span className="companion-partner-flow" aria-hidden="true">{wayBack.icon}</span> : null}
-            {admiralWaiting && !wayBack ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
+            {admiralWaiting && !wayBack && !toFeed ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}
         {admiralDesktop.available && isAdmiralHead ? (
@@ -680,7 +695,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           onClose={() => setDesktopMenu(null)}
         />
       ) : null}
-      <span className="companion-partner-status" role="status">{commander ? text.nowCommander(name) : partner ? partner.members ? text.nowRoom(name, partner.members.length) : text.now(name) : ""}</span>
+      <span className="companion-partner-status" role="status">{commander ? text.nowCommander(name) : partner ? partner.fleetFeed ? text.nowFeed(name) : partner.members ? text.nowRoom(name, partner.members.length) : text.now(name) : ""}</span>
     </div>
   );
 }

@@ -8,7 +8,10 @@ import { computeTaskforceUnreadCount } from "../../../../features/commodore/clie
 import { readTaskforceCursor, subscribeTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
 import { fleetCommodores, fleetObjectives, fleetTaskforces } from "../integration/fleet-read.js";
-import { getFleetMachines, onEveryMachine } from "../runtime/fleet.js";
+import { fleetFeedName } from "../../../../features/fleet-feed/client/identity.js";
+import { useFleetFeedGlance, useFleetFeedUnread } from "../../../../features/fleet-feed/client/feed-reads.js";
+import { FLEET_FEED_SURFACE_ID } from "../../../../features/fleet-feed/client/nav.js";
+import { getFleetMachines, onEveryMachine, useFleetLead } from "../runtime/fleet.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
 /** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. 함대의 모든 머신에서 모은다. */
@@ -19,6 +22,8 @@ export interface CompanionPartner {
   readonly name: string;
   /** 태스크포스에 있는 사령관들. 사령관 한 명이면 비운다. */
   readonly members?: readonly string[];
+  /** 모두의 말이 모이는 대화. 사람을 부르거나 답을 기다리는 상대가 아니다. */
+  readonly fleetFeed?: true;
   readonly state: "ask" | "new" | "running" | "idle";
   /** 마지막 말. 목록에서 무슨 대화였는지 알아보게 한다. */
   readonly last: string;
@@ -76,6 +81,18 @@ export function useCompanionPartners(): readonly CompanionPartner[] {
       };
     })];
   }, [commodores, rooms, unread]);
+}
+
+/** 전체 채팅. 마지막 말과 새 말은 기록을 모으지 않고 사령관 목록의 요약으로 안다. */
+export function useFleetFeedPartner(language: string): CompanionPartner | null {
+  const lead = useFleetLead();
+  const rows = fleetCommodores.use();
+  const glance = useFleetFeedGlance();
+  const fresh = useFleetFeedUnread();
+  return useMemo(() => lead && rows.length > 0 ? {
+    id: FLEET_FEED_SURFACE_ID, server: lead, name: fleetFeedName(language), members: rows.map(({ item }) => item.commodoreId), fleetFeed: true,
+    state: fresh ? "new" : "idle", last: glance ? `${glance.name}: ${glance.text}` : "", lastAt: glance?.at ?? 0, waitingSince: 0,
+  } : null, [fresh, glance, language, lead, rows]);
 }
 
 /** 읽지 않은 답이 있는 태스크포스들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */

@@ -21,6 +21,9 @@ export interface SidebarContextNavigatorDeps {
   readonly openObjectiveInConsole: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforceInConsole: (taskforceId: string) => void;
   readonly syncTaskforceInWorld?: (taskforceId: string) => void;
+  readonly openFleetFeedInConsole: () => void;
+  /** 더 월드 안에서는 월드의 전체 채팅을 편다. */
+  readonly openFleetFeedInWorld: () => void;
   readonly closeStageView: () => void;
 }
 
@@ -33,6 +36,7 @@ export interface SidebarContextActions {
   readonly reselectCommodore: (commodoreId: string) => void;
   readonly openObjective: (commodoreId: string, objectiveId: string, worldObjectiveId?: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
+  readonly openFleetFeed: () => void;
 }
 
 /**
@@ -57,6 +61,10 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
         deps.closeStageView();
         deps.openTaskforceInConsole(taskforceId);
       },
+      openFleetFeed: () => {
+        deps.closeStageView();
+        deps.openFleetFeedInConsole();
+      },
     },
     world: {
       openCommodore: (commodoreId) => {
@@ -75,6 +83,7 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
         (deps.syncTaskforceInWorld ?? deps.openTaskforceInConsole)(taskforceId);
         deps.theWorld.openTaskforce(taskforceId);
       },
+      openFleetFeed: deps.openFleetFeedInWorld,
     },
   };
 
@@ -87,6 +96,7 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
     openObjective: (commodoreId, objectiveId, worldObjectiveId) =>
       resolve().openObjective(commodoreId, objectiveId, worldObjectiveId),
     openTaskforce: (taskforceId) => resolve().openTaskforce(taskforceId),
+    openFleetFeed: () => resolve().openFleetFeed(),
   };
 }
 
