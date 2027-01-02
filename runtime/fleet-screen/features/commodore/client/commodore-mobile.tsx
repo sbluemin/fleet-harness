@@ -362,7 +362,7 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
     ? (mapMode === "map" ? "map" : "chat")
     : section === null
       ? "profile"
-      : section === "info" ? `section:info:${memoryTrail.length}` : `section:${section}`;
+      : `section:${section}`;
   const prevNavRef = useRef({ depth: navDepth, key: navViewKey });
   const navMotionRef = useRef("");
   if (prevNavRef.current.key !== navViewKey) {
