@@ -305,6 +305,7 @@
 
 .twk-switch {
   position: relative;
+  display: block;
   flex: none;
   width: 34px;
   height: 20px;
@@ -402,6 +403,16 @@
 .twk-opt > span:last-child { flex: 1; }
 .twk-opt b { display: block; }
 .twk-opt small { display: block; color: var(--twk-ink2); font-size: var(--t-sm); }
+
+/* 펼쳐 고르기(`WorldPanelSelect`). 목록은 창 밖에 뜬다. */
+.twk-select-wrap { display: inline-flex; flex: none; min-width: 0; }
+.twk .twk-select-btn { max-width: 100%; }
+.twk-select-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.twk-select-chevron { flex: none; color: var(--twk-ink3); }
+.fc-select__popup.twk-select-popup { max-height: 280px; padding: 6px; border-radius: var(--twk-r2); background: var(--twk-solid); box-shadow: var(--twk-edge-line), var(--twk-shade); }
+.twk-select-popup > .fc-select__option { min-height: 32px; border-radius: var(--twk-r1); color: inherit; font-size: inherit; font-style: normal; font-weight: var(--weight-bold); }
+.twk-select-popup > .fc-select__option[data-active="true"]:not([aria-disabled="true"]) { background: var(--twk-wash); }
+.twk-select-popup > .fc-select__option[aria-selected="true"] { background: var(--twk-hl); }
 
 /* ── 양 ── */
 .twk-prog { display: block; flex: 1; min-width: 24px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--twk-wash2); }

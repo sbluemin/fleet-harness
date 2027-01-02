@@ -61,13 +61,12 @@ export function isExcludedWorldPresenceTarget(el: Element | null): boolean {
 
 /**
  * 실제 텍스트 입력이 일어나는 월드 소관 입력창인지 판별한다.
- * `.group-chat`·목표 상세·우체통 모달 내부 입력은 제외한다.
+ * `.group-chat`·목표 상세 내부 입력은 제외한다.
  */
 export function isWorldOwnedEditableTarget(target: EventTarget | null, worldRoot: Element): boolean {
   const el = resolveEventTargetElement(target);
   if (!el || !worldRoot.contains(el)) return false;
   if (isExcludedWorldPresenceTarget(el)) return false;
-  if (el.closest(".the-world-mailbox-modal")) return false;
   if (el.tagName === "TEXTAREA") {
     const ta = el as HTMLTextAreaElement;
     return !ta.disabled && !ta.readOnly;

@@ -1,0 +1,95 @@
+/*
+ * 함대 창의 루틴, 우체통, 일보, 기억 서고.
+ * 줄·버튼·칸은 `world-kit.css`의 것을 쓰고 여기에는 화면마다 다른 놓기만 둔다.
+ */
+
+/* ── 네 화면이 함께 쓰는 것 ── */
+.twk-page-search { position: relative; display: flex; flex: 1; min-width: 0; }
+.twk-page-search:has(.twk-page-search-clear) .twk-field { padding-right: 36px; }
+.twk .twk-page-search-clear { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--twk-r1); color: var(--twk-ink2); }
+.twk .twk-page-search-clear:hover { background: var(--twk-wash2); }
+
+.twk-page-face-gone { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--twk-wash); color: var(--twk-ink2); }
+.twk-page-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; color: var(--twk-ink2); text-align: center; }
+.twk-page-note { padding: 4px 8px 8px; color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk-page-error { padding: 4px 8px 8px; color: var(--twk-err); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.twk-page-filter { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 20px 12px; }
+
+/* 펼친 줄은 줄과 내용이 한 면이다 */
+.twk-page-item { border-radius: var(--twk-r2); transition: background var(--twk-go); }
+.twk-page-item.is-open { margin-bottom: 4px; background: var(--twk-wash); }
+.twk .twk-page-item.is-open > .twk-row { background: none; }
+.twk-page-item.is-open > .twk-row > .twk-acts { opacity: 1; }
+.twk-page-more { display: grid; gap: 4px; padding: 0 16px 12px; overflow-wrap: anywhere; white-space: pre-line; }
+.twk-page-more a { color: var(--twk-work); text-decoration: underline; text-underline-offset: 2px; }
+.twk-page-acts { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
+.twk-page-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.twk-page-item .twk-main > .twk-sub { display: block; }
+
+/* ── 루틴: 다음 시각이 맨 앞에 크게 선다 ── */
+.twk .twk-rout-row { min-height: 60px; }
+.twk-rout-row > .twk-row-hit.is-off { opacity: 0.55; }
+.twk-rout-row > [role="switch"]:disabled { opacity: 0.4; }
+.twk-rout-when { flex: none; width: 72px; }
+.twk-rout-when > b { display: block; font-size: var(--t-lg); line-height: 1.35; }
+.twk-rout-when > .twk-sub { display: block; }
+.twk-rout-more { padding-left: 128px; }
+.twk-rout-form { display: grid; gap: 8px; margin-bottom: 8px; padding: 12px; border-radius: var(--twk-r2); background: var(--twk-wash); }
+.twk-page-item > .twk-rout-form { margin: 0; background: none; }
+.twk-rout-form > .twk-seg { justify-self: start; flex-wrap: wrap; }
+.twk-rout-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.twk-rout-line > .twk-field { flex: 0 1 auto; height: 32px; }
+.twk-rout-line > .twk-field:has([type="text"]) { flex: 1; min-width: 180px; }
+.twk-rout-line > .twk-field [type="number"] { width: 56px; }
+.twk-rout-days { display: inline-flex; gap: 2px; }
+
+/* ── 우체통: 새 소식은 노란 점과 굵은 글자 ── */
+.twk .twk-mail-row { min-height: 50px; }
+.twk-page-item:not(.is-unread) > .twk-mail-row .twk-dot { visibility: hidden; }
+.twk-mail-title { display: flex; align-items: center; gap: 6px; }
+.twk-page-item.is-unread .twk-mail-title { font-weight: var(--weight-bold); }
+.twk-mail-more { padding-left: 63px; }
+
+/* ── 일보: 머리기사 하나와 두 단 ── */
+.twk-news-body { padding: 0 20px 20px; }
+.twk-news-head { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 20px; align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--twk-line); }
+.twk-news-head.is-quiet { grid-template-columns: minmax(0, 1fr); padding-top: 8px; }
+.twk-news-head > div { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.twk-news-head h2 { display: -webkit-box; overflow: hidden; font-size: calc(var(--t-xl) * 1.4); text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.twk .twk-news-star { display: grid; place-items: center; width: 132px; height: 132px; border-radius: var(--twk-r3); }
+.twk .twk-news-star:hover { background: var(--twk-wash); }
+.twk-news-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.twk-news-cap { display: flex; align-items: flex-end; justify-content: space-between; min-height: 36px; }
+.twk .twk-news-cap > .twk-btn { margin: 0 -8px -3px 0; padding: 0 8px; color: var(--twk-ink2); }
+.twk-news-columns .twk-cap { padding-left: 0; }
+.twk .twk-news-row { min-height: 34px; margin: 0 -8px; padding-block: 3px; }
+.twk-news-row { width: auto; }
+.twk-news-diary { color: var(--twk-ink2); }
+
+/* ── 기억 서고: 왼쪽에서 고르고 오른쪽에서 읽는다 ── */
+.twk .twk-mem .twk-row { min-height: 50px; }
+.twk .twk-mem .twk-mem-go { min-height: 36px; }
+.twk-mem .twk-main > *,
+.twk-mem-compare .twk-main > * { display: block; }
+.twk-mem-read { align-items: stretch; min-height: 0; text-align: left; }
+.twk-mem-read > .twk-scroll { display: grid; flex: 1; align-content: start; gap: 4px; overflow-wrap: anywhere; white-space: pre-line; }
+.twk-mem-read > .twk-scroll > p:not(.twk-sub) { margin-top: 4px; }
+.twk-mem-read > .twk-scroll > b { margin-top: 8px; }
+.twk-mem-compare { grid-template-columns: 240px minmax(0, 1fr); }
+.twk-mem-compare .twk-row { min-height: 36px; }
+.twk-mem-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-content: start; gap: 16px 12px; padding: 8px; border-radius: var(--twk-r2); background: var(--twk-wash); }
+.twk-mem-sides > .twk-page-error { grid-column: 1 / -1; }
+.twk-mem-sides header { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.twk-mem-sides section > p { padding: 0 8px 8px; }
+
+/* 좁은 창: 줄의 버튼은 닿을 때만 자리를 차지하고, 제목 줄은 찾기 칸부터 남긴다 */
+@container world-stage (max-width: 900px) {
+  @media (hover: hover) {
+    .twk-page-item:not(.is-open) > .twk-row:not(:hover, :focus-within) > .twk-acts,
+    .twk-news-row:not(:hover, :focus-within) > .twk-acts { display: none; }
+  }
+  .twk .twk-title .twk-seg .twk-btn { padding: 0 7px; }
+  .twk .twk-news-tool { width: 32px; padding: 0; }
+  .twk-news-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .twk-mem-compare { grid-template-columns: 190px minmax(0, 1fr); }
+}
