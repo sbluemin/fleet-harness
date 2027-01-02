@@ -79,6 +79,12 @@ type CommodoreView = NonNullable<ReturnType<typeof useCommodore>["view"]>;
 
 export const COMMODORE_MOBILE_PANE = "commodore-mobile";
 
+const panelResetListeners = new Set<() => void>();
+/** 홈 등에서 사령관을 다시 고르면 열려 있던 세부·하위 화면을 닫고 대화로 시작한다. */
+export function resetCommodoreMobilePanel(): void {
+  for (const listener of [...panelResetListeners]) listener();
+}
+
 /** 시안 아이콘 문법 — 24 viewBox, 선 1.7, 둥근 끝. 경로는 impl-spec §A. */
 const Icon = ({ children, size = 22, strokeWidth = 1.7 }: { readonly children: ReactNode; readonly size?: number; readonly strokeWidth?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
@@ -246,6 +252,16 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
   useEffect(() => commodoreId ? registerCommodoreDeparture(commodoreId, leave) : undefined, [commodoreId, leave]);
   // 다른 사령관으로 옮기면 채팅으로 시작한다.
   useEffect(() => { if (commodoreId) setCommodoreMapMode(commodoreId, "chat"); }, [commodoreId]);
+  useEffect(() => {
+    const reset = () => {
+      setSection(null);
+      setMemoryTrail([]);
+      setPanel(false);
+      if (commodoreId) setCommodoreMapMode(commodoreId, "chat");
+    };
+    panelResetListeners.add(reset);
+    return () => { panelResetListeners.delete(reset); };
+  }, [commodoreId]);
   useEffect(() => {
     if (!bar) return;
     const inMap = mapMode === "map";

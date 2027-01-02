@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 
 import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
+import { resetCommodoreMobilePanel } from "../../../../../features/commodore/client/commodore-mobile.js";
 import { selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { useT } from "../../i18n/index.js";
@@ -24,6 +25,7 @@ import { pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileR
 /** 사령관 열기. 홈, 검색, 왼쪽 메뉴가 같은 길을 쓴다. 어느 머신의 사령관인지는 셸이 id로 찾는다. */
 export function openMobileHomeCommodore(commodore: ConsoleCommodoreSummary): void {
   setMobileReturnDestination(null);
+  resetCommodoreMobilePanel();
   selectMobileCommodore(commodore.commodoreId);
   // 바로가기의 범위는 마지막으로 연 사령관의 Theater 목록 첫 줄이다 — 옛 사령관 고르기 시트와 같은 규칙.
   const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
