@@ -37,15 +37,12 @@ export type MobileDestination =
   | { readonly kind: "plugins" }
   | { readonly kind: "plugin"; readonly entryId: string; readonly fromTaskforce?: string; readonly params?: Readonly<Record<string, string>> };
 
-export type MobileTool = { readonly kind: "rail"; readonly id: string } | { readonly kind: "surface"; readonly instanceId: string };
-
 interface MobileNavBucket {
   destination: MobileDestination;
   mobileListTheater: MobileListTheater | null;
   returnDestination: MobileDestination | null;
   settingsReturnSearch: string | null;
   pendingConversationTab: { readonly objectiveId: string; readonly tab: string } | null;
-  activeTool: MobileTool | null;
   moreSelection: string | null;
   readonly objectiveRecordMenus: Map<string, readonly MobileBarMenuItem[]>;
 }
@@ -84,7 +81,6 @@ function createMobileNavBucket(fromUrl: boolean): MobileNavBucket {
     returnDestination: null,
     settingsReturnSearch: null,
     pendingConversationTab: null,
-    activeTool: null,
     moreSelection: null,
     objectiveRecordMenus: new Map(),
   };
@@ -105,7 +101,6 @@ const buckets = createServerBucket<MobileNavBucket>({
     bucket.returnDestination = null;
     bucket.settingsReturnSearch = null;
     bucket.pendingConversationTab = null;
-    bucket.activeTool = null;
     bucket.moreSelection = null;
     bucket.objectiveRecordMenus.clear();
   },
@@ -297,46 +292,6 @@ export function takeMobileConversationDestination(objectiveId: string): MobileDe
   const pending = bucket.pendingConversationTab;
   bucket.pendingConversationTab = null;
   return pending?.objectiveId === objectiveId ? { kind: "info", tab: pending.tab } : { kind: "home" };
-}
-
-// ── 도구 시트(목적지가 아닌 레일 엔트리·확대 표면) ────────────────────────
-
-let destinationEntryIds: ReadonlySet<string> = new Set();
-
-export function useMobileTool(): MobileTool | null {
-  return useSyncExternalStore(subscribe, () => getBucket().activeTool);
-}
-
-export interface MobileRailToolContext {
-  readonly theaterId: string | null;
-  readonly commodoreId: string | null;
-}
-
-export function setMobileTool(next: Extract<MobileTool, { readonly kind: "rail" }>, context: MobileRailToolContext): void;
-export function setMobileTool(next: Extract<MobileTool, { readonly kind: "surface" }> | null): void;
-export function setMobileTool(next: MobileTool | null, context?: MobileRailToolContext): void {
-  const bucket = getBucket();
-  if (next?.kind === "rail" && destinationEntryIds.has(next.id)) {
-    bucket.activeTool = null;
-    if (!(bucket.destination.kind === "plugin" && bucket.destination.entryId === next.id)) {
-      openMobilePluginDestination(next.id, context?.theaterId ?? null, context?.commodoreId ?? null);
-    }
-    emit();
-    return;
-  }
-  if (next?.kind === "surface" && bucket.destination.kind === "plugin") {
-    bucket.activeTool = null;
-    emit();
-    return;
-  }
-  bucket.activeTool = next;
-  if (next !== null) setMobileDestination({ kind: "plugins" });
-  emit();
-}
-
-export function registerMobileDestinationEntries(ids: ReadonlySet<string>): void {
-  if (ids.size === destinationEntryIds.size && [...ids].every((id) => destinationEntryIds.has(id))) return;
-  destinationEntryIds = ids;
 }
 
 // ── 하단 시트 ────────────────────────────────────────────────────────────

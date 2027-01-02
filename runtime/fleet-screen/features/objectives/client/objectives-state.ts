@@ -1735,7 +1735,7 @@ export function focusObjective(objectiveId: string, store: ServerStore | null): 
   if (!host) return;
   const present = () => recordsOf(store).some((objectiveRecord) => objectiveRecord.id === objectiveId);
   if (present() || getBucket(store).described.get(objectiveId) === null) {
-    host.objectiveRecords.focus(objectiveId, { snap: "full" });
+    host.objectiveRecords.focus(objectiveId);
     return;
   }
   // 보관된 세션이다 — 여는 것 자체가 다시 쓰겠다는 뜻이므로 Core 가 그 Cluster 를 조용히 휴면으로 되돌린 뒤 연다.
@@ -1752,7 +1752,7 @@ export function focusObjective(objectiveId: string, store: ServerStore | null): 
         }
       });
     }))
-    .then(() => { if (isFleetMachine(store) && present()) host.objectiveRecords.focus(objectiveId, { snap: "full" }); })
+    .then(() => { if (isFleetMachine(store) && present()) host.objectiveRecords.focus(objectiveId); })
     .catch(() => { /* 복원하지 못하면 그 자리에 머문다 — 줄은 그대로 휴면으로 남는다 */ });
 }
 
@@ -1804,7 +1804,7 @@ function showObjectiveConversation(objectiveId: string, theaterId: string, store
   const summary = listedObjectiveSummaries(store).find((item) => item.id === objectiveId);
   const hasLiveRecord = recordsOf(store).some((objectiveRecord) => objectiveRecord.id === objectiveId);
   if (hasLiveRecord && (!objective || objective.done !== null || isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity))) {
-    host.objectiveRecords.focus(objectiveId, { snap: "full" });
+    host.objectiveRecords.focus(objectiveId);
     return true;
   }
   if (!objective || (!objective.archived && objective.commander.started && !objective.done)) return false;

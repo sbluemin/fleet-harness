@@ -7,13 +7,9 @@ import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../cor
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
 import { addCommodoreTheaterFromPath } from "../../commodore/client/theaters-api.js";
 import { readFleetCommodores, refreshCommodoreList, serverOfCommodore } from "../../commodore/client/commodore-list.js";
-import { useHostCapabilities } from "../../../core/client/src/integration/use-host-capabilities.js";
-import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
-import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { ConversationScope, getConversationMachine } from "../../../core/client/src/runtime/conversation-machine.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
-import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
 import { ConsoleDesk } from "../../../core/client/src/app/console-desk.js";
 import { WindowChatContext } from "../../../core/client/src/app/window-chat-context.js";
 import { ObjectiveRecordsSideBar } from "./sidebar/objective-records-side-bar.js";
@@ -39,7 +35,6 @@ export interface ObjectiveRecordsDesktopProps {
   readonly language: "en" | "ko";
   readonly deletionToast?: ReactNode;
   readonly mutationError: { readonly retry: () => void } | null;
-  readonly onClose: (objectiveId: string) => void;
 }
 
 /** 지금 연 목표. 연 대화의 머신에서 읽는다. */
@@ -52,7 +47,7 @@ function objectiveOrderOf(commodoreId: string): readonly string[] {
   return objectiveRecordOrderFromNodes(objectiveRecords.filter((record) => record.commodoreId === commodoreId));
 }
 
-export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, mutationError, onClose }: ObjectiveRecordsDesktopProps) {
+export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, mutationError }: ObjectiveRecordsDesktopProps) {
   useDesktopConversationAddress();
   useDesktopViewHistory();
   const t = useT();
@@ -147,14 +142,14 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
   const center = useMemo(() => (
     <>
       <ConversationScope>
-        <ConversationArea insets={conversationInsets} language={language} onClose={onClose} />
+        <ConversationArea insets={conversationInsets} language={language} />
       </ConversationScope>
       <ConversationWorldLayer insets={conversationInsets} />
       <ConversationScope>
         <ConversationPanel />
       </ConversationScope>
     </>
-  ), [conversationInsets, language, onClose]);
+  ), [conversationInsets, language]);
   const mutationErrorBanner = mutationError ? (
     <p className="objective-records-mutation-error" role="alert">
       {t("objectiveRecords.mutation.failed")}
@@ -178,30 +173,19 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
   );
 }
 
-/** 도구 목록이 바뀌어도 같은 객체다. 새 객체를 주면 열린 도구가 처음부터 다시 읽는다. */
-function useMachineApi() {
-  const machine = useMachine();
-  const { api } = useHostCapabilities();
-  return machine ? apiOfServer(machine) : api;
-}
-
 /** 가운데 대화 칸. 안쪽은 모두 그 대화의 머신을 읽는다. */
-function ConversationArea({ insets, language, onClose }: {
+function ConversationArea({ insets, language }: {
   readonly insets: ArenaInsets;
   readonly language: "en" | "ko";
-  readonly onClose: (objectiveId: string) => void;
 }) {
   const state = useConsoleState();
   const registry = useFeatureRegistry();
-  const toolContext = useRailPanelContext(useViewedTheaterId(), useMachineApi());
   return (
     <ConversationStage
       state={state}
       insets={insets}
       language={language}
       objectiveRecordKinds={registry.objectiveRecordKinds}
-      onClose={onClose}
-      toolContext={toolContext}
     />
   );
 }
@@ -209,7 +193,5 @@ function ConversationArea({ insets, language, onClose }: {
 /** 오른쪽 패널. 틀과 열린 도구는 함대에 하나이고, 내용은 그 대화의 머신에서 읽는다. */
 function ConversationPanel() {
   const theaterId = useViewedTheaterId();
-  const api = useMachineApi();
-  const toolContext = useRailPanelContext(theaterId, api);
-  return <ConversationRightRail theaterId={theaterId} api={api} header={<ConversationPanelHeader context={toolContext} />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />;
+  return <ConversationRightRail theaterId={theaterId} header={<ConversationPanelHeader />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />;
 }

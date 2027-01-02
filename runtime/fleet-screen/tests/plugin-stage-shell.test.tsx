@@ -54,7 +54,6 @@ import {
   suspendTheWorld,
   unloadTheWorld,
 } from "../features/the-world/client/world-store.js";
-import { openWorkbenchTile, resetWorkbenchForTest } from "../features/workbench/client/conversation/workbench/workbench-store.js";
 import type { ConversationSurfaceDescriptor } from "../features/workbench/shared/conversation-surfaces.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -88,7 +87,6 @@ afterEach(() => {
   __resetStageViewStoreForTests();
   __resetCommandBoardStoreForTests();
   __resetConversationComposerFocusForTests();
-  resetWorkbenchForTest();
   resetRailStoreHydration();
   vi.restoreAllMocks();
 });
@@ -123,11 +121,11 @@ function createTestRegistry(base: FeatureRegistry, options: {
     ],
     railEntries: [
       ...base.railEntries,
-      { id: "test-extra-rail", title: "Extra", icon: null, scope: "fleet", opensWithoutTheater: true, conversationTab: true, panes: ["test-extra-pane"], pluginId: "test" },
+      { id: "test-extra-rail", title: "Extra", icon: null, conversationTab: true, panes: ["test-extra-pane"], pluginId: "test" },
     ],
     panes: [
       ...base.panes,
-      { id: "test-extra-pane", role: "primary", mounts: ["rail"], title: () => "Extra", render: () => <div data-testid="extra-rail-body">Extra Rail</div> },
+      { id: "test-extra-pane", role: "primary", render: () => <div data-testid="extra-rail-body">Extra Rail</div> },
     ],
     conversationSurfaces: [
       ...base.conversationSurfaces.filter((surface) => !extraIds.has(surface.id)),
@@ -248,12 +246,6 @@ function setupShellHarness() {
   function Harness() {
     const base = useFeatureRegistry();
     const registry = createTestRegistry(base, { worldActiveRef, onWorldClose });
-    const railApi = {
-      fetch: async () => new Response("{}", { status: 200 }),
-      url: (path: string) => path,
-      subscribe: () => () => {},
-      resync: () => () => {},
-    };
     return (
       <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
         <FeatureRegistryProvider value={registry}>
@@ -267,17 +259,8 @@ function setupShellHarness() {
             insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
             language="en"
             objectiveRecordKinds={[]}
-            onClose={() => {}}
-            toolContext={{
-              language: "en",
-              theme: "dark",
-              theaterId: "t1",
-              commodoreId: "c1",
-              pathContext: { kind: "root", relPath: null, label: "Theater" },
-              api: railApi,
-            } as unknown as Parameters<typeof ConversationStage>[0]["toolContext"]}
           />
-          <ConversationRightRail theaterId="t1" api={railApi} />
+          <ConversationRightRail theaterId="t1" />
         </FeatureRegistryProvider>
       </PopupLayerProvider>
     );
@@ -359,15 +342,11 @@ describe("plugin stage shell integration", () => {
   it("hides right conversation rail chrome on Plugins entry, restores it on return, and avoids false reappearance on non-sidebar bodies", () => {
     const { store, onUnifiedAction } = setupShellHarness();
 
-    // 1) Conversation with ContextRail OPEN and ConversationWorkbench OPEN.
+    // 1) Conversation with ContextRail OPEN.
     act(() => {
       openConversationSurface(SURFACE_WITH_RAIL_ID, { header: true }, store);
     });
-    act(() => {
-      openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} });
-    });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
-    expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
 
     // A header session replaces only its rail entry and keeps the original detail and dismissal paths.
     const trigger = mountNode!.querySelector<HTMLButtonElement>("[data-context-header-trigger]")!;
@@ -382,19 +361,17 @@ describe("plugin stage shell integration", () => {
     act(() => { trigger.click(); });
     expect(getContextRailState(store).flyout).toBe("ctx-session-1");
 
-    // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden.
+    // Enter Plugins -> ContextRail hidden, flyout cleared.
     const navBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!;
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
-    expect(mountNode!.querySelector(".conversation-workbench")).toBeNull();
     expect(getRailStoreSnapshot().railOccupiedPx).toBe(0);
     expect(getContextRailState(store).flyout).toBeNull();
 
-    // Return to conversation -> ContextRail (open) and ConversationWorkbench (open) restore.
+    // Return to conversation -> ContextRail (open) restores.
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
-    expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
 
     // Without the avatar header the same session must still be reachable through the rail.
     const railChip = mountNode!.querySelector<HTMLButtonElement>(".context-rail-chip:has(.context-rail-pct)")!;
@@ -633,7 +610,7 @@ describe("plugin stage shell integration", () => {
         <MemoryRouter initialEntries={["/objectives"]}>
           <FeatureRegistryProvider value={registry}>
             <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
-              <ObjectiveSearch state={state} railPanels={[]} plugins={[]} theaterSections={[]} />
+              <ObjectiveSearch state={state} railPanels={[]} theaterSections={[]} />
             </PopupLayerProvider>
           </FeatureRegistryProvider>
         </MemoryRouter>
@@ -721,9 +698,8 @@ describe("plugin stage shell integration", () => {
         ...(overrides.hasSearch ? { search: async () => [] } : {}),
       },
       panes: overrides.hasPane
-        ? [{ id: `${overrides.id}:pane`, role: "primary" as const, mounts: ["rail"] as const, title: () => overrides.id, render: () => null }]
+        ? [{ id: `${overrides.id}:pane`, role: "primary" as const, render: () => null }]
         : [],
-      projected: false,
     });
 
     // Mobile-only panels (e.g. Commodore / Objective) must not appear in the desktop command palette.
@@ -892,12 +868,6 @@ describe("plugin stage shell integration", () => {
         onWorldClose: () => {},
         extraSurfaces: [commodoreSurface],
       });
-      const railApi = {
-        fetch: async () => new Response("{}", { status: 200 }),
-        url: (path: string) => path,
-        subscribe: () => () => {},
-        resync: () => () => {},
-      };
       return (
         <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
           <FeatureRegistryProvider value={registry}>
@@ -908,15 +878,6 @@ describe("plugin stage shell integration", () => {
               insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
               language="en"
               objectiveRecordKinds={[]}
-              onClose={() => {}}
-              toolContext={{
-                language: "en",
-                theme: "dark",
-                theaterId: "t1",
-                commodoreId: "c1",
-                pathContext: { kind: "root", relPath: null, label: "Theater" },
-                api: railApi,
-              } as unknown as Parameters<typeof ConversationStage>[0]["toolContext"]}
             />
           </FeatureRegistryProvider>
         </PopupLayerProvider>

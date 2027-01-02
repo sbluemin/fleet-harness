@@ -84,22 +84,15 @@ vi.mock("../core/client/src/integration/feature-registry.js", async (importOrigi
     objectiveRecordKinds: [],
     settingsSections: [],
     notificationKinds: [],
-    railPanels: [],
     railEntries: [],
     panes: [],
     persistentComponents: [],
     conversationSurfaces: [],
-    floatingWidgets: [],
-    commandBandEntries: [],
     sidebarTopEntries: [],
-    sidebarFooterEntries: [],
     composerTopEntries: [],
-    expandedSurfaces: [],
-    objectiveRecordCaptionContributions: [],
     theaterContributions: [],
     theaterInboxSections: [],
     objectiveRecordClusters: stubClusterSource,
-    archiveSections: [],
   };
   return {
     ...actual,
@@ -111,7 +104,6 @@ import type { MountScreen, ServerManagement } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { ALL_SCREEN_ROUTE_PATHS } from "../core/client/src/app/app.js";
 import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen.js";
-import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
@@ -525,7 +517,6 @@ describe("mountScreen thin vertical slice", () => {
 
     expect(bundle.shell.locales[0]).toBe("ko");
     expect(readStoredOuterWidth(null)).toBe(412);
-    expect(getStoredPaneWidth("files")).toBe(360);
     expect(getRailStoreSnapshot().activePanelId).toBe("git");
     expect(getServerConsoleState(getFleetLead()).notificationPreferences.globalMute).toBe(true);
     expect(localGetSpy).not.toHaveBeenCalled();

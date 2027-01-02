@@ -3,8 +3,6 @@ import { createObjectivesClient, objectivesCommodoreBoard } from "../../../../fe
 import { createCommodoreClient } from "../../../../features/commodore/client/index.js";
 import { createAdmiralClient } from "../../../../features/admiral/client/index.js";
 import { consoleExecution, installConsoleExecution } from "./execution.js";
-import { useMemo } from "react";
-import type { ExpandedSurfaceDescriptor } from "../../../../features/workbench/shared/expanded-surface.js";
 import type { ClientFeatureDescriptor } from "../../../../features/workbench/shared/feature-surfaces.js";
 import type { PaneDescriptor } from "../../../../features/workbench/shared/pane.js";
 import type { TheaterContribution } from "../../../../features/workbench/shared/surface-contracts.js";
@@ -45,7 +43,6 @@ import { getServerConsoleState } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { MobileCommodoreSessions, useMobileCommodoreAttentionCount } from "../chrome/mobile/mobile-commodore-sessions.js";
 import { openCommodoreDeleteSheet, openCommodoreLookSheet } from "../chrome/mobile/mobile-sheet-host.js";
-import { expandedPaneSurface } from "../chrome/pane/expanded-pane-surface.js";
 
 export {
   FeatureRegistryProvider,
@@ -210,34 +207,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     },
   });
   const providers: readonly ClientFeatureDescriptor[] = [...baseProviders, theWorld.descriptor];
-  // 표면 id는 페인 저장소가 쓰는 주소다. rail 패널과 같은 규칙으로 접두 없이 두고
-  // 선착순 중복 제거한다 — 접두를 붙이면 플러그인이 자기 지역 id로 부르는 open/close가
-  // 승격된 id와 어긋나고, 능력이 플러그인별로 만들어지지 않는 한 그 간극을 메울 수 없다.
-  // 대신 계약이 "콘솔 전체에서 유일"을 요구하고, 어긴 기여는 아래 경고로 드러난다.
-  function collectUnique<T extends { readonly id: string }>(
-    kind: string,
-    read: (plugin: ClientFeatureDescriptor) => readonly T[] | undefined,
-  ): T[] {
-    const ids = new Set<string>();
-    const items: T[] = [];
-    for (const plugin of providers) {
-      for (const item of read(plugin) ?? []) {
-        if (ids.has(item.id)) {
-          console.warn(`Skipping ${kind} with duplicate id: ${item.id}`);
-          continue;
-        }
-        ids.add(item.id);
-        items.push(item);
-      }
-    }
-    return items;
-  }
-
-  const expandedSurfaces = collectUnique("expanded surface", (plugin) => plugin.expandedSurfaces);
-  const railPanels = collectUnique("rail panel", (plugin) => plugin.railPanels);
-  // 새 계약. 엔트리와 페인은 같은 이름공간 규칙을 따른다 — 접두 없이 선착순이며, 옛 패널과
-  // id가 겹치면 여기 등록된 쪽이 이긴다(투영은 pane-registry가 그때 버린다).
-  const stageViews = collectUnique("stage view", (plugin) => plugin.stageViews);
+  // id는 기능 id를 붙이지 않고 그대로 쓴다. 겹치면 먼저 등록된 쪽이 이기고 아래 경고로 드러난다.
   const railEntryIds = new Set<string>();
   const railEntries: ResolvedRailEntry[] = [];
   const paneIds = new Set<string>();
@@ -272,8 +242,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         installWorldFleet(async (server) => (await import("./world-bridge.js")).ensureMachineMetrics(server)),
         installConsoleExecution(deps),
         admiral.install({ models: deps.models }),
-        commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { openTaskforce: theWorld.enterTaskforceRoundtable } }),
-        objectives.install({ consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }),
+        commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, models: deps.models, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { openTaskforce: theWorld.enterTaskforceRoundtable } }),
+        objectives.install({ consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, rail: deps.rail, conversation: deps.conversation }),
         installQuotaClient({ settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
       ];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };
@@ -287,45 +257,16 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     objectiveRecordKinds: providers.flatMap((plugin) => plugin.objectiveRecordKinds ?? []),
     settingsSections: providers.flatMap((plugin) => plugin.settingsSections ?? []),
     notificationKinds: providers.flatMap((plugin) => plugin.notificationKinds ?? []),
-    railPanels,
     railEntries,
     panes,
-    floatingWidgets: providers.flatMap((plugin) => (plugin.floatingWidgets ?? []).map((descriptor) => ({
-      ...descriptor,
-      id: `${plugin.id}:${descriptor.id}`,
-    }))),
-    commandBandEntries: providers.flatMap((plugin) => (plugin.commandBandEntries ?? []).map((descriptor) => ({
-      ...descriptor,
-      id: `${plugin.id}:${descriptor.id}`,
-    }))),
     sidebarTopEntries: [theWorld.descriptor, ...baseProviders].flatMap((plugin) => (plugin.sidebarTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
-    stageViews,
-    sidebarFooterEntries: providers.flatMap((plugin) => (plugin.sidebarFooterEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
+    stageViews: providers.flatMap((plugin) => plugin.stageViews ?? []),
     composerTopEntries: providers.flatMap((plugin) => (plugin.composerTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
-    expandedSurfaces,
-    objectiveRecordCaptionContributions: providers.flatMap((plugin) => (plugin.objectiveRecordCaptionContributions ?? []).map((descriptor) => ({
-      ...descriptor,
-      id: `${plugin.id}:${descriptor.id}`,
-    }))),
     theaterContributions: resolvedTheaterContributions,
     theaterInboxSections: providers.flatMap((plugin) => (plugin.theaterInboxSections ?? []).map((descriptor) => ({
       ...descriptor,
       id: `${plugin.id}:${descriptor.id}`,
     }))),
-    archiveSections: providers.flatMap((plugin) => (plugin.archiveSections ?? []).map((descriptor) => ({
-      ...descriptor,
-      id: `${plugin.id}:${descriptor.id}`,
-    }))),
     objectiveRecordClusters,
   };
-}
-/** 표면 id → 서술자. 레이어가 페인마다 조회하므로 배열이 아니라 맵으로 준다. */
-export function useExpandedSurfaceDescriptors(): ReadonlyMap<string, ExpandedSurfaceDescriptor> {
-  const { expandedSurfaces } = useFeatureRegistry();
-  return useMemo(
-    // 페인 호스트는 코어 기여다 — 어떤 detail 페인이든 확대할 수 있게 하는 공통 표면이라,
-    // 플러그인마다 자기 확대 표면을 만들 필요를 없앤다.
-    () => new Map([expandedPaneSurface, ...expandedSurfaces].map((descriptor) => [descriptor.id, descriptor])),
-    [expandedSurfaces],
-  );
 }

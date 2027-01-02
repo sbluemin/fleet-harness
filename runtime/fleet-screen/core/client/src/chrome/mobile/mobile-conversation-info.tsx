@@ -3,16 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { PaneDescriptor } from "../../../../../features/workbench/shared/pane.js";
-import type { RailPanelContext } from "../../../../../features/workbench/shared/rail.js";
 
 import { readAgentChatSessionCoordinates } from "../../../../../features/execution/client/agent/chat/session-coordinates.js";
 import { formatAbsoluteDateTime, useConsoleLocale, useT } from "../../i18n/index.js";
-import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import type { ObjectiveRecord } from "../../integration/types.js";
 import { useConsoleState } from "../../hooks/use-store.js";
-import { PaneBody, usePaneContext } from "../pane/pane-body.js";
-import { usePaneIndex, useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
+import { PaneBody } from "../pane/pane-body.js";
+import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
 import { useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { ConversationAvatar, conversationStateWord, useMobileConversationOf } from "./mobile-conversation-row.js";
@@ -51,7 +48,6 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const t = useT();
   const locale = useConsoleLocale();
   const state = useConsoleState();
-  const capabilities = useHostCapabilities();
   const conversation = useMobileConversationOf(state)(objectiveRecord);
   const theaterLabel = theaterLabelOf(
     objectiveRecord.commodoreId,
@@ -79,7 +75,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     const paneTabs: InfoTab[] = [];
     for (const binding of bindings) {
       const pane = binding.entry.mobile?.conversationPane;
-      if (binding.entry.conversationTab !== true || pane === undefined || binding.entry.visible?.() === false || !paneShown.has(binding.entry.id)) continue;
+      if (binding.entry.conversationTab !== true || pane === undefined || !paneShown.has(binding.entry.id)) continue;
       const routeId = conversationTabId(binding.entry.id);
       const source = pane.tabs;
       const views = source?.read(objectiveRecord.id);
@@ -254,16 +250,6 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     return () => observer.disconnect();
   }, [hasSegmented, syncIndicator]);
 
-  const panelContext: RailPanelContext = {
-    theaterId: objectiveRecord.theaterId,
-    pathContext: { kind: "root", relPath: null, label: theaterLabel },
-    api: capabilities.api,
-    rail: capabilities.rail,
-    surfaces: capabilities.surfaces,
-    language: locale,
-    theme: state.activeTheme,
-  };
-
   const infoBody = tab.kind === "info" ? (
           <>
             <div className="mobile-group">
@@ -310,7 +296,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
           </>
         ) : (
     <div className="mobile-info-panel" key={tab.id}>
-      <MobileConversationPane paneId={tab.paneId} objectiveId={objectiveRecord.id} theaterId={objectiveRecord.theaterId} panelContext={panelContext} />
+      <MobileConversationPane paneId={tab.paneId} objectiveId={objectiveRecord.id} theaterId={objectiveRecord.theaterId} />
     </div>
   );
   return (
@@ -392,37 +378,16 @@ const NO_OP = () => undefined;
 
 /**
  * 대화 탭의 본문 — 엔트리가 `mobile.conversationPane`으로 말한 페인을 그 대화 주인 Objective(`params.objectiveId`)으로 세운다. 막대 창구(`mobileBar`)는
- * 싣지 않는다 — 이 화면의 막대는 정보 화면의 것이다. 닫을 자리가 없으므로 닫기·주소 바꾸기는 아무 일도 하지 않는다.
+ * 싣지 않는다 — 이 화면의 막대는 정보 화면의 것이다. 주소가 없으므로 주소 바꾸기는 아무 일도 하지 않는다.
  */
-function MobileConversationPane({ paneId, objectiveId, theaterId, panelContext, params }: { readonly paneId: string; readonly objectiveId: string; readonly theaterId: string; readonly panelContext: RailPanelContext; readonly params?: Readonly<Record<string, string>> }) {
-  const descriptor = usePaneIndex().get(paneId);
+function MobileConversationPane({ paneId, objectiveId, theaterId }: { readonly paneId: string; readonly objectiveId: string; readonly theaterId: string }) {
+  const descriptor = useRailEntries().flatMap((binding) => binding.panes).find((pane) => pane.id === paneId);
+  const language = useConsoleLocale();
+  const params = useMemo(() => ({ objectiveId }), [objectiveId]);
   if (!descriptor) return null;
   return (
     <FeatureErrorBoundary fallback={null}>
-      <MobileConversationPaneBody key={`${paneId}:${objectiveId}:${params?.mobileFace ?? ""}`} descriptor={descriptor} objectiveId={objectiveId} theaterId={theaterId} panelContext={panelContext} params={params} />
+      <PaneBody key={`${paneId}:${objectiveId}`} descriptor={descriptor} params={params} theaterId={theaterId} language={language} onReplaceParams={NO_OP} />
     </FeatureErrorBoundary>
   );
-}
-
-function MobileConversationPaneBody({ descriptor, objectiveId, theaterId, panelContext, params: extra }: { readonly descriptor: PaneDescriptor; readonly objectiveId: string; readonly theaterId: string; readonly panelContext: RailPanelContext; readonly params?: Readonly<Record<string, string>> }) {
-  const capabilities = useHostCapabilities();
-  const params = useMemo(() => ({ objectiveId, ...extra }), [extra, objectiveId]);
-  const ctx = usePaneContext({
-    descriptor,
-    mount: "rail",
-    instanceId: `mobile-conversation:${descriptor.id}:${objectiveId}`,
-    params,
-    visible: true,
-    focused: true,
-    width: 0,
-    theaterId,
-    api: panelContext.api,
-    lifecycle: capabilities.lifecycle,
-    preferences: capabilities.preferences,
-    language: panelContext.language,
-    ...(panelContext.theme === undefined ? {} : { theme: panelContext.theme }),
-    onClose: NO_OP,
-    onReplaceParams: NO_OP,
-  });
-  return <PaneBody descriptor={descriptor} ctx={ctx} />;
 }

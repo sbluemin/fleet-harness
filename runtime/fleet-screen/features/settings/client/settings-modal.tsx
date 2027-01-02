@@ -16,7 +16,7 @@ import {
 
 import { useDeskPageRoot } from "../../../core/client/src/app/console-desk-context.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
-import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-store.js";
+import { getPaneParams } from "../../../core/client/src/chrome/pane/pane-store.js";
 import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
@@ -81,7 +81,7 @@ export function SettingsModalHost({ visible, mobile = false }: {
 
   useLayoutEffect(() => {
     if (railActive === SETTINGS_RAIL_ENTRY_ID) {
-      const section = getPaneStoreSnapshot().rail.find((instance) => instance.paneId === SETTINGS_PANE_ID)?.params.section;
+      const section = getPaneParams(SETTINGS_PANE_ID)?.section;
       closeRailPanel(SETTINGS_RAIL_ENTRY_ID);
       if (lastPanelRef.current !== null) openRailPanel(lastPanelRef.current);
       if (mobile) return;
@@ -215,12 +215,11 @@ function SettingsModal({ section, reveal, returnConversationId }: {
       available,
       coreSections,
       pluginSections,
-      objectiveRecordKinds: registry.objectiveRecordKinds,
       hasRemoteAccess,
       hasCompanion,
       hasComputerUse,
     })],
-    [destinations, t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion, hasComputerUse],
+    [destinations, t, locale, available, coreSections, pluginSections, hasRemoteAccess, hasCompanion, hasComputerUse],
   );
 
   // 설정 모달이 열린 동안은 전역 검색 단축키를 막으므로, 키 표기 대신 동작 이름으로 보여 준다.

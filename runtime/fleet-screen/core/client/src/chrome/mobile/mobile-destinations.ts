@@ -2,16 +2,14 @@ import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { RailEntryAttentionItem, RailEntryDestinationTrailingValue } from "../../../../../features/workbench/shared/rail.js";
+import type { RailEntryAttentionItem } from "../../../../../features/workbench/shared/rail.js";
 
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../../features/computer-use/client/computer-screen-share.js";
-import { SETTINGS_RAIL_ENTRY_ID } from "../../../../../features/settings/client/settings-pane.js";
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { approvalItems, approvalTick, subscribeApprovals } from "../../../../../features/execution/client/approval/store.js";
 import { objectiveRecordClusterId } from "../../integration/feature-registry-context.js";
 import type { ObjectiveRecord, ConsoleState } from "../../integration/types.js";
-import { useFleetLead } from "../../runtime/fleet.js";
 import type { ServerStore } from "../../runtime/server-store.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
 import { useFleetCommodores, useFleetConsoleStates } from "./mobile-fleet.js";
@@ -31,23 +29,9 @@ export function mobileHomeCommodoreId(): string | null {
 export function mobileDestinationBindings(bindings: readonly RailEntryBinding[], commodoreId: string | null): readonly RailEntryBinding[] {
   return bindings
     .map((binding, index) => ({ binding, index, order: binding.entry.mobile?.destination?.order }))
-    .filter((item): item is { binding: RailEntryBinding; index: number; order: number } => item.order !== undefined && visible(item.binding) && destinationShown(item.binding, commodoreId))
+    .filter((item): item is { binding: RailEntryBinding; index: number; order: number } => item.order !== undefined && destinationShown(item.binding, commodoreId))
     .sort((left, right) => left.order - right.order || left.index - right.index)
     .map((item) => item.binding);
-}
-
-/**
- * 상태를 말하는 목적지 — 지금 보이는(shown) 입구 목적지(`chip: false`가 아닌 것) 가운데 order가 가장 앞선, 자기 상태 칸(`trailing`)을 선언한 것이다
- * (사령관처럼 자율 운영의 지금을 가진 것). 홈은 사령관 목록 자체가 그 입구라 바로가기 시트에서 뺀다. 플러그인 id는 읽지 않는다 —
- * `RailEntryMobile.destination`의 필드(order·shown·trailing·chip)만 소비한다. 없으면 null.
- */
-export function featuredDestinationBinding(shown: readonly RailEntryBinding[]): RailEntryBinding | null {
-  return shown.find((binding) => binding.entry.mobile?.destination?.trailing !== undefined && isChipDestination(binding)) ?? null;
-}
-
-/** 홈 입구(바로가기 시트)에 서는 목적지인가 — `destination.chip: false`는 화면만 목적지로 열리고 입구는 플러그인의 착지뿐이다. */
-export function isChipDestination(binding: RailEntryBinding): boolean {
-  return binding.entry.mobile?.destination?.chip !== false;
 }
 
 /**
@@ -76,52 +60,8 @@ export function useMobileDestinationBindings(bindings: readonly RailEntryBinding
   return useMemo(() => mobileDestinationBindings(bindings, commodoreId), [bindings, commodoreId, key]);
 }
 
-/** 바로가기 행 오른쪽 칸 — 엔트리 id별 값. `trailing.subscribe`의 변화에 맞춰 다시 그리고, 값(text·tone)이 같으면 다시 그리지 않는다. */
-export function useMobileDestinationTrailing(bindings: readonly RailEntryBinding[], commodoreId: string | null): ReadonlyMap<string, RailEntryDestinationTrailingValue> {
-  const key = useSyncExternalStore(
-    (listener) => {
-      const disposers = bindings.flatMap((binding) => binding.entry.mobile?.destination?.trailing ? [binding.entry.mobile.destination.trailing.subscribe(listener)] : []);
-      return () => { for (const dispose of disposers) dispose(); };
-    },
-    () => trailingVersion(bindings, commodoreId),
-    () => trailingVersion(bindings, commodoreId),
-  );
-  return useMemo(() => {
-    const values = new Map<string, RailEntryDestinationTrailingValue>();
-    for (const binding of bindings) {
-      const value = binding.entry.mobile?.destination?.trailing?.get(commodoreId);
-      if (value) values.set(binding.entry.id, value);
-    }
-    return values;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- key는 trailing 값이 바뀌었다는 신호다.
-  }, [bindings, commodoreId, key]);
-}
-
-function trailingVersion(bindings: readonly RailEntryBinding[], commodoreId: string | null): string {
-  return bindings.map((binding) => {
-    const value = binding.entry.mobile?.destination?.trailing?.get(commodoreId);
-    return value ? `${binding.entry.id}:${value.text}\u0001${value.tone ?? ""}` : "";
-  }).join("|");
-}
-
 function shownVersion(bindings: readonly RailEntryBinding[], commodoreId: string | null): string {
   return bindings.map((binding) => binding.entry.mobile?.destination?.shown ? `${binding.entry.id}:${binding.entry.mobile.destination.shown.get(commodoreId) ? 1 : 0}` : "").join("|");
-}
-
-/** 「플러그인」 줄 — 고정 목적지가 아니고, 설정(프로필 시트가 따로 연다)이 아니며, 실제로 열 수 있는 패널·서피스를 가진 보이는 엔트리 전부. */
-export function mobilePluginRows(bindings: readonly RailEntryBinding[]): readonly RailEntryBinding[] {
-  return bindings.filter(
-    (binding) =>
-      binding.entry.mobile?.destination === undefined &&
-      binding.entry.id !== SETTINGS_RAIL_ENTRY_ID &&
-      ((binding.entry.panes !== undefined && binding.entry.panes.length > 0) || binding.entry.surfaceId !== undefined) &&
-      visible(binding),
-  );
-}
-
-/** 보이는 엔트리 — 폰의 바로가기·「플러그인」 행에 선다. */
-function visible(binding: RailEntryBinding): boolean {
-  return binding.entry.visible?.() !== false;
 }
 
 // ── 확인 필요 ────────────────────────────────────────────────────────────
@@ -142,7 +82,6 @@ export function useMobileAttention(commodoreId?: string): readonly MobileAttenti
   const bindings = useRailEntries();
   const locale = useConsoleLocale();
   const t = useT();
-  const lead = useFleetLead();
   const states = useFleetConsoleStates();
   const commodores = useFleetCommodores();
   const useRequests = useAllObjectiveUseRequests();
@@ -183,11 +122,8 @@ export function useMobileAttention(commodoreId?: string): readonly MobileAttenti
     for (const binding of bindings) {
       const attention = binding.entry.attention;
       if (!attention) continue;
-      const targets: readonly { readonly id: string | null; readonly server: ServerStore | null }[] = binding.entry.scope === "fleet"
-        ? [{ id: null, server: lead }]
-        : scope.map(({ server, item }) => ({ id: item.commodoreId, server }));
-      for (const { id, server } of targets) {
-        for (const item of attention.items?.(id, locale) ?? []) {
+      for (const { server, item: commodore } of scope) {
+        for (const item of attention.items?.(commodore.commodoreId, locale) ?? []) {
           const key = `plugin:${binding.entry.id}:${item.id}`;
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
@@ -198,7 +134,7 @@ export function useMobileAttention(commodoreId?: string): readonly MobileAttenti
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick는 플러그인 상태 변화를 알리는 신호다.
-  }, [approvalVersion, bindings, commodoreId, lead, locale, scope, states, t, tick, useRequests]);
+  }, [approvalVersion, bindings, commodoreId, locale, scope, states, t, tick, useRequests]);
 }
 
 function approvalAttentionRows(t: (key: "approval.computerTitle" | "approval.descTitle" | "approval.until") => string, server: ServerStore, state: ConsoleState, commodoreId: string | undefined): MobileAttentionRow[] {
@@ -223,9 +159,8 @@ function attentionVersion(bindings: readonly RailEntryBinding[], commodoreId: st
   return bindings.map((binding) => {
     const attention = binding.entry.attention;
     if (!attention) return "";
-    const scopeCommodore = binding.entry.scope === "fleet" ? null : commodoreId;
-    const items = attention.items?.(scopeCommodore, locale).map((item) => `${item.id}\u0001${item.title}\u0001${item.reason}\u0001${item.clusterId ?? ""}`).join("\u0002") ?? "";
-    return `${binding.entry.id}:${attention.count(scopeCommodore)}:${items}`;
+    const items = attention.items?.(commodoreId, locale).map((item) => `${item.id}\u0001${item.title}\u0001${item.reason}\u0001${item.clusterId ?? ""}`).join("\u0002") ?? "";
+    return `${binding.entry.id}:${attention.count(commodoreId)}:${items}`;
   }).join("|");
 }
 

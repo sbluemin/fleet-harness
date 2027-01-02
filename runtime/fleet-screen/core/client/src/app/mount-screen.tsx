@@ -32,7 +32,6 @@ import { closeMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
 import { closeMobileSheets, resetMobileStoreSession } from "../chrome/mobile/mobile-store.js";
 import { clearMobileSubScreens } from "../chrome/mobile/mobile-subscreen-store.js";
 import { clearMobileToast } from "../chrome/mobile/mobile-toast.js";
-import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
 import { hydrateRailStoreFromStorage, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
 import { clearDeviceLocale, resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
@@ -819,7 +818,6 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
   cleanups.push(bindDesktopShellUpdateSlot());
   notifyDesktopShellSlotsChanged();
 
-  resetPaneWidthCache();
   hydrateStoreFromStorage();
 
   const locale = windowState?.host.initialLocale;
@@ -964,7 +962,6 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
       unmounted = true;
       closeAddServerModal();
       reactRoot.unmount();
-      resetPaneWidthCache();
       resetRailStoreHydration();
       resetMobileStoreSession();
       resetFleetRouteSession();

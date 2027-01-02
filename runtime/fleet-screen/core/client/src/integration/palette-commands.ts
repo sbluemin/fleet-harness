@@ -6,21 +6,18 @@ import type { ReactNode } from "react";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
-import { CORE_SHORTCUT_COMMANDS } from "./shortcut-bindings.js";
 import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { getT, type CoreMessageKey } from "../i18n/index.js";
 import { bestPaletteMatch, searchTokens } from "./palette-match.js";
-
-export { bestPaletteMatch, fuzzyMatchPaletteLabel, type PaletteCommandMatch } from "./palette-match.js";
 import type { ConsoleState, ObjectiveRecord, ThemeId } from "./types.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
+
+export { bestPaletteMatch, fuzzyMatchPaletteLabel, type PaletteCommandMatch } from "./palette-match.js";
 
 export interface PaletteRailPanelInfo {
   readonly searchOnly?: boolean;
   readonly id: string;
   readonly title: LocalizedText;
-  /** 페인 대신 확대 표면을 여는 엔트리라면 그 표면의 id — "패널 열기"가 이 값을 따른다. */
-  readonly surfaceId?: string;
   /** 레일 엔트리가 등록한 아이콘. 팔레트의 「패널 열기」 행은 새 글리프를 그리지 않고 이것을 그대로 쓴다. */
   readonly icon?: ReactNode | (() => ReactNode);
 }
@@ -67,7 +64,7 @@ export type PaletteCommandAction =
   | { readonly kind: "open-archive" }
   | { readonly kind: "open-command-board" }
   | { readonly kind: "toggle-the-world" }
-  | { readonly kind: "open-rail-panel"; readonly panelId: string; readonly surfaceId?: string }
+  | { readonly kind: "open-rail-panel"; readonly panelId: string }
   | { readonly kind: "switch-theme"; readonly theme: ThemeId }
   | { readonly kind: "open-settings" }
   | { readonly kind: "open-keyboard-shortcuts" }
@@ -232,10 +229,9 @@ export function buildPaletteCommands(
       commandId: `open-rail-panel:${panel.id}`,
       label: t("palette.openPanel", { title }),
       aliasLabel: alias("palette.openPanel", { title: resolveLocalizedText(panel.title, language === "ko" ? "en" : "ko") }),
-      action: { kind: "open-rail-panel", panelId: panel.id, ...(panel.surfaceId === undefined ? {} : { surfaceId: panel.surfaceId }) },
+      action: { kind: "open-rail-panel", panelId: panel.id },
       group: "panel",
       glyph: "rail-entry",
-      shortcut: CORE_SHORTCUT_COMMANDS.find((command) => command.railEntryId === panel.id)?.id,
       ...(panel.icon === undefined ? {} : { railIcon: panel.icon }),
     });
   }

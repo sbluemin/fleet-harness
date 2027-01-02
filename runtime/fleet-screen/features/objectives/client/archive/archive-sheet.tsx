@@ -20,7 +20,6 @@ import { MachineChip } from "../../../../core/client/src/chrome/components/machi
 import { machineLabelOf, useShownMachineLabel } from "../../../../core/client/src/runtime/machine-label.js";
 import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { useArchiveSections } from "./archive-entry.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 
 const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
@@ -387,15 +386,14 @@ function isRecent(at: number, now: number): boolean {
   const yesterday = new Date(now); yesterday.setDate(yesterday.getDate() - 1);
   return dayKeyOf(at) === dayKeyOf(now) || dayKeyOf(at) === dayKeyOf(yesterday.getTime());
 }
-function ArchiveFilter({ label, value, options, onChange, summary, disabled }: {
+function ArchiveFilter({ label, value, options, onChange, summary }: {
   readonly label: string;
   readonly value: string;
   readonly options: readonly (SelectOption & { readonly ownerId?: string })[];
   readonly onChange: (value: string) => void;
   readonly summary: string;
-  readonly disabled?: boolean;
 }) {
-  const select = useSelect({ value, options, onChange, disabled, compact: true });
+  const select = useSelect({ value, options, onChange, compact: true });
   const selected = options.find((option) => option.value === value);
   return <div {...select.rootProps} className="fc-select fc-select--compact archive-sheet-filter">
     <button {...select.triggerProps} aria-label={label + " · " + (selected?.label ?? summary)} title={selected?.label}
@@ -502,11 +500,6 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     retentionMachine?.server === server && previewRetentionDays !== undefined ? previewRetentionDays : savedRetention(server);
   const retentionOn = servers.some((server) => retentionOf(server) !== null);
 
-  // 제공자 계약은 Theater만 안다. 사령관 소유권으로 추정하지 않고 별도의 「기타 보관」에 둔다.
-  const theaterIds = [...new Set([...deps.commodores.flatMap((owner) => owner.theaters.map((theater) => theater.theaterId))])];
-  const archiveSections = useArchiveSections(query, theaterIds);
-  const other = archiveSections.filter((entry) => entry.count > 0);
-  const sections = scope === "" || scope === "other" ? other : [];
   const restoredIds = new Set(restored.map(({ entry }) => entry.objectiveRecord.id));
   const entries: readonly ArchivedEntry[] = [
     ...archives.flatMap(({ server, archive }) => (archive.snapshot?.entries ?? []).filter((entry) => !restoredIds.has(entry.objectiveRecord.id)).map((entry) => ({ server, entry }))),
@@ -607,7 +600,6 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const changeQuery = (value: string) => { setTarget(undefined); setQuery(value); clearSelection(); };
   const changeScope = (value: string) => {
     setScope(value);
-    if (value === "other") setAgeFilter("all");
     clearSelection();
   };
   const changeAgeFilter = (value: AgeFilter) => { setAgeFilter(value); clearSelection(); };
@@ -756,13 +748,11 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     ? { summary: selectionSummaryText, count: selectedIds.length }
     : lastSelectionRef.current;
 
-  const otherCount = other.reduce((sum, entry) => sum + entry.count, 0);
   const scopeOptions = [
-    { value: "", label: t("archive.allCommodores") + " " + (allMatchingCount + otherCount) },
+    { value: "", label: t("archive.allCommodores") + " " + allMatchingCount },
     ...groups.map(({ owner, count, total }) => ({
       value: owner.commodoreId, ownerId: owner.commodoreId, label: owner.label + " " + count, disabled: total === 0,
     })),
-    ...(archiveSections.length || scope === "other" ? [{ value: "other", label: t("archive.otherArchives") + " " + otherCount }] : []),
   ];
   const ageOptions = [
     { value: "all", label: t("archive.filterAll") },
@@ -797,14 +787,14 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
               <path d="M10.8 10.8 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
             <input ref={searchRef} className="archive-sheet-search" value={query} onChange={(event) => changeQuery(event.target.value)} placeholder={t("archive.search")} aria-label={t("archive.search")} />
-            {total > 0 && scope !== "other" ? <span className="archive-sheet-count">{countDisplay}</span> : null}
+            {total > 0 ? <span className="archive-sheet-count">{countDisplay}</span> : null}
             {query ? (
               <button type="button" className="archive-sheet-search-clear" aria-label={t("archive.searchClear")} onClick={() => { changeQuery(""); searchRef.current?.focus(); }}>✕</button>
             ) : <kbd className="archive-sheet-search-kbd" aria-hidden="true">/</kbd>}
           </div>
           <ArchiveFilter label={t("archive.scope")} value={scope} options={scopeOptions} onChange={changeScope}
-            summary={scope === "other" ? t("archive.otherArchives") : owners.find((owner) => owner.commodoreId === scope)?.label ?? t("archive.scope")} />
-          <ArchiveFilter disabled={scope === "other"} label={t("archive.filterAria")} value={ageFilter} options={ageOptions}
+            summary={owners.find((owner) => owner.commodoreId === scope)?.label ?? t("archive.scope")} />
+          <ArchiveFilter label={t("archive.filterAria")} value={ageFilter} options={ageOptions}
             onChange={(value) => changeAgeFilter(value as AgeFilter)}
             summary={ageFilter === "all" ? t("archive.filterAria") : ageFilter === "expiring" ? t("archive.expiring") : t("archive.old")} />
         </div>
@@ -817,7 +807,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
       </div>
       {notice ? <p className="archive-sheet-notice" role="status">{t(notice)}</p> : null}
       <div className="archive-sheet-body">
-        {clusters.length === 0 && sections.length === 0 ? <div className="archive-sheet-empty" role="status">
+        {clusters.length === 0 ? <div className="archive-sheet-empty" role="status">
           {loading ? t("archive.loading") : failed ? t("archive.loadFailed") : query.trim() ?
             <p>{t("archive.noMatches", { query })}</p> : ageFilter !== "all" ?
             <p>{t("archive.noFilterMatches")}</p> : <><strong>{t("archive.emptyTitle")}</strong><p>{t("archive.emptyGuide")}</p></>}
@@ -873,13 +863,6 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
             })}
           </section>)}
         </div>
-        {sections.length > 0 ? <section className="archive-sheet-other-archives" aria-labelledby="archive-sheet-other-title">
-          <h3 id="archive-sheet-other-title" className="archive-sheet-section-head">{t("archive.otherArchives")}</h3>
-          {sections.map(({ section, count }) => <section key={section.id} className="archive-sheet-section" aria-labelledby={`archive-sheet-section-${section.id}`} data-archive-section={section.id}>
-            <h4 id={`archive-sheet-section-${section.id}`} className="archive-sheet-section-head"><span>{section.title(locale)}</span><span className="archive-sheet-section-count">{count}</span></h4>
-            <div className="archive-sheet-section-body">{theaterIds.filter((id) => section.count(id, query) > 0).map((id) => <div key={id}><p className="archive-sheet-plugin-theater">{deps.commodores.flatMap((owner) => owner.theaters).find((theater) => theater.theaterId === id)?.label}</p>{section.render({ language: locale, theaterId: id, query, close: dismiss })}</div>)}</div>
-          </section>)}
-        </section> : null}
       </div>
       {selectionPresence.mounted ? <footer
         className={`archive-sheet-selection${selectionPresence.closing ? " is-closing" : ""}`}

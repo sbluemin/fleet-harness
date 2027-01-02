@@ -1,9 +1,7 @@
-// Console keyboard-shortcut policy: the dialog catalog, companion shortcut admission,
-// and the guards every global key handler consults first.
+// Console keyboard-shortcut policy: the dialog catalog and the guards every global key handler consults first.
 // Installation of the window-level listeners stays in global-shortcuts.ts, which reads
 // the dialog module — folding it in here would make the two files import each other.
 
-import type { CompanionPanelDescriptor } from "../../../../features/execution/shared/client-contract.js";
 import type { CoreMessageKey } from "../i18n/index.js";
 import type { Translate } from "@fleet-console/i18n";
 
@@ -57,26 +55,6 @@ export function buildShortcutGroups(t: T): readonly ShortcutGroup[] {
       ],
     },
   ];
-}
-
-// ─── companion shortcut admission ─────────────────────────────────────────────
-
-// core가 플러그인보다 먼저 소비하는 키는 선언을 허용하면 도움말과 실제 디스패치가 어긋난다.
-export const RESERVED_SHORTCUT_CODES: readonly string[] = [
-  "KeyS", "ArrowLeft", "ArrowRight", "Escape",
-];
-
-export function usableCompanionShortcuts(
-  companions: readonly CompanionPanelDescriptor[],
-  extraReservedCodes: readonly string[] = [],
-): readonly CompanionPanelDescriptor[] {
-  const seenCodes = new Set<string>();
-  return companions.filter((companion) => {
-    const code = companion.shortcut?.code;
-    if (!code || RESERVED_SHORTCUT_CODES.includes(code) || extraReservedCodes.includes(code) || seenCodes.has(code)) return false;
-    seenCodes.add(code);
-    return true;
-  });
 }
 
 // ─── focus guards — dialog boundary and return-focus handoff ───────────────────

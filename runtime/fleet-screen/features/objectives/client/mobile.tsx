@@ -273,8 +273,8 @@ function MobileObjectiveOnMachine({ ctx, objectiveId }: { readonly ctx: PaneCont
     if (!objectiveId) return;
     const previous = seen.current;
     seen.current = { id: objectiveId, had: hasCommander };
-    if (previous?.id === objectiveId && !previous.had && hasCommander && ctx.visible) focusObjective(objectiveId, machine);
-  }, [objectiveId, hasCommander, machine, ctx.visible]);
+    if (previous?.id === objectiveId && !previous.had && hasCommander) focusObjective(objectiveId, machine);
+  }, [objectiveId, hasCommander, machine]);
   return <MobileObjectiveDetail ctx={ctx} objectiveId={objectiveId} />;
 }
 
@@ -430,7 +430,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const language = ctx.language ?? "en";
   const objective = useObjective(objectiveId);
   const objectiveRecords = objectiveRecordIndex(useObjectiveSummaries());
-  const { mobileBar, visible } = ctx;
+  const { mobileBar } = ctx;
   const machine = useMachine();
   // 막대가 없으면 대화 정보 화면에 심긴 것이다 — 동작은 본문 맨 위 동작 줄로 그린다.
   const embedded = !mobileBar;
@@ -468,7 +468,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     });
   }, [embedded, leave, machine, objective?.commodoreId]);
   const crew = useCrewActions(objective, objectiveRecords, t, machine, language, say);
-  const sharedFolder = useSharedFolder(objective, visible);
+  const sharedFolder = useSharedFolder(objective, true);
   const sharedEntries = sharedFolder.list?.entries ?? [];
   const sharedGroups = groupSharedFolderEntries(sharedEntries);
   const sharedOrdered = sharedGroups.flatMap((group) => group.entries);
@@ -532,7 +532,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   }, [machine, rail]);
   const menuKey = actions ? `${actions.message ? 1 : 0}${actions.extend ? 1 : 0}${actions.complete ? 1 : 0}${actions.handOff ? 1 : 0}${actions.stop ? 1 : 0}${tidy ? 1 : 0}${archivable ? 1 : 0}` : "";
   useEffect(() => {
-    if (!visible || !mobileBar) return;
+    if (!mobileBar) return;
     const items: MobileBarMenuItem[] = [
       ...personActions(latest.current.actions),
       ...(tidy && settingsHost?.openInput ? [{ id: "rename", label: t("objectives.mobile.rename"), icon: <PencilIcon />, run: rename }] : []),
@@ -544,7 +544,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     // 프로필은 둥근 ‹ · ⋮ 만 — 이름·상태는 본문 머리가 말한다. 구역은 한 단 더 깊고, ‹ 는 프로필로 돌아온다.
     if (section === null) mobileBar.set({ title: "", round: true, depth: 0, ...menu });
     else mobileBar.set({ title: t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
-  }, [mobileBar, visible, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive]);
+  }, [mobileBar, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive]);
 
   // 대화 정보 화면은 호스트가 고른 구역(`detailTab`)만 그린다. `mobileFace=strip` 은 그 화면의 프로필에 오늘·마감과 지금 할 일만 싣는다.
   // 단독 목표 화면은 프로필(행)에서 구역으로 들어갔다가 ‹ 로 돌아온다.

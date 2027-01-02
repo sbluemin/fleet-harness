@@ -1,4 +1,3 @@
-import { parseFileRef } from "@fleet-console/markdown/file-ref";
 import type { ReactNode } from "react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { LocalizedText } from "@fleet-console/i18n";
@@ -9,10 +8,10 @@ import type { TheaterInboxSectionDescriptor } from "../../../../features/commodo
 import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { fuzzyMatchPaletteLabel, searchTokens } from "./palette-match.js";
 import type { ServerStore } from "../runtime/server-store.js";
-
-export { searchTokens } from "./palette-match.js";
 import type { TheaterInfo } from "./types.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
+
+export { searchTokens } from "./palette-match.js";
 
 /**
  * 팔레트의 두 모드. 검색창 오른쪽 스위치가 곧 모드이고, 빈 입력의 `>`도 명령 모드로 간다 —
@@ -74,23 +73,14 @@ export const RAIL_SEARCH_DEBOUNCE_MS = 150;
 export const RAIL_SEARCH_PROVIDER_TIMEOUT_MS = 500;
 export const RAIL_SEARCH_PROVIDER_LIMIT = 8;
 
-/**
- * 팔레트가 검색 공급자에게 요구하는 최소 형태.
- *
- * 옛 계약에서는 패널 하나가 id·이름·검색을 함께 들고 있었지만, 새 계약에서 검색은 페인에
- * 붙고 이름은 엔트리가 말한다. 팔레트는 그 둘을 합친 결과만 알면 되므로 서술자 타입 대신
- * 이 최소 형태를 받는다 — 그래야 두 계약이 같은 목록에 함께 설 수 있다.
- */
+/** 팔레트가 검색 공급자에게 요구하는 최소 형태 — 검색은 페인이, 이름은 엔트리가 말한다. */
 export interface PaletteSearchPanel {
   readonly searchOnly?: boolean;
-  readonly fileReferences?: boolean;
   readonly id: string;
   readonly title: LocalizedText;
   /** 레일 엔트리가 등록한 아이콘. 이 패널의 검색 결과 행은 새 글리프를 그리지 않고 이것을 앞세운다. */
   readonly icon?: ReactNode | (() => ReactNode);
   readonly search?: PaneSearchProvider;
-  /** 페인 대신 확대 표면을 여는 엔트리라면 그 표면의 id — 팔레트의 착지가 이 값을 따른다. */
-  readonly surfaceId?: string;
 }
 
 export async function searchRailPanels(
@@ -103,20 +93,7 @@ export async function searchRailPanels(
   const language = resolveConsoleLanguage(getDisplaySettingsStoreState().state?.language ?? "auto");
   const groups = await Promise.all(panels.map(async (panel): Promise<RailSearchGroup | null> => {
     if (!panel.search) return null;
-    const reference = panel.fileReferences ? parseFileRef(query) : null;
-    const found = await searchRailPanel(panel, reference?.path ?? query, theaterId, signal, language, commodoreId ?? null);
-    const results = found?.map((result): PaneSearchResult => !reference?.line ? result : {
-      ...result,
-      activate: async () => {
-        const target = await result.activate();
-        if (!target) return;
-        return { ...target, params: {
-          ...target.params,
-          line: String(reference.line),
-          ...(reference.column === undefined ? {} : { column: String(reference.column) }),
-        } };
-      },
-    });
+    const results = await searchRailPanel(panel, query, theaterId, signal, language, commodoreId ?? null);
     if (!results || results.length === 0) return null;
     return {
       panelId: panel.id,

@@ -7,8 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { bindFleetForTest } from "../core/client/src/runtime/fleet.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import { ArchiveContent, ArchivePurgeButton, ArchiveRetention } from "../features/objectives/client/archive/archive-sheet.js";
+import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import { SettingsSectionEscape } from "../features/settings/client/settings-door.js";
+import { refreshObjectiveArchive } from "../core/client/src/integration/objective-archive.js";
 
-vi.mock("../core/client/src/integration/feature-registry.js", () => ({ useFeatureRegistry: () => ({ archiveSections: [] }) }));
 const mocks = vi.hoisted(() => ({ fetchArchive: vi.fn(), preview: vi.fn(), purge: vi.fn(), undo: vi.fn(), restore: vi.fn(), saveSetting: vi.fn() }));
 vi.mock("../features/execution/client/objective-records.js", async (original) => ({
   ...await original<object>(), fetchObjectiveArchive: mocks.fetchArchive, previewObjectivePurge: mocks.preview,
@@ -19,10 +22,6 @@ vi.mock("../features/settings/client/global-settings-store.js", async (original)
   const actual = await original<typeof import("../features/settings/client/global-settings-store.js")>();
   return { ...actual, setGlobalSettingsField: mocks.saveSetting };
 });
-import { ArchiveContent, ArchivePurgeButton, ArchiveRetention } from "../features/objectives/client/archive/archive-sheet.js";
-import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
-import { SettingsSectionEscape } from "../features/settings/client/settings-door.js";
-import { refreshObjectiveArchive } from "../core/client/src/integration/objective-archive.js";
 
 /** 기존 한 번 누르기 시험을 두 번 확정·반복 키·삭제 후 비파괴 초점 계약으로 대체한다. */
 describe("archive destructive action safeguards", () => {

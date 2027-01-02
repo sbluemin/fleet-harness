@@ -20,7 +20,6 @@ import { openCommanderConversation } from "../features/objectives/client/command
 import { setGlobalSettingsField } from "../features/settings/client/global-settings-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 import { getConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
-import { openWorkbenchEntry } from "../features/workbench/client/conversation/workbench/workbench-store.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getServerConsoleState } from "../core/client/src/integration/store.js";
 import { findServer } from "../core/client/src/runtime/fleet.js";
@@ -441,7 +440,6 @@ describe("one fleet over several machines (real App)", () => {
     const images = () => root.querySelectorAll(".objectives-commodore-composer img[src^='blob:']").length;
     await openCommodore(BOX);
     await write(BOX, "box words");
-    act(() => { openWorkbenchEntry("browser"); });
     box.holdUploads = true;
     act(() => { attachToCommodoreComposer(commodoreOf(BOX), [png("box.png")], boxServer()); });
     await openGoal(BOX);

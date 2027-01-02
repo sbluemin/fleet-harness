@@ -2545,8 +2545,7 @@ describe("Pane width class contract", () => {
     expect(PANE_WIDTH_CLASS_PX.broad).toBeGreaterThan(PANE_WIDTH_CLASS_PX.wide);
   });
 
-  it("lets a declared pixel win over the class and falls back to the host default", () => {
-    expect(resolvePaneDefaultWidth({ defaultWidth: 392, widthClass: "wide" })).toBe(392);
+  it("falls back to the host default when a pane declares no width class", () => {
     expect(resolvePaneDefaultWidth({ widthClass: "narrow" })).toBe(PANE_WIDTH_CLASS_PX.narrow);
     expect(resolvePaneDefaultWidth({})).toBe(DEFAULT_PANEL_WIDTH);
     expect(resolvePaneDefaultWidth(null)).toBe(DEFAULT_PANEL_WIDTH);

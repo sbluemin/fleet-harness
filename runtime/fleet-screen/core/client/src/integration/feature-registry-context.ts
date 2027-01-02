@@ -3,15 +3,9 @@ import type { ServerStore } from "../runtime/server-store.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { createObjectivesClient } from "../../../../features/objectives/client/index.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
-import type { ExpandedSurfaceDescriptor } from "../../../../features/workbench/shared/expanded-surface.js";
-import type { FloatingWidgetDescriptor } from "../../../../features/workbench/shared/floating.js";
 import type { NotificationKindDescriptor } from "../../../../features/execution/shared/notifications.js";
-import type { ArchiveSectionDescriptor } from "../../../../features/execution/shared/archive-surfaces.js";
 import type {
-  ObjectiveCaptionContribution,
   TheaterContribution,
-  CommandBandEntryDescriptor,
-  SidebarFooterEntryDescriptor,
   ComposerTopEntryDescriptor,
   SidebarTopEntryDescriptor,
   StageViewDescriptor,
@@ -22,7 +16,7 @@ import type { ObjectiveKindDescriptor } from "../../../../features/execution/sha
 import type { ClientFeatureDescriptor } from "../../../../features/workbench/shared/feature-surfaces.js";
 import type { ConversationSurfaceDescriptor } from "../../../../features/workbench/shared/conversation-surfaces.js";
 import type { PaneDescriptor } from "../../../../features/workbench/shared/pane.js";
-import type { RailEntryDescriptor, RailPanelDescriptor } from "../../../../features/workbench/shared/rail.js";
+import type { RailEntryDescriptor } from "../../../../features/workbench/shared/rail.js";
 import type { SettingsSectionDescriptor } from "../../../../features/settings/shared/types.js";
 import type { TheaterInboxSectionDescriptor } from "../../../../features/commodore/shared/theater-inbox.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
@@ -51,7 +45,6 @@ export interface FeatureRegistry {
   readonly objectiveRecordKinds: readonly ObjectiveKindDescriptor[];
   readonly settingsSections: readonly SettingsSectionDescriptor[];
   readonly notificationKinds: readonly NotificationKindDescriptor[];
-  readonly railPanels: readonly RailPanelDescriptor[];
   readonly railEntries: readonly ResolvedRailEntry[];
   readonly panes: readonly PaneDescriptor[];
   readonly persistentComponents: readonly PersistentComponentDescriptor[];
@@ -60,22 +53,15 @@ export interface FeatureRegistry {
    * `pluginId` 는 그 대화가 대신하는 Theater Inbox 섹션의 정준 id(`<pluginId>:<id>`)를 맞추는 데 쓴다.
    */
   readonly conversationSurfaces: readonly ResolvedConversationSurface[];
-  readonly floatingWidgets: readonly FloatingWidgetDescriptor[];
-  readonly commandBandEntries: readonly CommandBandEntryDescriptor[];
   readonly sidebarTopEntries: readonly SidebarTopEntryDescriptor[];
   readonly stageViews: readonly StageViewDescriptor[];
-  readonly sidebarFooterEntries: readonly SidebarFooterEntryDescriptor[];
   readonly composerTopEntries: readonly ComposerTopEntryDescriptor[];
-  readonly expandedSurfaces: readonly ExpandedSurfaceDescriptor[];
-  readonly objectiveRecordCaptionContributions: readonly ObjectiveCaptionContribution[];
   /** Theater 머리 표식·머리 아래 줄·동작(우클릭) 메뉴 항목 — id 는 `<pluginId>:<id>` 로 붙어 있다. */
   readonly theaterContributions: readonly TheaterContribution[];
   /** Theater Inbox 의 플러그인 섹션 — id 는 `<pluginId>:<id>` 로 붙어 있다. 호스트의 「Theater 설정」은 여기에 없다. */
   readonly theaterInboxSections: readonly TheaterInboxSectionDescriptor[];
   /** 모든 플러그인의 묶음을 한 원천으로 — id 는 `<pluginId>:<id>` 로 붙어 있다. */
   readonly objectiveRecordClusters: ObjectiveClusterSource;
-  /** 보관함 시트의 플러그인 칸 — id 는 `<pluginId>:<id>` 로 붙어 있다. */
-  readonly archiveSections: readonly ArchiveSectionDescriptor[];
 }
 
 const NO_CLUSTERS: readonly ObjectiveCluster[] = [];
@@ -141,23 +127,16 @@ const UNBOUND_FEATURE_REGISTRY: FeatureRegistry = {
   objectiveRecordKinds: [],
   settingsSections: [],
   notificationKinds: [],
-  railPanels: [],
   railEntries: [],
   panes: [],
   persistentComponents: [],
   conversationSurfaces: [],
-  floatingWidgets: [],
-  commandBandEntries: [],
   sidebarTopEntries: [],
   stageViews: [],
-  sidebarFooterEntries: [],
   composerTopEntries: [],
-  expandedSurfaces: [],
-  objectiveRecordCaptionContributions: [],
   theaterContributions: [],
   theaterInboxSections: [],
   objectiveRecordClusters: EMPTY_CLUSTER_SOURCE,
-  archiveSections: [],
 };
 
 // 호스트 조합 루트(`mount-screen.tsx`)가 완성된 레지스트리를 명시적으로 주입한다.

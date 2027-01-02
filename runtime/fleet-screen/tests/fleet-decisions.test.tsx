@@ -102,7 +102,7 @@ it("finds what another machine holds, and opens a per-machine screen with that m
   Element.prototype.scrollIntoView = () => undefined;
   cleanups.push(() => vi.unstubAllGlobals());
   const { home, lab } = fleet();
-  await render(<ObjectiveSearch state={getServerConsoleState(home.server)} railPanels={[]} plugins={[]} theaterSections={[]} />);
+  await render(<ObjectiveSearch state={getServerConsoleState(home.server)} railPanels={[]} theaterSections={[]} />);
   act(() => openObjectiveSearch());
   const type = async (query: string) => {
     const input = document.querySelector<HTMLInputElement>("#objective-search-input")!;

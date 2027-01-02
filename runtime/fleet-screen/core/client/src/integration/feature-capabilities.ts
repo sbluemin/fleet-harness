@@ -4,10 +4,9 @@ import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/c
 import { setMobileListTheater } from "../chrome/mobile/mobile-store.js";
 import { commodoreSectionLabel, readCommodoreList, selectMobileCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { isKnownTheater, resolveTheaterOwner } from "../../../../features/commodore/client/theater-owner.js";
-import { getViewedCommodoreId, getViewedTheaterId, subscribeViewedTheater } from "./viewed-theater.js";
+import { getViewedCommodoreId, getViewedTheaterId } from "./viewed-theater.js";
 import type { PaneTarget } from "../../../../features/workbench/shared/pane.js";
-import type { ExpandedSurfaceOpenRequest } from "../../../../features/workbench/shared/expanded-surface.js";
-import { conversationTabId, getMobileDestination, requestMobileConversationTab, setMobileDestination, setMobileTool } from "../chrome/mobile/mobile-store.js";
+import { conversationTabId, getMobileDestination, requestMobileConversationTab, setMobileDestination } from "../chrome/mobile/mobile-store.js";
 import { closeMobileObjective, readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
 import { openMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
 import { getT } from "../i18n/index.js";
@@ -19,26 +18,22 @@ import { SETTINGS_PANE_ID } from "../../../../features/settings/client/settings-
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { createClientCapabilities } from "./http-capabilities.js";
 import { openChatFile } from "./chat-file.js";
-import { readObjectiveSummaries } from "./objective-summaries.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getConversationMachine } from "../runtime/conversation-machine.js";
 import { getFleetLead, getFleetMachines } from "../runtime/fleet.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
-import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/models/client/model-roster-store.js";
-import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
-import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
-import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
+import { loadModelRoster, readModelRoster, refreshModelRoster, subscribeModelRoster } from "../../../../features/models/client/model-roster-store.js";
+import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
+import { navigateConsoleRoute } from "./console-location.js";
 import { AgentConversation, AgentDecisionCard } from "../../../../features/execution/client/agent/index.js";
-import { clearObjectiveStatusDetail, setObjectiveStatusDetail } from "../../../../features/execution/client/objective-marks.js";
 import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "./objective-records-sse.js";
-import { closeRailPanel, getRailStoreSnapshot, isRailPanelOpen, openRailPanel, subscribeRailStore } from "../chrome/rail/rail-store.js";
+import { closeRailPanel, getRailStoreSnapshot, openRailPanel, subscribeRailStore } from "../chrome/rail/rail-store.js";
 import { getArenaInsets, subscribeArenaInsets } from "../../../../features/workbench/client/conversation/arena-insets.js";
 import { theaterInboxCapability } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 import { closeConversationSurface, getConversationSurface, openConversationSurface, subscribeConversationSurface, type ConversationSurfaceSelection } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
-import { clearObjectiveRuntime, dismissNotificationsForObjective, focusObjective, getServerConsoleState, machineOfObjective,
-  raiseObjectiveNotification, setObjectiveRuntime, setObjectiveRuntimeHydration } from "./store.js";
+import { focusObjective, getServerConsoleState, machineOfObjective } from "./store.js";
 
 /** 그 폴더를 지금 가진 사령관들 — 같은 폴더를 여러 사령관이 나눌 수 있다. */
 function theaterOwners(theaterId: string) {
@@ -101,10 +96,6 @@ export interface HostCapabilityDependencies {
   readonly railBindings: readonly PaneTargetBinding[] | (() => readonly PaneTargetBinding[]);
 }
 
-function revealRailPanel(entryId: string): void {
-  openRailPanel(entryId);
-}
-
 /** 폰의 루트끼리 이동은 history를 늘리지 않는다(`mobile-history.ts`). 늘리면 뒤로가 같은 화면에 머문다. */
 function navigateMobileRoot(): void {
   navigateConsoleRoute("/objectives", undefined, true);
@@ -131,15 +122,6 @@ function revealMobileConversationTab(binding: PaneTargetBinding | undefined, obj
   return true;
 }
 
-function revealExpandedSurface(request: ExpandedSurfaceOpenRequest): string {
-  const instanceId = openExpandedSurface(request);
-  if (getViewModeSnapshot().effective === "mobile") {
-    setMobileTool({ kind: "surface", instanceId });
-    navigateConsoleRoute("/objectives");
-  }
-  return instanceId;
-}
-
 export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]): PaneTargetPorts {
   return {
     bindings,
@@ -159,9 +141,8 @@ export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]
       }
       return true;
     },
-    openRail: revealRailPanel,
+    openRail: openRailPanel,
     openPane,
-    openExpanded: revealExpandedSurface,
     requestId: () => crypto.randomUUID(),
     showTarget: (target) => {
       // 설정은 레일 페인이 아니라 설정의 문이다 — 팔레트 검색 결과·플러그인의 설정 목표도 같은 문으로 든다.
@@ -172,14 +153,13 @@ export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]
       }
       if (getViewModeSnapshot().effective === "mobile") {
         const owner = bindings.find((binding) => binding.panes.some((pane) => pane.id === target.paneId));
-        if (owner?.panes.find((pane) => pane.id === target.paneId)?.mounts.includes("rail")) {
+        if (owner) {
+          openRailPanel(owner.entry.id);
           if (owner.entry.mobile?.destination) {
-            setMobileTool(null);
-            openRailPanel(owner.entry.id);
             setMobileDestination({ kind: "plugin", entryId: owner.entry.id, ...(target.params ? { params: target.params } : {}) });
             navigateMobileRoot();
-          } else revealRailPanel(owner.entry.id);
-          openPane({ paneId: target.paneId, params: target.params, mount: "rail" });
+          }
+          openPane({ paneId: target.paneId, params: target.params });
           return true;
         }
       }
@@ -208,29 +188,17 @@ export function createHostCapabilities(
   const own = dependencies.server ?? undefined;
   const target = (): ServerStore | null => own ?? getFleetLead();
   const conversationState = () => getServerConsoleState(getConversationMachine());
-  const base = createClientCapabilities(resync, own);
+  const { api, lifecycle, renameObjective } = createClientCapabilities(resync, own);
   const source = dependencies.railBindings;
   const readBindings = (): readonly PaneTargetBinding[] => (typeof source === "function" ? source() : source);
   const land = (target: PaneTarget) => landPaneTarget(target, createHostPaneTargetPorts(readBindings()));
   const capabilities: ConsoleClientCapabilities = {
-    ...base,
+    api,
+    lifecycle,
     objectiveRecords: {
-      ...base.objectiveRecords,
-      // 플러그인의 「이 Objective 으로」는 검색·알림과 같은 이동 요청이다 — 대화 화면이 그 Objective 을 가운데에 세운다.
-      // 확대 도구는 focusObjective이 접어 대화를 드러낸다 — 도구 자체는 같은 자리에 남는다.
+      rename: renameObjective,
+      // 기능의 「이 Objective 으로」는 검색·알림과 같은 이동 요청이다 — 대화 화면이 그 Objective 을 가운데에 세운다.
       focus: (objectiveId) => focusObjective(objectiveId),
-    },
-    notifications: {
-      emit: (notification) => raiseObjectiveNotification(notification),
-      dismiss: (objectiveId) => dismissNotificationsForObjective(objectiveId),
-    },
-    // 실험 설정은 코어 general 설정의 한 항목이다 — 플러그인은 스토어 스냅샷에서 읽고 같은 구독으로 깨어난다.
-    experiments: {
-      read: () => getGlobalSettingsStoreState(target()).state?.experiments ?? null,
-      subscribe: (listener) => subscribeGlobalSettings(listener, target()),
-      update: (next) => setGlobalSettingsField("experiments", next, target()),
-      saving: () => isSavingGlobalSettingsField("experiments", target()),
-      modelOptions: async () => rosterModelOptions(await loadModelRoster("agent", target())),
     },
     // 모델 로스터 — Settings › Model catalog에서 켠 모델. 모든 모델 선택지가 이 캐시 하나를 읽는다.
     models: {
@@ -239,28 +207,10 @@ export function createHostCapabilities(
       subscribe: (listener) => subscribeModelRoster(listener, target()),
       refresh: () => refreshModelRoster(target()),
     },
-    runtime: {
-      set: (objectiveId, runtimeState) => setObjectiveRuntime(objectiveId, runtimeState),
-      clear: (objectiveId) => clearObjectiveRuntime(objectiveId),
-      setHydration: (hydration, error) => setObjectiveRuntimeHydration(hydration, error, target()),
-    },
-    statusDetail: {
-      set: (objectiveId, detail) => setObjectiveStatusDetail(objectiveId, detail, machineOfObjective(objectiveId) ?? target()),
-      clear: (objectiveId) => clearObjectiveStatusDetail(objectiveId, machineOfObjective(objectiveId) ?? target()),
-    },
     consoleState: {
-      getTheaters: () => readCommodoreList(target()).flatMap((owner) => owner.theaters.filter((theater) => theater.status === "available").map((theater) => ({ id: theater.theaterId, label: theater.label }))),
-      getObjectiveRecords: () => readObjectiveSummaries(undefined, target()),
-      getActiveTheaterId: getViewedTheaterId,
-      getViewedTheaterId,
       getViewedCommodoreId,
       viewTheater: viewTheaterInbox,
       getActiveObjectiveId: () => conversationState().activeObjectiveId,
-      getConnection: () => getServerConsoleState(target()).connection,
-      getObjectiveRuntimeHydration: () => getServerConsoleState(target()).objectiveRecordRuntimeHydration,
-      getSelectedObjectiveId: () => conversationState().selectedObjectiveId,
-      setActiveTheater: viewTheaterInbox,
-      subscribe: subscribeViewedTheater,
       // 확정 인셋은 아레나 스토어에서, 레일을 끄는 동안의 차이는 레일 스토어에서 — 캔버스가 --arena-right 를 따라가는 것과 같은 셈.
       getMapInsets: () => {
         const settled = getArenaInsets();
@@ -275,37 +225,10 @@ export function createHostCapabilities(
     },
     navigate: {
       openFile: async (request, gesture) => {
-        const binding = readBindings().find((item) => item.entry.handles?.openFile);
-        const handler = binding?.entry.handles?.openFile;
         if (request.theaterId && !request.objectiveId && !isKnownTheater(request.theaterId)) return { ok: false, reason: "not_found" };
-        if (!handler || !request.theaterId) {
-          if (!request.theaterId && request.pathKind !== "absolute") return { ok: false, reason: "not_found" };
-          return openChatFile(request, gesture, target(), getScreenSlots()?.shell);
-        }
-        const found = await handler(request, capabilities);
-        if ("ok" in found) {
-          if (found.ok) capabilities.rail.open(binding!.entry.id);
-          return found;
-        }
-        return land({ ...found, theaterId: request.theaterId, params: {
-          theaterId: request.theaterId, ...(request.objectiveId ? { objectiveId: request.objectiveId } : {}), ...(request.objectiveId || !request.commodoreId ? {} : { commodoreId: request.commodoreId }), path: request.path, pathKind: request.pathKind,
-          ...(request.line === undefined ? {} : { line: String(request.line) }),
-          ...(request.column === undefined ? {} : { column: String(request.column) }),
-          ...found.params,
-        } });
+        if (!request.theaterId && request.pathKind !== "absolute") return { ok: false, reason: "not_found" };
+        return openChatFile(request, gesture, target(), getScreenSlots()?.shell);
       },
-    },
-    navigation: {
-      getSearchParam: (key) => new URLSearchParams(window.location.search).get(key),
-      setSearchParams: (next, options) => applySearchParams(next, options?.replace === true),
-      // popstate만으로는 앱 내부 navigate를 못 듣는다 — 코어가 자기 이동도 알린다.
-      subscribe: (listener) => subscribeConsoleLocation(listener),
-    },
-    surfaces: {
-      open: (request) => (revealMobileConversationTab(readBindings().find((binding) => binding.entry.surfaceId === request.surfaceId), null) ? "" : revealExpandedSurface(request)),
-      close: (instanceId) => closeExpandedSurface(instanceId),
-      closeSurface: (surfaceId) => closeExpandedSurfacesOf(surfaceId),
-      isOpen: (surfaceId) => isExpandedSurfaceShown(surfaceId),
     },
     rail: {
       open: (panelId, params) => {
@@ -313,14 +236,13 @@ export function createHostCapabilities(
         if (params?.objectiveId && revealMobileConversationTab(binding, params.objectiveId)) return;
         const primary = binding?.panes.find((pane) => pane.role === "primary");
         if (params && primary) land({ paneId: primary.id, params });
-        else revealRailPanel(panelId);
+        else openRailPanel(panelId);
       },
       close: (panelId) => {
         const destination = getMobileDestination();
         if (getViewModeSnapshot().effective === "mobile" && destination.kind === "plugin" && destination.entryId === panelId) setMobileDestination({ kind: "home" });
         closeRailPanel(panelId);
       },
-      isOpen: (panelId) => isRailPanelOpen(panelId),
     },
     consoleEvents: {
       subscribe: (channel, onEvent) => subscribeLiveConsoleChannel(channel, onEvent),
@@ -347,7 +269,6 @@ export function createHostCapabilities(
       // 대화 중심 화면의 셸이 conversation-slots에 지금 선 대화의 주인을 싣는다.
       subjectObjectiveId: () => getConversationSubject()?.id ?? null,
     },
-    composer: {},
   };
   return capabilities;
 }

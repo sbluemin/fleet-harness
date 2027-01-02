@@ -1,53 +1,17 @@
 import type { ClientNavigateCapability } from "../../workbench/shared/navigation.js";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { ClientComposerCapability } from "./composer-ports.js";
-import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
-import type { ClientRailCapability } from "../../workbench/shared/navigation-ports.js";
 import type { ClientMobileObjectiveCapability } from "../../workbench/shared/mobile.js";
-import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientNotificationsCapability } from "./notification-ports.js";
-import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 
 export type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState };
 
-export interface LaunchContext {
-  readonly theaterId: string;
-  /** 섹션에서 연 세션은 그 사령관의 UUID. 없으면 Theater 에서 소유자를 해석한다. */
-  readonly commodoreId?: string;
-  readonly kind: ObjectiveLaunchKind;
-  readonly geometry: ObjectiveGeometry;
-  readonly objectiveRecords: ClientObjectiveRecordsCapability;
-  readonly variant?: Readonly<Record<string, string>>;
-}
-
-
-export interface ClientObjectiveRuntimeCapability {
-  set(objectiveId: string, state: ObjectiveRuntimeState): void;
-  clear(objectiveId: string): void;
-  /**
-   * 이 플러그인이 소유한 Objective들의 런타임 축을 신뢰할 수 있는지 보고한다. `degraded`는
-   * 상태를 모른다는 뜻이지 유휴라는 뜻이 아니므로, 호스트는 이 구간에서 활동을 추정하지 않는다.
-   */
-  setHydration(state: ObjectiveRuntimeHydration, error?: string): void;
-}
-
-
-export interface ClientObjectiveStatusDetailCapability {
-  set(objectiveId: string, detail: string): void;
-  clear(objectiveId: string): void;
-}
-
-
 export interface ClientObjectiveRecordsCapability {
   rename(objectiveId: string, title: string): Promise<ObjectiveRecord>;
-  /** 그 Objective 으로 간다 — 활성으로 세우고, 접혀 있으면 펴고, 키보드 초점을 준다. 어느 모드에서든 호스트가 자리를 정한다.
-   * 이동은 코어가 확장 표면을 정리한다 — 플러그인은 자기 표면을 따로 닫지 않는다.
-   * `snap: "full"` 은 Cruise 화면에서 Snap 전체 칸으로 앉힌다 — 스냅할 수 없는 모드·화면에서는 같은 일반 이동으로 폴백한다. */
-  focus(objectiveId: string, options?: { readonly snap?: "full" }): void;
+  /** 그 Objective 으로 간다 — 활성으로 세우고, 접혀 있으면 펴고, 키보드 초점을 준다. */
+  focus(objectiveId: string): void;
 }
 
 
@@ -73,90 +37,15 @@ export interface ObjectiveKindDescriptor {
   readonly pluginId: string | null;
   readonly type: string;
   readonly title: LocalizedText;
-  readonly subtitle?: (objectiveRecord: ObjectiveRecord) => string | undefined;
   readonly render?: (context: ObjectiveRenderContext) => ReactNode;
-  /**
-   * Fills the caption band's action shelf, left of the host's own menu and window controls.
-   * The band stays host-owned exactly as it does for a companion panel's `caption`: the host
-   * places the shelf, and paints the surface. Build the buttons with
-   * `Workspace caption-actions` so one band cannot carry two grammars.
-   *
-   * A conversation header splits that shelf into two capsules and reads `captionToolsLead` when
-   * set: it stands at the front of the tool capsule and is not collapsed into the overflow menu.
-   * Omit it and the host keeps the whole shelf in `captionActions`.
-   */
+  /** 대화 머리 줄 오른쪽에 서는 표식과 동작. 그릴 것이 없으면 null 이다. */
   readonly captionActions?: (context: ObjectiveRenderContext) => ReactNode;
-  /** Conversation header only — the leading tool-capsule button (the session browser). Never overflow-collapsed. */
-  readonly captionToolsLead?: (context: ObjectiveRenderContext) => ReactNode;
-  /**
-   * Small marks the host shows on this Objective's sidebar chip, after its name — the standing
-   * facts about this Objective worth reading in a list (a capability it has been granted, say),
-   * never activity, which the host's own beacon already owns. Return nothing when there is
-   * nothing to mark. Each mark is a 12px glyph the host tints; give it a `title`.
-   */
-  readonly objectiveRecordMarks?: (context: ObjectiveMenuContext) => ReactNode;
-  readonly companions?: readonly CompanionPanelDescriptor[];
-  readonly canOpenCompanions?: (context: ObjectiveCompanionAvailabilityContext) => boolean | Promise<boolean>;
 }
 
 
-export interface ObjectiveCompanionAvailabilityContext {
-  readonly api: ClientApiCapability;
-  readonly objectiveRecord: ObjectiveRecord;
-}
-
-
-export interface CompanionPanelShortcut {
-  /** Physical KeyboardEvent.code; the host always combines it with Alt. */
-  readonly code: string;
-  /** Key label shown in the host shortcut help, e.g. "A". */
-  readonly label: string;
-  /** Sibling companion panel ids closed together with this one; the target is always included. Opening reveals the target and leaves every other panel at its own default visibility, matching what a panel's own open control does. */
-  readonly clusterIds?: readonly string[];
-}
-
-
-export interface CompanionPanelDescriptor {
-  readonly id: string;
-  readonly title: LocalizedText;
-  readonly hideCaption?: boolean;
-  readonly defaultHidden?: boolean;
-  readonly shortcut?: CompanionPanelShortcut;
-  /**
-   * Omitted means always available. An unavailable panel is not rendered, carries no keyboard shortcut,
-   * and is absent from shortcut help, while the host still reports its id through `hiddenCompanionPanelIds`
-   * so plugin-side visibility checks stay correct.
-   */
-  readonly available?: (objectiveRecord: ObjectiveRecord) => boolean;
-  /**
-   * Fills the caption band. The band itself stays host-owned — its geometry, surface, rim, and the frame's
-   * top corners — exactly as the body slot is host-owned and plugin-filled; omitted renders the host's
-   * dot and localized title. Ignored when `hideCaption` is set, which leaves the frame headless.
-   */
-  readonly caption?: (context: ObjectiveRenderContext) => unknown;
-  readonly render: (context: ObjectiveRenderContext) => unknown;
-}
-
-
-export interface ObjectiveContext {
+export interface ObjectiveRenderContext {
   readonly objectiveId: string;
-  readonly theaterId: string;
-  readonly pluginId: string | null;
-  readonly type: string;
-}
-
-
-/** What an Objective mark knows: the Objective as the host sees it, the UI language, and how to close the surface around it. */
-export interface ObjectiveMenuContext {
-  readonly objectiveRecord: ObjectiveRecord;
-  readonly language: "en" | "ko";
-  readonly onClose: () => void;
-}
-
-
-export interface ObjectiveRenderContext extends ObjectiveContext {
   readonly navigate: ClientNavigateCapability;
-  readonly rail: ClientRailCapability;
   readonly active: boolean;
   /**
    * Requests DOM keyboard focus for the current Objective's primary body.
@@ -165,19 +54,8 @@ export interface ObjectiveRenderContext extends ObjectiveContext {
    * Plugins cannot increment this host-owned value themselves.
    */
   readonly keyboardFocusRequestId?: number;
-  readonly geometry: ObjectiveGeometry;
   readonly objectiveRecord: ObjectiveRecord;
-  readonly zoom: number;
-  readonly theme: ConsoleTheme;
   readonly language?: "en" | "ko";
-  readonly api: ClientApiCapability;
-  readonly lifecycle: ClientLifecycleCapability;
-  readonly notifications: ClientNotificationsCapability;
-  readonly objectiveRecords: ClientObjectiveRecordsCapability;
-  readonly preferences: ClientPreferencesCapability;
-  readonly runtime: ClientObjectiveRuntimeCapability;
-  readonly statusDetail: ClientObjectiveStatusDetailCapability;
-  readonly composer: ClientComposerCapability;
   /**
    * 호스트가 이 Objective에 대해 해소한 런타임 축. `null`은 권위 스냅샷 도착 전이거나 축이
    * degraded라는 뜻이며, live/dormant 추정값이 아니다 — 패널 본문이 자기 진행 상태를 별도로
@@ -190,21 +68,6 @@ export interface ObjectiveRenderContext extends ObjectiveContext {
    * body: the plugin must not hold a dedicated HTTP stream for it.
    */
   readonly bodyLive?: boolean;
-  readonly onActivate: () => void;
-  readonly onClose: () => void;
-  readonly onGeometryChange: (geometry: ObjectiveGeometry) => void;
-  /** Requests host-owned companion panels without exposing the host layout to plugins. */
-  readonly onRequestCompanions?: (open: boolean) => void;
-  readonly companionsOpen?: boolean;
-  /** Host-owned effective companion visibility; `undefined` denotes a host without per-panel visibility support. */
-  readonly hiddenCompanionPanelIds?: readonly string[];
-  /** Requests a volatile host-owned visibility override for one companion panel. */
-  readonly onSetCompanionPanelVisible?: (companionPanelId: string, visible: boolean) => void;
-  /**
-   * Companion panels this host offers for the Objective. `undefined` offers every panel the plugin declares; a host
-   * that offers only some lists them, and the plugin does not raise an entry (such as a caption button) for the rest.
-   */
-  readonly companionPanelIds?: readonly string[];
   /** 모바일 Objective 화면에서만 호스트가 건네는 창구 — ⋮ 메뉴와 확인 시트를 호스트 문법으로 연다. */
   readonly mobileObjective?: ClientMobileObjectiveCapability;
 }

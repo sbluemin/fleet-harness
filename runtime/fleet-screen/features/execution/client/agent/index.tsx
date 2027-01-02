@@ -8,7 +8,7 @@ import "@fleet-console/font-picker/styles.css";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "@fleet-console/ui/caption-actions";
 import { defineNotificationKind } from "../notifications.js";
 import type { ClientFeatureDescriptor } from "../../../workbench/shared/feature-surfaces.js";
-import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
+import type { ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
 import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
 import { subscribeLiveConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
@@ -17,7 +17,6 @@ import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse }
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
 import { clearObjectiveMarks, pruneObjectiveMarks } from "../objective-marks.js";
 import "./agent-cli.css";
-import { BROWSER_COMPANION_ID } from "./browser-companion.js";
 import { ChatFileDialog } from "./chat-file-dialog.js";
 import { useObjectiveLinks } from "./objective-links.js";
 import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
@@ -36,17 +35,9 @@ import { getAgentState, removeSession, subscribe as subscribeAgentState } from "
 export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   ...AGENT_OBJECTIVE_KIND,
   title: (locale) => getT(locale)("terminal.kind.agent"),
-  subtitle: () => "Claude Code",
   render: (context) => <AgentObjectiveView context={context} />,
   // 플릿 브라우저의 직접 여는 문은 대화 머리가 아니라 왼쪽 사이드바의 찾기 왼쪽 버튼이다(시안 3 1단계).
   captionActions: (context) => <AgentCaptionActions context={context} />,
-  // 켜진 스위치는 사이드바 칩에도 마크로 선다 — 목록에서 "이 세션은 콘솔을 잡고 있다"가 읽히게.
-  objectiveRecordMarks: (context) => <AgentObjectiveMarks context={context} />,
-  canOpenCompanions: () => true,
-  companions: [
-    // 플릿 브라우저 — 표면(독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 대화 링크 카드의 브라우저 연결만 맡고 Console 에는 그릴 것이 없다.
-    { id: BROWSER_COMPANION_ID, title: (locale) => getT(locale)("terminal.companion.browser"), defaultHidden: true, render: () => null },
-  ],
 });
 
 export const agentAttentionNotification = defineNotificationKind({
@@ -264,18 +255,6 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
       {links.card}
       {links.fileFeedback && <ChatFileDialog feedback={links.fileFeedback} language={context.language} dismiss={links.dismissFile} />}
     </MarkdownLinkBoundary>
-  );
-}
-
-/** 사용 배지는 캡션과 같은 수명을 공유한다. */
-function AgentObjectiveMarks({ context }: { readonly context: ObjectiveMenuContext }) {
-  const t = getT(context.language);
-  const using = useObjectiveUse(context.objectiveRecord.id);
-  return (
-    <span className="agent-objective-marks">
-      <ObjectiveUseBadge active={using.computer} kind="computer" label={t("terminal.experiments.computerUse")} />
-      <ObjectiveUseBadge active={using.browser} kind="browser" label={t("terminal.browser.agentUsing")} />
-    </span>
   );
 }
 

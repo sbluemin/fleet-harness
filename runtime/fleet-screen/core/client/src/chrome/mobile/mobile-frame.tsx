@@ -41,7 +41,7 @@ import {
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
-import { taskforceMemberReturn, consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
+import { taskforceMemberReturn, consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
 import "../../styles/mobile.css";
 import "./mobile-transition.css";
 
@@ -164,10 +164,8 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     closeMobileObjective(false);
   }, [commodoresLoaded, destination, selectedCommodoreId]);
 
-  // 목적지로 선언된 레일 엔트리를 스토어에 알린다 — 그 id를 연 요청(플러그인의 rail.open 등)은 시트가 아니라 화면이 된다.
   const shownDestinations = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
   const destinationIds = useMemo(() => new Set(shownDestinations.map((binding) => binding.entry.id)), [shownDestinations]);
-  registerMobileDestinationEntries(destinationIds);
   // 보고 있던 목적지가 `shown`에서 거둬지면(실험 기능을 끔·Theater 전환) 막다른 길이 되지 않게 홈으로 돌려보낸다.
   useEffect(() => {
     if (destination.kind !== "plugin") return;

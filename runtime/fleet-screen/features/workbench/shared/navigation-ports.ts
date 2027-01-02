@@ -1,4 +1,3 @@
-import type { ExpandedSurfaceOpenRequest } from "./expanded-surface.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export interface ClientConsoleEventsCapability {
@@ -24,36 +23,4 @@ export interface ClientRailCapability {
   open(panelId: string, params?: Readonly<Record<string, string>>): void;
   /** 지정한 패널이 현재 활성 상태일 때만 닫는다. */
   close(panelId: string): void;
-  /** 지정한 패널이 현재 보이는 자리(레일 슬롯이나 대화 도구 칸)에 서 있는가. 다른 칸이 펼쳐 가린 도구 칸은 열린 것으로 치지 않는다. */
-  isOpen(panelId: string): boolean;
-}
-
-
-/**
- * 주소 표시줄의 쿼리 문자열 중 플러그인 몫.
- *
- * 라우터 자체를 넘기지 않는다 — 경로는 코어 화면의 것이고, 플러그인이 그것을 옮기면
- * 콘솔이 어디 있는지를 플러그인이 정하게 된다. 쿼리 파라미터만 읽고 쓴다.
- */
-export interface ClientNavigationCapability {
-  getSearchParam(key: string): string | null;
-  /** `null` 값은 그 파라미터를 지운다. `replace`는 뒤로가기 기록을 남기지 않는다. */
-  setSearchParams(next: Readonly<Record<string, string | null>>, options?: { readonly replace?: boolean }): void;
-  subscribe(listener: () => void): () => void;
-}
-
-
-export interface ClientExpandedSurfacesCapability {
-  /** 표면을 연다. 이미 열려 있으면 기본적으로 그 슬롯을 재사용한다. 인스턴스 id를 돌려준다. */
-  open(request: ExpandedSurfaceOpenRequest): string;
-  /** 슬롯 하나를 닫는다. `open`이 돌려준 **인스턴스** id를 넘길 것 — 표면 id가 아니다. */
-  close(instanceId: string): void;
-  /**
-   * 이 표면의 슬롯을 전부 닫는다. 플러그인은 대개 자기 인스턴스 id를 들고 있지 않고
-   * "내 표면을 닫는다"만 원하므로, 표면 id로 닫는 길을 따로 둔다 — 표면 id를 `close`에
-   * 넘기면 일치하는 인스턴스가 없어 조용히 아무 일도 일어나지 않는다.
-   */
-  closeSurface(surfaceId: string): void;
-  /** 이 표면이 지금 보이는 슬롯을 차지하고 있는지. 대화 도구 칸에서 다른 칸이 펼쳐 가린 칸은 열린 것으로 치지 않는다(그때 `open`은 펼침을 접고 그 칸을 드러낸다). */
-  isOpen(surfaceId: string): boolean;
 }

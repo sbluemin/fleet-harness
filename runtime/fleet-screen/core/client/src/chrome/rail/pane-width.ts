@@ -54,12 +54,9 @@ export const PANE_WIDTH_CLASS_PX: Readonly<Record<PaneWidthClass, number>> = {
  */
 export const PANE_CONTAINER_INSET_ALLOWANCE = 12;
 
-/** 페인이 선언한 폭 — 픽셀이 먼저고, 없으면 등급, 그것도 없으면 호스트 기본값. */
-export function resolvePaneDefaultWidth(pane: Pick<PaneDescriptor, "defaultWidth" | "widthClass"> | null | undefined): number {
-  if (pane === null || pane === undefined) return DEFAULT_PANEL_WIDTH;
-  if (pane.defaultWidth !== undefined && Number.isFinite(pane.defaultWidth)) return Math.round(pane.defaultWidth);
-  if (pane.widthClass !== undefined) return PANE_WIDTH_CLASS_PX[pane.widthClass];
-  return DEFAULT_PANEL_WIDTH;
+/** 페인이 선언한 등급의 폭. 말하지 않았으면 호스트 기본값이다. */
+export function resolvePaneDefaultWidth(pane: Pick<PaneDescriptor, "widthClass"> | null | undefined): number {
+  return pane?.widthClass === undefined ? DEFAULT_PANEL_WIDTH : PANE_WIDTH_CLASS_PX[pane.widthClass];
 }
 
 /* ── 외곽 폭 하나 ──────────────────────────────────────────────────────────── */

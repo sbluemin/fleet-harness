@@ -3,10 +3,9 @@ import { publishConversationClusters, publishConversationSubject } from "../../.
 import { useObjectiveClusters } from "../../../../../features/objectives/client/objective-clusters.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 
 import { useT } from "../../i18n/index.js";
-import { selectNestedBody, setActiveObjective } from "../../integration/store.js";
+import { setActiveObjective } from "../../integration/store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import type { ObjectiveRecord } from "../../integration/types.js";
 import { useFleetLead } from "../../runtime/fleet.js";
@@ -20,11 +19,9 @@ import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
 import { MobileTabPager, type PrimaryTabIndex } from "./mobile-tab-pager.js";
 import { MobileMoreSplitRail, MobileTools } from "./mobile-tools.js";
-import { getMobileDestination, setMobileDestination, setMobileMoreSelection, setMobileTool, useMobileDestination, useMobileTool, type MobileDestination } from "./mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileMoreSelection, useMobileDestination, type MobileDestination } from "./mobile-store.js";
 import { openMobileConversation, openMobileDrawer, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState, useConsoleStateOf } from "../../hooks/use-store.js";
-import { useRailEntries } from "../pane/pane-registry.js";
-import { featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, useMobileDestinationBindings } from "./mobile-destinations.js";
 import { MobileArchiveScreen } from "./mobile-archive-screen.js";
 import { MobileAdmiralScreen, openMobileAdmiral } from "./mobile-admiral-screen.js";
 import { MobileSearchScreen } from "./mobile-search-screen.js";
@@ -64,14 +61,12 @@ function detailIdentity(dest: MobileDestination): string | null {
  *
  * 화면의 틀은 함대의 대표가 가지고, 대화 자리만 그 대화가 사는 머신으로 감싼다.
  */
-export function MobileShell({ theme, language, onCloseObjective }: {
-  readonly theme: ConsoleTheme;
+export function MobileShell({ language, onCloseObjective }: {
   readonly language: "en" | "ko";
   readonly onCloseObjective: (objectiveId: string) => void;
 }) {
   const t = useT();
   const capabilities = useHostCapabilities();
-  const activeTool = useMobileTool();
   const destination = useMobileDestination();
   const lead = useFleetLead();
   const leadState = useConsoleStateOf(lead);
@@ -136,9 +131,6 @@ export function MobileShell({ theme, language, onCloseObjective }: {
     onCloseObjective(objectiveId);
   };
   closeObjectiveRef.current = closeObjective;
-  const handleActivateSelected = useCallback(() => {
-    if (openObjectiveId) setActiveObjective(openObjectiveId);
-  }, [openObjectiveId]);
   const handleCloseSelected = useCallback(() => {
     if (openObjectiveId) closeObjectiveRef.current(openObjectiveId);
   }, [openObjectiveId]);
@@ -158,36 +150,17 @@ export function MobileShell({ theme, language, onCloseObjective }: {
   const commodorePage = destination.kind === "plugin" && destination.entryId === "commodore";
   const admiralPage = destination.kind === "admiral";
   const taskforcePage = destination.kind === "taskforce";
-  const bindings = useRailEntries();
-  const shownDestinations = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
-  const featuredDestination = featuredDestinationBinding(shownDestinations);
-  const moreDestinationIds = useMemo(
-    () => new Set(
-      shownDestinations
-        .filter((binding) => binding !== featuredDestination && isChipDestination(binding))
-        .map((binding) => binding.entry.id),
-    ),
-    [featuredDestination, shownDestinations],
-  );
   const isSplit = useContext(MobileFoldWidth) !== null;
-  const showNav = isSplit ? true : (!activeTool && (destination.kind === "home" || destination.kind === "plugins" || commodorePage || admiralPage));
+  const showNav = isSplit || destination.kind === "home" || destination.kind === "plugins" || commodorePage || admiralPage;
   const conversation = commodorePage || admiralPage || (destination.kind === "home" && selectedObjective !== null) || (isSplit && taskforcePage);
   const split = isSplit;
   const owner = destination.kind === "plugin" ? destination.params?.commodoreId : selectedObjective?.commodoreId;
-  const isNonMenuPluginDetail = destination.kind === "plugin"
-    && destination.entryId !== "commodore"
-    && !moreDestinationIds.has(destination.entryId);
+  const isPluginDetail = destination.kind === "plugin" && destination.entryId !== "commodore";
 
-  // 2분할에서는 확인 필요·보관함·지휘판·검색·더보기 메뉴에 노출되는 플러그인 목적지만 더보기 탭 우측 임베드 화면으로 승격해
-  // 좌측 메뉴 강조와 하단 3탭 고정을 일관되게 유지한다. 미시작 목표 등 비메뉴 목적지는 params와 함께 우측 상세 층에 보존한다.
+  // 2분할에서는 확인 필요·보관함·지휘판·검색을 더보기 탭 우측 임베드 화면으로 승격해
+  // 좌측 메뉴 강조와 하단 3탭 고정을 일관되게 유지한다. 미시작 목표는 params와 함께 우측 상세 층에 보존한다.
   useEffect(() => {
     if (!isSplit) return;
-    if (activeTool?.kind === "rail") {
-      setMobileMoreSelection(`rail:${activeTool.id}`);
-      setMobileTool(null);
-      setMobileDestination({ kind: "plugins" });
-      return;
-    }
     if (destination.kind === "attention") {
       setMobileMoreSelection("core:attention");
       setMobileDestination({ kind: "plugins" });
@@ -200,24 +173,17 @@ export function MobileShell({ theme, language, onCloseObjective }: {
     } else if (destination.kind === "search") {
       setMobileMoreSelection(destination.scope === "archive" ? "core:search:archive" : "core:search");
       setMobileDestination({ kind: "plugins" });
-    } else if (destination.kind === "plugin" && destination.entryId !== "commodore" && moreDestinationIds.has(destination.entryId)) {
-      setMobileMoreSelection(`dest:${destination.entryId}`);
-      setMobileDestination({ kind: "plugins" });
     }
-  }, [activeTool, destination, isSplit, moreDestinationIds]);
+  }, [destination, isSplit]);
 
   // ── Primary 3-tab index & keep-mounted neighbor state ───────────────────
   const infoOpen = destination.kind === "info" && selectedObjective !== null;
-  const currentDetailKey = isSplit && !isNonMenuPluginDetail ? null : detailIdentity(destination);
-  const currentDetailDepth = isSplit && !isNonMenuPluginDetail ? 0 : detailDepth(destination);
+  const currentDetailKey = isSplit && !isPluginDetail ? null : detailIdentity(destination);
+  const currentDetailDepth = isSplit && !isPluginDetail ? 0 : detailDepth(destination);
 
   const livePrimaryTab: PrimaryTabIndex | null = showNav
-    ? (destination.kind === "plugins" ? 2 : conversation || infoOpen || (isSplit && isNonMenuPluginDetail) ? 1 : 0)
-    : infoOpen
-      ? 1
-      : activeTool !== null && destination.kind === "plugins"
-        ? 2
-        : null;
+    ? (destination.kind === "plugins" ? 2 : conversation || infoOpen || (isSplit && isPluginDetail) ? 1 : 0)
+    : infoOpen ? 1 : null;
 
   const lastPrimaryTabRef = useRef<PrimaryTabIndex>(livePrimaryTab ?? 0);
   if (livePrimaryTab !== null) lastPrimaryTabRef.current = livePrimaryTab;
@@ -275,7 +241,7 @@ export function MobileShell({ theme, language, onCloseObjective }: {
     : destination.kind === "command-board" ? <MobileCommandBoardScreen commodoreId={destination.commodoreId ?? null} />
     : destination.kind === "archive" ? <MobileArchiveScreen />
     : destination.kind === "search" ? <MobileSearchScreen key={destination.scope ?? "all"} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />
-    : destination.kind === "plugin" ? <MobilePluginScreen key={destination.entryId} entryId={destination.entryId} theme={theme} language={language} />
+    : destination.kind === "plugin" ? <MobilePluginScreen key={destination.entryId} entryId={destination.entryId} language={language} />
     : null;
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -445,7 +411,7 @@ export function MobileShell({ theme, language, onCloseObjective }: {
   // ── Build the 3 primary tab panes ───────────────────────────────────────
   const homePane = showHome ? <MobileHome /> : <MobileEmptyHome />;
 
-  const otherPluginMounted = (destination.kind === "plugin" && destination.entryId !== "commodore") || activeTool !== null;
+  const otherPluginMounted = isPluginDetail;
   // 다른 머신의 사령관이면 그 머신을 찾은 뒤에 세운다. 먼저 세우면 대표에서 없는 사령관을 읽는다.
   const hasCommodoreTarget = commodoreTargetId !== null && !conversationWaiting;
   const mountCommodoreTab = !otherPluginMounted && hasCommodoreTarget && (
@@ -460,13 +426,11 @@ export function MobileShell({ theme, language, onCloseObjective }: {
         <MobileSessionView
           key={selectedObjective.id}
           objectiveRecord={selectedObjective}
-          theme={theme}
           language={language}
           active={activeObjectiveId === selectedObjective.id && activeTab === 1 && currentDetailKey === null}
           runtimeState={pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, selectedObjective.id)}
-          onActivate={handleActivateSelected}
           onClose={handleCloseSelected}
-          bodyObjective={bodyNode ? { objectiveRecord: bodyNode, runtimeState: pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, bodyNode.id), onClose: () => selectNestedBody(selectedObjective.id, null) } : null}
+          bodyObjective={bodyNode ? { objectiveRecord: bodyNode, runtimeState: pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, bodyNode.id) } : null}
           covered={infoOpen}
         />
       </div>
@@ -481,7 +445,6 @@ export function MobileShell({ theme, language, onCloseObjective }: {
     // 태스크포스 뒤에 남은 대화 탭은 레일을 열어 현재 목적지를 덮어쓰면 안 된다.
     <MobilePluginScreen
       entryId="commodore"
-      theme={theme}
       language={language}
       active={commodorePage}
       passive
@@ -511,17 +474,16 @@ export function MobileShell({ theme, language, onCloseObjective }: {
     </div>
   );
 
-  const mountMoreTab = activeTab === 2 || visitedTabs.has(2) || dragNeighborTab === 2 || activeTool !== null;
+  const mountMoreTab = activeTab === 2 || visitedTabs.has(2) || dragNeighborTab === 2;
   const detailActive = currentDetailKey !== null;
   const morePane = mountMoreTab ? (
     <MobileTools
-      theme={theme}
       language={language}
       active={activeTab === 2 && !detailActive}
     />
   ) : null;
 
-  const swipeBlocked = detailActive || infoOpen || activeTool !== null || isSplit;
+  const swipeBlocked = detailActive || infoOpen || isSplit;
   const hideNavFade = showNav && (isSplit || (activeTab === 1 && (admiralPage || selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
 
   return (

@@ -22,7 +22,6 @@ export interface ShortcutCommand {
   readonly group: ShortcutCommandGroup;
   readonly descriptionKey: CoreMessageKey;
   readonly defaults: readonly string[];
-  readonly railEntryId?: string;
 }
 
 export const CORE_SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
@@ -34,18 +33,6 @@ export const CORE_SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
 ];
 
 const CORE_COMMANDS_BY_ID = new Map(CORE_SHORTCUT_COMMANDS.map((command) => [command.id, command]));
-
-/**
- * companion 패널의 명령 id — 소유자와 패널 id가 함께 자리를 정한다. 소유자 null은 Console 코어가
- * 직접 소유한 목표 종류(Agent)라 `console`로 적는다.
- */
-export function companionShortcutCommandId(pluginId: string | null, companionId: string): string {
-  return `companion:${pluginId ?? "console"}:${companionId}`;
-}
-
-export function companionDefaultChord(code: string): string {
-  return `Alt+${code}`;
-}
 
 // ─── 저장값(사용자 재배정) 스토어 ─────────────────────────────────────────────
 

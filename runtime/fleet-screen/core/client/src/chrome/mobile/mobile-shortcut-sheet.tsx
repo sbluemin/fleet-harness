@@ -1,13 +1,7 @@
-import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
-import type { ReactNode } from "react";
 
-import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import { useRailEntries } from "../pane/pane-registry.js";
-import { useMobileAttentionRows } from "./mobile-attention.js";
-import { featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, renderEntryIcon, useMobileDestinationBindings, useMobileDestinationTrailing } from "./mobile-destinations.js";
-import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
+import { MobileIcon } from "./mobile-icons.js";
 import { setCommodoreMobileTab } from "../../../../../features/commodore/client/commodore-state.js";
 import { MachineChip } from "../components/machine-chip.js";
 import { openMobileHomeCommodore } from "./mobile-consoles.js";
@@ -51,41 +45,16 @@ export function openMobileHome(): void {
   setMobileDestination({ kind: "home" });
 }
 
-interface ShortcutRow {
-  readonly key: string;
-  readonly icon: { readonly name: MobileIconName } | { readonly node: ReactNode };
-  readonly label: string;
-  /** 플러그인이 올린 오른쪽 값(상태 낱말) — 있으면 건수 자리를 이것이 쓴다. */
-  readonly trailing?: { readonly text: string; readonly tone?: string } | null;
-  readonly count: number;
-  readonly run: () => void;
-}
-
 /** 왼쪽 탐색 서랍은 실제 사령관 명부와 현재 사용 가능한 목적지를 쓴다. 시트 호스트가 초점과 뒤로를 소유한다. */
 export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
   const locale = useConsoleLocale();
   const admiralT = getAdmiralT(locale === "ko" ? "ko" : "en");
   const admiralSnap = useAdmiralSettled();
-  const attention = useMobileAttentionRows();
   // 데스크톱 사이드바와 같은 순서로, 함대의 모든 사령관을 보인다.
   const { faces } = useMobileRoster();
   const commodores = faces.filter((face) => face.kind === "commodore");
   const taskforces = faces.flatMap((face) => face.kind === "taskforce" ? [face.taskforce] : []);
-  const bindings = useRailEntries();
-  const shown = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
-  const trailing = useMobileDestinationTrailing(bindings, mobileHomeCommodoreId());
-
-  const featured = featuredDestinationBinding(shown);
-  const rows: ShortcutRow[] = shown.filter((binding) => binding !== featured && isChipDestination(binding)).map((binding): ShortcutRow => ({
-    key: binding.entry.id,
-    icon: { node: renderEntryIcon(binding.entry.mobile?.icon ?? binding.entry.icon) },
-    label: resolveLocalizedText(binding.entry.mobile?.destination?.label ?? binding.entry.title, locale),
-    trailing: trailing.get(binding.entry.id) ?? null,
-    count: attention.filter((row) => row.kind === "plugin" && row.entryId === binding.entry.id).length,
-    run: () => openMobilePluginDestination(binding.entry.id, getViewedTheaterId(), getViewedCommodoreId()),
-  }));
-  rows.push({ key: "archive", icon: { name: "archive" }, label: t("mobile.home.archive"), count: 0, run: () => setMobileDestination({ kind: "archive" }) });
   // 함대가 둘 이상이면 이름 단추의 시트에 있다.
   const { fleets } = useFleets();
   const slots = useOptionalScreenSlots();
@@ -132,15 +101,10 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
         {commodores.map(({ id, server, commodore }) => <button type="button" className="mobile-drawer-commodore" key={id} onClick={() => runAfterSheetRelease(() => { setCommodoreMobileTab("log"); openMobileHomeCommodore(commodore); })}><KeyedAvatar avatarKey={commodoreAvatarKey(id)} role="commodore" state="idle" size={26} label="" decorative /><span>{commodoreSectionLabel(commodore, t("sidebar.commodore.fallback"))}</span><MachineChip server={server} /></button>)}
       </section>}
       <h2>{t("mobile.list.shortcutsAria")}</h2>
-      {rows.map((row) => (
-        <button type="button" key={row.key} className="mobile-sheet-row" onClick={() => runAfterSheetRelease(row.run)}>
-          <span className="mobile-sheet-row-glyph" aria-hidden="true">{"name" in row.icon ? <MobileIcon name={row.icon.name} /> : row.icon.node}</span>
-          <span className="mobile-sheet-row-copy"><strong>{row.label}</strong></span>
-          {row.trailing ? (
-            <span className={`mobile-conv-chip-state${row.trailing.tone ? ` is-${row.trailing.tone}` : ""}`}>{row.trailing.text}</span>
-          ) : row.count > 0 ? <span className="mobile-conv-chip-count">{row.count}</span> : null}
-        </button>
-      ))}
+      <button type="button" className="mobile-sheet-row" onClick={() => runAfterSheetRelease(() => setMobileDestination({ kind: "archive" }))}>
+        <span className="mobile-sheet-row-glyph" aria-hidden="true"><MobileIcon name="archive" /></span>
+        <span className="mobile-sheet-row-copy"><strong>{t("mobile.home.archive")}</strong></span>
+      </button>
       {canConnectFleet ? (
         <button type="button" className="mobile-sheet-row" onClick={() => pushMobileSheet({ kind: "connect-fleet" })}>
           <span className="mobile-sheet-row-glyph" aria-hidden="true"><LinkIcon /></span>

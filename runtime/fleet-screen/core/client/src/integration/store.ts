@@ -21,7 +21,6 @@ import {
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-labels.js";
 import { acknowledgeIdleArrival } from "../../../../features/execution/client/objective-marks.js";
-import { stowExpandedSurfaces } from "../chrome/expanded-surface/store.js";
 import { observeConsoleVersion } from "./console-version.js";
 import type {
   ConnectionState,
@@ -791,10 +790,6 @@ export function raiseObjectiveNotification(input: ClientNotification, server?: S
   });
 }
 
-export function revealObjectiveStage(): void {
-  stowExpandedSurfaces();
-}
-
 export function focusObjective(requestedObjectiveId: string, options?: { readonly keepBody?: boolean; readonly server?: ServerStore | null }): void {
   const bucket = bucketOfObjective(requestedObjectiveId, options?.server);
   const nested = nestedTarget(bucket.serverState, requestedObjectiveId);
@@ -803,7 +798,6 @@ export function focusObjective(requestedObjectiveId: string, options?: { readonl
   if (!objectiveRecord) return;
   moveConversation(bucket.server);
   resumeConversationStage();
-  revealObjectiveStage();
   const activeObjectiveAcknowledged = acknowledgeIdleArrival(objectiveId, bucket.server);
   const body = options?.keepBody === true && !nested ? {} : withNestedBody(bucket.serverState, objectiveId, nested ? nested.id : null);
   applyPatchToBucket(bucket, {

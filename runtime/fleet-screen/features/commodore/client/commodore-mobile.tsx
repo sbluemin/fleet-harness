@@ -13,7 +13,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { Translate } from "@fleet-console/i18n";
 import type { ClientMobileBarCapability, PaneContext } from "../../workbench/shared/pane.js";
-import type { RailEntryDestinationTrailing, RailEntryDestinationTrailingValue } from "../../workbench/shared/rail.js";
 import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
@@ -47,16 +46,12 @@ import {
   loadCommodore,
   loadTranscript,
   noteCommodoreLanguage,
-  openCommodoreMobile,
-  readCommodore,
-  transcriptNeeded,
+  openCommodoreMobile, transcriptNeeded,
   retryCommodore,
   retryCommodoreNewSession,
   skipCommodoreFailed,
   setCommodoreCommander,
-  setCommodoreCoordinates,
-  subscribeCommodore,
-  useCommodore,
+  setCommodoreCoordinates, useCommodore,
   useCommodoreEnabled,
   useCommodoreExperimentKnown,
   useCommodoreRoster,
@@ -64,7 +59,7 @@ import {
   useCommodoreMobileTab,
   useCommodoreMobilePanelRequest,
   useCommodoreOnline,
-  type CommodoreMobileTab,
+  type CommodoreMobileTab
 } from "./commodore-state.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -103,27 +98,6 @@ const TrashIcon = () => <Icon><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></I
 const TheaterIcon = () => <Icon><path d="M5 5h14M4 9h16v10H4z" /></Icon>;
 const ChevronIcon = () => <Icon size={16}><path d="m9 5 7 7-7 7" /></Icon>;
 
-/* ── 칩 오른쪽 상태(S-53 CM-1c) ─────────────────────────────── */
-
-/**
- * 바로가기 「사령관」 칩 오른쪽 칸 — 자율 운영 루프의 상태만 보인다(건수 없음). 상태를 읽기 전이면 칸을 비운다.
- * 호스트는 값(text·tone)으로 비교하므로 같은 상태면 같은 결과면 된다. 상태 글리프는 싣지 않는다 — 사령관의 얼굴은 사령관 화면 머리의 아바타가 말한다.
- */
-export const commodoreDestinationTrailing: RailEntryDestinationTrailing = {
-  subscribe: (listener) => subscribeCommodore(listener),
-  get: (commodoreId): RailEntryDestinationTrailingValue | null => {
-    if (!commodoreId) return null;
-    const view = readCommodore(commodoreId).view;
-    if (!view) return null;
-    const t = getT(commodoreLanguage());
-    const run = view.run;
-    if (run.phase === "turn") return { text: t("commodore.meta.turn") };
-    if (run.phase === "retrying" && run.nextWakeAt) return { text: t("commodore.meta.retrying", { time: clockTime(run.nextWakeAt) }) };
-    if (run.phase === "error") return { text: t("commodore.meta.error"), tone: "danger" };
-    return { text: t(view.active ? "commodore.meta.autonomous" : "commodore.meta.inactive") };
-  },
-};
-
 /* ── 화면 ─────────────────────────────────────────────────────────────── */
 
 export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
@@ -131,7 +105,7 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   const coreT = getCoreT(ctx.language === "ko" ? "ko" : "en", true);
   const enabled = useCommodoreEnabled();
   const known = useCommodoreExperimentKnown();
-  const { mobileBar, visible } = ctx;
+  const { mobileBar } = ctx;
   const rawCommodore = ctx.params["commodoreId"];
   const rawTheater = ctx.params["theaterId"];
   const paramCommodoreId = typeof rawCommodore === "string" && rawCommodore.length > 0 ? rawCommodore : null;
@@ -140,10 +114,10 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   const listed = useCommodoreList();
   const commodoreId = paramCommodoreId ?? selectedCommodoreId;
   useEffect(() => {
-    if (!commodoreId || !visible) return;
+    if (!commodoreId) return;
     if (paramCommodoreId === commodoreId && rawTheater === undefined) return;
     ctx.panes.replaceParams({ commodoreId });
-  }, [commodoreId, ctx.panes, paramCommodoreId, rawTheater, visible]);
+  }, [commodoreId, ctx.panes, paramCommodoreId, rawTheater]);
   if (ctx.language) noteCommodoreLanguage(ctx.language);
   const row = commodoreId ? listed.find((item) => item.commodoreId === commodoreId) ?? null : null;
   const firstTheaterLabel = row?.theaters.find((theater) => theater.label)?.label ?? "";
@@ -155,8 +129,8 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   // 사령관 화면이 서면 막대는 그 화면이 올린다(대화 pill · 칩 화면 제목). 그 밖(꺼짐·Theater 없음)은 제목과 지금 Theater 이름뿐이다.
   const screen = !(known && !enabled) && commodoreId !== null;
   useEffect(() => {
-    if (visible && !screen) mobileBar?.set({ title: named, ...(theaterLabel ? { subtitle: theaterLabel } : {}), depth: 0 });
-  }, [mobileBar, visible, screen, named, theaterLabel]);
+    if (!screen) mobileBar?.set({ title: named, ...(theaterLabel ? { subtitle: theaterLabel } : {}), depth: 0 });
+  }, [mobileBar, screen, named, theaterLabel]);
 
   if (known && !enabled) return <CommodoreDisabled t={t} />;
   if (!commodoreId) {
@@ -173,7 +147,7 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   const scopeTheaterId = row?.theaters[0]?.theaterId ?? "";
   const rawAsk = ctx.params["ask"];
   const requestedAskId = typeof rawAsk === "string" && rawAsk.length > 0 ? rawAsk : null;
-  return <CommodoreScreen key={commodoreId} t={t} theaterId={scopeTheaterId} commodoreId={commodoreId} enabled={enabled} bar={visible ? mobileBar ?? null : null} title={named} alias={row?.alias ?? ""} panelRequest={visible ? ctx.params.commodorePanel : undefined} requestedAskId={requestedAskId} />;
+  return <CommodoreScreen key={commodoreId} t={t} theaterId={scopeTheaterId} commodoreId={commodoreId} enabled={enabled} bar={mobileBar ?? null} title={named} alias={row?.alias ?? ""} panelRequest={ctx.params.commodorePanel} requestedAskId={requestedAskId} />;
 }
 
 /** 실험 기능이 꺼진 채 들어온 화면 — 보던 중 꺼지면 호스트가 홈으로 돌려보내므로, 옛 주소로 들어온 순간에만 잠깐 선다. */

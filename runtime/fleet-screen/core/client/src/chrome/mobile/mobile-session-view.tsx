@@ -2,7 +2,6 @@ import { modeLabel, SwarmGlyph } from "../../../../../features/objectives/client
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ClientMobileObjectiveCapability } from "../../../../../features/workbench/shared/mobile.js";
-import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
@@ -34,16 +33,14 @@ import "./mobile-conversation.css";
  * When a commander has a member selected (`bodyObjective`), the body, title and avatar are that member's while rename and
  * archive stay with the screen's owner — the same split as the desktop commander panel, whose frame stays its own.
  */
-export function MobileSessionView({ objectiveRecord, theme, language, active, runtimeState, onActivate, onClose, bodyObjective = null, covered = false }: {
+export function MobileSessionView({ objectiveRecord, language, active, runtimeState, onClose, bodyObjective = null, covered = false }: {
   readonly objectiveRecord: ObjectiveRecord;
-  readonly theme: ConsoleTheme;
   readonly language: "en" | "ko";
   readonly active: boolean;
   readonly runtimeState: ObjectiveRuntimeState | null;
-  readonly onActivate: () => void;
   readonly onClose: () => void;
-  /** 이 화면이 보일 본문의 주인 — 없으면 자기 자신. 본문의 닫기는 지휘관 본문으로 돌아가는 것이다. */
-  readonly bodyObjective?: { readonly objectiveRecord: ObjectiveRecord; readonly runtimeState: ObjectiveRuntimeState | null; readonly onClose: () => void } | null;
+  /** 이 화면이 보일 본문의 주인 — 없으면 자기 자신. */
+  readonly bodyObjective?: { readonly objectiveRecord: ObjectiveRecord; readonly runtimeState: ObjectiveRuntimeState | null } | null;
   /** 대화 정보 화면이 위를 덮고 있다 — 본문은 그대로 살려 두고(PTY·소켓·⋮ 항목) 막대와 눌림만 양보한다. */
   readonly covered?: boolean;
 }) {
@@ -127,7 +124,6 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   }), [bodyOwner.id]);
 
   const effectiveRuntimeState = bodyObjective ? bodyObjective.runtimeState : runtimeState;
-  const effectiveOnClose = bodyObjective ? bodyObjective.onClose : onClose;
   const config = useMemo<ObjectiveBodyConfig>(() => ({
     active,
     mobileObjective,
@@ -135,16 +131,8 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
     objectiveRecord: bodyOwner,
     runtimeState: effectiveRuntimeState,
     bodyLive: true,
-    theme,
     language,
-    zoom: 1,
-    onActivate,
-    onClose: effectiveOnClose,
-    onGeometryChange: setGeometry,
-    // This layout gives the whole surface to the session, so it opens no companion panels. The
-    // callbacks stay out rather than being no-ops: their absence is how a plugin reads a host
-    // without companions, and a no-op would have it advertise a panel that never opens.
-  }), [active, mobileObjective, geometry, bodyOwner, effectiveRuntimeState, theme, language, onActivate, effectiveOnClose]);
+  }), [active, mobileObjective, geometry, bodyOwner, effectiveRuntimeState, language]);
 
   const title = bodyOwner.title;
   const locale = useConsoleLocale();

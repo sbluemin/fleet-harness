@@ -1,68 +1,32 @@
 import type { TheaterInboxSectionDescriptor } from "../../commodore/shared/theater-inbox.js";
-import type { ReactNode } from "react";
 import type { PaneDescriptor } from "./pane.js";
-import type { ExpandedSurfaceDescriptor } from "./expanded-surface.js";
-import type { FloatingWidgetDescriptor } from "./floating.js";
-import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { RailEntryDescriptor, RailPanelDescriptor } from "./rail.js";
+import type { RailEntryDescriptor } from "./rail.js";
 import type { NotificationKindDescriptor } from "../../execution/shared/notifications.js";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
-import type { LaunchContext, ObjectiveKindDescriptor } from "../../execution/shared/client-contract.js";
-import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, StageViewDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
+import type { ObjectiveKindDescriptor } from "../../execution/shared/client-contract.js";
+import type { SidebarTopEntryDescriptor, StageViewDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, TheaterContribution } from "./surface-contracts.js";
 import type { ConversationSurfaceDescriptor } from "./conversation-surfaces.js";
-import type { ArchiveSectionDescriptor } from "../../execution/shared/archive-surfaces.js";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
 export interface ClientFeatureDescriptor {
   readonly id: string | null;
   readonly objectiveRecordKinds?: readonly ObjectiveKindDescriptor[];
   readonly settingsSections?: readonly SettingsSectionDescriptor[];
   readonly notificationKinds?: readonly NotificationKindDescriptor[];
-  /**
-   * @deprecated 진입점·본문·검색·기본폭을 한 객체에 묶는 옛 계약. `railEntries` + `panes`로
-   * 나눠 등록하라. 호스트는 당분간 둘 다 받아 하나의 레지스트리로 합성한다.
-   */
-  readonly railPanels?: readonly RailPanelDescriptor[];
-  /** 우측 레일의 아이콘 진입점. 무엇을 여는지는 `panes` 또는 `activate`가 말한다. */
+  /** 오른쪽 패널과 폰의 진입점. 무엇을 여는지는 `panes`가 말한다. */
   readonly railEntries?: readonly RailEntryDescriptor[];
-  /**
-   * 표면 안의 열. 레일 표면과 확대 표면 어디에나 설 수 있고, 등록은 서로 독립이다 —
-   * 어느 페인이 언제 서는지는 등록이 아니라 `panes.open` 호출이 정한다.
-   */
+  /** 엔트리가 이름으로 가리키는 본문. */
   readonly panes?: readonly PaneDescriptor[];
-  readonly floatingWidgets?: readonly FloatingWidgetDescriptor[];
-  /**
-   * 도구모음의 Bridge 칸(접어도 남는 끝 칸)에 서는 24px 항목. 플러그인이 자기 상태를 도구모음에
-   * 상주시키는 자리다 — 호스트는 슬롯의 자리와 순서만 소유하고 본문은 플러그인이 그린다. 비어 있는
-   * 항목은 아무것도 그리지 않으면(null) 자리를 차지하지 않는다.
-   */
-  readonly commandBandEntries?: readonly CommandBandEntryDescriptor[];
   /** 사이드바 맨 위 「목표」 행 바로 아래의 고정 진입 항목. */
   readonly sidebarTopEntries?: readonly SidebarTopEntryDescriptor[];
   /** 좌측 내비 오른쪽 메인 스테이지를 단독으로 차지하는 기능 화면(예: 플러그인 허브). */
   readonly stageViews?: readonly StageViewDescriptor[];
-  /** 사이드바 맨 아래 아바타 옆의 요약 칸. Command Band 와 독립적으로 등록한다. */
-  readonly sidebarFooterEntries?: readonly SidebarFooterEntryDescriptor[];
   /** 사령관·목표 그룹 대화가 명시적으로 여는 컴포저 위 한 줄 오른쪽의 요약 칸(데스크톱). */
   readonly composerTopEntries?: readonly ComposerTopEntryDescriptor[];
-  /**
-   * 캔버스를 덮는 확대 작업면. 슬롯 기하·포커스·주소는 호스트가 소유하고 플러그인은
-   * 본문만 그린다. 여러 표면이 세로로 나뉘어 동시에 설 수 있다.
-   */
-  readonly expandedSurfaces?: readonly ExpandedSurfaceDescriptor[];
-  /**
-   * 다른 플러그인이 소유한 Objective 의 캡션·사이드바 칩에 얹는 표식.
-   *
-   * `captionActions`·`objectiveRecordMarks` 는 Objective 종류의 소유자만 그린다. 그러나 "이 Objective 이 어느 목표에
-   * 연결돼 있는가"처럼 Objective 을 소유하지 않는 플러그인이 아는 사실도 그 자리에 서야 한다. 호스트가 캡션의
-   * 액션 무리 앞과 칩의 이름 뒤에 그린다. 그릴 것이 없으면 null 을 돌려주고, 그러면 자리도 없다.
-   */
-  readonly objectiveRecordCaptionContributions?: readonly ObjectiveCaptionContribution[];
   /**
    * Theater 하나에 딸린 플러그인의 자리 — 사이드바 Theater 머리의 표식·이름 물결·머리가 여는 Inbox 칸, 머리 바로 아래 줄, Theater 동작(우클릭) 메뉴의 항목.
    *
    * Theater 머리와 메뉴는 코어가 소유하지만, Theater 단위로 도는 플러그인의 상태(예: 그 Theater 를 운영하는 세션)는
-   * 플러그인이 안다. 호스트는 자리·순서·접힘·메뉴의 키보드 이동만 소유하고 본문은 플러그인이 그린다. Objective 단위의
-   * `objectiveRecordMarks` 와 같은 모양이다.
+   * 플러그인이 안다. 호스트는 자리·순서·접힘·메뉴의 키보드 이동만 소유하고 본문은 플러그인이 그린다.
    */
   readonly theaterContributions?: readonly TheaterContribution[];
   /**
@@ -81,12 +45,6 @@ export interface ClientFeatureDescriptor {
    */
   readonly objectiveRecordClusters?: ObjectiveClusterSource;
   /**
-   * 보관함 시트 안의 칸 — 플러그인이 소유한 "끝났거나 치운 것"(완료한 목표·정리한 목표)이 Core 의 보관된 세션 곁에 선다.
-   * 호스트는 칸의 자리·머리·사이드바 보관함 입구의 개수만 그리고, 본문과 복원·영구 삭제는 플러그인이 그린다.
-   * 개수가 0 인 칸은 서지 않는다. `count` 는 바뀌지 않았으면 같은 값을 돌려준다(useSyncExternalStore).
-   */
-  readonly archiveSections?: readonly ArchiveSectionDescriptor[];
-  /**
    * 콘솔이 살아 있는 동안 호스트가 계속 마운트해 두는 화면 없는 기여.
    *
    * rail 패널도 확대 표면도 열려 있을 때만 마운트되므로, 주소 동기화처럼 "열려 있지
@@ -103,19 +61,4 @@ export interface ClientFeatureDescriptor {
    * 여는 것은 `ctx.conversation.open(id)` 이다. 대화 중심 화면이 꺼져 있으면 호스트는 이 기여를 읽지 않는다.
    */
   readonly conversationSurfaces?: readonly ConversationSurfaceDescriptor[];
-  readonly launch?: (ctx: LaunchContext) => Promise<{ readonly id: string }>;
-  /**
-   * Optional host→plugin resume request for a dormant Objective (e.g. a palette command).
-   * Plugins without resumable sessions omit it; the host falls back to focusing the Objective.
-   */
-  readonly resumeObjective?: (objectiveId: string) => void | Promise<void>;
-  readonly renderLaunchIcon?: (kind: ObjectiveLaunchKind) => ReactNode;
-  /**
-   * @deprecated 모델 선택지는 이제 코어의 모델 로스터(`ctx.models`) 하나가 소유한다. 호스트는 이 값을 더 읽지 않는다.
-   * Fleet 1.215.0에서 제거한다.
-   */
-  /**
-   * 사이드바 묶음 줄 선택과 「더블클릭으로 열기」 사이드바의 한 번 클릭(열지 않는 선택) 시 호출된다(이름은 옛 맵 화면에서 이어진 계약이다).
-   * 이 알림은 키보드 포커스 이동을 뜻하지 않는다.
-   */
 }

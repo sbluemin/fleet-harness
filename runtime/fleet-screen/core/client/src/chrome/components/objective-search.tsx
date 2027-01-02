@@ -32,9 +32,7 @@ import { createHostPaneTargetPorts } from "../../integration/feature-capabilitie
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import type { ClientFeatureDescriptor } from "../../../../../features/workbench/shared/feature-surfaces.js";
 import type { PaneTarget } from "../../../../../features/workbench/shared/pane.js";
-import { openExpandedSurface } from "../expanded-surface/store.js";
 import { useDesktopRailEntries } from "../pane/pane-registry.js";
 import type { TheaterInboxSectionDescriptor } from "../../../../../features/commodore/shared/theater-inbox.js";
 
@@ -77,7 +75,7 @@ import {
 import { stashCommissioningReturnFocus, stashKeyboardShortcutsReturnFocus } from "../../integration/shortcuts.js";
 import { chordKeyLabels, resolveShortcutChords, shortcutCommandLabel, useShortcutOverrides } from "../../integration/shortcut-bindings.js";
 import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/types";
-import { presentRailPanel } from "../rail/rail-store.js";
+import { openRailPanel } from "../rail/rail-store.js";
 import { openConsoleArchive, openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
 import { createSidebarContextNavigator } from "../../../../../features/workbench/client/sidebar/sidebar-context-navigator.js";
 import { fetchObjectiveRecords, renameObjective } from "../../integration/api.js";
@@ -110,7 +108,6 @@ interface ObjectiveSearchProps {
   readonly state: ConsoleState;
   readonly railPanels: readonly PaletteSearchPanel[];
   // feature-registry 의존을 테스트 경계 밖으로 밀기 위해 registry 직접 import 대신 prop으로 받는다.
-  readonly plugins: readonly ClientFeatureDescriptor[];
   // 같은 이유로 Theater Inbox 섹션(사령관 등)도 prop으로 받는다 — 팔레트가 그 Theater 의 섹션 행을 범용으로 세운다.
   readonly theaterSections: readonly TheaterInboxSectionDescriptor[];
   // 팔레트 보관도 대화 화면·사이드바와 같은 되돌리기 큐에 receipt를 넣어야 ⌘Z가 경로에 상관없이 동작한다.
@@ -153,7 +150,6 @@ export function ObjectiveSearch(props: ObjectiveSearchProps) {
 function Palette({
   state,
   railPanels,
-  plugins,
   theaterSections,
   onArchived,
   canUndoLastClose,
@@ -601,11 +597,6 @@ function Palette({
       landPaneTarget(target, createHostPaneTargetPorts(railBindings), panelId);
     } else {
       navigate({ pathname: "/objectives", search: window.location.search });
-      // 페인을 세우지 않는 엔트리는 레일 패널을 열 수 없다 — 그 엔트리가 여는 것은 표면이다.
-      // 여기서 갈라 주지 않으면 팔레트로 고른 결과가 아무 데도 착지하지 않는다.
-      const panel = railPanels.find((panel) => panel.id === panelId);
-      if (panel?.surfaceId) openExpandedSurface({ surfaceId: panel.surfaceId });
-      else if (panel && !panel.searchOnly) presentRailPanel(panelId);
     }
     closeObjectiveSearch();
   };
@@ -712,9 +703,8 @@ function Palette({
       case "open-rail-panel": {
         // rail·사이드바는 objectiveRecords 페이지에만 마운트되므로 다른 경로에서는 먼저 이동한다.
         if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-        if (action.surfaceId) openExpandedSurface({ surfaceId: action.surfaceId });
-        else presentRailPanel(action.panelId);
-            break;
+        openRailPanel(action.panelId);
+        break;
       }
       case "switch-theme": {
         if (current) break;

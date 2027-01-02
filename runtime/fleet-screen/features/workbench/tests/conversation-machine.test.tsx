@@ -61,8 +61,6 @@ it("moves only the conversation to another machine and recovers a dropped machin
         insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
         language="en"
         objectiveRecordKinds={KINDS}
-        onClose={() => {}}
-        toolContext={{ language: "en", theme: "dark", theaterId: null, commodoreId: null } as unknown as Parameters<typeof ConversationStage>[0]["toolContext"]}
       />
     );
   }
