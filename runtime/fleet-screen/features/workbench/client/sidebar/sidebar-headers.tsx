@@ -33,6 +33,7 @@ export interface SidebarRowNavigation {
   /** 그 사령관의 목록에서 밝힐 목표. */
   readonly selectedObjective: (commodoreId: string) => string | null;
   readonly aliasEditingFor: (server: ServerStore | null, commodoreId: string) => TheaterAliasEditing;
+  readonly taskforceNameEditingFor: (server: ServerStore | null, taskforceId: string) => TheaterAliasEditing;
   readonly avatarEditingFor: (server: ServerStore | null, commodoreId: string) => TheaterAvatarEditing;
 }
 
@@ -66,11 +67,11 @@ export function SidebarTaskforceHeader({ taskforce, frame, nav }: {
   readonly frame: SidebarHeaderFrame;
   readonly nav: SidebarRowNavigation;
 }) {
+  const machine = useMachine();
   const { onMenu, ...place } = frame;
   const current = nav.currentId === `taskforce:${taskforce.id}`;
-  return <TheaterSectionHeader {...place} theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
+  return <TheaterSectionHeader {...place} {...nav.taskforceNameEditingFor(machine, taskforce.id)} theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
     active={current} selectedOverride={current} lastResponse={previewPlainText(taskforce.preview?.text ?? "") || taskforce.topic}
-    editingAlias={false} clampAlias={(value) => value} onStartAliasEdit={() => undefined} onFinishAliasEdit={() => undefined}
     showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0 && !taskforce.chainPaused} taskforce={taskforce}
     onOpenInbox={() => nav.onOpenTaskforce(taskforce.id)} onContextMenu={onMenu}
     avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;

@@ -322,10 +322,11 @@ export function TheaterSectionHeader({
       ) : null}
       {editingAlias ? (
         <>
-          {mark === null ? avatarAnchor(false) : null}
+          {mark === null ? avatarOverride ?? avatarAnchor(false) : null}
           <span className="side-bar-theater-text">
-            <TheaterAliasInput clampAlias={clampAlias} theater={theater} onDone={(alias, viaKey) => { keyFinishRef.current = viaKey; onFinishAliasEdit(theater.id, alias); }} />
-            <span className="side-bar-theater-sub">{summaryText ? `${theater.label} · ${summaryText}` : theater.label}</span>
+            <TheaterAliasInput clampAlias={clampAlias} name={taskforce ? theater.label : theater.commodore?.alias ?? ""} placeholder={theater.label}
+              label={taskforce ? t("conversation.panel.renameAria", { title: theater.label }) : t("sidebar.theater.alias.inputAria", { theater: theater.label })} onDone={(alias, viaKey) => { keyFinishRef.current = viaKey; onFinishAliasEdit(theater.id, alias); }} />
+            <span className="side-bar-theater-sub">{taskforce ? summaryText : summaryText ? `${theater.label} · ${summaryText}` : theater.label}</span>
           </span>
         </>
       ) : (
@@ -391,12 +392,11 @@ export function TheaterSectionHeader({
 }
 
 /**
- * 머리 자리의 별칭 입력 — Enter 는 저장, Esc 나 다른 곳을 누르면 취소, 비우고 저장하면 해제다. 바뀐 것이 없으면 저장하지 않는다.
+ * 머리 자리의 이름 입력 — 사령관은 별칭을, 태스크포스는 이름을 고친다. Enter 는 저장, Esc 나 다른 곳을 누르면 취소, 비우고 저장하면 해제(`null`)다. 바뀐 것이 없으면 저장하지 않는다.
  * IME 조합 중의 Enter·Esc 는 조합의 것이라 편집을 끝내지 않는다.
  */
-function TheaterAliasInput({ theater, clampAlias, onDone }: { readonly clampAlias: (value: string) => string; readonly theater: SideBarHead; readonly onDone: (alias: string | null | undefined, viaKey: boolean) => void }) {
-  const t = useT();
-  const [value, setValue] = useState(theater.commodore?.alias ?? "");
+function TheaterAliasInput({ name, placeholder, label, clampAlias, onDone }: { readonly clampAlias: (value: string) => string; readonly name: string; readonly placeholder: string; readonly label: string; readonly onDone: (alias: string | null | undefined, viaKey: boolean) => void }) {
+  const [value, setValue] = useState(name);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const composingRef = useRef(false);
   const doneRef = useRef(false);
@@ -411,7 +411,7 @@ function TheaterAliasInput({ theater, clampAlias, onDone }: { readonly clampAlia
   };
   const commit = () => {
     const next = clampAlias(value).trim();
-    finish(next === (theater.commodore?.alias ?? "") ? undefined : next.length > 0 ? next : null, true);
+    finish(next === name ? undefined : next.length > 0 ? next : null, true);
   };
   return (
     <input
@@ -419,8 +419,8 @@ function TheaterAliasInput({ theater, clampAlias, onDone }: { readonly clampAlia
       className="side-bar-theater-alias-input"
       type="text"
       value={value}
-      placeholder={theater.label}
-      aria-label={t("sidebar.theater.alias.inputAria", { theater: theater.label })}
+      placeholder={placeholder}
+      aria-label={label}
       onChange={(event) => setValue(composingRef.current ? event.target.value : clampAlias(event.target.value))}
       onCompositionStart={() => { composingRef.current = true; }}
       onCompositionEnd={(event) => { composingRef.current = false; setValue(clampAlias(event.currentTarget.value)); }}

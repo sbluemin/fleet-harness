@@ -10,7 +10,8 @@ import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { TASKFORCE_SURFACE_ID, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
-import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
+import { loadTaskforce, readTaskforce, renameTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
+import { MAX_TASKFORCE_NAME } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
 import { useChromeState, useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -292,6 +293,18 @@ export function ObjectiveRecordsSideBar({
     onStartAliasEdit: startAliasEdit,
     onFinishAliasEdit: (id, alias) => finishAliasEdit(server, id, alias),
   });
+  const taskforceNameEditingFor = (server: ServerStore | null, taskforceId: string): TheaterAliasEditing => ({
+    clampAlias: (value) => value.slice(0, MAX_TASKFORCE_NAME),
+    editingAlias: aliasEditingTheaterId === taskforceId,
+    onStartAliasEdit: startAliasEdit,
+    // 방 이름은 비울 수 없다. 비우고 끝내면 그대로 둔다.
+    onFinishAliasEdit: (id, name) => {
+      setAliasEditingTheaterId((current) => (current === id ? null : current));
+      if (!name) return;
+      setAliasError(null);
+      void renameTaskforce(id, name, server).catch(() => setAliasError(t("sidebar.commodore.aliasFailed")));
+    },
+  });
 
   useCommodoreRecall();
   const nav: SidebarRowNavigation = {
@@ -301,6 +314,7 @@ export function ObjectiveRecordsSideBar({
     onOpenTaskforce: sidebarNav.openTaskforce,
     selectedObjective: selectedObjectiveFor,
     aliasEditingFor,
+    taskforceNameEditingFor,
     avatarEditingFor,
   };
 

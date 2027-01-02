@@ -24,7 +24,7 @@ import { speakerKey } from "./speaker-mark.js";
  *   절대 접지 않고 그래프 단절 와이어·노드 및 오류 카드로 즉시 승격한다.
  */
 
-export type FlowNodeStatus = "done" | "live" | "error" | "await" | "dim";
+export type FlowNodeStatus = "done" | "live" | "error" | "await" | "stopped" | "dim";
 export type FlowEdgeStatus = "done" | "live" | "error" | "await" | "dim";
 
 export interface FlowNode {
@@ -133,7 +133,8 @@ export interface FlowLoop {
   readonly startedAt: number | null;
   readonly endedAt: number | null;
   readonly durationLabel: string;
-  readonly status: "live" | "error" | "await" | "done";
+  /** `stopped` — 지휘관의 마지막 턴을 사람이 멈췄다. 끝낸 일이 아니므로 완료와 가른다. */
+  readonly status: "live" | "error" | "await" | "stopped" | "done";
   readonly hasErrors: boolean;
   readonly width: number;
   readonly height: number;
@@ -469,6 +470,7 @@ interface CachedClosedLoop {
   readonly bucketId: string;
   readonly openerKind: RawLoopBucket["openerKind"];
   readonly entries: readonly GroupTimelineEntry[];
+  readonly stopSignature: string;
   readonly loop: FlowLoop;
 }
 
@@ -600,6 +602,14 @@ export function buildCommanderFlow(
 
   const loops: FlowLoop[] = buckets.map((bucket, bucketIndex) => {
     const isLatest = bucketIndex === buckets.length - 1;
+    // 이 루프가 열려 있던 동안 사람이 멈춘 턴. 다음 지시가 온 뒤의 정지는 다음 루프의 것이다.
+    const from = bucket.startedAt ?? -Infinity;
+    const until = buckets[bucketIndex + 1]?.startedAt ?? Infinity;
+    const stops = (snapshot.stops ?? []).filter(({ at }) => at >= from && at < until);
+    const stopSignature = stops.map(({ objectiveId, at }) => `${objectiveId}@${at}`).join("|");
+    /** 그 발화자의 마지막 활동 뒤에 정지가 왔다. 멈춘 뒤 다시 말했으면 멈춘 일이 아니다. */
+    const stoppedAfter = (objectiveId: string | null | undefined, lastAt: number | null): boolean =>
+      stops.some((stop) => stop.objectiveId === objectiveId && (lastAt === null || stop.at >= lastAt));
     const cacheKey = !isLatest ? bucket.entries[0] : undefined;
     if (cacheKey) {
       const cached = closedLoopCache.get(cacheKey);
@@ -611,6 +621,7 @@ export function buildCommanderFlow(
         && cached.participantsSignature === participantsSignature
         && cached.bucketId === bucket.id
         && cached.openerKind === bucket.openerKind
+        && cached.stopSignature === stopSignature
         && cached.entries.length === bucket.entries.length
         && cached.entries.every((entry, idx) => entry === bucket.entries[idx])
       ) {
@@ -1390,6 +1401,7 @@ export function buildCommanderFlow(
     const loopLive = commanderLive || anyBranchLive;
     const loopAwaiting = isLatest && Boolean(options.awaitingCheckpoint);
     const cliBlocked = isLatest && Boolean(snapshot.cliFailure);
+    const commanderStopped = !commanderLive && stoppedAfter(commander.objectiveId ?? snapshot.rootObjectiveId, lastCommanderMsg?.at ?? null);
 
     const lastReportIndex = reportEvents.length > 0 ? reportEvents[reportEvents.length - 1]!.index : -1;
     const canLandDelegated = !anyBranchLive && !loopAwaiting;
@@ -1551,7 +1563,9 @@ export function buildCommanderFlow(
         ? "live"
         : loopAwaiting
           ? "await"
-          : "done";
+          : commanderStopped
+            ? "stopped"
+            : "done";
 
     // ── 결정론적 n8n 노드·베지어 와이어 배치 ──────────────────────────────
     const nodes: FlowNode[] = [];
@@ -1595,14 +1609,16 @@ export function buildCommanderFlow(
         ? "live"
         : loopAwaiting && !hasBranches
           ? "await"
-          : "done";
+          : commanderStopped && !hasBranches
+            ? "stopped"
+            : "done";
     const cmdSub = cliBlocked
       ? t(snapshot.cliFailure === "missing" ? "group.flow.cliMissing" : "group.flow.cliSignedOut")
       : commanderError
         ? commanderError.detail
         : commanderLive
           ? (cmdActivity || t("group.streaming"))
-          : commanderPreSummary || (hasBranches ? t("group.flow.dispatching") : (outcome ? conciseLine(outcome.text, 40) : t("group.flow.done")));
+          : commanderPreSummary || (cmdStatus === "stopped" ? t("group.flow.stopped") : hasBranches ? t("group.flow.dispatching") : (outcome ? conciseLine(outcome.text, 40) : t("group.flow.done")));
     const cmdNode: FlowNode = {
       id: `${bucket.id}:cmd`,
       role: "commander",
@@ -1615,7 +1631,9 @@ export function buildCommanderFlow(
           ? t("group.flow.interrupted")
           : commanderLive
             ? t("group.flow.running")
-            : formatDuration(bucket.startedAt, firstWorkAt ?? endedAt, options.language) || t("group.flow.done"),
+            : cmdStatus === "stopped"
+              ? t("group.flow.stopped")
+              : formatDuration(bucket.startedAt, firstWorkAt ?? endedAt, options.language) || t("group.flow.done"),
       status: cmdStatus,
       x: cmdX,
       y: centerY,
@@ -1652,7 +1670,9 @@ export function buildCommanderFlow(
           ? "error"
           : live
             ? "live"
-            : "done";
+            : stoppedAfter(acc.speaker.objectiveId, acc.endedAt)
+              ? "stopped"
+              : "done";
 
         const sub = acc.errorText
           ? conciseLine(acc.errorText, 44)
@@ -1668,7 +1688,9 @@ export function buildCommanderFlow(
           ? t("group.flow.running")
           : bStatus === "error"
             ? t("group.flow.interrupted")
-            : formatDuration(acc.startedAt, acc.endedAt, options.language) || t("group.flow.done");
+            : bStatus === "stopped"
+              ? t("group.flow.stopped")
+              : formatDuration(acc.startedAt, acc.endedAt, options.language) || t("group.flow.done");
 
         const bNode: FlowNode = {
           id: `${bucket.id}:b:${index}`,
@@ -1742,11 +1764,14 @@ export function buildCommanderFlow(
       } else {
         const mergeWaiting = anyBranchLive || (commanderLive && !outcome);
         const mergeHalted = !mergeWaiting && errors.some((e) => e.severity === "error") && !outcome;
+        const mergeStopped = !mergeWaiting && !mergeHalted && commanderStopped;
         const mergeStatus: FlowNodeStatus = mergeWaiting || mergeHalted
           ? "dim"
-          : outcome
-            ? (outcome.streaming ? "live" : "done")
-            : "dim";
+          : mergeStopped
+            ? "stopped"
+            : outcome
+              ? (outcome.streaming ? "live" : "done")
+              : "dim";
         const mergeNode: FlowNode = {
           id: `${bucket.id}:merge`,
           role: "merge",
@@ -1756,16 +1781,20 @@ export function buildCommanderFlow(
             ? t("group.flow.mergeWait")
             : mergeHalted
               ? t("group.flow.mergeStop")
-              : outcome
-                ? (outcome.streaming ? t("group.streaming") : t("group.flow.mergeDone"))
-                : t("group.flow.mergeWait"),
+              : mergeStopped
+                ? t("group.flow.stopped")
+                : outcome
+                  ? (outcome.streaming ? t("group.streaming") : t("group.flow.mergeDone"))
+                  : t("group.flow.mergeWait"),
           meta: mergeWaiting
             ? t("group.flow.waiting")
             : mergeHalted
               ? t("group.flow.interrupted")
-              : outcome
-                ? (outcome.streaming ? t("group.flow.running") : t("group.flow.done"))
-                : t("group.flow.waiting"),
+              : mergeStopped
+                ? t("group.flow.stopped")
+                : outcome
+                  ? (outcome.streaming ? t("group.flow.running") : t("group.flow.done"))
+                  : t("group.flow.waiting"),
           status: mergeStatus,
           x: tailX,
           y: centerY,
@@ -1845,7 +1874,9 @@ export function buildCommanderFlow(
         ? t("group.flow.interrupted")
         : loopAwaiting
           ? t("group.flow.awaiting")
-          : formatDuration(bucket.startedAt, endedAt, options.language) || formatClock(endedAt ?? bucket.startedAt, options.language);
+          : loopStatus === "stopped"
+            ? t("group.flow.stopped")
+            : formatDuration(bucket.startedAt, endedAt, options.language) || formatClock(endedAt ?? bucket.startedAt, options.language);
 
     const built: FlowLoop = {
       id: bucket.id,
@@ -1886,6 +1917,7 @@ export function buildCommanderFlow(
         participantsSignature,
         bucketId: bucket.id,
         openerKind: bucket.openerKind,
+        stopSignature,
         entries: bucket.entries,
         loop: built,
       });

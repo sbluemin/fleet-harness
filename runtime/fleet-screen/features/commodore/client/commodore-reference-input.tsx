@@ -1,6 +1,7 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { CLEAR_COMMAND } from "./clear-confirmation.js";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { forwardRef, useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 
@@ -141,7 +142,6 @@ export interface SlashCommandOverrides {
     readonly openAction: string;
     readonly closeAction: string;
   };
-  readonly onSelectClear?: () => void;
 }
 
 export interface CommodoreReferenceInputProps {
@@ -178,7 +178,7 @@ export interface CommodoreReferenceInputProps {
   readonly onAttachImage?: () => void;
   /** `@` 추가 섹션의 「인용 붙이기」 선택 콜백(사령관 전용). */
   readonly onAttachQuote?: () => void;
-  /** `/` 명령 섹션의 `/clear` 선택 콜백(데스크톱 사령관 2단계 확인). */
+  /** `/` 명령 섹션의 `/clear` 선택 콜백(사령관·제독 2단계 확인). 없으면 목록에 `/clear`를 두지 않는다. */
   readonly onPickSlashClear?: () => void;
   /** 설정 변경 실패 시 에러 전달. */
   readonly onSettingError?: (error: unknown) => void;
@@ -895,28 +895,23 @@ function CommodoreReferenceDeck({
     const sections: UnifiedDeckSection[] = [];
 
     // 1. 명령 — 사령관·제독 `/clear` (태스크포스에는 절대 노출하지 않음!)
-    if (!isTaskforce && (onPickSlashClear || (isAdmiral && slashOverrides?.onSelectClear))) {
+    if (!isTaskforce && onPickSlashClear) {
       sections.push({
         id: "commands",
         title: ct("composer.deck.section.commands"),
         items: [
           {
             id: "cmd:clear",
-            label: "/clear",
+            label: CLEAR_COMMAND,
             searchText: "clear",
             desc: t("commodore.clear.hint"),
             icon: <ComposerRefIcon name="terminal" />,
             onSelect: () => {
               if (!trigger) return;
-              if (isAdmiral && slashOverrides?.onSelectClear) {
-                clearTriggerRange();
-                slashOverrides.onSelectClear();
-                return;
-              }
               dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
-              editorRef.current?.replaceRange(trigger.start, trigger.end, "/clear");
+              editorRef.current?.replaceRange(trigger.start, trigger.end, CLEAR_COMMAND);
               setTrigger(null);
-              onPickSlashClear?.();
+              onPickSlashClear();
             },
           },
         ],

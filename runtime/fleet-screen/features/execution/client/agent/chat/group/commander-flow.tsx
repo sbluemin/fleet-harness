@@ -1222,12 +1222,12 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             onClick={handleToggle}
           >
             <span
-              className="commander-flow-ribbon-check"
+              className={`commander-flow-ribbon-check is-${loop.status}`}
               aria-hidden="true"
               data-flow-waypoint-anchor="orchestration"
               data-flow-waypoint-active={activeStageKey === "orchestration" ? "true" : undefined}
             >
-              ✓
+              {loop.status === "stopped" ? "Ⅱ" : "✓"}
             </span>
             <span className="commander-flow-ribbon-prompt" data-entry-id={loop.triggerMessage?.id}>{loop.prompt}</span>
             <span className="commander-flow-ribbon-chain" aria-hidden="true">

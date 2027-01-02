@@ -26,7 +26,7 @@ export function stripMarkdownToPlainText(markdown: string): string {
 
 /** 접힌 리본에 실제로 보이는 텍스트를 조합한다(네이티브 찾기·선택 복사 시 canary 리본과 같은 문자열 포함). */
 export function buildRibbonPlateText(loop: FlowLoop, expandLabel: string, showActorNames = true): string {
-  const parts: string[] = ["✓", loop.prompt];
+  const parts: string[] = [loop.status === "stopped" ? "Ⅱ" : "✓", loop.prompt];
   const actors = showActorNames ? loop.miniActors.slice(0, 4).map((actor) => actor.name).filter(Boolean) : [];
   if (actors.length > 0) parts.push(actors.join(" → "));
   if (loop.durationLabel) parts.push(loop.durationLabel);

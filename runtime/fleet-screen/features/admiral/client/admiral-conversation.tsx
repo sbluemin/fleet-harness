@@ -990,7 +990,7 @@ function ConversationBody({ language, directAsks, composerOnly = false, compact 
       closeAction: t("admiral.rail.closeToggle"),
     },
     // 보내는 동안에는 지우기 단추처럼 막는다.
-    ...(sending ? {} : { onSelectClear: () => void clearAdmiralTranscript() }),
+    ...(sending ? {} : { onClear: clearAdmiralTranscript }),
   }), [sending, nav?.activityPanel, railVisible, isDrawerViewport, t]);
 
   const sendOpenUI = useCallback((text: string) => {

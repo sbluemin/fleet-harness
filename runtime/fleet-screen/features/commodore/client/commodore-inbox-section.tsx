@@ -4,6 +4,7 @@ import { captureConversationDraft, restoreConversationDraft, readConversationDra
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
+import { CLEAR_COMMAND, useClearConfirmation, useReleasedKey } from "./clear-confirmation.js";
 import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { ComposerSendLabel } from "../../execution/client/composer-primitives/attachment-surface.js";
@@ -294,39 +295,9 @@ function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>, serve
  * 메시지와 /clear를 받는다. 서버가 전송을 거절하면 쓰던 초안은 그대로 둔다.
  * 다른 창에서 막 끈 경합은 서버가 거절하고(`commodore_inactive`) 초안은 지우지 않는다.
  */
-function useClearConfirmation(theaterId: string, onFail: (error: unknown) => void, onClear: () => void) {
-  const [armed, setArmed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const working = useRef(false);
+function useCommodoreClear(theaterId: string, onFail: (error: unknown) => void, onClear: () => void) {
   const server = useMachine();
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 5_000);
-    return () => clearTimeout(timer);
-  }, [armed]);
-  const request = async () => {
-    if (working.current) return false;
-    if (!armed) { setArmed(true); return false; }
-    working.current = true; setBusy(true); setArmed(false); onClear();
-    try { await clearCommodore(theaterId, server); return true; }
-    catch (error) { onFail(error); return false; }
-    finally { working.current = false; setBusy(false); }
-  };
-  return { armed, busy, request, arm: () => setArmed(true), disarm: () => setArmed(false) };
-}
-
-/** 글리프와 /clear 모두 키를 뗀 뒤의 두 번째 입력만 확정으로 받는다. */
-function useReleasedKey() {
-  const held = useRef<string | null>(null);
-  return {
-    down: (event: KeyboardEvent) => {
-      if (event.key !== "Enter" && event.key !== " ") return true;
-      if (event.repeat || held.current === event.key) { event.preventDefault(); return false; }
-      held.current = event.key;
-      return true;
-    },
-    up: () => { held.current = null; },
-  };
+  return useClearConfirmation(() => clearCommodore(theaterId, server), onFail, onClear);
 }
 
 /**
@@ -335,7 +306,7 @@ function useReleasedKey() {
  * 기본은 시트 머리의 사각 단추다.
  */
 export function CommodoreClearButton({ t, theaterId, variant = "sheet", onFail, onClear }: { readonly t: T; readonly theaterId: string; readonly variant?: "sheet" | "caption" | "composer"; readonly onFail: (error: unknown) => void; readonly onClear: () => void }) {
-  const clear = useClearConfirmation(theaterId, onFail, onClear);
+  const clear = useCommodoreClear(theaterId, onFail, onClear);
   const key = useReleasedKey();
   if (variant === "composer") {
     return <div className="objectives-commodore-clear-wrap is-composer">
@@ -815,7 +786,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       reserve: (on) => draft.update({ sending: on }),
     });
   }, [draftKey, theaterId, draft]);
-  const clear = useClearConfirmation(theaterId, onFail, onClear);
+  const clear = useCommodoreClear(theaterId, onFail, onClear);
   const clearKey = useReleasedKey();
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -899,7 +870,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   useEffect(() => { takeInbox.current(); }, [usable, sending, clear.busy]);
   const uploading = attachments.some((item) => item.uploading);
   // /clear 는 사령관 입력창만의 길이다 — 태스크포스에서는 사령관 /clear 로컬 분기를 상속하지 않는다.
-  const isClear = !isTaskforce && text.trim() === "/clear";
+  const isClear = !isTaskforce && text.trim() === CLEAR_COMMAND;
   const pendingName = pasted && !pasted.selected && !pasted.plain ? pasted.name : undefined;
   const armed = !pendingName && (usable || isClear) && (!!text.trim() || (!isClear && quotes.length > 0)) && !sending && !clear.busy && !uploading && !cliBlocked;
   // 그룹 채팅 입력창(`group-composer.tsx`)처럼 턴 진행 중이고 보낼 내용(글·첨부·인용)이 없을 때만 한 자리 버튼을 정지로 바꾼다.
@@ -942,7 +913,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const message = composeQuotedPrompt(typed, composerQuoteValues(sentQuotes)).trim();
     const sentItems = draft.attachments.read().items;
     const sentKeys = sentItems.map((item) => item.key);
-    const clearRequested = !isTaskforce && typed === "/clear";
+    const clearRequested = !isTaskforce && typed === CLEAR_COMMAND;
     if (clearRequested) {
       if (clear.armed) setSending(true);
       void clear.request().then((cleared) => { if (cleared) finishSentDraft(sentKeys, sent.textRevision, true); }).finally(() => setSending(false));

@@ -1550,6 +1550,7 @@ p.admiral-line-body { margin: 0; }
 }
 
 .admiral-approval-btn.is-primary:hover:not(:disabled) {
+  background: var(--brass);
   filter: brightness(1.05);
 }
 
