@@ -92,7 +92,7 @@
 .twk-acts-sky line { stroke: var(--world-night-kit-star); stroke-linecap: round; }
 .twk-acts-sky-bg-star { fill: var(--world-night-kit-ink2); }
 .twk-acts-sky-saved-line { stroke-width: 2; opacity: 0.6; }
-.twk-acts-sky-saved-name { fill: var(--world-night-kit-ink); font-size: 17px; font-weight: var(--weight-bold); }
+.twk-acts-sky-saved-name { fill: var(--world-night-kit-ink); font-size: var(--t-xl); font-weight: var(--weight-bold); }
 .twk-acts-sky-draft-line { stroke-width: 3.5; }
 .twk-acts-sky-preview-line { stroke-width: 2; stroke-dasharray: 4 5; }
 .twk-acts-sky-star { cursor: var(--tw-cursor-pointer, pointer); }
