@@ -19,6 +19,8 @@ export interface HomeUseReport extends HomeUse {
   readonly via: "ssh" | "wsl";
   /** The name of the computer the browsers run on, where it has one. */
   readonly home: string | null;
+  /** What the person calls this machine in Manage machines. */
+  readonly machine: string | null;
 }
 
 /** A method of the browser channel and an action of the Chrome channel: reach `port` of this machine's localhost from the home computer. */
@@ -27,7 +29,7 @@ export const FLEET_CHROME_TUNNEL = "tunnel";
 /** The port of the home computer's localhost that now leads there. It differs when the home computer already used the same one. */
 export interface HomeTunnel { readonly port: number; /** This request opened it. */ readonly fresh: boolean; }
 
-const MAX_HOME_NAME = 200;
+const MAX_NAME = 200;
 
 export function isHomeUseKind(value: unknown): value is HomeUseKind {
   return HOME_USES.includes(value as HomeUseKind);
@@ -42,11 +44,15 @@ export function readHomeUse(value: unknown): HomeUse {
 /** Copies the known fields and nothing else. Null when one is malformed. */
 export function parseHomeUseReport(value: unknown): HomeUseReport | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { via, home, browser, chrome, tunnel } = value as Record<string, unknown>;
+  const { via, home, machine, browser, chrome, tunnel } = value as Record<string, unknown>;
   if (via !== "ssh" && via !== "wsl") return null;
-  if (home !== null && (typeof home !== "string" || home.length === 0 || home.length > MAX_HOME_NAME || /[\u0000-\u001f\u007f]/u.test(home))) return null;
+  if (!isName(home) || !isName(machine)) return null;
   if (typeof browser !== "boolean" || typeof chrome !== "boolean" || typeof tunnel !== "boolean") return null;
-  return { via, home, browser, chrome, tunnel };
+  return { via, home, machine, browser, chrome, tunnel };
+}
+
+function isName(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && value.length > 0 && value.length <= MAX_NAME && !/[\u0000-\u001f\u007f]/u.test(value));
 }
 
 export function isTunnelPort(value: unknown): value is number {

@@ -30,7 +30,7 @@ export function createHomeUse(deps: HomeUseDeps) {
   return {
     /** Null on the home computer. Before the first report only the place is known; an older Desktop never reports and opens its browsers all the same. */
     machine: (): RemoteMachine | null => report ? { use: report, name, reported: true }
-      : deps.via && { use: { via: deps.via, home: null, browser: true, chrome: true, tunnel: false }, name, reported: false },
+      : deps.via && { use: { via: deps.via, home: null, machine: null, browser: true, chrome: true, tunnel: false }, name, reported: false },
     async handleReport(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
       if (!deps.isManagingDesktop(req)) return deps.writeJson(res, 404, { error: "not_found" });
       if (req.method !== "PUT") return deps.writeJson(res, 405, { error: "method_not_allowed" });

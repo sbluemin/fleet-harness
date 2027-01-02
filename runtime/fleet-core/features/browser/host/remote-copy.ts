@@ -13,6 +13,7 @@ export interface RemoteNote { readonly agentInstruction: string; readonly messag
 /** This Console as the home computer knows it, with the name this machine gives itself. */
 export interface RemoteMachine {
   readonly use: HomeUseReport;
+  /** The host name this machine gives itself. */
   readonly name: string | null;
   /** False until its Desktop has said what it may use. Nothing is known then but where this Console runs. */
   readonly reported: boolean;
@@ -22,16 +23,19 @@ const quoted = (name: string | null): string => name?.trim() ? ` ${JSON.stringif
 
 export function remoteBrowserCopy(server: RemoteBrowserServer, { use, name, reported }: RemoteMachine): { readonly suffix: string; readonly disabled: Required<RemoteNote>; readonly disconnected: Required<RemoteNote> } {
   const ssh = use.via === "ssh";
-  const machine = `${ssh ? "the remote SSH machine" : "the WSL instance"}${quoted(name)}`;
+  // The person looks for the name Manage machines shows. The agent sees the host name in its shell.
+  const shown = use.machine ?? name;
+  const machine = `${ssh ? "the remote SSH machine" : "the WSL instance"}${quoted(shown)}`;
+  const hostName = name && name !== shown ? ` (host name${quoted(name)})` : "";
   const home = `the home machine${quoted(use.home)}`;
-  const machineKo = name?.trim() ? `원격 머신${quoted(name)}` : "이 원격 머신";
+  const machineKo = shown?.trim() ? `원격 머신${quoted(shown)}` : "이 원격 머신";
   const homeKo = `홈 머신${quoted(use.home)}`;
   const chrome = server === "fleet-chrome";
   const product = chrome ? "Fleet Chrome" : "Fleet Browser";
   const productKo = chrome ? "플릿 크롬" : "플릿 브라우저";
   return {
     suffix: [
-      `You, your shell and your files are on ${machine}. ${chrome ? "Google Chrome" : "Fleet Browser"} runs on ${home} and uses its network and localhost.`,
+      `You, your shell and your files are on ${machine}${hostName}. ${chrome ? "Google Chrome" : "Fleet Browser"} runs on ${home} and uses its network and localhost.`,
       chrome
         ? "You use the home user's regular Chrome profile and logins."
         : "Treat logins, cookies and history as shared with the home user. Verify sign-in on the page. tabs_context lists only your remote Core's tabs.",

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTunnelTabs, openDevServer, openDevServers, remoteInstructions, remoteRefusal, TunnelFailedError, tunnelNote } from "./home-use.js";
 import type { RemoteMachine } from "./remote-copy.js";
 
-const machine = (use: Partial<RemoteMachine["use"]> = {}): RemoteMachine => ({ name: "build-box", reported: true, use: { via: "ssh", home: "studio", browser: true, chrome: true, tunnel: true, ...use } });
+const machine = (use: Partial<RemoteMachine["use"]> = {}): RemoteMachine => ({ name: "build-box", reported: true, use: { via: "ssh", home: "studio", machine: "Build box", browser: true, chrome: true, tunnel: true, ...use } });
 
 describe("browsers of the home computer, used from another machine", () => {
   it("tells a machine that may not use one from a home computer that is away, for each browser on its own", () => {

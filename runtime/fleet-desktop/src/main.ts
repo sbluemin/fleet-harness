@@ -857,6 +857,7 @@ async function boot(): Promise<void> {
     if (!machine || !tunnels(machine.homeUse) || !isTunnelPort(port)) throw new Error("ssh_tunnel_failed");
     return sshHost.openPort(machine.address, port);
   };
+  let ownScreenMachineLabelHook: ((connectionKey: string) => string | null) | null = null;
   let machinesNow: readonly ManagedBrowserConnection[] = [];
   /** 머신마다 그 Core가 마지막으로 받아들인 말. Core가 다시 켜지면 토큰이 달라져 다시 말한다. */
   const homeUseTold = new Map<string, string>();
@@ -864,7 +865,7 @@ async function boot(): Promise<void> {
   const tellHomeUse = async (connection: ManagedBrowserConnection): Promise<boolean> => {
     const ssh = isSshConnectionKey(connection.key);
     const use = homeUseOf(connection.key);
-    const body = JSON.stringify({ ...use, tunnel: ssh && tunnels(use), via: ssh ? "ssh" : "wsl", home: browserHostLabel() || null } satisfies HomeUseReport);
+    const body = JSON.stringify({ ...use, tunnel: ssh && tunnels(use), via: ssh ? "ssh" : "wsl", home: browserHostLabel() || null, machine: ownScreenMachineLabelHook?.(connection.key)?.slice(0, 200) || null } satisfies HomeUseReport);
     const told = `${connection.origin} ${connection.token} ${body}`;
     if (homeUseTold.get(connection.key) === told) return true;
     homeUseTold.delete(connection.key);
@@ -2734,6 +2735,7 @@ async function boot(): Promise<void> {
       }
       return ownScreenRegistry.listInternal().find((entry) => entry.origin === connection.origin)?.id ?? null;
     };
+    ownScreenMachineLabelHook = (key) => ownScreenRegistry.findByManagedKey(key.slice(key.indexOf(":") + 1))?.label ?? null;
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
       recoverUpdate = undefined;
@@ -2746,6 +2748,7 @@ async function boot(): Promise<void> {
       companionFocusReady = false;
       ownScreenBrowserOpenHandoffHook = null;
       ownScreenResolveManagedConnectionIdHook = null;
+      ownScreenMachineLabelHook = null;
       ownScreenManagedLifecycle.dispose();
       ownScreenDetachedPresence?.dispose();
       screenSession.detach();
