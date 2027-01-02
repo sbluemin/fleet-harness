@@ -685,7 +685,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const tAnim = elapsed + phaseVal;
       const idleLoopSec =
         nextWorldAnimCode === 0
-        && nextStateCode === 0
+        && (nextStateCode === 0 || (star === "complete" && nextStateCode === 6))
         && animBlend >= 0.999
         && !opts.needsAttention
         && opts.stand === undefined
@@ -732,7 +732,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       if (star) {
         rigCurr.exprMode = exprCode;
-        applyAdmiralRig(rigCurr, star, opts.worldAnim ?? "idle", animPhase);
+        applyAdmiralRig(rigCurr, star, opts.worldAnim ?? "idle", animPhase, tAnim, idleLoopSec);
       }
 
       // 서서 일할 때만 몸짓을 한다. 걷거나 조작을 시작하면 곧바로 접는다.

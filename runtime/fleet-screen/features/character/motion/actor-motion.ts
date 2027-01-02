@@ -224,7 +224,14 @@ function actorLoopRate(w: number, loopSec: number): number {
 }
 
 /** 별빛 요정의 보행을 유지하고 제독의 유한 트릭만 정규화된 위상으로 계산한다. */
-export function applyAdmiralRig(rig: ActorAnimRig, star: AdmiralStarState, mode: WorldAnimMode, phase: number): void {
+export function applyAdmiralRig(
+  rig: ActorAnimRig,
+  star: AdmiralStarState,
+  mode: WorldAnimMode,
+  phase: number,
+  t = 0,
+  loopSec = 0,
+): void {
   const u = clamp(phase, 0, 1);
   const arc = Math.sin(Math.PI * u);
   const turn = smoothstep(0, 1, u) * Math.PI * 2;
@@ -234,8 +241,18 @@ export function applyAdmiralRig(rig: ActorAnimRig, star: AdmiralStarState, mode:
     rig.wingFlapL += 0.24;
     rig.wingFlapR -= 0.14;
   } else if (star === "complete") {
-    rig.fightPose = 0.82;
-    rig.hatBounce += 0.035;
+    const breath = Math.sin(t * actorLoopRate(2.2, loopSec));
+    const armWave = Math.sin(t * actorLoopRate(3.2, loopSec));
+    if (mode === "idle") {
+      rig.scaleX = 1.0 + breath * 0.025;
+      rig.scaleY = 1.0 - breath * 0.026;
+      rig.scaleZ = 1.0 + breath * 0.018;
+      rig.roll = Math.sin(t * actorLoopRate(1.2, loopSec)) * 0.04;
+      rig.wingFlapL = armWave * 0.14;
+      rig.wingFlapR = armWave * 0.14;
+    }
+    rig.fightPose = 0.78 + armWave * 0.08;
+    rig.hatBounce += 0.035 + breath * 0.012;
     rig.auraBoost = 0.72;
   } else if (star === "attention") {
     rig.roll -= 0.15;

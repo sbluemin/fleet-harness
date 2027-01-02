@@ -922,7 +922,7 @@ export function createCompanion3dRuntime(
   const isStillIdlePose = (pose: CompanionActorPoseState | null): boolean =>
     pose !== null
     && simulation.getBehaviorPreferences().motionMode === "still"
-    && pose.spec.state === "idle"
+    && (pose.spec.state === "idle" || (pose.spec.admiralStarState === "complete" && pose.spec.state === "done"))
     && !pose.spec.needsAttention
     && pose.spec.admiralStarState !== "working"
     && pose.behaviorKind === "idle";
