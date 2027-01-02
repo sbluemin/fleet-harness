@@ -144,6 +144,8 @@
 .twk-decide-card .group-card-question + .group-card-question { margin-top: 14px; }
 .twk-decide-card .group-card-header { padding: 0; background: none; color: var(--twk-ink2); font-size: var(--t-sm); font-weight: var(--weight-regular); }
 .twk-decide-card .group-card-title { margin: 0 0 6px; color: var(--twk-ink); font-size: var(--t-lg); font-weight: var(--weight-bold); line-height: 1.45; letter-spacing: -0.015em; }
+/* 선택지의 번호가 누르는 키라 제목의 번호와 겹쳐 읽힌다. */
+.twk-decide-card .group-card-title-no { display: none; }
 /* 하나 고르기는 번호만으로 안다. 여러 개 고를 수 있을 때만 말한다. */
 .twk-decide-card .group-card-question:has([data-single]) > .group-card-header { display: none; }
 .twk-decide-card :is(.approval-lead, .group-card-handed) ~ * .group-card-question:first-of-type > .group-card-title,

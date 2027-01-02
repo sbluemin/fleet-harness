@@ -5,7 +5,7 @@ import { FleetFeedGlyph } from "../../../fleet-feed/client/identity.js";
 import type { TheWorldClientDeps, WorldConversationFrameProps } from "../deps.js";
 import { playDistrictHover } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
-import { returnFromDrawerOrigin, useWorldStore, type WorldDrawerReturnOrigin } from "../world-store.js";
+import { activateChat, returnFromDrawerOrigin, useWorldStore, type WorldDrawerReturnOrigin } from "../world-store.js";
 import type { WorldDrawerResizeHandle } from "./world-drawer-resize.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
 import "./kit/world-kit.css";
@@ -25,7 +25,8 @@ export function useDrawerOrigin(deps: TheWorldClientDeps, guard: () => boolean):
   const place = origin.kind === "feed" ? null : ORIGIN[origin.kind];
   return {
     label: place ? t(place.label) : t("theWorld.talk2.backToPlace", { name: t("theWorld.talk2.name") }),
-    icon: place ? <WorldIcon name={place.icon} size={12} tone="inherit" /> : <FleetFeedGlyph size={12} />,
+    icon: place ? <WorldIcon name={place.icon} size={20} tone="inherit" /> : <FleetFeedGlyph size={20} />,
+    feed: origin.kind === "feed",
     onBack: () => {
       if (!guard()) return;
       playDistrictHover();
@@ -70,7 +71,7 @@ export function WorldConversationDrawer({ deps, drawerRef, resize, label, tools,
   readonly onClose: () => void;
   readonly attributes?: Readonly<Record<`data-${string}`, string | undefined>> | undefined;
   readonly children: ReactNode;
-} & Omit<WorldConversationFrameProps, "language" | "tools" | "close" | "onClose" | "children">) {
+} & Omit<WorldConversationFrameProps, "language" | "tools" | "close" | "onClose" | "onPickFeed" | "children">) {
   const language = deps.commodore.language() ?? "en";
   const t = getWorldT(language);
   // 원탁과 사람 사이를 오가면 서랍 부품이 바뀐다. 앞 서랍이 아직 있으면 새로 미끄러져 들어오지 않는다.
@@ -114,6 +115,10 @@ export function WorldConversationDrawer({ deps, drawerRef, resize, label, tools,
         tools,
         close: <DrawerTool icon="close" label={t("theWorld.panel.closeAria")} testId="world-drawer-close" onClick={onClose} />,
         onClose,
+        onPickFeed: () => {
+          onClose();
+          activateChat();
+        },
         children,
       })}
     </aside>

@@ -17,7 +17,7 @@ import type { ScreenWindowHost } from "../../../../slots/index.js";
 import { DeskContext } from "./console-desk-context.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
@@ -74,7 +74,7 @@ import {
 } from "./companion-notice-cards.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
-import { useAfterComposition, useCompanionPartners, useFleetFeedPartner } from "./companion-partners.js";
+import { useAfterComposition, useCompanionPartners, useFleetFeedPartner, useHeldEnter } from "./companion-partners.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
 import { useAdmiralNotices } from "./admiral-notices.js";
@@ -537,26 +537,16 @@ function CompanionAdmiralStageContent({
   });
 
   /** 목록에서 고른 Enter가 떼어지기 전에 새 상대에게 보내지지 않게 한다. */
-  const heldEnter = useRef(false);
-  useEffect(() => {
-    const release = (event: globalThis.KeyboardEvent): void => { if (event.key === "Enter") heldEnter.current = false; };
-    window.addEventListener("keyup", release, true);
-    return () => window.removeEventListener("keyup", release, true);
-  }, []);
-  const holdEnter = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key !== "Enter" || !(heldEnter.current && event.repeat)) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  const heldEnter = useHeldEnter();
   const pickPartner = (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean): void => {
-    heldEnter.current = byKey;
+    heldEnter.hold(byKey);
     afterComposition(() => {
       apply();
       turnTo(id, fromQuestion);
     });
   };
   const goBack = (byKey: boolean, apply: () => void): void => {
-    heldEnter.current = byKey;
+    heldEnter.hold(byKey);
     afterComposition(() => {
       apply();
       returnToFlow();
@@ -653,7 +643,7 @@ function CompanionAdmiralStageContent({
       <CommodorePanelHostContext.Provider value={panelHost}>
         <div
           className={`companion-chat-body conversation-column companion-admiral${headed ? " has-partner has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
-          onKeyDownCapture={holdEnter}
+          onKeyDownCapture={heldEnter.onKeyDownCapture}
         >
           <div
             className="companion-chat-handle"

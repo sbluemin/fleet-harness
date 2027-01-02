@@ -164,7 +164,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         node: decision && deps.renderDecision ? (
           <>
             <h3 className="twk-decide-lead">{objective.title}</h3>
-            {deps.renderDecision("person", decision.key)}
+            {deps.renderDecision(decision.key)}
           </>
         ) : (
           <div className="twk-fx twk-stand-review">

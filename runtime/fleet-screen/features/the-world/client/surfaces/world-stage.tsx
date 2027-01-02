@@ -712,8 +712,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const usePersonDecisions = deps.usePersonDecisions ?? useNoPersonDecisions;
   const personDecisions = usePersonDecisions();
   const decisions = useMemo(
-    () => collectWorldDecisions(questBoardData.pendingApprovals, personDecisions, admiralLive.enabled ? admiralLive.openAsks : []),
-    [admiralLive.enabled, admiralLive.openAsks, personDecisions, questBoardData.pendingApprovals],
+    () => collectWorldDecisions(questBoardData.pendingApprovals, personDecisions),
+    [personDecisions, questBoardData.pendingApprovals],
   );
   const { outfitTarget } = store;
   const [initialPropId, setInitialPropId] = useState<string>();
@@ -3365,7 +3365,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return soonest;
   }, [questBoardData.pendingApprovals]);
 
-  // 승인과 위임 질문은 큰 카드로 뜨지 않는다. 새로 온 것을 짧은 알림 한 줄과 위쪽 막대의 수로 알린다.
+  // 승인은 큰 카드로 뜨지 않는다. 새로 온 것을 짧은 알림 한 줄과 위쪽 막대의 수로 알린다.
   const seenDecisionKeysRef = useRef<ReadonlySet<string> | null>(null);
   const [announcedDecisionKey, setAnnouncedDecisionKey] = useState<string | null>(null);
   useEffect(() => { if (!approvalsOpen) setAnnouncedDecisionKey(null); }, [approvalsOpen]);
@@ -3373,14 +3373,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const seen = seenDecisionKeysRef.current;
     seenDecisionKeysRef.current = new Set(decisions.map(({ key }) => key));
     if (seen === null || !isForeground || approvalsOpen) return;
-    const fresh = decisions.find(({ key, approval, admiral }) => (approval !== null || admiral !== null) && !seen.has(key));
+    const fresh = decisions.find(({ key, approval }) => approval !== null && !seen.has(key));
     if (!fresh) return;
     const tNow = getWorldT(deps.commodore.language());
     const actor = actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === fresh.commodoreId) ?? null;
     pushToast(tNow(
       fresh.kind === "browser"
         ? "theWorld.standup2.decide.toastBrowser"
-        : fresh.admiral ? "theWorld.standup2.decide.toastAsk" : "theWorld.standup2.decide.toastApproval",
+        : "theWorld.standup2.decide.toastApproval",
       { name: decisionName(fresh, actor, tNow("theWorld.standup2.decide.someone")) },
     ), {
       actor,
@@ -3388,6 +3388,28 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       action: { label: tNow("theWorld.standup2.decide.look"), onSelect: () => { setAnnouncedDecisionKey(fresh.key); handleOpenApprovals(); } },
     });
   }, [approvalsOpen, decisions, deps, handleOpenApprovals, isForeground, pushToast]);
+
+  // 제독이 맡긴 일에서 질문이 오면 제독과의 대화로 이어 준다.
+  const seenAdmiralAsksRef = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    const seen = seenAdmiralAsksRef.current;
+    const asks = admiralLive.enabled ? admiralLive.openAsks : [];
+    seenAdmiralAsksRef.current = new Set(asks.map(({ askId }) => askId));
+    const fresh = seen === null || !isForeground ? undefined : asks.find(({ askId }) => !seen.has(askId));
+    if (!fresh) return;
+    const tNow = getWorldT(deps.commodore.language());
+    pushToast(tNow("theWorld.standup2.decide.toastAsk", { name: fresh.commodoreName }), {
+      actor: actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === fresh.commodoreId) ?? null,
+      icon: "bell",
+      action: {
+        label: tNow("theWorld.standup2.decide.look"),
+        onSelect: () => {
+          deps.focusAdmiralDelegatedAsk?.(fresh.delegationId, fresh.askId);
+          openAdmiralCommandRoom();
+        },
+      },
+    });
+  }, [admiralLive.enabled, admiralLive.openAsks, deps, isForeground, pushToast]);
 
   const handleOpenApprovalChip = useCallback(() => {
     if (approvalsOpen) {
@@ -3740,11 +3762,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenDecisionChat = useCallback((decision: WorldDecision) => {
     deps.closeApprovals?.();
-    if (decision.admiral) {
-      deps.focusAdmiralDelegatedAsk?.(decision.admiral.delegationId, decision.admiral.askId);
-      openAdmiralCommandRoom();
-      return;
-    }
     if (decision.taskforceId) {
       approachRoundtableAndArrive(decision.taskforceId);
       return;
@@ -6979,7 +6996,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenAdmiralCommandRoom={handleOpenAdmiralCommandRoom}
             tight={worldDrawerOpen || store.admiralCustomizerOpen}
             onTimerSlot={setTimerSlot}
-            attentionItemsCount={decisions.filter(({ approval, admiral }) => approval === null && admiral === null).length}
+            decisionCount={decisions.length}
             standupAgendaCount={standupAgendaEntries.length}
             pendingApprovalsCount={decisionSummary.approvalsCount}
             soonestApprovalExpiresAt={soonestApprovalExpiresAt}

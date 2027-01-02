@@ -119,6 +119,12 @@
   text-align: center;
 }
 
+/* 말풍선은 콘솔처럼 글의 폭만큼만 선다. 안쪽 폭을 스스로 재는 카드는 자리를 먼저 준다. */
+:is(.the-world-drawer, .twk-feed) .group-chat-agent { max-width: 100%; }
+:is(.the-world-drawer, .twk-feed) .group-chat-agent-box { align-items: flex-start; }
+:is(.the-world-drawer, .twk-feed) .group-chat-bubble.is-agent { max-width: 88%; }
+:is(.the-world-drawer, .twk-feed) .group-chat-bubble.is-agent:has(.openui) { min-width: 96%; max-width: 96%; box-sizing: border-box; }
+
 /* 지휘관의 대화는 목표의 상세와 플로우를 오간다. */
 .the-world-talk .world-objective-view-shell {
   display: flex;
