@@ -142,8 +142,6 @@
 .twk-moves-card p { margin-top: 2px; word-break: keep-all; }
 .twk-moves-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
 .twk .twk-btn.twk-moves-close { position: absolute; top: 8px; right: 8px; }
-.twk-moves-fish { display: block; flex: none; fill: currentColor; }
-.twk-moves-fish .is-fin { filter: brightness(0.82); }
 .twk-moves-pond { width: min(520px, 100cqw - var(--world-sidebar-inset, 0px) - 24px); padding: 12px 12px 12px 16px; }
 .twk-moves-pond > p { padding: 6px 0 4px; }
 .twk-moves-pond ul { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }

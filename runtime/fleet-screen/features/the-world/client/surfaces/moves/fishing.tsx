@@ -6,7 +6,7 @@ import type { WorldFishId } from "../../../shared/world-fish-catalog.js";
 import { getWorldT, type TheWorldMessageKey } from "../../i18n/index.js";
 import type { WorldFishCatchRecord } from "../../world-store.js";
 import { KitButton } from "../kit/world-kit.js";
-import { FishArt } from "./fish-art.js";
+import { FishArt } from "../books/fish-art.js";
 import { MoveBar, MoveLead } from "./move-bar.js";
 
 const RARITY: Readonly<Record<WorldFishCatchRecord["rarity"], TheWorldMessageKey>> = {

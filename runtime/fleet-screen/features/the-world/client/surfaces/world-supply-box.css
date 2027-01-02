@@ -1,150 +1,38 @@
-.the-world-root .the-world-panel.the-world-supply {
-  width: 728px;
-  max-height: 100%;
-  font: var(--weight-medium) var(--t-md)/1.5 var(--font-ui);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-  container: supply / inline-size;
-}
-.the-world-root .the-world-panel.the-world-supply[data-compact=true] { width: 360px; }
-.the-world-supply[data-compact=true] .the-world-supply-hero {
-  flex-flow: column;
-  gap: 6px;
-  padding: 10px 16px 16px;
-}
-.the-world-supply[data-compact=true] .the-world-supply-art { width: min(100%, 156px); }
-.the-world-supply[data-compact=true] footer { justify-content: center; }
-.the-world-supply :is(h2, h3, ul, p) { margin: 0; }
-.the-world-supply :is(header, footer, button, h3, li) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.the-world-supply :is(header, footer) {
-  flex-shrink: 0;
-  padding: 14px 22px;
-}
-.the-world-supply header { border-bottom: 1px solid var(--world-read-divider, var(--surface-rim)); }
-.the-world-supply h2 { flex: 1; font-size: var(--t-lg); }
-.the-world-supply button {
-  border: none;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  font-weight: var(--weight-bold);
-  border-radius: var(--radius-pill);
-  padding: 8px;
-  cursor: pointer;
-}
-.the-world-supply button:is(:hover, :focus-visible):enabled {
-  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
-  outline: none;
-}
-.the-world-supply-body {
-  display: grid;
-  grid-template-columns: 35% minmax(0, 1fr);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.the-world-supply-hero {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  background: radial-gradient(ellipse at center, color-mix(in oklab, var(--world-ink-amber, var(--warn)) 17%, transparent), transparent 68%),
-    var(--world-read-glass-sub, var(--surface-glass));
-  padding: 18px 10px 36px;
-  text-align: center;
-}
-.the-world-supply-art {
-  width: min(100%, 224px);
-  aspect-ratio: 1;
-  position: relative;
-  margin: -18px 0 16px;
-}
-.the-world-supply-art::before, .the-world-supply-art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.the-world-supply-art::before {
+/* 보급 상자: 상자 하나와 버튼. 열면 상자가 위로 올라가고 나온 것이 아래에 놓인다. */
+.twk-books-sup { align-items: stretch; width: 380px; max-width: 100%; max-height: 100%; text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
+.twk-books-sup[data-view="odds"] { width: 480px; }
+.twk-books-sup[data-view="loot"] { width: 520px; }
+.twk-books-sup > .twk-head { text-align: start; }
+.twk-books-sup-hero { display: flex; flex: none; flex-direction: column; align-items: center; gap: 4px; padding: 0 16px; }
+.twk-books-sup-art { position: relative; width: 168px; aspect-ratio: 1; margin: -38px 0 -6px; }
+.twk-books-sup[data-view="odds"] .twk-books-sup-art { width: 112px; margin: -30px 0 -4px; }
+.twk-books-sup[data-view="loot"] .twk-books-sup-art { width: 128px; margin: -34px 0 -4px; }
+.twk-books-sup-art::before,
+.twk-books-sup-art::after { content: ""; position: absolute; inset: 0; }
+.twk-books-sup-art::before {
   background: url("../../../../assets/icons/supply-crate.webp") no-repeat left center / 1100% 100%;
   filter: drop-shadow(0 10px 6px rgb(0 0 0 / 16%));
 }
-.the-world-supply-art[data-open=true]::before { background-position: right center; }
-.the-world-supply-hero strong { font-size: var(--t-lg); }
-.the-world-supply-totals {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: baseline;
-  gap: 6px 14px;
-  width: min(100%, 196px);
-  margin: 16px 0 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--world-read-divider, var(--surface-rim));
-  text-align: start;
-}
-.the-world-supply-totals dd {
-  margin: 0;
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-bold);
-  color: var(--world-ink-teal, var(--positive));
-}
-.the-world-supply-totals dd:last-child { color: var(--world-ink-amber, var(--warn)); }
-.the-world-supply-hero span, .the-world-supply small,
-.the-world-supply p { color: var(--world-hud-ink-muted, var(--text-secondary)); font-size: var(--t-sm); }
-.the-world-supply-list {
-  padding: 22px 24px;
-  align-self: safe center;
-}
-.the-world-supply h3 { font-size: var(--t-md); flex-wrap: wrap; }
-.the-world-supply small { font-weight: var(--weight-medium); margin-left: auto; }
-.the-world-supply ul {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 12px;
-  padding: 9px 0;
-}
-.the-world-supply li { min-height: 28px; font-size: var(--t-sm); }
-.the-world-supply li .the-world-supply-craft {
-  padding: 4px;
-  text-align: start;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  color: var(--world-ink-teal, var(--positive));
-}
-.the-world-supply li b { white-space: nowrap; margin-left: auto; color: var(--world-ink-teal, var(--positive)); }
-.the-world-supply li .the-world-prop-art { width: 34px; flex-shrink: 0; }
-.the-world-supply ul + :is(h3, p) {
-  padding-top: 12px;
-  border-top: 1px solid var(--world-read-divider, var(--surface-rim));
-}
-.the-world-supply-dust {
-  margin-top: 6px;
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  background: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 10%, transparent);
-}
-.the-world-supply-dust h3 { color: var(--world-ink-amber, var(--warn)); }
-.the-world-supply-dust p { margin-top: 5px; }
-.the-world-supply-dust b { margin-right: 6px; color: var(--world-hud-ink-strong, var(--text-primary)); }
-.the-world-supply p[role=alert] { padding: 10px 22px; color: var(--world-ink-crimson, var(--coral)); }
-.the-world-supply footer {
-  border-top: 1px solid var(--world-read-divider, var(--surface-rim));
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
-.the-world-supply footer button { padding: 10px 22px; background: var(--world-read-chip, var(--surface-glass)); }
-.the-world-supply footer .is-primary { color: var(--world-ink-teal, var(--positive)); background: var(--world-read-bubble-mine-bg, var(--wash-selected)); }
-.the-world-supply-summary {
-  position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-}
+.twk-books-sup-art[data-open="true"]::before { background-position: right center; }
+.twk-books-sup-acts { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-height: 40px; margin: 16px 16px 12px; }
+.twk .twk-books-sup-ask { align-self: center; margin-bottom: 14px; }
+/* 여는 동안에도 자리를 지켜 창 크기가 흔들리지 않는다. */
+.twk-books-sup[data-opening] .twk-books-sup-ask { visibility: hidden; }
+.twk-books-sup-list { min-height: 84px; padding: 4px 16px; }
+.twk-books-sup-list > ul + h3 { margin-top: 12px; }
+.twk-books-sup-list > h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px; text-align: start; }
+.twk-books-sup-list small { color: var(--twk-ink2); font-size: var(--t-sm); font-weight: var(--weight-regular); }
+.twk-books-sup-list > p { padding: 8px 8px 0; }
+.twk-books-sup-list > p:last-child { padding-bottom: 12px; }
+.twk-books-sup [role="alert"] { padding: 8px 20px 0; color: var(--twk-err); }
+.twk-books-sup-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.twk-books-loot { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 4px; }
+.twk-books-loot > li { display: flex; flex-direction: column; align-items: center; width: 92px; padding: 4px; font-size: var(--t-sm); font-weight: var(--weight-bold); line-height: 1.35; }
+.twk-books-loot-art { display: grid; place-items: center; width: 64px; height: 64px; }
+.twk-books-loot-art > .the-world-prop-art { width: 64px; }
+.twk-books-loot-art > .the-world-icon { color: var(--twk-star2); }
+.twk-books-loot .twk-btn { margin-top: 4px; }
+
 @keyframes world-supply-lift {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -179,44 +67,43 @@
   60% { transform: translateY(var(--travel)) scale(1.15) rotate(80deg); opacity: 1; }
   100% { transform: translateY(calc(1.22 * var(--travel))) scale(0) rotate(145deg); opacity: 0; }
 }
-.the-world-supply[data-opening] {
+.twk-books-sup[data-opening] {
   --shine: var(--world-night-ink-gold);
   --edge: var(--world-day-ink-amber);
   cursor: pointer;
 }
-.the-world-supply[data-opening] footer { justify-content: center; }
-.the-world-supply[data-opening] .the-world-supply-body { overflow: hidden; }
-.the-world-supply[data-opening=reveal] .the-world-supply-list { overflow: visible; min-height: 0; }
-.the-world-supply[data-opening=reveal] li > :first-child { position: relative; z-index: 2; }
-.the-world-supply[data-opening=rattle] .the-world-supply-art {
+.twk-books-sup[data-opening="reveal"] .twk-books-sup-list { overflow: visible; min-height: 0; }
+.twk-books-sup[data-opening="reveal"] .twk-books-loot-art { position: relative; z-index: 2; }
+.twk-books-sup[data-opening="rattle"] .twk-books-sup-art {
   transform-origin: 50% 83%;
   animation: world-supply-rattle 450ms ease-in-out infinite;
 }
-.the-world-supply[data-opening=rattle] .the-world-supply-art::after {
+.twk-books-sup[data-opening="rattle"] .twk-books-sup-art::after {
   inset: 58% 30% 39% 17%;
   background: white;
   box-shadow: 0 0 5px 2px var(--shine), 0 0 12px 4px var(--world-night-warn);
   animation: world-supply-leak 450ms ease-in-out infinite;
 }
-.the-world-supply[data-opening=reveal] .the-world-supply-art { z-index: 1; }
-.the-world-supply[data-opening=reveal] .the-world-supply-art::before {
+.twk-books-sup[data-opening="reveal"] .twk-books-sup-art { z-index: 1; }
+.twk-books-sup[data-opening="reveal"] .twk-books-sup-art::before {
   animation: world-supply-open 300ms steps(10) both;
 }
-.the-world-supply[data-opening=reveal] .the-world-supply-art::after {
+.twk-books-sup[data-opening="reveal"] .twk-books-sup-art::after {
   inset: 18% 2%;
   background: radial-gradient(ellipse, white 8%, var(--shine) 23%, transparent 68%);
   animation: world-supply-flash 440ms 90ms ease-out both;
 }
-.the-world-supply[data-opening=reveal] .the-world-supply-hero > :not(.the-world-supply-art),
-.the-world-supply[data-opening=reveal] :is(h3, li > :not(:first-child), .the-world-supply-dust) {
+.twk-books-sup[data-opening="reveal"] .twk-books-sup-hero > :not(.twk-books-sup-art),
+.twk-books-sup[data-opening="reveal"] .twk-books-loot > li > :not(.twk-books-loot-art),
+.twk-books-sup[data-opening="reveal"] .twk-books-sup-list > p {
   animation: world-supply-lift 215ms 865ms ease-out both;
 }
-.the-world-supply-burst {
+.twk-books-sup-burst {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-.the-world-supply-burst::before, .the-world-supply-burst::after {
+.twk-books-sup-burst::before, .twk-books-sup-burst::after {
   content: "";
   position: absolute;
   z-index: -1;
@@ -224,43 +111,28 @@
   background: radial-gradient(circle, white 8%, var(--shine) 24%, color-mix(in oklab, var(--world-night-crest) 48%, transparent) 42%, transparent 66%);
   animation: world-supply-flash 880ms 65ms ease-out both;
 }
-.the-world-supply-burst::after {
+.twk-books-sup-burst::after {
   inset: -45%;
   background: repeating-conic-gradient(from 3deg, var(--world-night-warn) 0deg, white 7deg, transparent 8deg 24deg);
   mask-image: radial-gradient(circle, transparent 5%, black 24%, transparent 68%);
   animation-duration: 685ms;
 }
-.the-world-supply-burst i {
+.twk-books-sup-burst i {
   --travel: -575%;
   position: absolute;
   inset: 44% 45% 46%;
   filter: drop-shadow(0 1px 1px var(--edge)) drop-shadow(0 0 4px var(--shine));
   animation: world-supply-star 750ms ease-out both;
 }
-.the-world-supply-burst i:nth-child(even) { inset: 46% 47% 48%; --travel: -790%; color: var(--world-night-ink-teal); }
-.the-world-supply-burst i:nth-child(6n) { color: var(--world-night-crest); }
-.the-world-supply-burst i::before {
+.twk-books-sup-burst i:nth-child(even) { inset: 46% 47% 48%; --travel: -790%; color: var(--world-night-ink-teal); }
+.twk-books-sup-burst i:nth-child(6n) { color: var(--world-night-crest); }
+.twk-books-sup-burst i::before {
   content: "";
   position: absolute;
   inset: 0;
   background: radial-gradient(white 5%, var(--shine) 30%, var(--world-night-warn) 70%);
   clip-path: polygon(50% 0, 64% 35%, 100% 50%, 64% 65%, 50% 100%, 36% 65%, 0 50%, 36% 35%);
 }
-.the-world-supply-burst i:nth-child(even)::before { background: currentColor; }
-.the-world-root .the-world-supply[data-reduced=true] { animation: none; }
-@container supply (width > 610px) {
-  /* 스크롤 막대가 나타나도 길게 줄바꿈한 보상의 착지점은 그대로 둔다. */
-  .the-world-supply-body:has(.the-world-supply-art[data-open=true]) { scrollbar-gutter: stable; }
-  .the-world-supply-list { overflow-y: auto; }
-}
-@container supply (max-width: 610px) {
-  .the-world-supply-body { display: block; }
-  .the-world-supply-hero { flex-flow: row wrap; gap: 10px; padding: 8px; }
-  .the-world-supply-hero .the-world-supply-art { width: 86px; margin: 0; }
-  .the-world-supply-totals { margin: 0; padding: 0; border: 0; }
-  .the-world-supply-list { padding: 14px; }
-  .the-world-supply footer button { padding: 8px 14px; }
-}
-@container supply (max-width: 365px) {
-  .the-world-supply ul { grid-template-columns: 1fr; }
-}
+.twk-books-sup-burst i:nth-child(even)::before { background: currentColor; }
+.twk-books-sup[data-reduced="true"],
+.twk-books-sup[data-reduced="true"] * { animation: none; }
