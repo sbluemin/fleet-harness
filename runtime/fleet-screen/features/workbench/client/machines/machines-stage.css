@@ -18,7 +18,8 @@
 .machines-stage .machines-row-copy p { margin: 1px 0 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
 .machines-stage .machines-row-copy p:empty { display: none; }
 .machines-stage .machines-row-copy p.is-warn { color: var(--warn-ink); }
-.machines-stage .machines-row-state { grid-area: state; color: var(--text-tertiary); font-size: var(--t-sm); white-space: nowrap; }
+.machines-stage .machines-row-status { grid-area: state; display: flex; align-items: center; gap: 14px; }
+.machines-stage .machines-row-state { color: var(--text-tertiary); font-size: var(--t-sm); white-space: nowrap; }
 .machines-stage .machines-row-state[data-tone="on"] { color: var(--text-secondary); }
 .machines-stage .machines-row-state[data-tone="on"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--positive); vertical-align: 1px; }
 .machines-stage .machines-row-state[data-tone="bad"] { color: var(--coral-ink); }
@@ -50,7 +51,7 @@
 @container machine-stage (max-width: 600px) {
   .machines-stage .machines-row { grid-template: "icon copy copy more" auto "icon state actions actions" auto "below below below below" auto / 36px auto minmax(0, 1fr) 28px; align-items: start; column-gap: 12px; }
   .machines-stage:not(:has(.machines-row-more)) .machines-row { grid-template: "icon copy copy" auto "icon state actions" auto "below below below" auto / 36px auto minmax(0, 1fr); }
-  .machines-stage .machines-row-state { align-self: center; margin-top: 6px; }
+  .machines-stage .machines-row-status { flex-direction: row-reverse; align-self: center; margin-top: 6px; }
   .machines-stage .machines-row-actions { margin-top: 6px; }
   .machines-stage .machines-row-below { padding-left: 48px; }
 }

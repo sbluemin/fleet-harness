@@ -50,6 +50,8 @@ import { createRemoteAdminRoutes } from "../../../features/remote-access/host/ad
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
 import { TASKFORCE_FLEET_CAPABILITY } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
+import { DESKTOP_HOME_TUNNEL, DESKTOP_HOME_USE_PATH } from "@fleet-console/protocol/desktop/home-use";
 import { DESKTOP_FLEET_PATH, DESKTOP_MACHINES_PATH, FLEET_LINK_CAPABILITY, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
 import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
@@ -88,6 +90,7 @@ import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
 import { FLEET_CHROME_PATH, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
+import { createHomeUse, openDevServer } from "../../../features/browser/host/home-use.js";
 import { createChromeRelay } from "../../../features/browser/host/chrome-relay.js";
 import { createChromeMcpHost } from "../../../features/browser/host/chrome-mcp.js";
 import { createBrowserMcpHost, type BrowserMcpDeps, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
@@ -419,6 +422,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: MACHINES_PATH, summary: "List the SSH and WSL machines of this fleet for a paired device: id, name, kind and state. Loopback is 404.", category: "Access", gate: "origin-write", transport: "http" },
   { method: "POST", path: `${MACHINES_PATH}/:machineId/attach`, summary: "Attach this paired device to one machine. Every contract path is then served under /api/v1/machines/:machineId, sockets included. Loopback is 404.", category: "Access", gate: "origin-write", transport: "http" },
   { method: "PUT", path: DESKTOP_MACHINES_PATH, summary: "Report the machines the managing Desktop manages. The same path upgrades to the tunnel that carries paired devices' requests to them.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "PUT", path: DESKTOP_HOME_USE_PATH, summary: "Tell a Console on an SSH or WSL machine which browsers of the managing Desktop's computer it may use.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "POST", path: RELAY_SESSIONS_PATH, summary: "Open a remote-grade session for a paired device the managing Desktop relays for; DELETE ends it.", category: "Access", gate: "lock-token", transport: "http" },
   accessGet(
     "/api/v1/remote-hosts",
@@ -1120,9 +1124,23 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     experimentEnabled: () => readExperimentSettings(consoleSettingsStore).computerUse,
     language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
   });
-  const browserService = new BrowserService({
+  const homeUse = createHomeUse({
+    file: durablePaths.file("homeUse"),
+    via: process.env[UPDATE_MANAGER_ENV] === "ssh-v1" ? "ssh" : process.env[UPDATE_MANAGER_ENV] === "wsl-v1" ? "wsl" : null,
+    isManagingDesktop: (req) => isLoopbackListener(req) && isManagingDesktopProcess(req),
+    readJsonBody, writeJson,
+    onChange: () => browserService.reconcile(),
+    log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
+  });
+  const browserService: BrowserService = new BrowserService({
     enabled: () => true,
     availability: browserAvailability,
+    openAddress: (url) => {
+      const machine = homeUse.machine();
+      // 이 Console 자신의 포트는 개발 서버가 아니다.
+      return machine && openDevServer(url, machine, async (port) => port === boundPort ? null : desktopEngine.send(DESKTOP_HOME_TUNNEL, { port }));
+    },
+    sharesHomeProfile: () => homeUse.machine()?.reported === true,
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
     desktop: desktopEngine,
     onPresenceTargetInvalidated: (target) => presenceHub.invalidateTarget(target),
@@ -1235,6 +1253,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     useContext: useContext.resolve,
     language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
     commodoreExists: (commodoreId) => !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null,
+    remote: homeUse.machine,
   };
   const browserMcp = createBrowserMcpHost(browserDeps);
   const chromeMcp = createChromeMcpHost({
@@ -2254,8 +2273,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       writeJson(res, 403, { error: PERSON_ONLY_ERROR });
       return;
     }
-    if (pathname === DESKTOP_MACHINES_PATH || pathname === RELAY_SESSIONS_PATH) {
-      const handled = pathname === DESKTOP_MACHINES_PATH ? machineRelay.handleReport(req, res) : handleRelaySessions(req, res);
+    if (pathname === DESKTOP_MACHINES_PATH || pathname === DESKTOP_HOME_USE_PATH || pathname === RELAY_SESSIONS_PATH) {
+      const handled = pathname === DESKTOP_MACHINES_PATH ? machineRelay.handleReport(req, res) : pathname === DESKTOP_HOME_USE_PATH ? homeUse.handleReport(req, res) : handleRelaySessions(req, res);
       runAsyncBooleanHandler(handled.then(() => true), res);
       return;
     }
@@ -3131,7 +3150,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const hello = desktopEngine.executionHello();
     const connected = desktopEngine.connected && desktopEngine.currentHost === "manager";
     const hostLabel = typeof hello?.hostLabel === "string" && hello.hostLabel.length > 0 && !/[\\/]/.test(hello.hostLabel) ? hello.hostLabel : null;
-    return { managed: true, connected, status: connected ? "connected" : "manager_disconnected", hostLabel, platform: hello?.platform ?? null, accessPath: hello?.accessPath ?? null };
+    return { managed: true, connected, status: connected ? "connected" : "manager_disconnected", hostLabel, platform: hello?.platform ?? null, accessPath: hello?.accessPath ?? null,
+      ...(homeUse.machine()?.use.browser === false ? { machineOff: true as const } : {}) };
   }
 
   function browserAvailability(): BrowserAvailability {

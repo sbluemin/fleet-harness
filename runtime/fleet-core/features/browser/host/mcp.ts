@@ -7,6 +7,7 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { type DesktopRecordCommand, type DesktopRecordReply, DESKTOP_BROWSER_DEFAULT_SPACE_ID, commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop";
+import { remoteInstructions, remoteRefusal, remoteRefusalResult } from "./home-use.js";
 import { GLOBAL_BROWSER_OWNER_ID, type BrowserCaller, type BrowserService } from "./service.js";
 import { BROWSER_MCP_INSTRUCTIONS, browserMcpInstructions, createBrowserToolSchemaCache, createBrowserToolSpecs, describeArgumentIssue, normalizeBrowserToolArgs, type BrowserToolCtx, type BrowserToolDeps } from "./tools.js";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
@@ -104,6 +105,8 @@ function deny(
   const place = placeOf(deps, root, scope.participantId);
   // 브라우저는 Desktop 앱의 것이다 — 창을 든 Desktop 이 있고 브라우저·모바일 화면이 없을 때만 열린다.
   const availability = deps.service.availability();
+  const remote = remoteRefusal("fleet-browser", deps.remote?.() ?? null, availability.available);
+  if (remote) return { denied: remoteRefusalResult(remote, fallback), place };
   const refusal = refusalForAvailability(availability);
   if (refusal) return { denied: refuse(refusal, place.browserId, fallback), place };
   return { denied: null, place };
@@ -175,7 +178,7 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
     let closed = false;
     let closing: Promise<void> | null = null;
     const language = () => deps.language?.() ?? "en";
-    const instructions = browserMcpInstructions(defaultSpaceUserTabCollaboration);
+    const instructions = remoteInstructions("fleet-browser", browserMcpInstructions(defaultSpaceUserTabCollaboration), deps.remote?.() ?? null);
     const endTurn = () => {
       for (const call of calls) call.abort();
       calls.clear();
@@ -192,6 +195,8 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
       const run = async (args: unknown, context?: { readonly signal?: AbortSignal }) => {
         if (closed || controller.signal.aborted || context?.signal?.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
         const availability = deps.service.availability();
+        const remote = remoteRefusal("fleet-browser", deps.remote?.() ?? null, availability.available);
+        if (remote) return remoteRefusalResult(remote, language());
         const refusal = refusalForAvailability(availability);
         if (refusal) return refuse(refusal, owner, language());
         const normalized = normalizeBrowserToolArgs(spec.id, args);
@@ -263,7 +268,7 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
           return spec.execute(parsed.data, toolContext);
         } });
       }
-      const server = createServedMcpEndpoint({ transport: deps.transport, serverInfo: { name: FLEET_BROWSER_MCP_SERVER }, instructions: BROWSER_MCP_INSTRUCTIONS, toolSnapshotStore: snapshotStore });
+      const server = createServedMcpEndpoint({ transport: deps.transport, serverInfo: { name: FLEET_BROWSER_MCP_SERVER }, instructions: () => remoteInstructions("fleet-browser", BROWSER_MCP_INSTRUCTIONS, deps.remote?.() ?? null), toolSnapshotStore: snapshotStore });
       const manager = createExecutorSessionManager({ runtimes: [{ name: FLEET_BROWSER_MCP_SERVER, runtime: { registry, snapshotStore, server, onFailure: deps.onFailure } }] });
       let closed = false;
       let closing: Promise<void> | null = null;

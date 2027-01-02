@@ -16,7 +16,7 @@ import path from "node:path";
  */
 
 export interface ChromeProfile { readonly id: string; readonly name: string; readonly account: string | null }
-export interface ChromeImportSources { readonly available: boolean; readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | null; readonly profiles: readonly ChromeProfile[] }
+export interface ChromeImportSources { readonly available: boolean; /** `machine_off`: an SSH or WSL machine asked, and it may not use this computer's Chrome. */ readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | "machine_off" | null; readonly profiles: readonly ChromeProfile[] }
 
 export interface ChromeCookie {
   readonly name: string; readonly value: string; readonly domain: string; readonly path: string; readonly expires: number;

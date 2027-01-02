@@ -476,6 +476,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
 
     const wslPort = createManagedWslPort({
       list: async () => registeredViews,
+      homeUse: () => ({ browser: false, chrome: false, tunnel: false }),
       distros: distrosSpy,
       connect: connectSpy,
       listJobs: () => jobs,

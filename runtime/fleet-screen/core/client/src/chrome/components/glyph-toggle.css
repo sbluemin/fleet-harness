@@ -1,0 +1,10 @@
+/* 글리프 하나로 켜고 끄는 단추. 켜짐은 채운 모양, 꺼짐은 빗금 친 윤곽이 말하고, 설명은 말풍선이 맡는다. */
+.glyph-toggle-group { display: inline-flex; flex: none; gap: 2px; }
+.glyph-toggle { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-tertiary); cursor: pointer; }
+.glyph-toggle > svg { width: 20px; height: 20px; }
+.glyph-toggle[aria-pressed="true"] { color: var(--text-primary); }
+.glyph-toggle[aria-disabled="true"] { opacity: var(--control-disabled-opacity); cursor: default; }
+.glyph-toggle:hover:not([aria-disabled="true"]) { background: var(--wash-hover); }
+.glyph-toggle:focus-visible { outline: none; box-shadow: var(--focus-face); }
+@media (prefers-reduced-motion: no-preference) { .glyph-toggle { transition: background-color var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide); } }
+@media (forced-colors: active) { .glyph-toggle:focus-visible { outline: 2px solid Highlight; } }

@@ -8,6 +8,7 @@ import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleMa
 
 import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
+import { readHomeUse, type HomeUse, type HomeUseKind } from "@fleet-console/protocol/desktop/home-use";
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { readManagedContract, type DelegatedUpdate } from "./desktop-update-sync.js";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
@@ -63,6 +64,8 @@ export interface WslConsoleRecord {
   readonly moving?: "data" | "fresh";
   /** WSL only: the Console was on when it was last seen, so the next Desktop launch turns it back on. */
   readonly resume?: boolean;
+  /** What this machine may use of this computer. The person turns each on in Manage machines; absent means nothing. */
+  readonly homeUse?: HomeUse;
 }
 
 /** One "install and connect" the person asked for. It outlives the window that started it. */
@@ -149,6 +152,8 @@ export interface WslConsoleManagerOptions {
   readonly onChange?: () => void;
   /** A registration left the list for good, after the list was saved. Gets the key its managed connection was hosted under. */
   readonly onForget?: (connectionKey: string) => void;
+  /** What a machine may use of this computer changed. */
+  readonly onHomeUse?: (connectionKey: string) => void;
   readonly probeTimeoutMs?: number;
   readonly startTimeoutMs?: number;
   readonly stopTimeoutMs?: number;
@@ -310,8 +315,8 @@ export class WslConsoleManager {
 
   has(key: string): boolean { return this.records.some((record) => record.id === key); }
   /** Every registration, running or not, with the key its managed connection is hosted under. */
-  machines(): readonly { readonly id: string; readonly address: string; readonly connectionKey: string }[] {
-    return this.records.map(({ id, distro }) => ({ id, address: distro, connectionKey: this.connectionKey(id) }));
+  machines(): readonly { readonly id: string; readonly address: string; readonly connectionKey: string; readonly homeUse: HomeUse }[] {
+    return this.records.map(({ id, distro, homeUse }) => ({ id, address: distro, connectionKey: this.connectionKey(id), homeUse: readHomeUse(homeUse) }));
   }
   protected find(address: string): WslConsoleRecord | undefined { return this.records.find((record) => record.distro === address); }
 
@@ -342,6 +347,15 @@ export class WslConsoleManager {
     if (this.accessPath !== "wsl" || !this.has(key) || this.resumes(key) === resume) return;
     this.records = this.records.map((record) => record.id === key ? { ...record, resume } : record);
     this.save(false);
+  }
+
+  homeUse(key: string): HomeUse { return readHomeUse(this.records.find((record) => record.id === key)?.homeUse); }
+  setHomeUse(key: string, kind: HomeUseKind, on: boolean): void {
+    if (!this.has(key)) throw new Error("managed_target_unknown");
+    if (this.homeUse(key)[kind] === on) return;
+    this.records = this.records.map((record) => record.id === key ? { ...record, homeUse: { ...readHomeUse(record.homeUse), [kind]: on } } : record);
+    this.save();
+    this.options.onHomeUse?.(this.connectionKey(key));
   }
 
   // ── adding ───────────────────────────────────────────────────────────────────

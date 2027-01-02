@@ -15,7 +15,8 @@ export interface ServedMcpEndpointInfo {
 
 export interface CreateServedMcpEndpointDeps {
   readonly serverInfo?: ServedMcpEndpointInfo;
-  readonly instructions?: string;
+  /** A function is asked each time a client connects, for text that can change while the endpoint stands. */
+  readonly instructions?: string | (() => string);
   readonly resources?: readonly import("../types.js").McpResource[];
   readonly toolSnapshotStore?: McpToolSnapshotStore;
   readonly transport?: McpHttpTransport;
@@ -190,13 +191,15 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
       return isNotification ? null : makeError(id, -32001, "Unauthorized session");
     }
     switch (method) {
-      case "initialize":
+      case "initialize": {
+        const instructions = typeof deps.instructions === "function" ? deps.instructions() : deps.instructions;
         return makeResult(id, {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: { ...(snapshotStore.getToolsForSession(token).length || !deps.resources ? { tools: {} } : {}), ...(deps.resources ? { resources: {} } : {}) },
           serverInfo,
-          ...(deps.instructions ? { instructions: deps.instructions } : {}),
+          ...(instructions ? { instructions } : {}),
         });
+      }
 
       case "notifications/initialized":
         return null;

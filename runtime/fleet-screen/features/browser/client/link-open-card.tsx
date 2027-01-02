@@ -4,7 +4,7 @@ import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopu
 import * as React from "react";
 
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { useBrowserEngine } from "./browser-engine.js";
+import { browserHostReason, useBrowserEngine } from "./browser-engine.js";
 import { getLinkOpenT } from "./link-open-i18n.js";
 import "./link-open-card.css";
 
@@ -133,7 +133,7 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
   const unavailableHelp = viewOnly
     ? t("terminal.browser.viewerLink")
     : engine !== null && !engine.available
-    ? t(engine.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.desktopOnly")
+    ? t(browserHostReason(engine.executionHost) ?? "terminal.browser.desktopOnly")
     : null;
 
   return (

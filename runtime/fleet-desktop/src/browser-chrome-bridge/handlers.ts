@@ -116,6 +116,7 @@ function parseImportSources(raw: unknown): ChromeImportSources {
     || record.reason === "no_profiles"
     || record.reason === "access_denied"
     || record.reason === "read_failed"
+    || record.reason === "machine_off"
       ? record.reason
       : null;
   const profiles: Array<{ readonly id: string; readonly name: string; readonly account: string | null }> = [];
@@ -202,6 +203,10 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
           return sanitize(t("error.callInterrupted"));
         case "browser_profile_follows_home":
           return sanitize(t("error.profileFollowsHome"));
+        case "browser_profile_shared":
+          return sanitize(t("error.profileShared"));
+        case "ssh_tunnel_failed":
+          return sanitize(t("error.tunnelFailed"));
         case "browser_profile_unknown":
           return sanitize(t("error.profileUnknown"));
         case "browser_capture_not_ready":
@@ -800,7 +805,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
 
     async clearProfile(args, caller) {
       const surface = authorize("clearProfile", args.surface, caller);
-      if (surface.kind === "view-only") return;
+      if (surface.kind === "view-only" || surface.profileFollowsHome?.()) return;
       const result = await runObjectivePost<{ cleared?: string }>(surface, "clear-profile", {
         profile: PERSISTENT_PROFILE,
       });

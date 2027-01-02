@@ -1,6 +1,7 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
+import type { HomeUseKind } from "@fleet-console/protocol/desktop/home-use";
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import type { ConsoleUseWindowReport } from "@fleet-console/protocol/features/console-use/shared/contract";
 import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
@@ -462,6 +463,8 @@ export interface ManagedServerState {
   readonly lifecycle: ConsoleManagedLifecycle | null;
   readonly phase?: ConsoleManagedPhase | null;
   readonly actions: readonly ConsoleLifecycleAction[];
+  /** What this machine may use of the computer that manages it. Absent for that computer itself, and a kind the machine cannot have is absent too. */
+  readonly homeUse?: { readonly [kind in HomeUseKind]?: boolean };
 }
 
 export interface ManagedComputerStreamTarget {
@@ -520,6 +523,8 @@ export interface ManagedConsoleControls {
   /** Connection ids this runtime manages (home, registered WSL). */
   readonly targets: SlotValue<readonly string[]>;
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+  /** Let a machine use this computer's browser, Chrome or tunnel, or stop it. Takes effect at once. */
+  readonly setHomeUse?: ((target: string, kind: HomeUseKind, on: boolean) => Promise<boolean>) | null;
   /** Connect to a server over SSH again now, not at the next automatic try. Ends when the attempt does. Absent where the runtime keeps no such connection. */
   readonly reconnect?: ((target: string) => Promise<void>) | null;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */

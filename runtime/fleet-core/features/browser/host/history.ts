@@ -6,7 +6,9 @@ import type { CdpClient } from "./cdp.js";
 interface HistoryEntry extends BrowserHistoryVisit { readonly iconUrl: string | null }
 interface Icon { readonly body: string; readonly type: string }
 interface Snapshot { version: 1; entries: HistoryEntry[]; icons: Record<string, Icon> }
-interface CachedProfile { readonly snapshot: Snapshot; readonly revision: string; readonly serialized: string | null }
+interface CachedProfile { readonly snapshot: Snapshot; readonly revision: string; readonly serialized: string | null; checkedAt: number }
+/** 같은 프로필을 다른 머신의 Console 도 쓴다. 읽을 때 이 간격이 지났으면 그사이 바뀌거나 비워졌는지 묻는다. */
+const RECHECK_MS = 2_000;
 export interface HistoryScope { readonly owner: string; readonly profile: string | null; readonly current: () => boolean }
 export interface HistorySuggestion { readonly id: string; readonly url: string; readonly title: string }
 const empty = (): Snapshot => ({ version: 1, entries: [], icons: {} });
@@ -77,15 +79,18 @@ export class BrowserHistory {
     return this.exclusive(async () => {
       if (!scope.current()) return null;
       const client = scope.profile ? await this.client() : null;
-      // 제어 중인 이 Console이 유일한 writer라고 가정한다. revision 충돌이면 캐시를 버리고 한 번 다시 읽어 병합한다.
+      // 홈과 머신의 Console 이 같은 프로필에 쓴다. revision 충돌이면 캐시를 버리고 한 번 다시 읽어 병합한다.
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!scope.current()) return null;
         let stored = scope.profile ? this.profiles.get(scope.profile) : undefined;
-        if (client && scope.profile && !stored) {
-          const read = await client.send<{ data: string | null; revision: string }>(DESKTOP_BROWSER_HISTORY, { action: "read", browserProfile: scope.profile });
+        if (client && scope.profile && (!stored || (!write && Date.now() - stored.checkedAt > RECHECK_MS))) {
+          const read = await client.send<{ data: string | null; revision: string; unchanged?: boolean }>(DESKTOP_BROWSER_HISTORY, { action: "read", browserProfile: scope.profile, ...(stored ? { revision: stored.revision } : {}) });
           if (!scope.current()) return null;
-          stored = { snapshot: decode(read.data), serialized: read.data, revision: read.revision };
-          this.profiles.set(scope.profile, stored);
+          if (stored && read.unchanged) stored.checkedAt = Date.now();
+          else {
+            stored = { snapshot: decode(read.data), serialized: read.data, revision: read.revision, checkedAt: Date.now() };
+            this.profiles.set(scope.profile, stored);
+          }
         }
         const snapshot = stored?.snapshot ?? this.ephemeral.get(scope.owner) ?? empty();
         const data = write ? { ...snapshot, entries: [...snapshot.entries], icons: { ...snapshot.icons } } : snapshot;
@@ -96,7 +101,7 @@ export class BrowserHistory {
         if (client && scope.profile && stored) {
           try {
             const written = await client.send<{ revision: string }>(DESKTOP_BROWSER_HISTORY, { action: "write", browserProfile: scope.profile, revision: stored.revision, data: serialized });
-            if (scope.current()) this.profiles.set(scope.profile, { snapshot: data, revision: written.revision, serialized });
+            if (scope.current()) this.profiles.set(scope.profile, { snapshot: data, revision: written.revision, serialized, checkedAt: Date.now() });
           } catch (error) {
             this.profiles.delete(scope.profile);
             if (attempt === 0 && error instanceof Error && /(?:^|: )browser_history_changed$/u.test(error.message)) continue;

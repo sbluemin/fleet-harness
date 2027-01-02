@@ -1,3 +1,4 @@
+import type { HomeUseKind } from "@fleet-console/protocol/desktop/home-use";
 import {
   consoleLifecycleActions,
   type ConsoleLifecycleAction,
@@ -75,6 +76,7 @@ export interface ManagedWslTargetSnapshot {
   /** How this computer reaches it. Absent means WSL. */
   readonly path?: "ssh";
   readonly ssh?: NonNullable<BridgeManagedConsoleDetails["ssh"]>;
+  readonly homeUse?: BridgeManagedConsoleDetails["homeUse"];
   /** The token relayed screen requests must carry. It goes to the relay only, never into details. */
   readonly localKey?: string | null;
 }
@@ -87,6 +89,7 @@ export interface ManagedWslPort {
   readonly takeOver: (key: string) => Promise<unknown>;
   readonly maintenance: (key: string, kind: MaintenanceKind) => Promise<unknown>;
   readonly remove: (key: string) => Promise<boolean>;
+  readonly setHomeUse?: (key: string, kind: HomeUseKind, on: boolean) => void;
 }
 
 /** Places of one kind the add window can install on. Reading candidates contacts no server and wakes no distribution. */
@@ -104,6 +107,7 @@ function createManagerPort(manager: WslConsoleManager): Omit<ManagedWslPort, "li
     takeOver: (key) => manager.takeOver(key),
     maintenance: (key, kind) => manager.update(key, { kind }),
     remove: (key) => manager.remove(key),
+    setHomeUse: (key, kind, on) => manager.setHomeUse(key, kind, on),
     retryMaintenanceDiscovery: (key) => manager.retryMaintenanceDiscovery(key),
     jobs: () => manager.listJobs(),
     connect: (address) => { manager.connect(address); },
@@ -123,7 +127,11 @@ async function listTargets(manager: WslConsoleManager): Promise<readonly Managed
 export function createManagedWslPort(manager: WslConsoleManager): ManagedWslPort & ManagedSetupPort {
   return {
     ...createManagerPort(manager),
-    list: () => listTargets(manager),
+    // Windows itself leads its localhost into the distribution, so there is no tunnel to turn on.
+    list: async () => (await listTargets(manager)).map((target) => {
+      const { browser, chrome } = manager.homeUse(target.key);
+      return { ...target, homeUse: { browser, chrome } };
+    }),
     candidates: async () => (await manager.distros()).filter((distro) => !distro.managed).map((distro) => ({ via: "wsl" as const, address: distro.name, detail: null })),
   };
 }
@@ -144,6 +152,7 @@ export function createManagedSshPort(manager: SshConsoleManager, readCandidates:
     list: async () => (await listTargets(manager)).map((target) => ({
       ...target,
       path: "ssh" as const,
+      homeUse: manager.homeUse(target.key),
       ssh: { link: manager.linkFailure(target.key), connected: manager.isLinked(target.key), autostart: manager.autostart(target.key) },
       localKey: manager.localKeyOf(target),
     })),
@@ -168,6 +177,7 @@ export function joinManagedPorts(wsl: ManagedWslPort | null, ssh: ManagedSshPort
     takeOver: async (key) => portOf(key).takeOver(key),
     maintenance: async (key, kind) => portOf(key).maintenance(key, kind),
     remove: async (key) => portOf(key).remove(key),
+    setHomeUse: (key, kind, on) => portOf(key).setHomeUse?.(key, kind, on),
     retryMaintenanceDiscovery: (key) => (ssh.has(key) ? ssh : wsl)?.retryMaintenanceDiscovery?.(key),
   };
 }
@@ -226,6 +236,8 @@ export interface ManagedLifecycleBridge {
   setupJobs(): readonly BridgeServerSetupJob[];
   sshTrust(address: string, fingerprint: string): Promise<ManagedRunResult>;
   setAutostart(target: string, on: boolean): Promise<ManagedRunResult>;
+  /** `shell.managedSetHomeUse` 처리기. 이 머신이 이 컴퓨터의 브라우저·크롬·터널을 쓸지 정한다. 서버에 묻지 않으므로 연결이 없어도 된다. */
+  setHomeUse(target: string, kind: HomeUseKind, on: boolean): ManagedRunResult;
   /** 서버에 설치한 것까지 지운다. 목록에서만 빼는 것은 `remove`다. */
   uninstall(target: string): Promise<ManagedRunResult>;
   /** `shell.managedReconnect` 처리기. 사람이 누르면 다음 자동 시도를 기다리지 않고 SSH를 다시 잇는다. */
@@ -406,6 +418,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       unverified: detail.unverified === true,
       maintenance: detail.maintenance ?? null,
       ...(view.ssh ? { ssh: view.ssh } : {}),
+      ...(view.homeUse ? { homeUse: view.homeUse } : {}),
     };
   };
 
@@ -896,6 +909,20 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   const setAutostart = (target: string, on: boolean): Promise<ManagedRunResult> => runOnServer(target, "autostart", async (key) => {
     if (await deps.managedSsh!.setAutostart(key, on) !== on) throw new Error("autostart_unavailable");
   });
+  const setHomeUse = (target: string, kind: HomeUseKind, on: boolean): ManagedRunResult => {
+    const connection = disposed ? null : resolveManagedWslConnection(target);
+    const known = connection ? lastDetailsByTarget.get(connection.id) : undefined;
+    if (!connection || !deps.managedWsl?.setHomeUse || known?.homeUse?.[kind] === undefined) return { ok: false, reason: "not_managed" };
+    try {
+      deps.managedWsl.setHomeUse(connection.managedKey!, kind, on);
+    } catch (error: unknown) {
+      deps.log?.(`managed-lifecycle-bridge homeUse failed target=${connection.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false, reason: "managed_home_use_failed" };
+    }
+    // The next look at the machine may take a while, and this part of it is already known.
+    emitDetailsIfChanged(connection.id, { ...known, homeUse: { ...known.homeUse, [kind]: on } });
+    return { ok: true };
+  };
   const uninstall = (target: string): Promise<ManagedRunResult> => runOnServer(target, "uninstall", (key) => deps.managedSsh!.uninstall(key));
   const reconnect = async (target: string): Promise<ManagedRunResult> => {
     const result = await runOnServer(target, "reconnect", (key) => deps.managedSsh!.reconnect(key));
@@ -925,6 +952,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     setupJobs,
     sshTrust,
     setAutostart,
+    setHomeUse,
     uninstall,
     reconnect,
     takeOver,

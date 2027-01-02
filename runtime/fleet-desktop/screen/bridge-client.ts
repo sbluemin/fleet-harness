@@ -8,6 +8,7 @@
  * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
  * - Zero Node or Electron imports (Contract R4).
  */
+import type { HomeUseKind } from "@fleet-console/protocol/desktop/home-use";
 import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { isConsoleMotionLevel, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
@@ -227,6 +228,7 @@ export interface DesktopBridgeClient {
     managedServerDismiss(input: BridgeServerSetupPlace): Promise<{ readonly ok: true }>;
     managedReconnect(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedSetAutostart(input: { readonly target: string; readonly on: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedSetHomeUse(input: { readonly target: string; readonly kind: HomeUseKind; readonly on: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedUninstall(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedOpenLogsFolder(input?: { readonly target?: string }): Promise<{ readonly ok: true }>;
   };
@@ -430,6 +432,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedServerDismiss",
     "managedReconnect",
     "managedSetAutostart",
+    "managedSetHomeUse",
     "managedUninstall",
     "managedOpenLogsFolder",
   ] as const satisfies readonly (keyof DesktopBridgeClient["shell"])[]),
@@ -1546,6 +1549,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async managedSetAutostart(input) {
         record("shell.managedSetAutostart", input);
+        return { ok: true };
+      },
+      async managedSetHomeUse(input) {
+        record("shell.managedSetHomeUse", input);
         return { ok: true };
       },
       async managedUninstall(input) {

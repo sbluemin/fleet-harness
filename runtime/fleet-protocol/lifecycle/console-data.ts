@@ -31,6 +31,8 @@ export const CONSOLE_DATA_FILES = {
   objectivesSendReceipts: "commodore/objectives-send-receipts.json",
   taskforceFleet: "taskforce/fleet.json",
   failureLog: "logs/errors.jsonl",
+  /** What the managing Desktop lets this machine use of the home computer. Absent on the home computer itself. */
+  homeUse: "home-use.json",
   modelSettings: "models/settings.json",
   modelAuth: "models/auth.json",
   quotaLastGood: "models/quota/last-good.json",

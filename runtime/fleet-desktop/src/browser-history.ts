@@ -29,7 +29,8 @@ export function createBrowserHistoryStorage(root: string) {
     command(params: Record<string, unknown>, profile: string | null) {
       const file = profile === null ? null : fileFor(profile);
       const current = file === null ? null : read(file);
-      if (params.action === "read") return { data: current, revision: revision(current) };
+      // A Console that names the revision it has learns only whether that still holds.
+      if (params.action === "read") return params.revision === revision(current) ? { data: null, revision: params.revision, unchanged: true } : { data: current, revision: revision(current) };
       if (params.action !== "write" || typeof params.data !== "string" || Buffer.byteLength(params.data) > BROWSER_HISTORY_MAX_BYTES) throw new Error("browser_history_invalid");
       if (file === null) return { data: null, revision: revision(params.data) };
       if (params.revision !== revision(current)) throw new Error("browser_history_changed");

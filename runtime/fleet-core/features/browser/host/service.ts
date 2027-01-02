@@ -9,6 +9,8 @@ import { isBlockedPresenceUrl, probeBrowserPresenceMask, samePresenceMask } from
 import { CANDIDATE_REGION_HELPER, finalizeAmbiguousCandidates, findInBrowser, hasIdenticalCandidates, type BrowserAmbiguousCandidate, type BrowserElementState, type BrowserTarget } from "./semantic.js";
 import { CdpError, type CdpClient, type CdpEvent } from "./cdp.js";
 import { prepareHandoffTarget, type HandoffTarget, type TargetChange } from "./handoff-target.js";
+import type { OpenedAddress } from "./home-use.js";
+import type { RemoteNote } from "./remote-copy.js";
 import { BrowserHistory, type HistoryScope, type HistorySuggestion } from "./history.js";
 import { DESKTOP_BROWSER_CHROME_HISTORY, type BrowserHistoryVisit } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS, type BrowserPasswordShellCommand } from "@fleet-console/protocol/desktop/browser-passwords";
@@ -275,7 +277,7 @@ export interface BrowserSideEffects { readonly openedTabIds?: readonly string[];
 export interface BrowserSideEffectBaseline { readonly tabIds: ReadonlySet<string>; readonly consoleErrors: number; readonly existingRequestIds: ReadonlySet<string>; readonly existingFailedIds: ReadonlySet<string> }
 interface CachedResponseBody { readonly body: string; readonly base64: boolean; readonly truncated: boolean; readonly bytes: number }
 
-export interface ChromeImportSources { readonly available: boolean; readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | null; readonly profiles: readonly { readonly id: string; readonly name: string; readonly account: string | null }[] }
+export interface ChromeImportSources { readonly available: boolean; readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | "machine_off" | null; readonly profiles: readonly { readonly id: string; readonly name: string; readonly account: string | null }[] }
 
 /** Chrome 에서 가져오기가 실패한 까닭별 안내 문장. 여기 없는 까닭은 "사본을 열지 못했다"로 묶인다. */
 const CHROME_IMPORT_FAILURES: Record<string, string> = {
@@ -844,6 +846,10 @@ export interface BrowserServiceDeps {
   readonly log: (message: string) => void;
   /** 창을 든 Desktop 이 제공하는 네이티브 뷰 엔진 — 유일한 엔진이다. */
   readonly desktop: DesktopEngine;
+  /** SSH 머신의 Console 만 답한다: 이 머신의 localhost 를 홈에서 열 주소로 바꾼다. null 이면 주소를 그대로 연다. */
+  readonly openAddress?: (url: string) => Promise<OpenedAddress> | null;
+  /** 이 Console 이 홈 컴퓨터의 프로필을 함께 쓰는 머신인가. 그 프로필은 홈의 것이라 여기서 비우지 않는다. */
+  readonly sharesHomeProfile?: () => boolean;
   /** 전역 브라우저의 초기 세션 — Console 설정 파일의 한 항목. 서비스는 값의 자리를 모르고 이 포트로만 읽고 쓴다. */
   readonly defaultProfile: { read(): string | null; write(profile: string | null): void };
   /** 목표가 현재 소속된 사령관. 독립 CLI·삭제된 목표는 미리보기 대상이 아니다. */
@@ -3785,6 +3791,8 @@ export class BrowserService {
    */
   async createTab(objectiveId: string, url: string | null, actor: "user" | "agent", options: { spaceId?: string; caller?: BrowserCaller; show?: boolean } = {}): Promise<BrowserTabState> {
     const op = this.objectiveRecord(objectiveId);
+    const opening = url ? this.deps.openAddress?.(this.admit(op, url, actor).href) : null;
+    if (opening) url = (await opening).url;
     const caller = options.caller ?? null;
     const spaceId = caller?.spaceId ?? options.spaceId ?? DESKTOP_BROWSER_DEFAULT_SPACE_ID;
     const ownerId = caller?.ownerId ?? null;
@@ -4374,11 +4382,21 @@ export class BrowserService {
    * 탭을 이동한다. 사람은 tabId 가 없으면 띄운 탭을, 에이전트는 호출 계층이 정한 작업 탭을 준다. 대상 탭이 없으면 새 탭을 연다 —
    * 에이전트의 새 탭은 자기 스페이스에 열리고 작업 탭이 되며, 사람의 새 탭은 셸이 알려 준 스페이스(`spaceId`, 없으면 디폴트)에 열린다.
    */
-  async navigate(objectiveId: string, target: string, actor: "user" | "agent", tabId?: string | null, caller?: BrowserCaller, spaceId?: string): Promise<{ tab: BrowserTabState; ok: boolean; error: string | null; status?: number | null; timedOut?: boolean }> {
+  async navigate(objectiveId: string, target: string, actor: "user" | "agent", tabId?: string | null, caller?: BrowserCaller, spaceId?: string): Promise<{ tab: BrowserTabState; ok: boolean; error: string | null; status?: number | null; timedOut?: boolean; note?: RemoteNote | null }> {
     const op = this.objectiveRecord(objectiveId);
     const existing = tabId ? this.tab(op, tabId) : actor === "user" && op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
     if (!existing && (target === "back" || target === "forward" || target === "reload")) throw new BrowserPolicyError("browser_tab_not_found", "No tab is open.");
-    const tab = existing;
+    const opening = target === "back" || target === "forward" || target === "reload" ? null : this.deps.openAddress?.(this.admit(op, target, actor).href);
+    if (opening) {
+      const { url, note } = await opening;
+      const outcome = await this.navigateTo(op, objectiveId, url, actor, existing ? this.tab(op, existing.id) : null, caller, spaceId);
+      // 안내는 AI 에게만 한다. 사람의 주소창 응답에는 싣지 않는다.
+      return actor === "agent" ? { ...outcome, note } : outcome;
+    }
+    return this.navigateTo(op, objectiveId, target, actor, existing, caller, spaceId);
+  }
+
+  private async navigateTo(op: ObjectiveBrowser, objectiveId: string, target: string, actor: "user" | "agent", tab: Tab | null, caller?: BrowserCaller, spaceId?: string): Promise<{ tab: BrowserTabState; ok: boolean; error: string | null; status?: number | null; timedOut?: boolean }> {
     if (!tab) {
       const url = this.admit(op, target, actor);
       const created = await this.createTab(objectiveId, null, actor, caller ? { caller } : spaceId ? { spaceId } : {});
@@ -4646,6 +4664,7 @@ export class BrowserService {
    * 살아 있는 페이지가 방금 지운 쿠키를 다시 써 넣을 수도 있다.
    */
   async clearProfile(profile: string): Promise<void> {
+    if (this.deps.sharesHomeProfile?.()) throw new BrowserPolicyError("browser_profile_shared", "This machine shares the main computer's browser profile. Clear it there.");
     if (profile !== DESKTOP_BROWSER_DEFAULT_PROFILE) throw new BrowserPolicyError("browser_profile_unknown", "That browser profile does not exist.");
     for (const op of this.objectiveRecords.values()) {
       if (op.profile !== profile) continue;

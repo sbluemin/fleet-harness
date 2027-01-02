@@ -44,7 +44,7 @@ describe("Chrome for a Console on another machine", () => {
         return { value: steps ? { results: steps.map(({ name, input }, index) => ({ index, name, value: { tabId: input.tabId } })) } : { tabId: command.input.tabId } };
       },
       dispose: async () => {},
-    });
+    }, async () => { throw new Error("off"); });
     const send = async (id: string, action: string, input: object, uploads?: object[]) => {
       stream!.write(`event: request\ndata: ${JSON.stringify({ id, command: { action, input, uploads, owner: "o", participant: "p", groupKey: "admiral:primary" } })}\n\n`);
       return vi.waitFor(() => { const result = results.get(id); if (!result) throw new Error("pending"); return result; });

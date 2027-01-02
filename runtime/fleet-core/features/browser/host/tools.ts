@@ -4,6 +4,8 @@ import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATT
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
+import { remoteRefusal, remoteRefusalResult, spoken, TunnelFailedError, tunnelNote, tunnelRefusal } from "./home-use.js";
+import type { RemoteMachine } from "./remote-copy.js";
 import { closedObject } from "./tool-schema.js";
 import { BROWSER_SCREENSHOT_KEEP_LIMIT, type BrowserScreenshotStore } from "./screenshot-store.js";
 
@@ -29,6 +31,9 @@ export interface BrowserToolDeps {
   readonly screenshotDelivery?: "file" | "inline";
   /** 신뢰할 수 있는 호스트의 실제 제독 연결에만 true — 도구 설명을 실제 기본 스페이스 협업 정책과 일치시킨다. */
   readonly defaultSpaceUserTabCollaboration?: boolean;
+  /** SSH·WSL 머신의 Console 만 값이 있다. 브라우저가 다른 컴퓨터에서 돈다는 것을 응답에 덧붙인다. */
+  readonly remote?: () => RemoteMachine | null;
+  readonly language?: () => "en" | "ko" | null;
 }
 
 /**
@@ -293,6 +298,11 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps, schemaFor = create
           const currentTabId = typeof service.currentTabOf === "function" ? service.currentTabOf(objectiveId, caller.participantId) : (error.detail.currentTabId ?? null);
           return text({ error: error.code, message: error.message, ...error.detail, currentTabId }, true);
         }
+        // 홈 컴퓨터로 가는 길이 호출 도중에 끊기거나 꺼졌으면 그것이 까닭이다. 터널도 그때 함께 실패한다.
+        const remote = context.signal?.aborted ? null : deps.remote?.() ?? null;
+        const away = remote && remoteRefusal("fleet-browser", remote, service.availability().available);
+        if (away) return remoteRefusalResult(away, deps.language?.() ?? "en");
+        if (error instanceof TunnelFailedError) return remoteRefusalResult(tunnelRefusal(error), deps.language?.() ?? "en");
         return failure(error);
       }
     },
@@ -484,6 +494,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps, schemaFor = create
       ...(result.timedOut ? { timedOut: true, loading: result.tab.loading } : {}),
       tab: { tabId: result.tab.id, url: result.tab.url, title: result.tab.title },
       ...tabsContext(objectiveId, caller),
+      ...spoken(result.note ?? null, deps.language?.() ?? "en"),
     }, !ok);
   });
 
@@ -676,7 +687,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps, schemaFor = create
 
   const tabsContextTool = spec("tabs_context", defaultCollab
     ? "List Fleet tabs (including the user's default-space tabs), selection, owners and locks. all:true adds other spaces and other sessions' read-only tabs."
-    : "List Fleet tabs, selection, owners and locks. all:true adds other spaces and read-only default-space tabs.", closedObject({ all: { type: "boolean" } }), "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+    : "List Fleet tabs, selection, owners and locks. all:true adds other spaces and read-only default-space tabs.", closedObject({ all: { type: "boolean" } }), "none", async (args, objectiveId, _signal, caller) => text({ ...tabsContext(objectiveId, caller, args.all === true), ...spoken(tunnelNote(deps.remote?.() ?? null), "en") }));
   const tabsCreate = spec("tabs_create", "Open a new Fleet tab, optionally navigating directly to an absolute HTTP(S) URL.", closedObject({
     url: { type: "string" },
   }), "change", async (args, objectiveId, _signal, caller) => {
@@ -704,6 +715,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps, schemaFor = create
       error,
       ...(typeof result.status === "number" ? { status: result.status } : {}),
       ...(result.timedOut ? { timedOut: true, loading: result.tab.loading } : {}),
+      ...spoken(result.note ?? null, deps.language?.() ?? "en"),
     }, !ok);
   });
   const tabsClose = spec("tabs_close", defaultCollab

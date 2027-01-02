@@ -807,6 +807,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedServerList",
       "shell.managedServerTrust",
       "shell.managedSetAutostart",
+      "shell.managedSetHomeUse",
       "shell.managedTakeOver",
       "shell.managedUninstall",
       "shell.openExternal",
@@ -1238,6 +1239,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedServerDismiss", { via: "ssh", address: "build-box" });
     await callAction("shell.managedGetDetails", { target: "ssh-server-1" });
     await callAction("shell.managedSetAutostart", { target: "ssh-server-1", on: false });
+    await callAction("shell.managedSetHomeUse", { target: "ssh-server-1", kind: "chrome", on: true });
     await callAction("shell.managedUninstall", { target: "ssh-server-1" });
     await callAction("shell.managedReconnect", { target: "ssh-server-1" });
     expect(registry.snapshotRequestCredentials("ssh-server-1")?.localKey).toBe(LOCK_TOKEN_SECRET);

@@ -190,9 +190,9 @@ export function createShellSlot(
       : null);
 
   const states = createSlotValue<ReadonlyMap<string, ManagedServerState>>(new Map(
-    (bootstrap.managed.states ?? []).map(({ target, lifecycle, phase, actions, management, version, unverified, failure }) => [
+    (bootstrap.managed.states ?? []).map(({ target, lifecycle, phase, actions, management, version, unverified, failure, homeUse }) => [
       target,
-      { lifecycle, phase: phase ?? null, actions, management, version, unverified, failure },
+      { lifecycle, phase: phase ?? null, actions, management, version, unverified, failure, homeUse },
     ]),
   ));
   const lastRevisionByTarget = new Map<string, number>();
@@ -204,8 +204,8 @@ export function createShellSlot(
     }
     const next = new Map(states.get());
     if (details) {
-      const { lifecycle, phase, actions, management, version, unverified, failure } = details;
-      next.set(target, { lifecycle, phase, actions, management, version, unverified, failure });
+      const { lifecycle, phase, actions, management, version, unverified, failure, homeUse } = details;
+      next.set(target, { lifecycle, phase, actions, management, version, unverified, failure, homeUse });
     }
     else next.delete(target);
     states.set(next);
@@ -248,6 +248,7 @@ export function createShellSlot(
         await bridge.shell.managedRequestPermission({ target, kind });
       }
       : null,
+    setHomeUse: async (target, kind, on) => (await bridge.shell.managedSetHomeUse({ target, kind, on })).ok,
     reconnect: async (target) => { await bridge.shell.managedReconnect({ target }); },
     openDetails: (target) => {
       options.onOpenManagedDetails?.(target);
