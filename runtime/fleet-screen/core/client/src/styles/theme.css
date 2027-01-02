@@ -687,6 +687,11 @@
   /* 대화 서랍의 말풍선과 입력창. 유리 위에 불투명하게 선다. */
   --world-night-kit-bubble-face: #2b3a7c;
   --world-night-kit-composer-face: #263370;
+  /* 놀이 책의 「오늘의 출항」 카드. 위아래 두 색의 밝기와 채도이고 색상 각은 놀이마다 정한다. 흰 글자가 아래쪽에 앉는다. */
+  --world-voyage-card-l1: 76%;
+  --world-voyage-card-c1: 0.125;
+  --world-voyage-card-l2: 50%;
+  --world-voyage-card-c2: 0.155;
 
   /* `--twk-*`는 지금 시간대의 값이다. 여기 밤 값은 `world-kit.css`가 시간대를 고르기 전의 기본이다. */
   --twk-ink: var(--world-night-kit-ink);
