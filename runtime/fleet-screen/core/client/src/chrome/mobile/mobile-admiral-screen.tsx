@@ -179,7 +179,10 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
       if (commodoreId) openCommanderOnPhone(commodoreId, objectiveId);
       else setMobileDestination({ kind: "plugin", entryId: "objectives", params: { objectiveId } });
     },
-    openTaskforce: (taskforceId) => openTaskforce(taskforceId),
+    openTaskforce: (taskforceId) => {
+      setMobileReturnDestination({ kind: "admiral" });
+      openTaskforce(taskforceId);
+    },
     openPlanning: openPlanningDeck,
   }), [coreT, openPlanningDeck]);
 

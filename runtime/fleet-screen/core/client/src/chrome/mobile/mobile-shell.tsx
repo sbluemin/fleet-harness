@@ -33,7 +33,8 @@ import { openBoardObjective, openMobileHomeCommodore, useMobileFirstPaintSignal,
 import { ConversationConnection, FleetAvatarClaims, useConversationPlace, useFleetCommodores, type ConversationOwner } from "./mobile-fleet.js";
 import { readMobileCommodoreId, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
-import { openTaskforce } from "../../../../../features/commodore/client/taskforce/taskforce.js";
+import { openTaskforce, TaskforceMobileScreen } from "../../../../../features/commodore/client/taskforce/taskforce.js";
+import { taskforceServer } from "../../../../../features/commodore/client/taskforce/state.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
 import { closeMobileObjective, readMobileObjectiveId, replaceMobileObjectiveId } from "./mobile-objective-url.js";
@@ -152,8 +153,8 @@ export function MobileShell({ language, onCloseObjective }: {
   const admiralPage = destination.kind === "admiral";
   const taskforcePage = destination.kind === "taskforce";
   const isSplit = useContext(MobileFoldWidth) !== null;
-  const showNav = isSplit || destination.kind === "home" || destination.kind === "plugins" || commodorePage || admiralPage;
-  const conversation = commodorePage || admiralPage || (destination.kind === "home" && selectedObjective !== null) || (isSplit && taskforcePage);
+  const showNav = isSplit || destination.kind === "home" || destination.kind === "plugins" || commodorePage || admiralPage || taskforcePage;
+  const conversation = commodorePage || admiralPage || taskforcePage || (destination.kind === "home" && selectedObjective !== null);
   const split = isSplit;
   const owner = destination.kind === "plugin" ? destination.params?.commodoreId : selectedObjective?.commodoreId;
   const isPluginDetail = destination.kind === "plugin" && destination.entryId !== "commodore";
@@ -227,8 +228,9 @@ export function MobileShell({ language, onCloseObjective }: {
       setMobileDestination({ kind: "plugins" });
       return true;
     }
-    // Tab 1 (Conversation): only commit when an objective or commodore is already selected;
+    // Tab 1 (Conversation): only commit when an objective, commodore, or taskforce is already selected;
     // otherwise preserve existing behavior (open drawer without silently inventing a recipient).
+    if (getMobileDestination().kind === "taskforce") return true;
     if (readMobileObjectiveId() !== null || readMobileCommodoreId() !== null) {
       openMobileConversation();
       return true;
@@ -373,9 +375,11 @@ export function MobileShell({ language, onCloseObjective }: {
   // ── Tab 1 sub-transition (Commodore <-> Objective) & Fold right-pane swap ─
   const convIdentity = admiralPage
     ? "admiral"
-    : selectedObjective
-      ? `obj:${selectedObjective.id}`
-      : commodoreTargetId ? `cm:${commodoreTargetId}` : "empty";
+    : taskforcePage
+      ? `tf:${destination.id}`
+      : selectedObjective
+        ? `obj:${selectedObjective.id}`
+        : commodoreTargetId ? `cm:${commodoreTargetId}` : "empty";
   const convWrapRef = useRef<HTMLDivElement>(null);
   const prevConvRef = useRef<{ readonly id: string; readonly isObj: boolean }>({
     id: convIdentity,
@@ -432,6 +436,14 @@ export function MobileShell({ language, onCloseObjective }: {
 
   const conversationBody: ReactNode = admiralPage ? (
     <MobileAdmiralScreen active={admiralPage && activeTab === 1 && currentDetailKey === null} />
+  ) : taskforcePage ? (
+    <TaskforceMobileScreen
+      key={destination.id}
+      id={destination.id}
+      showMembers={Boolean(destination.showMembers)}
+      active={taskforcePage && activeTab === 1 && currentDetailKey === null}
+      language={language}
+    />
   ) : selectedObjective ? (
     <>
       <div className={`mobile-session-under${infoOpen ? " is-under-info" : ""}`}>
@@ -470,7 +482,11 @@ export function MobileShell({ language, onCloseObjective }: {
 
   const conversationPane = (
     <div ref={convWrapRef} className="mobile-conv-pane-wrap">
-      {admiralPage ? conversationBody : (
+      {admiralPage ? conversationBody : taskforcePage ? (
+        <MachineScope machine={taskforceServer(destination.id)}>
+          {conversationBody}
+        </MachineScope>
+      ) : (
         <MachineScope machine={conversationMachine}>
           <ConversationPublisher objectiveRecord={selectedObjective} />
           <ConversationConnection
@@ -496,7 +512,7 @@ export function MobileShell({ language, onCloseObjective }: {
   ) : null;
 
   const swipeBlocked = detailActive || infoOpen || isSplit;
-  const hideNavFade = showNav && (isSplit || (activeTab === 1 && (admiralPage || selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
+  const hideNavFade = showNav && (isSplit || (activeTab === 1 && (admiralPage || taskforcePage || selectedObjective !== null || mountCommodoreTab)) || activeTab === 2);
 
   return (
     <MachineScope machine={lead}>
