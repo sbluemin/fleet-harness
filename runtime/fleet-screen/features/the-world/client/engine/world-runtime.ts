@@ -3252,20 +3252,22 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       && !pondViewOpen
       && !playerCtrl.isOverviewMode()
     ) {
-      // 바깥 줄은 통행 가능한 바닥까지 밀려난 자리와 이름표도 함께 담는다.
-      const rtCamPitch = 0.37;
-      const rtCamDist = roundtableHasOuterRing ? 22 : 10.5;
+      // 처마 아래로 맞은편 얼굴까지 보이게 하고, 바깥 줄이 있으면 이름표까지 담도록 물러난다.
+      const rtCamPitch = 0.26;
+      const rtCamRange = roundtableHasOuterRing ? 23.5 : 10.5;
       const cosPitch = Math.cos(rtCamPitch);
       const rtGy = Math.max(-0.05, meadow.getGroundHeight(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z));
       // 드로어 실측 경계가 아직 없으면 기본 드로어 폭 비율(~560px)로 가시 영역 중심을 추정한다.
       const fallbackCenterNdc = Math.min(0.48, 560 / Math.max(640, cssWidth)) * 0.96;
       const rtCenterNdc = drawerEdgePx > 0 ? drawerScreenCenterNdc : fallbackCenterNdc;
-      const halfWidthAtTarget = rtCamDist * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
-      const rightShift = -halfWidthAtTarget * rtCenterNdc;
-      // 드로어 보정으로 카메라까지 옆으로 이동한다. 원탁 중심에서 본 실제 방위는 유지한다.
+      // 드로어 폭이 늘어도 카메라가 가로수까지 밀리지 않도록 원탁과의 거리를 고정한다.
+      // 시선 방향 깊이와 가로 이동량은 그 거리를 빗변으로 하는 직각삼각형의 두 변이다.
+      const shiftRatio = -Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * rtCenterNdc;
+      const rtCamDist = rtCamRange / Math.hypot(1, shiftRatio);
+      const rightShift = rtCamDist * shiftRatio;
       roundtableBearing += angleDelta(roundtableTargetBearing, roundtableBearing)
         * (reduceMotionNow ? 1 : 1 - Math.exp(-dt * 3));
-      const rtCamYaw = roundtableBearing - Math.atan2(rightShift, rtCamDist * cosPitch);
+      const rtCamYaw = roundtableBearing - Math.atan2(shiftRatio, cosPitch);
       const rightX = Math.cos(rtCamYaw);
       const rightZ = -Math.sin(rtCamYaw);
       roundtableCamTargetScratch.set(
@@ -6621,14 +6623,22 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       roundtableBusyActorIds.clear();
       if (active) {
         for (const p of participants) roundtableBusyActorIds.add(p.actorId);
+        const wasOuterRing = roundtableHasOuterRing;
         roundtableHasOuterRing = participants.length > WORLD_ROUNDTABLE_POS.stoolCount;
-        // 세 명까지는 남쪽 반원을 정면에서, 만석일 때는 발언자를 맞은편 등 너머로 본다.
-        // 외곽까지 물러날 때는 사령부 벽을 피해 북동쪽 광장에 카메라를 둔다.
+        // 네 명까지는 남쪽 반원을 정면에서 본다. 양쪽에 앉으면 발언자와 마주 보는
+        // 기둥 사이로만 시점을 옮겨 서쪽 가로수를 피한다. 바깥 줄은 동쪽 광장에서 본다.
+        const { frameYaw } = WORLD_ROUNDTABLE_POS;
         const speaker = participants.find(p => p.isLatestSpeaker);
-        if (participants.length <= 3) roundtableTargetBearing = 2.92;
-        else if (roundtableHasOuterRing || !speaker) roundtableTargetBearing = 2.3;
-        else roundtableTargetBearing = speaker.seat.facingYaw + 0.26;
-        if (!roundtableFocusActive) roundtableBearing = roundtableTargetBearing;
+        if (roundtableHasOuterRing) {
+          roundtableTargetBearing = frameYaw + Math.PI / 2;
+        } else if (participants.length <= 4 || !speaker) {
+          roundtableTargetBearing = frameYaw + Math.PI;
+        } else {
+          const quarterTurn = Math.PI / 2;
+          roundtableTargetBearing = frameYaw + Math.round((speaker.seat.facingYaw - frameYaw) / quarterTurn) * quarterTurn;
+        }
+        // 거리 전환 중에는 먼 카메라가 사령부를 가로지르지 않게 방위도 함께 바꾼다.
+        if (!roundtableFocusActive || wasOuterRing !== roundtableHasOuterRing) roundtableBearing = roundtableTargetBearing;
       }
       activityRuntime.reconcileLeases();
       director.syncRoundtableParticipants(participants, active);
