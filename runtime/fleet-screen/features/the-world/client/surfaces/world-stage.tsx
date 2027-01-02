@@ -3776,8 +3776,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps, pushToast]);
 
   const handleCancelFishing = useCallback(() => {
+    // 낚아 올리는 동작이 끝나기 전에 Esc를 눌러도 잡은 카드까지 함께 닫는다.
+    dismissFishCatch();
     runtimeRef.current?.cancelFishing();
-  }, []);
+  }, [dismissFishCatch]);
 
   const handleStepCinemaSpotlight = useCallback((delta: -1 | 1) => {
     playDistrictHover();
