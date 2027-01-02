@@ -44,7 +44,7 @@
 .console-body.is-conversation[data-desk] { background: none; overflow: visible; }
 
 /* 콘솔 창에만 서는 것. 처음 안내와 떠 있는 위젯은 콘솔을 열면 그대로 있다. */
-.companion-chat-shell[data-form="desk"] :is(.console-shell-bars, .floating-widget-layer, .screen-monitoring-bar) { display: none; }
+.companion-chat-shell[data-form="desk"] :is(.console-shell-bars, .screen-monitoring-bar) { display: none; }
 
 .console-body[data-desk] > :is(.console-left, .console-center) {
   position: absolute;

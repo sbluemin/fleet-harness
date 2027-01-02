@@ -222,7 +222,6 @@
 .objectives-m-sheet-layer .objectives-m-sheet-x { position: absolute; top: -8px; right: 12px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; color: var(--m-text-muted); }
 /* 누름 모양(S-52 PR-2): 시트 ×는 원, 선택지 줄은 좌우 −8, 「더 보기」 글자 단추는 알약. */
 .objectives-m-sheet-layer .objectives-m-sheet-x { --pr-r: 50%; }
-.objectives-m :is(.objectives-m-opt-row, .objectives-m-opt[data-press]) { --pr-inset: 0 -8px; }
 .objectives-m .objectives-m-more { --pr-inset: 6px -8px; --pr-r: 14px; }
 .objectives-m-sheet-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 0 16px; overflow-y: auto; scrollbar-width: none; }
 .objectives-m-sheet-body::-webkit-scrollbar { display: none; }

@@ -84,7 +84,6 @@
 }
 :root[data-mobile-gesture-nav] :is(
   .mobile-home.is-split-overview,
-  .mobile-tools-embedded-rail,
   .mobile-info-layer,
   .mobile-settings-page:not(.is-embedded):not(:has(.mobile-settings-search-dock)),
   .mobile-detail-layer:not(:has(.mobile-search-dock, .group-chat-dock, .objectives-cm-dock, .agent-chat-composer, .agent-chat-member-foot, .group-relay-foot, .mobile-settings-search-dock))
@@ -685,7 +684,6 @@
 /* 모델별 추론 강도 칩(AI Gateway 하위 화면) — 제목 아래 한 줄로 전체 폭을 쓴다. */
 /* AI Gateway 모델 추가 — 폰에서는 팔레트가 대화의 모델 시트(.mobile-sheet)와 같은 바텀시트로 선다: 덮개 + 위가 둥근 면.
    목록은 남은 높이를 다 쓰고, 터치에는 없는 방향키 힌트와 크기 손잡이는 서지 않는다. */
-:root[data-view-mode="mobile"] :is(.ai-gateway-palette-resize, .ai-gateway-palette-kbd) { display: none; }
 
 /* 입력 시트(P-4) — 설명 → 입력칸 → 오류 줄, 발 왼쪽에 「지우기」. */
 .mobile-input-desc { margin: 0 0 12px; color: var(--m-text-muted); font-size: var(--m-fs-secondary); line-height: 21px; }

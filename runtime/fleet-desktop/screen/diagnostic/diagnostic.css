@@ -111,8 +111,7 @@
   cursor: not-allowed;
 }
 
-.diag-input,
-.diag-select {
+.diag-input {
   padding: 5px 8px;
   border-radius: 6px;
   border: 1px solid var(--fleet-border);
@@ -134,21 +133,6 @@
   word-break: break-word;
   max-height: 220px;
   overflow: auto;
-}
-
-.diag-pages-host {
-  width: 320px;
-  height: 140px;
-  transition: none;
-}
-
-.diag-pages-host.is-expanded {
-  width: 480px;
-  height: 200px;
-}
-
-.diag-pages-host.is-shifted {
-  margin-left: 24px;
 }
 
 .diag-popup-card {

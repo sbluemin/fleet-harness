@@ -1242,7 +1242,7 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-card-send:disabled { opacity: 0.45; cursor: default; }
 .group-card-error { margin: 0; color: var(--coral-ink); }
 /* 결정에 필요한 설명은 작은 글자여도 본문 대비를 지킨다. 위계는 크기·굵기로 나누고 오류·경고색은 유지한다. */
-.group-card.is-decision :is(.group-card-who, .group-card-handler, .group-card-handed, .group-card-header, .group-card-key, .group-card-choice-sub, .group-card-lead, .group-card-fine) { color: var(--text-primary); }
+.group-card.is-decision :is(.group-card-who, .group-card-handler, .group-card-handed, .group-card-header, .group-card-key, .group-card-choice-sub) { color: var(--text-primary); }
 /* 답한 결정 — 사람 말풍선(.group-chat-human · .group-chat-bubble.is-human)을 그대로 입는다. 질문마다 질문은 보조 글자, 답은 본문
    글자로 쌓이고, 말풍선의 overflow-wrap:anywhere 가 공백 없는 답·URL 도 말풍선 폭 안에서 꺾는다. */
 .group-card-settled-body { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }

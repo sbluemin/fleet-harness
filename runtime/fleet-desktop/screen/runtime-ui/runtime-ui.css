@@ -556,16 +556,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rtui-dialog,
-  .rtui-spin,
-  .rtui-add-spin {
+  .rtui-spin {
     animation: none;
   }
 
   .rtui-close,
-  .rtui-add-icon-btn,
-  .rtui-btn,
-  .rtui-add-btn,
-  .rtui-add-distro {
+  .rtui-btn {
     transition: none;
   }
 }

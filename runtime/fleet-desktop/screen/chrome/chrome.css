@@ -1025,10 +1025,6 @@
   overflow: visible;
 }
 
-.fc-space-initial {
-  text-transform: uppercase;
-}
-
 .fc-spaces-button.is-elsewhere::after {
   content: "";
   position: absolute;
@@ -2434,8 +2430,7 @@
   font-weight: var(--weight-medium);
 }
 
-.fc-tile-operator-stop,
-.fc-tile-tab-stop {
+.fc-tile-operator-stop {
   flex: none;
   height: 20px;
   padding: 0 7px;
@@ -2450,15 +2445,12 @@
 }
 
 .fc-tile-operator-stop:hover:not(:disabled),
-.fc-tile-operator-stop:focus-visible,
-.fc-tile-tab-stop:hover:not(:disabled),
-.fc-tile-tab-stop:focus-visible {
+.fc-tile-operator-stop:focus-visible {
   background: color-mix(in oklab, var(--coral) 24%, transparent);
   outline: none;
 }
 
-.fc-tile-operator-stop:disabled,
-.fc-tile-tab-stop:disabled {
+.fc-tile-operator-stop:disabled {
   opacity: 0.45;
   cursor: default;
 }

@@ -1567,7 +1567,7 @@
 /* 상세에 삽입된 흐름의 보조 문구도 시트와 같은 최소 크기와 대비를 쓴다. */
 .command-board-sheet-flow :is(
   .dispatch-flow-head, .dispatch-flow-collapse, .dispatch-flow-open-glyph,
-  .dispatch-flow-live-status, .dispatch-flow-state, .dispatch-flow-open,
+  .dispatch-flow-live-status, .dispatch-flow-open,
   .dispatch-flow-step-status, .dispatch-flow-reason-head, .dispatch-alert-meta,
   .dispatch-exchange-label, .dispatch-exchange-time
 ) {

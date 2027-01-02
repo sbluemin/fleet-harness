@@ -340,12 +340,9 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-ring-combo-pill,
   .the-world-ring-guide-arrow,
   .the-world-companion-pill,
-  .the-world-focus-timer-pill,
   .the-world-pond-card,
   .the-world-sky-hover-card,
   .the-world-sky-cmd-popover,
-  .the-world-onboarding-hint,
-  .the-world-cinema-exit,
   .the-world-drawer,
   .the-world-customizer-sheet,
   .the-world-panel-backdrop,
@@ -539,7 +536,6 @@ html[data-window-drag="true"] .the-world-root :is(
 /* `.objective-search-card`는 부모 `.objective-search-overlay`가 `--dialog-scrim-backdrop`으로
    Backdrop Root를 형성하므로 중첩 `backdrop-filter` 패스를 생략해 불필요한 RenderPass를 제거한다. */
 :root[data-the-world-open="true"] :is(
-  .commodore-create-dialog,
   .settings-modal,
   .keyboard-shortcuts-dialog
 ) {
@@ -10458,9 +10454,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-place-sign,
   .the-world-nametag,
   .the-world-player-anchor,
-  .the-world-interact-prompt,
   .the-world-quick-menu-item,
-  .the-world-fast-travel-item,
   .group-card-choice:not(.is-disabled),
   .group-chat-line-summary,
   .fc-select__trigger:not(:disabled),
@@ -15345,8 +15339,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .the-world-standup-compact-bar,
   .the-world-photo-studio-bar,
   .the-world-fishing-hud,
-  .the-world-drawer,
-  .the-world-onboarding-hint
+  .the-world-drawer
 ) .the-world-keycap {
   background: var(--world-glass-keycap);
   border-color: var(--world-glass-keycap-border);
@@ -16168,7 +16161,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble:not(.is-ask),
-.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble:not(.is-ask) {
+.the-world-root .the-world-chat-ambient-lines.is-faded .the-world-chat-bubble:not(.is-ask) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
@@ -16177,7 +16170,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-chat-shell:is(.is-active, .is-hidden) .the-world-chat-ambient .the-world-chat-bubble.is-ask,
-.the-world-root :is(.the-world-chat-ambient-lines, .the-world-chat-feed).is-faded .the-world-chat-bubble.is-ask {
+.the-world-root .the-world-chat-ambient-lines.is-faded .the-world-chat-bubble.is-ask {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
@@ -17443,7 +17436,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink);
 }
 
-.the-world-root :is(.the-world-standup-dock, .the-world-drawer, .the-world-panel) .group-card.is-decision :is(.group-card-handler, .group-card-fine, .group-card-multi-hint) {
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer, .the-world-panel) .group-card.is-decision .group-card-handler {
   color: var(--world-hud-ink-muted);
 }
 
@@ -19155,10 +19148,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 /* 온보딩 힌트·연못 카드는 포토·시네마 모드에서 기존에도 트랜지션 없이 즉시 숨김(opacity: 0)이므로 블러도 즉시 해제한다. */
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
-  .the-world-onboarding-hint,
-  .the-world-pond-card
-) {
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) .the-world-pond-card {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -22625,7 +22615,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .the-world-speech,
   .the-world-work-chip,
   .the-world-work-ticker,
-  .the-world-interact-prompt,
   .the-world-village-sign,
   .the-world-place-sign,
   .the-world-sky-pin,

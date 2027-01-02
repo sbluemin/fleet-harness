@@ -130,7 +130,7 @@
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview.is-idle {
   color: color-mix(in oklch, var(--text-secondary) 45%, var(--text-tertiary));
 }
-.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview:is(.is-running, .side-console-run) {
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview.is-running {
   color: color-mix(in oklch, var(--aurora-ink) 62%, var(--text-tertiary));
 }
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview.is-done {
@@ -171,7 +171,7 @@
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-idle {
   color: color-mix(in oklch, var(--text-primary) 25%, var(--text-secondary));
 }
-.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview:is(.is-running, .side-console-run) {
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-running {
   color: var(--aurora-ink);
 }
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-done {
@@ -194,7 +194,7 @@
 .side-bar-commander-list .side-bar-cluster-row--compact-objective.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) {
   grid-template-columns: minmax(0, 1fr) auto;
 }
-.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > :is(.side-bar-cluster-row-main, .workbench-cluster-row-body) {
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-main {
   grid-column: 1;
 }
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-aside {
