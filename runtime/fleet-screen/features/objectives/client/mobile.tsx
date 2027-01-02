@@ -12,17 +12,20 @@ import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { focusAdmiralAsk } from "../../admiral/client/admiral-state.js";
 
+import type { MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { bandChoices, bandFailure } from "./board-actions.js";
 import { commodoreAliasOf, livePersonHolds, openAsks, openCommodoreMobile } from "./board-commodore.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { conversationStateWord } from "../../../core/client/src/chrome/mobile/mobile-conversation-row.js";
+import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { findServer } from "../../../core/client/src/runtime/fleet.js";
 import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
@@ -331,7 +334,7 @@ interface ObjectiveActions {
  */
 function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex, t: T, launchAvailable: boolean): ObjectiveActions {
   const done = !!objective.done;
-  if (objective.archived && !done) {
+  if (objective.archived) {
     return { recipients: [], message: false, extend: false, complete: false, handOff: false, stop: false, commence: null, finish: null };
   }
   const working = !done && (WORKING.has(ownActivityOf(objectiveRecords, objective.id)) || objective.members.some((member) => member.sessionName !== null && WORKING.has(activityOf(objectiveRecords, member.id))));
@@ -441,6 +444,7 @@ export function MobileConversationObjective({ ctx }: { readonly ctx: PaneContext
  */
 export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: PaneContext; readonly objectiveId: string }) {
   const t = getT(ctx.language, true);
+  const coreT = useCoreT();
   const language = ctx.language ?? "en";
   const objective = useObjective(objectiveId);
   const objectiveRecords = objectiveRecordIndex(useObjectiveSummaries());
@@ -582,7 +586,10 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
   const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId, machine) || t("objectives.actor.commodore")) : null;
-  const heroStatus = objective.done ? t("objectives.mobile.state.done") : archived ? t("objectives.members.archived") : fresh ? t("objectives.state.fresh") : memberActivityWord(ownActivityOf(objectiveRecords, objective.id), t);
+  const heroStatus = archived ? t("objectives.members.archived")
+    : objective.done ? conversationStateWord("done", coreT)
+    : fresh ? conversationStateWord("fresh", coreT)
+    : conversationStateWord(commanderMongleState(objective, ownActivityOf(objectiveRecords, objective.id)), coreT);
   const heroSubtitle = [commodoreName, heroStatus].filter(Boolean).join(" · ");
   const sharedCountText = sharedEntries.length > 0 ? t("objectives.results.count", { count: sharedEntries.length }) : null;
   const firstSharedPath = sharedOrdered[0]?.path ?? "";
@@ -1002,7 +1009,15 @@ function CrewControls({ open, role, locked, lockedNote, note, t, children }: { r
  * 저장한다(데스크톱 메뉴와 같은 확정 규칙). 세션 판정은 지휘관 = Objective 이
  * 있거나 개시함, 구성원 = 세션 이름이 있음이다. 지휘관은 데스크톱과 같이 개시 전에만 바꾼다.
  */
+function activityToMongleFace(state: string): MongleState {
+  if (state === "running") return "running";
+  if (state === "awaiting") return "awaiting";
+  if (state === "ended") return "ended";
+  return "idle";
+}
+
 function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { readonly objective: Objective; readonly objectiveRecords: ObjectiveIndex; readonly t: T; readonly crew: CrewActions; readonly onOpenSession: (targetId: string) => void }) {
+  const coreT = useCoreT();
   const rows = useLaunchRows();
   const touchable = !objective.done;
   const commanderObjective = objectiveRecords.get(objective.id);
@@ -1011,7 +1026,7 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
   const commanderSession = !!commanderObjective || commanderHasSession;
   // 지휘관 제목이 목표 제목과 같으면 상단 막대가 이미 말한다.
   const commanderTitle = commanderObjective && commanderObjective.title !== objective.title ? commanderObjective.title : undefined;
-  const commanderWord = memberActivityWord(commanderState, t);
+  const commanderWord = commanderState === "closed" ? null : conversationStateWord(activityToMongleFace(commanderState), coreT);
   const patchMember = (member: ObjectiveMember, launch: MemberLaunchChoice) => { crew.send("/member/patch", { memberId: member.id, patch: { launch } }).catch(crew.fail); };
   return (
     <SettingsCard title={t("objectives.mobile.crew")}>
@@ -1026,11 +1041,12 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
       {objective.members.map((member) => {
         const state = crew.memberState(member);
         const badge = memberStatus(member, state, objective, t);
+        const badgeText = badge.status || state === "closed" ? badge.text : conversationStateWord(activityToMongleFace(state), coreT);
         const session = member.sessionName !== null;
         const title = session ? objectiveRecords.get(member.id)?.title ?? member.sessionName ?? undefined : undefined;
         return (
           <SettingsRow key={member.id} label={member.role} icon={<MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} />}
-            badge={<span className={`objectives-m-badge${badge.status === "failed" ? " is-failed" : ""}`}>{badge.text}</span>}
+            badge={<span className={`objectives-m-badge${badge.status === "failed" ? " is-failed" : ""}`}>{badgeText}</span>}
             {...(title ? { hint: title } : {})}>
             <CrewControls open={session ? () => onOpenSession(member.id) : null} role={member.role} locked={!touchable} note={memberNote(member, state, rows, t)} t={t}>
               <MemberLaunchControl t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
