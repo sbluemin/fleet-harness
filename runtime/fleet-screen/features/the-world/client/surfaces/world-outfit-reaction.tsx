@@ -11,7 +11,7 @@ import { getWorldProp, WORLD_PROP_SETS } from "../props/index.js";
 import { matchOutfitTaste, outfitTaste } from "../props/outfit-tastes.js";
 import { setWorldReaction } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
-import "./world-outfit.css";
+import "./books/fit.css";
 
 interface ReactionProps {
   actor: WorldActorSpec;
@@ -83,15 +83,15 @@ export function WorldOutfitReaction({ actor, pending, wardrobe, runtime, locale,
   if (!focused) return null;
   if (ready && failed === pending) {
     return (
-      <button className="the-world-outfit-retry" type="button" onClick={() => setFailed(undefined)}>
+      <button className="twk twk-pop twk-books2-said" type="button" onClick={() => setFailed(undefined)}>
         {getWorldT(locale)("theWorld.collection.failed")}
       </button>
     );
   }
   if (!active) return null;
   return (
-    <div className="the-world-speech the-world-outfit-speech">
-      <WorldIcon name={favorite ? "sparkle" : "gift"} size={18} tone={favorite ? "amber" : "teal"} />
+    <div className="twk twk-pop twk-books2-said">
+      <WorldIcon name={favorite ? "sparkle" : "gift"} size={18} />
       {line}
     </div>
   );

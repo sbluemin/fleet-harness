@@ -290,7 +290,7 @@ import {
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
 import { outfitAdmiralStyle, renderOutfits } from "../../../character/props/prop-outfit.js";
-import type { WorldProp } from "../props/contract.js";
+import type { PropSlot, WorldProp } from "../props/contract.js";
 import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { WorldSupplyBox } from "./world-supply-box.js";
 import { WorldOutfitReaction } from "./world-outfit-reaction.js";
@@ -859,6 +859,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
   const { outfitTarget } = store;
   const [initialPropId, setInitialPropId] = useState<string>();
+  const [outfitSlot, setOutfitSlot] = useState<PropSlot>("head");
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -2716,7 +2717,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   useLayoutEffect(() => {
     const root = rootRef.current;
-    const sheet = root?.querySelector<HTMLElement>(".the-world-customizer-sheet");
+    const sheet = root?.querySelector<HTMLElement>(".twk-books2-fit");
     if (!store.admiralCustomizerOpen || !root || !sheet) {
       runtimeRef.current?.setCustomizerMode?.(false);
       return;
@@ -5921,6 +5922,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (activeActivitySession && activeActivitySession === activeActivitySessionRef.current) {
       handleCloseActivityOverlay();
     }
+    setOutfitSlot(prop.slot);
     openAdmiralCustomizer();
     previewProp(prop);
   };
@@ -8172,6 +8174,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 actors: snapshot.actors,
                 target: outfitTarget,
                 onTarget: setOutfitTarget,
+                slot: outfitSlot,
+                onSlot: setOutfitSlot,
                 onPreview: previewProp,
                 onBook: handleOpenStampBookFromCustomizer,
               }}

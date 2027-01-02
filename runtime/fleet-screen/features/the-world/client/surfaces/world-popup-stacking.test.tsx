@@ -487,7 +487,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           <div className="the-world-root">
             <div className="world-meadow-canvas" />
             <WorldAdmiralCustomizer
-              outfit={{ actors: [], target: "admiral", onTarget: vi.fn(), onPreview: vi.fn(), onBook: vi.fn() }}
+              outfit={{ actors: [], target: "admiral", onTarget: vi.fn(), slot: "head", onSlot: vi.fn(), onPreview: vi.fn(), onBook: vi.fn() }}
               onOpenStampBook={vi.fn()}
               style={{ tone: "amber", hat: "none", cape: "none", trail: "none" }}
               locale="en"
