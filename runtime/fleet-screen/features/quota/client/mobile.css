@@ -90,8 +90,15 @@
   border-radius: 0;
 }
 
-.quota-m-group > .quota-m-row + .quota-m-row {
+.quota-m-group > .quota-m-row + .quota-m-row,
+.quota-m-group > .quota-cli-auth + .quota-m-row,
+.quota-m-group > .quota-m-row + .quota-cli-auth {
   border-top: 1px solid var(--m-hairline, var(--hairline));
+}
+
+.quota-m .quota-cli-auth {
+  min-height: 52px;
+  padding: 14px 16px;
 }
 
 .quota-m-action {
@@ -147,9 +154,12 @@
 
 .quota-m-meter-label {
   min-width: 0;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .quota-m-meter-pct {
