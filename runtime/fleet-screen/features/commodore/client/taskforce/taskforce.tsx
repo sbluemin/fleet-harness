@@ -1,7 +1,7 @@
 import { useCommodoreSpeakerSection } from "../../../workbench/client/sidebar/sidebar-commands.js";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
+import { ChevronGlyph, ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workbench/shared/context-rail.js";
 import type { ConversationSurfaceDescriptor } from "../../../workbench/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
@@ -37,15 +37,13 @@ import { ComposerPluginIcon, InlineRefToken, pluginRefTone } from "../../../exec
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
 import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
-import { openMobileDrawer } from "../../../../core/client/src/chrome/mobile/mobile-shortcut-sheet.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileSplitWidth } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
+import { useClaimMobileBar } from "../../../../core/client/src/chrome/mobile/mobile-bar-context.js";
+import { openMobileInput } from "../../../../core/client/src/chrome/mobile/mobile-input-sheet.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
-import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
-import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
-import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { useMobileOverlayBack } from "../../../settings/client/mobile-overlay-back.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
-import { MobileContextRail } from "../../../workbench/client/conversation/context-rail/mobile.js";
+import { useMobileContextRailScope } from "../../../workbench/client/conversation/context-rail/mobile.js";
 import { machineLabelOf } from "../../../../core/client/src/runtime/machine-label.js";
 import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { refreshServerAttentionRoster } from "../../../../core/client/src/runtime/server-attention.js";
@@ -224,15 +222,41 @@ function DeleteDialog({ id, name: known, server, language, onClose }: { readonly
   const rows = useTaskforces();
   const name = snapshot.state?.name ?? rows.find((row) => row.id === id)?.name ?? known;
   const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false);
+  const mobile = useViewMode().effective === "mobile";
+  const leaveDelete = useMobileOverlayBack(mobile, () => { if (!busy) onClose(); });
   const remove = async () => {
     if (busy) return; setBusy(true); setFailed(false);
     try {
       await mutateTaskforce("delete", { taskforceId: id }, undefined, undefined, server);
       if (server) refreshServerAttentionRoster(server);
-      onClose();
+      leaveDelete(() => {
+        onClose();
+        if (mobile) {
+          const current = getMobileDestination();
+          if (current.kind === "taskforce" && current.id === id) setMobileDestination({ kind: "home" });
+        }
+      });
     }
     catch { setFailed(true); } finally { setBusy(false); }
   };
+  if (mobile) {
+    return (
+      <MobileSheet
+        title={t("taskforce.delete")}
+        dismissible={!busy}
+        scrimDismissible={!busy}
+        focusInputOnTouch={false}
+        onClose={() => { if (!busy) onClose(); }}
+        footer={<>
+          <button type="button" className="mobile-pill-secondary" disabled={busy} onClick={() => { if (!busy) onClose(); }}>{t("taskforce.cancel")}</button>
+          <button type="button" className="mobile-pill-secondary is-danger" disabled={busy} aria-busy={busy} onClick={() => void remove()}>{t("taskforce.deleteConfirm")}</button>
+        </>}
+      >
+        <p className="taskforce-mobile-delete-question">{t("taskforce.deleteQuestion", { name })}</p>
+        {failed ? <p className="taskforce-error" role="alert">{t("taskforce.failed")}</p> : null}
+      </MobileSheet>
+    );
+  }
   return <ConfirmDialog question={t("taskforce.deleteQuestion", { name })} cancelLabel={t("taskforce.cancel")} confirmLabel={t("taskforce.deleteConfirm")} danger busy={busy} error={failed ? t("taskforce.failed") : null} onCancel={() => { if (!busy) onClose(); }} onConfirm={() => void remove()} />;
 }
 
@@ -435,24 +459,23 @@ export function TaskforceHost() {
   }, []);
   useEffect(() => {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
-    if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
-  }, [rows, selection, mobile, releaseMobileTaskforce]);
-  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <MachineScope machine={deleting.server}><DeleteDialog key={deleting.id} {...deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /></MachineScope> : null}{mobile && viewMode === "mobile" ? <MachineScope machine={taskforceServer(mobile)}><TaskforceMobileScreen key={mobile} showMembers={destination.kind === "taskforce" && !!destination.showMembers} id={mobile} language={language} onClose={releaseMobileTaskforce} /></MachineScope> : null}</>;
+    if (mobile && deleting?.id !== mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
+  }, [rows, selection, mobile, deleting, releaseMobileTaskforce]);
+  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <MachineScope machine={deleting.server}><DeleteDialog key={deleting.id} {...deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /></MachineScope> : null}</>;
 }
 
-function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonly showMembers: boolean; readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
+/** 사령관·제독 대화와 같은 공용 상단 막대·하단 탭 문법으로 서는 모바일 태스크포스 화면. */
+export function TaskforceMobileScreen({ id, language, showMembers, active }: {
+  readonly id: string;
+  readonly language: "ko" | "en";
+  readonly showMembers: boolean;
+  readonly active: boolean;
+}) {
   const t = taskforceT(language);
   const coreT = useT();
-  const splitWidth = useMobileSplitWidth();
-  const isSplit = splitWidth !== null;
+  const server = useMachine();
   const [details, setDetails] = useState(showMembers);
   const [card, setCard] = useState<TaskforceCard>(showMembers ? "members" : "settings");
-  const [leaving, setLeaving] = useState(false);
-  const leaveTimerRef = useRef<number | null>(null);
-  const screenRef = useRef<HTMLDivElement | null>(null);
-  const headRef = useRef<HTMLElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const { state, judging } = useTaskforce(id);
   const summary = useTaskforces().find((row) => row.id === id);
   const members = state?.members ?? summary?.members ?? [];
@@ -464,84 +487,94 @@ function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonl
   const portraitAria = countText
     ? `${roomName} · ${countText}, ${t("taskforce.members")}`
     : `${roomName}, ${t("taskforce.members")}`;
-  useChromeHeightProperty(headRef, screenRef, "--m-chrome-top");
-  useEffect(() => () => {
-    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
-  }, []);
-  const requestClose = useCallback(() => {
-    if (leaveTimerRef.current !== null) return;
-    setLeaving(true);
-    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.pop;
-    leaveTimerRef.current = window.setTimeout(() => {
-      leaveTimerRef.current = null;
-      onCloseRef.current();
-    }, delay);
-  }, []);
-  useEffect(() => {
-    if (!details) return;
-    let historyId: number | null = pushOverlayHistory(() => { historyId = null; setDetails(false); });
-    const releaseLayer = pushBackLayer(() => setDetails(false));
-    return () => {
-      releaseLayer();
-      if (historyId !== null) releaseOverlayHistory(historyId);
-    };
-  }, [details]);
-  return <div
-    ref={screenRef}
-    className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}
-    data-fold-split={isSplit ? "" : undefined}
-    style={isSplit ? { "--m-fold-list-width": `${splitWidth}px` } as CSSProperties : undefined}
-  >
-    <header ref={headRef}>
-      {isSplit ? (
-        <button type="button" className="mobile-bar-button" aria-label={coreT("mobile.list.shortcutsAria")} onClick={openMobileDrawer}><MobileIcon name="menu" /></button>
-      ) : (
-        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
-      )}
-      <div className="mobile-portrait-slot">
-        <button
-          type="button"
-          className="mobile-portrait-trigger"
-          aria-haspopup="dialog"
-          aria-label={portraitAria}
-          onClick={() => { setCard("members"); setDetails(true); }}
-        >
-          <span className="mobile-portrait-av">
-            <TaskforceStack members={members} judging={judging} size={72} />
-          </span>
-          <span className="mobile-portrait-name">
-            <span className="mobile-portrait-name-text">{roomName}</span>
-            {countText ? <span className="taskforce-portrait-count" aria-hidden="true">· {countText}</span> : null}
-          </span>
-        </button>
-      </div>
-      <div className="taskforce-mobile-head-actions">
-        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>
-        <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
-      </div>
-    </header>
-    <TaskforceBody key={id} id={id} language={language} composerPlaceholder={t("taskforce.composer.short")}
-      onOpenReportDetail={(owner, objectiveId) => {
-        setMobileReturnDestination({ kind: "taskforce", id });
-        openOwnedObjectiveOnPhone(owner, objectiveId);
-      }}
-      onOpenBoardAction={(owner, objectiveId) => {
-        setMobileReturnDestination({ kind: "taskforce", id });
-        openCommanderOnPhone(owner, objectiveId);
-      }}
-    />
-    {details ? <MobileSheet title={t("taskforce.overview")} onClose={() => setDetails(false)}>
-      <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
-        {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" data-press="r1" aria-pressed={card === key} onClick={() => setCard(key)}>
-          {icon}<span>{t(label)}</span>
-        </button>)}
-      </div>
-      <TaskforceDetails id={id} tab={card} language={language} onOpenCommodore={(member) => {
-        setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: member }, fromTaskforce: id });
-        openCommodoreMobile("log", member);
-      }} />
-    </MobileSheet> : null}
-  </div>;
+  const leaveDetails = useMobileOverlayBack(details, () => setDetails(false));
+
+  useMobileContextRailScope(active && !details ? { kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } } : null);
+
+  useClaimMobileBar(active ? {
+    variant: "portrait",
+    title: roomName,
+    leading: "menu",
+    portrait: {
+      key: `tf:${id}:${roomName}:${members.join(",")}:${judging.join(",")}`,
+      label: portraitAria,
+      avatar: <TaskforceStack members={members} judging={judging} size={72} />,
+      compactLandscape: true,
+      onPress: () => { setCard("members"); setDetails(true); },
+    },
+    actions: [{
+      id: "taskforce-info",
+      label: t("taskforce.overview"),
+      icon: <MobileIcon name="info" />,
+      run: () => { setCard("settings"); setDetails(true); },
+    }],
+  } : null);
+
+  const openRename = () => {
+    openMobileInput({
+      title: coreT("mobile.sheet.rename.title"),
+      value: roomName,
+      placeholder: t("taskforce.namePlaceholder"),
+      onSave: (next) => renameTaskforce(id, next, server),
+    });
+  };
+  const openDelete = () => {
+    leaveDetails(() => {
+      setDetails(false);
+      requestTaskforceDelete(id, { name: roomName, server });
+    });
+  };
+
+  return (
+    <div
+      className="objectives-cm objectives-cm-fill objectives-cm-conversation taskforce-mobile-screen"
+      data-mobile-chrome="flow"
+    >
+      <TaskforceBody key={id} id={id} language={language} composerPlaceholder={t("taskforce.composer.short")}
+        onOpenReportDetail={(owner, objectiveId) => {
+          setMobileReturnDestination({ kind: "taskforce", id });
+          openOwnedObjectiveOnPhone(owner, objectiveId);
+        }}
+        onOpenBoardAction={(owner, objectiveId) => {
+          setMobileReturnDestination({ kind: "taskforce", id });
+          openCommanderOnPhone(owner, objectiveId);
+        }}
+      />
+      {details ? (
+        <MobileSheet title={t("taskforce.overview")} focusInputOnTouch={false} onClose={() => setDetails(false)}>
+          <div className="taskforce-mobile-hero">
+            <TaskforceStack members={members} judging={judging} size={56} />
+            <div className="taskforce-mobile-hero-copy">
+              <strong>{roomName}</strong>
+              {countText ? <span>{countText}</span> : null}
+            </div>
+            <button type="button" data-press="r3" className="mobile-pill-secondary taskforce-mobile-rename" onClick={openRename}>
+              {coreT("mobile.sheet.rename.title")}
+            </button>
+          </div>
+          <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
+            {TASKFORCE_CARDS.map(({ key, label, icon }) => (
+              <button key={key} type="button" data-press="r1" aria-pressed={card === key} onClick={() => setCard(key)}>
+                {icon}<span>{t(label)}</span>
+              </button>
+            ))}
+          </div>
+          <TaskforceDetails id={id} tab={card} language={language} onOpenCommodore={(member) => {
+            leaveDetails(() => {
+              setDetails(false);
+              setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: member }, fromTaskforce: id });
+              openCommodoreMobile("log", member);
+            });
+          }} />
+          <div className="taskforce-mobile-danger-zone">
+            <button type="button" data-press="r2" className="mobile-pill-secondary is-danger taskforce-mobile-delete" onClick={openDelete}>
+              {t("taskforce.delete")}
+            </button>
+          </div>
+        </MobileSheet>
+      ) : null}
+    </div>
+  );
 }
 
 /**
