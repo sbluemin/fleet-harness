@@ -158,6 +158,8 @@
 .twk .twk-moves-sky-rows .twk-row { min-height: 36px; font-weight: var(--weight-bold); }
 
 @container world-stage (max-width: 900px) {
+  /* 오른쪽 아래의 지도 단추를 덮지 않게 왼쪽부터 선다. */
+  .twk-moves-dock.is-docked:has(.is-flight) { left: calc(var(--world-sidebar-inset, 0px) + 12px); max-width: calc(100% - var(--world-sidebar-inset, 0px) - 132px); transform: none; }
   .twk-moves-keys,
   .twk-moves-wide { display: none; }
   .twk .twk-btn.twk-moves-who { min-width: 128px; }

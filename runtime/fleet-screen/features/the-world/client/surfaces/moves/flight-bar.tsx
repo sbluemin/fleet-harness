@@ -58,7 +58,7 @@ export const WorldFlightBar = memo(function WorldFlightBar({ place, landing, com
 }) {
   const t = getWorldT(locale);
   return (
-    <MoveBar label={t("theWorld.play2.flight")} testId="world-flight-bar">
+    <MoveBar label={t("theWorld.play2.flight")} className="is-flight" testId="world-flight-bar">
       <MoveLead icon="mapOverview">
         {landing ? t("theWorld.flight.statusDestination", { target: landing }) : t("theWorld.flight.statusOver", { place })}
       </MoveLead>
