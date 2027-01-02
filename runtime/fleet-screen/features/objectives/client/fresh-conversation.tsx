@@ -12,9 +12,7 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { useAvatarAccent } from "../../commodore/client/avatars/avatar-accent.js";
 import { openCommandBoard } from "../../flow/client/command-board-store.js";
 import { useConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
-import { CaptionTipHost, CaptionWorldGlyph } from "@fleet-console/ui/caption-actions";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workbench/shared/conversation-surfaces.js";
-import type { ObjectivesClientDeps } from "./deps.js";
 
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, ObjectiveCriterionProposal, ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -43,62 +41,9 @@ import { loadObjective, findAnyObjective, serverOfObjective, subscribeFinishedOb
 export { FRESH_SURFACE_ID };
 
 let port: ClientConversationCapability | null = null;
-type FreshWorldObjectivePort = NonNullable<ObjectivesClientDeps["worldObjective"]>;
-let worldObjectivePort: FreshWorldObjectivePort | undefined;
-const worldObjectiveListeners = new Set<() => void>();
-
 export function connectFreshConversation(next: ClientConversationCapability | undefined): () => void {
   port = next ?? null;
   return () => { if (port === next) port = null; };
-}
-
-export function connectFreshWorldObjective(next: FreshWorldObjectivePort | undefined): () => void {
-  worldObjectivePort = next;
-  for (const listener of worldObjectiveListeners) listener();
-  return () => {
-    if (worldObjectivePort === next) {
-      worldObjectivePort = undefined;
-      for (const listener of worldObjectiveListeners) listener();
-    }
-  };
-}
-
-function subscribeFreshWorldObjective(listener: () => void): () => void {
-  worldObjectiveListeners.add(listener);
-  return () => { worldObjectiveListeners.delete(listener); };
-}
-
-function FreshWorldQuestAction({
-  objectiveId,
-  commodoreId,
-  title,
-  language,
-}: {
-  readonly objectiveId: string;
-  readonly commodoreId: string;
-  readonly title: string;
-  readonly language: "en" | "ko";
-}) {
-  const world = useSyncExternalStore(subscribeFreshWorldObjective, () => worldObjectivePort, () => undefined);
-  if (!world) return null;
-  const t = getT(language);
-  const label = t("objectives.world.openQuest");
-  const aria = t("objectives.world.openQuestAria", { title });
-  return (
-    <CaptionTipHost label={label}>
-      <button
-        type="button"
-        className="fleet-caption-action conversation-world-quest-btn"
-        data-testid="objective-world-quest-shortcut"
-        data-objective-id={objectiveId}
-        aria-label={aria}
-        onPointerDown={(event) => { event.stopPropagation(); }}
-        onClick={() => { world.openObjective(commodoreId, objectiveId); }}
-      >
-        <CaptionWorldGlyph />
-      </button>
-    </CaptionTipHost>
-  );
 }
 
 /**
@@ -507,26 +452,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
       </div>
     );
   },
-  actions: (ctx) => {
-    const objectiveId = objectiveIdOf(ctx.params);
-    if (!objectiveId) return null;
-    const objective = findObjective(objectiveId);
-    const commodoreId = objective?.commodoreId ?? commodoreIdOf(ctx.params) ?? "";
-    const title = objective?.title ?? getT(ctx.language)("objectives.state.fresh");
-    return (
-      <FreshWorldQuestAction
-        objectiveId={objectiveId}
-        commodoreId={commodoreId}
-        title={title}
-        language={ctx.language === "ko" ? "ko" : "en"}
-      />
-    );
-  },
-  subscribe: (listener) => {
-    const offObjective = subscribeObjectiveOrFinished(listener);
-    const offWorld = subscribeFreshWorldObjective(listener);
-    return () => { offObjective(); offWorld(); };
-  },
+  subscribe: subscribeObjectiveOrFinished,
   // 개시하면 이 목표 id 로 지휘관 Objective 이 선다 — 입력창과 작업대는 같은 목표 문맥을 유지한다.
   standInObjectiveId: (ctx) => objectiveIdOf(ctx.params),
   commodoreId: (ctx) => findObjective(objectiveIdOf(ctx.params))?.commodoreId ?? commodoreIdOf(ctx.params),

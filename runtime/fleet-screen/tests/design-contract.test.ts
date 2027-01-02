@@ -614,7 +614,6 @@ describe("Console core design contract", () => {
     const conversation = new URL("features/workbench/client/conversation/", CONSOLE_ROOT);
     const shell = externalSource(new URL("conversation-shell.tsx", conversation));
     expect(shell).toContain('className="fleet-caption-action conversation-avatar-profile-btn"');
-    expect(shell).toContain('className="fleet-caption-action conversation-world-quest-btn"');
 
     // 진행은 레일의 aurora 점으로 알린다. 열림을 나타내는 brass가 진행 색을 덮지 않는다.
     const rail = stripComments(externalSource(new URL("context-rail/context-rail.css", conversation)));
