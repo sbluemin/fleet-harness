@@ -14,6 +14,7 @@ import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { GlyphToggle } from "../../../core/client/src/chrome/components/glyph-toggle.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
@@ -945,23 +946,6 @@ function PluginUpdateTrust({ t, trust, busy, onCancel, onUpdate }: { readonly t:
 
 const pluginReachOn = (excluded: readonly string[] | undefined, id: string): boolean => !(excluded ?? []).includes(id);
 
-/**
- * 켜짐은 채운 모양, 꺼짐은 빗금을 그은 윤곽이다 — 색을 못 가려도 읽힌다. 빗금 둘레는 마스크로 비워 어떤 바탕에서도 도드라진다.
- */
-function ReachGlyph({ on, children }: { readonly on: boolean; readonly children: ReactNode }) {
-  const maskId = `reach-${useId().replace(/\W/g, "")}`;
-  return <svg viewBox="0 0 20 20" fill={on ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {on ? children : <>
-      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20">
-        <rect width="20" height="20" fill="white" stroke="none" />
-        <path d="M3.6 3.2 16.4 16.8" stroke="black" strokeWidth={3.8} />
-      </mask>
-      <g mask={`url(#${maskId})`}>{children}</g>
-      <path d="M3.6 3.2 16.4 16.8" />
-    </>}
-  </svg>;
-}
-
 type ReachAudience = "crew" | "admiral";
 
 const REACH: Readonly<Record<ReachAudience, {
@@ -988,14 +972,12 @@ const REACH: Readonly<Record<ReachAudience, {
 function ReachButtons({ t, plugin, pluginId, view, locked, onToggle }: { readonly t: T; readonly plugin: string; readonly pluginId: string; readonly view: GlobalPluginsView | null; readonly locked: boolean; readonly onToggle: (reach: GlobalPluginReach) => void }) {
   // 제독은 함대의 대표에만 있다.
   const lead = useFleetLead() === useMachine();
-  return <span className="commodore-plugin-reach-group">
+  return <span className="glyph-toggle-group">
     {(lead ? ["admiral", "crew"] as const : ["crew"] as const).map((audience) => {
       const { label, on: onKey, off: offKey, excluded, change, glyph } = REACH[audience];
       const on = pluginReachOn(excluded(view), pluginId);
-      return <button key={audience} type="button" className="commodore-plugin-reach" data-audience={audience}
-        aria-pressed={on} aria-disabled={locked || undefined} aria-label={t("commodore.plugins.reach.aria", { plugin, audience: t(label) })}
-        data-toolbar-tip="" data-tip={t(on ? onKey : offKey)}
-        onClick={() => { if (!locked) onToggle(change(!on)); }}><ReachGlyph on={on}>{glyph}</ReachGlyph></button>;
+      return <GlyphToggle key={audience} name={audience} on={on} locked={locked} label={t("commodore.plugins.reach.aria", { plugin, audience: t(label) })}
+        tip={t(on ? onKey : offKey)} onToggle={(next) => onToggle(change(next))}>{glyph}</GlyphToggle>;
     })}
   </span>;
 }

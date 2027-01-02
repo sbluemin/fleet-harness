@@ -7,6 +7,7 @@
  * `bridge/chrome.ts`와 동일해 메인 분배기가 어떤 도메인 표든 그대로 받는다.
  */
 
+import { isHomeUseKind, type HomeUseKind } from "@fleet-console/protocol/desktop/home-use";
 import { isConsoleMotionLevel, type ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";
 import type { ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
 import { defineAction, defineEvent, isPlainRecord, validateEmptyObject } from "./definitions.js";
@@ -213,11 +214,15 @@ export interface BridgeManagedConsoleDetails {
   readonly maintenance: { readonly kind: "node-only" | "migrate-legacy"; readonly installed: string; readonly target: string } | null;
   /** Only for a server reached over SSH. `link` says why it is not connected; `autostart` is null where the server cannot. */
   readonly ssh?: { readonly link: BridgeServerSetupFailure["reason"] | null; readonly connected: boolean; readonly autostart: boolean | null };
+  /** What an SSH or WSL machine may use of this computer. A kind that machine cannot have is absent, and so is the whole for this computer itself. */
+  readonly homeUse?: BridgeHomeUse;
   readonly permissions?: {
     readonly screenRecording: BridgeOsPermissionStatus;
     readonly accessibility: BridgeOsPermissionStatus;
   };
 }
+
+export type BridgeHomeUse = { readonly [kind in HomeUseKind]?: boolean };
 
 export interface BridgeManagedDetailsChangedEvent {
   readonly target: string;
@@ -613,6 +618,16 @@ export const SHELL_BRIDGE_ACTIONS = {
       if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || typeof raw.on !== "boolean") return null;
       const target = validateManagedTargetArgs({ target: raw.target });
       return target ? { target: target.target, on: raw.on } : null;
+    },
+  }),
+  managedSetHomeUse: defineAction<"shell.managedSetHomeUse", { readonly target: string; readonly kind: HomeUseKind; readonly on: boolean }, BridgeManagedRunResult>({
+    name: "shell.managedSetHomeUse",
+    budget: { capacity: 12, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate(raw) {
+      if (!isPlainRecord(raw) || Object.keys(raw).length !== 3 || !isHomeUseKind(raw.kind) || typeof raw.on !== "boolean") return null;
+      const target = validateManagedTargetArgs({ target: raw.target });
+      return target ? { target: target.target, kind: raw.kind, on: raw.on } : null;
     },
   }),
   managedReconnect: defineAction<"shell.managedReconnect", { readonly target: string }, BridgeManagedRunResult>({

@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useState } from "react";
 import { getT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
-import { useBrowserEngine } from "../../browser/client/browser-engine.js";
+import { browserHostReason, useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { useCommodoreBrowserTabs, type CommodoreBrowserTab } from "../../browser/client/browser-surface.js";
 import { openFleetChromeSettings, readFleetChromeAvailability, type FleetChromeAvailability } from "../../browser/client/fleet-chrome-recovery.js";
 import { composerT } from "../../execution/client/composer-primitives/messages.js";
@@ -83,7 +83,7 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
     : connection !== "open" ? t("settings.computerUse.connectionFailed") : null;
   const browserReason = unavailable ?? (!engine ? t("settings.computerUse.checking")
     : engine.available ? null
-    : browserT(engine.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.unmanaged"));
+    : browserT(browserHostReason(engine.executionHost) ?? "terminal.browser.unmanaged"));
   const computerReason = unavailable ?? computerDisabledReason(status, t);
   const tabs = useCommodoreBrowserTabs(ready && !browserReason ? commodoreId : null, browserT("terminal.browser.preview.untitled"));
   return useMemo(() => ({

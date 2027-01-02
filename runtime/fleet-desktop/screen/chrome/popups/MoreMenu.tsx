@@ -452,24 +452,26 @@ export function MoreMenu({
               </button>
             )}
 
-            <button
-              className="fc-menu-item"
-              type="button"
-              role="menuitem"
-              disabled={!ready}
-              onClick={() => {
-                onClose();
-                onOpenClearProfile();
-              }}
-            >
-              <span className="fc-menu-glyph">
-                <EraseGlyph />
-              </span>
-              <span className="fc-menu-body">
-                <strong>{t("profile.clearItem")}</strong>
-                <span className="fc-help">{t("profile.clearScope")}</span>
-              </span>
-            </button>
+            {!state.profileFollowsHome && (
+              <button
+                className="fc-menu-item"
+                type="button"
+                role="menuitem"
+                disabled={!ready}
+                onClick={() => {
+                  onClose();
+                  onOpenClearProfile();
+                }}
+              >
+                <span className="fc-menu-glyph">
+                  <EraseGlyph />
+                </span>
+                <span className="fc-menu-body">
+                  <strong>{t("profile.clearItem")}</strong>
+                  <span className="fc-help">{t("profile.clearScope")}</span>
+                </span>
+              </button>
+            )}
 
             <div className="fc-menu-sep" role="separator" />
             <div className="fc-menu-label">{t("viewport")}</div>

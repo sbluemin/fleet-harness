@@ -1,8 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+
+import type { HomeTunnel } from "@fleet-console/protocol/desktop/home-use";
 
 import { archiveArguments, type WslHost, type WslPipeSource, type WslRunResult } from "./wsl-host.js";
 
@@ -48,6 +51,9 @@ const CONNECT_TIMEOUT_MS = 20_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
 const READY = "__FLEET_READY__";
+const MAX_PORTS = 16;
+const PORT_WATCH_MS = 60_000;
+const SILENT_PORT_MS = 10 * 60_000;
 
 /** Reads `build-box`, `dev@host`, `dev@host:2222`, `ssh://dev@host:2222` or a pasted `ssh dev@host`. Never an option. */
 export function parseSshDestination(input: string): SshDestination | null {
@@ -58,6 +64,16 @@ export function parseSshDestination(input: string): SshDestination | null {
   const port = rawPort === undefined ? null : Number(rawPort);
   if (!HOST.test(host!) || (user !== null && !USER.test(user)) || (port !== null && (port < 1 || port > 65535))) return null;
   return { address: `${user ? `${user}@` : ""}${host}${port === null ? "" : `:${port}`}`, host: host!.replace(/^\[|\]$/gu, ""), user, port };
+}
+
+/** Whether a server on this computer already answers at localhost, on either address. */
+async function answers(port: number): Promise<boolean> {
+  const tried = await Promise.all(["127.0.0.1", "::1"].map((host) => new Promise<boolean>((resolve) => {
+    const socket = net.connect({ host, port });
+    const finish = (value: boolean): void => { socket.destroy(); resolve(value); };
+    socket.setTimeout(500, () => finish(false)).once("connect", () => finish(true)).once("error", () => finish(false));
+  })));
+  return tried.includes(true);
 }
 
 /** The named servers in `~/.ssh/config`, read as text: listing connects to nothing and runs no `Match exec`. */
@@ -169,6 +185,7 @@ class CommandChannel {
   }
 }
 
+interface ForwardedPort { child: ChildProcess | null; silentSince: number | null; readonly opening: Promise<number>; }
 interface Tunnel { readonly child: ChildProcess; readonly remotePort: number; readonly localPort: number; }
 interface Server {
   channel: CommandChannel | null;
@@ -177,6 +194,10 @@ interface Server {
   forwarding: Promise<number> | null;
   /** Kept across reconnects so the screen's connection does not have to move. */
   localPort: number | null;
+  /** Development servers forwarded now, by their port on the machine. */
+  readonly ports: Map<number, ForwardedPort>;
+  /** Where each one was last, so an open tab keeps its address after a reconnect. */
+  readonly portChoices: Map<number, number>;
   failure: SshFailure | null;
   attempts: number;
   retry: ReturnType<typeof setTimeout> | null;
@@ -192,6 +213,9 @@ export interface SshHost extends WslHost {
   keep(address: string): void;
   /** The loopback port here that reaches `remotePort` on the server's loopback. */
   forward(address: string, remotePort: number): Promise<number>;
+  /** Reaches a development server on the machine's localhost from this computer's. */
+  openPort(address: string, remotePort: number): Promise<HomeTunnel>;
+  closePorts(address: string): void;
   /** Drops what a sleep or a network change left half-open and connects again at once. */
   reconnectAll(): void;
   /** The same for one server, because the person asked. Ends once it is connected, and fails with the reason if not. */
@@ -219,7 +243,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
 
   const server = (address: string): Server => {
     let entry = servers.get(address);
-    if (!entry) servers.set(address, entry = { channel: null, opening: null, tunnel: null, forwarding: null, localPort: null, failure: null, attempts: 0, retry: null });
+    if (!entry) servers.set(address, entry = { channel: null, opening: null, tunnel: null, forwarding: null, localPort: null, ports: new Map(), portChoices: new Map(), failure: null, attempts: 0, retry: null });
     return entry;
   };
 
@@ -248,6 +272,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
         stderr = text;
         if (entry.channel !== channel) return;
         entry.channel = null;
+        closePorts(address);
         log(`ssh ${address} ended`);
         options.onChange?.();
         keep(address);
@@ -283,27 +308,33 @@ export function createSshHost(options: SshHostOptions): SshHost {
     entry.retry.unref?.();
   }
 
+  /** One `ssh` that only forwards. `taken`: an address it should listen on here is in use. */
+  async function startForward(address: string, localPort: number, forward: string): Promise<{ readonly child: ChildProcess; readonly result: "ready" | "taken" | SshFailure }> {
+    const child = start(argumentsFor(address, [STRICT, "ExitOnForwardFailure=no"], [`echo ${READY}; exec cat`]).toSpliced(0, 0, "-L", forward));
+    const result = await new Promise<"ready" | "taken" | SshFailure>((resolve) => {
+      let out = "";
+      let err = "";
+      const timer = setTimeout(() => { child.kill(); resolve("unreachable"); }, CONNECT_TIMEOUT_MS);
+      const finish = (value: "ready" | "taken" | SshFailure): void => { clearTimeout(timer); resolve(value); };
+      child.stderr!.setEncoding("utf8").on("data", (chunk: string) => { err = (err + chunk).slice(-4_000); });
+      child.stdin!.on("error", () => undefined);
+      // Forwards are set up before the command runs, so by now a port that could not be bound has been reported.
+      child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+        if (!(out = (out + chunk).slice(-4_000)).includes(READY)) return;
+        finish(new RegExp(`(?:port:? |\\]?:)${localPort}\\b`, "u").test(err) ? "taken" : "ready");
+      });
+      child.on("error", () => finish("failed"));
+      child.on("close", () => finish(classifySshFailure(err)));
+    });
+    return { child, result };
+  }
+
   async function openTunnel(address: string, entry: Server, remotePort: number): Promise<number> {
     // The address the screen already has, then the server's own port, then anywhere. ssh itself says which one is taken.
     const ports = [...new Set([entry.localPort, remotePort >= 1024 ? remotePort : null, ...Array.from({ length: 6 }, () => randomInt(20_000, 60_000))])];
     for (const localPort of ports) {
       if (localPort === null) continue;
-      const child = start(argumentsFor(address, [STRICT, "ExitOnForwardFailure=no"], [`echo ${READY}; exec cat`]).toSpliced(0, 0, "-L", `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`));
-      const result = await new Promise<"ready" | "taken" | SshFailure>((resolve) => {
-        let out = "";
-        let err = "";
-        const timer = setTimeout(() => { child.kill(); resolve("unreachable"); }, CONNECT_TIMEOUT_MS);
-        const finish = (value: "ready" | "taken" | SshFailure): void => { clearTimeout(timer); resolve(value); };
-        child.stderr!.setEncoding("utf8").on("data", (chunk: string) => { err = (err + chunk).slice(-4_000); });
-        child.stdin!.on("error", () => undefined);
-        // Forwards are set up before the command runs, so by now a port that could not be bound has been reported.
-        child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-          if (!(out = (out + chunk).slice(-4_000)).includes(READY)) return;
-          finish(new RegExp(`(?:port:? |\\]?:)${localPort}\\b`, "u").test(err) ? "taken" : "ready");
-        });
-        child.on("error", () => finish("failed"));
-        child.on("close", () => finish(classifySshFailure(err)));
-      });
+      const { child, result } = await startForward(address, localPort, `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`);
       if (result === "ready") {
         const tunnel: Tunnel = { child, remotePort, localPort };
         entry.tunnel = tunnel;
@@ -335,9 +366,82 @@ export function createSshHost(options: SshHostOptions): SshHost {
     return entry.forwarding;
   }
 
+  async function listenFor(address: string, entry: Server, remotePort: number, port: ForwardedPort): Promise<number> {
+    // Where it was before, then the server's own port, then anywhere.
+    const choices = new Set([entry.portChoices.get(remotePort) ?? null, remotePort >= 1024 ? remotePort : null, ...Array.from({ length: 6 }, () => randomInt(20_000, 60_000))]);
+    for (const localPort of choices) {
+      if (localPort === null || await answers(localPort)) continue;
+      const { child, result } = await startForward(address, localPort, `localhost:${localPort}:localhost:${remotePort}`);
+      // The person may have turned the tunnel off while ssh was still connecting.
+      if (result === "ready" && entry.ports.get(remotePort) === port) {
+        port.child = child;
+        entry.portChoices.set(remotePort, localPort);
+        child.on("close", () => { if (entry.ports.get(remotePort) === port) entry.ports.delete(remotePort); });
+        log(`ssh port ${remotePort} of ${address} is at ${localPort}`);
+        return localPort;
+      }
+      child.kill();
+      if (result !== "taken") throw new SshError(result === "ready" ? "failed" : result, "port_not_forwarded");
+    }
+    throw new SshError("failed", "no_local_port");
+  }
+
+  /**
+   * Development servers of the machine, each at this computer's localhost on its own port. Only ports an agent or the
+   * person asked for are open, on the two loopback addresses, so no other computer reaches them.
+   *
+   * ssh binds beside a server that listens on one of the two addresses, or on all of them, without an error. This
+   * computer's own localhost would then lead to the machine, so a port that answers here is left alone.
+   */
+  async function openPort(address: string, remotePort: number): Promise<HomeTunnel> {
+    const entry = server(address);
+    const known = entry.ports.get(remotePort);
+    if (known) return { port: await known.opening, fresh: false };
+    if (entry.ports.size >= MAX_PORTS) throw new SshError("failed", "too_many_ports");
+    const port: ForwardedPort = { child: null, silentSince: null, opening: Promise.resolve().then(() => listenFor(address, entry, remotePort, port)) };
+    entry.ports.set(remotePort, port);
+    watchPorts();
+    try { return { port: await port.opening, fresh: true }; }
+    catch (error) {
+      if (entry.ports.get(remotePort) === port) entry.ports.delete(remotePort);
+      throw error;
+    }
+  }
+
+  function closePorts(address: string): void {
+    const entry = servers.get(address);
+    if (!entry) return;
+    const open = [...entry.ports.values()];
+    entry.ports.clear();
+    for (const { child } of open) child?.kill();
+  }
+
+  /** Closes a port some time after its server on the machine ended, so it does not stand in the way of one on this computer. */
+  function watchPorts(): void {
+    portWatch ??= setInterval(() => {
+      const busy = [...servers].filter(([, entry]) => entry.ports.size > 0);
+      if (busy.length === 0) { clearInterval(portWatch!); portWatch = null; }
+      for (const [address, entry] of busy) void entry.channel?.run("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; :", DEFAULT_TIMEOUT_MS).then(({ code, stdout }) => {
+        if (code !== 0 || !stdout.includes("local_address")) return;
+        const listening = new Set([...stdout.matchAll(/^\s*\d+: [0-9A-F]+:([0-9A-F]{4}) \S+ 0A /gmu)].map(([, port]) => Number.parseInt(port!, 16)));
+        for (const [remotePort, port] of entry.ports) {
+          if (!port.child || listening.has(remotePort)) { port.silentSince = null; continue; }
+          port.silentSince ??= Date.now();
+          if (Date.now() - port.silentSince < SILENT_PORT_MS) continue;
+          entry.ports.delete(remotePort);
+          port.child.kill();
+          log(`ssh port ${remotePort} of ${address} closed: nothing listens there any more`);
+        }
+      });
+    }, PORT_WATCH_MS);
+    portWatch.unref?.();
+  }
+  let portWatch: ReturnType<typeof setInterval> | null = null;
+
   function drop(address: string): void {
     const entry = servers.get(address);
     if (!entry) return;
+    closePorts(address);
     servers.delete(address);
     if (entry.retry) clearTimeout(entry.retry);
     const { channel, tunnel } = entry;
@@ -349,9 +453,11 @@ export function createSshHost(options: SshHostOptions): SshHost {
 
   /** Drops the connection but keeps the address the screen already has. */
   function renew(address: string): void {
-    const localPort = servers.get(address)?.localPort ?? null;
+    const before = servers.get(address);
     drop(address);
-    server(address).localPort = localPort;
+    const entry = server(address);
+    entry.localPort = before?.localPort ?? null;
+    for (const [remotePort, localPort] of before?.portChoices ?? []) entry.portChoices.set(remotePort, localPort);
   }
 
   function reconnectAll(): void {
@@ -454,7 +560,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
 
   const listDistros = async () => options.targets().map((name) => ({ name, running: servers.get(name)?.channel != null, version: null }));
   return {
-    open, keep, forward, drop, reconnectAll, reconnect, hostKey, knownHostName, trust, sh, listDistros, distros: listDistros,
+    open, keep, forward, openPort, closePorts, drop, reconnectAll, reconnect, hostKey, knownHostName, trust, sh, listDistros, distros: listDistros,
     isOpen: (address) => servers.get(address)?.channel != null,
     failure: (address) => servers.get(address)?.failure ?? null,
     dropAll: () => { for (const address of [...servers.keys()]) drop(address); },

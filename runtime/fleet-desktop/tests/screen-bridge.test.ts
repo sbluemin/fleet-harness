@@ -172,6 +172,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.managedServerDismiss": () => ({ ok: true }),
     "shell.managedReconnect": () => ({ ok: true }),
     "shell.managedSetAutostart": () => ({ ok: true }),
+    "shell.managedSetHomeUse": () => ({ ok: true }),
     "shell.managedUninstall": () => ({ ok: true }),
     "shell.managedRequestPermission": () => ({ ok: true }),
     "shell.managedPrepareCapture": () => ({ ok: false, reason: "unavailable" }),

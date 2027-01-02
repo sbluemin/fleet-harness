@@ -29,7 +29,7 @@ function makeFixture(options: {
   let connected = options.connected ?? true;
   const offered = new Map<string, string>();
   const chrome: FleetChromeBridge = {
-    connected: () => connected,
+    attached: () => true, connected: () => connected,
     uploads: {
       delivery: () => options.delivery ?? "path",
       offer: (file) => { const id = `file-${offered.size + 1}`; offered.set(id, file); return { id, name: path.basename(file) }; },

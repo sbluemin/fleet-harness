@@ -81,7 +81,8 @@ function sameEngine(current: BrowserEngineState, next: Exclude<BrowserEngineStat
   if (current === null) return false;
   return current.available === next.available && current.reason === next.reason && current.surfaceMode === next.surfaceMode
     && current.executionHost.status === next.executionHost.status && current.executionHost.hostLabel === next.executionHost.hostLabel
-    && current.executionHost.accessPath === next.executionHost.accessPath && current.executionHost.connected === next.executionHost.connected;
+    && current.executionHost.accessPath === next.executionHost.accessPath && current.executionHost.connected === next.executionHost.connected
+    && current.executionHost.machineOff === next.executionHost.machineOff;
 }
 
 /** 스트림으로 같은 사실을 들은 쪽(패널)이 알려 준다 — 글리프가 다음 물음까지 기다리지 않게. */
@@ -90,6 +91,12 @@ export function publishBrowserEngine(next: Exclude<BrowserEngineState, null>, se
   if (sameEngine(bucket.state, next)) return;
   bucket.state = next;
   for (const listener of [...bucket.listeners]) listener();
+}
+
+/** 왜 못 여는지. 머신 관리에서 꺼 둔 것은 연결이 끊긴 것이 아니다. */
+export function browserHostReason(host: BrowserExecutionHost): "terminal.browser.machineOff" | "terminal.browser.managerDisconnected" | "terminal.browser.unmanaged" | null {
+  if (host.machineOff) return "terminal.browser.machineOff";
+  return host.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : host.status === "unmanaged" ? "terminal.browser.unmanaged" : null;
 }
 
 export function readBrowserEngineBody(body: { readonly available?: unknown; readonly reason?: unknown; readonly surfaceMode?: unknown; readonly executionHost?: Partial<BrowserExecutionHost> | null }, server: ServerStore | null): Exclude<BrowserEngineState, null> | null {
@@ -103,6 +110,7 @@ export function readBrowserEngineBody(body: { readonly available?: unknown; read
       hostLabel: typeof reported.hostLabel === "string" ? reported.hostLabel : null,
       platform: reported.platform === "darwin" || reported.platform === "win32" || reported.platform === "linux" ? reported.platform : null,
       accessPath: reported.accessPath === "loopback" || reported.accessPath === "wsl" ? reported.accessPath : null,
+      ...(reported.machineOff === true ? { machineOff: true as const } : {}),
     }
     : body.available ? { ...UNMANAGED_HOST, managed: true, connected: true, status: "connected" } : UNMANAGED_HOST;
   const surfaceMode: BrowserSurfaceMode = body.surfaceMode === "native" || body.surfaceMode === "remote" || body.surfaceMode === "viewer"

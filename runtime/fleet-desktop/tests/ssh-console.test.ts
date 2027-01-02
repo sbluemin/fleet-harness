@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -122,6 +123,26 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     expect(server.calls()[0]).toContain("BatchMode=yes");
     expect(server.calls()[0]).toContain("StrictHostKeyChecking=yes");
     expect(server.calls()[0]).toMatch(/-p 2222 -l dev -- build-box sh$/u);
+  });
+
+  it("reaches a development server on its own port, but never on one this computer already answers at", async () => {
+    await host.open("build-box");
+    for (const address of ["127.0.0.1", "::1"]) {
+      const own = net.createServer().listen(0, address);
+      await new Promise((resolve) => own.once("listening", resolve));
+      const { port } = own.address() as net.AddressInfo;
+      const taken = await host.openPort("build-box", port);
+      expect(taken.fresh).toBe(true);
+      expect(taken.port).not.toBe(port);
+      await new Promise((resolve) => own.close(resolve));
+      // An open tab keeps the address it has.
+      await expect(host.openPort("build-box", port)).resolves.toEqual({ port: taken.port, fresh: false });
+      host.closePorts("build-box");
+      await expect(host.openPort("build-box", port)).resolves.toEqual({ port: taken.port, fresh: true });
+      host.closePorts("build-box");
+    }
+    const free = await host.openPort("build-box", 20_000 + Math.floor(Math.random() * 20_000));
+    expect(server.calls().at(-1)).toContain(`-L localhost:${free.port}:localhost:`);
   });
 
   it("trusts an unknown server only while it shows the fingerprint the person compared", async () => {

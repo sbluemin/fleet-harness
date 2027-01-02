@@ -21,6 +21,8 @@ export interface BrowserExecutionHost {
   readonly hostLabel: string | null;
   readonly platform: DesktopBrowserPlatform | null;
   readonly accessPath: DesktopBrowserAccessPath | null;
+  /** This Console runs on an SSH or WSL machine that may not use the home computer's browser. The person turns it on in Manage machines. */
+  readonly machineOff?: true;
 }
 
 /**

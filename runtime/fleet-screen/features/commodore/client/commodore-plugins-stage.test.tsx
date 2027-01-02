@@ -304,7 +304,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     // Looking at the installed list during inspection must not strand the install before its trust decision.
     const tab = (index: number) => mountNode!.querySelectorAll<HTMLButtonElement>('.commodore-plugins-tabs [role="tab"]')[index]!;
     act(() => { tab(1).click(); });
-    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-my-row .commodore-plugin-reach")!.click(); });
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-my-row .glyph-toggle")!.click(); });
     await act(async () => { finishInspect(); });
     act(() => { tab(0).click(); });
     const trustPanel = mountNode!.querySelector<HTMLElement>(".commodore-palette-trust");
@@ -330,7 +330,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     });
 
     // Toggling reach inside detail view posts only that audience to /commodore/plugins/global/set.
-    const detailReachBtn = mountNode!.querySelector<HTMLButtonElement>('.commodore-stage-detail-action [data-audience="crew"]')!;
+    const detailReachBtn = mountNode!.querySelector<HTMLButtonElement>('.commodore-stage-detail-action [data-toggle="crew"]')!;
     expect(detailReachBtn).not.toBeNull();
     await act(async () => {
       detailReachBtn.click();
@@ -338,7 +338,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
     expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set") && (req.body as { pluginId?: string; forObjectives?: boolean }).pluginId === "brief-skill@official" && typeof (req.body as { forObjectives?: boolean }).forObjectives === "boolean")).toBe(true);
-    const admiralBtn = mountNode!.querySelector<HTMLButtonElement>('.commodore-stage-detail-action [data-audience="admiral"]')!;
+    const admiralBtn = mountNode!.querySelector<HTMLButtonElement>('.commodore-stage-detail-action [data-toggle="admiral"]')!;
     await act(async () => { admiralBtn.click(); });
     await flush();
     expect(requests.at(-1)!.body).toEqual({ pluginId: "brief-skill@official", installed: true, forAdmiral: false });

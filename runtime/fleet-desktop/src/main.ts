@@ -94,6 +94,7 @@ import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chro
 import { createBrowserHistoryStorage, readChromeHistory } from "./browser-history.js";
 import { alignMachine, BROWSER_DEFAULT_PROFILE_PATH, browserProfileDirectory, createBrowserMachineProfiles, readKeepsLogins } from "./browser-machine-profiles.js";
 import { createBrowserPasswordVault } from "./browser-password-vault.js";
+import { DESKTOP_HOME_TUNNEL, DESKTOP_HOME_USE_PATH, HOME_USE_OFF, isTunnelPort, type HomeTunnel, type HomeUse, type HomeUseReport } from "@fleet-console/protocol/desktop/home-use";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { createHiddenBrowserParkingHost, type DesktopShellWindow } from "./shell-window.js";
@@ -424,7 +425,7 @@ async function boot(): Promise<void> {
   const startChrome = () => browserPlatform ? connectFleetChrome(createFleetChromeHost({
     nodePath: desktopResources.nodePath, dataDir: environment.dataDir, channel: isPackaged ? "prod" : "dev",
     copyClipboard: (text) => clipboard.writeText(text), log: (message) => logger.info(message),
-  })) : null;
+  }), (connection, port) => openHomeTunnel(connection, port)) : null;
   let chromeConnection = startChrome();
   let chromeBand: number | undefined;
   const entryLanguage = app.getLocale().toLowerCase().startsWith("ko") ? "ko" : "en";
@@ -696,11 +697,11 @@ async function boot(): Promise<void> {
     // 사람이 뷰를 직접 클릭해 포커스를 옮기는 경로는 그대로 둔다.
     // 영속 프로필이면 그 프로필의 디스크 세션에, 아니면 Objective 의 메모리 파티션에 뷰를 연다.
     createView: (partition, requested, guest) => {
-      const profile = guest ? null : machineProfiles.forPartition(connection, partition, requested);
+      const place = guest ? null : machineProfiles.forPartition(connection, partition, requested);
       // 팝업은 Chromium 이 opener 의 설정·세션으로 이미 만든 webContents 를 받는다 — 같은 세션이라 아래 세션 설정은 다시 걸어도 같다.
       const view = guest ? new WebContentsView({ webContents: guest }) : new WebContentsView({
         webPreferences: {
-          ...(profile === null ? { partition: machineProfiles.memoryPartition(connection, partition) } : { session: browserProfileSession(profile) }),
+          ...(place && "profile" in place ? { session: browserProfileSession(place.profile) } : { partition: place?.memory ?? partition }),
           preload: desktopResources.browserPromptPreloadPath,
           focusOnNavigation: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
         },
@@ -765,6 +766,9 @@ async function boot(): Promise<void> {
       const handled = await remoteShell.command(method, params, browserPasswordAgent);
       if (handled.handled) return handled.result ?? {};
       if (method === DESKTOP_BROWSER_PASSWORDS) return browserPasswordVault.command(params);
+      if (method === DESKTOP_HOME_TUNNEL) return openHomeTunnel(connection, params.port);
+      // 이 컴퓨터의 크롬을 쓸 수 없는 머신은 그 로그인과 방문 기록도 가져가지 못한다.
+      if ((method === DESKTOP_BROWSER_CHROME_PROFILES || method === DESKTOP_BROWSER_CHROME_HISTORY || method === DESKTOP_BROWSER_IMPORT_COOKIES) && !homeUseOf(connection.key).chrome) throw new Error("chrome_off_for_machine");
       if (method === DESKTOP_BROWSER_CHROME_PROFILES) return chromeImportSources();
       if (method === DESKTOP_BROWSER_HISTORY) return browserHistoryStorage.command(params, machineProfiles.forHistory(connection, params.browserProfile));
       if (method === DESKTOP_BROWSER_CHROME_HISTORY) {
@@ -776,13 +780,13 @@ async function boot(): Promise<void> {
         const profileId = typeof params.profileId === "string" ? params.profileId : null;
         if (!partition || !profileId) throw new Error("chrome_import_invalid");
         // 쿠키가 들어갈 자리는 이 연결의 뷰와 같다. Console 창의 쿠키 저장소는 받지 않는다.
-        const profile = machineProfiles.forPartition(connection, partition, params.browserProfile);
-        const target = profile === null ? useBrowserSession(session.fromPartition(machineProfiles.memoryPartition(connection, partition))) : browserProfileSession(profile);
+        const place = machineProfiles.forPartition(connection, partition, params.browserProfile);
+        const target = "profile" in place ? browserProfileSession(place.profile) : useBrowserSession(session.fromPartition(place.memory));
         const cookies = await readChromeCookies({ profileId, tempRoot: app.getPath("temp"), log: (message) => logger.info(message) });
         const jar = target.cookies;
         let imported = 0;
         for (const cookie of cookies) { try { await jar.set(toElectronCookie(cookie)); imported += 1; } catch { /* 이 쿠키는 못 넣는다 */ } }
-        logger.info(`imported ${imported}/${cookies.length} cookies from Chrome profile ${profileId} into ${profile === null ? partition : `profile ${profile}`}`);
+        logger.info(`imported ${imported}/${cookies.length} cookies from Chrome profile ${profileId} into ${"profile" in place ? `profile ${place.profile}` : partition}`);
         return { cookies: imported };
       }
       if (method === DESKTOP_BROWSER_CLEAR_PROFILE) {
@@ -838,12 +842,52 @@ async function boot(): Promise<void> {
     void (async () => {
       const { id, profile } = machineProfiles.forget({ key: connectionKey });
       await browserHost.drop(connectionKey);
-      const opened = browserProfileSessions.get(profile);
-      browserProfileSessions.delete(profile);
-      if (opened) await emptyBrowserProfile(opened).catch((error: unknown) => logger.warn?.(`removed machine's browser profile was not emptied: ${describeError(error)}`));
-      await machineProfiles.erase(id, opened === undefined);
+      // 이 실행은 머신별 폴더를 세션으로 연 적이 없다. 함께 쓰는 프로필은 건드리지 않는다.
+      await machineProfiles.erase(id);
       logger.info(`removed browser profile ${profile}`);
     })().catch((error: unknown) => logger.error(`browser profile removal failed key=${connectionKey}: ${describeError(error)}`));
+  };
+  const HOME_USE_ALL: HomeUse = { browser: true, chrome: true, tunnel: false };
+  const machineOf = (key: string) => [...sshConsoles.machines(), ...(wslConsoles?.machines() ?? [])].find((machine) => machine.connectionKey === key) ?? null;
+  /** 이 연결이 이 컴퓨터에서 쓸 수 있는 것. 이 컴퓨터의 Console은 늘 쓰고, 다른 머신은 사람이 머신 관리에서 켠 것만 쓴다. */
+  const homeUseOf = (key: string): HomeUse => key === HOME_CONNECTION_KEY ? HOME_USE_ALL : machineOf(key)?.homeUse ?? HOME_USE_OFF;
+  const tunnels = ({ browser, chrome, tunnel }: HomeUse): boolean => tunnel && (browser || chrome);
+  const openHomeTunnel = async (connection: ManagedBrowserConnection, port: unknown): Promise<HomeTunnel> => {
+    const machine = isSshConnectionKey(connection.key) ? machineOf(connection.key) : null;
+    if (!machine || !tunnels(machine.homeUse) || !isTunnelPort(port)) throw new Error("ssh_tunnel_failed");
+    return sshHost.openPort(machine.address, port);
+  };
+  let machinesNow: readonly ManagedBrowserConnection[] = [];
+  /** 머신마다 그 Core가 마지막으로 받아들인 말. Core가 다시 켜지면 토큰이 달라져 다시 말한다. */
+  const homeUseTold = new Map<string, string>();
+  const tellHomeUse = async (connection: ManagedBrowserConnection): Promise<void> => {
+    const ssh = isSshConnectionKey(connection.key);
+    const use = homeUseOf(connection.key);
+    const body = JSON.stringify({ ...use, tunnel: ssh && tunnels(use), via: ssh ? "ssh" : "wsl", home: browserHostLabel() || null } satisfies HomeUseReport);
+    const told = `${connection.origin} ${connection.token} ${body}`;
+    if (homeUseTold.get(connection.key) === told) return;
+    try {
+      const response = await consoleFetch(`${connection.origin}${DESKTOP_HOME_USE_PATH}`, {
+        method: "PUT", headers: { ...browserJsonHeaders(connection.origin), ...managedBrowserHeaders(connection) }, body, signal: AbortSignal.timeout(5_000),
+      });
+      await releaseFetchBody(response);
+      // 이 말을 모르는 옛 Core는 404로 답한다. 같은 Core에 되풀이하지 않는다.
+      if (response.ok || response.status === 404) homeUseTold.set(connection.key, told);
+      else logger.error(`home use not accepted key=${connection.key} status=${response.status}`);
+    } catch (error) {
+      logger.info(`home use not told key=${connection.key}: ${describeError(error)}`);
+    }
+  };
+  /** 사람이 방금 켜거나 껐다. 끈 것은 머신을 다시 살피기를 기다리지 않고 끊는다. Core가 먼저 알아야 AI가 끊김으로 잘못 읽지 않는다. */
+  const applyHomeUse = (key: string): void => {
+    void (async () => {
+      const connection = machinesNow.find((entry) => entry.key === key);
+      if (connection) await tellHomeUse(connection);
+      const use = homeUseOf(key);
+      if (!use.chrome) chromeConnection?.drop(key);
+      if (!tunnels(use) && isSshConnectionKey(key)) { const machine = machineOf(key); if (machine) sshHost.closePorts(machine.address); }
+      if (!use.browser) await browserHost.drop(key);
+    })().catch((error: unknown) => logger.error(`home use not applied key=${key}: ${describeError(error)}`));
   };
   let homeStorageUnread = false;
   /** 모든 머신이 본체의 저장 설정을 따른다. 읽지 못하면 마지막으로 읽은 값을 쓴다. */
@@ -916,11 +960,15 @@ async function boot(): Promise<void> {
     ]);
     // Computer Use acts on this computer itself. A Console on another computer does not get it.
     computerUseHost?.sync(next.filter(({ key }) => !isSshConnectionKey(key)));
-    chromeConnection?.sync(next);
+    machinesNow = next.filter(({ key }) => key !== HOME_CONNECTION_KEY);
+    await Promise.all(machinesNow.map(tellHomeUse));
+    if (!alive()) return;
+    for (const { address, connectionKey, homeUse } of sshConsoles.machines()) if (!tunnels(homeUse) || !connectionOf(connectionKey)) sshHost.closePorts(address);
+    chromeConnection?.sync(next.filter(({ key }) => homeUseOf(key).chrome));
     await followHomeStorage(connectionOf(HOME_CONNECTION_KEY));
     if (!alive()) return;
-    await browserHost.sync(next, alive);
-    if (alive()) alignMachines(next.filter(({ key }) => key !== HOME_CONNECTION_KEY));
+    await browserHost.sync(next.filter(({ key }) => homeUseOf(key).browser), alive);
+    if (alive()) alignMachines(machinesNow.filter(({ key }) => homeUseOf(key).browser));
     ownScreenStreamPublisher?.syncManagedConnections(next);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
@@ -1062,6 +1110,7 @@ async function boot(): Promise<void> {
     log: logger,
     onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
     onForget: forgetMachineProfile,
+    onHomeUse: applyHomeUse,
   });
   const confirmMaintenance = async (label: string, offer: MaintenanceOffer): Promise<boolean> => {
     const ko = entryLanguage === "ko";
@@ -1099,6 +1148,7 @@ async function boot(): Promise<void> {
     log: logger,
     onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
     onForget: forgetMachineProfile,
+    onHomeUse: applyHomeUse,
   });
   let recoverUpdate: ((key: string, origin: string) => Promise<void>) | undefined;
   async function replaceHome(intent: DelegatedUpdate) {

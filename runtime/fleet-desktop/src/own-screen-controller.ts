@@ -187,6 +187,7 @@ export interface OwnScreenConnectionsPorts {
     | "setupChoose"
     | "sshTrust"
     | "setAutostart"
+    | "setHomeUse"
     | "uninstall"
     | "reconnect"
     | "takeOver"
@@ -618,6 +619,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     "shell.managedSetAutostart": async ({ target, on }) =>
       deps.connections?.managedLifecycle.setAutostart(target, on) ?? { ok: false, reason: "not_managed" },
 
+    "shell.managedSetHomeUse": ({ target, kind, on }) =>
+      deps.connections?.managedLifecycle.setHomeUse(target, kind, on) ?? { ok: false, reason: "not_managed" },
+
     "shell.managedUninstall": async ({ target }) =>
       deps.connections?.managedLifecycle.uninstall(target) ?? { ok: false, reason: "not_managed" },
 
@@ -1036,7 +1040,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
             const details = deps.connections?.managedLifecycle.cachedDetails(target);
             return details
               ? [{ target, lifecycle: details.lifecycle, phase: details.phase, actions: details.actions,
-                  management: details.management, version: details.version, unverified: details.unverified, failure: details.failure }]
+                  management: details.management, version: details.version, unverified: details.unverified, failure: details.failure,
+                  ...(details.homeUse ? { homeUse: details.homeUse } : {}) }]
               : [];
           }) ?? [],
           canAddServers: true,

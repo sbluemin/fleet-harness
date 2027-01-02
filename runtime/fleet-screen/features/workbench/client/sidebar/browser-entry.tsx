@@ -12,7 +12,7 @@ import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.j
 import { ConversationScope } from "../../../../core/client/src/runtime/conversation-machine.js";
 import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
-import { useBrowserEngine, type BrowserExecutionHost } from "../../../browser/client/browser-engine.js";
+import { browserHostReason, useBrowserEngine, type BrowserExecutionHost } from "../../../browser/client/browser-engine.js";
 import {
   openBrowserWindow,
   useBrowserDriving,
@@ -67,12 +67,13 @@ function useBrowserEntry(): BrowserEntryModel {
   const remoteOffline = engine?.surfaceMode === "remote" && !engine.available;
   const open = surface !== null;
   const unavailable = !desktopEntry && engineMissing;
+  const hostReason = engine ? browserHostReason(engine.executionHost) : null;
   const detail = desktopEntry
     ? t("terminal.browser.desktopEntry.bubble")
     : viewer || remoteOffline
-    ? t(!hasPageSlot ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : open ? "terminal.browser.state.open" : "terminal.browser.state.viewer")
+    ? t(!hasPageSlot ? "terminal.browser.desktopOnly" : hostReason !== null ? hostReason : open ? "terminal.browser.state.open" : "terminal.browser.state.viewer")
     : engineMissing
-    ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
+    ? t(engine.executionHost.machineOff ? "terminal.browser.machineOff" : hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
     : t(open ? "terminal.browser.state.window" : driving ? "terminal.browser.agentUsing" : "terminal.browser.state.closed");
   return {
     title: t("terminal.browser.title"),

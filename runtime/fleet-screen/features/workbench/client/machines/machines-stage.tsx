@@ -1,6 +1,9 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { HOME_USES, type HomeUseKind } from "@fleet-console/protocol/desktop/home-use";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ConsoleManagementConfirm, ConsoleManagementFailures, useConsoleManagement, type ConsoleManagementState, type ManagementCommand } from "../../../../core/client/src/chrome/components/console-management-surface.js";
+import { GlyphToggle } from "../../../../core/client/src/chrome/components/glyph-toggle.js";
+import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useFleets, type Fleet } from "../../../../core/client/src/runtime/fleets.js";
 import { MachineScope } from "../../../../core/client/src/runtime/machine-scope.js";
@@ -24,11 +27,12 @@ function MachinesStage() {
   const runtime = useOptionalScreenRuntime();
   const { fleets, current, isHome } = useFleets();
   const id = useId();
+  const scroll = useRef<HTMLDivElement>(null);
   if (!runtime || !current) return null;
   const others = fleets.filter((fleet) => fleet !== current);
   return (
     <div className="machine-stage machines-stage">
-      <div className="machine-stage-scroll">
+      <div ref={scroll} className="machine-stage-scroll">
         <section className="machines-stage-inner" aria-labelledby={`${id}-title`}>
           <header className="machines-stage-head">
             <div>
@@ -48,9 +52,59 @@ function MachinesStage() {
             </ul>
           </> : null}
         </section>
+        <ToolbarTipLayer rootRef={scroll} />
       </div>
     </div>
   );
+}
+
+const WINDOW_GLYPH = <><path d="M2.6 7.3V5.6a2 2 0 0 1 2-2h10.8a2 2 0 0 1 2 2v1.7Z" fill="none" /><path d="M2.6 7.3h14.8v7.1a2 2 0 0 1-2 2H4.6a2 2 0 0 1-2-2Z" /></>;
+const CHROME_SPOKES = "M10 6.9h6.5M7.3 11.55 4.06 5.93M12.7 11.55l-3.24 5.62";
+const TUNNEL_GLYPH = <><path d="M3.4 16V9.6a6.6 6.6 0 0 1 13.2 0V16h-3.4v-5.2a3.2 3.2 0 0 0-6.4 0V16Z" /><path d="M1.8 16h16.4" /></>;
+
+/** 채운 모양에서도 크롬의 세 조각이 갈라져 보이게 경계를 비운다. */
+function ChromeGlyph({ on }: { readonly on: boolean }) {
+  const maskId = `chrome-${useId().replace(/\W/g, "")}`;
+  if (!on) return <><circle cx="10" cy="10" r="7.3" /><circle cx="10" cy="10" r="3.1" /><path d={CHROME_SPOKES} /></>;
+  return <>
+    <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20">
+      <rect width="20" height="20" fill="white" stroke="none" />
+      <circle cx="10" cy="10" r="3.1" fill="black" stroke="black" strokeWidth={1.8} />
+      <path d={CHROME_SPOKES} stroke="black" strokeWidth={1.5} />
+    </mask>
+    <circle cx="10" cy="10" r="7.3" mask={`url(#${maskId})`} />
+    <circle cx="10" cy="10" r="2.3" stroke="none" />
+  </>;
+}
+
+const HOME_USE_TEXT = {
+  browser: { label: "fleet.homeUse.browser", on: "fleet.homeUse.browserOn", off: "fleet.homeUse.browserOff" },
+  chrome: { label: "fleet.homeUse.chrome", on: "fleet.homeUse.chromeOn", off: "fleet.homeUse.chromeOff" },
+  tunnel: { label: "fleet.homeUse.tunnel", on: "fleet.homeUse.tunnelOn", off: "fleet.homeUse.tunnelOff" },
+} as const;
+const homeUseGlyph = (kind: HomeUseKind, on: boolean): ReactNode => kind === "browser" ? WINDOW_GLYPH : kind === "chrome" ? <ChromeGlyph on={on} /> : TUNNEL_GLYPH;
+
+/**
+ * 이 머신의 AI가 이 컴퓨터의 무엇을 쓰는지. 이 컴퓨터가 관리하는 다른 머신에만 있고, 사람만 누른다.
+ * 터널은 이 컴퓨터의 브라우저나 크롬으로 여는 것이라 둘 다 꺼져 있으면 쓸 데가 없다.
+ */
+function HomeUseToggles({ management, name }: { readonly management: ConsoleManagementState; readonly name: string }) {
+  const t = useT();
+  const set = useOptionalScreenRuntime()?.slots.shell.managed?.setHomeUse;
+  const use = management.managed.state?.homeUse;
+  if (!set || !use) return null;
+  const usable = use.browser === true || use.chrome === true;
+  return <span className="glyph-toggle-group machines-row-use">
+    {HOME_USES.map((kind) => {
+      if (use[kind] === undefined) return null;
+      const locked = kind === "tunnel" && !usable;
+      const on = use[kind] === true && !locked;
+      const text = HOME_USE_TEXT[kind];
+      return <GlyphToggle key={kind} name={kind} personOnly on={on} locked={locked} label={t("fleet.homeUse.aria", { name, use: t(text.label) })}
+        tip={t(locked ? "fleet.homeUse.tunnelLocked" : on ? text.on : text.off, { name })}
+        onToggle={(next) => { void set(management.store.id, kind, next).catch(() => undefined); }}>{homeUseGlyph(kind, on)}</GlyphToggle>;
+    })}
+  </span>;
 }
 
 function FleetMachineRow({ store }: { readonly store: ServerStore }) {
@@ -120,7 +174,10 @@ function MachineRow({ management, name, facts }: {
         <p>{line}{upToDate ? <span role="status">{line ? " · " : null}{detail}</span> : null}</p>
         {detail && !upToDate ? <p role="status" className={management.detailWarns ? "is-warn" : undefined}>{detail}</p> : null}
       </div>
-      <span className="machines-row-state" data-tone={tone}>{state}</span>
+      <span className="machines-row-status">
+        <HomeUseToggles management={management} name={name} />
+        <span className="machines-row-state" data-tone={tone}>{state}</span>
+      </span>
       <div className="machines-row-actions">
         {ready ? <>
           {action.armed ? <button type="button" className="fc-btn is-quiet" onClick={action.cancel}>{t("common.cancel")}</button> : null}

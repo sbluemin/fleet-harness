@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, isFleetChromeRequest, type FleetChromeResult } from "@fleet-console/protocol/desktop";
+import { FLEET_CHROME_TUNNEL, type HomeTunnel } from "@fleet-console/protocol/desktop/home-use";
 import { managedBrowserHeaders, type ManagedBrowserConnection } from "./browser-connection.js";
 import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseEvent } from "./desktop-event-stream.js";
@@ -8,7 +9,7 @@ import type { FleetChromeHost } from "./fleet-chrome/host.js";
 import { createChromeUploads } from "./fleet-chrome/uploads.js";
 
 /** One native host serves only proven managers: the local Console and those in WSL and on SSH servers. Never forward a Console token to Chrome. */
-export function connectFleetChrome(host: FleetChromeHost) {
+export function connectFleetChrome(host: FleetChromeHost, openTunnel: (connection: ManagedBrowserConnection, port: unknown) => Promise<HomeTunnel>) {
   const sessions = new Map<string, { connection: ManagedBrowserConnection; abort: AbortController }>();
   let stopped = false;
 
@@ -79,6 +80,11 @@ export function connectFleetChrome(host: FleetChromeHost) {
         }
         if (!channel || event.event !== "request" || !isFleetChromeRequest(event.payload)) return reset();
         const { id, command } = event.payload;
+        if (command.action === FLEET_CHROME_TUNNEL) {
+          void openTunnel(connection, command.input.port).then((value): FleetChromeResult => ({ value }), (): FleetChromeResult => ({ error: "ssh_tunnel_failed" }))
+            .then((result) => post({ id, result }));
+          return;
+        }
         const scoped = (id: string) => JSON.stringify([connection.key, id]);
         const owner = scoped(command.owner);
         const participant = scoped(command.participant);
@@ -135,6 +141,11 @@ export function connectFleetChrome(host: FleetChromeHost) {
         sessions.set(key, { connection, abort });
         void serve(connection, abort.signal);
       }
+    },
+    /** Ends one Console's use of Chrome now, before the next look at the machines. */
+    drop(key: string) {
+      sessions.get(key)?.abort.abort();
+      sessions.delete(key);
     },
     async stop() {
       stopped = true;

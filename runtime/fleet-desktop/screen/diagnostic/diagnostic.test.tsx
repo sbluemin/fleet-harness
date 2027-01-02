@@ -221,6 +221,7 @@ describe("Diagnostic screen", () => {
         async managedServerDismiss() { return { ok: true }; },
         async managedReconnect() { return { ok: true }; },
         async managedSetAutostart() { return { ok: true }; },
+        async managedSetHomeUse() { return { ok: true }; },
         async managedUninstall() { return { ok: true }; },
         async managedOpenLogsFolder(args) {
           realCalls.push({ method: "managedOpenLogsFolder", args });

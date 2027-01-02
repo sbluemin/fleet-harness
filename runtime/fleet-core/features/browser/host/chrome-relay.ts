@@ -158,5 +158,5 @@ export function createChromeRelay(deps: RelayDeps) {
     res.writeHead(204).end();
     return true;
   };
-  return { route, run, uploads, previews: preview.previews, previewFrame: preview.previewFrame, connected: () => status?.connected === true, status: () => status, dispose: disconnect };
+  return { route, run, uploads, previews: preview.previews, previewFrame: preview.previewFrame, connected: () => status?.connected === true, attached: () => stream !== undefined, status: () => status, dispose: disconnect };
 }

@@ -270,16 +270,6 @@
 .commodore-stage-item-desc { color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
 .commodore-stage-item-meta, .commodore-market-copy { color: var(--text-tertiary); font-size: var(--t-xs); }
 
-/* 누구에게 켤지 — 켜짐은 채운 글리프, 꺼짐은 빗금 친 윤곽이다. 색은 거들 뿐이다. */
-.commodore-plugin-reach-group { display: inline-flex; flex: none; gap: 2px; }
-.commodore-plugin-reach { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-tertiary); cursor: pointer; }
-.commodore-plugin-reach > svg { width: 20px; height: 20px; }
-.commodore-plugin-reach[aria-pressed="true"] { color: var(--text-primary); }
-.commodore-plugin-reach[aria-disabled="true"] { opacity: var(--control-disabled-opacity); cursor: default; }
-.commodore-plugin-reach:hover:not([aria-disabled="true"]) { background: var(--wash-hover); }
-.commodore-plugin-reach:focus-visible { box-shadow: var(--focus-face); }
-@media (prefers-reduced-motion: no-preference) { .commodore-plugin-reach { transition: background-color var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide); } }
-
 .commodore-marketplaces { container-type: inline-size; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .commodore-market-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--space-3); padding: 16px 0; }
 .commodore-market-row + .commodore-market-row { border-top: 1px solid var(--hairline); }
@@ -492,7 +482,7 @@
 [data-host-surface="mobile-sheet"] .commodore-stage-toolbar > .commodore-palette-search.is-inline { order: -1; flex: 1 0 100%; min-height: 44px; }
 [data-host-surface="mobile-sheet"] .commodore-stage-toolbar > :is(.commodore-stage-filters, .fc-btn--secondary) { margin-inline: 0 auto; min-width: 0; }
 [data-host-surface="mobile-sheet"] :is(.commodore-stage-toolbar, .commodore-mcp-actions) .fc-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 40px; padding-inline: 16px; border-radius: var(--radius-pill); line-height: 1; }
-[data-host-surface="mobile-sheet"] :is(.commodore-stage-icon, .commodore-plugin-reach) { width: 40px; height: 40px; }
+[data-host-surface="mobile-sheet"] :is(.commodore-stage-icon, .glyph-toggle) { width: 40px; height: 40px; }
 [data-host-surface="mobile-sheet"] .commodore-stage-nav { overflow-x: auto; scrollbar-width: none; }
 [data-host-surface="mobile-sheet"] .commodore-plugins-tabs { flex: 1 0 auto; flex-wrap: nowrap; gap: 0; }
 [data-host-surface="mobile-sheet"] .commodore-plugins-tab { height: 40px; padding: 0 10px; font-size: var(--m-fs-meta); }

@@ -20,17 +20,25 @@ function machineOf(connection: Pick<ManagedBrowserConnection, "key">): string | 
   return id;
 }
 
+/** Where a view and its cookies live: a profile's folder, or a partition that only exists in memory. */
+export type BrowserPlace = { readonly profile: string } | { readonly memory: string };
+
 /**
- * Which browser profile a Console's requests open. A Console only says "keep" (`default`) or "temporary" (`null`); the
- * folder follows from the connection the request came over, so no Console can name another machine's. This computer's
- * Console uses `default`, every SSH and WSL machine its own `machine-<id>`. A machine keeps something only while this
+ * Which browser storage a Console's requests open. Every Console this Desktop serves shares this computer's: the kept
+ * profile `default`, or while this computer keeps nothing, the temporary session its own browser has open. A Console only
+ * says "keep" (`default`) or "temporary" (`null`), so none can name a folder. A machine keeps something only while this
  * computer keeps sign-ins and the machine's Core says so too, so a session shown as temporary is never stored.
+ *
+ * Machines had a profile each before (`machine-<id>`). Nothing opens those folders any more. Removing a machine from the
+ * fleet still deletes the one it left.
  */
 export function createBrowserMachineProfiles(root: string) {
   /** This computer's setting; null until it was read once. */
   let keeps: boolean | null = null;
+  /** The temporary session this computer's own Console opened last. */
+  let homeMemory: string | null = null;
   /** The last partition each machine opened. Every tab of a partition stays in the session its first tab got. */
-  const opened = new Map<string, { readonly partition: string; readonly profile: string | null }>();
+  const opened = new Map<string, { readonly partition: string; readonly place: BrowserPlace }>();
   const removed = new Set<string>();
 
   const asked = (value: unknown): string | null => {
@@ -48,16 +56,21 @@ export function createBrowserMachineProfiles(root: string) {
   return {
     keeps: (): boolean | null => keeps,
     follow(value: boolean): void { keeps = value; },
-    /** The profile for a view or a cookie import in `partition`; null keeps it in memory. */
-    forPartition(connection: Pick<ManagedBrowserConnection, "key">, partition: string, requested: unknown): string | null {
+    /** The storage for a view or a cookie import in `partition`. */
+    forPartition(connection: Pick<ManagedBrowserConnection, "key">, partition: string, requested: unknown): BrowserPlace {
       const profile = asked(requested);
       const id = machine(connection);
-      if (id === null) return profile;
+      if (id === null) {
+        if (profile !== null) return { profile };
+        homeMemory = partition;
+        return { memory: partition };
+      }
       const known = opened.get(id);
-      if (known?.partition === partition) return known.profile;
-      const next = { partition, profile: keeps && profile !== null ? `machine-${id}` : null };
-      opened.set(id, next);
-      return next.profile;
+      if (known?.partition === partition) return known.place;
+      // Two machines may pick the same partition name, so a session of their own carries the machine's key.
+      const place = keeps && profile !== null ? { profile } : { memory: homeMemory ?? `${connection.key}/${partition}` };
+      opened.set(id, { partition, place });
+      return place;
     },
     /** The profile a history request reads and writes; null means nothing may reach the disk. */
     forHistory(connection: Pick<ManagedBrowserConnection, "key">, requested: unknown): string | null {
@@ -65,21 +78,18 @@ export function createBrowserMachineProfiles(root: string) {
       const id = machine(connection);
       if (id === null || profile === null) return profile;
       const known = opened.get(id);
-      return known ? known.profile : keeps ? `machine-${id}` : null;
+      return known ? "profile" in known.place ? known.place.profile : null : keeps ? profile : null;
     },
-    /** The profile a Console may erase: its own, also while it is temporary. */
+    /** The profile a Console may erase. Only this computer's own Console may: the profile is shared, and a machine would sign out everyone. */
     forClear(connection: Pick<ManagedBrowserConnection, "key">, requested: unknown): string {
-      if (asked(requested) === null) throw new Error("browser_profile_invalid");
-      const id = machine(connection);
-      return id === null ? DESKTOP_BROWSER_DEFAULT_PROFILE : `machine-${id}`;
-    },
-    /** Two machines may pick the same partition name; their memory sessions stay apart. */
-    memoryPartition(connection: Pick<ManagedBrowserConnection, "key">, partition: string): string {
-      return machineOf(connection) === null ? partition : `${connection.key}/${partition}`;
+      const profile = asked(requested);
+      if (profile === null) throw new Error("browser_profile_invalid");
+      if (machine(connection) !== null) throw new Error("browser_profile_shared");
+      return profile;
     },
     /**
      * A machine left the fleet. From here its connection opens nothing, and the marker lets the next launch finish what
-     * this run cannot: Chromium keeps a session's files open until the app ends.
+     * this run cannot.
      */
     forget(connection: Pick<ManagedBrowserConnection, "key">): { readonly id: string; readonly profile: string } {
       const id = machineOf(connection);
@@ -90,11 +100,11 @@ export function createBrowserMachineProfiles(root: string) {
       if (fs.lstatSync(path.join(root, profile), { throwIfNoEntry: false })) fs.writeFileSync(marker(id), "", { mode: 0o600 });
       return { id, profile };
     },
-    /** Deletes a forgotten machine's folder. `settled` drops the marker: no session of this run can write there again. */
-    async erase(id: string, settled: boolean): Promise<void> {
+    /** Deletes the folder a forgotten machine had. */
+    async erase(id: string): Promise<void> {
       if (!removed.has(id)) throw new Error("browser_profile_invalid");
       await removeMachineProfile(root, id);
-      if (settled) fs.rmSync(marker(id), { force: true });
+      fs.rmSync(marker(id), { force: true });
     },
     /** At launch, before any machine's session opens: finishes the removals earlier runs marked. Unmarked folders stay. */
     async finishRemovals(registered: ReadonlySet<string>): Promise<void> {

@@ -11,6 +11,7 @@ import {
   type FleetChromeUpload,
 } from "@fleet-console/protocol/desktop";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { FLEET_CHROME_TUNNEL } from "@fleet-console/protocol/desktop/home-use";
 import { z } from "zod";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
@@ -29,6 +30,7 @@ import {
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
 import { createChromeSharedGroup } from "./chrome-shared-group.js";
+import { openDevServers, remoteInstructions, remoteRefusal, remoteRefusalResult, TunnelFailedError, tunnelRefusal } from "./home-use.js";
 import { runWithTabReuse } from "./chrome-tab-reuse.js";
 import type { BrowserCondition } from "./semantic.js";
 
@@ -37,6 +39,8 @@ export const SESSION_CHROME_OWNER_PREFIX = "plugin-chrome:";
 
 export interface FleetChromeBridge {
   connected(): boolean;
+  /** The managing Desktop holds its Chrome channel open, whether or not Chrome itself is connected to it. */
+  attached(): boolean;
   readonly uploads: {
     delivery(): "path" | "transfer" | "unsupported";
     offer(file: string): FleetChromeUpload;
@@ -738,6 +742,16 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     if (participant) void releaseTabs(sharedKey(), participant, "released");
   };
 
+  const remote = () => deps.remote?.() ?? null;
+  const instructions = () => remoteInstructions("fleet-chrome", CHROME_MCP_INSTRUCTIONS, remote());
+
+  /** On an SSH or WSL machine, Chrome can also be turned off for it or its Desktop can be away. Neither is mended in Chrome's own settings. */
+  function refuseUnreachable(): ToolResult | null {
+    const refusal = remoteRefusal("fleet-chrome", remote(), deps.chrome.attached());
+    if (refusal) return remoteRefusalResult(refusal, language());
+    return deps.chrome.connected() ? null : refuse("chrome_disconnected", language());
+  }
+
   const executeTool = async (
     spec: ChromeToolSpec,
     parsedArgs: Record<string, unknown>,
@@ -748,7 +762,8 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     const { shared, ...args } = parsedArgs;
     const actorLabel = deps.service.resolveActorLabel(caller.participant);
     if (shared === false) returnShared(caller.owner, caller.participant);
-    if (!deps.chrome.connected()) return refuse("chrome_disconnected", language());
+    const unreachable = refuseUnreachable();
+    if (unreachable) return unreachable;
     if (shared === true && !signal?.aborted) {
       const label = [...new Set([caller.groupLabel, actorLabel])].filter(Boolean).join(" · ");
       const claim = sharedGroup.claim({ owner: caller.owner, participant: caller.participant, label });
@@ -791,7 +806,13 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       // Restricted for everyone, so an agent cannot move a user tab where other commodores reach it.
       const group = commandGroup(caller, inShared);
       let preserved = false;
-      const result = await runWithTabReuse(async (action, input) => {
+      // A tab is compared by the address the home computer opens, so that is settled first.
+      const opened = await openDevServers(remote(), spec.id, sanitizedInput, async (port) => {
+        const reply = await deps.chrome.run({ action: FLEET_CHROME_TUNNEL, input: { port }, owner: caller.owner, participant: caller.participant }, combinedSignal);
+        return reply.error ? null : reply.value;
+      });
+      combinedSignal.throwIfAborted();
+      const run = async (action: string, input: Record<string, unknown>) => {
         combinedSignal.throwIfAborted();
         const reply = await deps.chrome.run({
           action, input, participant: caller.participant, ...group,
@@ -800,7 +821,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
           combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
         if (reply.recordingPreserved === true) preserved = true;
         return reply;
-      }, spec.id, sanitizedInput);
+      };
+      // A tab from before the tunnel shows another server at the same address.
+      const result = opened.fresh ? await run(spec.id, opened.input) : await runWithTabReuse(run, spec.id, opened.input);
       if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);
       if (call.signal.aborted || signal?.aborted) {
         return {
@@ -814,7 +837,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       if (result.error) {
         const refusal = refusalForError(result.error);
         if (refusal) {
-          const denied = refuse(refusal, language());
+          const denied = refusal === "chrome_disconnected" ? refuseUnreachable() ?? refuse(refusal, language()) : refuse(refusal, language());
           if (preserved) denied.content.push({ type: "text", text: notice });
           return denied;
         }
@@ -823,14 +846,15 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
           isError: true,
         };
       }
-      const value = inShared && spec.id === "tabs_context" && result.value && typeof result.value === "object"
-        ? { ...result.value, shared: true } : result.value;
+      const value = opened.explain(inShared && spec.id === "tabs_context" && result.value && typeof result.value === "object"
+        ? { ...result.value, shared: true } : result.value, language());
       const formatted = formatChromeValue(deps, spec.id, caller.owner, value, screenshotDelivery, combinedSignal);
       if (preserved) formatted.content.push({ type: "text", text: notice });
       return formatted;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (DISCONNECT_CODES.has(message)) return refuse("chrome_disconnected", language());
+      if (DISCONNECT_CODES.has(message)) return refuseUnreachable() ?? refuse("chrome_disconnected", language());
+      if (error instanceof TunnelFailedError) return remoteRefusalResult(tunnelRefusal(error), language());
       if (call.signal.aborted || signal?.aborted || /abort/i.test(message)) {
         return {
           content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
@@ -937,7 +961,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       embeddedServer: createEmbeddedMcpServer({
         name: FLEET_CHROME_MCP_SERVER,
         tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, (args) => run(args))),
-        instructions: CHROME_MCP_INSTRUCTIONS,
+        instructions: instructions(),
       }) as ClaudeMcpServer,
       tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({
         name: spec.id,
@@ -946,7 +970,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         execute: (args, context) => run(args, context) as Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }>,
       })),
       toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),
-      instructions: CHROME_MCP_INSTRUCTIONS,
+      instructions: instructions(),
       endTurn,
       dispose() {
         if (closing) return closing;
@@ -1012,7 +1036,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const server = createServedMcpEndpoint({
         transport: deps.transport as McpHttpTransport | undefined,
         serverInfo: { name: FLEET_CHROME_MCP_SERVER },
-        instructions: CHROME_MCP_INSTRUCTIONS,
+        instructions,
         toolSnapshotStore: snapshotStore,
       });
       const manager = createExecutorSessionManager({
