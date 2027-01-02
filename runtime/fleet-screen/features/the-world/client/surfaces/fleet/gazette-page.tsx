@@ -251,10 +251,10 @@ export const WorldGazettePage = memo(function WorldGazettePage({
       tools={(
         <>
           <span className="twk-sub twk-sp twk-one">{weather ? `${dateLabel}, ${t(weather.key)}` : dateLabel}</span>
-          <KitButton icon={copied ? "check" : "note"} className="twk-news-tool" aria-label={t("theWorld.gazette.copyBriefAria")} title={t("theWorld.gazette.copyBriefAria")} onClick={copyBrief}>
+          <KitButton icon={copied ? "check" : "note"} className="twk-page-tool" aria-label={t("theWorld.gazette.copyBriefAria")} title={t("theWorld.gazette.copyBriefAria")} onClick={copyBrief}>
             <span>{t(copied ? "theWorld.gazette.copyBriefDone" : "theWorld.fleet2.news.copy")}</span>
           </KitButton>
-          {onOpenPhotoStudio ? <KitButton icon="camera" className="twk-news-tool" title={t("theWorld.fleet2.news.photo")} onClick={() => leave(onOpenPhotoStudio)}><span>{t("theWorld.fleet2.news.photo")}</span></KitButton> : null}
+          {onOpenPhotoStudio ? <KitButton icon="camera" className="twk-page-tool" title={t("theWorld.fleet2.news.photo")} onClick={() => leave(onOpenPhotoStudio)}><span>{t("theWorld.fleet2.news.photo")}</span></KitButton> : null}
         </>
       )}
     >

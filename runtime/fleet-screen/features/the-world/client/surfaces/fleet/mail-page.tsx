@@ -160,6 +160,8 @@ export const WorldMailPage = memo(function WorldMailPage({
           <span className="twk-sp" />
           <KitButton
             icon="check"
+            className="twk-page-tool"
+            title={t("theWorld.mailbox.markAllRead")}
             disabled={unreadKeys.length === 0}
             onClick={() => {
               playDistrictSelect();
@@ -167,7 +169,7 @@ export const WorldMailPage = memo(function WorldMailPage({
               setOpenKey(null);
             }}
           >
-            {t("theWorld.mailbox.markAllRead")}
+            <span>{t("theWorld.mailbox.markAllRead")}</span>
           </KitButton>
           <KitButton
             icon="chat"

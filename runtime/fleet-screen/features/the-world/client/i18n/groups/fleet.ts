@@ -6,7 +6,7 @@ export const fleetEn = {
   "theWorld.fleet2.goVillage": "Go to {name}’s village",
   "theWorld.fleet2.rout.search": "Find a routine",
   "theWorld.fleet2.rout.what": "What should repeat?",
-  "theWorld.fleet2.rout.name": "Name, or leave empty to use the first line",
+  "theWorld.fleet2.rout.name": "Name (optional)",
   "theWorld.fleet2.rout.give": "Give to {name}",
   "theWorld.fleet2.rout.change": "Ask {name} to change it",
   "theWorld.fleet2.rout.time": "Time",

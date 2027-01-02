@@ -69,7 +69,7 @@ const FEEDBACK_KEYS: Readonly<Record<ConsolidateFeedback["status"], TheWorldMess
   error: "theWorld.memory.consolidateError",
 };
 
-/** 제목 줄에 나란히 놓는 갈래의 수. 사람이 갈래를 더 만들었으면 고르기 목록으로 바뀐다. */
+/** 제목 줄에 나란히 놓는 갈래의 수. 갈래가 더 많거나 창이 좁으면 고르기 목록으로 바뀐다. */
 const SEG_BRANCH_MAX = 5;
 
 const AURA_TRIGGER_STATUSES: ReadonlySet<WorldMemoryConsolidationStatus> = new Set(["started", "queued", "already_running"]);
@@ -326,10 +326,11 @@ export const WorldMemoryPage = memo(function WorldMemoryPage({
         <>
           <PageSearch value={query} onChange={setQuery} label={t("theWorld.fleet2.mem.search")} clearLabel={t("theWorld.memory.searchClearAria")} testId="world-memory-search" />
           {branchOptions.length <= SEG_BRANCH_MAX ? (
-            <KitSeg value={branch} label={t("theWorld.memory.filterBranchAria")} options={branchOptions} testId={(value) => `world-memory-branch-${value}`} onChange={(value) => { playDistrictHover(); setBranch(value); }} />
-          ) : (
+            <KitSeg className="twk-mem-seg" value={branch} label={t("theWorld.memory.filterBranchAria")} options={branchOptions} testId={(value) => `world-memory-branch-${value}`} onChange={(value) => { playDistrictHover(); setBranch(value); }} />
+          ) : null}
+          <span className={branchOptions.length <= SEG_BRANCH_MAX ? "twk-mem-pick" : undefined}>
             <WorldPanelSelect kind="page" value={branch} ariaLabel={t("theWorld.memory.filterBranchAria")} testId="world-memory-branch" options={branchOptions} onChange={setBranch} />
-          )}
+          </span>
           <KitButton icon="filter" label={t("theWorld.fleet2.filter")} on={filterOpen || commodoreFilter !== "all"} aria-expanded={filterOpen} onClick={() => { playDistrictHover(); setFilterOpen((prev) => !prev); }} />
         </>
       )}

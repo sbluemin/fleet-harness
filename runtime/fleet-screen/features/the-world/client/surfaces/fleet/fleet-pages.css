@@ -4,7 +4,7 @@
  */
 
 /* ── 네 화면이 함께 쓰는 것 ── */
-.twk-page-search { position: relative; display: flex; flex: 1; min-width: 0; }
+.twk-page-search { position: relative; display: flex; flex: 1; min-width: 104px; }
 .twk-page-search:has(.twk-page-search-clear) .twk-field { padding-right: 36px; }
 .twk .twk-page-search-clear { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--twk-r1); color: var(--twk-ink2); }
 .twk .twk-page-search-clear:hover { background: var(--twk-wash2); }
@@ -42,13 +42,14 @@
 .twk-rout-line > .twk-field { flex: 0 1 auto; height: 32px; }
 .twk-rout-line > .twk-field:has([type="text"]) { flex: 1; min-width: 180px; }
 .twk-rout-line > .twk-field [type="number"] { width: 56px; }
+.twk-rout-line > [type="submit"] { margin-left: auto; }
 .twk-rout-days { display: inline-flex; gap: 2px; }
 
 /* ── 우체통: 새 소식은 노란 점과 굵은 글자 ── */
 .twk .twk-mail-row { min-height: 50px; }
 .twk-page-item:not(.is-unread) > .twk-mail-row .twk-dot { visibility: hidden; }
 .twk-mail-title { display: block; }
-.twk-mail-title > svg { margin-right: 6px; vertical-align: -2px; }
+.twk-mail-title > * { margin-right: 6px; vertical-align: -2px; }
 .twk-page-item.is-unread .twk-mail-title { font-weight: var(--weight-bold); }
 .twk-mail-more { padding-left: 63px; }
 
@@ -73,6 +74,7 @@
 .twk .twk-mem .twk-mem-go { min-height: 36px; }
 .twk-mem .twk-main > *,
 .twk-mem-compare .twk-main > * { display: block; }
+.twk-mem-pick { display: none; }
 .twk-mem-read { align-items: stretch; min-height: 0; text-align: left; }
 .twk-mem-read > .twk-scroll { display: grid; flex: 1; align-content: start; gap: 4px; overflow-wrap: anywhere; white-space: pre-line; }
 .twk-mem-read > .twk-scroll > p:not(.twk-sub) { margin-top: 4px; }
@@ -90,8 +92,9 @@
     .twk-page-item:not(.is-open) > .twk-row:not(:hover, :focus-within) > .twk-acts,
     .twk-news-row:not(:hover, :focus-within) > .twk-acts { display: none; }
   }
-  .twk .twk-title .twk-seg .twk-btn { padding: 0 7px; }
-  .twk .twk-news-tool { width: 32px; padding: 0; }
-  .twk-news-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .twk-mem-seg { display: none; }
+  .twk-mem-pick { display: contents; }
+  .twk .twk-page-tool { width: 32px; padding: 0; }
+  .twk-page-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .twk-mem-compare { grid-template-columns: 190px minmax(0, 1fr); }
 }
