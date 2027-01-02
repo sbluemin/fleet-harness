@@ -46,10 +46,9 @@ type WorldSelectProps = {
   | { readonly kind: "quest"; readonly testId: string; readonly triggerLabel?: string | undefined }
   | { readonly kind: "trophy"; readonly dataAttr: "commodore" | "theater" }
   | {
-      readonly kind: "routine";
+      readonly kind: "page";
       readonly testId: string;
       readonly disabled?: boolean | undefined;
-      readonly className?: string | undefined;
     }
 );
 
@@ -57,20 +56,20 @@ const SELECT_CLASS = {
   outfit: "twk-select",
   quest: "the-world-qb-select",
   trophy: "the-world-th-select",
-  routine: "the-world-rh-select",
+  page: "twk-select",
 };
 
 export function WorldPanelSelect(props: WorldSelectProps) {
   const { kind, value, options, ariaLabel, onChange } = props;
-  const disabled = kind === "routine" || kind === "outfit" ? props.disabled ?? false : undefined;
-  const className = kind === "routine" ? props.className ?? "" : "";
+  const disabled = kind === "page" || kind === "outfit" ? props.disabled ?? false : undefined;
   const dataAttr = kind === "trophy" ? props.dataAttr : undefined;
   const testId = kind === "trophy" || kind === "outfit" ? undefined : props.testId;
   const prefix = SELECT_CLASS[kind];
+  const inKit = kind === "page" || kind === "outfit";
   const select = useSelect({
     value,
     options,
-    compact: true,
+    compact: kind !== "page",
     ...(disabled !== undefined ? { disabled } : {}),
     onChange,
   });
@@ -79,14 +78,14 @@ export function WorldPanelSelect(props: WorldSelectProps) {
   return (
     <div
       {...select.rootProps}
-      className={`${select.rootProps.className} fc-select--compact ${prefix}-wrap ${className}`.trim()}
+      className={`${select.rootProps.className} fc-select--compact ${prefix}-wrap`}
       data-trophy-commodore-filter={dataAttr === "commodore" ? "true" : undefined}
       data-trophy-theater-filter={dataAttr === "theater" ? "true" : undefined}
     >
       <button
         {...select.triggerProps}
         type="button"
-        className={`${prefix}-btn${kind === "outfit" ? " twk-btn is-soft is-sm" : ""}`}
+        className={`${prefix}-btn${inKit ? " twk-btn is-soft" : ""}${kind === "outfit" ? " is-sm" : ""}`}
         aria-label={ariaLabel}
         data-testid={testId}
         {...(disabled !== undefined ? { disabled } : {})}
@@ -97,7 +96,7 @@ export function WorldPanelSelect(props: WorldSelectProps) {
       <PopupPortal open={select.isOpen} mode="modal">
         <ul
           {...select.listboxProps}
-          className={`${select.listboxProps.className} ${prefix}-popup${kind === "outfit" ? " twk" : ""}`}
+          className={`${select.listboxProps.className} ${prefix}-popup${inKit ? " twk" : ""}`}
           aria-label={ariaLabel}
         >
           {options.map((option, index) => (
@@ -105,7 +104,7 @@ export function WorldPanelSelect(props: WorldSelectProps) {
               key={option.value}
               {...select.getOptionProps(index)}
               className="fc-select__option"
-              data-testid={testId === undefined ? undefined : `${testId}-${kind === "routine" ? "opt-" : ""}${option.value}`}
+              data-testid={testId === undefined ? undefined : `${testId}-${kind === "page" ? "opt-" : ""}${option.value}`}
               data-commodore-id={dataAttr === "commodore" && option.value !== "all" ? option.value : undefined}
               data-theater-id={dataAttr === "theater" && option.value !== "all" ? option.value : undefined}
             >

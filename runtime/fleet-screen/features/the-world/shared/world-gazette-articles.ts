@@ -2,7 +2,7 @@ import type { Translate } from "@fleet-console/i18n";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import type { TheWorldMessageKey } from "../client/i18n/index.js";
-import type { WorldMailboxItem } from "../client/surfaces/world-mailbox.js";
+import type { WorldMailboxItem } from "../client/surfaces/world-mailbox-items.js";
 import {
   rankVillagesByActivity,
   type WorldRankedVillageEntry,
@@ -52,6 +52,8 @@ export interface WorldGazetteArticle {
   readonly openPrCount?: number | undefined;
   readonly evidenceCount?: number | undefined;
   readonly openFollowupCount?: number | undefined;
+  readonly progressDone?: number | undefined;
+  readonly progressTotal?: number | undefined;
   readonly links: readonly WorldGazetteLink[];
 }
 
@@ -63,6 +65,8 @@ export interface BuildGazetteArticlesInput {
   readonly unlockedStampsCount?: number | undefined;
   readonly totalStampsCount?: number | undefined;
   readonly caughtFishCounts?: Readonly<Record<string, number>> | undefined;
+  /** 갈래마다 싣는 기사 수. 없으면 복사하는 글에 맞춘 짧은 수다. */
+  readonly perKind?: number | undefined;
   readonly t: Translate<TheWorldMessageKey>;
 }
 
@@ -141,6 +145,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
     unlockedStampsCount = 0,
     totalStampsCount = 8,
     caughtFishCounts = {},
+    perKind,
     t,
   } = input;
 
@@ -151,7 +156,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
   }
 
   // 1. 확인 대기 질문 (가장 시급한 실데이터 기사)
-  for (const ask of (questData?.asks ?? []).slice(0, 3)) {
+  for (const ask of (questData?.asks ?? []).slice(0, perKind ?? 3)) {
     const rawPrompt = (ask.firstQuestion || ask.reason || "").trim();
     const extracted = extractGazetteTextAndLinks(rawPrompt);
     const headline = extracted.text || t("theWorld.gazette.articleAskFallback", { name: ask.commodoreName });
@@ -179,7 +184,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
       prsByObjectiveId.set(pr.objectiveId, list);
     }
   }
-  for (const mission of (questData?.completedMissions ?? []).slice(0, 4)) {
+  for (const mission of (questData?.completedMissions ?? []).slice(0, perKind ?? 4)) {
     const progressPart = mission.progressTotal > 0
       ? ` · ${mission.progressDone}/${mission.progressTotal}`
       : "";
@@ -205,7 +210,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
   }
 
   // 3. 검토 대기 작전
-  for (const mission of (questData?.reviewMissions ?? []).slice(0, 3)) {
+  for (const mission of (questData?.reviewMissions ?? []).slice(0, perKind ?? 3)) {
     const progressPart = mission.progressTotal > 0
       ? ` · ${mission.progressDone}/${mission.progressTotal}`
       : "";
@@ -224,7 +229,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
   }
 
   // 4. 사령관 보고 (PR/외부 링크 자동 추출 & 마크다운 원문 정리)
-  for (const item of reportItems.slice(0, 4)) {
+  for (const item of reportItems.slice(0, perKind ?? 4)) {
     const extracted = extractGazetteTextAndLinks(item.summary);
     const targetActorId = item.actorId ?? (item.commodoreId ? `commodore:${item.commodoreId}` : undefined);
     articles.push({
@@ -248,7 +253,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
     if (bHasProgress !== aHasProgress) return bHasProgress - aHasProgress;
     return b.activityAt - a.activityAt;
   });
-  for (const mission of sortedActive.slice(0, 3)) {
+  for (const mission of sortedActive.slice(0, perKind ?? 3)) {
     const pct = mission.progressTotal > 0
       ? Math.round((mission.progressDone / mission.progressTotal) * 100)
       : null;
@@ -265,6 +270,8 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
       at: mission.activityAt,
       actorId: mission.commodoreActorId ?? undefined,
       village: mission.commodoreId ? villageByCommodore.get(mission.commodoreId) : undefined,
+      progressDone: mission.progressDone,
+      progressTotal: mission.progressTotal,
       links: [],
     });
   }
@@ -321,7 +328,7 @@ export function buildGazetteArticles(input: BuildGazetteArticlesInput): readonly
       id: "activity:meadow",
       kind: "activity",
       headline: t("theWorld.gazette.articleActivityHeadline"),
-      summary: parts.join(" · "),
+      summary: parts.join(", "),
       badge: t("theWorld.gazette.badgeActivity"),
       tone: "teal",
       links: [],

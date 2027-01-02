@@ -1,7 +1,6 @@
 import { buildWorldPlaces, currentActivity, distanceSquared, type WorldPlace } from "./world-places.js";
 import { isNavalExtension, NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
 import { PLAZA, ROUNDTABLE_VIEWER, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
-import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -253,7 +252,7 @@ import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
 import { WorldEmoteWheel, type WorldAdmiralEmoteKind } from "./world-emote-wheel.js";
 import { WorldGazette } from "./world-gazette.js";
-import { WorldFlightRingGuide, WorldHud, type WorldWarpOptions } from "./world-hud.js";
+import { WorldHud, type WorldWarpOptions } from "./world-hud.js";
 import { WorldIcon } from "./world-icons.js";
 import {
   WorldLabelsOverlay,
@@ -264,9 +263,9 @@ import {
   computeMailboxCounts,
   isMailboxMissionRead,
   resolveMailboxMissionKey,
-  WorldMailbox,
   type WorldMailboxItem,
-} from "./world-mailbox.js";
+} from "./world-mailbox-items.js";
+import { WorldMailbox } from "./world-mailbox.js";
 import { CollectionClueContext } from "./world-collection-clue.js";
 import { useCollectionClue } from "./use-collection-clue.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
@@ -276,7 +275,11 @@ import { WorldPhotoStudio } from "./world-photo-studio.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRoutineBoardModal } from "./world-routine-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
-import { WORLD_FISH_IDS, type WorldFishId, type WorldFishRarity } from "../../shared/world-fish-catalog.js";
+import { WorldCinemaBar } from "./moves/cinema-bar.js";
+import { WorldCatchCard, WorldFishingBar, WorldPondCard } from "./moves/fishing.js";
+import { WorldFlightBar, WorldTripBar, type WorldFlightTrip } from "./moves/flight-bar.js";
+import { WorldCampfireBar } from "./moves/rest-bar.js";
+import { WorldErrorScreen, WorldSkyVeil } from "./portal-screens.js";
 import {
   createDefaultStandupChoreographyHook,
   type StandupActorPresentationState,
@@ -302,7 +305,6 @@ import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
 import { resolveWorldHudSkyPhase, type WorldHudSkyPhase } from "../world-sky-palette.js";
-import { startWormholeCanvas, type WormholeCanvasMode } from "../wormhole-canvas.js";
 
 interface FlightNavigation {
   readonly sailing?: { id: string; day: number } | undefined;
@@ -430,22 +432,6 @@ function readDistrictObjectives(
   });
 }
 
-function WorldWarpVeilCanvas({
-  mode,
-  reducedMotion,
-}: {
-  readonly mode: WormholeCanvasMode;
-  readonly reducedMotion: boolean;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    return startWormholeCanvas(canvas, { mode, reducedMotion });
-  }, [mode, reducedMotion]);
-  return <canvas ref={canvasRef} className="the-world-warp-canvas" aria-hidden="true" />;
-}
-
 /** 다른 함대로 건너갈 때의 마지막 장면. 3D 자원은 비우고 그림 한 장만 남겨, 돌아오면 다시 그리는 동안 보인다. */
 const lastFrames = new WeakMap<ServerStore, HTMLCanvasElement>();
 
@@ -478,18 +464,6 @@ interface WorldLiveEventChip {
   readonly village: WorldVillageSpec;
 }
 
-const FISH_RARITY_KEYS: Readonly<Record<WorldFishRarity, TheWorldMessageKey>> = {
-  common: "theWorld.fishing.rarityCommon",
-  rare: "theWorld.fishing.rarityRare",
-  legendary: "theWorld.fishing.rarityLegendary",
-};
-
-interface WorldFlightNavBannerState {
-  readonly phase: "traveling" | "landed";
-  readonly originLabel: string | null;
-  readonly destinationLabel: string;
-  readonly fromSky: boolean;
-}
 
 const FLIGHT_LANDED_BANNER_MS = 4_200;
 const FLIGHT_TRAVEL_FALLBACK_MS = 1_600;
@@ -529,38 +503,6 @@ function resolveWorldPlaceLabel(
   return t("theWorld.flight.placeMeadow");
 }
 
-function formatFlightRouteStatus(
-  t: ReturnType<typeof getWorldT>,
-  kind: "over" | "landing" | "moving" | "landed" | "arrived",
-  originLabel: string | null,
-  targetLabel: string,
-): string {
-  const hasDistinctOrigin = Boolean(originLabel && originLabel !== targetLabel);
-  if (kind === "over") {
-    return hasDistinctOrigin
-      ? t("theWorld.flight.statusRouteOver", { origin: originLabel!, place: targetLabel })
-      : t("theWorld.flight.statusOver", { place: targetLabel });
-  }
-  if (kind === "landing") {
-    return hasDistinctOrigin
-      ? t("theWorld.flight.statusRouteLanding", { origin: originLabel!, target: targetLabel })
-      : t("theWorld.flight.statusLanding", { target: targetLabel });
-  }
-  if (kind === "moving") {
-    return hasDistinctOrigin
-      ? t("theWorld.flight.statusRouteMoving", { origin: originLabel!, target: targetLabel })
-      : t("theWorld.flight.statusMoving", { target: targetLabel });
-  }
-  if (kind === "landed") {
-    return hasDistinctOrigin
-      ? t("theWorld.flight.statusRouteLanded", { origin: originLabel!, target: targetLabel })
-      : t("theWorld.flight.statusLanded", { target: targetLabel });
-  }
-  return hasDistinctOrigin
-    ? t("theWorld.flight.statusRouteArrived", { origin: originLabel!, target: targetLabel })
-    : t("theWorld.flight.statusArrived", { target: targetLabel });
-}
-
 function resolveDrawerMode(mode: string): WorldActorPanelMode | null {
   if (mode === "dialogue" || mode === "chat") return "chat";
   if (mode === "goals" || mode === "info" || mode === "settings") return mode;
@@ -581,88 +523,6 @@ function findDistrictInVillages(
   }
   return null;
 }
-
-export interface WorldPondCardProps {
-  readonly open: boolean;
-  readonly releasedFishIds: readonly string[];
-  readonly locale: ConsoleLocale | undefined;
-  readonly onOpenCodex: () => void;
-  readonly onClose: () => void;
-}
-
-export const WorldPondCard = memo(function WorldPondCard({
-  open,
-  releasedFishIds,
-  locale,
-  onOpenCodex,
-  onClose,
-}: WorldPondCardProps) {
-  const t = getWorldT(locale);
-  const cardRef = useRef<HTMLElement | null>(null);
-
-  usePopupDismiss({
-    open,
-    surfaceRef: cardRef,
-    dismissOnOutsidePointer: false,
-    outsidePolicy: "topmost",
-    onDismiss: onClose,
-  });
-
-  if (!open) return null;
-
-  return (
-    <section
-      ref={cardRef}
-      className="the-world-pond-card"
-      role="dialog"
-      aria-label={t("theWorld.pond.aria")}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div className="the-world-pond-card-head">
-        <span className="the-world-fish-catch-kicker">
-          <WorldIcon name="sparkle" size={14} tone="teal" />
-          <span>{t("theWorld.pond.title")}</span>
-        </span>
-        <span className="the-world-fish-rarity is-rare">
-          {t("theWorld.pond.count", { count: releasedFishIds.length })}
-        </span>
-      </div>
-      {releasedFishIds.length === 0 ? (
-        <p className="the-world-fish-catch-desc">{t("theWorld.pond.empty")}</p>
-      ) : (
-        <div className="the-world-pond-species-list">
-          {releasedFishIds.map((fid) => {
-            const titleKey = `theWorld.fishing.fish.${fid as WorldFishId}.title` as const;
-            return (
-              <span key={fid} className="the-world-pond-species-chip">
-                <WorldIcon name="sparkle" size={11} tone="teal" />
-                <span>{t(titleKey)}</span>
-              </span>
-            );
-          })}
-        </div>
-      )}
-      <div className="the-world-pond-card-actions">
-        <button
-          type="button"
-          className="the-world-fishing-hud-btn"
-          onClick={onOpenCodex}
-        >
-          <WorldIcon name="trophy" size={11} tone="amber" />
-          <span>{t("theWorld.pond.openCodex")}</span>
-        </button>
-        <button
-          type="button"
-          className="the-world-fishing-hud-btn"
-          onClick={onClose}
-        >
-          <WorldIcon name="close" size={11} />
-          <span>{t("theWorld.pond.close")}</span>
-        </button>
-      </div>
-    </section>
-  );
-});
 
 const NOOP_SUBSCRIBE = () => () => {};
 
@@ -808,8 +668,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [skyHoverTarget, setSkyHoverTarget] = useState<WorldSkyHoverTarget | null>(null);
   const [takeoffOriginLabel, setTakeoffOriginLabel] = useState<string | null>(null);
   const [flightAreaLabel, setFlightAreaLabel] = useState<string | null>(null);
-  const [flightNavBanner, setFlightNavBanner] = useState<WorldFlightNavBannerState | null>(null);
+  const [flightNavBanner, setFlightNavBanner] = useState<WorldFlightTrip | null>(null);
   const playerWorldPosRef = useRef({ x: 0, z: 0 });
+  const playerScreenRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
   const takeoffOriginLabelRef = useRef<string | null>(null);
   const flightAreaLabelRef = useRef<string | null>(null);
   const flightNavTimerRef = useRef<number | null>(null);
@@ -817,7 +678,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const prevFlightBannerOverviewRef = useRef(store.overviewMode);
   const overviewModeRef = useRef(store.overviewMode);
   overviewModeRef.current = store.overviewMode;
-  const [ringComboHud, setRingComboHud] = useState<{ readonly count: number; readonly boost: boolean } | null>(null);
+  const [ringComboCount, setRingComboCount] = useState<number | null>(null);
   const [nearMailbox, setNearMailbox] = useState(false);
   const [nearParadeBell, setNearParadeBell] = useState(false);
   const [nearGuildHall, setNearGuildHall] = useState(false);
@@ -864,13 +725,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const stageServer = useFleetLead();
   const [lastFrame, setLastFrame] = useState(() => stageServer ? lastFrames.get(stageServer) ?? null : null);
   const [runtimeRetryNonce, setRuntimeRetryNonce] = useState(0);
-  const ringGuideElRef = useRef<HTMLDivElement | null>(null);
+  const ringGuideElRef = useRef<HTMLSpanElement | null>(null);
   const ringGuideChevronRef = useRef<HTMLSpanElement | null>(null);
   const ringGuideDistRef = useRef<HTMLSpanElement | null>(null);
   const ringGuideAltRef = useRef<HTMLSpanElement | null>(null);
   const lastRingGuideVisibleRef = useRef(false);
   const lastRingGuideDistRef = useRef(-1);
   const lastRingGuideAltRef = useRef<"" | "↑" | "↓">("");
+  const ringGuideRefs = useMemo(() => ({
+    // 막대가 새로 서면 빈 글자로 시작하므로 적어 둔 값도 비운다.
+    root: (el: HTMLSpanElement | null) => {
+      ringGuideElRef.current = el;
+      lastRingGuideVisibleRef.current = false;
+      lastRingGuideDistRef.current = -1;
+      lastRingGuideAltRef.current = "";
+    },
+    arrow: ringGuideChevronRef,
+    distance: ringGuideDistRef,
+    height: ringGuideAltRef,
+  }), []);
   const fishCatchOriginRef = useRef<{ x: number; z: number } | null>(null);
   const pondViewOpenRef = useRef(pondViewOpen);
   pondViewOpenRef.current = pondViewOpen;
@@ -1135,6 +1008,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     playerWorldPosRef.current.x = px;
     playerWorldPosRef.current.z = pz;
+    // 이름표 자리에서 몸 가운데쯤으로 내린 곳. 감정 표현 바퀴가 여기에 선다.
+    if (positions.player.visible) playerScreenRef.current = { x: positions.player.x, y: positions.player.y + 52 };
     if (overviewModeRef.current) {
       const hover = flightPickRef.current;
       if (hover && !pointerDownRef.current && now - lastHoverPickRef.current >= HOVER_PICK_THROTTLE_MS
@@ -1286,33 +1161,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       clearLastFishCatch();
     }
 
-    // 비행 중 가장 가까운 하늘 링 오프스크린 방향 화살표 + 고도차(↑/↓) 0Hz Direct-DOM 갱신
+    // 비행 막대에 가장 가까운 별빛 고리의 거리와 높이 차(↑/↓), 화면 밖이면 방향까지 바로 적는다.
     const guideEl = ringGuideElRef.current;
     if (guideEl) {
       const rg = positions.ringGuide;
-      if (rg.visible) {
-        if (!lastRingGuideVisibleRef.current) {
-          guideEl.dataset.visible = "true";
-        }
-        guideEl.style.transform = `translate3d(${rg.xPx.toFixed(1)}px, ${rg.yPx.toFixed(1)}px, 0) translate(-50%, -50%)`;
-        if (ringGuideChevronRef.current) {
-          ringGuideChevronRef.current.style.transform = `rotate(${rg.angleRad.toFixed(3)}rad)`;
-        }
-        const roundedDist = Math.max(1, Math.round(rg.distM));
-        if (roundedDist !== lastRingGuideDistRef.current && ringGuideDistRef.current) {
-          lastRingGuideDistRef.current = roundedDist;
-          ringGuideDistRef.current.textContent = `${roundedDist}m`;
-        }
-        const nextAlt: "" | "↑" | "↓" = rg.deltaY > 3.5 ? "↑" : rg.deltaY < -3.5 ? "↓" : "";
-        if (nextAlt !== lastRingGuideAltRef.current && ringGuideAltRef.current) {
-          lastRingGuideAltRef.current = nextAlt;
-          ringGuideAltRef.current.textContent = nextAlt;
-          ringGuideAltRef.current.style.display = nextAlt ? "" : "none";
-        }
-        lastRingGuideVisibleRef.current = true;
-      } else if (lastRingGuideVisibleRef.current) {
-        guideEl.dataset.visible = "false";
-        lastRingGuideVisibleRef.current = false;
+      if (rg.visible !== lastRingGuideVisibleRef.current) {
+        lastRingGuideVisibleRef.current = rg.visible;
+        guideEl.dataset.visible = String(rg.visible);
+      }
+      if (rg.visible && ringGuideChevronRef.current) {
+        // 화살표 그림은 위를 본다.
+        ringGuideChevronRef.current.style.transform = `rotate(${(rg.angleRad + Math.PI / 2).toFixed(3)}rad)`;
+      }
+      const roundedDist = Math.round(rg.distM);
+      if (roundedDist !== lastRingGuideDistRef.current && ringGuideDistRef.current) {
+        lastRingGuideDistRef.current = roundedDist;
+        ringGuideDistRef.current.textContent = roundedDist > 0 ? `${roundedDist} m` : "";
+      }
+      const nextAlt: "" | "↑" | "↓" = rg.deltaY > 3.5 ? "↑" : rg.deltaY < -3.5 ? "↓" : "";
+      if (nextAlt !== lastRingGuideAltRef.current && ringGuideAltRef.current) {
+        lastRingGuideAltRef.current = nextAlt;
+        ringGuideAltRef.current.textContent = nextAlt ? ` ${nextAlt}` : "";
       }
     }
   }, [deps, sampleClueConditions]);
@@ -2214,7 +2083,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             window.clearTimeout(ringComboTimerRef.current);
             ringComboTimerRef.current = null;
           }
-          setRingComboHud(null);
+          setRingComboCount(null);
           if (fromSky) {
             triggerStamp("first_dive");
           }
@@ -2249,12 +2118,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }
           }
         },
-        onSkyRingPass: (combo, boostTrigger) => {
-          setRingComboHud({ count: combo, boost: Boolean(boostTrigger) });
+        onSkyRingPass: (combo) => {
+          setRingComboCount(combo);
           if (ringComboTimerRef.current !== null) window.clearTimeout(ringComboTimerRef.current);
           ringComboTimerRef.current = window.setTimeout(() => {
             ringComboTimerRef.current = null;
-            setRingComboHud(null);
+            setRingComboCount(null);
           }, 3_200);
           if (combo >= 3) {
             triggerStamp("sky_ring_combo");
@@ -2568,10 +2437,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         window.clearTimeout(ringComboTimerRef.current);
         ringComboTimerRef.current = null;
       }
-      setRingComboHud(null);
-      lastRingGuideVisibleRef.current = false;
-      lastRingGuideDistRef.current = -1;
-      lastRingGuideAltRef.current = "";
+      setRingComboCount(null);
     }
   }, [clearFlightNavBanner, deps, showTravelingFlightNav, store.overviewMode]);
 
@@ -3868,9 +3734,23 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [deps, pushToast]);
 
+  const handleToggleCatchRelease = useCallback(() => {
+    const { lastFishCatch, releasedFishIds: released } = getWorldStoreSnapshot();
+    if (!lastFishCatch) return;
+    toggleReleasedFish(lastFishCatch.fishId);
+    if (released.includes(lastFishCatch.fishId)) {
+      playDistrictSelect();
+    } else {
+      playPondSplash();
+      pushToast(getWorldT(deps.commodore.language())("theWorld.fishing.releasedToast"));
+    }
+  }, [deps, pushToast]);
+
   const handleCancelFishing = useCallback(() => {
+    // 낚아 올리는 동작이 끝나기 전에 Esc를 눌러도 잡은 카드까지 함께 닫는다.
+    dismissFishCatch();
     runtimeRef.current?.cancelFishing();
-  }, []);
+  }, [dismissFishCatch]);
 
   const handleStepCinemaSpotlight = useCallback((delta: -1 | 1) => {
     playDistrictHover();
@@ -5102,8 +4982,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       if (cursor.scrollHeight > cursor.clientHeight + 1) {
         const scrollContainerSelector = cursor.classList.contains("the-world-qb-body")
           ? ".the-world-qb-body"
-          : cursor.classList.contains("the-world-mailbox-body")
-            ? ".the-world-mailbox-body"
+          : cursor.classList.contains("twk-mail-body")
+            ? ".twk-mail-body"
             : cursor.classList.contains("the-world-panel-body")
               ? ".the-world-panel-body"
               : undefined;
@@ -6671,7 +6551,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!rootRef.current?.contains(active)) return;
     if (
       active.closest(
-        ".twk-hud-top, .twk-hud-corner, .the-world-cinema-pill",
+        ".twk-hud-top, .twk-hud-corner, .twk-moves-dock",
       )
     ) {
       active.blur();
@@ -6687,12 +6567,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     );
 
   const playCardOpen = (activeActivitySession !== null && !relayRunning) || (effectiveSeat !== null && !store.sittingAtCampfire) || challenge.run !== null;
+
+  // 바퀴 뒤에는 글이 비치지 않게 한다.
+  const wheelOpen = store.interactionMode === "radial" || store.emoteWheelOpen;
   const minimapVisible =
     !store.photoMode
     && !playCardOpen
     && !store.cinemaMode
     && !anyModalOpen
     && !pondViewOpen
+    && !wheelOpen
     && panelMode === null
     && !approvalsOpen
     && !roundtableMeetingOpen
@@ -6828,37 +6712,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       <div className="the-world-desktop-drag-strip" aria-hidden="true" />
 
       {runtimeError || contextLost ? (
-        <div className="the-world-fallback-veil is-overlay" role="alert" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="the-world-fallback-card">
-            <span className="the-world-fallback-icon is-warn" aria-hidden="true">
-              <WorldIcon name="warning" size={22} tone="rose" />
-            </span>
-            <h2 className="the-world-fallback-title">
-              {contextLost ? t("theWorld.stage.contextLostTitle") : t("theWorld.stage.errorTitle")}
-            </h2>
-            <p className="the-world-fallback-sub">
-              {contextLost ? t("theWorld.stage.contextLostSub") : t("theWorld.stage.errorSub")}
-            </p>
-            <div className="the-world-fallback-actions">
-              <button
-                type="button"
-                className="the-world-primary-action"
-                onClick={() => setRuntimeRetryNonce((n) => n + 1)}
-              >
-                <WorldIcon name="sparkle" size={14} tone="amber" />
-                <span>{t("theWorld.stage.retry")}</span>
-              </button>
-              <button
-                type="button"
-                className="the-world-btn"
-                onClick={() => exitTheWorld({ reducedMotion: deps.isReducedMotion() })}
-              >
-                <WorldIcon name="portalExit" size={14} tone="cerulean" />
-                <span>{t("theWorld.stage.returnConsole")}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <WorldErrorScreen
+          overlay
+          graphics
+          language={locale}
+          title={contextLost ? "stage.pausedTitle" : "stage.errorTitle"}
+          body={contextLost ? "stage.pausedSub" : "stage.errorSub"}
+          onRetry={() => setRuntimeRetryNonce((n) => n + 1)}
+          onReturn={() => exitTheWorld({ reducedMotion: deps.isReducedMotion() })}
+        />
       ) : null}
 
       {(() => {
@@ -6867,23 +6729,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           && !runtimeError
           && !contextLost
           && store.lifecycle === "open";
-        const isEscapingVeil = store.lifecycle === "escaping";
         if (lastFrame && store.lifecycle === "open" && !runtimeError && !contextLost) return <WorldLastFrame frame={lastFrame} />;
-        const showStageVeil = restoringOpenContext || isEscapingVeil;
-        const veilMode: WormholeCanvasMode = isEscapingVeil ? "escape" : "loading";
-        return (
-          <div
-            className={`the-world-warp-veil${restoringOpenContext ? " is-diving" : isEscapingVeil ? " is-escaping" : ""}`}
-            aria-hidden="true"
-          >
-            {showStageVeil ? (
-              <WorldWarpVeilCanvas
-                mode={veilMode}
-                reducedMotion={deps.isReducedMotion()}
-              />
-            ) : null}
-          </div>
-        );
+        return restoringOpenContext || store.lifecycle === "escaping" ? <WorldSkyVeil phase={hudSkyPhase} weather={store.weatherMode} /> : null;
       })()}
 
       {!isSuspended ? (
@@ -6983,98 +6830,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             if (store.overviewMode) {
               const hoveredTargetLabel = skyHoverTarget
                 ? (skyHoverTarget.district
-                    ? `${skyHoverTarget.village.label} · ${skyHoverTarget.district.label}`
+                    ? `${skyHoverTarget.village.label} ${skyHoverTarget.district.label}`
                     : skyHoverTarget.village.label)
                 : null;
-              const currentPlaceLabel = flightAreaLabel ?? takeoffOriginLabel ?? t("theWorld.flight.placeMeadow");
-              const statusText = hoveredTargetLabel
-                ? t("theWorld.flight.statusDestination", { target: hoveredTargetLabel })
-                : formatFlightRouteStatus(t, "over", takeoffOriginLabel, currentPlaceLabel);
               return (
-                <>
-                  {!activeActivitySession && (
-                    <button
-                      type="button"
-                      className="the-world-overview-banner the-world-ring-challenge"
-                      onClick={() => challenge.controls(ANGEL_RINGS_ID).open()}
-                    >
-                      <WorldIcon name="flag" size={15} tone="amber" />
-                      {pickActivityText(ringEntryName(store.activityRecords), locale)}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="the-world-overview-banner is-flying"
-                    data-flight-phase="flying"
-                    aria-label={t("theWorld.hud.overviewAria")}
-                    onClick={handleToggleFlight}
-                  >
-                    <WorldIcon name="sparkle" size={14} tone="amber" />
-                    <span className="the-world-overview-banner-status">{statusText}</span>
-                    <span className="the-world-overview-banner-sep" aria-hidden="true" />
-                    <span className="the-world-overview-banner-controls">
-                      <kbd className="the-world-keycap">Q</kbd> {t("theWorld.flight.holdLand")}
-                      {" · "}<kbd className="the-world-keycap">E</kbd> {t("theWorld.flight.ascend")}
-                      {" · "}<kbd className="the-world-keycap">F</kbd> {t("theWorld.flight.dive")}
-                    </span>
-                  </button>
-                </>
+                <WorldFlightBar
+                  place={flightAreaLabel ?? takeoffOriginLabel ?? t("theWorld.flight.placeMeadow")}
+                  landing={hoveredTargetLabel}
+                  combo={ringComboCount}
+                  guide={ringGuideRefs}
+                  ringsLabel={pickActivityText(ringEntryName(store.activityRecords), locale)}
+                  locale={locale}
+                  onOpenRings={activeActivitySession ? undefined : () => challenge.controls(ANGEL_RINGS_ID).open()}
+                  onLand={handleToggleFlight}
+                />
               );
             }
             if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle") {
-              const statusKind = flightNavBanner.phase === "traveling"
-                ? (flightNavBanner.fromSky ? "landing" : "moving")
-                : (flightNavBanner.fromSky ? "landed" : "arrived");
-              const statusText = formatFlightRouteStatus(
-                t,
-                statusKind,
-                flightNavBanner.originLabel,
-                flightNavBanner.destinationLabel,
-              );
-              return (
-                <div
-                  className={`the-world-overview-banner is-${flightNavBanner.phase}`}
-                  data-flight-phase={flightNavBanner.phase}
-                  role="status"
-                  aria-live="polite"
-                  onClick={flightNavBanner.phase === "landed" ? clearFlightNavBanner : undefined}
-                >
-                  <WorldIcon
-                    name={flightNavBanner.phase === "landed" ? "compass" : "sparkle"}
-                    size={14}
-                    tone={flightNavBanner.phase === "landed" ? "teal" : "amber"}
-                  />
-                  <span className="the-world-overview-banner-status">{statusText}</span>
-                  <span className="the-world-overview-banner-sep" aria-hidden="true" />
-                  <span className="the-world-overview-banner-controls">{t("theWorld.flight.controlsCamera")}</span>
-                </div>
-              );
+              return <WorldTripBar trip={flightNavBanner} locale={locale} onDismiss={clearFlightNavBanner} />;
             }
             return null;
           })() : null}
-          {store.overviewMode && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
-            <WorldFlightRingGuide
-              containerRef={ringGuideElRef}
-              chevronRef={ringGuideChevronRef}
-              distRef={ringGuideDistRef}
-              altRef={ringGuideAltRef}
-              locale={locale}
-            />
-          ) : null}
-          {store.overviewMode && ringComboHud && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
-            <div
-              className={`the-world-ring-combo-pill${ringComboHud.boost ? " is-boost" : ""}`}
-              role="status"
-              aria-live="polite"
-            >
-              <WorldIcon name="sparkle" size={14} tone="amber" />
-              <span>
-                {ringComboHud.boost
-                  ? t("theWorld.flight.ringComboBoost", { count: ringComboHud.count })
-                  : t("theWorld.flight.ringCombo", { count: ringComboHud.count })}
-              </span>
-            </div>
-          ) : null}
           {/* 가까이 가면 아래 가운데에 나오는 할 일. 전체 채팅을 펼친 동안에는 그 자리를 비운다. */}
           {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !store.chatActive && !worldDrawerOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
             && (showNearFieldReviewChip || showDockInteractPrompt) ? (
@@ -7158,108 +6934,23 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             </WorldNearDock>
           ) : null}
           {(store.fishingPhase === "waiting" || store.fishingPhase === "bite") && !store.photoMode && !store.cinemaMode && !anyModalOpen ? (
-            <div
-              className={`the-world-fishing-hud${store.fishingPhase === "bite" ? " the-world-fishing-bite" : ""}`}
-              role="status"
-              aria-live="polite"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={store.fishingPhase === "bite" ? handleReelFishing : undefined}
-            >
-              <WorldIcon name={store.fishingPhase === "bite" ? "bell" : "sparkle"} size={14} tone="amber" />
-              <span>
-                {store.fishingPhase === "bite"
-                  ? t("theWorld.fishing.bite")
-                  : t("theWorld.fishing.waiting")}
-              </span>
-              <button
-                type="button"
-                className="the-world-fishing-hud-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleCancelFishing();
-                }}
-              >
-                <span>{t("theWorld.fishing.cancel")}</span>
-                <kbd className="the-world-keycap">Esc</kbd>
-              </button>
-            </div>
+            <WorldFishingBar
+              bite={store.fishingPhase === "bite"}
+              locale={locale}
+              onReel={handleReelFishing}
+              onStop={handleCancelFishing}
+            />
           ) : null}
           {store.lastFishCatch && !store.photoMode && !store.cinemaMode ? (
-            <section
-              className="the-world-fish-catch-card"
-              role="status"
-              aria-live="polite"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                className="the-world-fish-catch-close"
-                aria-label={t("theWorld.fishing.closeCatchCardAria")}
-                onClick={dismissFishCatch}
-              >
-                <WorldIcon name="close" size={13} />
-              </button>
-              <div className="the-world-fish-catch-head">
-                <span className="the-world-fish-catch-kicker">
-                  <WorldIcon name="sparkle" size={13} tone="amber" />
-                  <span>{t("theWorld.fishing.caughtTitle")}</span>
-                  {store.lastFishCatch.isNew ? (
-                    <span className="the-world-fish-catch-new">{t("theWorld.fishing.newDiscovery")}</span>
-                  ) : null}
-                </span>
-                <span className={`the-world-fish-rarity is-${store.lastFishCatch.rarity}`}>
-                  {t(FISH_RARITY_KEYS[store.lastFishCatch.rarity])}
-                </span>
-              </div>
-              <h4 className="the-world-fish-catch-name">
-                {t(`theWorld.fishing.fish.${store.lastFishCatch.fishId}.title`)}
-                {store.lastFishCatch.cm && ` · ${store.lastFishCatch.cm} cm`}
-              </h4>
-              <p className="the-world-fish-catch-desc">
-                {store.lastFishCatch.fishId === "message_bottle" && store.lastFishCatch.senderName
-                  ? t("theWorld.fishing.bottleMessage", { name: store.lastFishCatch.senderName })
-                  : t(`theWorld.fishing.fish.${store.lastFishCatch.fishId}.desc`)}
-              </p>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className={`the-world-fish-release-btn${releasedFishIds.includes(store.lastFishCatch.fishId) ? " is-released" : ""}`}
-                  aria-pressed={releasedFishIds.includes(store.lastFishCatch.fishId)}
-                  onClick={() => {
-                    const fishId = store.lastFishCatch?.fishId;
-                    if (!fishId) return;
-                    const wasReleased = releasedFishIds.includes(fishId);
-                    toggleReleasedFish(fishId);
-                    if (!wasReleased) {
-                      playPondSplash();
-                      pushToast(t("theWorld.fishing.releasedToast"));
-                    } else {
-                      playDistrictSelect();
-                    }
-                  }}
-                >
-                  <WorldIcon name="sparkle" size={11} tone="teal" />
-                  <span>
-                    {releasedFishIds.includes(store.lastFishCatch.fishId)
-                      ? t("theWorld.fishing.inPondBtn")
-                      : t("theWorld.fishing.releaseToPondBtn")}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="the-world-fishing-hud-btn"
-                  onClick={handleOpenFishBook}
-                >
-                  <WorldIcon name="trophy" size={11} tone="amber" />
-                  <span>
-                    {t("theWorld.fishing.tabFish", {
-                      count: Object.keys(store.caughtFishCounts).filter((k) => (store.caughtFishCounts[k] ?? 0) > 0).length,
-                      total: WORLD_FISH_IDS.length,
-                    })}
-                  </span>
-                </button>
-              </div>
-            </section>
+            <WorldCatchCard
+              fish={store.lastFishCatch}
+              released={releasedFishIds.includes(store.lastFishCatch.fishId)}
+              locale={locale}
+              onRelease={handleToggleCatchRelease}
+              onBook={handleOpenFishBook}
+              onAgain={handleStartFishing}
+              onClose={dismissFishCatch}
+            />
           ) : null}
           <WorldPondCard
             open={pondViewOpen && !store.photoMode && !store.cinemaMode && !anyModalOpen}
@@ -7283,19 +6974,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             activeRideId={relayRunning ? null : activeActivityRideId}
             rideBannerText={activityRideBannerText}
             campfireBanner={
-              store.sittingAtCampfire ? (
-                <button
-                  type="button"
-                  className="the-world-campfire-banner"
-                  aria-label={t("theWorld.campfire.standAria")}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setSittingAtCampfire(false)}
-                >
-                  <WorldIcon name="fire" size={14} tone="amber" />
-                  <span>{t("theWorld.campfire.sittingBanner")}</span>
-                  <kbd className="the-world-keycap">Esc</kbd>
-                </button>
-              ) : null
+              store.sittingAtCampfire ? <WorldCampfireBar locale={locale} onStand={() => setSittingAtCampfire(false)} /> : null
             }
             focusTimer={
               <WorldFocusTimer
@@ -7378,11 +7057,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenMailbox={handleOpenMailbox}
             onRingParadeBell={handleRingParadeBell}
             onToggleCinemaMode={handleToggleCinemaMode}
-            onStepCinemaSpotlight={handleStepCinemaSpotlight}
-            onToggleCinemaPaused={handleToggleCinemaPaused}
-            onToggleCinemaActiveOnly={handleToggleCinemaActiveOnly}
-            onSelectCinemaSpotlight={handleSelectCinemaSpotlight}
-            onChatCinemaSpotlight={handleChatCinemaSpotlight}
             onToggleBgm={handleToggleBgm}
             onOpenVillageTool={id => {
               if (store.overviewMode || activeActivityRideId || activeActivitySession || effectiveSeat) {
@@ -7396,6 +7070,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             controlsGuideOpen={controlsGuideOpen}
             debugPanelVisible={debugPanelVisible}
           />
+          {store.cinemaMode ? (
+            <WorldCinemaBar
+              actors={snapshot.actors}
+              locale={locale}
+              onStep={handleStepCinemaSpotlight}
+              onSelect={handleSelectCinemaSpotlight}
+              onTogglePaused={handleToggleCinemaPaused}
+              onToggleActiveOnly={handleToggleCinemaActiveOnly}
+              onChat={handleChatCinemaSpotlight}
+              onToggleBgm={handleToggleBgm}
+              onExit={handleToggleCinemaMode}
+            />
+          ) : null}
           {snapshot.villages.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode && store.interactionMode === "closed" && !effectiveSeat && !activeActivitySession ? (
             <WorldWelcome locale={locale} onCreate={deps.openCreateCommodore} />
           ) : null}
@@ -7476,7 +7163,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || store.photoMode
               || store.standupOpen
               || pondViewOpen
-              || store.interactionMode === "radial"
+              || wheelOpen
               || (store.sittingAtCampfire && !store.chatActive)
               || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)
@@ -7811,6 +7498,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           <WorldEmoteWheel
             open={store.emoteWheelOpen}
             locale={locale}
+            anchor={store.emoteWheelOpen ? playerScreenRef.current : null}
             onSelectEmote={handleSelectAdmiralEmote}
             onClose={handleCloseEmoteWheel}
           />

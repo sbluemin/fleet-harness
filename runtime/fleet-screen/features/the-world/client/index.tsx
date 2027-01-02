@@ -1,15 +1,17 @@
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 
+import { AdmiralAvatar } from "../../admiral/client/admiral-avatar.js";
 import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
 import type { WorldForegroundContext } from "../shared/world-types.js";
 import type { TheWorldBootstrapDeps, TheWorldClientDeps } from "./deps.js";
 import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
 import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js";
+import { EntryScenery, WorldErrorScreen } from "./surfaces/portal-screens.js";
 export { TheWorldGlyph };
 import { ensureWorldAssets, WorldAssetsError, type WorldAssetsProblem } from "./world-assets.js";
-import { resolveEntrySkyPalette } from "./world-sky-palette.js";
+import { resolveWorldHudSkyPhase } from "./world-sky-palette.js";
 import {
   cancelColdWorldEntry,
   closeActorInteraction,
@@ -39,62 +41,14 @@ import {
 
 export const THE_WORLD_PLUGIN_ID = "the-world";
 
-function WarnGlyph() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
-      <path d="M12 9v4M12 17h.01" />
-    </svg>
-  );
-}
-
 const ENTRY_QUIET_MS = 400;
 const ENTRY_NOTE_FADE_IN_MS = 220;
 const ENTRY_LONG_AT_MS = 6_000;
-const ENTRY_GLINT_IDLE_MS = 1_000;
-const ENTRY_GLINT_PERIOD_MS = 2_200;
-const ENTRY_GLINT_SWEEP_MS = 1_500;
 const ENTRY_SMOOTH_TAU_MS = 170;
 const ENTRY_DRIFT_PX_PER_MS = 0.006;
 
-interface EntryCloudSpec {
-  readonly leftPct: number;
-  readonly topPct: number;
-  readonly widthPx: number;
-  readonly opacity: number;
-}
-
-const ENTRY_CLOUDS: readonly EntryCloudSpec[] = [
-  { leftPct: 42, topPct: 20, widthPx: 340, opacity: 0.8 },
-  { leftPct: 86, topPct: 36, widthPx: 260, opacity: 0.6 },
-  { leftPct: 60, topPct: 76, widthPx: 420, opacity: 0.5 },
-];
-
-interface EntryStarSpec {
-  readonly leftPct: string;
-  readonly topPct: string;
-  readonly sizePx: string;
-  readonly opacity: string;
-  readonly wideOnly: boolean;
-}
-
-const ENTRY_STARS: readonly EntryStarSpec[] = (() => {
-  let seed = 7;
-  const rnd = () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  return Array.from({ length: 54 }, (_, idx) => {
-    const size = 1 + rnd() * 1.4;
-    return {
-      leftPct: `${(rnd() * 100).toFixed(1)}%`,
-      topPct: `${(rnd() * 92).toFixed(1)}%`,
-      sizePx: `${size.toFixed(1)}px`,
-      opacity: (0.25 + rnd() * 0.55).toFixed(2),
-      wideOnly: idx >= 26,
-    };
-  });
-})();
+/** 진행 막대의 너비. `portal-entry.css`와 같다. */
+const ENTRY_LINE_PX = 280;
 
 function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
@@ -113,10 +67,7 @@ function WorldEntryVeilInner({
   const isRevealing = store.entryStage === "revealing";
   const isCanceling = store.entryCanceling;
 
-  const palette = useMemo(
-    () => resolveEntrySkyPalette(store.timeMode, store.weatherMode),
-    [store.timeMode, store.weatherMode],
-  );
+  const skyPhase = resolveWorldHudSkyPhase(store.timeMode);
 
   // 진입 시작(`diving`) 순간부터 월드 시간에 맞춰 사이드바·제독 메뉴 색을 한 번만 전환하고,
   // 취소·오류·15초 안전장치·사령관 전환으로 내려가면 즉시 속성을 비운다.
@@ -126,19 +77,19 @@ function WorldEntryVeilInner({
       return undefined;
     }
     setWorldDocumentSkyClaim("entry", {
-      skyPhase: palette.phase,
+      skyPhase,
       highContrast: store.displayContrast === "high",
     });
     return () => {
       setWorldDocumentSkyClaim("entry", null);
     };
-  }, [isCanceling, palette.phase, store.displayContrast]);
+  }, [isCanceling, skyPhase, store.displayContrast]);
 
   const skyRef = useRef<HTMLDivElement | null>(null);
   const driftRef = useRef<HTMLDivElement | null>(null);
   const noteRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLSpanElement | null>(null);
-  const glintRef = useRef<HTMLSpanElement | null>(null);
+  const walkerRef = useRef<HTMLSpanElement | null>(null);
   const skyAnimDoneRef = useRef<boolean>(reducedMotion);
   const skyOpaqueAtRef = useRef<number | null>(null);
   const skyFirstFrameAtRef = useRef<number | null>(null);
@@ -152,7 +103,6 @@ function WorldEntryVeilInner({
     { at: 0, p: Math.max(0, Math.min(1, store.entryProgress)) },
   ]);
   const lastReportedProgressRef = useRef<number>(Math.max(0, Math.min(1, store.entryProgress)));
-  const lastProgressChangeAtRef = useRef<number>(0);
 
   const stateRef = useRef({
     isResumeEdge,
@@ -169,7 +119,6 @@ function WorldEntryVeilInner({
     const relMs = Math.max(0, now - startMsRef.current);
     progressEventsRef.current.push({ at: relMs, p: clampedProgress });
     lastReportedProgressRef.current = clampedProgress;
-    lastProgressChangeAtRef.current = relMs;
   }
 
   useEffect(() => {
@@ -235,18 +184,12 @@ function WorldEntryVeilInner({
       }
       const fillEl = fillRef.current;
       if (fillEl) {
-        fillEl.style.transform = `scaleX(${clamp01(smooth).toFixed(4)})`;
+        fillEl.style.clipPath = `inset(0 ${((1 - clamp01(smooth)) * 100).toFixed(2)}% 0 0 round 3px)`;
       }
 
-      const glintEl = glintRef.current;
-      if (glintEl) {
-        const idle = !rev && !canc ? Math.max(0, elapsed - lastProgressChangeAtRef.current) : 0;
-        const k = ((idle - ENTRY_GLINT_IDLE_MS) % ENTRY_GLINT_PERIOD_MS) / ENTRY_GLINT_SWEEP_MS;
-        const glintOn = !red && !rev && !canc && idle > ENTRY_GLINT_IDLE_MS && k >= 0 && k <= 1;
-        glintEl.style.opacity = glintOn ? (Math.sin(Math.PI * k) * 0.9).toFixed(3) : "0";
-        if (glintOn) {
-          glintEl.style.left = `${(k * clamp01(smooth) * 100).toFixed(2)}%`;
-        }
+      const walkerEl = walkerRef.current;
+      if (walkerEl) {
+        walkerEl.style.transform = `translate3d(${(clamp01(smooth) * ENTRY_LINE_PX).toFixed(1)}px, 0, 0)`;
       }
 
       if (!disposed && typeof requestAnimationFrame === "function") {
@@ -274,30 +217,19 @@ function WorldEntryVeilInner({
         ? "reveal"
         : "loading";
   const showSkyBackdrop = !(isResumeEdge && reducedMotion);
-  const skyStyle: CSSProperties = {
-    backgroundImage: palette.gradient,
-    "--entry-cloud-bg": palette.cloudGradient,
-  } as CSSProperties;
-  const noteLayerStyle: CSSProperties = {
-    "--entry-ink": palette.ink,
-    "--entry-track": palette.track,
-    "--entry-fill": palette.fill,
-    "--entry-glint": palette.glint,
-    "--entry-hover": palette.hover,
-  } as CSSProperties;
 
   return (
     <>
       {showSkyBackdrop ? (
         <div
           ref={skyRef}
-          className={`the-world-entry-sky${isResumeEdge ? " is-resume" : ""}${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
-          style={skyStyle}
+          className={`the-world-entry-sky the-world-sky${isResumeEdge ? " is-resume" : ""}${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
           data-motion-scope="independent"
           data-entry-stage={store.entryStage}
           data-entry-mode={veilMode}
           data-entry-progress={progressPct}
-          data-sky-phase={palette.phase}
+          data-sky-phase={skyPhase}
+          data-weather={store.weatherMode}
           aria-hidden="true"
           onAnimationEnd={(e) => {
             if (e.animationName === "the-world-entry-sky-in") {
@@ -305,48 +237,14 @@ function WorldEntryVeilInner({
             }
           }}
         >
-          {!isResumeEdge ? (
-            <div
-              ref={driftRef}
-              className="the-world-entry-drift"
-              style={palette.showStars ? { opacity: palette.starOpacity } : undefined}
-            >
-              {palette.showStars
-                ? ENTRY_STARS.map((star, idx) => (
-                  <span
-                    key={idx}
-                    className={`the-world-entry-star${star.wideOnly ? " is-wide-only" : ""}`}
-                    style={{
-                      left: star.leftPct,
-                      top: star.topPct,
-                      width: star.sizePx,
-                      height: star.sizePx,
-                      opacity: star.opacity,
-                    }}
-                  />
-                ))
-                : ENTRY_CLOUDS.map((cloud, idx) => (
-                  <span
-                    key={idx}
-                    className="the-world-entry-cloud"
-                    style={{
-                      left: `${cloud.leftPct}%`,
-                      top: `${cloud.topPct}%`,
-                      width: `${cloud.widthPx}px`,
-                      height: `${Math.round(cloud.widthPx * 0.26)}px`,
-                      opacity: Number((cloud.opacity * palette.cloudOpacityScale).toFixed(2)),
-                    }}
-                  />
-                ))}
-            </div>
-          ) : null}
+          {!isResumeEdge ? <EntryScenery ref={driftRef} phase={skyPhase} /> : null}
         </div>
       ) : null}
 
       {!isResumeEdge ? (
         <div
-          className={`the-world-entry-note-layer is-ink-${palette.inkTone}${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
-          style={noteLayerStyle}
+          className={`the-world-entry-note-layer${isRevealing ? " is-revealing" : ""}${isCanceling ? " is-canceling" : ""}${reducedMotion ? " is-reduced-motion" : ""}`}
+          data-sky-phase={skyPhase}
           data-motion-scope="independent"
           data-entry-stage={store.entryStage}
           data-entry-mode={veilMode}
@@ -360,6 +258,12 @@ function WorldEntryVeilInner({
             className="the-world-entry-note"
             style={{ opacity: 0, visibility: "hidden", pointerEvents: "none" }}
           >
+            <div className="the-world-entry-line" aria-hidden="true">
+              <span ref={fillRef} className="the-world-entry-line-fill" />
+              <span ref={walkerRef} className="the-world-entry-walker">
+                <AdmiralAvatar state="idle" size={64} decorative testId="world-entry-admiral" />
+              </span>
+            </div>
             <p className="the-world-entry-text">
               {store.entryStage === "downloading" ? (
                 <>
@@ -369,16 +273,12 @@ function WorldEntryVeilInner({
                 </>
               ) : isLongWait ? t("stage.loadingLong") : t("stage.loadingTitle")}
             </p>
-            <div className="the-world-entry-line" aria-hidden="true">
-              <span ref={fillRef} className="the-world-entry-line-fill" />
-              <span ref={glintRef} className="the-world-entry-line-glint" />
-            </div>
             <button
               type="button"
-              className="the-world-entry-cancel"
+              className="the-world-entry-btn is-quiet"
               onClick={() => cancelColdWorldEntry({ reducedMotion })}
             >
-              <span>{t("stage.returnConsole")}</span>
+              {t("stage.returnConsole")}
             </button>
           </div>
         </div>
@@ -407,30 +307,16 @@ function WorldErrorVeil({
   readonly readProblem: () => WorldAssetsProblem | null;
   readonly onRetry: () => void;
 }) {
-  const t = getPortalT(deps.commodore.language());
   const problem = readProblem();
   return (
-    <div className="the-world-fallback-veil" role="alert">
-      <div className="the-world-fallback-card">
-        <span className="the-world-fallback-icon is-warn" aria-hidden="true">
-          <WarnGlyph />
-        </span>
-        <h2 className="the-world-fallback-title">{t(problem ? "assets.errorTitle" : "stage.errorTitle")}</h2>
-        <p className="the-world-fallback-sub">{t(problem ? `assets.${problem}` : "stage.errorSub")}</p>
-        <div className="the-world-fallback-actions">
-          <button type="button" className="the-world-fallback-btn is-primary" onClick={onRetry}>
-            <span>{t("stage.retry")}</span>
-          </button>
-          <button
-            type="button"
-            className="the-world-fallback-btn"
-            onClick={() => exitTheWorld({ reducedMotion: true })}
-          >
-            <span>{t("stage.returnConsole")}</span>
-          </button>
-        </div>
-      </div>
-    </div>
+    <WorldErrorScreen
+      language={deps.commodore.language()}
+      title={problem ? "assets.errorTitle" : "stage.errorTitle"}
+      body={problem ? `assets.${problem}` : "stage.errorSub"}
+      graphics={!problem}
+      onRetry={onRetry}
+      onReturn={() => exitTheWorld({ reducedMotion: true })}
+    />
   );
 }
 

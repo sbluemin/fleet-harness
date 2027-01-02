@@ -5030,7 +5030,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       framePositions.hoveredTrophyStatue.visible = false;
     }
 
-    // 비행 중 가장 가까운 다음 하늘 순찰 링 오프스크린 방향 가이드 (0-GC Direct-DOM, 화면 정면 안이면 자동 숨김)
+    // 비행 중 가장 가까운 별빛 고리의 거리와 높이 차. 화면 밖에 있을 때만 방향을 준다 (0-GC Direct-DOM)
     const rg = framePositions.ringGuide;
     if (
       isOpen
@@ -5071,11 +5071,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         rg.xPx = (xPct / 100) * cssWidth;
         rg.yPx = (yPct / 100) * cssHeight;
         rg.angleRad = Math.atan2(dirY, dirX);
-        rg.distM = nearestRingOut.distM;
-        rg.deltaY = nearestRingOut.deltaY ?? (nearestRingOut.y - p.y);
       }
+      rg.distM = nearestRingOut.distM;
+      rg.deltaY = nearestRingOut.deltaY ?? (nearestRingOut.y - p.y);
     } else {
       rg.visible = false;
+      rg.distM = 0;
       rg.deltaY = 0;
     }
 
@@ -5369,7 +5370,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       farActorProxyInst.visible = true;
     }
 
-    // 다음 프레임으로 양보해 2D 웜홀 애니메이션이 끊기지 않게 유지한 뒤 2단계(가시 셰이더 청크 컴파일)를 시작한다.
+    // 다음 프레임으로 양보해 들어가는 화면이 끊기지 않게 유지한 뒤 2단계(가시 셰이더 청크 컴파일)를 시작한다.
     scheduleNextBootTick(() => {
       if (disposed || contextLost || gen !== bootGeneration) return;
 
@@ -5960,7 +5961,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
 
   // React 마운트 커밋 직후 같은 프레임에 몰아 실행하지 않고 프레임 경계로 분산해
-  // 2D 웜홀 진입 애니메이션을 부드럽게 유지하며 구역→장식→액터 리그(4명/프레임)→PMREM→가시 셰이더 예열 순으로 진행한다.
+  // 들어가는 화면을 부드럽게 유지하며 구역→장식→액터 리그(4명/프레임)→PMREM→가시 셰이더 예열 순으로 진행한다.
   scheduleNextBootTick(() => {
     if (disposed || contextLost) return;
     const snap = pendingBootSnapshot;
