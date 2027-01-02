@@ -6844,7 +6844,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 />
               );
             }
-            if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle") {
+            // 가까이 가서 나온 할 일이 같은 자리에 서므로, 그때는 도착 글을 비킨다.
+            if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle" && !showNearFieldReviewChip && !showDockInteractPrompt) {
               return <WorldTripBar trip={flightNavBanner} locale={locale} onDismiss={clearFlightNavBanner} />;
             }
             return null;
