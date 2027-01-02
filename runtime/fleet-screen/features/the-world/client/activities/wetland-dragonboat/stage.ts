@@ -1,9 +1,9 @@
-import { Color, Float32BufferAttribute, Group, Matrix4, Mesh, Vector3, type BufferGeometry, type InstancedMesh, type Sprite } from "three";
+import { Color, ExtrudeGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, Shape, Vector3, type BufferGeometry, type InstancedMesh, type Sprite } from "three";
 import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { createPaintKit } from "../../engine/regions/harbor/harbor-paint.js";
 import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
 import { setMarshBoatFootprint } from "../../engine/regions/wetland/grove.js";
-import { DECK, HALF_WIDTH, JETTY, WATER, YAW, centerV, jettyPosts } from "../../engine/regions/wetland/marsh-layout.js";
+import { DECK, JETTY, WATER, YAW, jettyGate, jettyRootV } from "../../engine/regions/wetland/marsh-layout.js";
 import {
   pickActivityText, selectNearbyCompanions,
   type ActivityLocalizedText, type WorldActivityEngineContext, type WorldActivityEngineStage, type WorldMonggleLease,
@@ -44,11 +44,42 @@ export const stopDragonboat = () => active?.stop();
 /** 산책로와 같은 널과 보로 짠 용선 나루 상판. */
 function jettyDeck(): BufferGeometry {
   const kit = createPaintKit();
-  const root = centerV(JETTY.u) - HALF_WIDTH;
+  const root = jettyRootV(JETTY.u);
   const plank = (root - JETTY.end) / 20;
-  kit.box(0x733e27, [JETTY.u, DECK - 0.34, (root + JETTY.end) / 2], [2 * JETTY.half - 0.4, 0.32, root - JETTY.end - 0.2]);
-  for (let i = 0; i < 20; i += 1) {
-    kit.box([0xc98d56, 0xdaa36a, 0xb27746, 0xcf965c, 0xa66f45][(i * 3) % 5]!, [JETTY.u, DECK - 0.1, root - plank * (i + 0.5)], [JETTY.half * 2, 0.2, plank - 0.018]);
+  const edge = (u: number) => jettyRootV(u) - 0.012;
+  const farEdge = edge(JETTY.u + JETTY.half);
+
+  // 산책로가 오른쪽으로 갈수록 멀어진다. 널의 두 긴 변은 평행하게 두고 맞닿는 끝만 곡선대로 자른다.
+  function timber(color: number, half: number, from: number, to: number, top: number, depth: number) {
+    const left = JETTY.u - half;
+    const right = JETTY.u + half;
+    if (to <= edge(left)) {
+      kit.box(color, [JETTY.u, top - depth / 2, (from + to) / 2], [half * 2, depth, to - from]);
+      return;
+    }
+    const outline = new Shape().moveTo(right, from);
+    if (from < edge(left)) outline.lineTo(left, from);
+    // 산책로 널 한 장(0.5m)마다 두 번씩 가장자리를 따라가며 양쪽 절단점을 보간한다.
+    for (let u = left; u < right; u += 0.25) {
+      const next = Math.min(right, u + 0.25);
+      const a = edge(u);
+      const b = edge(next);
+      if (b <= from || a >= to) continue;
+      const at = (v: number) => u + (next - u) * (v - a) / (b - a);
+      if (a <= from) outline.lineTo(at(from), from);
+      else outline.lineTo(u, a);
+      if (b >= to) outline.lineTo(at(to), to);
+    }
+    outline.lineTo(right, Math.min(to, edge(right)));
+    const board = new ExtrudeGeometry(outline, { depth, bevelEnabled: false });
+    kit.geometry(board, color, [0, top, 0], [Math.PI / 2, 0, 0]);
+  }
+
+  timber(0x733e27, JETTY.half - 0.2, JETTY.end + 0.1, farEdge, DECK - 0.18, 0.32);
+  const colors = [0xb27746, 0xa66f45, 0xdaa36a, 0xcf965c, 0xc98d56];
+  for (let i = 0; JETTY.end + plank * i + 0.009 < farEdge; i++) {
+    const v = JETTY.end + plank * i;
+    timber(colors[i % colors.length]!, JETTY.half, v + 0.009, v + plank - 0.009, DECK, 0.2);
   }
   for (const [side, at] of [[-1, 0.3], [-1, 4.2], [1, 4.2]] as const) {
     const u = JETTY.u + side * (JETTY.half - 0.2);
@@ -185,7 +216,8 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     rivals[0]!.group.add(ghostHull);
 
     const landing = new Group();
-    landing.position.set(JETTY.u, DECK, jettyPosts[0]!.v);
+    landing.position.set(JETTY.u, DECK, jettyGate.v);
+    landing.scale.setScalar(jettyGate.scale);
     landing.add(solid(new Mesh(loaded.landing, materials.lacquer)), new Mesh(loaded.landingGlow, materials.glow));
     const post = solid(new Mesh(loaded.drumPost, materials.lacquer));
     post.position.set(JETTY.u + JETTY.half - 1.25, DECK, JETTY.end + 0.42);

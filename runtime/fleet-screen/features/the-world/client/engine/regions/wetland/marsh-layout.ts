@@ -11,8 +11,6 @@ export const HALL = { u: -11, v: -2, half: 7 };
 export const PIER = { u: 20, half: 3, end: 23 };
 /** Dragon boat jetty on the open northern side. activities/wetland-dragonboat draws it. */
 export const JETTY = { u: 9, half: 2.6, end: -8 };
-/** Boarding gate posts at the root of the jetty. */
-export const jettyPosts = [-2.35, 2.35].map((du) => ({ u: JETTY.u + du, v: 2.9 }));
 
 export function local(u: number, v: number): RegionPoint {
   return { x: (u + v) * Math.SQRT1_2, z: (v - u) * Math.SQRT1_2 };
@@ -46,6 +44,14 @@ export function centerV(u: number): number {
     - landing * smooth((u - 24) / 20);
 }
 
+export function jettyRootV(u: number): number {
+  return centerV(u) - HALF_WIDTH;
+}
+
+// The landing model's stone feet extend 2.71 m each way, 0.36 m beyond the post axes.
+export const jettyGate = { v: jettyRootV(JETTY.u - JETTY.half) - 0.4, scale: 0.92 };
+export const jettyPosts = [-2.35, 2.35].map((du) => ({ u: JETTY.u + du * jettyGate.scale, v: jettyGate.v }));
+
 export function deckY(u: number): number {
   return WATER + 0.04 + (DECK - WATER - 0.04) * smooth((BANK - Math.abs(u)) / 5);
 }
@@ -59,7 +65,7 @@ export function onDeck(u: number, v: number, pad = 0): boolean {
   const inside = 5.9 * Math.cos(Math.PI / 8);
   if (Math.max(du, dv, (du + dv) * Math.SQRT1_2) <= inside) return true;
   if (Math.abs(u - PIER.u) <= PIER.half + pad && v >= centerV(PIER.u) - pad && v <= PIER.end + pad) return true;
-  if (Math.abs(u - JETTY.u) <= JETTY.half + pad && v <= centerV(JETTY.u) + pad && v >= JETTY.end - pad) return true;
+  if (Math.abs(u - JETTY.u) <= JETTY.half + pad && v <= jettyRootV(u) + pad && v >= JETTY.end - pad) return true;
   return Math.abs(v - centerV(u)) <= HALF_WIDTH + pad;
 }
 
