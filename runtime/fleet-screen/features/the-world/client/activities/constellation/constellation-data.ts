@@ -42,7 +42,6 @@ export interface SeasonalSkySpec {
   readonly season: ConstellationSeason;
   readonly label: ConstellationLocalizedText;
   readonly skyTitle: ConstellationLocalizedText;
-  readonly skyNote: ConstellationLocalizedText;
   readonly stars: readonly StarNode[];
   readonly backgroundStars: readonly BackgroundStar[];
 }
@@ -90,10 +89,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "spring",
     label: { ko: "봄", en: "Spring" },
     skyTitle: { ko: "봄 하늘 · 아크투루스 들판", en: "Spring Sky · Arcturus Meadow" },
-    skyNote: {
-      ko: "따스한 호박빛 별과 큰국자 별빛이 맑게 펼쳐진 봄밤의 시야입니다.",
-      en: "Warm amber stars and the spring diamond shimmer across the lens.",
-    },
     stars: [
       { index: 0, x: 0.23, y: 0.34, mag: 1, tint: "ivory" },
       { index: 1, x: 0.31, y: 0.28, mag: 2, tint: "ivory" },
@@ -117,10 +112,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "summer",
     label: { ko: "여름", en: "Summer" },
     skyTitle: { ko: "여름 하늘 · 은하수 대삼각형", en: "Summer Sky · Milky Way Triangle" },
-    skyNote: {
-      ko: "직녀성과 견우성 사이로 푸른 은하수 별빛이 흐르는 여름의 시야입니다.",
-      en: "Vega, Altair, and Deneb glow brightly along the summer river of stars.",
-    },
     stars: [
       { index: 0, x: 0.34, y: 0.24, mag: 1, tint: "blue" },
       { index: 1, x: 0.64, y: 0.29, mag: 1, tint: "ivory" },
@@ -144,10 +135,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "autumn",
     label: { ko: "가을", en: "Autumn" },
     skyTitle: { ko: "가을 하늘 · 페가수스 사각형", en: "Autumn Sky · Great Square" },
-    skyNote: {
-      ko: "맑고 높은 단풍 언덕 위로 고요한 가을 별자리가 선명하게 떠 있습니다.",
-      en: "Crisp high-altitude autumn stars form a serene square above the maple hill.",
-    },
     stars: [
       { index: 0, x: 0.36, y: 0.33, mag: 1, tint: "ivory" },
       { index: 1, x: 0.62, y: 0.31, mag: 1, tint: "gold" },
@@ -171,10 +158,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "winter",
     label: { ko: "겨울", en: "Winter" },
     skyTitle: { ko: "겨울 하늘 · 시리우스와 삼태성", en: "Winter Sky · Sirius & Belt" },
-    skyNote: {
-      ko: "가장 밝은 겨울 1등성들이 보석처럼 촘촘히 빛나는 천문대 시야입니다.",
-      en: "Brilliant winter first-magnitude stars sparkle crisply through the brass scope.",
-    },
     stars: [
       { index: 0, x: 0.34, y: 0.26, mag: 1, tint: "warm" },
       { index: 1, x: 0.58, y: 0.28, mag: 1, tint: "blue" },

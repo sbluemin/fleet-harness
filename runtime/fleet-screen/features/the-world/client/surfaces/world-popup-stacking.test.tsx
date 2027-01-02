@@ -64,18 +64,35 @@ import { WorldDistrictInspector, type WorldDistrictOrderInput } from "./world-di
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
 import { WorldEmoteWheel } from "./world-emote-wheel.js";
 import { WorldHud } from "./world-hud.js";
-import { WorldMailbox } from "./world-mailbox.js";
 import { WorldPanelModal } from "./world-panel-modal.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
+import { WorldMailPage, type WorldMailPageProps } from "./fleet/mail-page.js";
+import { WorldRoutinePage, type WorldRoutinePageProps } from "./fleet/routine-page.js";
+import { KitWindow } from "./kit/world-kit.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldRoundtableList } from "./decide/roundtable-list.js";
-import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
 import { WorldPondCard } from "./moves/fishing.js";
 import { WorldWarRoom } from "./world-war-room.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function MailWindow({ open = true, ...props }: WorldMailPageProps & { readonly open?: boolean }) {
+  return open ? (
+    <KitWindow title="Fleet" sections={[{ id: "mail", icon: "mail", label: "Mailbox", hue: 235 }]} current="mail" onSelect={() => {}} onClose={props.onClose} closeLabel="Close" escape="blur-editable">
+      <WorldMailPage {...props} />
+    </KitWindow>
+  ) : null;
+}
+
+function RoutineWindow(props: Omit<WorldRoutinePageProps, "onClose">) {
+  return (
+    <KitWindow title="Fleet" sections={[{ id: "routine", icon: "routine", label: "Routines", hue: 145 }]} current="routine" onSelect={() => {}} onClose={() => {}} closeLabel="Close">
+      <WorldRoutinePage {...props} onClose={() => {}} />
+    </KitWindow>
+  );
+}
 
 let root: Root | null = null;
 let mountNode: HTMLDivElement | null = null;
@@ -422,7 +439,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(onGuideClose).toHaveBeenCalledTimes(1);
     });
 
-    it(`preserves WorldMailbox input-blur Escape and WorldWarRoom draft-clear Escape (${mode})`, () => {
+    it(`preserves WorldMailPage input-blur Escape and WorldWarRoom draft-clear Escape (${mode})`, () => {
       const { wrap } = setupHost(withProvider);
       const onMailboxClose = vi.fn();
       const onWarRoomClose = vi.fn();
@@ -430,7 +447,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       function MailboxHarness() {
         const [open, setOpen] = useState(true);
         return (
-          <WorldMailbox
+          <MailWindow
             open={open}
             locale="en"
             questData={SAMPLE_QUEST_DATA}
@@ -444,8 +461,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<MailboxHarness />)); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-mailbox-card.is-urgent")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
 
       // Single Escape closes news-focused mailbox cleanly.
       pressKey(document, "Escape");
@@ -1105,7 +1121,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { getController()!.dismissAllLayers(); });
       expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
 
-      // 3. WorldMailbox: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
+      // 3. WorldMailPage: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
       function MailboxDismissHarness() {
         const [open, setOpen] = useState(true);
         const [externalOpen, setExternalOpen] = useState(false);
@@ -1113,7 +1129,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           <div className="the-world-root">
             <button type="button" className="reopen" onClick={() => setOpen(true)}>Reopen</button>
             <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
-            <WorldMailbox
+            <MailWindow
               open={open}
               locale="en"
               questData={SAMPLE_QUEST_DATA}
@@ -1125,22 +1141,22 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<MailboxDismissHarness />)); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).toBeNull();
 
       // 4. WorldHud Tools popover: single Escape, 2-layer LIFO, overviewMode camera Escape order, dismissAllLayers.
       function HudPopoversHarness() {
@@ -2208,7 +2224,7 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => {
       root!.render(
         wrap(
-          <WorldMailbox
+          <MailWindow
             open
             locale="en"
             questData={questData}
@@ -2229,9 +2245,7 @@ describe("World drawer composer auto-focus contract", () => {
     expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-done-fu", section: "followup", intent: "followup", returnToWorld: true });
     expect(closeMailbox).not.toHaveBeenCalled();
 
-    const talkBtn = Array.from(mount.querySelectorAll<HTMLButtonElement>(".the-world-mailbox-item-actions button"))
-      .find((btn) => btn.textContent?.includes("Dialogue"));
-    act(() => { talkBtn!.click(); });
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-mailbox-item-talk="commodore:cmd-1"]')!.click(); });
     expect(closeMailbox).toHaveBeenCalledTimes(1);
     expect(dialogueCalls).toContain("mb:commodore:cmd-1");
   });
@@ -2461,7 +2475,7 @@ describe("World drawer composer auto-focus contract", () => {
     };
     const renderRoutines = () => {
       act(() => {
-        root!.render(wrap(<WorldRoutineHubContent snapshot={routineSnapshot} deps={deps} locale="en" />));
+        root!.render(wrap(<RoutineWindow snapshot={routineSnapshot} deps={deps} locale="en" />));
       });
     };
     renderRoutines();
@@ -2486,7 +2500,7 @@ describe("World drawer composer auto-focus contract", () => {
     // Offline disables active routine run-now and toggle
     online = false;
     act(() => {
-      root!.render(wrap(<WorldRoutineHubContent snapshot={routineSnapshot} deps={{ ...deps }} locale="en" />));
+      root!.render(wrap(<RoutineWindow snapshot={routineSnapshot} deps={{ ...deps }} locale="en" />));
     });
     expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!.disabled).toBe(true);
     expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-toggle-rt-active"]')!.disabled).toBe(true);

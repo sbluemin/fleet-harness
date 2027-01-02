@@ -10,7 +10,6 @@ export const GLIDE_COPY = {
   name: text("협곡 활공", "Canyon Glide"),
   prompt: text("협곡 활공", "Canyon glide"),
   controls: text("W로 내려가며 빨라지고 S로 솟아올라요. A · D로 돌고 Space로 속도를 줄여요.", "Dive with W, climb with S, turn with A and D, slow down with Space."),
-  riding: text("활공 중 · 그만둘 땐 E · Esc", "Gliding · E · Esc to stop"),
   goals: [
     { goal: text("고리 4개를 지나 넓은 과녁에 내려앉기", "Fly through 4 rings and land on the wide target"), perfect: PERFECT },
     { goal: text("흔들리는 고리 6개를 지나 폭포 앞 뗏목에 내려앉기", "Fly through 6 drifting rings and land on the raft by the falls"), perfect: PERFECT },

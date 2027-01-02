@@ -321,6 +321,7 @@
 
 .twk-switch {
   position: relative;
+  display: block;
   flex: none;
   width: 34px;
   height: 20px;
@@ -419,6 +420,16 @@
 .twk-opt b { display: block; }
 .twk-opt small { display: block; color: var(--twk-ink2); font-size: var(--t-sm); }
 
+/* 펼쳐 고르기(`WorldPanelSelect`). 목록은 창 밖에 뜬다. */
+.twk-select-wrap { display: inline-flex; flex: none; min-width: 0; }
+.twk .twk-select-btn { max-width: 100%; }
+.twk-select-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.twk-select-chevron { flex: none; color: var(--twk-ink3); }
+.fc-select__popup.twk-select-popup { max-height: 280px; padding: 6px; border-radius: var(--twk-r2); background: var(--twk-solid); box-shadow: var(--twk-edge-line), var(--twk-shade); }
+.twk-select-popup > .fc-select__option { min-height: 32px; border-radius: var(--twk-r1); color: inherit; font-size: inherit; font-style: normal; font-weight: var(--weight-bold); }
+.twk-select-popup > .fc-select__option[data-active="true"]:not([aria-disabled="true"]) { background: var(--twk-wash); }
+.twk-select-popup > .fc-select__option[aria-selected="true"] { background: var(--twk-hl); }
+
 /* ── 양 ── */
 .twk-prog { display: block; flex: 1; min-width: 24px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--twk-wash2); }
 .twk-prog > i { display: block; height: 100%; border-radius: 2px; background: var(--twk-prog, var(--twk-work)); }
@@ -456,7 +467,7 @@
 .twk-nav .twk-row > :is(.twk-count, .twk-dot) { margin-left: auto; }
 .twk-page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .twk-title { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 14px 12px 10px 20px; }
-.twk-title > h2 { margin-right: 8px; white-space: nowrap; }
+.twk-title > h2 { min-width: 0; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .twk-badge { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250) / 16%); color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250)); }
 .twk-body { flex: 1; padding: 0 12px 16px; }
 .twk-two { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; min-height: 0; padding: 0 12px 12px; }

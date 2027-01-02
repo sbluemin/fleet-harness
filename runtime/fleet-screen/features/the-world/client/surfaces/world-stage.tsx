@@ -265,9 +265,9 @@ import {
   computeMailboxCounts,
   isMailboxMissionRead,
   resolveMailboxMissionKey,
-  WorldMailbox,
   type WorldMailboxItem,
-} from "./world-mailbox.js";
+} from "./world-mailbox-items.js";
+import { WorldMailbox } from "./world-mailbox.js";
 import { CollectionClueContext } from "./world-collection-clue.js";
 import { useCollectionClue } from "./use-collection-clue.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
@@ -4939,8 +4939,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       if (cursor.scrollHeight > cursor.clientHeight + 1) {
         const scrollContainerSelector = cursor.classList.contains("the-world-qb-body")
           ? ".the-world-qb-body"
-          : cursor.classList.contains("the-world-mailbox-body")
-            ? ".the-world-mailbox-body"
+          : cursor.classList.contains("twk-mail-body")
+            ? ".twk-mail-body"
             : cursor.classList.contains("the-world-panel-body")
               ? ".the-world-panel-body"
               : undefined;
