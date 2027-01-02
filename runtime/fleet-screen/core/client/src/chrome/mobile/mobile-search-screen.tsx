@@ -25,6 +25,7 @@ import {
   setMobileDestination,
   setMobileListTheater,
   setMobileReturnDestination,
+  type MobileDestination,
 } from "./mobile-store.js";
 import "./mobile-tools-search.css";
 
@@ -32,9 +33,9 @@ type SearchKind = "all" | "commodore" | "conversation" | "archived";
 const KINDS: readonly SearchKind[] = ["all", "commodore", "conversation", "archived"];
 const RECENT_LIMIT = 8;
 
-/** 검색에서 항목을 열었다 ‹로 돌아올 때 검색어와 갈래를 이어 가고, 검색을 닫을 때 비운다. */
-let savedSearchState: { query: string; kind: SearchKind } = { query: "", kind: "all" };
-let savedArchiveSearchQuery = "";
+/** 목적지 객체에 검색어·갈래를 붙여 ‹로 돌아왔을 때만 되살리고, 새로 열면 비어 있게 한다. */
+const searchStateByDest = new WeakMap<MobileDestination, { readonly query: string; readonly kind: SearchKind }>();
+const archiveSearchByDest = new WeakMap<MobileDestination, string>();
 
 interface RecentCardItem {
   readonly server: ServerStore;
@@ -76,10 +77,14 @@ function ConversationSearch({
 }) {
   const t = useT();
   const taskforceLabel = taskforceT(useConsoleLocale())("taskforce.title");
-  const [query, setQueryState] = useState(() => savedSearchState.query);
-  const [kind, setKindState] = useState<SearchKind>(() => savedSearchState.kind);
-  const setQuery = (next: string) => { savedSearchState = { ...savedSearchState, query: next }; setQueryState(next); };
-  const setKind = (next: SearchKind) => { savedSearchState = { ...savedSearchState, kind: next }; setKindState(next); };
+  const [query, setQueryState] = useState(() => searchStateByDest.get(getMobileDestination())?.query ?? "");
+  const [kind, setKindState] = useState<SearchKind>(() => searchStateByDest.get(getMobileDestination())?.kind ?? "all");
+  const persistSearch = (nextQuery: string, nextKind: SearchKind) => {
+    const current = getMobileDestination();
+    if (current.kind === "search" && current.scope !== "archive") searchStateByDest.set(current, { query: nextQuery, kind: nextKind });
+  };
+  const setQuery = (next: string) => { persistSearch(next, kind); setQueryState(next); };
+  const setKind = (next: SearchKind) => { persistSearch(query, next); setKindState(next); };
   const inputRef = useRef<HTMLInputElement>(null);
   const commodores = useFleetCommodores();
   const taskforces = useFleetTaskforces();
@@ -89,7 +94,6 @@ function ConversationSearch({
   const { busy, restored, restore } = useArchiveRestore();
 
   const handleClose = () => {
-    savedSearchState = { query: "", kind: "all" };
     onBack();
   };
   const closeRef = useRef(handleClose);
@@ -109,7 +113,11 @@ function ConversationSearch({
   );
 
   const rememberReturn = () => {
-    if (!embedded) setMobileReturnDestination(getMobileDestination());
+    if (!embedded) {
+      const current = getMobileDestination();
+      searchStateByDest.set(current, { query, kind });
+      setMobileReturnDestination(current);
+    }
   };
 
   const openCommodoreFromSearch = (commodore: (typeof commodores)[number]["item"]) => {
@@ -405,13 +413,16 @@ function ArchiveSearch({
   readonly onBack: () => void;
 }) {
   const t = useT();
-  const [query, setQueryState] = useState(() => savedArchiveSearchQuery);
-  const setQuery = (next: string) => { savedArchiveSearchQuery = next; setQueryState(next); };
+  const [query, setQueryState] = useState(() => archiveSearchByDest.get(getMobileDestination()) ?? "");
+  const setQuery = (next: string) => {
+    const current = getMobileDestination();
+    if (current.kind === "search" && current.scope === "archive") archiveSearchByDest.set(current, next);
+    setQueryState(next);
+  };
   const inputRef = useRef<HTMLInputElement>(null);
   const archive = useFleetArchive();
   const { busy, restored, restore } = useArchiveRestore();
   const handleBack = () => {
-    savedArchiveSearchQuery = "";
     onBack();
   };
   const backRef = useRef(handleBack);
@@ -430,7 +441,7 @@ function ArchiveSearch({
   return (
     <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.ariaArchive")}>
       <div className="mobile-search-scroll">
-        <h1 className="mobile-search-recent-heading">{t("mobile.home.archive")}</h1>
+        {!embedded ? <h1 className="mobile-search-recent-heading">{t("mobile.home.archive")}</h1> : null}
         {archived.length === 0 ? <p className="mobile-attention-empty">{t("mobile.search.emptyArchive")}</p> : <ArchiveRows entries={archived} restore={restore} busy={busy} />}
       </div>
 
@@ -459,9 +470,11 @@ function ArchiveSearch({
             </button>
           ) : null}
         </label>
-        <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={handleBack} aria-label={t("mobile.sheet.close")}>
-          <MobileIcon name="x" size={20} />
-        </button>
+        {!embedded ? (
+          <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={handleBack} aria-label={t("mobile.sheet.close")}>
+            <MobileIcon name="x" size={20} />
+          </button>
+        ) : null}
       </div>
     </section>
   );

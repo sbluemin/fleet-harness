@@ -9,12 +9,14 @@ import { ObjectiveStatusIcon } from "../../../../../features/execution/client/co
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
+import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
 import { focusAdmiralAsk, useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
 import { readTurnSource } from "../../../../../features/objectives/client/turn-source.js";
-import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
+import { liveObjectiveEntityState } from "../../../../../features/objectives/client/objective-status-chip.js";
 import {
   finishedObjectivesLoaded,
   finishedObjectivesRevision,
@@ -38,6 +40,7 @@ import { MobileMarkedRow } from "./mobile-row-mark.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { attentionMovesFirst, entryIconOf } from "./mobile-destinations.js";
+import { conversationStateWord, useFleetConversations } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import { openMobileHome } from "./mobile-shortcut-sheet.js";
@@ -46,6 +49,7 @@ import {
   openMobilePluginDestination,
   setMobileDestination,
   setMobileReturnDestination,
+  type MobileDestination,
 } from "./mobile-store.js";
 import "./mobile-tools-search.css";
 
@@ -65,7 +69,6 @@ const FILTER_COPY = {
     criteria: "기준 승인",
     review: "완료 검토",
     followup: "후속 검토",
-    fresh: "시작 전",
   },
   en: {
     turn: "Decisions",
@@ -79,7 +82,6 @@ const FILTER_COPY = {
     criteria: "Approve criteria",
     review: "Review",
     followup: "Follow-up",
-    fresh: "Not started",
   },
 } as const;
 
@@ -94,8 +96,8 @@ type FleetTurnSource = MyTurnSource & { readonly server: ServerStore };
 const NO_IDS: ReadonlySet<string> = new Set();
 const finishedRevisionOf = (server: ServerStore): number => finishedObjectivesRevision(server);
 
-/** 항목을 열었다 ‹로 돌아올 때 고른 탭과 검색어를 이어 가고, 목록을 닫을 때 비운다. */
-let savedAttentionState: { filter: FilterTab; query: string } = { filter: "turn", query: "" };
+/** 목적지 객체에 탭·검색어를 붙여 ‹로 돌아왔을 때만 되살리고, 새로 열면 비어 있게 한다. */
+const attentionStateByDest = new WeakMap<MobileDestination, { readonly filter: FilterTab; readonly query: string }>();
 
 /**
  * S-35 「확인 필요 / 결정」 전체 화면 — 0.31.0 목록 문법 위에 #4021 거르기(결정 · 진행 중 · 완료 · 전체)와
@@ -114,10 +116,15 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const admiralSnap = useAdmiralSettled();
   const idleArrivals = useEachMachine(subscribeIdleArrival, getIdleArrivalIds);
 
-  const [filter, setFilterState] = useState<FilterTab>(() => savedAttentionState.filter);
-  const [query, setQueryState] = useState(() => savedAttentionState.query);
-  const setFilter = (next: FilterTab) => { savedAttentionState = { ...savedAttentionState, filter: next }; setFilterState(next); };
-  const setQuery = (next: string) => { savedAttentionState = { ...savedAttentionState, query: next }; setQueryState(next); };
+  const [filter, setFilterState] = useState<FilterTab>(() => attentionStateByDest.get(getMobileDestination())?.filter ?? "turn");
+  const [query, setQueryState] = useState(() => attentionStateByDest.get(getMobileDestination())?.query ?? "");
+  const persistState = (nextFilter: FilterTab, nextQuery: string) => {
+    const current = getMobileDestination();
+    if (current.kind === "attention") attentionStateByDest.set(current, { filter: nextFilter, query: nextQuery });
+  };
+  const setFilter = (next: FilterTab) => { persistState(next, query); setFilterState(next); };
+  const setQuery = (next: string) => { persistState(filter, next); setQueryState(next); };
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     for (const { server, item: owner } of owners) {
@@ -144,7 +151,6 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const turnItems = useMemo(() => myTurnItems(sources), [sources]);
 
   const handleBack = () => {
-    savedAttentionState = { filter: "turn", query: "" };
     const current = getMobileDestination();
     const from = current.kind === "attention" ? current.from : undefined;
     if (from) setMobileDestination(from);
@@ -173,7 +179,11 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const matches = (...parts: string[]) => !needle || parts.join(" ").toLocaleLowerCase().includes(needle);
 
   const rememberReturn = () => {
-    if (!embedded) setMobileReturnDestination(getMobileDestination());
+    if (!embedded) {
+      const current = getMobileDestination();
+      attentionStateByDest.set(current, { filter, query });
+      setMobileReturnDestination(current);
+    }
   };
 
   const openCommodoreAsk = (commodoreId: string, askId?: string) => {
@@ -198,9 +208,12 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     openObjectiveOnPhone(objectiveId, theaterId, server);
   };
 
+  const conversations = useFleetConversations();
+  const faceById = useMemo(() => new Map(conversations.map(({ item }) => [item.objectiveRecord.id, item.face])), [conversations]);
+
   const filteredList = useMemo(() => {
     if (filter === "turn") return [];
-    const options: { readonly id: string; readonly label: string; readonly title: ReactNode; readonly server: ServerStore | null; readonly onOpen: () => void }[] = [];
+    const options: { readonly id: string; readonly label: string; readonly title: ReactNode; readonly avatar: ReactNode; readonly server: ServerStore | null; readonly onOpen: () => void }[] = [];
     if (filter === "all") {
       for (const [id, name] of ownerNames) {
         if (matches(name)) {
@@ -208,6 +221,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
             id: `room:${id}`,
             label: t("sidebar.commodore.fallback"),
             title: name,
+            avatar: <KeyedAvatar avatarKey={commodoreAvatarKey(id)} role="commodore" state="idle" size={28} label="" decorative />,
             server: serverOf(id),
             onOpen: () => openCommodoreAsk(id),
           });
@@ -233,20 +247,24 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
       const status = liveObjectiveEntityState(goal);
       if (filter === "running" && status !== "running") continue;
       if (!matches(ownerName, goal.title)) continue;
-      const badge = livePersonHold(goal, "criteria")
-        ? copy.criteria
-        : objectiveEntityBadge(goal, status, lang).badge ?? copy.fresh;
+      // 얼굴과 상태 글자는 대화 머리·지휘관 목록과 같은 판정을 쓴다. 대화가 없는 목표만 목표의 상태로 읽는다.
+      const face: MongleState = goal.done ? "done"
+        : status === "review" ? "review"
+        : status === "waiting" || status === "handoff" ? "awaiting"
+        : faceById.get(goal.id) ?? (status === undefined ? "fresh" : "idle");
+      const badge = livePersonHold(goal, "criteria") ? copy.criteria : goal.archived ? t("mobile.search.state.archived") : conversationStateWord(face, t);
       const date = goal.done ? ` · ${format.format(goal.done.at)}` : "";
       options.push({
         id: `goal:${goal.id}`,
         label: `${ownerName} · ${badge}${date}`,
         title: <><SwarmGlyph mode={goal.executionMode} />{stripOwnerPrefix(goal.title, ownerName)}</>,
+        avatar: <KeyedAvatar avatarKey={objectiveRecordAvatarKey(goal.id)} role="commander" state={face} size={28} label="" decorative />,
         server: serverOf(goal.commodoreId),
         onOpen: () => openGoal(goal.id, goal.theaterId, serverOf(goal.commodoreId)),
       });
     }
     return options;
-  }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, t]);
+  }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, faceById, t]);
 
   // 홈·도구가 세는 행과 같은 수: 결정에 허용 요청과 답을 기다리는 지휘관을 더한다.
   const turnCount = turnItems.length + rows.filter((row) => row.kind !== "plugin").length;
@@ -255,40 +273,27 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   ));
 
   return (
-    <section className="mobile-attention-screen is-glass-list">
-      <div className="mobile-attention-controls">
-        <div className="mobile-attention-search">
-          <MobileIcon name="search" size={16} />
-          <input
-            type="search"
-            value={query}
-            placeholder={copy.find}
-            aria-label={copy.find}
-            onChange={(event) => {
-              const next = event.currentTarget.value;
-              if (!query && next && filter === "turn") setFilter("all");
-              setQuery(next);
-            }}
-          />
+    <section className="mobile-attention-screen is-glass-list is-bottom-search">
+      <div className="mobile-attention-scroll">
+        <div className="mobile-attention-controls">
+          <div className="mobile-attention-filters" role="tablist" aria-label={copy.turn}>
+            {FILTER_TABS.map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={filter === tab}
+                className={`mobile-attention-filter${filter === tab ? " is-active" : ""}`}
+                onClick={() => setFilter(tab)}
+              >
+                {copy[tab]}
+                {tab === "turn" && turnCount > 0 ? <span className="mobile-attention-filter-count">{turnCount}</span> : null}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="mobile-attention-filters" role="tablist" aria-label={copy.turn}>
-          {FILTER_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={filter === tab}
-              className={`mobile-attention-filter${filter === tab ? " is-active" : ""}`}
-              onClick={() => setFilter(tab)}
-            >
-              {copy[tab]}
-              {tab === "turn" && turnCount > 0 ? <span className="mobile-attention-filter-count">{turnCount}</span> : null}
-            </button>
-          ))}
-        </div>
-      </div>
 
-      {filter === "turn" ? (
+        {filter === "turn" ? (
         turnItems.length === 0 && nonPluginAttentionRows.length === 0 && rows.length === 0 ? (
           <p className="mobile-attention-empty">{needle ? copy.none : copy.ready}</p>
         ) : (
@@ -412,16 +417,52 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
       ) : (
         <div className="mobile-group">
           {filteredList.map((row) => (
-            <button key={row.id} type="button" data-press="r1" className="mobile-group-row is-two" onClick={row.onOpen}>
-              <span className="mobile-group-row-copy">
-                {row.title}
-                <small>{row.label} <MachineChip server={row.server} /></small>
-              </span>
-              <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-            </button>
+            <MachineScope key={row.id} machine={row.server}>
+              <button type="button" data-press="r1" className="mobile-group-row is-two" onClick={row.onOpen}>
+                <span className="mobile-attention-row-av" aria-hidden="true">{row.avatar}</span>
+                <span className="mobile-group-row-copy">
+                  {row.title}
+                  <small>{row.label} <MachineChip server={row.server} /></small>
+                </span>
+                <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+              </button>
+            </MachineScope>
           ))}
         </div>
       )}
+      </div>
+
+      <div className="mobile-search-dock">
+        <label className="mobile-search-dock-field">
+          <MobileIcon name="search" size={20} />
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={query}
+            placeholder={copy.find}
+            aria-label={copy.find}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              const nextFilter = !query && next && filter === "turn" ? "all" : filter;
+              persistState(nextFilter, next);
+              if (nextFilter !== filter) setFilterState(nextFilter);
+              setQueryState(next);
+            }}
+          />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              className="mobile-search-dock-clear"
+              aria-label={t("mobile.sheet.clear")}
+              onClick={() => { setQuery(""); searchInputRef.current?.focus(); }}
+            >
+              <MobileIcon name="x" size={14} />
+            </button>
+          ) : null}
+        </label>
+      </div>
     </section>
   );
 }
