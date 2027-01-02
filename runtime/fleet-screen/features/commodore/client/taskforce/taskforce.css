@@ -639,11 +639,11 @@
 .taskforce-create-sheet .taskforce-dialog > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .taskforce-create-sheet .taskforce-dialog-body { flex: 1; align-content: start; min-height: 0; padding: 6px 16px 16px; overflow-y: auto; scrollbar-width: none; }
 .taskforce-create-sheet .taskforce-dialog :is(input, textarea) { padding: 12px 14px; border-color: var(--m-hairline-strong); border-radius: 14px; background: var(--control-field); font-size: var(--m-fs-list); }
+.taskforce-create-sheet .taskforce-dialog textarea { resize: none; }
 .taskforce-create-sheet .taskforce-create-mode { background: var(--m-chip); border-radius: var(--radius-pill); }
 .taskforce-create-sheet .taskforce-create-mode button { min-height: 40px; border-radius: var(--radius-pill); }
 .taskforce-create-sheet .taskforce-create-mode button[aria-pressed="true"] { background: var(--m-inverse); color: var(--m-on-inverse); }
 .taskforce-create-sheet .taskforce-create-recipients button { min-height: 40px; }
-.taskforce-create-sheet .taskforce-create-foot { padding: 12px 16px 0; border-top: 0; }
 /* MobileSheet(z 51) 안에서 여는 턴 상한 선택 목록은 기본 --z-select-popover(40) 위에 서야 시트에 가려지지 않는다. */
 
 .taskforce-member-chat { display: inline-flex; flex: none; align-items: center; margin-inline-start: auto; color: var(--text-secondary); font-size: var(--t-sm); }

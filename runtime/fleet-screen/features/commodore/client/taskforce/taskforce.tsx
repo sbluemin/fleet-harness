@@ -260,10 +260,11 @@ function DeleteDialog({ id, name: known, server, language, onClose }: { readonly
   return <ConfirmDialog question={t("taskforce.deleteQuestion", { name })} cancelLabel={t("taskforce.cancel")} confirmLabel={t("taskforce.deleteConfirm")} danger busy={busy} error={failed ? t("taskforce.failed") : null} onCancel={() => { if (!busy) onClose(); }} onConfirm={() => void remove()} />;
 }
 
-function Dialog({ title, appearance, onClose, children }: {
+function Dialog({ title, appearance, onClose, footer, children }: {
   readonly title: string;
   readonly appearance?: TaskforceCreateAppearance | undefined;
   readonly onClose: () => void;
+  readonly footer?: ReactNode;
   readonly children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -286,7 +287,7 @@ function Dialog({ title, appearance, onClose, children }: {
     trapTab: true,
     restoreFocus: true,
   });
-  if (sheet) return <MobileSheet title={title} className="taskforce-create-sheet" focusInputOnTouch={false} onClose={onClose}><div className="taskforce-dialog">{children}</div></MobileSheet>;
+  if (sheet) return <MobileSheet title={title} className="taskforce-create-sheet" focusInputOnTouch={false} onClose={onClose} footer={footer}><div className="taskforce-dialog">{children}</div></MobileSheet>;
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div
@@ -352,7 +353,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
     : askNow && !question.trim() ? t("taskforce.questionRequired")
     : askNow && !count ? t("taskforce.recipientRequired")
     : null;
-  const action = !askNow ? t("taskforce.create")
+  const action = !askNow ? t("taskforce.createAction")
     : !count ? t("taskforce.askNow")
     : count === 1 ? t("taskforce.askOne") : t("taskforce.askMany", { n: count });
   const submit = async () => {
@@ -373,7 +374,18 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
       }
     } catch { setFailed(true); } finally { setBusy(false); }
   };
-  return <Dialog title={t("taskforce.createTitle")} appearance={appearance} onClose={() => { if (!busy) onClose(); }}><form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+  return (
+    <Dialog
+      title={t("taskforce.createTitle")}
+      appearance={appearance}
+      onClose={() => { if (!busy) onClose(); }}
+      footer={sheet ? (
+        <>
+          <button type="button" className="mobile-pill-secondary" onClick={onClose} disabled={busy}>{t("taskforce.cancel")}</button>
+          <button type="button" className="mobile-pill-secondary is-inverse" disabled={busy || reason !== null} onClick={() => { void submit(); }}>{action}</button>
+        </>
+      ) : undefined}
+    ><form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <div className="taskforce-dialog-body">
       <label>{t("taskforce.topic")}<textarea required maxLength={MAX_TASKFORCE_TOPIC} rows={3} value={topic} placeholder={t("taskforce.topicPlaceholder")} onChange={(event) => { const value = event.target.value; setTopic(value); if (!editedName) setName(value.trim().split("\n")[0]!.slice(0, MAX_TASKFORCE_NAME)); }} /></label>
       <fieldset><legend>{t("taskforce.members")}</legend>
@@ -428,8 +440,10 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
         </fieldset>
       </> : <small className="taskforce-create-hint">{t("taskforce.createHint")}</small>}
       {failed ? <p className="taskforce-error" role="alert">{t("taskforce.failed")}</p> : null}
-    </div><footer className="taskforce-create-foot"><span className="taskforce-create-half"><button type="button" className="fc-confirm__button fc-confirm__button--cancel" onClick={onClose} disabled={busy}>{t("taskforce.cancel")}</button></span><span className="taskforce-create-tip" tabIndex={reason ? 0 : undefined} aria-describedby={reason ? "taskforce-create-reason" : undefined}><button type="submit" className="fc-confirm__button fc-confirm__button--action" disabled={busy || reason !== null}>{action}</button>{reason ? <span id="taskforce-create-reason" role="tooltip">{reason}</span> : null}</span></footer>
-  </form></Dialog>;
+    </div>
+    {sheet ? null : <footer className="taskforce-create-foot"><span className="taskforce-create-half"><button type="button" className="fc-confirm__button fc-confirm__button--cancel" onClick={onClose} disabled={busy}>{t("taskforce.cancel")}</button></span><span className="taskforce-create-tip" tabIndex={reason ? 0 : undefined} aria-describedby={reason ? "taskforce-create-reason" : undefined}><button type="submit" className="fc-confirm__button fc-confirm__button--action" disabled={busy || reason !== null}>{action}</button>{reason ? <span id="taskforce-create-reason" role="tooltip">{reason}</span> : null}</span></footer>}
+  </form></Dialog>
+  );
 }
 
 export function TaskforceHost() {
