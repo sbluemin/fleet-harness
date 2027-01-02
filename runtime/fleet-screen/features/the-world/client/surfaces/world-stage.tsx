@@ -295,7 +295,7 @@ import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/
 import { WorldSupplyBox } from "./world-supply-box.js";
 import { WorldOutfitReaction } from "./world-outfit-reaction.js";
 import { WorldPropUnlock } from "./world-outfit.js";
-import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
+import { WorldBookWindow, type WorldStampBookTab } from "./books/book-window.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
@@ -8112,7 +8112,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }} />
           {store.stampBookOpen ? (
             <CollectionClueContext.Provider value={clueControl}>
-            <WorldStampBook
+            <WorldBookWindow
               onFishTrip={spot => {
                 handleCloseStampBook();
                 handleWarpTo(spot.x, spot.z, locale === "en" ? spot.en : spot.ko, {

@@ -376,7 +376,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { root!.render(wrap(<Harness />)); });
 
-      const input = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      const input = mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!;
       expect(input).not.toBeNull();
       setInputValue(input, "walk");
       expect(input.value).toBe("walk");
@@ -392,7 +392,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
       expect(onGuideClose).toHaveBeenCalledTimes(0);
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("walk");
+      expect(mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!.value).toBe("walk");
 
       // Re-open external modal and click the world backdrop -> closes ONLY the external modal (no double close).
       act(() => { sidebarBtn.click(); });
@@ -404,7 +404,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       // Now guide is topmost: 1st Escape clears query, 2nd Escape closes guide.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("");
+      expect(mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!.value).toBe("");
       expect(onGuideClose).toHaveBeenCalledTimes(0);
 
       pressKey(document, "Escape");
@@ -1046,15 +1046,15 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<GuideDismissHarness />)); });
-      expect(mountNode!.querySelector(".the-world-guide-modal")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
-      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!;
       setInputValue(guideSearch, "walk");
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).toBeNull();
 
       // 2. WorldQuestBoardModal: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
       function QuestBoardHarness() {

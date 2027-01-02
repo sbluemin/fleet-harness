@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { pickActivityText } from "../activities/activity-contract.js";
 import { BATH_SALTS } from "../activities/bath-salts/catalog.js";
 import { resolveRoastIngredient } from "../activities/shell-snack-share/catalog.js";
@@ -9,6 +10,7 @@ import {
   getWorldBlueprintPool, getWorldProp, summarizeWorldBoxes, WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
 } from "../props/index.js";
 import { openWorldBoxes } from "../world-store.js";
+import { KitButton } from "./kit/world-kit.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldMaterialArt } from "./world-material-art.js";
 import { useWorldPanelDismiss } from "./world-panel-controls.js";
@@ -61,6 +63,8 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
 
   async function open(amount: number) {
     if (busy || result || amount > count) return;
+    // The reveal unfolds from the small sheet, so measure it after the contents list is gone.
+    flushSync(() => setOddsOpen(false));
     opening.start(count);
     setPending(true);
     setError("");
@@ -84,8 +88,8 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
     }
   }
 
-  function showOdds() {
-    setOddsOpen(true);
+  /** 나온 것을 다 봤으니 남은 상자 앞으로 돌아간다. */
+  function openMore() {
     setReceipt(null);
     setUnconfirmed(null);
     setError("");
@@ -96,124 +100,126 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
     return item ? pickActivityText(item.name, locale) : id;
   }
 
-  function items(entries: Readonly<Record<string, number>>) {
+  const itemLine = (entries: Readonly<Record<string, number>>) =>
+    Object.entries(entries).map(([id, quantity]) => `${name(id)} ×${quantity}`).join(", ");
+
+  const art = (id: string) => {
+    const prop = getWorldProp(id);
+    return <span className="twk-books-loot-art">{prop ? <PropArt prop={prop} /> : <WorldMaterialArt id={id} size={44} />}</span>;
+  };
+
+  const chances = (ids: readonly string[]) => (
+    <ul className="twk-books-loot">{ids.map(id => <li key={id}>{art(id)}<span>{name(id)}</span></li>)}</ul>
+  );
+
+  function loot({ materials, fragments: pieces, dust }: WorldBoxReceipt) {
     return (
-      <ul>
-        {Object.entries(entries).map(([id, quantity]) => {
-          const prop = getWorldProp(id);
+      <ul className="twk-books-loot">
+        {Object.entries(materials).map(([id, quantity]) => (
+          <li key={id}>{art(id)}<span>{name(id)}</span><b>×{quantity}</b></li>
+        ))}
+        {Object.entries(pieces).map(([id, quantity]) => {
+          const have = fragments[id] ?? 0;
           return (
             <li key={id}>
-              {prop ? <PropArt prop={prop} /> : <WorldMaterialArt id={id} size={32} />}
-              {prop && quantity > 0 && (fragments[id] ?? 0) >= WORLD_WORKSHOP.fragments ? (
-                <button type="button" className="the-world-supply-craft" onClick={() => onWorkshop(id)}>
-                  {name(id)} · {t("theWorld.collection.workshop")}
-                </button>
-              ) : <span>{name(id)}</span>}
-              {quantity > 0 && <b>×{quantity}{prop && ` · ${fragments[id] ?? 0}/${WORLD_WORKSHOP.fragments}`}</b>}
+              {art(id)}<span>{name(id)}</span><b>×{quantity}</b>
+              {have >= WORLD_WORKSHOP.fragments
+                ? <KitButton size="sm" tone="soft" onClick={() => onWorkshop(id)}>{t("theWorld.books2.sup.craft")}</KitButton>
+                : <small className="twk-sub">{t("theWorld.books2.sup.pieces", { have, need: WORLD_WORKSHOP.fragments })}</small>}
             </li>
           );
         })}
+        {dust > 0 && (
+          <li><span className="twk-books-loot-art"><WorldIcon name="sparkle" size={44} /></span><span>{t("theWorld.supply.stardust")}</span><b>×{dust}</b></li>
+        )}
       </ul>
     );
   }
 
-  const itemLine = (entries: Readonly<Record<string, number>>) =>
-    Object.entries(entries).map(([id, quantity]) => `${name(id)} ×${quantity}`).join(" · ");
+  const gains = result ? [
+    total(result.materials) > 0 && t("theWorld.books2.sup.gotMaterials", { count: total(result.materials) }),
+    total(result.fragments) > 0 && t("theWorld.books2.sup.gotPieces", { count: total(result.fragments) }),
+    result.dust > 0 && t("theWorld.books2.sup.gotDust", { count: result.dust }),
+  ].filter(Boolean).join(", ") : "";
 
   const announcement = result && !busy ? [
     t("theWorld.supply.opened", { count: result.count }),
     itemLine(result.materials), itemLine(result.fragments),
     result.dust && t("theWorld.supply.dust", { count: result.dust }),
-  ].filter(Boolean).join(" · ") : "";
+  ].filter(Boolean).join(", ") : "";
+
+  const actions = (
+    <footer className="twk-books-sup-acts">
+      {opening.phase ? (
+        <KitButton size="lg" tone="soft" autoFocus>{t("theWorld.supply.skip")}</KitButton>
+      ) : pending ? (
+        <span className="twk-sub">{t("theWorld.supply.busy")}</span>
+      ) : result || count === 0 ? (
+        count > 0
+          ? <KitButton size="lg" tone="pri" autoFocus onClick={openMore}>{t("theWorld.books2.sup.more", { count })}</KitButton>
+          : <KitButton size="lg" tone="pri" autoFocus onClick={onClose}>{t("theWorld.supply.done")}</KitButton>
+      ) : <>
+        {batch > 1 && <KitButton size="lg" tone="soft" onClick={() => void open(1)}>{t("theWorld.books2.sup.openOne")}</KitButton>}
+        {canOpenAll && count > batch && (
+          <KitButton size="lg" tone="soft" onClick={() => void open(batch)}>{t("theWorld.supply.open", { count: batch })}</KitButton>
+        )}
+        <KitButton size="lg" tone="pri" onClick={() => void open(canOpenAll ? count : batch)}>
+          {canOpenAll ? t("theWorld.books2.sup.openAll") : batch > 1 ? t("theWorld.supply.open", { count: batch }) : t("theWorld.books2.sup.openOne")}
+        </KitButton>
+      </>}
+    </footer>
+  );
+
+  const crates = opening.initialCount ?? count;
 
   return (
-    <div className="the-world-panel-backdrop" ref={backdrop}
+    <div className="the-world-panel-backdrop twk twk-veil" ref={backdrop} role="presentation"
       onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-      <section className="the-world-panel the-world-supply" ref={panel} role="dialog" data-compact={!result && !oddsOpen}
+      <section className="twk-win is-reading twk-books-sup" ref={panel} role="dialog" data-view={result ? "loot" : oddsOpen ? "odds" : "wait"}
         onClick={opening.phase ? opening.stop : undefined}
         aria-modal="true" aria-label={t("theWorld.supply.title")} data-reduced={reducedMotion} data-opening={opening.phase}>
-        <div className="the-world-crest" aria-hidden="true" />
-        <span className="the-world-supply-summary" role="status" aria-atomic="true">{announcement}</span>
-        <header>
-          <WorldIcon name="crate" size={22} tone="amber" />
-          <h2>{t("theWorld.supply.title")}</h2>
-          <button type="button" onClick={onClose} disabled={pending} aria-label={t("theWorld.panel.closeAria")}>
-            <WorldIcon name="close" size={18} />
-          </button>
+        <span className="twk-books-sup-said" role="status" aria-atomic="true">{announcement}</span>
+        <header className="twk-head">
+          <h3 className="twk-sp">{t("theWorld.supply.title")}</h3>
+          <KitButton icon="close" label={t("theWorld.panel.closeAria")} disabled={pending} onClick={onClose} />
         </header>
-        <div className="the-world-supply-body" inert={busy} key={result ? "receipt" : "odds"}>
-          <div className="the-world-supply-hero">
-            <div className="the-world-supply-art" data-open={!!result} aria-hidden="true">
-              {opening.phase === "reveal" && <div className="the-world-supply-burst">
-                {Array.from({ length: 16 }, (_, i) => <i key={i} style={{
-                  rotate: `${i * 22.5}deg`, animationDelay: `${140 + i % 3 * 40}ms`,
-                }} />)}
-              </div>}
-            </div>
-            <strong>{result
-              ? t("theWorld.supply.opened", { count: result.count })
-              : t("theWorld.supply.waiting", { count: opening.initialCount ?? count })}</strong>
-            {!result && (
-              <button type="button" aria-expanded={oddsOpen} onClick={() => setOddsOpen(visible => !visible)}>
-                {t(oddsOpen ? "theWorld.supply.hideOdds" : "theWorld.supply.showOdds")}
-                <span aria-hidden="true">{oddsOpen ? "▴" : "▾"}</span>
-              </button>
-            )}
-            {result && <>
-              <span>{t("theWorld.supply.remaining", { count })}</span>
-              <dl className="the-world-supply-totals">
-                <dt>{t("theWorld.supply.materials")}</dt><dd>+{total(result.materials)}</dd>
-                <dt>{t("theWorld.supply.fragments")}</dt><dd>+{total(result.fragments)}</dd>
-                <dt>{t("theWorld.supply.stardust")}</dt><dd>+{result.dust}</dd>
-              </dl>
-            </>}
+        <div className="twk-books-sup-hero" key={result ? "loot" : "wait"}>
+          <div className="twk-books-sup-art" data-open={!!result} aria-hidden="true">
+            {opening.phase === "reveal" && <div className="twk-books-sup-burst">
+              {Array.from({ length: 16 }, (_, i) => <i key={i} style={{
+                rotate: `${i * 22.5}deg`, animationDelay: `${140 + i % 3 * 40}ms`,
+              }} />)}
+            </div>}
           </div>
-          {result ? (
-            <div className="the-world-supply-list">
-              {Object.keys(result.materials).length > 0 && <><h3>{t("theWorld.supply.materials")}</h3>{items(result.materials)}</>}
-              {Object.keys(result.fragments).length > 0 && <><h3>{t("theWorld.supply.fragments")}</h3>{items(result.fragments)}</>}
-              {result.dust > 0 && (
-                <div className="the-world-supply-dust">
-                  <h3><WorldIcon name="sparkle" size={19} tone="amber" />{t("theWorld.supply.dust", { count: result.dust })}</h3>
-                  {Object.keys(result.duplicates).length > 0 && <p><b>{t("theWorld.supply.duplicates")}</b> {itemLine(result.duplicates)}</p>}
-                  {Object.keys(result.overflow).length > 0 && <p><b>{t("theWorld.supply.overflow")}</b> {itemLine(result.overflow)}</p>}
-                </div>
-              )}
-            </div>
-          ) : oddsOpen ? (
-            <div className="the-world-supply-list">
-              <h3>{t("theWorld.supply.materials")}
-                <small>{t("theWorld.supply.materialOdds", { chance: chance(WORLD_BOX_MATERIALS.length) })}</small>
-              </h3>
-              {items(Object.fromEntries(WORLD_BOX_MATERIALS.map(id => [id, 0])))}
-              {pool.length > 0 && <>
-                <h3>{t("theWorld.supply.fragments")}
-                  <small>{t("theWorld.supply.fragmentOdds", { count: WORLD_BOX_FRAGMENTS, chance: chance(pool.length) })}</small>
-                </h3>
-                {items(Object.fromEntries(pool.map(id => [id, 0])))}
-              </>}
-              <p>{t("theWorld.supply.repeat")}</p>
-            </div>
-          ) : null}
+          <h2>{result ? t("theWorld.supply.opened", { count: result.count })
+            : crates > 0 ? t("theWorld.books2.sup.arrived", { count: crates }) : t("theWorld.supply.empty")}</h2>
+          {gains && <p className="twk-sub">{gains}</p>}
         </div>
+        {result && (
+          <div className="twk-books-sup-list twk-scroll" inert={busy}>
+            {loot(result)}
+            {Object.keys(result.duplicates).length > 0 && <p className="twk-sub"><b>{t("theWorld.supply.duplicates")}</b> {itemLine(result.duplicates)}</p>}
+            {Object.keys(result.overflow).length > 0 && <p className="twk-sub"><b>{t("theWorld.supply.overflow")}</b> {itemLine(result.overflow)}</p>}
+          </div>
+        )}
         {error && !result && <p role="alert">{error}</p>}
-        <footer>
-          {result && !busy && count > 0 && <button type="button" onClick={showOdds}>{t("theWorld.supply.odds")}</button>}
-          {count > 0 && !result && !busy && <>
-            {batch > 1 && <button type="button" onClick={() => void open(1)}>{t("theWorld.supply.open", { count: 1 })}</button>}
-            {canOpenAll && count > batch && (
-              <button type="button" onClick={() => void open(batch)}>{t("theWorld.supply.open", { count: batch })}</button>
-            )}
-            <button type="button" className="is-primary" onClick={() => void open(canOpenAll ? count : batch)}>
-              {canOpenAll ? t("theWorld.supply.openAll", { count }) : t("theWorld.supply.open", { count: batch })}
-            </button>
-          </>}
-          {opening.phase ? (
-            <button type="button" autoFocus>{t("theWorld.supply.skip")}</button>
-          ) : pending && <span>{t("theWorld.supply.busy")}</span>}
-          {count === 0 && !result && !busy && <span>{t("theWorld.supply.empty")}</span>}
-          {(result || count === 0) && !busy && <button type="button" className="is-primary" autoFocus onClick={onClose}>{t("theWorld.supply.done")}</button>}
-        </footer>
+        {actions}
+        {!result && (
+          <KitButton size="sm" aria-expanded={oddsOpen} disabled={busy} className="twk-books-sup-ask" onClick={() => setOddsOpen(visible => !visible)}>
+            {t(oddsOpen ? "theWorld.books2.sup.hideOdds" : "theWorld.books2.sup.showOdds")}
+          </KitButton>
+        )}
+        {!result && oddsOpen && !opening.phase && (
+          <div className="twk-books-sup-list twk-scroll">
+            <h3>{t("theWorld.supply.materials")} <small>{t("theWorld.books2.sup.materialOdds", { chance: chance(WORLD_BOX_MATERIALS.length) })}</small></h3>
+            {chances(WORLD_BOX_MATERIALS)}
+            {pool.length > 0 && <>
+              <h3>{t("theWorld.supply.fragments")} <small>{t("theWorld.books2.sup.pieceOdds", { count: WORLD_BOX_FRAGMENTS, chance: chance(pool.length) })}</small></h3>
+              {chances(pool)}
+            </>}
+            <p className="twk-sub">{t("theWorld.supply.repeat")}</p>
+          </div>
+        )}
       </section>
     </div>
   );

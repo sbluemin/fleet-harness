@@ -1,0 +1,18 @@
+/* 물고기 그림. 색은 어종의 `--twk-fish` 하나에서 밝기만 바꿔 쓴다. */
+.twk-books-fish { --twk-fish: var(--twk-work); display: block; flex: none; max-width: 100%; overflow: visible; }
+.twk-books-fish .is-a { stop-color: oklch(from var(--twk-fish) min(calc(l + 0.1), 0.94) c h); }
+.twk-books-fish .is-b { stop-color: oklch(from var(--twk-fish) min(l, 0.88) c h); }
+.twk-books-fish .is-c { stop-color: oklch(from var(--twk-fish) min(calc(l - 0.13), 0.77) c h); }
+.twk-books-fish .is-fin { fill: oklch(from var(--twk-fish) min(calc(l - 0.1), 0.78) c h); }
+.twk-books-fish .is-feeler { fill: none; stroke: oklch(from var(--twk-fish) min(calc(l - 0.14), 0.66) c h); stroke-width: 2; stroke-linecap: round; }
+.twk-books-fish.is-rainbow .is-a { stop-color: oklch(from var(--twk-fish) 0.72 c calc(h - 145)); }
+.twk-books-fish.is-rainbow .is-b { stop-color: oklch(from var(--twk-fish) 0.86 c calc(h - 65)); }
+.twk-books-fish.is-rainbow .is-c { stop-color: oklch(from var(--twk-fish) 0.66 c calc(h + 100)); }
+.twk-books-fish .is-mark { fill: white; fill-opacity: 0.6; }
+.twk-books-fish .is-mark .is-line { fill: none; stroke: white; stroke-opacity: 0.55; stroke-width: 2; stroke-linecap: round; }
+.twk-books-fish .is-mark .is-patch { fill-opacity: 0.45; }
+.twk-books-fish .is-eye { fill: var(--world-day-kit-ink); }
+.twk-books-fish .is-water { fill: none; stroke: var(--twk-work); stroke-width: 2.5; stroke-linecap: round; }
+.twk-books-fish.is-shadow { opacity: 0.16; }
+.twk-books-fish.is-shadow :is(.is-fin, .is-body) { fill: var(--twk-ink); }
+.twk-books-fish.is-shadow .is-feeler { stroke: var(--twk-ink); }
