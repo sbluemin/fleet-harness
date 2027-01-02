@@ -65,3 +65,20 @@
 :root[data-view-mode="mobile"] .fc-settings-row.is-mobile:has(.is-readonly),
 :root[data-view-mode="mobile"] .fc-settings-row.is-mobile .is-readonly { cursor: default; }
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:has(.is-readonly):active { background: transparent; }
+
+/* 누를 수 있는 설정 행(하위 화면·선택 팝업·입력 시트)은 오른쪽에 ›를 세워 읽기 전용 행과 구분한다. */
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile:has(button.fc-select--mobile .fc-select__caret) {
+  position: relative;
+  padding-right: 40px;
+}
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile button.fc-select--mobile .fc-select__caret {
+  display: block;
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  color: var(--m-text-faint);
+  transform: translateY(-50%);
+  pointer-events: none;
+}

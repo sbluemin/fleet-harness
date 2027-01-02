@@ -3,7 +3,7 @@ import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/u
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { MobileSettingsRowLabelContext, Select, useMobileSettingsHost } from "./mobile-host.js";
-import { SegmentedThumb } from "@fleet-console/ui/react";
+import { ChevronGlyph, SegmentedThumb } from "@fleet-console/ui/react";
 
 // 실험 설정의 순수 도우미 — 브라우저 번들은 이 진입점만 공유 shim으로 노출되므로 여기서도 낸다.
 export { DEFAULT_EXPERIMENT_AIDE_SELECTION, DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentEffort, isExperimentModelId, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
@@ -401,6 +401,7 @@ export function SettingsSubScreenRow({ label, summary, icon, render }: SettingsS
     <SettingsRow label={label} icon={icon}>
       <button type="button" className="fc-select__trigger fc-select--mobile" aria-haspopup="dialog" onClick={() => openSubScreen({ title: label, render })}>
         <span className="fc-select__value">{summary}</span>
+        <ChevronGlyph direction="right" className="fc-select__caret" />
       </button>
     </SettingsRow>
   );
@@ -439,6 +440,7 @@ export function SettingsInputRow({ label, valueText, helpTip, hint, icon, disabl
           onClick={() => openInput({ title: label, ...input })}
         >
           <span className="fc-select__value">{valueText}</span>
+          <ChevronGlyph direction="right" className="fc-select__caret" />
         </button>
       )}
     </SettingsRow>
