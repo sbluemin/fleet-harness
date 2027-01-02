@@ -39,11 +39,6 @@ const TASKFORCE_ROW = "taskforce:";
 export const taskforceRowId = (taskforceId: string): string => `${TASKFORCE_ROW}${taskforceId}`;
 /** The commodore's or TaskForce's own id. Both are unique in the fleet. */
 export const plainRowId = (rowId: string): string => rowId.startsWith(TASKFORCE_ROW) ? rowId.slice(TASKFORCE_ROW.length) : rowId;
-/**
- * The row where everyone in the fleet speaks. A layout never holds it: each device keeps its place, because a layout only
- * accepts live commodores and TaskForces. The Desktop names the conversation by it where it would name a commodore.
- */
-export const FLEET_FEED_ROW_ID = "fleet-feed";
 
 export interface UnifiedSidebarSection {
   readonly id: string;

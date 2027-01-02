@@ -44,8 +44,6 @@ import type { UnifiedSidebarController } from "./unified-sidebar.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useSidebarCommodores } from "../../../commodore/client/commodore-list.js";
 import { wasCommodoreRemoved } from "../../../commodore/client/commodore-delete-events.js";
 import { readTaskforces, subscribeTaskforces, useTaskforces, wasTaskforceRemoved } from "../../../commodore/client/taskforce/state.js";
-import { FLEET_FEED_ROW, moveShownRow, nearestPlacedRow, placeInRow, saveFleetFeedRowPlace, useFleetFeedRowPlace, withFleetFeedRow, type FleetFeedRowPlace } from "../../../fleet-feed/client/sidebar-place.js";
-import { FleetFeedSidebarRow } from "../../../fleet-feed/client/sidebar-row.js";
 import "./commodore-sidebar-sections.css";
 import "../../../remote-access/client/console-sections.css";
 
@@ -151,13 +149,7 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     for (const row of rows) if (!found.has(row.commodoreId) || row.home) found.set(row.commodoreId, row);
     return found;
   }, [rows]);
-  const placedKeys = useMemo(() => [...new Set([...layout.order, ...byKey.keys()])], [layout, byKey]);
-  // 전체 채팅은 배치에 없는 한 줄이다. 부를 사람이 있을 때만 선다.
-  const savedFeedPlace = useFleetFeedRowPlace();
-  const feedPlace = savedFeedPlace?.sectionId && !layout.sections.some((section) => section.id === savedFeedPlace.sectionId) ? null : savedFeedPlace;
-  const feedShown = rows.length > 0;
-  const flat = layout.sections.length === 0;
-  const orderedKeys = useMemo(() => feedShown && flat ? withFleetFeedRow(placedKeys.filter((key) => byKey.has(key)), feedPlace) : placedKeys, [byKey, feedPlace, feedShown, flat, placedKeys]);
+  const orderedKeys = useMemo(() => [...new Set([...layout.order, ...byKey.keys()])], [layout, byKey]);
   useEffect(() => { orderedKeysRef.current = orderedKeys; });
 
   const updateDrag = (next: UnifiedDragState | null) => {
@@ -194,15 +186,20 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
       const drop = snap.sectionDrop;
       const sectionCount = runLayoutSections.current;
       if (drop) {
-        dropRowRef.current(rowId, drop.sectionId, drop.targetId, drop.after === true);
+        void runRef.current({ op: "move", rowId, ...drop });
         return;
       }
       // 섹션이 있으면 빈 틈에 떨어뜨린 끌기는 버린다 — 로컬 끌기와 같다. 섹션이 하나도 없을 때만 평평한 한 줄의 순서로 기록한다.
       if (sectionCount > 0) return;
       // 놓을 자리는 끄는 줄까지 낀 차례로 셌다. 그 자리의 줄 앞에 놓고, 끄는 줄 자신이면 그다음 줄 앞이다.
       const keys = orderedKeysRef.current;
-      const target = keys.slice(Math.max(0, snap.dropIndex)).find((key) => key !== rowId);
-      dropRowRef.current(rowId, null, target, false);
+      const targetId = keys.slice(Math.max(0, snap.dropIndex)).find((key) => key !== rowId);
+      if (!targetId) {
+        const lastId = keys.filter((key) => key !== rowId).at(-1);
+        if (lastId) void runRef.current({ op: "move", rowId, sectionId: null, targetId: lastId, after: true });
+        return;
+      }
+      void runRef.current({ op: "move", rowId, sectionId: null, targetId });
     };
     const onCancel = (event: PointerEvent) => {
       if (event.pointerId !== dragPointerId) return;
@@ -220,7 +217,7 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
 
   const beginRowPointerDrag = (event: ReactPointerEvent<HTMLDivElement>, key: string) => {
     if (event.button !== 0) return;
-    if (key !== FLEET_FEED_ROW && !orderedKeysRef.current.includes(key)) return;
+    if (!orderedKeysRef.current.includes(key)) return;
     updateDrag({
       sourceKey: key,
       pointerId: event.pointerId,
@@ -234,37 +231,9 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
   };
 
   const sections = layout.sections;
-  // 섹션이 있으면 전체 채팅은 옮기기 전까지 섹션들 위에 홀로 선다.
-  const loneFeed = feedShown && !flat && feedPlace === null;
-  const bucket = (sectionId: string | null): readonly string[] => {
-    const keys = placedKeys.filter((key) => byKey.has(key) && (layout.membership[key] ?? null) === sectionId);
-    return feedShown && (flat || feedPlace !== null && feedPlace.sectionId === sectionId) ? withFleetFeedRow(keys, feedPlace) : keys;
-  };
-  /** 놓은 뒤에 보일 차례를 먼저 정하고, 서버의 배치와 전체 채팅의 자리를 거기에서 적는다. 둘이 서로의 자리를 흔들지 않는다. */
-  const dropRow = (source: string, sectionId: string | null, target: string | undefined, after: boolean): void => {
-    const shown = moveShownRow(bucket(sectionId), source, target, after);
-    if (source === FLEET_FEED_ROW) { saveFleetFeedRowPlace(placeInRow(shown, sectionId)); return; }
-    // 기준이 되던 줄이 자리를 떠나도 전체 채팅은 있던 자리에 남는다.
-    if (shown.includes(FLEET_FEED_ROW) && feedPlace !== null) saveFleetFeedRowPlace(placeInRow(shown, sectionId));
-    else if (feedPlace && (feedPlace.below === source || feedPlace.above === source)) saveFleetFeedRowPlace(placeInRow(bucket(feedPlace.sectionId).filter((key) => key !== source), feedPlace.sectionId));
-    const near = nearestPlacedRow(shown, source);
-    void runRef.current({ op: "move", rowId: source, sectionId, ...(near ? { targetId: near.targetId, ...(near.after ? { after: true } : {}) } : {}) });
-  };
-  const dropRowRef = useRef(dropRow);
-  dropRowRef.current = dropRow;
+  const bucket = (sectionId: string | null) => orderedKeys.filter((key) => byKey.has(key) && (layout.membership[key] ?? null) === sectionId);
 
   const renderRow = (key: string, flat: boolean) => {
-    if (key === FLEET_FEED_ROW) {
-      const index = orderedKeys.indexOf(key);
-      const active = drag !== null && drag.dragging;
-      const moving = active && drag.sourceKey === key;
-      const target = drag?.sectionDrop?.targetId === key;
-      return <FleetFeedSidebarRow key={key} current={nav.currentId === key} onOpen={nav.onOpenFleetFeed}
-        dragging={moving} dragOffsetY={moving ? drag.currentY - drag.startY : 0}
-        dropBefore={active && !moving && (flat ? !drag.sectionDrop && drag.dropIndex === index : target && drag.sectionDrop?.after !== true)}
-        dropAfter={active && !moving && (flat ? !drag.sectionDrop && index === orderedKeys.length - 1 && drag.dropIndex === orderedKeys.length : target && drag.sectionDrop?.after === true)}
-        onPointerDragStart={(event) => beginRowPointerDrag(event, key)} />;
-    }
     const row = byKey.get(key);
     if (!row) return null;
     const index = orderedKeys.indexOf(key);
@@ -281,7 +250,6 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
   };
 
   return <>
-    {loneFeed ? renderRow(FLEET_FEED_ROW, false) : null}
     {sections.map((section, index) => {
       const keys = bucket(section.id);
       const collapsed = section.collapsed;

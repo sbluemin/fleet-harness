@@ -471,8 +471,6 @@ describe("plugin stage shell integration", () => {
       openObjectiveInConsole: (cid, oid) => calls.push(`console:objective:${cid}/${oid}`),
       openTaskforceInConsole: (id) => calls.push(`console:taskforce:${id}`),
       syncTaskforceInWorld: (id) => calls.push(`world:sync-tf:${id}`),
-      openFleetFeedInConsole: () => calls.push("console:feed"),
-      openFleetFeedInWorld: () => calls.push("world:feed"),
       closeStageView: () => calls.push("stage:close"),
     });
 

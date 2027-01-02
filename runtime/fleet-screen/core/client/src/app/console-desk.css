@@ -58,9 +58,12 @@
 }
 
 .console-body[data-desk] > .console-left {
-  top: 10px;
-  bottom: 10px;
+  top: 0;
+  bottom: 0;
+  left: 0;
   z-index: 4;
+  border-radius: 0 var(--desk-radius) var(--desk-radius) 0;
+  background: var(--conversation-side, var(--canvas-side));
   box-shadow: var(--desk-side-shadow);
 }
 
@@ -69,17 +72,11 @@
   content: "";
   position: absolute;
   inset: 0;
+  left: -1px;
   z-index: 20;
   border-radius: inherit;
   box-shadow: var(--desk-rim);
   pointer-events: none;
-}
-.console-body[data-desk] > .console-left::after { left: -1px; }
-
-.console-body[data-desk] > .console-left {
-  left: 0;
-  border-radius: 0 var(--desk-radius) var(--desk-radius) 0;
-  background: var(--conversation-side, var(--canvas-side));
 }
 .console-body.is-conversation[data-desk] .objective-records-side-bar { border-right-color: transparent; }
 .companion-chat-shell[data-form="desk"] .console-body.is-conversation .objective-records-side-bar.is-compact { padding-top: 0; }

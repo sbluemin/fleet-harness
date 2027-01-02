@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
-import { FLEET_FEED_ROW_ID, plainRowId, taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
+import { plainRowId, taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { popupSurfaces, usePopupLayer } from "@fleet-console/ui/popup-layer";
 import type { CompanionDeskAsk, CompanionDeskPerson, CompanionDeskPins, CompanionDeskView, ScreenWindowHost } from "../../../../slots/index.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
@@ -11,7 +11,6 @@ import { clampUnit } from "../../../../features/commodore/client/commodore-objec
 import { useCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { openTaskforce, TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
 import { taskforceServer } from "../../../../features/commodore/client/taskforce/state.js";
-import { FLEET_FEED_SURFACE_ID, openFleetFeed } from "../../../../features/fleet-feed/client/nav.js";
 import { closeCommandBoard, isCommandBoardOpen, openCommandBoard, openWholeCommandBoard, subscribeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
 import { getSettingsModalSnapshot, subscribeSettingsModal, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { getConversationSurface, subscribeConversationSurface, useConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
@@ -31,7 +30,7 @@ import { DESKTOP_CENTER_SIZE_KEY } from "../runtime/screen-storage.js";
 import { useOptionalScreenStorage } from "../runtime/screen-context.js";
 import { DeskContext, publishDeskPageRoot, type DeskControls, type DeskOpen } from "./console-desk-context.js";
 import { DeskEdge, type DeskSide } from "./console-desk-edge.js";
-import { centerFits, DESK_EDGE, keepCenter, placeCenter, readDeskWanted, scaleCenter, type DeskCenter } from "./console-desk-layout.js";
+import { centerFits, keepCenter, placeCenter, readDeskWanted, scaleCenter, type DeskCenter } from "./console-desk-layout.js";
 import { createGlide, type Glide } from "./desktop-glide.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import "./console-desk.css";
@@ -41,7 +40,6 @@ const CLOSED: DeskOpen = { left: false, center: false };
 const PINS: CompanionDeskPins = { left: true, center: false };
 const DESK_SIDES: readonly DeskSide[] = ["left", "center"];
 const ADMIRAL: PanelOwner = { commodoreId: null, taskforceId: null };
-const FLEET_FEED: PanelOwner = { commodoreId: null, taskforceId: null, fleetFeed: true };
 /** 숨어 있던 창이 화면에 오르기를 기다리는 한도. 먼저 움직이면 나오는 앞부분이 보이지 않는다. */
 const SHOW_LIMIT_MS = 400;
 /** 가운데 칸이 나오고 돌아가는 점의 크기. 제독 곁 칩의 지름이다. */
@@ -57,9 +55,8 @@ const OPEN_LISTS = ".fc-unified-deck, .fc-composer-menu, .context-rail-fly:not([
 const heardAsks = new WeakMap<ScreenWindowHost, number>();
 
 
-/** 바탕화면의 캐릭터는 단체방과 전체 채팅을 사이드바 줄의 이름으로 부른다. */
+/** 바탕화면의 캐릭터는 단체방을 사이드바 줄의 이름으로 부른다. */
 function ownerOf({ commodoreId }: CompanionDeskAsk["person"]): PanelOwner {
-  if (commodoreId === FLEET_FEED_ROW_ID) return FLEET_FEED;
   const room = commodoreId === undefined ? undefined : plainRowId(commodoreId);
   return commodoreId === undefined ? ADMIRAL : room === undefined || room === commodoreId
     ? { commodoreId, taskforceId: null } : { commodoreId: null, taskforceId: room };
@@ -91,7 +88,7 @@ function useDeskView(): { readonly view: CompanionDeskView; readonly wide: boole
   };
 }
 
-/** 콘솔이 고른 대화. 지휘관의 대화면 그 목표와, 그것을 맡은 사령관이다. 전체 채팅은 아무의 것도 아니므로 제독과 따로 말한다. */
+/** 콘솔이 고른 대화. 지휘관의 대화면 그 목표와, 그것을 맡은 사령관이다. */
 function useSelection(): { readonly owner: PanelOwner; readonly objectiveId: string | null } {
   const surface = useConversationSurface();
   const objective = useOpenObjective();
@@ -100,8 +97,7 @@ function useSelection(): { readonly owner: PanelOwner; readonly objectiveId: str
   const room = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof taskforceId === "string" ? taskforceId : null;
   const commodore = own ?? (surface ? null : objective?.commodoreId ?? null);
   const selected = typeof objectiveId === "string" ? objectiveId : surface ? null : objective?.objectiveId ?? null;
-  const feed = surface?.surfaceId === FLEET_FEED_SURFACE_ID;
-  return useMemo(() => ({ owner: feed ? FLEET_FEED : { commodoreId: commodore, taskforceId: room }, objectiveId: selected }), [commodore, feed, room, selected]);
+  return useMemo(() => ({ owner: { commodoreId: commodore, taskforceId: room }, objectiveId: selected }), [commodore, room, selected]);
 }
 
 /**
@@ -155,9 +151,9 @@ export function ConsoleDesk({ left, center, notices }: {
   const latest = useRef({ active, open, centerKept, view, talking, working, zoom, resizing: false });
   latest.current = { ...latest.current, active, open, centerKept, view, talking, working, zoom };
   const readPerson = useCallback((person: PanelOwner): CompanionDeskPerson => {
-    const { commodoreId, taskforceId, fleetFeed } = person;
+    const { commodoreId, taskforceId } = person;
     const connectionId = (taskforceId !== null ? taskforceServer(taskforceId) : commodoreId !== null ? serverOfCommodore(commodoreId) : null)?.id ?? lead?.id;
-    const id = fleetFeed ? FLEET_FEED_ROW_ID : taskforceId !== null ? taskforceRowId(taskforceId) : commodoreId;
+    const id = taskforceId !== null ? taskforceRowId(taskforceId) : commodoreId;
     return id === null || connectionId === undefined ? {} : { commodore: { connectionId, commodoreId: id } };
   }, [lead]);
 
@@ -212,12 +208,11 @@ export function ConsoleDesk({ left, center, notices }: {
       return;
     }
     bringTalk(() => {
-      if (person.fleetFeed) openFleetFeed();
-      else if (person.taskforceId !== null) openTaskforce(person.taskforceId);
+      if (person.taskforceId !== null) openTaskforce(person.taskforceId);
       else if (person.commodoreId === null) selectAdmiral();
       else openCommodoreConversation(person.commodoreId, ask.notice?.kind === "ask" ? { askId: ask.notice.id.slice(ask.notice.id.indexOf(":") + 1) } : {});
     });
-    setAnswerOf(ask.latest && person.taskforceId === null && !person.fleetFeed ? { owner: person, seq: ask.seq } : null);
+    setAnswerOf(ask.latest && person.taskforceId === null ? { owner: person, seq: ask.seq } : null);
   }, [bringTalk, target?.ask, windowHost]);
 
   /** 설정이나 결과만 보려고 편 칸이다. 아래에 보던 화면이 없으므로 그것을 닫으면 칸도 함께 접힌다. */
@@ -374,7 +369,7 @@ export function ConsoleDesk({ left, center, notices }: {
     };
     const card = dip(at.x, at.y, at.x + at.width, at.y + at.height)[0] ?? null;
     const rects = now.resizing ? dip(0, 0, areaWidth, areaHeight) : [
-      ...now.open.left ? dip(0, DESK_EDGE, fromLeft, areaHeight - DESK_EDGE) : [],
+      ...now.open.left ? dip(0, 0, fromLeft, areaHeight) : [],
       ...now.open.center && card ? [card] : [],
       ...DESK_SIDES.flatMap((side) => [...edgeRefs.current[side]?.querySelectorAll("[data-desk-hit]") ?? []]).flatMap(around),
       ...popupSurfaces(popupRoot).flatMap(around),

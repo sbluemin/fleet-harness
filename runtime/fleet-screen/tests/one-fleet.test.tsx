@@ -576,8 +576,7 @@ describe("one fleet over several machines (real App)", () => {
   it("stands the screen up anew for another fleet without the first one's data, and finds everything in place on the way back", async () => {
     const [home, box, studio] = await open(HOME, BOX, STUDIO) as [Machine, Machine, Machine];
     // One machine alone keeps the plain list, which marks its rows with the other attribute.
-    // The row everyone speaks in stands in the same list and belongs to no machine.
-    const rows = () => [...root.querySelectorAll<HTMLElement>(".objective-records-side-bar [data-theater-id]:not([data-theater-id='fleet-feed'])")].map(({ dataset }) => dataset.commodoreId ?? dataset.theaterId);
+    const rows = () => [...root.querySelectorAll<HTMLElement>(".objective-records-side-bar [data-theater-id]")].map(({ dataset }) => dataset.commodoreId ?? dataset.theaterId);
     await openCommodore(BOX);
     await write(BOX, "box words");
     const first = shell();
