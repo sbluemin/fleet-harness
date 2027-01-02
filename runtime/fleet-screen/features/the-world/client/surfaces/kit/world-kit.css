@@ -163,7 +163,8 @@
   letter-spacing: inherit;
 }
 
-.twk :where(button) {
+/* 콘솔과 함께 쓰는 카드의 버튼이 제 안쪽 여백을 지키도록 힘을 뺀 되돌림이다. */
+:where(.twk) button {
   padding: 0;
   border: 0;
   background: none;
@@ -471,6 +472,16 @@
 .twk-badge { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250) / 16%); color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250)); }
 .twk-body { flex: 1; padding: 0 12px 16px; }
 .twk-two { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; min-height: 0; padding: 0 12px 12px; }
+
+/* 콘솔 목록이 옆에 펴져 있으면 큰 창이 더 좁아진다. 찾기 칸을 아랫줄로 내려 제목과 닫기를 지킨다. */
+.twk-page { container: twk-page / inline-size; }
+@container twk-page (max-width: 600px) {
+  .twk-title { flex-wrap: wrap; }
+  .twk-title > .twk-badge { display: none; }
+  .twk-title > .twk-field,
+  .twk-title > .twk-field-wrap { order: 1; flex: 1 0 100%; }
+  .twk-title > .twk-btn:last-child { margin-left: auto; }
+}
 
 @container world-stage (max-width: 900px) {
   .twk-veil { padding: 12px 12px 12px calc(var(--world-sidebar-inset, 0px) + 12px); }

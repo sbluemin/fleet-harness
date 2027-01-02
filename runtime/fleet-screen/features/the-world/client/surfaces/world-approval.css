@@ -321,7 +321,6 @@
   background: var(--world-read-card, var(--surface-glass));
 }
 
-.the-world-quest-board .the-world-approval-diff-wrap,
 .the-world-standup-dock .the-world-approval-diff-wrap {
   max-height: none;
   overflow-y: visible;
@@ -621,7 +620,6 @@
   color: var(--warn-ink);
 }
 
-.the-world-qb-approval-item,
 .the-world-standup-approval-item {
   display: flex;
   flex-direction: column;
@@ -691,20 +689,17 @@
 }
 
 /* 퀘스트 게시판·점호·플로팅 승인 카드 내 공용 ApprovalCard 글래스 정렬 (approval-surface 카드 문법·토큰 일치) */
-.the-world-root .the-world-quest-board .approval-card,
 .the-world-root .the-world-standup-dock .approval-card {
   background: oklch(100% 0 none / 7%);
   box-shadow: inset 0 1px 0 oklch(100% 0 none / 12%), inset 0 0 0 0.5px var(--hairline);
   color: var(--text-primary);
 }
 
-.the-world-root .the-world-quest-board .approval-card .approval-diff,
 .the-world-root .the-world-standup-dock .approval-card .approval-diff,
 .the-world-root .the-world-approval-card .approval-card .approval-diff {
   background: oklch(100% 0 none / 5%);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card,
 .the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card,
 .the-world-root[data-sky-phase="day"] .the-world-approval-card .approval-card {
   color-scheme: light;
@@ -721,25 +716,21 @@
   color: var(--text-primary);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card,
 .the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card {
   background: oklch(100% 0 none / 82%);
   box-shadow: inset 0 1px 0 oklch(100% 0 none / 94%), inset 0 0 0 0.5px var(--hairline);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-diff,
 .the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card .approval-diff,
 .the-world-root[data-sky-phase="day"] .the-world-approval-card .approval-card .approval-diff {
   background: oklch(100% 0 none / 88%);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-glyph,
 .the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card .approval-glyph,
 .the-world-root[data-sky-phase="day"] .the-world-approval-card .approval-card .approval-glyph {
   background: oklch(100% 0 none / 88%);
 }
 
-.the-world-root[data-sky-phase="sunset"] .the-world-quest-board .approval-card,
 .the-world-root[data-sky-phase="sunset"] .the-world-standup-dock .approval-card,
 .the-world-root[data-sky-phase="sunset"] .the-world-approval-card .approval-card {
   --text-primary: oklch(97% 0.012 76);
