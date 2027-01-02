@@ -3359,6 +3359,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   // 승인과 위임 질문은 큰 카드로 뜨지 않는다. 새로 온 것을 짧은 알림 한 줄과 위쪽 막대의 수로 알린다.
   const seenDecisionKeysRef = useRef<ReadonlySet<string> | null>(null);
+  const [announcedDecisionKey, setAnnouncedDecisionKey] = useState<string | null>(null);
+  useEffect(() => { if (!approvalsOpen) setAnnouncedDecisionKey(null); }, [approvalsOpen]);
   useEffect(() => {
     const seen = seenDecisionKeysRef.current;
     seenDecisionKeysRef.current = new Set(decisions.map(({ key }) => key));
@@ -3375,7 +3377,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     ), {
       actor,
       icon: "bell",
-      action: { label: tNow("theWorld.standup2.decide.look"), onSelect: handleOpenApprovals },
+      action: { label: tNow("theWorld.standup2.decide.look"), onSelect: () => { setAnnouncedDecisionKey(fresh.key); handleOpenApprovals(); } },
     });
   }, [approvalsOpen, decisions, deps, handleOpenApprovals, isForeground, pushToast]);
 
@@ -6956,6 +6958,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           {approvalsOpen ? (
             <WorldDecisionDrawer
               decisions={decisions}
+              firstKey={announcedDecisionKey}
               actors={snapshot.actors}
               deps={deps}
               locale={locale}

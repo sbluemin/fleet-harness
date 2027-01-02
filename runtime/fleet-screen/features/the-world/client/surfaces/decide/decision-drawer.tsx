@@ -24,6 +24,8 @@ const LEAD_KEYS = {
 
 export interface WorldDecisionDrawerProps {
   readonly decisions: readonly WorldDecision[];
+  /** 알림에서 열었을 때 먼저 볼 것. 없으면 맨 앞부터 본다. */
+  readonly firstKey?: string | null;
   readonly actors: readonly WorldActorSpec[];
   readonly deps: Pick<TheWorldClientDeps, "renderApprovalCard" | "renderDecision">;
   readonly locale: ConsoleLocale | undefined;
@@ -39,6 +41,7 @@ export interface WorldDecisionDrawerProps {
  */
 export const WorldDecisionDrawer = memo(function WorldDecisionDrawer({
   decisions,
+  firstKey = null,
   actors,
   deps,
   locale,
@@ -50,7 +53,7 @@ export const WorldDecisionDrawer = memo(function WorldDecisionDrawer({
   const t = getWorldT(locale);
   const drawerRef = useRef<HTMLElement | null>(null);
   const queueRef = useRef<HTMLDivElement | null>(null);
-  const [chosenKey, setChosenKey] = useState<string | null>(null);
+  const [chosenKey, setChosenKey] = useState(firstKey);
   const [laterKeys, setLaterKeys] = useState<ReadonlySet<string>>(() => new Set());
   const indexRef = useRef(0);
   const actorById = useMemo(() => indexCommodoreActors(actors), [actors]);
