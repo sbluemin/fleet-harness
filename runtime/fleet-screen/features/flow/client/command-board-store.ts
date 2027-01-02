@@ -516,7 +516,13 @@ export function useCommandBoardAsk(commodoreId: string) {
 }
 
 export function openCommandBoard(
-  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean; readonly direct?: boolean },
+  options?: {
+    readonly commodoreId?: string;
+    readonly commodoreIds?: readonly string[];
+    readonly searchQuery?: string;
+    readonly clearCommodoreFilter?: boolean;
+    readonly direct?: boolean;
+  },
   targetServer?: ServerStore | null,
 ): boolean {
   const bucket = resolveBucket(targetServer);
@@ -533,16 +539,20 @@ export function openCommandBoard(
     if (!showing) bucket.direct = direct;
     flowWindow?.show();
   }
-  const commodoreId = options?.commodoreId;
-  if (commodoreId) {
-    // 사령관 목표 목록에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
+  const narrowedIds = options?.commodoreIds !== undefined
+    ? options.commodoreIds.filter((id) => id.length > 0)
+    : options?.commodoreId
+      ? [options.commodoreId]
+      : null;
+  if (narrowedIds && narrowedIds.length > 0) {
+    // 사령관·태스크포스 단추에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
     bucket.unifiedOnEntry = true;
     settleNarrowed(bucket);
     if (hasBoardConditions(bucket)) bucket.keptConditions = pickBoardConditions(bucket);
     const searchQuery = options?.searchQuery?.trim() ?? "";
     updateBucket(bucket, {
       open: true,
-      selectedCommodores: new Set([commodoreId]),
+      selectedCommodores: new Set(narrowedIds),
       ...EMPTY_BOARD_CONDITIONS,
       searchQuery,
       searchOpen: !!searchQuery,
@@ -598,10 +608,10 @@ export function rememberCommandBoardColumn(column: CommandBoardColumnId, server:
   resolveBucket(server).column = column;
 }
 
-/** `direct`는 창이 플로우로 새로 떴다는 뜻이다. 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 그대로 둔다. */
-export function openWholeCommandBoard(options?: { readonly direct?: boolean }): void {
+/** `direct`는 창이 플로우로 새로 떴다는 뜻이다. 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 `force`가 없으면 그대로 둔다. */
+export function openWholeCommandBoard(options?: { readonly direct?: boolean; readonly force?: boolean }): void {
   const bucket = resolveBucket();
-  if (flowWindow?.canShow() === false || (bucket.open && (flowWindow?.isShown() ?? true))) return;
+  if (flowWindow?.canShow() === false || (!options?.force && bucket.open && (flowWindow?.isShown() ?? true))) return;
   settleNarrowed(bucket);
   if (hasBoardConditions(bucket)) bucket.keptConditions = pickBoardConditions(bucket);
   const kept = bucket.keptConditions;

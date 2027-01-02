@@ -1,12 +1,14 @@
-/* 바탕화면에 나간 제독의 콘솔 아바타. 사령관의 사이드바 자리와 같은 흐린 모습으로 남긴다. */
+/* 바탕화면에 나간 제독·사령관·태스크포스의 콘솔·중앙 채팅 아바타. 사이드바 자리와 같은 흐린 모습으로 남긴다. */
 .companion-partner-avatar .companion-partner-face,
 .companion-partner-side.is-back .admiral-avatar,
+.companion-partner-side.is-wait .companion-partner-face,
 .admiral-welcome-avatar-float {
   transition: opacity 220ms var(--ease-glide);
 }
 
 .companion-partner-avatar[data-out-away] .companion-partner-face,
 .companion-partner-side.is-back[data-out-away] .admiral-avatar,
+.companion-partner-side.is-wait [data-out-away] .companion-partner-face,
 .admiral-welcome-avatar-float[data-out-away] {
   opacity: 0.32;
 }
@@ -181,6 +183,7 @@
   .admiral-desktop-picker,
   .companion-partner-avatar .companion-partner-face,
   .companion-partner-side.is-back .admiral-avatar,
+  .companion-partner-side.is-wait .companion-partner-face,
   .admiral-welcome-avatar-float
 ) {
   transition: none;
@@ -190,6 +193,7 @@
   .admiral-desktop-picker,
   .companion-partner-avatar .companion-partner-face,
   .companion-partner-side.is-back .admiral-avatar,
+  .companion-partner-side.is-wait .companion-partner-face,
   .admiral-welcome-avatar-float {
     transition: none;
   }

@@ -25,6 +25,7 @@ export interface CompanionFlowRequestTarget {
   readonly action?: "open" | "leave";
   readonly connectionId?: string;
   readonly commodoreId?: string;
+  readonly taskforceId?: string;
   readonly searchQuery?: string;
   readonly clearCommodoreFilter?: boolean;
   readonly whole?: boolean;

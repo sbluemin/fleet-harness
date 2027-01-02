@@ -104,6 +104,8 @@ export interface CompanionPrefs {
   readonly legacySmoothMotion?: true;
   /** 사람이 제독을 숨겨 두었다. 앱을 다시 켜거나 업데이트로 재시작해도 유지한다. */
   readonly snoozed?: boolean;
+  /** 이번 업데이트에서 넣어 둔 제독을 기본 꺼냄으로 한 번 맞췄다. 그 뒤 다시 넣으면 유지한다. */
+  readonly admiralDefaultRestored?: true;
   /** 바탕화면에 꺼내 둔 사령관과 단체방, 그 자리. */
   readonly commodores?: readonly (Pick<CompanionOutCommodore, "connectionId" | "commodoreId" | "position"> & { readonly placedByUser?: boolean })[];
   /** 바탕화면의 두 칸 가운데 고정해 둔 것. 없으면 처음 값이다. */
@@ -237,6 +239,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   // 상시 컴패니언으로 통합된 뒤에는 옛 파일의 enabled: false도 켜진 상태로 읽는다.
   const enabled = true;
   const snoozed = record.snoozed === true ? true : undefined;
+  const admiralDefaultRestored = record.admiralDefaultRestored === true ? true : undefined;
   const chatSize = parseSize(record.chatSize);
   const place = record.chatPlace;
   const chatPlace = isRecord(place) && isFiniteNumber(place.x) && isFiniteNumber(place.y) ? { x: place.x, y: place.y } : undefined;
@@ -285,6 +288,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   return {
     enabled,
     ...(snoozed ? { snoozed } : {}),
+    ...(admiralDefaultRestored ? { admiralDefaultRestored } : {}),
     ...(deskPins ? { deskPins } : {}),
     ...(chatSize ? { chatSize } : {}),
     ...(chatPlace ? { chatPlace } : {}),
