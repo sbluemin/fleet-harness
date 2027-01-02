@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import {
   ADMIRAL_CHIP_IDS,
   computeAdmiralChips,
@@ -6,7 +6,6 @@ import {
   type CompanionChipAvoidY,
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
-import { createListenerSet } from "../../../core/client/src/integration/listener-set.js";
 import { CommandBoardGlyph } from "../../flow/client/command-board-glyph.js";
 import type { CompanionMessageKey } from "./i18n.js";
 import "./companion-work-chip.css";
@@ -28,24 +27,13 @@ export function placeCompanionChips(
   return { chat: at(chat), list: at(list), flow: at(flow), console: at(console) };
 }
 
-/** 목록의 전체 채팅에 읽지 않은 말이 있다. 창 하나에 선 모두의 「목록」이 함께 본다. */
-let listUnread = false;
-const listUnreadListeners = createListenerSet();
-export function setCompanionListUnread(next: boolean): void {
-  if (listUnread === next) return;
-  listUnread = next;
-  listUnreadListeners.emit();
-}
-const readListUnread = (): boolean => listUnread;
-
-/** 네 칩의 화면 낭독용 이름. 제독·사령관·태스크포스가 같은 목록을 쓴다. `listUnread`는 새 말이 있을 때의 「목록」이다. */
+/** 네 칩의 화면 낭독용 이름. 제독·사령관·태스크포스가 같은 목록을 쓴다. */
 export function companionChipLabels(
   t: (key: CompanionMessageKey) => string,
-): Readonly<Record<AdmiralChipId | "listUnread", string>> {
+): Readonly<Record<AdmiralChipId, string>> {
   return {
     chat: t("companion.ways.openChat"),
     list: t("companion.chips.list"),
-    listUnread: t("companion.chips.listUnread"),
     flow: t("companion.ways.openFlow"),
     console: t("companion.ways.openConsole"),
   };
@@ -87,7 +75,7 @@ export function CompanionAdmiralChips({ shown, open, near, at, accent, groupLabe
   readonly at: Readonly<Record<AdmiralChipId, Point>>;
   readonly accent: CSSProperties | undefined;
   readonly groupLabel: string;
-  readonly labels: ReturnType<typeof companionChipLabels>;
+  readonly labels: Readonly<Record<AdmiralChipId, string>>;
   readonly groupRef?: RefObject<HTMLDivElement | null> | undefined;
   readonly onPress: (id: AdmiralChipId) => void;
   readonly onHover: (hovering: boolean) => void;
@@ -95,7 +83,6 @@ export function CompanionAdmiralChips({ shown, open, near, at, accent, groupLabe
 }) {
   /** 키보드로 온 칩. 감춰 둔 것도 초점이 오면 보인다. */
   const [focused, setFocused] = useState<AdmiralChipId | null>(null);
-  const unread = useSyncExternalStore(listUnreadListeners.subscribe, readListUnread, readListUnread);
   const localRef = useRef<HTMLDivElement | null>(null);
   const ref = groupRef ?? localRef;
   const latestLeave = useRef(onLeave);
@@ -131,8 +118,6 @@ export function CompanionAdmiralChips({ shown, open, near, at, accent, groupLabe
         const point = at[id];
         // 감춘 칩은 누르는 자리도 내놓는다. 그 자리를 누르면 뒤 앱이 받는다.
         const out = shown && (near || focused === id);
-        // 펴 둔 목록에서는 그 줄의 점이 보인다.
-        const fresh = id === "list" && unread && open.list !== true;
         return <button
           key={id}
           type="button"
@@ -143,7 +128,7 @@ export function CompanionAdmiralChips({ shown, open, near, at, accent, groupLabe
           inert={!shown}
           aria-haspopup={id === "flow" ? "dialog" : undefined}
           aria-expanded={id === "console" ? undefined : open[id] === true}
-          aria-label={labels[fresh ? "listUnread" : id]}
+          aria-label={labels[id]}
           data-testid={`companion-${id}-chip`}
           // `transform`으로 옮기면 숨으며 줄어드는 크기가 자리까지 줄인다.
           style={{ ...accent, translate: `${point.x}px ${point.y}px` }}
@@ -157,7 +142,6 @@ export function CompanionAdmiralChips({ shown, open, near, at, accent, groupLabe
           onClick={() => onPress(id)}
         >
           {GLYPHS[id]}
-          {fresh ? <span className="companion-chip-dot" aria-hidden="true" /> : null}
         </button>;
       })}
     </div>

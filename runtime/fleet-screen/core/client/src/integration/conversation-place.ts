@@ -3,7 +3,6 @@ import { commodoreListFailed, commodoreListLoaded, readCommodoreList, subscribeC
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
 import { readFleetTaskforces } from "../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import { subscribeTaskforces, taskforcesListed } from "../../../../features/commodore/client/taskforce/state.js";
-import { FLEET_FEED_SURFACE_ID } from "../../../../features/fleet-feed/client/nav.js";
 import { FRESH_SURFACE_ID } from "../../../../features/objectives/client/surface-ids.js";
 import { getConversationSurface, openConversationSurface, subscribeConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { selectAdmiral } from "../../../../features/workbench/client/conversation/show-console-chat.js";
@@ -23,12 +22,8 @@ interface Place {
   readonly machineId: string;
 }
 
-/**
- * 대화마다 다시 열 때 필요한 값만 남긴다. 한 번 보여 주면 끝나는 요청(질문 펼치기, 특정 턴)은 되풀이하지 않는다.
- * 첫 값이 없으면 열 수 없는 대화다. 전체 채팅처럼 하나뿐인 대화는 값 없이 연다.
- */
-const KEPT_PARAMS: Readonly<Record<string, readonly string[]>> = {
-  [FLEET_FEED_SURFACE_ID]: [],
+/** 대화마다 다시 열 때 필요한 값만 남긴다. 한 번 보여 주면 끝나는 요청(질문 펼치기, 특정 턴)은 되풀이하지 않는다. */
+const KEPT_PARAMS: Readonly<Record<string, readonly [required: string, ...rest: string[]]>> = {
   [COMMODORE_SURFACE_ID]: ["commodoreId", "theaterId", "objectiveId", "readOnly"],
   [TASKFORCE_SURFACE_ID]: ["taskforceId"],
   [FRESH_SURFACE_ID]: ["objectiveId", "commodoreId", "theaterId"],
@@ -36,7 +31,7 @@ const KEPT_PARAMS: Readonly<Record<string, readonly string[]>> = {
 
 function placeOf(surfaceId: string, params: Readonly<Record<string, unknown>>, machineId: string): Place | null {
   const keys = KEPT_PARAMS[surfaceId];
-  if (!keys || keys[0] !== undefined && typeof params[keys[0]] !== "string") return null;
+  if (!keys || typeof params[keys[0]] !== "string") return null;
   const kept = keys.flatMap((key) => {
     const value = params[key];
     return typeof value === "string" || value === true ? [[key, value] as const] : [];

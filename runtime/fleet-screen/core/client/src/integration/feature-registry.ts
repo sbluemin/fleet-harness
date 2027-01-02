@@ -21,7 +21,6 @@ import { openCommanderConversation } from "../../../../features/objectives/clien
 import { currentAvatarFuzz } from "../../../../features/character/portrait/mongle-renderer.js";
 import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
-import { fleetFeedFeature, installFleetFeed } from "../../../../features/fleet-feed/client/surface.js";
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
@@ -70,7 +69,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   const admiral = createAdmiralClient();
   const commodore = createCommodoreClient(objectivesCommodoreBoard);
   const objectives = createObjectivesClient(commodore.host);
-  const baseProviders: readonly ClientFeatureDescriptor[] = [consoleExecution, commodore.plugin, fleetFeedFeature, ...plugins, objectives.surface];
+  const baseProviders: readonly ClientFeatureDescriptor[] = [consoleExecution, commodore.plugin, ...plugins, objectives.surface];
   const objectiveRecordClusters = combineClusterSources(
     baseProviders.flatMap((plugin) => (plugin.objectiveRecordClusters ? [{ pluginId: plugin.id ?? "core", source: plugin.objectiveRecordClusters }] : [])),
   );
@@ -246,7 +245,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         admiral.install({ models: deps.models }),
         commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, models: deps.models, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, worldRoundtable: { openTaskforce: theWorld.enterTaskforceRoundtable } }),
         objectives.install({ consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, rail: deps.rail, conversation: deps.conversation }),
-        installFleetFeed({ conversation: deps.conversation }),
         installQuotaClient({ settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
       ];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };

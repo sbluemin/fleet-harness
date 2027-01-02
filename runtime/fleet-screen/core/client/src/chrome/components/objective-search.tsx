@@ -1,8 +1,4 @@
 import { SectionMenu } from "../../../../../features/workbench/client/sidebar/commodore-sidebar-sections.js";
-import { openFleetFeed } from "../../../../../features/fleet-feed/client/nav.js";
-import { FleetFeedGlyph, fleetFeedName } from "../../../../../features/fleet-feed/client/identity.js";
-import { feedText } from "../../../../../features/fleet-feed/client/i18n.js";
-import { activateChat } from "../../../../../features/the-world/client/world-store.js";
 import { useSidebarPlacement } from "../../../../../features/workbench/client/sidebar/unified-sidebar.js";
 import { commodoreSectionName } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
@@ -222,13 +218,6 @@ function Palette({
     }
     return { kind: "admiral", label: admiralLabel, key: "admiral" };
   }, [admiralLabel, admiralOtherLabel, text]);
-  // 이름이 바뀌어도 예전 이름과 뜻으로 찾을 수 있다.
-  const feedRow = useMemo<{ readonly kind: "feed"; readonly label: string; readonly key: string } | null>(() => {
-    const label = fleetFeedName(language);
-    if (commodores.length === 0) return null;
-    if (searchTokens(text).length > 0 && !bestPaletteMatch({ label, aliases: [fleetFeedName("ko"), fleetFeedName("en"), "전체 채팅", "모두", "all chat", "everyone"] }, text)) return null;
-    return { kind: "feed", label, key: "fleet-feed" };
-  }, [commodores.length, language, text]);
   // 사이드바와 같은 차례와 섹션이다.
   const sidebar = useSidebarPlacement();
   const avatarBook = useAvatarBook();
@@ -294,11 +283,10 @@ function Palette({
   const primaryRows = useMemo<readonly PrimaryRow[]>(
     () => [
       ...(admiralRow ? [admiralRow] : []),
-      ...(feedRow ? [feedRow] : []),
       ...commodoreRows.map((row): PrimaryRow => ({ kind: "commodore", commodoreId: row.commodoreId, key: `commodore:${row.commodoreId}` })),
       ...taskforceRows.map(({ taskforce, key }): PrimaryRow => ({ kind: "taskforce", taskforce, key })),
     ],
-    [admiralRow, commodoreRows, feedRow, taskforceRows],
+    [admiralRow, commodoreRows, taskforceRows],
   );
   const primaryIndexByKey = useMemo(() => new Map(primaryRows.map((row, index) => [row.key, index])), [primaryRows]);
   const undoAvailable = useMemo(() => canUndoLastClose?.() === true, [open, canUndoLastClose]);
@@ -581,11 +569,6 @@ function Palette({
       openTaskforce(taskforceId, { focusComposer: false });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
-    openFleetFeedInConsole: () => {
-      openFleetFeed();
-      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
-    },
-    openFleetFeedInWorld: activateChat,
     closeStageView: () => {},
   });
 
@@ -782,12 +765,6 @@ function Palette({
     openAdmiralConversation();
   };
 
-  const selectFleetFeed = () => {
-    previousFocusRef.current = null;
-    contextNav.openFleetFeed();
-    closeObjectiveSearch();
-  };
-
   const selectTaskforce = (taskforceId: string) => {
     previousFocusRef.current = null;
     contextNav.openTaskforce(taskforceId);
@@ -808,10 +785,6 @@ function Palette({
       const row = selectedPrimaryRow;
       if (row.kind === "admiral") {
         selectAdmiral();
-        return;
-      }
-      if (row.kind === "feed") {
-        selectFleetFeed();
         return;
       }
       if (row.kind === "taskforce") {
@@ -1056,34 +1029,6 @@ function Palette({
                         </span>
                       ) : null}
                     </button>
-                    {commodoreRows.length > 0 && !feedRow ? <div className="objective-search-group-sep" aria-hidden="true" /> : null}
-                  </div>
-                );
-              })() : null}
-              {feedRow ? (() => {
-                const index = exactCount + (primaryIndexByKey.get(feedRow.key) ?? 0);
-                const active = index === clampedSelectedIndex;
-                return (
-                  <div key={feedRow.key}>
-                    <button
-                      id={resultOptionId(feedRow.key)}
-                      ref={(node) => {
-                        if (node) resultRefs.current.set(feedRow.key, node);
-                        else resultRefs.current.delete(feedRow.key);
-                      }}
-                      type="button"
-                      className={`objective-search-result objective-search-commodore-row${active ? " is-active" : ""}`}
-                      role="option"
-                      aria-selected={active}
-                      data-palette-index={index}
-                      onClick={selectFleetFeed}
-                    >
-                      <span className="objective-search-commodore-mark"><FleetFeedGlyph size={18} /></span>
-                      <span className="objective-search-result-text">
-                        <strong>{highlightText(feedRow.label, tokens)}</strong>
-                      </span>
-                      <span className="objective-search-status">{feedText(language)("hint")}</span>
-                    </button>
                     {commodoreRows.length > 0 ? <div className="objective-search-group-sep" aria-hidden="true" /> : null}
                   </div>
                 );
@@ -1237,7 +1182,6 @@ interface PaletteSelection {
 }
 
 type PrimaryRow =
-  | { readonly kind: "feed"; readonly label: string; readonly key: string }
   | { readonly kind: "admiral"; readonly label: string; readonly key: string }
   | { readonly kind: "taskforce"; readonly taskforce: TaskforceSummary; readonly key: string }
   | { readonly kind: "commodore"; readonly commodoreId: string; readonly key: string };

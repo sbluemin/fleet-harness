@@ -110,8 +110,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/fleet-feed/client/feed-source.ts", category: "device", owner: "feature-b", note: "함대 모두의 말을 시각순으로 모은 한 줄. 보는 화면이 있을 때만 모으고 대표가 바뀌면 비운다" },
   { path: "features/fleet-feed/client/feed-prefs.ts", category: "device", owner: "feature-b", note: "전체 채팅에서 볼 것(storage.device)" },
   { path: "features/fleet-feed/client/feed-reads.ts", category: "device", owner: "feature-b", note: "전체 채팅을 어디까지 읽었는지(storage.device)" },
-  { path: "features/fleet-feed/client/sidebar-place.ts", category: "device", owner: "feature-b", note: "왼쪽 목록에서 전체 채팅 줄이 서는 자리(storage.device)" },
-  { path: "features/fleet-feed/client/nav.ts", category: "device", owner: "feature-b", note: "전체 채팅에서 얼굴을 눌러 간 상대. 돌아가는 길에만 쓴다" },
   { path: "core/client/src/runtime/screen-runtime.ts", category: "device", owner: "skeleton", note: "mountScreen 소유 호스트 포트(ScreenSlots·ScreenStorage) 정식 접근자" },
   { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "서버 추가 모달 일시 UI 상태" },
   { path: "core/client/src/runtime/fleet.ts", category: "device", owner: "skeleton", note: "마운트가 묶는 함대 접근자" },

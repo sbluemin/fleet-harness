@@ -1927,7 +1927,7 @@ describe("mountScreen in a floating window", () => {
     }, { timeout: 4_000 });
     await settled(1);
     const list = shapes.at(-1)!.rects[0]!;
-    expect(list).toMatchObject({ x: 0, y: 10 });
+    expect(list).toMatchObject({ x: 0, y: 0, height: window.innerHeight });
 
     // Any Console navigation raises the center, and a file opens over the conversation there.
     act(() => { openCommodoreConversation(COMMODORE_A); });

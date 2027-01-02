@@ -35,8 +35,6 @@ export {
   type CompanionStageCommodore,
 } from "./companion-overlay-stage.js";
 
-export { setCompanionListUnread } from "./companion-admiral-chips.js";
-
 export { mountCompanionRoom, type CompanionRoomMountState } from "./companion-room-stage.js";
 
 export { createCommodoreFeeds, type CommodoreFeeds } from "./companion-commodore-source.js";

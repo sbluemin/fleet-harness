@@ -29,8 +29,6 @@ export interface SidebarRowNavigation {
   readonly currentId: string | null;
   readonly onOpenCommodore: (commodoreId: string, returnFocus: HTMLElement | null) => void;
   readonly onReselectCommodore: (commodoreId: string) => void;
-  /** 전체 채팅 줄을 눌렀다. */
-  readonly onOpenFleetFeed: () => void;
   readonly onOpenTaskforce: (taskforceId: string) => void;
   /** 그 사령관의 목록에서 밝힐 목표. */
   readonly selectedObjective: (commodoreId: string) => string | null;

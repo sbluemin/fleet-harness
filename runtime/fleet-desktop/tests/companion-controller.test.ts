@@ -18,7 +18,6 @@ import {
   type CompanionWorkArea,
 } from "../bridge/index.js";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
-import { FLEET_FEED_ROW_ID } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import {
   DESKTOP_APP_ORIGIN,
@@ -3274,7 +3273,7 @@ describe("companion.openMainWindow argument validation", () => {
     }
   });
 
-  it("moves from quick input to the shared conversation in the same window when nobody stands on the desktop", () => {
+  it("moves from quick input to the center chat in the same window when nobody stands on the desktop", () => {
     const chat = createFakeScreen();
     const controller = createCompanionController({
       platform: "darwin",
@@ -3296,13 +3295,13 @@ describe("companion.openMainWindow argument validation", () => {
       expect(chat.panel.win.isVisible()).toBe(true);
       // Hiding the window and showing it again makes macOS send a late blur, which folds the center that just opened.
       const hidden = chat.panel.hideCalls.mock.calls.length;
-      controller.openDesk({ feed: true });
+      controller.summonChat();
       vi.advanceTimersByTime(4_000);
       expect(chat.panel.hideCalls.mock.calls.length).toBe(hidden);
       expect(chat.panel.win.isVisible()).toBe(true);
       expect(controller.getChatTarget()).toMatchObject({
         talk: { form: "away" },
-        desk: { center: true, ask: { to: "talk", person: { connectionId: "home", commodoreId: FLEET_FEED_ROW_ID } } },
+        desk: { center: true, ask: { to: "talk", person: { connectionId: "home" } } },
       });
       controller.dispose();
     } finally {
