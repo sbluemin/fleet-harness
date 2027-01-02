@@ -307,8 +307,16 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
       showMobileToast(lookChanged && mongleVoiceOf(look.base) !== mongleVoiceOf(base) ? t("avatar.editor.voiceNextTurn") : t(saved === null && nameChanged ? "mobile.toast.aliasCleared" : "mobile.toast.aliasSaved"));
     })().catch(() => setSaving(false));
   };
+  const dirty = value.trim() !== alias.trim() || lookChanged;
   return (
-    <MobileSheet title={t("sidebar.commodore.appearance")} onClose={onClose}>
+    <MobileSheet
+      title={t("sidebar.commodore.appearance")}
+      onClose={onClose}
+      footer={<>
+        <button type="button" className="mobile-pill-secondary" disabled={saving} onClick={onClose}>{t("mobile.sheet.cancel")}</button>
+        <button type="button" className="mobile-pill-secondary is-inverse" disabled={!dirty || saving} onClick={save}>{t("mobile.sheet.save")}</button>
+      </>}
+    >
       {/* 고르는 모양·색·상태 미리보기를 연기하는 큰 얼굴 — 편집기 격자는 늘 대기 중 얼굴이다. */}
       <div className="mobile-avatar-hero"><MongleAvatar base={base} tone={tone} role="commodore" state={preview} outfit={outfit} size={88} label={label} decorative /></div>
       <input
@@ -328,8 +336,9 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
         tone={tone}
         previewState={preview}
         locale={locale}
-        dirty={value.trim() !== alias.trim() || lookChanged}
+        dirty={dirty}
         busy={saving}
+        showActions={false}
         labels={{
           heading: t("sidebar.commodore.shape"),
           reroll: t("avatar.editor.reroll"),

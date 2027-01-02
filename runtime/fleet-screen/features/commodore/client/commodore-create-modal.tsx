@@ -13,6 +13,7 @@ import type { UnifiedCreateReason } from "@fleet-console/protocol/desktop/consol
 import { isMachineOff } from "../../../core/client/src/integration/fleet-machines.js";
 import { getFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { machineLabelOf } from "../../../core/client/src/runtime/machine-label.js";
@@ -149,20 +150,20 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
   const states = { running: t("avatar.state.running"), awaiting: t("avatar.state.awaiting"), unseen: t("avatar.state.unseen"), idle: t("avatar.state.idle"), ended: t("avatar.state.ended") };
 
   usePopupDismiss({
-    open: true,
+    open: !sheet,
     layerId,
     surfaceRef: dialogRef,
-    dismissOnOutsidePointer: !sheet,
+    dismissOnOutsidePointer: true,
     outsidePolicy: "topmost",
     onDismiss: onClose,
   });
 
   usePopupFocus({
-    open: true,
+    open: !sheet,
     layerId,
     containerRef: dialogRef,
-    initialFocusRef: sheet ? undefined : nameInputRef,
-    autoFocus: !sheet,
+    initialFocusRef: nameInputRef,
+    autoFocus: true,
     trapTab: true,
     restoreFocus: true,
   });
@@ -171,10 +172,101 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
     ? <MonglePreviewStates previewState={preview} label={t("avatar.editor.preview")} states={states} onPreviewState={setPreview} showLabel={false} />
     : null;
 
-  // 폰 시트는 왼쪽 위 둥근 닫기와 제목(·머신 선택), 폭 전체 「만들기」 하나다. 닫기가 취소를 겸한다.
+  const machineSelect = machines.length > 1 && target ? (
+    <CommodoreCreateMachineSelect
+      value={target.id}
+      machines={machines.map((server) => {
+        const reason = blockedReason(server);
+        return { value: server.id, label: labelOf(server), note: reason && blockedNote(labelOf(server), reason), disabled: reason !== null };
+      })}
+      label={t("sidebar.commodore.createMachine")}
+      onChange={(id) => { setTarget(machines.find((server) => server.id === id) ?? target); setFailed(false); setCreateReason(null); }}
+    />
+  ) : null;
+
+  const bodyFields = (
+    <>
+      <div className="commodore-create-hero">
+        <MongleAvatar base={base} tone={tone} role="commodore" state={preview} size={sheet ? 88 : 112} label={alias || t("sidebar.commodore.createTitle")} decorative />
+      </div>
+      {sheet ? previewStates : null}
+      <div className="commodore-create-name-group">
+        <input
+          ref={nameInputRef}
+          className={sheet ? "mobile-field commodore-create-name" : "commodore-create-name"}
+          value={name}
+          autoFocus={!sheet}
+          placeholder={t("sidebar.commodore.namePlaceholder")}
+          aria-label={t("sidebar.commodore.name")}
+          onChange={(event) => {
+            setName(composingRef.current ? event.target.value : clampCommodoreAlias(event.target.value));
+            setFailed(false);
+            setCreateReason(null);
+          }}
+          onCompositionStart={() => { composingRef.current = true; }}
+          onCompositionEnd={(event) => {
+            composingRef.current = false;
+            setName(clampCommodoreAlias(event.currentTarget.value));
+            setFailed(false);
+            setCreateReason(null);
+          }}
+          onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }}
+        />
+        {nameLimitReached ? <p className="commodore-create-limit" role="status">{t("sidebar.commodore.nameLimit", { max: COMMODORE_ALIAS_MAX_LENGTH })}</p> : null}
+      </div>
+      {first ? (
+        <button
+          type="button"
+          className="fc-btn fc-btn--secondary commodore-create-customize"
+          aria-expanded={customizing}
+          onClick={() => {
+            setCustomizing(!customizing);
+            if (customizing) nameInputRef.current?.focus();
+          }}
+        >
+          {t(customizing ? "sidebar.starter.done" : "sidebar.starter.customize")}
+        </button>
+      ) : null}
+      {!first || customizing ? <>
+        {sheet ? null : previewStates}
+        <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={sheet ? 40 : 44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
+        <MongleToneDots base={base} tone={tone} label={t("avatar.editor.toneGroup")} names={tones} lockedLabel={t("avatar.editor.toneLocked")} onTone={setTone} />
+      </> : null}
+      {target && target !== machines[0] && blockedReason(target) === null
+        ? <p className="commodore-create-machine-note" role="status">{t("sidebar.commodore.createRemoteNote", { machine: labelOf(target) })}</p> : null}
+    </>
+  );
+
+  const errorBanner = createReason
+    ? <p className="commodore-create-failed" role="alert">{failedNote(createReason)}</p>
+    : failed ? <p className="commodore-create-failed" role="alert">{t("sidebar.commodore.failed")}</p> : null;
+
+  if (sheet) {
+    return (
+      <MobileSheet
+        title={t("sidebar.commodore.createTitle")}
+        className="commodore-create-sheet"
+        focusInputOnTouch={false}
+        onClose={onClose}
+        footer={(
+          <>
+            <button type="button" className="mobile-pill-secondary" disabled={busy} onClick={onClose}>{t("sidebar.commodore.cancel")}</button>
+            <button type="button" className="mobile-pill-secondary is-inverse" disabled={!alias || busy} onClick={() => { void submit(); }}>{t("sidebar.commodore.create")}</button>
+          </>
+        )}
+      >
+        <div className="commodore-create-body">
+          {machineSelect}
+          {bodyFields}
+          {errorBanner}
+        </div>
+      </MobileSheet>
+    );
+  }
+
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className={sheet ? "commodore-create-scrim is-sheet" : "commodore-create-scrim"} role="presentation">
+      <div className="commodore-create-scrim" role="presentation">
         <div
           ref={dialogRef}
           className="commodore-create"
@@ -185,74 +277,18 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
         <header className="commodore-create-head">
           <div className="commodore-create-head-start">
             <h2 id="commodore-create-title">{t("sidebar.commodore.createTitle")}</h2>
-            {machines.length > 1 && target ? <CommodoreCreateMachineSelect
-              value={target.id}
-              machines={machines.map((server) => {
-                const reason = blockedReason(server);
-                return { value: server.id, label: labelOf(server), note: reason && blockedNote(labelOf(server), reason), disabled: reason !== null };
-              })}
-              label={t("sidebar.commodore.createMachine")}
-              onChange={(id) => { setTarget(machines.find((server) => server.id === id) ?? target); setFailed(false); setCreateReason(null); }}
-            /> : null}
+            {machineSelect}
           </div>
           <button type="button" className="commodore-create-close" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>
           </button>
         </header>
         <div className="commodore-create-body">
-          <div className="commodore-create-hero">
-            <MongleAvatar base={base} tone={tone} role="commodore" state={preview} size={sheet ? 124 : 112} label={alias || t("sidebar.commodore.createTitle")} decorative />
-          </div>
-          {sheet ? previewStates : null}
-          <div className="commodore-create-name-group">
-            <input
-              ref={nameInputRef}
-              className="commodore-create-name"
-              value={name}
-              autoFocus={!sheet}
-              placeholder={t("sidebar.commodore.namePlaceholder")}
-              aria-label={t("sidebar.commodore.name")}
-              onChange={(event) => {
-                setName(composingRef.current ? event.target.value : clampCommodoreAlias(event.target.value));
-                setFailed(false);
-                setCreateReason(null);
-              }}
-              onCompositionStart={() => { composingRef.current = true; }}
-              onCompositionEnd={(event) => {
-                composingRef.current = false;
-                setName(clampCommodoreAlias(event.currentTarget.value));
-                setFailed(false);
-                setCreateReason(null);
-              }}
-              onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }}
-            />
-            {nameLimitReached ? <p className="commodore-create-limit" role="status">{t("sidebar.commodore.nameLimit", { max: COMMODORE_ALIAS_MAX_LENGTH })}</p> : null}
-          </div>
-          {first ? (
-            <button
-              type="button"
-              className="fc-btn fc-btn--secondary commodore-create-customize"
-              aria-expanded={customizing}
-              onClick={() => {
-                setCustomizing(!customizing);
-                if (customizing) nameInputRef.current?.focus();
-              }}
-            >
-              {t(customizing ? "sidebar.starter.done" : "sidebar.starter.customize")}
-            </button>
-          ) : null}
-          {!first || customizing ? <>
-            {sheet ? null : previewStates}
-            <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={sheet ? 46 : 44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
-            <MongleToneDots base={base} tone={tone} label={t("avatar.editor.toneGroup")} names={tones} lockedLabel={t("avatar.editor.toneLocked")} onTone={setTone} />
-          </> : null}
-          {target && target !== machines[0] && blockedReason(target) === null
-            ? <p className="commodore-create-machine-note" role="status">{t("sidebar.commodore.createRemoteNote", { machine: labelOf(target) })}</p> : null}
+          {bodyFields}
         </div>
-        {createReason ? <p className="commodore-create-failed" role="alert">{failedNote(createReason)}</p>
-          : failed ? <p className="commodore-create-failed" role="alert">{t("sidebar.commodore.failed")}</p> : null}
+        {errorBanner}
         <footer className="commodore-create-foot">
-          {sheet ? null : <button type="button" className="fc-btn fc-btn--secondary commodore-create-button" onClick={onClose}>{t("sidebar.commodore.cancel")}</button>}
+          <button type="button" className="fc-btn fc-btn--secondary commodore-create-button" onClick={onClose}>{t("sidebar.commodore.cancel")}</button>
           <button type="button" className="fc-btn fc-btn--primary commodore-create-button" disabled={!alias || busy} onClick={() => { void submit(); }}>{t("sidebar.commodore.create")}</button>
         </footer>
         </div>

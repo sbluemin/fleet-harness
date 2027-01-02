@@ -1,7 +1,7 @@
 import { SwarmGlyph } from "./swarm-glyph.js";
-import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
@@ -38,7 +38,8 @@ import { formatAbsoluteDateTime, useT as useCoreT } from "../../../core/client/s
 import { fetchObjectiveRecords } from "../../../core/client/src/integration/api.js";
 import { refreshObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
 import { getServerConsoleState, hydrateServerObjectiveRecords } from "../../../core/client/src/integration/store.js";
-import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
+import { isMobileReducedMotion } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
+import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { findServer } from "../../../core/client/src/runtime/fleet.js";
 import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -70,10 +71,6 @@ type T = Translate<ObjectiveMessageKey>;
 export const OBJECTIVE_MOBILE_DETAIL_PANE = "objectives-mobile-detail";
 
 const TOAST_MS = 6_000;
-const SHEET_CLOSE_MS = 220;
-const SHEET_DISMISS_PX = 100;
-const SHEET_DRAG_SLOP_PX = 6;
-const SHEET_FLICK_VELOCITY = 0.45;
 const WORKING = new Set(["running"]);
 /** 시안 아이콘 문법 — 24 viewBox, 선 1.7, 둥근 끝. */
 const Icon = ({ children, size = 20 }: { readonly children: ReactNode; readonly size?: number }) => (
@@ -85,7 +82,6 @@ const ExtendIcon = () => <Icon><path d="M12 5v14M5 12h14" /><path d="M4 4h4M4 4v
 const SendIcon = () => <Icon><path d="M12 19V5M6 11l6-6 6 6" /></Icon>;
 const ReturnIcon = () => <Icon><path d="M9 14 4 9l5-5" /><path d="M20 20v-7a4 4 0 0 0-4-4H4" /></Icon>;
 const FollowupIcon = () => <Icon><path d="M4 12a8 8 0 1 0 2.3-5.6L4 9" /><path d="M4 4.5V9h4.5" /></Icon>;
-const CloseIcon = () => <Icon><path d="M6 6l12 12M18 6L6 18" /></Icon>;
 const LockIcon = () => <Icon size={14}><rect x="5.5" y="10.5" width="13" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></Icon>;
 
 /** 턴 뒤에 남은 백그라운드 작업(background)은 화면에서 진행 중(running)이다 — 색인을 세울 때 한 번 접는다. */
@@ -969,9 +965,14 @@ function FollowupSheet({ objective, finish, t, language, onClose }: {
   return (
     <BottomSheet sheet={sheet} t={t} title={t("objectives.followup.title")} busy={sending} focusOnOpen
       foot={selectable ? (
-        <button type="button" data-press="r3" className="objectives-m-pill2 is-inv" disabled={sending} aria-busy={sending || undefined} onClick={() => void submit()}>
-          {t(sending ? "objectives.band.sending" : "objectives.review.complete")}
-        </button>
+        <>
+          <button type="button" className="mobile-pill-secondary" disabled={sending} onClick={sheet.close}>
+            {t("objectives.link.cancel")}
+          </button>
+          <button type="button" data-press="r3" className="mobile-pill-secondary is-inverse" disabled={sending} aria-busy={sending || undefined} onClick={() => void submit()}>
+            {t(sending ? "objectives.band.sending" : "objectives.review.complete")}
+          </button>
+        </>
       ) : null}>
       <p className="objectives-m-secnote" aria-live="polite">{selectable ? `${t("objectives.followup.pick")} · ${t("objectives.followup.count", { k: picked, n: total })}` : followupNote(objective, finish, t, total)}</p>
       <div className="objectives-m-followups">
@@ -1625,173 +1626,33 @@ function DecisionHistory({ objective, t }: { readonly objective: Objective; read
 
 interface SheetControl {
   readonly close: () => void;
-  readonly dismissImmediate: () => void;
-  readonly closing: boolean;
-  readonly dragging: boolean;
-  readonly drag: number;
-  readonly scrimOpacity: number | null;
-  readonly handle: {
-    readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-    readonly onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
-    readonly onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
-    readonly onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  };
 }
 
-/** 하단 시트의 닫기 — ×·스크림·Escape·손잡이/머리 끌어내리기가 현재 위치에서 점프 없이 닫힘 애니메이션을 거친 뒤 onClose 를 부른다. */
+/** 하단 시트의 닫기 제어 — 공통 MobileSheet가 스크림·손잡이 끌어내리기·Escape·닫힘 애니메이션을 맡는다. */
 function useBottomSheet(onClose: () => void): SheetControl {
-  const [closing, setClosing] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [drag, setDrag] = useState(0);
-  const [scrimOpacity, setScrimOpacity] = useState<number | null>(null);
-  const dragStart = useRef<{
-    pointerId: number;
-    y: number;
-    lastY: number;
-    lastTime: number;
-    velocity: number;
-    moved: boolean;
-    height: number;
-  } | null>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  useEffect(() => () => {
-    if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
-  }, []);
-  const close = useCallback(() => {
-    if (closing) return;
-    setDragging(false);
-    setDrag(0);
-    setScrimOpacity(null);
-    setClosing(true);
-    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : SHEET_CLOSE_MS;
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null;
-      onCloseRef.current();
-    }, delay);
-  }, [closing]);
-  const dismissImmediate = useCallback(() => {
-    if (closeTimerRef.current !== null) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-    onCloseRef.current();
-  }, []);
-  // 손잡이·머리에서 끌어내리기 — 임계값(거리 또는 속도)을 넘으면 현재 위치에서 곧장 100%로 이어 닫고, 미만이면 0px로 부드럽게 복귀한다.
-  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = dragStart.current;
-    dragStart.current = null;
-    if (!start || start.pointerId !== event.pointerId) return;
-    const dy = Math.max(0, event.clientY - start.y);
-    if (start.moved && (dy > SHEET_DISMISS_PX || (dy > 24 && start.velocity > SHEET_FLICK_VELOCITY))) {
-      close();
-      return;
-    }
-    setDragging(false);
-    setDrag(0);
-    setScrimOpacity(null);
-  };
-  return {
-    close,
-    dismissImmediate,
-    closing,
-    dragging,
-    drag,
-    scrimOpacity,
-    handle: {
-      onPointerDown: (event) => {
-        if (closing) return;
-        if (event.currentTarget.classList.contains("objectives-m-sheet-head")
-          && event.target instanceof Element
-          && event.target.closest("button, a, input, textarea, select") !== null) {
-          return;
-        }
-        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-        const sheetEl = event.currentTarget.closest<HTMLElement>(".objectives-m-sheet");
-        dragStart.current = {
-          pointerId: event.pointerId,
-          y: event.clientY,
-          lastY: event.clientY,
-          lastTime: performance.now(),
-          velocity: 0,
-          moved: false,
-          height: Math.max(180, sheetEl?.offsetHeight ?? 420),
-        };
-      },
-      onPointerMove: (event) => {
-        const start = dragStart.current;
-        if (!start || start.pointerId !== event.pointerId) return;
-        const dy = event.clientY - start.y;
-        if (!start.moved && Math.abs(dy) < SHEET_DRAG_SLOP_PX) return;
-        start.moved = true;
-        const now = performance.now();
-        const dt = now - start.lastTime;
-        if (dt > 0) {
-          const instant = (event.clientY - start.lastY) / dt;
-          start.velocity = start.velocity * 0.4 + instant * 0.6;
-          start.lastY = event.clientY;
-          start.lastTime = now;
-        }
-        const offset = Math.max(0, dy);
-        setDragging(true);
-        setDrag(offset);
-        setScrimOpacity(Math.max(0, Math.min(1, 1 - offset / start.height)));
-      },
-      onPointerUp,
-      onPointerCancel: onPointerUp,
-    },
-  };
+  const close = useCallback(() => { onCloseRef.current(); }, []);
+  return { close };
 }
 
 /**
- * 하단 시트 틀 — 스크림 + 손잡이 + 제목·× + 본문(스크롤) + 바닥 단추 줄. focusOnOpen 이면 열릴 때 포커스를 대화상자로 옮긴다 —
- * 키보드·보조기기로 연 사람의 포커스가 배경에 남지 않게. 입력칸에 직접 포커스를 주는 시트(메시지)는 넘기지 않는다.
+ * 하단 시트 틀 — 공통 `MobileSheet`(손잡이·가운데 제목·오른쪽 ×·스크롤 본문·발)를 그대로 쓰고,
+ * 호스트 시트 스택 밖에서 열리므로 `useMobileOverlayBack`으로 뒤로 가기를 묶는다.
  */
-function BottomSheet({ sheet, t, title, busy, focusOnOpen, children, foot }: { readonly sheet: SheetControl; readonly t: T; readonly title: string; readonly busy?: boolean; readonly focusOnOpen?: boolean; readonly children: ReactNode; readonly foot: ReactNode }) {
-  const layerId = usePopupLayerId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (focusOnOpen) dialogRef.current?.focus({ preventScroll: true }); }, [focusOnOpen]);
-  useMobileOverlayBack(!sheet.closing, sheet.close);
-  usePopupDismiss({
-    open: !sheet.closing,
-    layerId,
-    surfaceRef: dialogRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: (reason) => {
-      if (reason === "escape") sheet.close();
-      else sheet.dismissImmediate();
-    },
-  });
+function BottomSheet({ sheet, title, busy, focusOnOpen, children, foot }: { readonly sheet: SheetControl; readonly t: T; readonly title: string; readonly busy?: boolean; readonly focusOnOpen?: boolean; readonly children: ReactNode; readonly foot: ReactNode }) {
+  useMobileOverlayBack(true, sheet.close);
   return (
-    <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className={`objectives-m-sheet-layer${sheet.closing ? " is-closing" : ""}`}>
-        <div
-          className="objectives-m-scrim"
-          style={sheet.dragging && sheet.scrimOpacity !== null ? { opacity: sheet.scrimOpacity, transition: "none", animation: "none" } : undefined}
-          onClick={sheet.close}
-        />
-        <div
-          ref={dialogRef}
-          tabIndex={focusOnOpen ? -1 : undefined}
-          className={`objectives-m-sheet${sheet.dragging ? " is-dragging" : ""}`}
-          role="dialog"
-          aria-modal="true"
-          aria-label={title}
-          aria-busy={busy || undefined}
-          style={sheet.dragging ? { transform: `translateY(${sheet.drag}px)` } : undefined}
-        >
-          <div className="objectives-m-sheet-handle" {...sheet.handle}><i /></div>
-          <div className="objectives-m-sheet-head" {...sheet.handle}>
-            <h2>{title}</h2>
-            <button type="button" data-press="r1" className="objectives-m-sheet-x" aria-label={t("objectives.detail.close")} onClick={sheet.close}><CloseIcon /></button>
-          </div>
-          <div className="objectives-m-sheet-body">{children}</div>
-          <div className="objectives-m-sheet-ft">{foot}</div>
-        </div>
-      </div>
-    </PopupPortal>
+    <MobileSheet
+      title={title}
+      className="objectives-m-sheet-host"
+      focusInputOnTouch={!focusOnOpen}
+      dismissible={!busy}
+      onClose={sheet.close}
+      footer={foot}
+    >
+      {children}
+    </MobileSheet>
   );
 }
 
@@ -1832,11 +1693,16 @@ function ExtendSheet({ t, objectiveId, language, say, draft, onDraftChange, onCl
     } finally { setSending(false); }
   };
   return (
-    <BottomSheet sheet={sheet} t={t} title={t("objectives.extend.action")}
+    <BottomSheet sheet={sheet} t={t} title={t("objectives.extend.action")} busy={sending}
       foot={(
-        <button type="button" data-press="r3" className="objectives-m-pill2 is-inv" disabled={sending || !text.trim()} onClick={() => void send()}>
-          {t(sending ? "objectives.decision.sending" : "objectives.extend.action")}
-        </button>
+        <>
+          <button type="button" className="mobile-pill-secondary" disabled={sending} onClick={sheet.close}>
+            {t("objectives.link.cancel")}
+          </button>
+          <button type="button" data-press="r3" className="mobile-pill-secondary is-inverse" disabled={sending || !text.trim()} onClick={() => void send()}>
+            {t(sending ? "objectives.decision.sending" : "objectives.extend.action")}
+          </button>
+        </>
       )}>
       <textarea
         ref={fieldRef}
