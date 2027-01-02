@@ -9,7 +9,7 @@ const ease = "cubic-bezier(.22,.76,.26,1)";
 function bounds(panel: HTMLElement) {
   return {
     frame: panel.getBoundingClientRect(),
-    crate: panel.querySelector(".the-world-supply-art")!.getBoundingClientRect(),
+    crate: panel.querySelector(".twk-books-sup-art")!.getBoundingClientRect(),
   };
 }
 
@@ -21,7 +21,7 @@ const centerY = (box: DOMRect) => box.y + box.height / 2;
 function reveal(panel: HTMLElement, from: Bounds) {
   // Measure the final layout once. The list itself owns the pictures throughout the flight.
   const { frame, crate } = bounds(panel);
-  const icons = [...panel.querySelectorAll(".the-world-supply-list li > :first-child")];
+  const icons = [...panel.querySelectorAll(".twk-books-loot-art")];
   const count = Math.min(icons.length, 4);
   const featured = Array.from({ length: count }, (_, i) => {
     const icon = icons[Math.round(i * (icons.length - 1) / Math.max(1, count - 1))]!;
@@ -42,8 +42,8 @@ function reveal(panel: HTMLElement, from: Bounds) {
   const y = Math.max(0, (frame.height - from.frame.height) / 2);
   if (x || y) {
     animate(panel, [
-      { clipPath: `inset(${y}px ${x}px round var(--world-radius-sheet))`, easing: ease },
-      { clipPath: "inset(0px 0px round var(--world-radius-sheet))" },
+      { clipPath: `inset(${y}px ${x}px round var(--twk-r3))`, easing: ease },
+      { clipPath: "inset(0px 0px round var(--twk-r3))" },
     ], UNFOLD_AT, 350);
     for (const bar of panel.querySelectorAll("header, footer")) {
       animate(bar, [
@@ -58,7 +58,7 @@ function reveal(panel: HTMLElement, from: Bounds) {
   const restY = Math.min(originY + 48, frame.bottom - y - 74 - from.crate.height / 2);
   const at = (cy: number, scale: number) =>
     `translate(${originX - centerX(crate)}px, ${cy - centerY(crate)}px) scale(${scale * from.crate.width / crate.width})`;
-  animate(panel.querySelector(".the-world-supply-art")!, [
+  animate(panel.querySelector(".twk-books-sup-art")!, [
     { transform: at(originY + 6, .96), easing: ease },
     { transform: at(originY - 8, 1.1), offset: .1, easing: "ease-in-out" },
     { transform: at(restY, 1), offset: .35 },

@@ -1,18 +1,3 @@
-.the-world-stamp-book.has-props .the-world-stamp-tabs {
-  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
-}
-.the-world-stamp-book.has-props .the-world-stamp-tab {
-  padding-inline: 4px;
-  height: auto;
-  min-height: 32px;
-}
-.the-world-stamp-book.is-collection {
-  width: 932px;
-  height: min(652px, 100%);
-}
-.the-world-stamp-book.has-props {
-  container: voyage-book / inline-size;
-}
 .the-world-collection {
   display: grid;
   grid-template-columns: 170px minmax(0, 1fr) 252px;
@@ -269,7 +254,6 @@
   .the-world-collection-sets button { flex: 1 0 max-content; padding: 6px 10px; gap: 3px; }
 }
 @container voyage-book (max-width: 610px) {
-  .the-world-stamp-book.has-props .the-world-stamp-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .the-world-collection { display: block; }
   .the-world-collection-page { margin-bottom: 12px; }
   .the-world-collection-detail > .the-world-prop-art { width: 80px; }
@@ -515,68 +499,3 @@
   .the-world-bag-list strong { gap: 5px; }
   .the-world-collection[data-workshop=true] .the-world-collection-page { max-height: 230px; }
 }
-
-.the-world-play-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 266px), 1fr));
-  gap: var(--space-2);
-}
-.the-world-play-list button {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-divider, var(--surface-rim));
-  background: transparent;
-  color: var(--world-hud-ink-muted, var(--text-secondary));
-  font: var(--weight-medium) var(--t-sm)/1.5 var(--font-ui);
-  cursor: pointer;
-}
-.the-world-play-list strong {
-  color: var(--world-hud-ink-strong, var(--text-primary));
-  margin-inline-end: auto;
-}
-.the-world-play-list button:is(:hover, :focus-visible) {
-  background: var(--world-read-chip-hover, var(--wash-hover));
-}
-
-.the-world-sailings header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  font: var(--weight-medium) var(--t-sm)/1.5 var(--font-ui);
-  color: var(--world-hud-ink-muted, var(--text-secondary));
-}
-.the-world-sailings header strong {
-  color: var(--world-hud-ink-strong, var(--text-primary));
-  font-size: var(--t-md);
-}
-.the-world-sailings header span { margin-inline-end: auto; }
-.the-world-sailings > div {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-  gap: var(--space-2);
-}
-.the-world-sailings button {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  text-align: start;
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--world-read-border-subtle, var(--hairline));
-  border-radius: var(--radius-lg);
-  background: linear-gradient(130deg, color-mix(in oklab, var(--sailing-ink) 18%, transparent), var(--world-read-card, var(--surface-glass)));
-  color: var(--world-hud-ink-strong, var(--text-primary));
-  font: var(--weight-medium) var(--t-sm)/1.4 var(--font-ui);
-  cursor: pointer;
-  --sailing-ink: var(--world-ink-cerulean, var(--aurora));
-}
-.the-world-sailings button:nth-child(2) { --sailing-ink: var(--world-ink-teal, var(--positive)); }
-.the-world-sailings button:nth-child(3) { --sailing-ink: var(--world-ink-amber, var(--warn)); }
-.the-world-sailings button > :first-child { grid-row: span 2; }
-.the-world-sailings button span { color: var(--world-hud-ink-muted, var(--text-secondary)); }
-.the-world-sailings button:is(:hover, :focus-visible) { background: var(--world-read-chip-hover, var(--wash-hover)); }

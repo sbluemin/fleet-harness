@@ -1,4 +1,5 @@
 import type { FishingRegion } from "../../shared/world-fish-catalog.js";
+import { BROOK_BRIDGES } from "./brook-geometry.js";
 import { REGION_PLACEMENTS, WORLD_WATER_Y } from "./regions/region-layout.js";
 import { local, WATER } from "./regions/wetland/marsh-layout.js";
 import { ALPINE_TARN } from "./regions/alpine/alpine-terrain.js";
@@ -46,6 +47,18 @@ export const FISHING_SPOTS: readonly FishingSpot[] = [
     waterX: pier.x - 19, waterZ: pier.z + 7, waterY: WORLD_WATER_Y,
   },
 ];
+
+/** 도감에서 「낚시하러 가기」로 내려앉는 자리. */
+export type FishingTrip = Omit<FishingSpot, "id" | "waterY">;
+
+// The brook has no fixed cast point, so land on the road at the bridge head, where casting is always in reach.
+const bridge = BROOK_BRIDGES.find((entry) => entry.id === "west-central")!;
+export const BROOK_FISHING_SPOT: FishingTrip = {
+  ko: "초원 시냇가", en: "Meadow brook",
+  x: bridge.x - Math.sin(bridge.yaw) * (bridge.halfSpan + 0.45),
+  z: bridge.z - Math.cos(bridge.yaw) * (bridge.halfSpan + 0.45),
+  waterX: bridge.x + 4, waterZ: bridge.z,
+};
 
 export function fishingSpotAt(x: number, z: number): FishingSpot | undefined {
   for (const spot of FISHING_SPOTS) {
