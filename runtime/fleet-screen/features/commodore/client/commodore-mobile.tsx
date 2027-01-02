@@ -97,11 +97,9 @@ const TargetIcon = () => <Icon><circle cx="12" cy="12" r="8.5" /><circle cx="12"
 const ChartIcon = () => <Icon><path d="M4 4v16h16" /><path d="M8 15l3-4 3 2 5-6" /></Icon>;
 const PoolIcon = () => <Icon><path d="M4.5 10h15M6.5 10l1.2 8.5h8.6L17.5 10M8.5 10 12 4.5 15.5 10" /></Icon>;
 /* 세부 구역 행 · ⋮ 메뉴 — 같은 문법. 연필·톱니·더하기·Theater 는 호스트 폰 아이콘과 같은 경로, 책갈피는 기억 탭의 빈 화면 아이콘이다. */
-const LogIcon = () => <Icon><path d="M5 6h14M5 10h14M5 14h10M5 18h7" /></Icon>;
 const InfoIcon = () => <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.8v.01" /></Icon>;
 const GearIcon = () => <Icon><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8" /></Icon>;
 const TrashIcon = () => <Icon><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></Icon>;
-const TheaterIcon = () => <Icon><path d="M5 5h14M4 9h16v10H4z" /></Icon>;
 const ChevronIcon = () => <Icon size={16}><path d="m9 5 7 7-7 7" /></Icon>;
 
 /* ── 화면 ─────────────────────────────────────────────────────────────── */
@@ -312,20 +310,21 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
       return;
     }
     if (section === null) {
-      // 세부의 막대는 둥근 ‹ · ⋮ 뿐이다 — 이름은 본문의 큰 머리가 말한다. ⋮ 는 데스크톱 사이드바 사령관 메뉴의 Theater 추가를 옮긴 것이다.
+      // 세부의 막대는 둥근 ‹ · ⋮ 뿐이다 — 이름은 본문의 큰 머리가 말한다.
       bar.set({
         title: "",
         round: true,
         depth: depthBase + 1,
         onBack: () => setPanel(false),
-        menu: {
-          label: t("commodore.mobile.more"),
-          caption: title,
-          items: [
-            { id: "theaters", label: t("commodore.mobile.theaters"), icon: <TheaterIcon />, run: () => setSection("settings") },
-            ...(actions && commodoreId ? [{ id: "delete", label: t("commodore.mobile.delete"), icon: <TrashIcon />, destructive: true, disabled: !online, run: () => actions.delete(commodoreId) }] : []),
-          ],
-        },
+        ...(actions && commodoreId ? {
+          menu: {
+            label: t("commodore.mobile.more"),
+            caption: title,
+            items: [
+              { id: "delete", label: t("commodore.mobile.delete"), icon: <TrashIcon />, destructive: true, disabled: !online, run: () => actions.delete(commodoreId) },
+            ],
+          },
+        } : {}),
       });
       return;
     }
@@ -458,13 +457,6 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
 }) {
   const board = useObjectiveTheater(commodoreId);
   const memory = useCommodoreMemory(commodoreId);
-  const commodore = useCommodoreList().find((item) => item.commodoreId === commodoreId) ?? null;
-  const theaters = commodore?.theaters ?? [];
-  const theatersValue: ProfileValue = theaters.length === 1
-    ? { text: theaters[0]!.label }
-    : theaters.length > 1
-      ? { text: t("commodore.mobile.count", { n: theaters.length }) }
-      : null;
   const objectives = board.objectives.filter(isLive);
   const status = view && !view.boardReady ? t("commodore.failed.boardUnavailable") : commodorePillStatus(t, view);
   // 지휘관 세션 — 그 화면 머리의 「확인 필요 N」과 같은 수(호스트의 확인 필요 요약)가 먼저, 없으면 진행 중인 목표 수.
@@ -476,11 +468,6 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
     : objectives.length > 0 ? { text: t("commodore.mobile.count", { n: objectives.length }) }
     : null;
   const run = view?.run;
-  const logValue: ProfileValue = !run ? null
-    : run.phase === "turn" ? { text: t("commodore.meta.turn") }
-    : run.phase === "error" ? { text: t("commodore.meta.error"), tone: "danger" }
-    : run.phase === "retrying" && run.nextWakeAt ? { text: t("commodore.meta.retrying", { time: clockTime(run.nextWakeAt) }) }
-    : run.totals.actions > 0 ? { text: t("commodore.meta.handled", { n: run.totals.actions }) } : null;
   const memoryValue: ProfileValue = memory.loaded && memory.entries.length > 0 ? { text: t("commodore.mobile.count", { n: memory.entries.length }) } : null;
   // 설정 화면의 모델 줄과 같은 이름으로 말한다 — 저장된 모델 id는 보이지 않는다.
   const roster = useCommodoreRoster("agent");
@@ -501,8 +488,6 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
         <div className="objectives-cm-card">
           <ProfileRow dataSection="map" icon={<CommodoreMapGlyph size={20} />} label={t("commodore.edge.network")} value={null} onPress={onOpenMap} />
           {sessions ? <ProfileRow dataSection="sessions" icon={<TargetIcon />} label={t("commodore.tabs.sessions")} value={sessionsValue} onPress={() => onOpen("sessions")} /> : null}
-          <ProfileRow dataSection="theaters" icon={<TheaterIcon />} label={t("commodore.mobile.theaters")} value={theatersValue} onPress={() => onOpen("settings")} />
-          <ProfileRow dataSection="log" icon={<LogIcon />} label={t("commodore.tabs.conversation")} value={logValue} onPress={() => onOpen("log")} />
           <ProfileRow dataSection="routines" icon={<ClockIcon />} label={t("commodore.tabs.routines")} value={routinesValue} onPress={() => onOpen("routines")} />
         </div>
         <div className="objectives-cm-card">
