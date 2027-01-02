@@ -226,63 +226,6 @@
   margin: 0 12px 6px;
   padding: 11px 13px 9px;
 }
-:root[data-view-mode="mobile"] .mobile-home-theater-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  max-width: 180px;
-  min-height: 36px;
-  padding: 0 12px;
-  color: var(--m-text-nav);
-  font: inherit;
-  font-size: var(--m-fs-caption);
-  font-weight: var(--weight-medium);
-  background: var(--m-surface);
-  border: 1px solid var(--m-hairline);
-  border-radius: var(--radius-pill);
-  --pr-r: var(--radius-pill);
-}
-:root[data-view-mode="mobile"] .mobile-home-theater-chip > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-:root[data-view-mode="mobile"] .mobile-home-theater-chip svg {
-  flex: none;
-  color: var(--m-text-muted);
-}
-:root[data-view-mode="mobile"] .mobile-home-theater-chip.is-missing {
-  color: var(--m-text-faint);
-  border-style: dashed;
-}
-:root[data-view-mode="mobile"] .mobile-home-theater-chip[aria-pressed="true"] {
-  color: var(--m-on-inverse);
-  background: var(--m-inverse);
-  border-color: var(--m-inverse);
-}
-:root[data-view-mode="mobile"] .mobile-home-theater-chip[aria-pressed="true"] svg {
-  color: var(--m-on-inverse);
-}
-:root[data-view-mode="mobile"] .mobile-home-theater-add {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  min-height: 36px;
-  padding: 0 11px;
-  color: var(--m-text-muted);
-  font: inherit;
-  font-size: var(--m-fs-caption);
-  font-weight: var(--weight-medium);
-  background: transparent;
-  border: 1px dashed var(--m-hairline-strong);
-  border-radius: var(--radius-pill);
-  white-space: nowrap;
-  --pr-r: var(--radius-pill);
-}
 :root[data-view-mode="mobile"] .mobile-home-objectives {
   display: flex;
   flex-direction: column;
@@ -343,42 +286,6 @@
   color: var(--m-text-faint);
   font-size: var(--m-fs-small);
   font-variant-numeric: tabular-nums;
-}
-
-/* ── 사령관 「지휘관 세션」 상단의 시어터 탐색·추가 띠 ── */
-:root[data-view-mode="mobile"] .mobile-home-sessions-theaters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 16px 12px;
-  border-bottom: 1px solid var(--m-hairline);
-}
-:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-title {
-  color: var(--m-text-muted);
-  font-size: var(--m-fs-caption);
-  font-weight: var(--weight-medium);
-}
-:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-chips {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-chips::-webkit-scrollbar {
-  display: none;
-}
-:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-empty {
-  margin: 0;
-  color: var(--m-text-faint);
-  font-size: var(--m-fs-caption);
-  line-height: 1.4;
 }
 
 /* ── 폴더 선택 시트 보강 ── */

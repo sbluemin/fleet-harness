@@ -7301,6 +7301,17 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 @media (pointer: coarse) {
   .fc-composer-attachment__remove::before { content: ""; position: absolute; inset: -10px; }
 }
+:root[data-view-mode="mobile"] .fc-composer-attachment__remove {
+  width: 24px;
+  height: 24px;
+  top: -8px;
+  right: -8px;
+}
+:root[data-view-mode="mobile"] .fc-composer-attachment__remove::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
 
 /* 붙인 인용 — 첨부 줄과 같은 자리의 글 칩(Quiet Line). 면을 겹치지 않고 헤어라인 하나로 선다. 인용은 따옴표와 흐린 글자로만
    표시하고 세로 띠를 두지 않는다. brass 는 초점·hover 에만, 질문 표식만 aurora(상태가 아니라 종류) 대신 중립 잉크로 둔다. */
@@ -7593,6 +7604,31 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   .fc-composer-editor__tool svg.is-caret { width: 7px; height: 7px; }
   .fc-composer-editor__sep { margin: 0 2px; }
 }
+/* 모바일 이미지 편집 — 도구 누름 칸을 44px로 확보하고 상단 ‹ 와 겹치는 닫기 단추를 숨긴다. */
+:root[data-view-mode="mobile"] .fc-composer-editor__tools {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  padding: 4px 6px;
+  border-radius: var(--radius-lg);
+}
+:root[data-view-mode="mobile"] .fc-composer-editor__tool {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+}
+:root[data-view-mode="mobile"] .fc-composer-editor__tool svg { width: 18px; height: 18px; }
+:root[data-view-mode="mobile"] .fc-composer-editor__tool svg.is-caret { width: 8px; height: 8px; }
+:root[data-view-mode="mobile"] .fc-composer-editor__tool.is-save,
+:root[data-view-mode="mobile"] .fc-composer-editor__tool.is-text {
+  width: auto;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 14px;
+}
+:root[data-view-mode="mobile"] .fc-composer-editor__tool.is-exit { display: none; }
 .fc-composer-editor__sep { width: 1px; height: 20px; margin: 0 4px; background: var(--surface-rim-strong); }
 .fc-composer-editor__swatch {
   width: 12px;

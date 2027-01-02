@@ -1,4 +1,5 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
+import { openObjectiveOnPhone } from "../../../../../features/objectives/client/objectives-state.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { restoreObjectiveCluster } from "../../../../../features/execution/client/objective-records.js";
@@ -18,8 +19,8 @@ import { pushBackLayer } from "./mobile-back.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { useEachMachine } from "./mobile-fleet.js";
 import { MobileIcon } from "./mobile-icons.js";
+import { openMobileHome } from "./mobile-shortcut-sheet.js";
 import {
-  consumeMobileReturnDestination,
   getMobileDestination,
   setMobileDestination,
   setMobileReturnDestination,
@@ -72,10 +73,28 @@ export function useArchiveRestore() {
   return { busy, restored, restore };
 }
 
-/** 보관한 Objective 행들 — 끝난 얼굴의 아바타, 제목, 「Theater · 언제 보관」, 복원 알약. */
-export function ArchiveRows({ entries, restore, busy }: { readonly entries: readonly FleetRow<ArchiveEntry>[]; readonly restore: (id: string, server: ServerStore) => Promise<void>; readonly busy: string | null }) {
+/** 보관한 Objective 행들 — 누르면 복원 없이 읽기 전용 목표 화면을 열고, 오른쪽 알약으로 복원한다. */
+export function ArchiveRows({
+  entries,
+  restore,
+  busy,
+  onOpen,
+}: {
+  readonly entries: readonly FleetRow<ArchiveEntry>[];
+  readonly restore: (id: string, server: ServerStore) => Promise<void>;
+  readonly busy: string | null;
+  readonly onOpen?: (entry: ArchiveEntry, server: ServerStore) => void;
+}) {
   const t = useT();
   const locale = useConsoleLocale();
+  const openArchived = (entry: ArchiveEntry, server: ServerStore) => {
+    if (onOpen) {
+      onOpen(entry, server);
+      return;
+    }
+    setMobileReturnDestination(getMobileDestination());
+    openObjectiveOnPhone(entry.objectiveRecord.id, entry.objectiveRecord.theaterId, server);
+  };
   return (
     <div className="mobile-group">
       {entries.map(({ server, item: entry }) => {
@@ -86,11 +105,22 @@ export function ArchiveRows({ entries, restore, busy }: { readonly entries: read
         );
         return (
           <MachineScope key={entry.objectiveRecord.id} machine={server}>
-            <div className="mobile-group-row is-two">
-              <ObjectiveStatusIcon objectiveRecord={entry.objectiveRecord} status="ended" archived size={28} decorative />
-              <span className="mobile-group-row-copy"><SwarmGlyph referenceId={entry.objectiveRecord.id} />{entry.objectiveRecord.title}<small>{[theaterLabel, entry.archivedAt ? t("mobile.archive.when", { time: formatRelativeTime(entry.archivedAt, locale) }) : null].filter(Boolean).join(" · ")} <MachineChip server={server} /></small></span>
+            <div className="mobile-group-row is-two mobile-archive-row">
+              <button
+                type="button"
+                data-press="r1"
+                className="mobile-archive-row-main"
+                onClick={() => openArchived(entry, server)}
+              >
+                <ObjectiveStatusIcon objectiveRecord={entry.objectiveRecord} status="ended" archived size={28} decorative />
+                <span className="mobile-group-row-copy"><SwarmGlyph referenceId={entry.objectiveRecord.id} />{entry.objectiveRecord.title}<small>{[theaterLabel, entry.archivedAt ? t("mobile.archive.when", { time: formatRelativeTime(entry.archivedAt, locale) }) : null].filter(Boolean).join(" · ")} <MachineChip server={server} /></small></span>
+              </button>
               <button type="button" data-press="r1" className="mobile-pill-secondary mobile-archive-restore" disabled={busy !== null} onClick={() => void restore(entry.objectiveRecord.id, server)}>
-                <MobileIcon name="copy" size={16} />{t("mobile.archive.restore")}
+                <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M9 14 4 9l5-5" />
+                  <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                </svg>
+                {t("mobile.archive.restore")}
               </button>
             </div>
           </MachineScope>
@@ -116,8 +146,10 @@ export function MobileArchiveScreen({
   const { busy, restored, restore } = useArchiveRestore();
 
   const handleBack = () => {
-    const returnTo = consumeMobileReturnDestination();
-    setMobileDestination(returnTo ?? { kind: "home" });
+    const current = getMobileDestination();
+    const from = current.kind === "archive" ? current.from : undefined;
+    if (from) setMobileDestination(from);
+    else openMobileHome();
   };
   const backRef = useRef(handleBack);
   backRef.current = handleBack;
@@ -128,14 +160,14 @@ export function MobileArchiveScreen({
     leading: embedded ? "menu" : "back",
     round: true,
     ...(embedded ? {} : { onBack: handleBack }),
-    actions: [{ id: "search", icon: <MobileIcon name="search" />, label: t("mobile.archive.search"), run: () => (onOpenSearch ? onOpenSearch() : setMobileDestination({ kind: "search", scope: "archive" })) }],
+    actions: [{
+      id: "search",
+      icon: <MobileIcon name="search" />,
+      label: t("mobile.archive.search"),
+      run: () => (onOpenSearch ? onOpenSearch() : setMobileDestination({ kind: "search", scope: "archive", from: getMobileDestination() })),
+    }],
   });
   useEffect(() => (embedded ? undefined : pushBackLayer(() => backRef.current())), [embedded]);
-  useEffect(() => () => {
-    if (embedded) return;
-    const next = getMobileDestination();
-    if (next.kind !== "archive" && !(next.kind === "search" && next.scope === "archive")) setMobileReturnDestination(null);
-  }, [embedded]);
 
   const entries = archive.entries.filter(({ item }) => !restored.has(item.objectiveRecord.id));
   return (

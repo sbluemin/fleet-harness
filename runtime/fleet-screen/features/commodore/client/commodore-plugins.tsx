@@ -2088,6 +2088,7 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
       const generation = opGenRef.current;
       setRefreshError(null);
       void refresh().catch((reason) => { if (isCurrentOp(generation)) setRefreshError(codeOf(reason)); });
+      if (phone) { void loadPluginCatalog(true, machine); void loadGlobalPlugins(machine); }
     }}>{t("commodore.marketplaces.updateAll")}</button> : filters;
 
   const searchLabel = marketTab ? t("commodore.marketplaces.search") : installedTab ? t("commodore.plugins.stage.searchInstalled") : null;
@@ -2136,9 +2137,11 @@ function MachinePlugins({ tab, setTab, scrollRef }: {
             </button>
           ) : null}
         </div>
-        <button type="button" className="commodore-stage-icon" aria-label={t("commodore.plugins.stage.reload")} title={t("commodore.plugins.stage.reload")} onClick={() => { void loadPluginCatalog(true, machine); void loadGlobalPlugins(machine); }}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 0 4M13 2v4H9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-        </button>
+        {!(phone && marketTab) ? (
+          <button type="button" className="commodore-stage-icon" aria-label={t("commodore.plugins.stage.reload")} title={t("commodore.plugins.stage.reload")} onClick={() => { void loadPluginCatalog(true, machine); void loadGlobalPlugins(machine); }}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 0 4M13 2v4H9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+          </button>
+        ) : null}
         {marketTab ? (
           <button type="button" className="fc-btn fc-btn--primary" onClick={() => {
             if (adding) { scrollRef.current?.querySelector<HTMLInputElement>(".commodore-marketplaces-add input")?.focus(); return; }

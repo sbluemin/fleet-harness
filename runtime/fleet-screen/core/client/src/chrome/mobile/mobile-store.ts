@@ -30,12 +30,12 @@ export type MobileDestination =
   | { readonly kind: "admiral" }
   | { readonly kind: "taskforce"; readonly id: string; readonly showMembers?: boolean }
   | { readonly kind: "info"; readonly tab?: string; readonly returnTo?: MobileDestination }
-  | { readonly kind: "attention" }
-  | { readonly kind: "command-board"; readonly commodoreId?: string }
-  | { readonly kind: "archive" }
-  | { readonly kind: "search"; readonly scope?: "archive" }
+  | { readonly kind: "attention"; readonly from?: MobileDestination }
+  | { readonly kind: "command-board"; readonly commodoreId?: string; readonly from?: MobileDestination }
+  | { readonly kind: "archive"; readonly from?: MobileDestination }
+  | { readonly kind: "search"; readonly scope?: "archive"; readonly from?: MobileDestination }
   | { readonly kind: "plugins" }
-  | { readonly kind: "plugin"; readonly entryId: string; readonly fromTaskforce?: string; readonly params?: Readonly<Record<string, string>> };
+  | { readonly kind: "plugin"; readonly entryId: string; readonly fromTaskforce?: string; readonly fromAdmiral?: boolean; readonly params?: Readonly<Record<string, string>> };
 
 interface MobileNavBucket {
   destination: MobileDestination;
@@ -199,13 +199,26 @@ export function getMobileDestination(): MobileDestination {
 
 /** 사령관/지휘관 목록에서 연 Objective이 뒤로갈 때 돌아갈 문맥. 홈에서 직접 열면 비워 홈으로 돌아간다. */
 export function setMobileReturnDestination(next: MobileDestination | null): void {
-  getBucket().returnDestination = next;
+  const bucket = getBucket();
+  if (bucket.returnDestination === next) return;
+  bucket.returnDestination = next;
+  emit();
+}
+
+export function peekMobileReturnDestination(): MobileDestination | null {
+  return getBucket().returnDestination;
+}
+
+export function useMobileReturnDestination(): MobileDestination | null {
+  return useSyncExternalStore(subscribe, () => getBucket().returnDestination);
 }
 
 export function consumeMobileReturnDestination(): MobileDestination | null {
   const bucket = getBucket();
   const value = bucket.returnDestination;
+  if (value === null) return null;
   bucket.returnDestination = null;
+  emit();
   return value;
 }
 
@@ -221,25 +234,28 @@ export function consumeMobileSettingsReturn(): string | null {
   return value;
 }
 
-/** 멤버 명단에서 연 개인 대화에만 붙는 일시적인 복귀 주소다. URL에는 싣지 않는다. */
+/** 멤버 명단·제독 대화에서 연 개인 대화에만 붙는 일시적인 복귀 주소다. URL에는 싣지 않는다. */
 export function taskforceMemberReturn(destination: MobileDestination): MobileDestination | null {
-  return destination.kind === "plugin" && destination.entryId === "commodore" && destination.fromTaskforce
-    ? { kind: "taskforce", id: destination.fromTaskforce, showMembers: true }
-    : null;
+  if (destination.kind !== "plugin" || destination.entryId !== "commodore") return null;
+  if (destination.fromTaskforce) return { kind: "taskforce", id: destination.fromTaskforce, showMembers: true };
+  if (destination.fromAdmiral) return { kind: "admiral" };
+  return null;
 }
 
 export function setMobileDestination(next: MobileDestination): void {
   const bucket = getBucket();
   const destination = bucket.destination;
-  // 같은 사령관의 페인이 params를 정리해도 명단 복귀 주소는 보존한다.
-  if (destination.kind === "plugin" && destination.fromTaskforce && next.kind === "plugin"
-    && next.entryId === "commodore" && next.params?.commodoreId === destination.params?.commodoreId && !next.fromTaskforce) {
-    next = { ...next, fromTaskforce: destination.fromTaskforce };
+  // 같은 사령관의 페인이 params를 정리해도 복귀 주소는 보존한다.
+  if (destination.kind === "plugin" && next.kind === "plugin"
+    && next.entryId === "commodore" && next.params?.commodoreId === destination.params?.commodoreId) {
+    if (destination.fromTaskforce && !next.fromTaskforce) next = { ...next, fromTaskforce: destination.fromTaskforce };
+    if (destination.fromAdmiral && !next.fromAdmiral) next = { ...next, fromAdmiral: destination.fromAdmiral };
   }
   if (destination.kind === next.kind && (destination as { entryId?: string }).entryId === (next as { entryId?: string }).entryId && (destination as { scope?: string }).scope === (next as { scope?: string }).scope
     && (destination as { tab?: string }).tab === (next as { tab?: string }).tab
     && (destination as { commodoreId?: string }).commodoreId === (next as { commodoreId?: string }).commodoreId
     && (destination as { id?: string }).id === (next as { id?: string }).id
+    && (destination as { from?: MobileDestination }).from === (next as { from?: MobileDestination }).from
     && paramsSuffix((destination as { params?: Readonly<Record<string, string>> }).params) === paramsSuffix((next as { params?: Readonly<Record<string, string>> }).params)) { writeDestinationToUrl(next); return; }
   if (next.kind === "info") {
     // 방에서 상세로 직행한 경우에만 복귀 주소를 정보 화면에 옮긴다. 탭 이동에는 유지하고, 원장 선택 등으로 나가면 함께 버린다.
@@ -354,6 +370,8 @@ export interface MobileBarState {
   readonly leading: "back" | "menu";
   readonly onBack?: () => void;
   readonly hidden?: boolean;
+  /** 막대를 숨긴 화면이 연결·상태 띠를 자기 머리 아래에 그린다(`MobileBandsContext`). */
+  readonly ownBands?: boolean;
   readonly round?: boolean;
   readonly surface?: "glass";
   readonly actions?: readonly MobileBarAction[];
@@ -377,7 +395,7 @@ export function useMobileBarMachine(): ServerStore | null {
 
 function barSignature(state: MobileBarState): string {
   return JSON.stringify({
-    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, prl: state.portrait?.label, pru: state.portrait?.unread === true, prcl: state.portrait?.compactLandscape === true, t: state.title, mode: state.objectiveMode, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true, sf: state.surface ?? null,
+    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, prl: state.portrait?.label, pru: state.portrait?.unread === true, prcl: state.portrait?.compactLandscape === true, t: state.title, mode: state.objectiveMode, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, ob: state.ownBands === true, r: state.round === true, sf: state.surface ?? null,
     a: state.actions?.map((action) => [action.id, action.label, action.pressed]),
     m: state.menu ? [state.menu.label, state.menu.caption, state.menu.items.map((item) => [item.id, item.label, item.destructive, item.disabled, item.checked])] : null,
   });

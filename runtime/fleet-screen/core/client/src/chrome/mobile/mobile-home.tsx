@@ -29,7 +29,7 @@ import { MachineChip } from "../components/machine-chip.js";
 import { useFleetName, useFleets } from "../../runtime/fleets.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
-import { useClaimMobileBar } from "./mobile-bar-context.js";
+import { MobileBandsContext, useClaimMobileBar } from "./mobile-bar-context.js";
 import { conversationStateWord, useConversationTime } from "./mobile-conversation-row.js";
 import { attentionMovesFirst, entryIconOf, type MobileAttentionRow } from "./mobile-destinations.js";
 import { useFleetClusterIndexes, useFleetCommodores, useFleetCommodoresLoaded, useFleetConsoleStates, useMachineOff } from "./mobile-fleet.js";
@@ -186,7 +186,9 @@ export const MobileHome = memo(function MobileHome() {
 
   const time = useConversationTime();
   // 이 화면이 자기 머리를 그린다 — 호스트 상단 막대는 숨긴다.
-  useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true });
+  useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true, ownBands: true });
+
+  const bands = useContext(MobileBandsContext);
 
   const { fleets, current: fleet } = useFleets();
   const commodoreCount = commodores.length;
@@ -334,6 +336,7 @@ export const MobileHome = memo(function MobileHome() {
             <MobileIcon name="menu" />
             {updateReady ? <span className="mobile-update-dot" aria-hidden="true" /> : null}
           </button>
+          {bands}
         </header>
         <div className="mobile-conv-scroll mobile-home-split-scroll">
           <div className="mobile-home-split-inner">
@@ -470,7 +473,7 @@ export const MobileHome = memo(function MobileHome() {
                       className="mobile-conv-row mobile-home-split-recent-row is-taskforce"
                       onClick={() => openTaskforce(item.taskforce.id)}
                     >
-                      <span className="mobile-conv-row-av"><TaskforceStack members={item.taskforce.members} /></span>
+                      <span className="mobile-conv-row-av"><TaskforceStack members={item.taskforce.members} size={44} /></span>
                       <span className="mobile-conv-row-copy">
                         <span className="mobile-conv-row-top">
                           <span className="mobile-conv-row-title">{item.taskforce.name}</span>
@@ -516,6 +519,7 @@ export const MobileHome = memo(function MobileHome() {
         >
           <MobileIcon name="plus" />
         </button>
+        {bands}
       </header>
       <div className="mobile-conv-scroll">
         <section className="mobile-home-stage" aria-label={selectedCommodoreName ?? homeTitle}>
@@ -547,7 +551,7 @@ export const MobileHome = memo(function MobileHome() {
             <div className="mobile-home-attention-head">
               <span className="mobile-home-attention-title">
                 <span className="mobile-home-attention-dot" aria-hidden="true" />
-                {t("mobile.home.attention")} {attentionRows.length}
+                {t("mobile.home.attention")}
               </span>
               {attentionRows.length > HOME_ATTENTION_LIMIT + 1 ? (
                 <button type="button" data-press="r1" className="mobile-home-attention-all" onClick={() => setMobileDestination({ kind: "attention" })}>{t("mobile.home.attentionAll")}</button>
@@ -626,7 +630,7 @@ const HomeTaskforceRow = memo(function HomeTaskforceRow({ taskforce, time }: {
   const t = useT();
   return (
     <button type="button" data-press="r1" className="mobile-conv-row is-taskforce" data-taskforce-id={taskforce.id} onClick={() => openTaskforce(taskforce.id)}>
-      <span className="mobile-conv-row-av"><TaskforceStack members={taskforce.members} /></span>
+      <span className="mobile-conv-row-av"><TaskforceStack members={taskforce.members} size={48} /></span>
       <span className="mobile-conv-row-copy">
         <span className="mobile-conv-row-top">
           <span className="mobile-conv-row-title">{taskforce.name}</span>

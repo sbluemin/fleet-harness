@@ -18,7 +18,7 @@ import { MobileIcon } from "./mobile-icons.js";
 import { openBoardObjective } from "./mobile-consoles.js";
 import { MobileSearchScreen } from "./mobile-search-screen.js";
 import { MobileEmbeddedSettingsSection, openMobileSettings } from "./mobile-settings-page.js";
-import { setMobileDestination, setMobileMoreSelection, setMobileReturnDestination, useMobileMoreSelection } from "./mobile-store.js";
+import { setMobileDestination, setMobileMoreSelection, useMobileMoreSelection } from "./mobile-store.js";
 import "../../styles/rail.css";
 import "./mobile-overlay-motion.css";
 import "./mobile-tools-search.css";
@@ -58,8 +58,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       ...(attentionRows.length > 0 ? { badge: { text: String(attentionRows.length), tone: "awaiting" as const } } : {}),
       disabled: false,
       run: () => {
-        setMobileReturnDestination({ kind: "plugins" });
-        setMobileDestination({ kind: "attention" });
+        setMobileDestination({ kind: "attention", from: { kind: "plugins" } });
       },
     },
     {
@@ -70,8 +69,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       sub: null,
       disabled: false,
       run: () => {
-        setMobileReturnDestination({ kind: "plugins" });
-        setMobileDestination({ kind: "archive" });
+        setMobileDestination({ kind: "archive", from: { kind: "plugins" } });
       },
     },
     {
@@ -83,8 +81,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       ...(boardCounts.review > 0 ? { badge: { text: String(boardCounts.review), tone: "awaiting" as const } } : {}),
       disabled: false,
       run: () => {
-        setMobileReturnDestination({ kind: "plugins" });
-        setMobileDestination({ kind: "command-board" });
+        setMobileDestination({ kind: "command-board", from: { kind: "plugins" } });
       },
     },
   ];
@@ -122,8 +119,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
       sub: null,
       disabled: false,
       run: () => {
-        setMobileReturnDestination({ kind: "plugins" });
-        setMobileDestination({ kind: "search" });
+        setMobileDestination({ kind: "search", from: { kind: "plugins" } });
       },
     });
   }
@@ -388,8 +384,7 @@ function MobileToolsSinglePane({ language }: { readonly language: "ko" | "en" })
           className="mobile-tools-search-pill"
           aria-label={t("mobile.search.aria")}
           onClick={() => {
-            setMobileReturnDestination({ kind: "plugins" });
-            setMobileDestination({ kind: "search" });
+            setMobileDestination({ kind: "search", from: { kind: "plugins" } });
           }}
         >
           <MobileIcon name="search" size={20} className="mobile-tools-search-icon" />

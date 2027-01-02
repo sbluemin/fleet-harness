@@ -291,6 +291,36 @@
   margin: -2px;
 }
 
+.commodore-map-screen[data-mobile-panel] .commodore-map-top-row {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.commodore-map-screen[data-mobile-panel] .commodore-map-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.commodore-map-screen[data-mobile-panel] .commodore-map-search input {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.commodore-map-screen[data-mobile-panel] .commodore-map-chips {
+  order: 3;
+  flex: 1 0 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+  padding: 2px 0;
+  margin: 0;
+}
+
+.commodore-map-screen[data-mobile-panel] .commodore-map-chips::-webkit-scrollbar {
+  display: none;
+}
+
 .commodore-map-chip {
   pointer-events: auto;
   flex: none;

@@ -145,7 +145,7 @@
    calc(var(--m-chrome-top, 0px) + …) 그대로 두면 된다 — safe를 덧씌우지 않는다.
    --m-dock-h: 독의 테두리 상자 측정값이라 독 padding-bottom에 --m-safe-bottom을 더하는
    순간(미션 4·5) 셸 인셋을 포함한다. 로그의 m-dock-behind 한 벌도 덧씌우지 않는다.
-   --m-toast-bottom: 토스트 하단 고정값. objectives의 150px 하드코딩을 대신한다. */
+   --m-toast-bottom: 토스트의 하단 자리. 기본은 하단 탭과 입력창 위이고, 둘 다 없는 화면은 아래 data-mobile-toast-foot이 내린다. */
 :root {
   --m-safe-top: var(--fleet-shell-inset-top, env(safe-area-inset-top, 0px));
   --m-safe-right: var(--fleet-shell-inset-right, env(safe-area-inset-right, 0px));
@@ -154,6 +154,8 @@
   --m-safe-left: var(--fleet-shell-inset-left, env(safe-area-inset-left, 0px));
   --m-toast-bottom: calc(150px + var(--m-safe-bottom, 0px));
 }
+:root[data-mobile-toast-foot="dock"] { --m-toast-bottom: calc(92px + var(--m-safe-bottom, 0px)); }
+:root[data-mobile-toast-foot="edge"] { --m-toast-bottom: calc(24px + var(--m-safe-bottom, 0px)); }
 
 /* 떠 있는 줄의 가장자리 페이드 — 위쪽은 상태바~헤더 알약까지 점진적으로 옅어지고,
    아래쪽 독(::before)은 기본(버튼 3개·iOS·웹)에서 독 상단 위 --m-bottom-fade-tail 구간에서 짧게 흐린 뒤
@@ -242,8 +244,8 @@
 }
 
 /* 목록은 상단 막대 뒤로 흐른다 — 페이지가 막대 몫을 비우고(저장 표시는 그 바로 아래 줄), 스크롤 영역이 같은 몫만큼 위로 올라가 안쪽 여백으로 되돌린다. */
-.mobile-settings-page:not(.is-embedded) { padding-top: var(--m-chrome-top); }
-.mobile-settings-page:not(.is-embedded) .mobile-settings-scroll { margin-top: calc(-1 * var(--m-chrome-top)); padding-top: var(--m-chrome-top); }
+.mobile-settings-page { padding-top: var(--m-chrome-top); }
+.mobile-settings-page .mobile-settings-scroll { margin-top: calc(-1 * var(--m-chrome-top)); padding-top: var(--m-chrome-top); }
 
 .mobile-settings-scroll {
   min-height: 0;
@@ -784,6 +786,7 @@
 .mobile-drawer-primary button { font-size: var(--m-fs-heading); font-weight: var(--weight-medium); }
 .mobile-drawer-primary .mobile-drawer-close { position: absolute; right: 0; top: 0; justify-content: center; width: 44px; }
 .mobile-drawer-commodore { width: 100%; }
+.mobile-drawer-primary + .mobile-drawer-section { margin-top: 16px; }
 .mobile-drawer-commodore > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-drawer-commodore .mongle-avatar { flex: none; }
 .mobile-glass-drawer .mobile-sheet-row { flex: none; gap: 12px; padding: 4px 8px; background: transparent; }
@@ -954,15 +957,21 @@
 }
 .mobile-frame-head:not(:has(> .mobile-top-bar))::before { height: auto; bottom: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) 100%); }
 /* 상세가 닫히는 동안에도 바깥 뒤로와 페이드만 감춘다. 목록의 상단 여백과 연결 띠는 유지한다. */
-.mobile-frame:has(.mobile-route-base:not(.is-covered) .mobile-detail-layer:not(.is-pop-exit) .command-board-mobile-sheet) > .mobile-frame-head {
+.mobile-frame:has(.mobile-route-base:not(.is-covered) :is(.mobile-detail-layer:not(.is-pop-exit), .mobile-tab-pane:not([aria-hidden])) .command-board-mobile-sheet) > .mobile-frame-head {
   & > .mobile-top-bar, &::before { visibility: hidden; }
 }
-.mobile-frame-head .console-shell-bars { display: flex; flex-direction: column; pointer-events: auto; }
+:is(.mobile-frame-head, .mobile-home-head) .console-shell-bars { display: flex; flex-direction: column; pointer-events: auto; }
 /* 시트·선택 팝업은 화면이 아니라 겹침이다 — 그 안에 서는 화면 부품(프로필 시트의 설정 목록·도구 시트의 플러그인 본문)은 막대 몫을 비우지 않는다. */
 .mobile-sheet, .mobile-choice-scrim { --m-chrome-top: 0px; }
 
+/* 접힌 화면의 답변은 표와 목록이 들어가도록 화면 폭 가까이 쓴다. */
+@media (max-width: 400px) {
+  html:root[data-view-mode="mobile"] :is(.group-chat-agent, .group-chat-agent.is-solo) .group-chat-agent-box { padding-right: 12px; }
+  html:root[data-view-mode="mobile"] .group-chat-bubble.is-agent { max-width: 100%; }
+}
+
 /* 연결·상태 띠(S-34) — 전체 폭, 최소 높이 32, 면 bg-deep, 글자 muted 13, 동작은 오른쪽 끝 글자 버튼. */
-.mobile-frame-head .console-link-banner {
+:is(.mobile-frame-head, .mobile-home-head) .console-link-banner {
   justify-content: flex-start;
   gap: 8px;
   min-height: 32px;
@@ -974,8 +983,8 @@
   border: 0;
 }
 
-.mobile-frame-head .console-link-banner > span { flex: 1; min-width: 0; }
-.mobile-frame-head .console-link-banner button {
+:is(.mobile-frame-head, .mobile-home-head) .console-link-banner > span { flex: 1; min-width: 0; }
+:is(.mobile-frame-head, .mobile-home-head) .console-link-banner button {
   margin-left: auto;
   padding: 6px 0;
   color: var(--m-text);
@@ -1022,7 +1031,7 @@
 @keyframes mobile-banner-in { from { transform: translateY(-140%); } }
 
 /* 토스트(S-33) — 앱 루트의 토스트 호스트를 모바일 문법으로: 입력창 위 150, 면 surface, 모서리 14. */
-html[data-view-mode="mobile"] .app-toast-host { right: 16px; bottom: 150px; left: 16px; align-items: stretch; }
+html[data-view-mode="mobile"] .app-toast-host { right: 16px; bottom: var(--m-toast-bottom); left: 16px; align-items: stretch; }
 html[data-view-mode="mobile"] .app-toast {
   min-height: 52px;
   padding: 0 8px 0 16px;
@@ -1035,7 +1044,7 @@ html[data-view-mode="mobile"] .app-toast {
 }
 html[data-view-mode="mobile"] .app-toast-dot,
 html[data-view-mode="mobile"] .app-toast-progress { display: none; }
-html[data-view-mode="mobile"] .app-toast-title { font-size: var(--t-md); font-weight: var(--weight-regular); }
+html[data-view-mode="mobile"] .app-toast-title { font-size: var(--t-md); font-weight: var(--weight-regular); word-break: keep-all; overflow-wrap: anywhere; }
 html[data-view-mode="mobile"] .app-toast-message { font-size: 0; }
 html[data-view-mode="mobile"] .app-toast-message .app-toast-link,
 html[data-view-mode="mobile"] .app-toast-action {
@@ -1292,6 +1301,10 @@ html[data-view-mode="mobile"] .app-toast-action {
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-plus svg { width: 20px; height: 20px; }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-plus:is([aria-expanded="true"], :focus-visible) { background: var(--brass-glow); }
 .mobile-conv-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 8px 14px 6px; }
+/* 홈은 막대 대신 자기 머리를 그린다. 연결·상태 띠는 그 머리의 둘째 줄에 화면 폭으로 선다. */
+.mobile-home-head { flex-wrap: wrap; }
+.mobile-home-head > .console-shell-bars { flex: 0 0 calc(100% + 32px); margin: 0 -16px; }
+.mobile-home-head > .console-shell-bars:empty { display: none; }
 .mobile-conv-round { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; color: var(--m-text-nav); background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: 50%; --pr-r: 50%; }
 .mobile-conv-round.is-static { background: transparent; border-color: var(--m-hairline-strong); }
 .mobile-conv-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-top: calc(var(--m-chrome-top) + var(--m-screen-head, 60px)); padding-bottom: 24px; }
@@ -1489,6 +1502,7 @@ html[data-view-mode="mobile"] .app-toast-action {
   color: color-mix(in oklch, var(--conversation-accent, var(--m-text)) var(--identity-section-chip-ink-mix), var(--conversation-accent-body, var(--m-text)));
 }
 .mobile-portrait-section-tag {
+  flex: none;
   max-width: 8em;
 }
 .mobile-portrait-name-text {
@@ -1585,9 +1599,7 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-info-screen { position: absolute; inset: 0; z-index: 1; }
 
 /* ── 바로가기 시트 행 끝의 상태·건수 · 프로필 시트 안의 설정 목록 ───────────────────────── */
-.mobile-conv-chip-count { color: var(--m-awaiting); font-size: var(--m-fs-small); font-variant-numeric: tabular-nums; }
-.mobile-settings-page.is-embedded { height: auto; }
-.mobile-settings-page.is-embedded .mobile-settings-scroll { overflow: visible; }
+.mobile-conv-chip-count { flex: none; padding: 1px 7px; color: var(--m-awaiting); font-size: var(--m-fs-small); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; background: var(--m-awaiting-glow); border-radius: var(--radius-pill); }
 .mobile-sheet.is-profile { background: var(--popover-face); }
 .mobile-sheet.is-profile .mobile-sheet-body { padding-inline: 0; }
 

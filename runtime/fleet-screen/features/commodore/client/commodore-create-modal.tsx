@@ -184,7 +184,7 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
         >
         <header className="commodore-create-head">
           <div className="commodore-create-head-start">
-            <h2 id="commodore-create-title">{t(first ? "sidebar.starter.name" : "sidebar.commodore.createTitle")}</h2>
+            <h2 id="commodore-create-title">{t("sidebar.commodore.createTitle")}</h2>
             {machines.length > 1 && target ? <CommodoreCreateMachineSelect
               value={target.id}
               machines={machines.map((server) => {
@@ -210,8 +210,8 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
               className="commodore-create-name"
               value={name}
               autoFocus={!sheet}
-              placeholder={t(first ? "sidebar.starter.placeholder" : "sidebar.commodore.namePlaceholder")}
-              aria-label={t(first ? "sidebar.starter.placeholder" : "sidebar.commodore.name")}
+              placeholder={t("sidebar.commodore.namePlaceholder")}
+              aria-label={t("sidebar.commodore.name")}
               onChange={(event) => {
                 setName(composingRef.current ? event.target.value : clampCommodoreAlias(event.target.value));
                 setFailed(false);

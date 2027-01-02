@@ -31,9 +31,13 @@ function MobileCommanderSheet({ commodoreId, onClose }: { readonly commodoreId: 
     <div className="mobile-commander-sheet-list">
       <CommodoreCommanderList commodoreId={commodoreId} selectedId={selectedId} completedSection="label" onRowMenu={openActions}
         onSelect={(item) => runAfterSheetRelease(() => {
-          setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
           const root = item.layout.cluster.root;
-          if (!root) { item.layout.cluster.open?.(); return; }
+          if (!root) {
+            setMobileReturnDestination(state.activeObjectiveId ? { kind: "home" } : { kind: "plugin", entryId: "commodore", params: { commodoreId } });
+            item.layout.cluster.open?.();
+            return;
+          }
+          setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
           setMobileDestination({ kind: "home" });
           focusObjective(root);
         })}

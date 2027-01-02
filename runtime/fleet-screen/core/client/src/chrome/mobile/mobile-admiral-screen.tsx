@@ -9,7 +9,7 @@ import { enterAdmiralPlanning, useAdmiralSettled } from "../../../../../features
 import { AdmiralDeck } from "../../../../../features/admiral/client/deck/admiral-deck.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
 import { openCommanderOnPhone, openOwnedObjectiveOnPhone } from "../../../../../features/commodore/client/board.js";
-import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
+import { setCommodoreMobileTab } from "../../../../../features/commodore/client/commodore-state.js";
 import { openTaskforce } from "../../../../../features/commodore/client/taskforce/nav.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 
@@ -86,7 +86,6 @@ export function MobileAdmiralRosterRow({
         </span>
         <span className="mobile-conv-row-sub">{preview}</span>
       </span>
-      {!compact ? <MobileIcon name="right" size={16} className="mobile-home-chip-caret" /> : null}
     </button>
   );
   if (compact) return button;
@@ -113,10 +112,10 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
   const [decked, setDecked] = useState(false);
   if (planning && !decked) setDecked(true);
 
-  const hostRef = useRef<HTMLDivElement | null>(null);
+  const deckStageRef = useRef<HTMLDivElement | null>(null);
   const [area, setArea] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
-    const element = hostRef.current;
+    const element = deckStageRef.current;
     if (!element) return undefined;
     const measure = () => setArea({ width: element.offsetWidth, height: element.offsetHeight });
     measure();
@@ -172,7 +171,8 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
         openOwnedObjectiveOnPhone(commodoreId, options.objectiveId);
         return;
       }
-      openCommodoreMobile("log", commodoreId);
+      setCommodoreMobileTab("log");
+      setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId }, fromAdmiral: true });
     },
     openObjective: (objectiveId, commodoreId) => {
       setMobileReturnDestination({ kind: "admiral" });
@@ -208,7 +208,6 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
 
   return (
     <div
-      ref={hostRef}
       className="objectives-cm objectives-cm-fill objectives-cm-conversation mobile-admiral-screen"
       data-mobile-chrome="flow"
       data-planning={planning || undefined}
@@ -218,17 +217,19 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
           <AdmiralConversationBody language={language} compact />
         </div>
       </AdmiralNavigationContext.Provider>
-      {decked && area.width > 0 ? (
-        <AdmiralDeck
-          language={language}
-          tone={activeTheme === "light" ? "light" : "dark"}
-          open={planning}
-          area={area}
-          anchor={null}
-          onTalk={onTalk}
-          onGone={() => setDecked(false)}
-        />
-      ) : null}
+      <div ref={deckStageRef} className="mobile-admiral-deck-stage">
+        {decked && area.width > 0 ? (
+          <AdmiralDeck
+            language={language}
+            tone={activeTheme === "light" ? "light" : "dark"}
+            open={planning}
+            area={area}
+            anchor={null}
+            onTalk={onTalk}
+            onGone={() => setDecked(false)}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
