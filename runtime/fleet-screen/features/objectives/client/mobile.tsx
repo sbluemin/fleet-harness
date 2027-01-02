@@ -710,6 +710,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     <ProposalsCard objective={objective} criteriaHold={criteriaHold !== null} t={t} language={language} say={say} />
     <DecisionHistory objective={objective} t={t} />
     <FollowupResults objective={objective} followupHold={followupHold !== null} t={t} language={language} say={say} onOpenObjective={(targetId) => openObjectiveOnPhone(targetId, objective.theaterId, machine)} />
+    <p className="objectives-m-secnote objectives-m-goal-empty">{t("objectives.mobile.goal.empty")}</p>
   </> : activeTab === "evidence" ? (
     <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
   ) : activeTab === "crew" ? <>
@@ -1347,9 +1348,12 @@ function ReviewCard({ objective, commodoreName, t }: { readonly objective: Objec
     ? (objective.personHolds ?? []).filter((hold) => hold.settled?.outcome === "returned"
       && heldItemStands(objective, { target: hold.target, ...(hold.requestId ? { requestId: hold.requestId } : {}) }))
     : [];
-  if (holds.length === 0 && returned.length === 0 && !(objective.awaitingReview && !objective.done)) return null;
+  const reviewing = objective.awaitingReview && !objective.done;
   const { report } = reviewInfo(objective);
   const summary = report?.summary ?? [];
+  // 끝나거나 보관한 목표에도 마지막 보고는 남긴다.
+  const settled = !!objective.done || !!objective.archived;
+  if (holds.length === 0 && returned.length === 0 && !reviewing && !(settled && summary.length > 0)) return null;
   // 보고와 같은 말로 넘겼으면 한 번만 보인다.
   const reasons = holds.flatMap((hold) => hold.reason && !summary.includes(hold.reason) ? [hold.reason] : []);
   return <>

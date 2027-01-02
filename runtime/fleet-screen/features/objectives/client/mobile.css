@@ -172,6 +172,8 @@
 .objectives-m-sheet-layer .objectives-m-pill2.is-inv { background: var(--m-inverse); color: var(--m-on-inverse); font-weight: var(--weight-bold); }
 .objectives-m-sheet-layer .objectives-m-pill2:disabled { opacity: .4; cursor: default; }
 .objectives-m-secnote { margin: 0; padding: 0 4px; font-size: var(--m-fs-caption); color: var(--m-text-faint); }
+/* 목표 탭에 보일 것이 하나도 없을 때만 선다. */
+.objectives-m-goal-empty:not(:only-child) { display: none; }
 
 /* 하단 시트 — 스크림 + 위 모서리 28 판. 손잡이에서 끌어내려 닫는다. */
 .objectives-m-sheet-layer { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: flex-end; color: var(--m-text); font-family: var(--m-sans); font-size: var(--m-fs-list); line-height: 1.4; -webkit-font-smoothing: antialiased; }
