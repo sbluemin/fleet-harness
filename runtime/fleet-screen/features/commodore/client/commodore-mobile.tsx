@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { Translate } from "@fleet-console/i18n";
 import type { ClientMobileBarCapability, PaneContext } from "../../workbench/shared/pane.js";
-import { registerCommodoreDeparture } from "./commodore-delete-events.js";
+import { registerCommodoreDeparture, subscribeCommodoreDeletionComplete, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
@@ -132,19 +132,24 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   const named = title !== fallbackName || !commodoreId ? title : (firstTheaterLabel || fallbackName);
   const theaterLabel = firstTheaterLabel && firstTheaterLabel !== named ? firstTheaterLabel : (!firstTheaterLabel && named !== fallbackName ? fallbackName : "");
 
-  // 사령관 화면이 서면 막대는 그 화면이 올린다(대화 pill · 칩 화면 제목). 그 밖(꺼짐·Theater 없음)은 제목과 지금 Theater 이름뿐이다.
-  const screen = !(known && !enabled) && commodoreId !== null;
+  const removed = commodoreId !== null && wasCommodoreRemoved(commodoreId);
   useEffect(() => {
-    if (!screen) mobileBar?.set({ title: named, ...(theaterLabel ? { subtitle: theaterLabel } : {}), depth: 0 });
+    if (removed) setMobileDestination({ kind: "home" });
+  }, [removed]);
+
+  // 사령관 화면이 서면 막대는 그 화면이 올린다(대화 pill · 칩 화면 제목). 그 밖(꺼짐·Theater 없음)은 제목과 지금 Theater 이름뿐이다.
+  const screen = !(known && !enabled) && commodoreId !== null && !removed;
+  useEffect(() => {
+    if (!screen) mobileBar?.set({ title: named, ...(theaterLabel ? { subtitle: theaterLabel } : {}), round: true, depth: 0 });
   }, [mobileBar, screen, named, theaterLabel]);
 
   if (known && !enabled) return <CommodoreDisabled t={t} />;
-  if (!commodoreId) {
+  if (!commodoreId || removed) {
     return (
       <div className="objectives-cm">
         <div className="objectives-cm-center">
           <span className="objectives-cm-bigmono"><PennantIcon /></span>
-          <p className="objectives-cm-center-text">{coreT("mobile.home.noCommodore")}</p>
+          <p className="objectives-cm-center-text">{listed.length > 0 ? t("commodore.mobile.noneSelected") : coreT("mobile.home.noCommodore")}</p>
           <button type="button" data-press="r3" className="objectives-cm-pill" onClick={() => setMobileDestination({ kind: "home" })}>{coreT("conversation.rail.origin.home")}</button>
         </div>
       </div>
@@ -250,6 +255,13 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
     }, run);
   }, [bar, commodoreId]);
   useEffect(() => commodoreId ? registerCommodoreDeparture(commodoreId, leave) : undefined, [commodoreId, leave]);
+  useEffect(() => {
+    if (!commodoreId) return undefined;
+    return subscribeCommodoreDeletionComplete((notice) => {
+      if (notice.commodoreId !== commodoreId) return;
+      leave(() => setMobileDestination({ kind: "home" }));
+    });
+  }, [commodoreId, leave]);
   // 다른 사령관으로 옮기면 채팅으로 시작한다.
   useEffect(() => { if (commodoreId) setCommodoreMapMode(commodoreId, "chat"); }, [commodoreId]);
   useEffect(() => {
