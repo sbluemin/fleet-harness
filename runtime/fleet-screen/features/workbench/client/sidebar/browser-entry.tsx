@@ -9,6 +9,7 @@ import {
   parseFleetBrowserDeepLink,
 } from "@fleet-console/protocol/desktop/browser-surface";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
+import { ConversationScope } from "../../../../core/client/src/runtime/conversation-machine.js";
 import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine, type BrowserExecutionHost } from "../../../browser/client/browser-engine.js";
@@ -97,13 +98,20 @@ const GUIDE_EDGE_PX = 8;
  * 왼쪽 목록에서 「결정」 바로 아래에 서는 플릿 브라우저 단추. 열려 있으면 활성 하이라이트(aria-pressed)로 서고,
  * 에이전트가 쓰는 동안은 오로라 점이 말한다. 위치(열림)와 상태(에이전트) 두 채널을 한 색으로 합치지 않는다.
  * 웹(`desktopEntry`)에서는 눌러서 Fleet Desktop 진입 안내를 여닫는다(`aria-expanded`).
+ * 목록에 서 있어도 지금 대화의 브라우저다. 다른 머신의 사령관과 이야기하는 동안은 그 머신의 것을 읽고 연다.
  */
-export function BrowserSidebarEntry({ compact, commodoreId, objectiveId }: {
+export function BrowserSidebarEntry(props: BrowserSidebarEntryProps) {
+  return <ConversationScope><BrowserEntryButton {...props} /></ConversationScope>;
+}
+
+interface BrowserSidebarEntryProps {
   readonly compact: boolean;
   /** 지금 보는 대화. 안내에서 앱을 열면 그 대화 곁에서 브라우저가 열린다. */
   readonly commodoreId: string | null;
   readonly objectiveId: string | null;
-}) {
+}
+
+function BrowserEntryButton({ compact, commodoreId, objectiveId }: BrowserSidebarEntryProps) {
   const model = useBrowserEntry();
   const [open, setOpen] = React.useState(false);
   const buttonRef = React.useRef<HTMLButtonElement | null>(null);

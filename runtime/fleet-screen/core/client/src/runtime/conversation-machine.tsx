@@ -5,7 +5,7 @@ import { MachineScope } from "./machine-scope.js";
 import type { ServerStore } from "./server-store.js";
 
 /**
- * 가운데 칸의 대화가 이어진 머신. 대화를 여는 쪽만 옮기고, 대화 칸과 그 오른쪽 패널만 읽는다.
+ * 가운데 칸의 대화가 이어진 머신. 대화를 여는 쪽만 옮기고, 대화 칸과 그 오른쪽 패널, 그 대화의 브라우저를 여는 단추만 읽는다.
  * 사이드바, 결정, 설정처럼 대화가 아닌 화면은 이것을 읽지 않는다(`tests/one-fleet-boundary.test.ts`가 막는다).
  */
 const CONVERSATION_MACHINE_RETAIN_KEY = "workbench:conversation-machine";

@@ -825,7 +825,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       taskforce: { id: "room-1", name: "SSH room" } });
     const bundle = createFakeScreenSlots({
       connections: [home.connection, ssh.connection], home: home.connection,
-      withWindow: true, withManage: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
+      withWindow: true, withManage: true, withPages: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
     });
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi(600);
@@ -843,12 +843,20 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(getServerConsoleState(sshServer()).activeObjectiveId).toBe(WSL_OBJECTIVE_ID);
     expect(marked()).toEqual(["SSH goal"]);
 
+    // The sidebar's browser belongs to the open conversation, so it opens on that conversation's machine.
+    const browserOpensOn = () => {
+      act(() => { root.querySelector<HTMLButtonElement>('[data-testid="side-bar-browser-entry"]')!.click(); });
+      return bundle.pages!.openedWindows.at(-1)?.connectionId;
+    };
+    expect(browserOpensOn()).toBe("ssh-box");
+
     // Another machine's Commodore opens and takes the only mark along.
     act(() => { root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .side-bar-theater-activate`)!.click(); });
     await flushUi(300);
     act(() => { goal(HOME_OBJECTIVE_ID)!.click(); });
     await flushUi(300);
     expect(marked()).toEqual(["Home goal"]);
+    expect(browserOpensOn()).toBe("home");
     expect(getServerConsoleState(sshServer()).activeObjectiveId).toBeNull();
 
     // Archiving another machine's open goal goes to the machine it lives on.
