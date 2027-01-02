@@ -2,8 +2,11 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo } from "react";
 
 import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
-import type { WorldVillageSpec } from "../../shared/world-types.js";
+import type { WorldActorSpec, WorldVillageSpec } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
+import { ActorFace } from "./hud/actor-face.js";
+import "./hud/hud.css";
+import { KitButton } from "./kit/world-kit.js";
 import { WorldIcon } from "./world-icons.js";
 
 const RECAP_BASELINE_STORAGE_KEY = "fleet.theWorld.lastRecapBaseline.v1";
@@ -113,17 +116,16 @@ export function computeWorldRecapDeltas(
 
 export interface WorldRecapCardProps {
   readonly items: readonly WorldRecapDeltaItem[];
+  readonly actors: readonly WorldActorSpec[];
   readonly locale?: ConsoleLocale | undefined;
   readonly onSelectItem: (item: WorldRecapDeltaItem) => void;
   readonly onDismiss: () => void;
 }
 
-/**
- * 더 월드 재진입 시 부재중 변경 사항(새 질문 · 완료 목표 · 마을 티어 승급)만
- * 2~3줄 카드로 요약해 주는 귀환 브리핑 카드. 변경이 없으면 렌더하지 않는다.
- */
+/** 다시 들어왔을 때 그사이 바뀐 것을 세 줄까지 보인다. 누르면 그 일이 있는 곳으로 간다. 바뀐 것이 없으면 그리지 않는다. */
 export const WorldRecapCard = memo(function WorldRecapCard({
   items,
+  actors,
   locale,
   onSelectItem,
   onDismiss,
@@ -132,51 +134,30 @@ export const WorldRecapCard = memo(function WorldRecapCard({
   if (items.length === 0) return null;
 
   return (
-    <section
-      className="the-world-recap-card"
-      role="status"
-      aria-live="polite"
-      aria-label={t("theWorld.recap.aria")}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div className="the-world-recap-head">
-        <span className="the-world-recap-kicker">
-          <WorldIcon name="sparkle" size={13} tone="amber" />
-          <span>{t("theWorld.recap.title")}</span>
-        </span>
-        <button
-          type="button"
-          className="the-world-recap-close"
-          aria-label={t("theWorld.recap.dismissAria")}
-          onClick={onDismiss}
-        >
-          <WorldIcon name="close" size={12} />
-        </button>
+    <section className="twk twk-pop twk-in twk-hud-recap" role="status" aria-live="polite" aria-label={t("theWorld.hud2.recap")} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="twk-fx">
+        <h3 className="twk-sp">{t("theWorld.hud2.recap")}</h3>
+        <KitButton size="sm" icon="close" label={t("theWorld.recap.dismissAria")} onClick={onDismiss} />
       </div>
-
-      <div className="the-world-recap-list">
-        {items.map((item) => {
-          const icon = item.kind === "ask" ? "bell" : item.kind === "tier" ? "trophy" : "questBoard";
-          const tone = item.kind === "ask" ? "amber" : item.kind === "tier" ? "cerulean" : "teal";
-          const label = item.kind === "ask"
-            ? t("theWorld.recap.itemAsk", { name: item.village.label, count: item.delta })
-            : item.kind === "tier"
-              ? t("theWorld.recap.itemTier", { name: item.village.label, tier: item.delta })
-              : t("theWorld.recap.itemDone", { name: item.village.label, count: item.delta });
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`the-world-recap-row is-${item.kind}`}
-              onClick={() => onSelectItem(item)}
-            >
-              <WorldIcon name={icon} size={12} tone={tone} />
-              <span className="the-world-recap-row-text">{label}</span>
-              <span className="the-world-recap-row-go" aria-hidden="true">→</span>
-            </button>
-          );
-        })}
-      </div>
+      {items.map((item) => {
+        const actor = actors.find((a) => a.role === "commodore" && a.commodoreId === item.village.commodoreId);
+        return (
+          <button key={item.id} type="button" className="twk-row" onClick={() => onSelectItem(item)}>
+            {actor ? <ActorFace actor={actor} size={28} /> : null}
+            <span className="twk-main">
+              <b className="twk-one">{item.village.label}</b>
+              <span className="twk-sub">
+                {item.kind === "ask"
+                  ? t("theWorld.hud2.recapAsk", { count: item.delta })
+                  : item.kind === "tier"
+                    ? t("theWorld.hud2.recapTier", { tier: item.delta })
+                    : t("theWorld.hud2.recapDone", { count: item.delta })}
+              </span>
+            </span>
+            <WorldIcon name="chevronRight" size={14} />
+          </button>
+        );
+      })}
     </section>
   );
 });

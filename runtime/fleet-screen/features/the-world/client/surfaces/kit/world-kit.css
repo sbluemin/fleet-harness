@@ -138,6 +138,22 @@
 .the-world-root[data-sky-phase="day"] .twk,
 :root[data-the-world-sky-phase="day"] .twk { color-scheme: light; }
 
+/* 도구의 「크게 보기」와 「바탕 진하게」는 한 벌 전체에 함께 든다. */
+.the-world-root[data-display-scale="large"] .twk {
+  --t-sm: calc(14px * var(--font-ui-scale));
+  --t-md: calc(15px * var(--font-ui-scale));
+  --t-lg: calc(17px * var(--font-ui-scale));
+  --t-xl: calc(22px * var(--font-ui-scale));
+}
+
+:root[data-the-world-open="true"] .the-world-root[data-display-contrast="high"] .twk {
+  --twk-glass: var(--twk-solid);
+  --twk-glass2: var(--twk-solid);
+  --twk-sheet-a: var(--twk-solid);
+  --twk-sheet-b: var(--twk-solid);
+  --twk-window: var(--twk-solid);
+}
+
 .twk,
 .twk * { box-sizing: border-box; }
 
