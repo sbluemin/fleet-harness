@@ -295,7 +295,7 @@ import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/
 import { WorldSupplyBox } from "./world-supply-box.js";
 import { WorldOutfitReaction } from "./world-outfit-reaction.js";
 import { WorldPropUnlock } from "./world-outfit.js";
-import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
+import { WorldBookWindow, type WorldStampBookTab } from "./books/book-window.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
@@ -1738,12 +1738,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!taskforceId || !deps.openTaskforceInConsole) return;
     deps.openTaskforceInConsole(taskforceId);
     suspendTheWorld();
-  }, [deps]);
-
-  const handleDeleteRoundtableTaskforce = useCallback(() => {
-    const taskforceId = getWorldStoreSnapshot().activeRoundtableTaskforceId;
-    if (!taskforceId) return;
-    deps.deleteTaskforceInConsole?.(taskforceId);
   }, [deps]);
 
   const handleOpenWarRoomFromRoundtable = useCallback(() => {
@@ -8112,7 +8106,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }} />
           {store.stampBookOpen ? (
             <CollectionClueContext.Provider value={clueControl}>
-            <WorldStampBook
+            <WorldBookWindow
               onFishTrip={spot => {
                 handleCloseStampBook();
                 handleWarpTo(spot.x, spot.z, locale === "en" ? spot.en : spot.ko, {
@@ -8340,8 +8334,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
               admiralLive={admiralLive}
-              pendingApprovals={questBoardData.pendingApprovals}
-              onOpenAllApprovals={handleOpenApprovals}
               onSwitchActor={handleSwitchPanelActor}
               onDrilldownFromAdmiral={handleDrilldownFromAdmiral}
               onOpenObjectiveFromAdmiral={handleOpenObjectiveFromAdmiral}
@@ -8357,7 +8349,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onSelectCommodore={handleSelectCommodoreFromRoundtable}
               onOpenObjective={handleOpenObjectiveFromRoundtable}
               onOpenInConsole={deps.openTaskforceInConsole ? handleOpenRoundtableInConsole : undefined}
-              onDeleteTaskforce={deps.deleteTaskforceInConsole ? handleDeleteRoundtableTaskforce : undefined}
               onClose={handleCloseRoundtableMeeting}
             />
           ) : null}

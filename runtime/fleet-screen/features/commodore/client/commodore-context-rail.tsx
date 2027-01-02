@@ -1,11 +1,8 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "./avatars/avatar-accent.js";
-import { openCommandBoard } from "../../flow/client/command-board-store.js";
-import { CommandBoardGlyph } from "../../flow/client/command-board-glyph.js";
-import { openCommanderConversation } from "../../objectives/client/commanders/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workbench/client/conversation/context-rail/registry.js";
 import type { ContextRailExtraItem, ContextRailSession } from "../../workbench/shared/context-rail.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
@@ -28,12 +25,12 @@ import {
 } from "./commodore-objective-panel-store.js";
 import { hasObjectiveUnread, projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
-import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodoreRecord, useCommodoreName } from "./commodore-state.js";
+import { commodoreName, loadCommodore, readCommodore, subscribeCommodore, useCommodoreRecord, useCommodoreName } from "./commodore-state.js";
 import { TASKFORCE_SURFACE_ID, taskforceRailCards } from "./taskforce/taskforce.js";
 import { taskforceT } from "./taskforce/i18n.js";
 import { useTaskforce } from "./taskforce/state.js";
 import { taskforceAccent } from "./taskforce/taskforce-accent.js";
-import { TaskforceActivityFlyout, TaskforceActivityGlyph, useTaskforceActivitySummary } from "./taskforce/taskforce-activity-panel.js";
+import { TaskforceActivityGlyph, useTaskforceActivitySummary } from "./taskforce/taskforce-activity-panel.js";
 import {
   isTaskforceActivityPanelVisible,
   toggleTaskforceActivityPanel,
@@ -56,21 +53,12 @@ const RoutinesChipGlyph = () => (
   </svg>
 );
 
-/** 더 월드 등 임베드 호스트가 우측 엣지 카드의 목표·지휘 보드 탐색을 자체 경로로 가로챌 때 쓰는 선택적 컨텍스트. */
-export interface CommodoreContextRailNavigation {
-  readonly onOpenObjective?: (objectiveId: string) => void;
-  readonly onOpenCommandBoard?: (commodoreId?: string) => void;
-}
-
-export const CommodoreContextRailNavigationContext = createContext<CommodoreContextRailNavigation | null>(null);
-
 /**
  * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 신경망·목표·루틴 미니 칩을 세로로 적층한다.
  * 사령관의 75% 요약·이어 가기 같은 내부 정책은 호스트가 그대로 쥐고 있고, 여기는 보이는 방식만 통일한다.
  * 사령관 기록을 읽기 전용으로 보는 목표 화면에서는 그리지 않는다.
  */
 const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
-  const nav = useContext(CommodoreContextRailNavigationContext);
   const panelHost = useContext(CommodorePanelHostContext);
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const t = getT(language);
@@ -82,18 +70,13 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const index = useCommodoreObjectiveIndex(commodoreId ?? "");
   const name = useCommodoreName(commodoreId ?? "", t);
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
-  const tasks = commodoreTasksList();
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
   const panelState = useObjectivePanelState(commodoreId);
   // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
   const allGoals = useMemo(() => board.objectives.filter((objective) => objective.removed === null), [board.objectives]);
-  const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
-    ? (scope.params.onOpenObjective as (ownerCommodoreId: string, objectiveId: string) => void)
-    : null;
-  const usesObjectivePanel = nav === null && onOpenObjective === null;
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const hasPanelUnread = useMemo(() => {
-    if (!usesObjectivePanel || commodoreId === null) return false;
+    if (commodoreId === null) return false;
     const split = projectCommodoreObjectiveSplit({
       t,
       commodoreId,
@@ -113,7 +96,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       }
     }
     return false;
-  }, [usesObjectivePanel, commodoreId, t, entries, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff, panelState.readWatermarks]);
+  }, [commodoreId, t, entries, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff, panelState.readWatermarks]);
   if (commodoreId === null) return null;
 
   const openGoals = allGoals.filter((objective) => objective.done === null);
@@ -127,9 +110,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     : openGoals.length > 0
       ? t("commodore.edge.goalsIdle")
       : t("commodore.edge.goalsEmpty");
-  const freshGoalsCount = openGoals.length - activeGoals.length;
-  const hasGoalsOrLoading = allGoals.length > 0 || !board.loaded;
-  const footerSummary = freshGoalsCount > 0 ? t("commodore.edge.settledFresh", { n: freshGoalsCount }) : null;
 
   const routines = view?.state.routines ?? [];
   const enabledRoutines = routines.filter((routine) => routine.enabled).length;
@@ -139,89 +119,24 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     : t("commodore.tasks.routines");
   const routinesBubbleDetail = nextRoutine ?? t("commodore.edge.routinesEmpty");
 
-  const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
-  const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
   const hasActiveSession = hasActiveCommanderSession(allGoals);
-  const panelOpen = panelHost ? panelHost.open : usesObjectivePanel && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
-  const extras: ContextRailExtraItem[] = [];
-  if (usesObjectivePanel) {
-    extras.push({
-      id: "goals",
-      label: panelOpen ? t("commodore.panel.closeToggle") : t("commodore.panel.openToggle"),
-      icon: <GoalsChipGlyph />,
-      value: t("commodore.tasks.goals"),
-      dot: hasPanelUnread || activeGoals.length > 0,
-      pressed: panelOpen,
-      onPress: () => {
-        if (panelHost) panelHost.setOpen(!panelHost.open);
-        else toggleObjectivePanel(commodoreId, hasActiveSession, isDrawerViewport);
-      },
-      bubbleTitle: goalsBubbleTitle,
-      bubbleDetail: goalsBubbleDetail,
-      panelTitle: t("commodore.tasks.goals"),
-      render: () => null,
-    });
-  } else if (tasks !== null) {
-    extras.push({
-      id: "goals",
-      label: t("commodore.edge.goalsAria", { summary: goalsBubbleTitle }),
-      icon: <GoalsChipGlyph />,
-      value: t("commodore.tasks.goals"),
-      dot: activeGoals.length > 0,
-      bubbleTitle: goalsBubbleTitle,
-      bubbleDetail: goalsBubbleDetail,
-      panelTitle: t("commodore.tasks.goals"),
-      panelSubtitle: name,
-      panelFlush: true,
-      render: (close) => (
-        <div className="commodore-edge-panel commodore-edge-panel--goals workbench-avatar-panel" style={accent ?? undefined}>
-          {hasGoalsOrLoading || alwaysRenderTasksList ? (
-            <tasks.List
-              commodoreId={commodoreId}
-              selectedId={null}
-              heading={null}
-              showBar={false}
-              flat
-              compactObjective
-              onSelect={({ objectiveId, open }) => {
-                close();
-                if (objectiveId !== null) {
-                  if (onOpenObjective) onOpenObjective(commodoreId, objectiveId);
-                  else if (nav?.onOpenObjective) nav.onOpenObjective(objectiveId);
-                  else openCommanderConversation(commodoreId, objectiveId);
-                } else {
-                  open?.();
-                }
-              }}
-            />
-          ) : (
-            <p className="commodore-edge-empty">{t("commodore.edge.goalsEmptyBody")}</p>
-          )}
-        </div>
-      ),
-      panelFooter: !hideCommandBoard ? (close) => (
-        <button
-          type="button"
-          className="commodore-edge-board-link"
-          onClick={() => {
-            close();
-            if (nav?.onOpenCommandBoard) nav.onOpenCommandBoard();
-            else openCommandBoard({ clearCommodoreFilter: true });
-          }}
-        >
-          <span className="commodore-edge-board-link-main">
-            <CommandBoardGlyph />
-            <span>{t("commodore.edge.openCommandBoard")}</span>
-          </span>
-          <span className="commodore-edge-board-link-meta">
-            {footerSummary ? <span>{footerSummary}</span> : null}
-            <span aria-hidden="true">→</span>
-          </span>
-        </button>
-      ) : undefined,
-    });
-  }
-  extras.push({
+  const panelOpen = panelHost ? panelHost.open : isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
+  const extras: ContextRailExtraItem[] = [{
+    id: "goals",
+    label: panelOpen ? t("commodore.panel.closeToggle") : t("commodore.panel.openToggle"),
+    icon: <GoalsChipGlyph />,
+    value: t("commodore.tasks.goals"),
+    dot: hasPanelUnread || activeGoals.length > 0,
+    pressed: panelOpen,
+    onPress: () => {
+      if (panelHost) panelHost.setOpen(!panelHost.open);
+      else toggleObjectivePanel(commodoreId, hasActiveSession, isDrawerViewport);
+    },
+    bubbleTitle: goalsBubbleTitle,
+    bubbleDetail: goalsBubbleDetail,
+    panelTitle: t("commodore.tasks.goals"),
+    render: () => null,
+  }, {
     id: "routines",
     label: t("commodore.edge.routinesAria", { summary: routines.length > 0 ? routinesBubbleTitle : routinesBubbleDetail }),
     icon: <RoutinesChipGlyph />,
@@ -236,7 +151,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
         <CommodoreRoutines commodoreId={commodoreId} language={language} />
       </div>
     ),
-  });
+  }];
 
   return <>{children([{
     ...commodoreContextSession(commodoreId, name, view?.run?.context, t),
@@ -302,10 +217,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const { state } = useTaskforce(taskforceId ?? "");
   const members = state?.members;
   const panelHost = useContext(CommodorePanelHostContext);
-  const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
-    ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
-    : undefined;
-  const openMember = onOpenCommodore ?? panelHost?.openCommodore;
+  const openMember = panelHost?.openCommodore;
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
   const activityPanelState = useTaskforceActivityPanelState(taskforceId);
   const activity = useTaskforceActivitySummary(taskforceId, members, language);
@@ -313,9 +225,8 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   if (taskforceId === null || !state) return null;
 
   const tfT = taskforceT(language);
-  const usesActivityPanel = !onOpenCommodore;
   void activityPanelState;
-  const activityVisible = panelHost ? panelHost.open : usesActivityPanel && isTaskforceActivityPanelVisible(isDrawerViewport);
+  const activityVisible = panelHost ? panelHost.open : isTaskforceActivityPanelVisible(isDrawerViewport);
   const activityBubbleTitle = activity.totalCount > 0
     ? tfT("taskforce.activity.bubbleCount", { n: activity.totalCount })
     : tfT("taskforce.activity.title");
@@ -327,50 +238,24 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
         ? tfT("taskforce.activity.bubbleIdle")
         : tfT("taskforce.activity.bubbleEmpty");
 
-  const activityCard: ContextRailExtraItem = usesActivityPanel
-    ? {
-      id: "activity",
-      label: activityVisible ? tfT("taskforce.activity.closeToggle") : tfT("taskforce.activity.openToggle"),
-      icon: <TaskforceActivityGlyph />,
-      value: tfT("taskforce.activity.title"),
-      badge: activity.attentionCount > 0 ? activity.attentionCount : undefined,
-      dot: activity.attentionCount === 0 && activity.activeCount > 0,
-      pressed: activityVisible,
-      onPress: () => {
-        if (panelHost) panelHost.setOpen(!panelHost.open);
-        else toggleTaskforceActivityPanel(isDrawerViewport);
-      },
-      separateFromSessions: true,
-      bubbleTitle: activityBubbleTitle,
-      bubbleDetail: activityBubbleDetail,
-      panelTitle: tfT("taskforce.activity.title"),
-      render: () => null,
-    }
-    : {
-      id: "activity",
-      label: tfT("taskforce.activity.title"),
-      icon: <TaskforceActivityGlyph />,
-      value: tfT("taskforce.activity.title"),
-      badge: activity.attentionCount > 0 ? activity.attentionCount : undefined,
-      dot: activity.attentionCount === 0 && activity.activeCount > 0,
-      separateFromSessions: true,
-      bubbleTitle: activityBubbleTitle,
-      bubbleDetail: activityBubbleDetail,
-      panelTitle: tfT("taskforce.activity.title"),
-      panelSubtitle: state.name,
-      render: (close) => (
-        <TaskforceActivityFlyout
-          id={taskforceId}
-          language={language}
-          onOpenCommodore={(member) => { close(); onOpenCommodore(member); }}
-          onOpenObjective={(member, objectiveId) => {
-            close();
-            if (panelHost) panelHost.openObjective(objectiveId, member);
-            else openCommanderConversation(member, objectiveId);
-          }}
-        />
-      ),
-    };
+  const activityCard: ContextRailExtraItem = {
+    id: "activity",
+    label: activityVisible ? tfT("taskforce.activity.closeToggle") : tfT("taskforce.activity.openToggle"),
+    icon: <TaskforceActivityGlyph />,
+    value: tfT("taskforce.activity.title"),
+    badge: activity.attentionCount > 0 ? activity.attentionCount : undefined,
+    dot: activity.attentionCount === 0 && activity.activeCount > 0,
+    pressed: activityVisible,
+    onPress: () => {
+      if (panelHost) panelHost.setOpen(!panelHost.open);
+      else toggleTaskforceActivityPanel(isDrawerViewport);
+    },
+    separateFromSessions: true,
+    bubbleTitle: activityBubbleTitle,
+    bubbleDetail: activityBubbleDetail,
+    panelTitle: tfT("taskforce.activity.title"),
+    render: () => null,
+  };
 
   const extras: ContextRailExtraItem[] = [
     activityCard,

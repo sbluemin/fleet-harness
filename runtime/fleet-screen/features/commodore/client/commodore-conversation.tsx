@@ -460,7 +460,7 @@ export interface CommodoreConversationBodyProps {
 }
 
 /**
- * 콘솔의 사령관 대화 본문. 더 월드는 이 본문 대신 `CommodoreChatPane`을 바로 쓴다.
+ * 콘솔과 더 월드의 사령관 대화 본문.
  * 공유 `CommodoreChatPane` 위에 신경망 지도(`CommodoreMapScreen`), 화면공유·브라우저 미리보기,
  * 질문의 목표 열기·OpenUI 탐색 경로를 한 곳에서 조립하고, 호스트별 창 탐색만 콜백으로 연결한다.
  */
