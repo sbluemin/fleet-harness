@@ -986,7 +986,15 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || getChromeState().objectiveRecordSearchOpen) return;
       if (event.key === "Escape") {
-        if (quickAddOpen) {
+        const searchFocused = searchInputRef.current !== null && (
+          document.activeElement === searchInputRef.current
+          || event.target === searchInputRef.current
+        );
+        if (searchFocused && (searchOpen || searchQuery)) {
+          event.stopPropagation();
+          setCommandBoardSearchQuery("");
+          setCommandBoardSearchOpen(false);
+        } else if (quickAddOpen) {
           event.stopPropagation();
           saveGoalDraft("add", null, boardServer);
           setQuickAddOpen(false);
@@ -1260,6 +1268,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
 
   // 스크롤 기억을 먼저 복원한 뒤 이미 보이는 항목은 움직이지 않고 키보드 초점만 돌려준다.
   useLayoutEffect(() => {
+    if (!visible || !store.open) return;
     const resume = store.resumeReview;
     const root = triageScrollRef.current;
     if (!resume || !root || !scrollReady) return;
@@ -1278,7 +1287,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
       target?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     clearCommandBoardReview(boardServer);
-  }, [boardServer, scrollReady, store.resumeReview]);
+  }, [boardServer, scrollReady, store.open, store.resumeReview, visible]);
 
   const colListRefFor = (colId: CommandBoardColumnId): RefObject<HTMLDivElement | null> => {
     switch (colId) {
@@ -4136,7 +4145,17 @@ function CommandBoardQuickTray({
   };
 
   const fillComposer = (prompt: string) => {
-    draft.edit(prompt);
+    inputRef.current?.flush();
+    const current = draft.read();
+    if (!current.text.trim() && current.references.length === 0) {
+      draft.edit(prompt);
+    } else if (!current.text.startsWith(prompt)) {
+      const prefix = /\s$/.test(prompt) ? prompt : `${prompt} `;
+      draft.edit({
+        text: `${prefix}${current.text.trimStart()}`,
+        references: current.references,
+      });
+    }
     setError(null);
     requestAnimationFrame(() => {
       const input = inputRef.current;
