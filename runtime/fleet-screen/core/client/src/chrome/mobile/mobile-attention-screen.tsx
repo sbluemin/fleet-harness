@@ -9,14 +9,14 @@ import { ObjectiveStatusIcon } from "../../../../../features/execution/client/co
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
 import { focusAdmiralAsk, useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
 import { readTurnSource } from "../../../../../features/objectives/client/turn-source.js";
-import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
+import { liveObjectiveEntityState } from "../../../../../features/objectives/client/objective-status-chip.js";
 import {
   finishedObjectivesLoaded,
   finishedObjectivesRevision,
@@ -40,6 +40,7 @@ import { MobileMarkedRow } from "./mobile-row-mark.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { attentionMovesFirst, entryIconOf } from "./mobile-destinations.js";
+import { conversationStateWord, useFleetConversations } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import { openMobileHome } from "./mobile-shortcut-sheet.js";
@@ -68,7 +69,6 @@ const FILTER_COPY = {
     criteria: "기준 승인",
     review: "완료 검토",
     followup: "후속 검토",
-    fresh: "시작 전",
   },
   en: {
     turn: "Decisions",
@@ -82,7 +82,6 @@ const FILTER_COPY = {
     criteria: "Approve criteria",
     review: "Review",
     followup: "Follow-up",
-    fresh: "Not started",
   },
 } as const;
 
@@ -209,6 +208,9 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     openObjectiveOnPhone(objectiveId, theaterId, server);
   };
 
+  const conversations = useFleetConversations();
+  const faceById = useMemo(() => new Map(conversations.map(({ item }) => [item.objectiveRecord.id, item.face])), [conversations]);
+
   const filteredList = useMemo(() => {
     if (filter === "turn") return [];
     const options: { readonly id: string; readonly label: string; readonly title: ReactNode; readonly avatar: ReactNode; readonly server: ServerStore | null; readonly onOpen: () => void }[] = [];
@@ -245,26 +247,24 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
       const status = liveObjectiveEntityState(goal);
       if (filter === "running" && status !== "running") continue;
       if (!matches(ownerName, goal.title)) continue;
-      const badge = livePersonHold(goal, "criteria")
-        ? copy.criteria
-        : objectiveEntityBadge(goal, status, lang).badge ?? copy.fresh;
+      // 얼굴과 상태 글자는 대화 머리·지휘관 목록과 같은 판정을 쓴다. 대화가 없는 목표만 목표의 상태로 읽는다.
+      const face: MongleState = goal.done ? "done"
+        : status === "review" ? "review"
+        : status === "waiting" || status === "handoff" ? "awaiting"
+        : faceById.get(goal.id) ?? (status === undefined ? "fresh" : "idle");
+      const badge = livePersonHold(goal, "criteria") ? copy.criteria : conversationStateWord(face, t);
       const date = goal.done ? ` · ${format.format(goal.done.at)}` : "";
-      const avatarState = goal.done ? "done"
-        : status === "running" ? "running"
-        : status === "waiting" || status === "review" || status === "handoff" ? "awaiting"
-        : status === undefined ? "fresh"
-        : "idle";
       options.push({
         id: `goal:${goal.id}`,
         label: `${ownerName} · ${badge}${date}`,
         title: <><SwarmGlyph mode={goal.executionMode} />{stripOwnerPrefix(goal.title, ownerName)}</>,
-        avatar: <KeyedAvatar avatarKey={objectiveRecordAvatarKey(goal.id)} role="commander" state={avatarState} size={28} label="" decorative />,
+        avatar: <KeyedAvatar avatarKey={objectiveRecordAvatarKey(goal.id)} role="commander" state={face} size={28} label="" decorative />,
         server: serverOf(goal.commodoreId),
         onOpen: () => openGoal(goal.id, goal.theaterId, serverOf(goal.commodoreId)),
       });
     }
     return options;
-  }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, t]);
+  }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, faceById, t]);
 
   // 홈·도구가 세는 행과 같은 수: 결정에 허용 요청과 답을 기다리는 지휘관을 더한다.
   const turnCount = turnItems.length + rows.filter((row) => row.kind !== "plugin").length;
