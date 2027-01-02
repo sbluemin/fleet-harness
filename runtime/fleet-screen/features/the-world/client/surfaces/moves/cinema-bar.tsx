@@ -137,8 +137,8 @@ export const WorldCinemaBar = memo(function WorldCinemaBar({ actors, locale, onS
           {t("theWorld.cinema.activeOnly")}
         </KitSwitch>
         {talkTo ? (
-          <KitButton icon="chat" title={t("theWorld.cinema.talkAria", { name: label })} onClick={() => onChat(talkTo)}>
-            {t("theWorld.cinema.talkBtn")}
+          <KitButton icon="chat" title={t("theWorld.cinema.talkAria", { name: label })} aria-label={t("theWorld.cinema.talkBtn")} onClick={() => onChat(talkTo)}>
+            <span className="twk-moves-wide">{t("theWorld.cinema.talkBtn")}</span>
           </KitButton>
         ) : null}
         <KitButton icon="music" label={t("theWorld.cinema.bgmAria")} on={store.bgmEnabled} aria-pressed={store.bgmEnabled} onClick={onToggleBgm} />

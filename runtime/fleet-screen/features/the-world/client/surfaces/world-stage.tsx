@@ -6610,11 +6610,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     ? questBoardData.activeMissions.length + questBoardData.dormantMissions.length
     : questBoardData.activeMissions.length;
 
+  // 바퀴 뒤에는 글이 비치지 않게 한다.
+  const wheelOpen = store.interactionMode === "radial" || store.emoteWheelOpen;
   const minimapVisible =
     !store.photoMode
     && !store.cinemaMode
     && !anyModalOpen
     && !pondViewOpen
+    && !wheelOpen
     && panelMode === null
     && !approvalsOpen
     && !roundtableMeetingOpen
@@ -7612,7 +7615,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || store.photoMode
               || store.standupOpen
               || pondViewOpen
-              || store.interactionMode === "radial"
+              || wheelOpen
               || (store.sittingAtCampfire && !store.chatActive)
               || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)

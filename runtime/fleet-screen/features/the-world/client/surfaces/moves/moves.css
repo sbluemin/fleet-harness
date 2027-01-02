@@ -79,6 +79,7 @@
   bottom: 12px;
   left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
   z-index: 10;
+  width: max-content;
   max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   transform: translateX(-50%);
 }
@@ -135,7 +136,7 @@
 }
 
 /* ── 낚시와 연못 카드 ── */
-.twk-moves-card { position: relative; display: flex; align-items: center; gap: 16px; width: 440px; max-width: 100%; padding: 16px; }
+.twk-moves-card { position: relative; display: flex; align-items: center; gap: 16px; width: min(440px, 100cqw - var(--world-sidebar-inset, 0px) - 24px); padding: 16px; }
 .twk-moves-catch { display: grid; flex: none; place-items: center; align-self: stretch; width: 112px; min-height: 92px; border-radius: var(--twk-r2); background: var(--twk-wash); }
 .twk-moves-card h3 { padding-right: 24px; }
 .twk-moves-card p { margin-top: 2px; word-break: keep-all; }
@@ -143,7 +144,7 @@
 .twk .twk-btn.twk-moves-close { position: absolute; top: 8px; right: 8px; }
 .twk-moves-fish { display: block; flex: none; fill: currentColor; }
 .twk-moves-fish .is-fin { filter: brightness(0.82); }
-.twk-moves-pond { width: 520px; max-width: 100%; padding: 12px 12px 12px 16px; }
+.twk-moves-pond { width: min(520px, 100cqw - var(--world-sidebar-inset, 0px) - 24px); padding: 12px 12px 12px 16px; }
 .twk-moves-pond > p { padding: 6px 0 4px; }
 .twk-moves-pond ul { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .twk-moves-pond li { display: grid; justify-items: center; gap: 2px; width: 92px; padding: 4px 0; font-size: var(--t-sm); font-weight: var(--weight-bold); text-align: center; word-break: keep-all; }
@@ -159,7 +160,9 @@
 .twk .twk-moves-sky-rows .twk-row { min-height: 36px; font-weight: var(--weight-bold); }
 
 @container world-stage (max-width: 900px) {
-  .twk-moves-keys { display: none; }
-  .twk .twk-btn.twk-moves-who { min-width: 148px; }
-  .twk-moves-pond { width: 100%; }
+  .twk-moves-keys,
+  .twk-moves-wide { display: none; }
+  .twk .twk-btn.twk-moves-who { min-width: 128px; }
+  .twk .twk-moves-bar:has(.twk-moves-who) { gap: 1px; padding: 4px; }
+  .twk-moves-who ~ .twk-btn > .twk-key { display: none; }
 }
