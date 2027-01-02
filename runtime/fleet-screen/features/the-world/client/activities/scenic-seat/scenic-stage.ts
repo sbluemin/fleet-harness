@@ -1,6 +1,7 @@
-import { DoubleSide, Group, Mesh, MeshStandardMaterial } from "three";
+import { Color, DoubleSide, Group, InstancedMesh, Mesh, MeshStandardMaterial } from "three";
 
 import { createInstancedBucketBuilder, disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { applyAlpineTimber } from "../../engine/regions/alpine/alpine-timber.js";
 import { NAVAL_BASE_ENABLED } from "../../engine/regions/naval-base/layout.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
@@ -121,6 +122,7 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
   const springsNight = { value: 0 };
   let disposed = false;
   const mounted: MountedScenicBench[] = [];
+  const sharedBenches: Array<MountedScenicBench & { faceYaw: number; fallback: () => Group }> = [];
   for (let i = 0; i < SCENIC_SEATS.length; i += 1) {
     const seat = SCENIC_SEATS[i]!;
     const coords = getScenicWorldCoords(seat);
@@ -129,7 +131,12 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
     const standardBench = () => buildBenchGroup(seat, coords.x, wy, coords.z, faceYaw, woodMat, frameMat, cushionMat, lanternMat);
     // 해군기지 주 부두의 의자는 광장 모델과 함께 배치된다.
     const ownModel = seat.regionId === "alpine" || seat.regionId === "springs" || (seat.regionId === "harbor" && NAVAL_BASE_ENABLED);
-    const group = ownModel ? new Group() : standardBench();
+    const group = new Group();
+    const entry = { seat, group, wx: coords.x, wz: coords.z, wy };
+    if (!ownModel) {
+      group.name = `scenic-bench-${seat.regionId}`;
+      sharedBenches.push({ ...entry, faceYaw, fallback: standardBench });
+    }
     if (seat.regionId === "springs") {
       void loadNavalModel(worldAsset("activities/scenic-seat/springs-seat.glb.gz")).then(({ scene }) => {
         if (disposed) return disposeObjectTree(scene);
@@ -179,8 +186,49 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
     }
     group.visible = false;
     root.add(group);
-    mounted.push({ seat, group, wx: coords.x, wz: coords.z, wy });
+    mounted.push(entry);
   }
+
+  // 공용 벤치는 한 번만 읽는다. 지역마다 별도로 보이거나 숨되 모델과 재질은 공유한다.
+  void loadNavalModel(worldAsset("activities/scenic-seat/travel-seat.glb.gz")).then(({ scene }) => {
+    if (disposed) return disposeObjectTree(scene);
+    const parts = (["Seat", "Frame", "Cushion", "Hardware", "Glass"] as const).map((name) => {
+      const part = scene.getObjectByName(name);
+      if (!(part instanceof Mesh)) {
+        disposeObjectTree(scene);
+        throw new Error(`Missing scenic bench part: ${name}`);
+      }
+      return { name, geometry: part.geometry };
+    });
+    const finish = new MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 });
+    applyStorybookAtlas(finish);
+    for (const { seat, group, wx, wy, wz, faceYaw } of sharedBenches) {
+      group.position.set(wx, wy, wz);
+      group.rotation.y = faceYaw;
+      const colors = {
+        Seat: seat.benchWoodColor,
+        Frame: seat.benchFrameColor,
+        Cushion: seat.cushionColor,
+        Hardware: 0xffffff,
+        Glass: seat.lanternColor,
+      };
+      for (const { name, geometry } of parts) {
+        const glass = name === "Glass";
+        const mesh = new InstancedMesh(geometry, glass ? lanternMat : finish, 1);
+        mesh.name = name;
+        // 나무·돌·천에 아틀라스와 정점 색을 곱해도 지역별 바탕색이 유지되도록 한다.
+        const tint = new Color(colors[name]);
+        if (!glass && name !== "Hardware") tint.multiplyScalar(1.38);
+        mesh.setColorAt(0, tint);
+        mesh.castShadow = mesh.receiveShadow = !glass;
+        group.add(mesh);
+      }
+    }
+  }).catch((error: unknown) => {
+    if (disposed) return;
+    console.warn("[the-world] Failed to load scenic benches", error);
+    for (const { group, fallback } of sharedBenches) group.add(fallback());
+  });
 
   let sparkleAcc = 0;
 
