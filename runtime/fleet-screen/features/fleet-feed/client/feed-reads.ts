@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { fleetCommodores } from "../../../core/client/src/integration/fleet-read.js";
 import { createListenerSet } from "../../../core/client/src/integration/listener-set.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
+import { subscribeUnreadCommodores, unreadCommodores } from "../../commodore/client/commodore-reads.js";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 
 /**
@@ -42,6 +43,10 @@ export interface FleetFeedGlance {
   readonly at: number;
 }
 
+/** 사령관이 마지막으로 한 말. 내가 한 말은 새 말이 아니다. */
+const lastWords = (item: ReturnType<typeof fleetCommodores.get>[number]["item"]) =>
+  item.lastResponse ?? (item.last?.from === "commodore" ? item.last : undefined);
+
 let glanceRows: ReturnType<typeof fleetCommodores.get> | null = null;
 let glance: FleetFeedGlance | null = null;
 /** 목록 줄에 적는 마지막 말. 사령관이 한 말만 센다. */
@@ -51,17 +56,20 @@ export function readFleetFeedGlance(): FleetFeedGlance | null {
   glanceRows = rows;
   glance = null;
   for (const { item } of rows) {
-    // 내가 한 말은 새 말이 아니다.
-    const last = item.lastResponse ?? (item.last?.from === "commodore" ? item.last : undefined);
+    const last = lastWords(item);
     if (last && last.at > (glance?.at ?? 0)) glance = { name: item.alias || item.label || item.commodoreId.slice(0, 8), text: previewPlainText(last.text), at: last.at };
   }
   return glance;
 }
 export const useFleetFeedGlance = (): FleetFeedGlance | null => useSyncExternalStore(fleetCommodores.subscribe, readFleetFeedGlance, readFleetFeedGlance);
 
-const unread = (): boolean => (readFleetFeedGlance()?.at ?? 0) > now();
+/** 여기서도, 그 사령관과의 대화에서도 아직 읽지 않은 말이 있는가. 한쪽에서 읽었으면 새 말이 아니다. */
+const unread = (): boolean => {
+  const waiting = new Set(unreadCommodores().split(","));
+  return fleetCommodores.get().some(({ item }) => waiting.has(item.commodoreId) && (lastWords(item)?.at ?? 0) > now());
+};
 const subscribeUnread = (listener: () => void): (() => void) => {
-  const offs = [listeners.subscribe(listener), fleetCommodores.subscribe(listener)];
+  const offs = [listeners.subscribe(listener), fleetCommodores.subscribe(listener), subscribeUnreadCommodores(listener)];
   return () => { for (const off of offs) off(); };
 };
 export const hasUnreadFleetFeed = unread;

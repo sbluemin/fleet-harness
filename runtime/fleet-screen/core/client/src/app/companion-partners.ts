@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 
-import { commodoreReads } from "../../../../features/commodore/client/commodore-reads.js";
+import { subscribeUnreadCommodores, unreadCommodores } from "../../../../features/commodore/client/commodore-reads.js";
 import { hasCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { commodoreRevision, openAsks, subscribeCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { computeTaskforceUnreadCount } from "../../../../features/commodore/client/taskforce/display-model.js";
@@ -11,7 +11,7 @@ import { fleetCommodores, fleetObjectives, fleetTaskforces } from "../integratio
 import { fleetFeedName } from "../../../../features/fleet-feed/client/identity.js";
 import { useFleetFeedGlance, useFleetFeedUnread } from "../../../../features/fleet-feed/client/feed-reads.js";
 import { FLEET_FEED_SURFACE_ID } from "../../../../features/fleet-feed/client/nav.js";
-import { getFleetMachines, onEveryMachine, useFleetLead } from "../runtime/fleet.js";
+import { useFleetLead } from "../runtime/fleet.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
 /** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. 함대의 모든 머신에서 모은다. */
@@ -43,7 +43,7 @@ export function useCompanionPartners(): readonly CompanionPartner[] {
   const rows = fleetCommodores.use();
   const revision = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
   const objectives = fleetObjectives.use();
-  const counts = useSyncExternalStore(subscribeUnread, unreadCommodores, unreadCommodores);
+  const counts = useSyncExternalStore(subscribeUnreadCommodores, unreadCommodores, unreadCommodores);
   const handed = useMemo(() => new Set(objectives.filter(({ item }) => livePersonHolds(item).length > 0).map(({ item }) => item.commodoreId)), [objectives]);
   const commodores = useMemo(() => rows.map(({ server, item: row }): CompanionPartner => {
     const id = row.commodoreId;
@@ -102,10 +102,6 @@ export function unreadTaskforces(): string {
     .map(({ item }) => item.id)
     .join(",");
 }
-
-const subscribeUnread = (listener: () => void): (() => void) => onEveryMachine((server) => commodoreReads.of(server).subscribe(listener));
-/** 읽지 않은 답이 있는 사령관들. */
-const unreadCommodores = (): string => getFleetMachines().flatMap((server) => [...commodoreReads.of(server).snapshot().keys()]).join(",");
 
 /** 목록을 펼친 순간 쓰던 글이 남아 있는 상대들. */
 export function partnersWithDrafts(partners: readonly CompanionPartner[]): ReadonlySet<string> {

@@ -540,7 +540,9 @@ function CompanionAdmiralStageContent({
 
   /** 목록에서 고른 Enter가 떼어지기 전에 새 상대에게 보내지지 않게 한다. */
   const heldEnter = useHeldEnter();
-  const nobodyOut = !useAdmiralDesktop().isOut && useOutCommodores().length === 0;
+  const admiralOut = useAdmiralDesktop().isOut;
+  const commodoresOut = useOutCommodores().length;
+  const nobodyOut = !admiralOut && commodoresOut === 0;
   /** 퀵 입력에서 Tab으로 단추 사이를 다니는 중이다. */
   const walking = useRef(false);
   /**

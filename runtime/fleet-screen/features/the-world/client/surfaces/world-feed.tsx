@@ -1,5 +1,5 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
@@ -8,6 +8,7 @@ import { fillCommodoreComposerDraft } from "../../../commodore/client/commodore-
 import { SpeakerMark } from "../../../execution/client/agent/chat/group/speaker-mark.js";
 import { setFleetFeedView, useFleetFeedPrefs } from "../../../fleet-feed/client/feed-prefs.js";
 import { useFleetFeedReadAt } from "../../../fleet-feed/client/feed-reads.js";
+import { subscribeUnreadCommodores, unreadCommodores } from "../../../commodore/client/commodore-reads.js";
 import { useFleetFeed } from "../../../fleet-feed/client/feed-source.js";
 import { fleetFeedViewName, FleetFeedViewPicker } from "../../../fleet-feed/client/feed-view-picker.js";
 import type { FleetFeedComposerProps, FleetFeedGroup } from "../../../fleet-feed/client/fleet-feed-composer.js";
@@ -159,7 +160,9 @@ function FeedGlance({ language, t, actorsById, hidden }: {
   const readAt = useFleetFeedReadAt();
   const quiet = useAmbientChatCollapsed();
   const talk = useMemo(() => selectFleetFeed(foldFleetFeed(feed.entries), { filters, view: "chat" }), [feed.entries, filters]);
-  const fresh = talk.filter((entry) => isFleetFeedReply(entry) && entry.at > readAt).length;
+  // 그 사령관과의 대화에서 이미 읽은 말은 새 말이 아니다.
+  const waiting = useSyncExternalStore(subscribeUnreadCommodores, unreadCommodores, unreadCommodores).split(",");
+  const fresh = talk.filter((entry) => isFleetFeedReply(entry) && entry.at > readAt && (!entry.commodoreId || entry.rootObjectiveId || waiting.includes(entry.commodoreId))).length;
   const lines = quiet ? [] : talk.slice(-2);
   const lastId = lines.at(-1)?.id;
   const [faded, setFaded] = useState(false);
