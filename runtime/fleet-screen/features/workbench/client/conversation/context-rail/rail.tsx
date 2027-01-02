@@ -4,9 +4,6 @@ import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/execution/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { useMachine } from "../../../../../core/client/src/runtime/machine-scope.js";
-import { getServerConsoleState } from "../../../../../core/client/src/integration/store.js";
-import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
-import { findAnyObjective, findFinishedObjective } from "../../../../objectives/client/objectives-state.js";
 import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
 import { useComposerTopEntries } from "../composer-top-entries-context.js";
 import {
@@ -98,7 +95,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   readonly hidden: boolean;
 }) {
   const t = useT();
-  const server = useMachine();
   const state = useContextRailState();
   const zone = React.useContext(ContextRailZone);
   const flyoutControl = useContextFlyout();
