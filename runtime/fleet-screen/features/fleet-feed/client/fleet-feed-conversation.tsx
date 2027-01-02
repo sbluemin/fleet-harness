@@ -50,6 +50,8 @@ export interface FleetFeedConversationProps {
   readonly onOpenSpeaker: (target: FleetFeedTarget) => void;
   /** 이 말이나 이름이 든 줄만 보인다. */
   readonly query?: string | undefined;
+  /** 주면 찾는 동안 입력칸 위에 무엇을 찾는지와 그만두는 단추가 선다. 찾는 칸이 늘 보이는 화면은 주지 않는다. */
+  readonly onClearQuery?: (() => void) | undefined;
   readonly className?: string | undefined;
   readonly chatWidth?: CommodoreChatWidth | undefined;
   readonly composer?: Pick<FleetFeedComposerProps, "nearby" | "commands" | "onCommand" | "onSent" | "onEmptyEnter" | "showWidth" | "active"> | undefined;
@@ -88,7 +90,7 @@ export function FleetFeedConversation(props: FleetFeedConversationProps) {
   return <FleetScope><FleetFeedBody {...props} /></FleetScope>;
 }
 
-function FleetFeedBody({ language, onOpenSpeaker, query = "", className, chatWidth, composer }: FleetFeedConversationProps) {
+function FleetFeedBody({ language, onOpenSpeaker, query = "", onClearQuery, className, chatWidth, composer }: FleetFeedConversationProps) {
   const text = feedText(language);
   const t = getGroupT(language);
   const server = useMachine();
@@ -305,6 +307,11 @@ function FleetFeedBody({ language, onOpenSpeaker, query = "", className, chatWid
   const Conversation = commodoreConversationRenderer();
   const foot = (
     <>
+      {onClearQuery && query.trim() ? (
+        <button type="button" className="fleet-feed-finding" onClick={onClearQuery}>
+          <span>{text("finding", { query: query.trim() })}</span><strong>{text("stopFinding")}</strong>
+        </button>
+      ) : null}
       {notice ? <p className="taskforce-error fleet-feed-notice" role="alert">{notice}</p> : null}
       <FleetFeedComposer language={language} feed={feed} decision={dock} {...composer} onSent={onSent} />
     </>

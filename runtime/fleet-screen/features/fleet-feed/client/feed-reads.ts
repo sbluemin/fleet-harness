@@ -51,7 +51,8 @@ export function readFleetFeedGlance(): FleetFeedGlance | null {
   glanceRows = rows;
   glance = null;
   for (const { item } of rows) {
-    const last = item.lastResponse ?? item.last;
+    // 내가 한 말은 새 말이 아니다.
+    const last = item.lastResponse ?? (item.last?.from === "commodore" ? item.last : undefined);
     if (last && last.at > (glance?.at ?? 0)) glance = { name: item.alias || item.label || item.commodoreId.slice(0, 8), text: previewPlainText(last.text), at: last.at };
   }
   return glance;

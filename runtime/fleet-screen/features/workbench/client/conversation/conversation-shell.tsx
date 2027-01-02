@@ -1,4 +1,5 @@
 import { useAdmiralSettled } from "../../../admiral/client/admiral-state.js";
+import { FLEET_FEED_SURFACE_ID } from "../../../fleet-feed/client/nav.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../settings/client/global-settings-store.js";
 import { ConsoleChat } from "../../../../core/client/src/app/console-chat.js";
 import { DeskContext } from "../../../../core/client/src/app/console-desk-context.js";
@@ -610,6 +611,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       if (surface.surfaceId === "taskforce" && typeof surface.params.taskforceId === "string") {
         return `taskforce:${surface.params.taskforceId}`;
       }
+      if (surface.surfaceId === FLEET_FEED_SURFACE_ID) return FLEET_FEED_SURFACE_ID;
       return null;
     }
     if (subject) return `objective:${subject.id}`;

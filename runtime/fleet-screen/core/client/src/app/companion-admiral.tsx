@@ -51,6 +51,9 @@ import { useCommodoreView, useCommodoreName } from "../../../../features/commodo
 import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { OwnerPanel } from "../../../../features/workbench/client/conversation/owner-panel.js";
 import { TASKFORCE_SURFACE_ID, openTaskforce } from "../../../../features/commodore/client/taskforce/nav.js";
+import { cameFromFleetFeed, FLEET_FEED_SURFACE_ID, forgetFleetFeedOrigin, leaveFleetFeedFor, openFleetFeed, useFleetFeedOrigin } from "../../../../features/fleet-feed/client/nav.js";
+import type { FleetFeedTarget } from "../../../../features/fleet-feed/shared/call.js";
+import { FleetFeedSurfaceBody } from "../../../../features/fleet-feed/client/surface.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
@@ -71,7 +74,7 @@ import {
 } from "./companion-notice-cards.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
-import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
+import { useAfterComposition, useCompanionPartners, useFleetFeedPartner } from "./companion-partners.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
 import { useAdmiralNotices } from "./admiral-notices.js";
@@ -83,6 +86,8 @@ const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
   surfaceId: ADMIRAL_SURFACE_ID,
   params: {},
 };
+
+const FLEET_FEED_RAIL_SCOPE: ContextRailScope = { kind: "surface", surfaceId: FLEET_FEED_SURFACE_ID, params: {} };
 
 export interface CompanionFlowRequestInput {
   readonly nonce: number;
@@ -228,8 +233,11 @@ function CompanionAdmiralStageContent({
   const readOnly = selected?.readOnly === true;
   const taskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof params?.taskforceId === "string" ? params.taskforceId : null;
   const commodoreId = selected?.commodoreId ?? null;
-  const partnerId = taskforceId ?? commodoreId;
-  const partners = useCompanionPartners();
+  const fleetFeed = surface?.surfaceId === FLEET_FEED_SURFACE_ID;
+  const partnerId = taskforceId ?? commodoreId ?? (fleetFeed ? FLEET_FEED_SURFACE_ID : null);
+  const people = useCompanionPartners();
+  const feedPartner = useFleetFeedPartner(language);
+  const partners = useMemo(() => feedPartner ? [feedPartner, ...people] : people, [feedPartner, people]);
   const partner = partners.find(({ id }) => id === partnerId);
   const [flowReturn, setFlowReturn] = useState<{ readonly objectiveId: string; readonly direct: boolean } | null>(null);
   if (flowReturn && flowReturn.objectiveId !== commanderId) setFlowReturn(null);
@@ -249,6 +257,7 @@ function CompanionAdmiralStageContent({
     cancelFocus.current();
     closeCommandBoard();
     if (!id) selectAdmiral();
+    else if (id === FLEET_FEED_SURFACE_ID) openFleetFeed();
     else if (partners.some((candidate) => candidate.id === id && candidate.members)) openTaskforce(id);
     else openCommodoreConversation(id, { openSingleReview: fromQuestion });
     setNoticeFocus(null);
@@ -351,6 +360,18 @@ function CompanionAdmiralStageContent({
     }
   }, [chatting, commander, commanderId, params, readOnly, stage, target, visible]);
   const returnToAdmiral = useCallback(() => turnTo(null), [turnTo]);
+  // 전체 채팅에서 얼굴을 눌러 왔으면 돌아가는 단추가 누르던 말로 데려간다. 다른 상대로 옮기면 그 길은 사라진다.
+  const openFromFeed = useCallback((target: FleetFeedTarget): void => {
+    if (target.kind === "admiral") { turnTo(null); leaveFleetFeedFor("admiral"); }
+    else if (target.kind === "commodore") { turnTo(target.commodoreId); leaveFleetFeedFor(target.commodoreId); }
+    else if (target.kind === "crew") { openCommander(target.objectiveId); leaveFleetFeedFor(target.objectiveId); }
+  }, [openCommander, turnTo]);
+  const talkingTo = commanderId ?? partnerId ?? "admiral";
+  useFleetFeedOrigin();
+  const backToFeed = chatting && cameFromFleetFeed(talkingTo);
+  useEffect(() => {
+    if (chatting && !fleetFeed && !cameFromFleetFeed(talkingTo)) forgetFleetFeedOrigin();
+  }, [chatting, fleetFeed, talkingTo]);
   const returnToFlow = useCallback(() => {
     if (!flowReturn) return;
     cancelFocus.current();
@@ -567,9 +588,11 @@ function CompanionAdmiralStageContent({
     ? { kind: "objective", objectiveId: commanderId, bodyObjectiveId: destination.memberId ?? commanderId }
     : partnerId === null
     ? ADMIRAL_RAIL_SCOPE
+    : fleetFeed
+    ? FLEET_FEED_RAIL_SCOPE
     : taskforceId === null
       ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: partnerId } }
-      : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [commanderId, destination.memberId, partnerId, taskforceId]);
+      : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [commanderId, destination.memberId, fleetFeed, partnerId, taskforceId]);
   // 다른 상대와 말하는 동안에는 그 사령관이 요청한 승인만 보인다. 검토는 그 대화의 입력창 위에 이미 있다.
   // 나머지는 제독의 줄에서 기다리고, 돌아가는 별이 알린다.
   const approvalOwners = useApprovalOwners(approvals.items);
@@ -602,13 +625,14 @@ function CompanionAdmiralStageContent({
     : partnerId ?? undefined;
   // 분리된 브라우저가 보내는 사진과 주석은 현재 보이는 대화의 입력칸으로만 보낸다.
   useLayoutEffect(() => {
-    if (!visible || !chatting || flowOpen || goal !== null || (!commanderId && readOnly) || (commanderId && findFleetObjective(commanderId)?.item.archived)) return;
+    // 전체 채팅은 받는 사람마다 머신이 달라 그림을 받지 않는다.
+    if (!visible || !chatting || flowOpen || goal !== null || (!commanderId && (readOnly || fleetFeed)) || (commanderId && findFleetObjective(commanderId)?.item.archived)) return;
     return publishBrowserPluginAttach((files) => {
       if (commanderId) browserServices.pushComposerInbox(destination.memberId ?? commanderId, { files }, machine);
       else if (partnerId) attachToCommodoreComposer(partnerId, files, machine);
       else readAdmiralDraft().attachments.add(files, (file) => file.name);
     });
-  }, [chatting, commanderId, destination.memberId, flowOpen, goal, machine, partnerId, readOnly, visible]);
+  }, [chatting, commanderId, destination.memberId, fleetFeed, flowOpen, goal, machine, partnerId, readOnly, visible]);
 
   const openObjective = links.openObjective;
   const panelHost = useMemo<CommodorePanelHost | null>(() => partnerId === null && commanderId === null ? null : {
@@ -644,9 +668,10 @@ function CompanionAdmiralStageContent({
                 partners={partners}
                 commander={speaking}
                 backToFlow={flowReturn !== null}
+                backToFeed={backToFeed}
                 flightRef={flightRef}
                 session={commanderSession ?? session}
-                memberSessions={taskforceId === null || commander ? undefined : memberSessions}
+                memberSessions={taskforceId === null && !fleetFeed || commander ? undefined : memberSessions}
                 admiralFace={admiralFace}
                 admiralWaiting={admiralWaiting}
                 onPick={pickPartner}
@@ -692,6 +717,8 @@ function CompanionAdmiralStageContent({
                   />
                   {partnerId === null
                     ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
+                    : fleetFeed
+                      ? <FleetFeedSurfaceBody language={language === "ko" ? "ko" : "en"} open={openFromFeed} />
                     : taskforceId !== null
                       ? <TaskforceSurfaceBody key={taskforceId} id={taskforceId} language={language} onOpenObjective={flow.openObjective} />
                       : <CommodoreChatLinks key={partnerId} commodoreId={partnerId} language={language}>
@@ -753,7 +780,7 @@ function CompanionAdmiralStageContent({
         <div className="companion-side-panel" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
           <MachineScope machine={surfaceMachine}>
             {!enabled || !snap.installed || quick || readOnly ? null
-              : <OwnerPanel owner={{ commodoreId, taskforceId }} language={language === "ko" ? "ko" : "en"} />}
+              : <OwnerPanel owner={{ commodoreId, taskforceId, fleetFeed }} language={language === "ko" ? "ko" : "en"} />}
           </MachineScope>
         </div>
         {(flowScene.drawn || flowReturn !== null) && flowHost

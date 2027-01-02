@@ -1,4 +1,7 @@
 import { useCommodoreRecall } from "./commodore-desktop.js";
+import { FLEET_FEED_SURFACE_ID, openFleetFeed } from "../../../fleet-feed/client/nav.js";
+import { FLEET_FEED_ROW } from "../../../fleet-feed/client/sidebar-place.js";
+import { activateChat } from "../../../the-world/client/world-store.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { PlusIcon } from "./sidebar-menu-icons.js";
 import type { SidebarRowActions } from "./sidebar-row-menu.js";
@@ -241,6 +244,8 @@ export function ObjectiveRecordsSideBar({
       openTaskforce(id);
     },
     syncTaskforceInWorld: (taskforceId) => openTaskforce(taskforceId, { focusComposer: false }),
+    openFleetFeedInConsole: openFleetFeed,
+    openFleetFeedInWorld: activateChat,
     closeStageView,
   });
 
@@ -309,10 +314,11 @@ export function ObjectiveRecordsSideBar({
 
   useCommodoreRecall();
   const nav: SidebarRowNavigation = {
-    currentId: stageOverlayOpen ? null : selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId,
+    currentId: stageOverlayOpen ? null : surface?.surfaceId === FLEET_FEED_SURFACE_ID ? FLEET_FEED_ROW : selectedTaskforceId ? `taskforce:${selectedTaskforceId}` : owningCommodoreId,
     onOpenCommodore: openCommodore,
     onReselectCommodore: sidebarNav.reselectCommodore,
     onOpenTaskforce: sidebarNav.openTaskforce,
+    onOpenFleetFeed: sidebarNav.openFleetFeed,
     selectedObjective: selectedObjectiveFor,
     aliasEditingFor,
     taskforceNameEditingFor,
