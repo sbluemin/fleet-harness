@@ -22,10 +22,10 @@ const EXTERNAL_SURFACE_BOUNDARY_SELECTOR =
   ".group-chat, .world-objective-detail-body, .command-board-sheet";
 
 const WORLD_ANCHOR_WRAPPER_SELECTOR =
-  ".the-world-actor-anchor, .the-world-trophy-plaque-anchor";
+  ".the-world-actor-anchor, .twk-hud-tip";
 
 const WORLD_SIGNPOST_BUTTON_SELECTOR =
-  ".the-world-place-sign, .the-world-village-sign, .the-world-sky-pin, .the-world-trophy-plaque, .the-world-standup-card, .the-world-standup-pill, .the-world-nametag:not(.is-player)";
+  ".twk-hud-sign, .twk-hud-standcard, .twk-hud-tag:not(.is-player)";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "button",

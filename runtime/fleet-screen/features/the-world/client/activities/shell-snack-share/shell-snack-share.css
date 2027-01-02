@@ -25,7 +25,7 @@
   font-family: var(--font-ui);
 }
 
-.the-world-root:has(.the-world-minimap-collapsed) .the-world-shell-snack-sheet {
+.the-world-root:has([data-minimap-mode="collapsed"]) .the-world-shell-snack-sheet {
   max-height: min(580px, calc(100% - 156px));
 }
 
@@ -38,7 +38,7 @@
     max-height: calc(100% - 224px);
   }
 
-  .the-world-root:has(.the-world-minimap-collapsed) .the-world-shell-snack-sheet {
+  .the-world-root:has([data-minimap-mode="collapsed"]) .the-world-shell-snack-sheet {
     max-height: calc(100% - 148px);
   }
 }

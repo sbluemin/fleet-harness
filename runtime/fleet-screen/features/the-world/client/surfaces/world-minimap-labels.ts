@@ -1,9 +1,9 @@
 /**
- * 확장 전술 지도의 마을 이름표 자리.
+ * 큰 지도의 마을 이름 자리.
  *
- * - 마을마다 점 둘레의 빈자리를 가까운 순서로 찾아 하나씩 놓는다. 점·광장·지역 이름·먼저 놓은 이름표는 절대 덮지 않는다.
+ * - 부른 마을마다 점 둘레의 빈자리를 가까운 순서로 찾아 하나씩 놓는다. 점·광장·지역 이름·먼저 놓은 이름은 절대 덮지 않는다.
  * - 남의 점에 붙으면 이름이 바뀌어 읽힌다. 제 점이 가장 가까운 자리를 고르고, 멀리 둘 때는 남의 점과 떨어뜨려 이음선으로 잇는다.
- * - 빈자리가 없으면 점이 아니라 이름표가 물러난다. 먼저 이름을 줄여 보고, 그래도 없으면 숨긴다. 숨은 이름은 마을을 가리키거나 초점을 둘 때만 보인다.
+ * - 빈자리가 없으면 점이 아니라 이름이 물러난다. 먼저 이름을 줄여 보고, 그래도 없으면 숨긴다.
  */
 
 export interface MinimapLabelNode {
@@ -12,7 +12,6 @@ export interface MinimapLabelNode {
   readonly mx: number;
   readonly my: number;
   readonly dotR: number;
-  readonly hasAttention: boolean;
 }
 
 export interface LabelObstacleBox {
@@ -42,11 +41,10 @@ const MAX_LABEL_WIDTH = 116;
 const SHORT_LABEL_WIDTH = 66;
 const MIN_LABEL_WIDTH = 28;
 const LABEL_MARGIN_X = 5;
-const LABEL_MARGIN_Y = 6;
-/** 점의 테두리 고리(티어 5·즐겨찾기)까지 비워 두는 여백. */
+/** 지도 그림은 위아래를 18씩 잘라 보인다. */
+const LABEL_MARGIN_Y = 22;
+/** 점의 테두리 고리(즐겨찾기)까지 비워 두는 여백. */
 const DOT_CLEARANCE = 3;
-/** 얼굴 메달이 떠 있는 마을에서 이름표가 비켜서는 반지름. */
-const FACE_CLEAR_RADIUS = 20;
 const SEARCH_ANGLES = 36;
 const SEARCH_STEP = 2;
 const SEARCH_MAX_GAP = 40;
@@ -57,17 +55,19 @@ const FOREIGN_DOT_GAP = 7;
 /** 점에서 이만큼 떨어지면 이음선을 긋는다. */
 const LEADER_GAP = 8;
 const LEADER_BOX_STEP = 5;
+const LABEL_HEIGHT = 16;
 
+/** 12px 굵은 글자의 폭. */
 function glyphWidth(char: string): number {
-  if (char.charCodeAt(0) >= 0x1100) return 9.8;
-  if (/[MW@%mw]/.test(char)) return 8.8;
-  if (/[iljtfrI.,:;'|! ]/.test(char)) return 4;
-  return /[A-Z]/.test(char) ? 7.2 : 6;
+  if (char.charCodeAt(0) >= 0x1100) return 11;
+  if (/[MW@%mw]/.test(char)) return 10.4;
+  if (/[iljtfrI.,:;'|! ]/.test(char)) return 4.4;
+  return /[A-Z]/.test(char) ? 8.4 : 7;
 }
 
 /** 이름표 글과 폭. 폭을 넘는 이름은 줄이고, 전체 이름은 마을을 가리킬 때 보이는 안내에 남는다. */
-export function measureMinimapLabel(label: string, hasAttention = false, maxWidth = MAX_LABEL_WIDTH): { readonly text: string; readonly width: number } {
-  const pad = hasAttention ? 16 : 12;
+export function measureMinimapLabel(label: string, maxWidth = MAX_LABEL_WIDTH): { readonly text: string; readonly width: number } {
+  const pad = 6;
   const chars = [...label];
   let used = 0;
   for (const char of chars) used += glyphWidth(char);
@@ -165,8 +165,10 @@ function findLabelSpot(
 /** 못 놓은 마을을 앞으로 옮겨 다시 놓아 보는 횟수. */
 const PLACE_ATTEMPTS = 5;
 
+/** `named`의 마을만 이름을 놓는다. 나머지 `nodes`는 피할 점으로만 본다. */
 export function computeExpandedLabelPlacements(
   nodes: readonly MinimapLabelNode[],
+  named: ReadonlySet<string>,
   svgSize: number,
   obstacles: readonly LabelObstacleBox[],
 ): ReadonlyMap<string, ExpandedLabelPlacement> {
@@ -175,7 +177,7 @@ export function computeExpandedLabelPlacements(
     nodes.filter((other) => Math.hypot(other.mx - node.mx, other.my - node.my) < 60).length,
   ]));
   // 둘레가 빽빽한 마을부터 고르게 해 뒤에 남는 이름표를 줄인다.
-  let order = [...nodes].sort((a, b) => crowd.get(b.id)! - crowd.get(a.id)!);
+  let order = nodes.filter((node) => named.has(node.id)).sort((a, b) => crowd.get(b.id)! - crowd.get(a.id)!);
   let best = new Map<string, ExpandedLabelPlacement>();
   let fewestHidden = Number.POSITIVE_INFINITY;
   for (let attempt = 0; attempt < PLACE_ATTEMPTS && fewestHidden > 0; attempt += 1) {
@@ -196,13 +198,13 @@ function placeInOrder(
   svgSize: number,
   obstacles: readonly LabelObstacleBox[],
 ): Map<string, ExpandedLabelPlacement> {
-  const height = nodes.length > 22 ? 14 : 16;
+  const height = LABEL_HEIGHT;
   const boxes = [...obstacles];
   const out = new Map<string, ExpandedLabelPlacement>();
   for (const node of order) {
-    const full = measureMinimapLabel(node.label, node.hasAttention);
+    const full = measureMinimapLabel(node.label);
     let placement: ExpandedLabelPlacement = { ...full, height, spot: null };
-    for (const size of full.width > SHORT_LABEL_WIDTH ? [full, measureMinimapLabel(node.label, node.hasAttention, SHORT_LABEL_WIDTH)] : [full]) {
+    for (const size of full.width > SHORT_LABEL_WIDTH ? [full, measureMinimapLabel(node.label, SHORT_LABEL_WIDTH)] : [full]) {
       const spot = findLabelSpot(node, size.width, height, node.dotR + DOT_CLEARANCE, nodes, boxes, svgSize);
       if (!spot) continue;
       placement = { ...size, height, spot };
@@ -213,31 +215,4 @@ function placeInOrder(
     out.set(node.id, placement);
   }
   return out;
-}
-
-/** 얼굴 메달을 얹은 마을의 이름표 자리. 메달을 비켜서되 다른 점과 이름표는 그대로 피한다. */
-export function placeFaceLabel(
-  id: string,
-  nodes: readonly MinimapLabelNode[],
-  placements: ReadonlyMap<string, ExpandedLabelPlacement>,
-  svgSize: number,
-  obstacles: readonly LabelObstacleBox[],
-): LabelSpot | null {
-  const node = nodes.find((entry) => entry.id === id);
-  const own = placements.get(id);
-  if (!node || !own) return null;
-  const boxes = [...obstacles];
-  for (const [otherId, placed] of placements) {
-    if (otherId !== id && placed.spot) boxes.push({ cx: placed.spot.lx, cy: placed.spot.ly, halfW: placed.width * 0.5, halfH: placed.height * 0.5 });
-  }
-  const spot = findLabelSpot(node, own.width, own.height, FACE_CLEAR_RADIUS, nodes, boxes, svgSize);
-  if (spot) return spot;
-  // 빈자리가 없어도 가리킨 마을의 이름은 보여 준다.
-  const above = node.my > FACE_CLEAR_RADIUS + own.height + LABEL_MARGIN_Y;
-  const halfW = own.width * 0.5;
-  return {
-    lx: Math.max(halfW + LABEL_MARGIN_X, Math.min(svgSize - halfW - LABEL_MARGIN_X, node.mx)),
-    ly: node.my + (above ? -1 : 1) * (FACE_CLEAR_RADIUS + own.height * 0.5),
-    needsLeader: false,
-  };
 }
