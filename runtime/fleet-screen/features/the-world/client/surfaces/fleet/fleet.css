@@ -57,7 +57,7 @@
 .twk-fleet-search.is-filled .twk-field { padding-right: 64px; }
 .twk .twk-fleet-search > .twk-btn { position: absolute; right: 4px; }
 
-.twk-fleet-menu { position: absolute; z-index: 5; width: 236px; padding: 6px; }
+.twk-fleet-menu { position: fixed; width: 236px; padding: 6px; }
 .twk .twk-fleet-menu .twk-row { min-height: 34px; padding: 4px 8px; font-weight: var(--weight-bold); }
 .twk .twk-fleet-menu .twk-row:focus-visible { background: var(--twk-wash); }
 .twk-fleet-menu .twk-cap { padding-top: 8px; }
@@ -76,6 +76,7 @@
 .twk .twk-fleet-shot:is(:hover, :focus-within) > .twk-btn { opacity: 1; }
 @media (hover: none) { .twk .twk-fleet-shot > .twk-btn { opacity: 1; } }
 
+.twk-fleet-veil { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
 .twk-fleet-preview { width: 720px; max-height: 100%; }
 .twk-fleet-preview:has(.twk-fleet-media) { width: 960px; }
 /* 초점은 확대 키를 받으려고 창에 둔다. 테두리로 알릴 것은 없다. */

@@ -1,9 +1,8 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { toggleVideo, VideoControls } from "@fleet-console/ui/video-controls";
 import { useZoom, ZoomControls } from "@fleet-console/ui/zoom";
-import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import "@fleet-console/ui/video-controls.css";
 
 import { SwarmGlyph } from "../../../../objectives/client/swarm-glyph.js";
@@ -27,7 +26,8 @@ export function TrophyPreview({ item, language, t, render, onClose }: {
   readonly render: TheWorldClientDeps["renderEvidencePreview"];
   readonly onClose: () => void;
 }) {
-  const [host, setHost] = useState<Element | null>(null);
+  /** 왼쪽 목록이 덮은 폭. 떠 있는 층에서도 월드의 보이는 자리 가운데에 선다. */
+  const [inset, setInset] = useState<string | null>(null);
   const [plain, setPlain] = useState(false);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -38,19 +38,20 @@ export function TrophyPreview({ item, language, t, render, onClose }: {
   const isMedia = item.isImage || isVideo;
   const name = item.label || item.name;
 
-  // 창은 넘치는 것을 자르므로 월드 뿌리에 올린다.
+  // 창은 넘치는 것을 자르므로 떠 있는 층에 올린다.
   useLayoutEffect(() => {
-    setHost(anchorRef.current?.closest(".the-world-root") ?? document.body);
+    const world = anchorRef.current?.closest(".the-world-root");
+    setInset(world ? getComputedStyle(world).getPropertyValue("--world-sidebar-inset").trim() || "0px" : "0px");
   }, []);
   useLayoutEffect(() => {
-    if (!host) return;
+    if (inset === null) return;
     const before = document.activeElement;
     dialogRef.current?.focus({ preventScroll: true });
     return () => { if (before instanceof HTMLElement) before.focus({ preventScroll: true }); };
-  }, [host]);
+  }, [inset]);
 
   usePopupDismiss({
-    open: host !== null,
+    open: inset !== null,
     surfaceRef: dialogRef,
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
@@ -71,10 +72,11 @@ export function TrophyPreview({ item, language, t, render, onClose }: {
   return (
     <>
       <span ref={anchorRef} hidden />
-      {host ? createPortal(
+      <PopupPortal open={inset !== null} mode="modal" blocking>
         <div
           ref={backdropRef}
-          className="the-world-panel-backdrop twk twk-veil"
+          className="twk twk-veil twk-fleet-veil"
+          style={{ "--world-sidebar-inset": inset } as CSSProperties}
           data-trophy-preview-modal={item.isImage ? "image" : "markdown"}
           onPointerDown={(event) => event.stopPropagation()}
           onWheel={(event) => event.stopPropagation()}
@@ -129,9 +131,8 @@ export function TrophyPreview({ item, language, t, render, onClose }: {
               </div>
             )}
           </div>
-        </div>,
-        host,
-      ) : null}
+        </div>
+      </PopupPortal>
     </>
   );
 }

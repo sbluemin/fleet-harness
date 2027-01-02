@@ -1,6 +1,5 @@
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
 
 import { MongleAvatar } from "../../../../character/portrait/mongle-avatar.js";
 import type { WorldActorSpec } from "../../../shared/world-types.js";
@@ -137,14 +136,15 @@ export function FleetMenu({ label, icon, groups, on = false, size = "md", testId
     const menu = menuRef.current;
     const trigger = triggerRef.current;
     if (!host || !menu || !trigger) return;
+    // 떠 있는 층에 서지만 창 밖으로는 나가지 않는다.
     const area = host.getBoundingClientRect();
     const from = trigger.getBoundingClientRect();
     const below = area.bottom - from.bottom - 12;
     const above = from.top - area.top - 12;
     const up = menu.offsetHeight > below && above > below;
     menu.style.maxHeight = `${Math.max(120, up ? above : below)}px`;
-    menu.style.left = `${Math.max(8, Math.min(from.right - area.left - menu.offsetWidth, area.width - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${up ? from.top - area.top - menu.offsetHeight - 4 : from.bottom - area.top + 4}px`;
+    menu.style.left = `${area.left + Math.max(8, Math.min(from.right - area.left - menu.offsetWidth, area.width - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${up ? from.top - menu.offsetHeight - 4 : from.bottom + 4}px`;
     (menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
   }, [host]);
 
@@ -178,8 +178,8 @@ export function FleetMenu({ label, icon, groups, on = false, size = "md", testId
           setHost(open ? null : triggerRef.current?.closest<HTMLElement>(".twk-win") ?? document.body);
         }}
       />
-      {host ? createPortal(
-        <div ref={menuRef} className="twk-pop twk-scroll twk-fleet-menu" role="menu" aria-label={label} onKeyDown={move} onPointerDown={(event) => event.stopPropagation()}>
+      <PopupPortal open={open} mode="modal">
+        <div ref={menuRef} className="twk twk-pop twk-scroll twk-fleet-menu" role="menu" aria-label={label} onKeyDown={move} onPointerDown={(event) => event.stopPropagation()}>
           {groups.map((group) => (
             <div key={group.id} role="group" aria-label={group.label}>
               {group.label ? <div className="twk-cap" aria-hidden="true">{group.label}</div> : null}
@@ -203,9 +203,8 @@ export function FleetMenu({ label, icon, groups, on = false, size = "md", testId
               ))}
             </div>
           ))}
-        </div>,
-        host,
-      ) : null}
+        </div>
+      </PopupPortal>
     </>
   );
 }
