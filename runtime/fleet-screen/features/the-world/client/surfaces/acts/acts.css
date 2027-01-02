@@ -1,0 +1,62 @@
+/*
+ * 놀이와 도전의 화면. 카드(오른쪽 아래), 진행 막대(위쪽 가운데), 결과(가운데) 세 자리만 쓴다.
+ * 놀이마다 다른 것은 카드의 몸통뿐이다.
+ */
+
+/* ── 카드 ── */
+.twk-acts-card {
+  position: absolute;
+  z-index: 16;
+  right: 12px;
+  bottom: 12px;
+  gap: 4px;
+  width: min(360px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  max-height: calc(100% - 76px);
+  padding: 12px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.twk-acts-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 32px; padding-left: 6px; }
+.twk-acts-head > h3 { flex: 1; }
+.twk-acts-line { flex: none; padding: 0 6px 6px; text-wrap: pretty; }
+.twk-acts-body { display: flex; flex: 0 1 auto; flex-direction: column; gap: 4px; }
+.twk-acts-body > * { flex: none; }
+.twk-acts-go { display: flex; flex: none; gap: 8px; padding-top: 4px; }
+.twk-acts-go > .twk-btn { flex: 1; }
+.twk-acts-pad { padding: 4px 6px 8px; }
+.twk-acts-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 6px 8px; }
+
+.twk .twk-acts-row { min-height: 36px; padding-block: 4px; }
+.twk .twk-acts-row.is-still:hover { background: none; }
+.twk .twk-acts-row.is-still.is-at:hover { background: var(--twk-lift); }
+.twk-acts-done { display: grid; flex: none; place-items: center; width: 16px; color: var(--twk-done); }
+.twk-acts-name { flex: 1 1 auto; min-width: 0; }
+.twk-acts-note { flex: 0 1 auto; min-width: 0; text-align: right; }
+
+.twk-acts-places { display: grid; grid-template-columns: 1fr 1fr; }
+.twk-acts-places > li { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; padding: 0 6px; color: var(--twk-ink2); }
+.twk-acts-places > li[data-done="true"] { color: var(--twk-ink); }
+
+.twk-acts-keys { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--twk-ink2); }
+.twk-acts-keys > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.twk-acts-card .twk-acts-keys { padding: 8px 6px; }
+
+/* ── 탈것: 몰 때의 조작과 내리기 ── */
+.twk-acts-ride {
+  position: absolute;
+  z-index: 10;
+  bottom: 12px;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+.twk-acts-ride > .twk-bar { width: max-content; max-width: 100%; height: auto; min-height: 48px; padding: 6px 8px 6px 18px; gap: 14px; }
+.twk-acts-ride .twk-acts-keys { flex: 1; }
+
+/* ── 앉아서 할 일(모닥불) ── */
+.twk-acts-seat { height: auto; max-width: 100%; flex-wrap: wrap; justify-content: center; border-radius: var(--twk-r3); pointer-events: auto; }
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(.twk-acts-card, .twk-acts-ride, .twk-acts-seat, .twk-acts-run) { opacity: 0; pointer-events: none; }

@@ -13,8 +13,8 @@ export const SLED_SPOT_SHELTER_PROMPT: ActivityLocalizedText = {
 };
 
 export const SLED_RIDE_BANNER_FALLBACK: ActivityLocalizedText = {
-  ko: "고산 눈썰매 · W/S 가속·멈춤 · A/D 조향 · Space 점프 · 내리기",
-  en: "Alpine Sled · W/S Speed/Brake · A/D Steer · Space Hop · Dismount",
+  ko: "고산 눈썰매 · W/S 가속·멈춤 · A/D 조향 · Space 점프",
+  en: "Alpine Sled · W/S Speed/Brake · A/D Steer · Space Hop",
 };
 
 export interface SledRouteCopy {
@@ -115,8 +115,8 @@ export function formatSledBannerText(
   const kmh = Math.round((Math.max(0, speedMps) * 3.6) / 2) * 2;
   if (options.stopped) {
     return {
-      ko: "정지 · W 다시 출발 · 내리기",
-      en: "Sled stopped · W to glide · Dismount",
+      ko: "정지 · W 다시 출발",
+      en: "Sled stopped · W to glide",
     };
   }
   if (options.nearFork) {
@@ -127,13 +127,13 @@ export function formatSledBannerText(
   }
   if (options.onChute) {
     return {
-      ko: `${kmh} km/h · 서쪽 활강로 · S 멈춤 · 내리기`,
-      en: `${kmh} km/h · West Timber Chute · S Brake · Dismount`,
+      ko: `${kmh} km/h · 서쪽 활강로 · S 멈춤`,
+      en: `${kmh} km/h · West Timber Chute · S Brake`,
     };
   }
   return {
-    ko: `${kmh} km/h · 산길 눈썰매 · S 멈춤 · 내리기`,
-    en: `${kmh} km/h · Alpine Trail · S Brake · Dismount`,
+    ko: `${kmh} km/h · 산길 눈썰매 · S 멈춤`,
+    en: `${kmh} km/h · Alpine Trail · S Brake`,
   };
 }
 

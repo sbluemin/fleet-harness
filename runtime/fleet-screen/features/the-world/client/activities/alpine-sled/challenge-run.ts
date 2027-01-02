@@ -6,7 +6,7 @@ import {
   pickActivityText, type WorldActivityActionContext, type WorldChallengeDefinition, type WorldChallengeProgress,
   type WorldRideHandle, type WorldRidePose,
 } from "../activity-contract.js";
-import { CHALLENGE_COPY, CHALLENGE_FAIL_COPY, challengeBanner } from "./challenge-copy.js";
+import { CHALLENGE_COPY, CHALLENGE_FAIL_COPY, challengeCue } from "./challenge-copy.js";
 import { CHALLENGE_FINISH_S, type SledTier } from "./challenge-course.js";
 import { CRASH_BRAKE, createChallengeSimulation, type ChallengeFailReason, type ChallengeResult, type ChallengeState } from "./challenge-sim.js";
 import type { ChallengeVisual } from "./challenge-stage.js";
@@ -108,8 +108,6 @@ function startChallenge(tier: SledTier, ctx: WorldActivityActionContext, hooks: 
 
   const ride: WorldRideHandle = {
     id: CHALLENGE_RIDE_ID,
-    bannerLabel: CHALLENGE_COPY.riding,
-    getBannerText: () => challengeBanner(sim.state, reason, count),
     step(input, env) {
       if (!shown && sim.state.phase === "failed" && input.actionEdge && sim.state.phaseSec > RETRY_AFTER_SEC) restart();
       const pose = sim.step(input, env.getGroundHeight, hooks.isReducedMotion());
@@ -138,7 +136,7 @@ function startChallenge(tier: SledTier, ctx: WorldActivityActionContext, hooks: 
       }
       lookBack(pose);
       // 결과가 난 뒤에도 한 번 더 알려 마지막 목숨까지 비운다.
-      if (!shown) ctx.challenge.progress(progressOf(state));
+      if (!shown) ctx.challenge.progress({ ...progressOf(state), ...challengeCue(state, reason, count) });
       if (result && !shown && state.phaseSec >= (result.cleared ? CLEAR_RESULT_SEC : FAIL_RESULT_SEC)) {
         shown = true;
         report(result, ctx);
