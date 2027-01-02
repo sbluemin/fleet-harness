@@ -132,8 +132,9 @@ function createFakeOverlayWindow(
     height: initialWorkArea.height,
   };
   const ignoreCalls: Array<{ readonly ignore: boolean; readonly forward?: boolean }> = [];
-  const alwaysOnTopCalls: Array<{ readonly flag: boolean; readonly level?: string }> = [];
+  const alwaysOnTopCalls: Array<{ readonly flag: boolean; readonly level?: string; readonly relativeLevel?: number }> = [];
   const workspacesCalls: Array<{ readonly visible: boolean; readonly options?: unknown }> = [];
+  const moveTopCalls = vi.fn();
   const loadedUrls: string[] = [];
 
   const emit = (event: string, ...args: unknown[]): void => {
@@ -150,13 +151,14 @@ function createFakeOverlayWindow(
     setIgnoreMouseEvents: (ignore, options) => {
       ignoreCalls.push({ ignore, ...(options?.forward !== undefined ? { forward: options.forward } : {}) });
     },
-    setAlwaysOnTop: (flag, level) => {
-      alwaysOnTopCalls.push({ flag, ...(level ? { level } : {}) });
+    setAlwaysOnTop: (flag, level, relativeLevel) => {
+      alwaysOnTopCalls.push({ flag, ...(level ? { level } : {}), ...(relativeLevel !== undefined ? { relativeLevel } : {}) });
     },
     setVisibleOnAllWorkspaces: (flag, options) => {
       workspacesCalls.push({ visible: flag, options });
     },
     showInactive: () => { visible = true; },
+    moveTop: moveTopCalls,
     hide: () => { visible = false; },
     destroy: () => {
       if (destroyed) return;
@@ -189,6 +191,7 @@ function createFakeOverlayWindow(
     ignoreCalls,
     alwaysOnTopCalls,
     workspacesCalls,
+    moveTopCalls,
     loadedUrls,
     getBounds: () => bounds,
     emit,
@@ -3857,6 +3860,106 @@ describe("companion.openMainWindow argument validation", () => {
       vi.advanceTimersByTime(1600);
       expect(chat.panel.win.setOpacity).toHaveBeenLastCalledWith(1);
       expect(controller.getChatTarget().talk.form).toBe("quick");
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps macOS overlay above desk panels, dismisses Quick Input on desktop press without blurring pinned panels, and preserves focus on desk clicks", () => {
+    vi.useFakeTimers();
+    const area: CompanionWorkArea = { x: 0, y: 0, width: 1600, height: 1000, scaleFactor: 1 };
+    let cursor = { x: 600, y: 400 };
+    let pressed = false;
+    const { source: baseDisplays } = createFakeDisplays(area);
+    const displays: CompanionDisplaySource = {
+      ...baseDisplays,
+      getCursorScreenPoint: () => cursor,
+    };
+    const chat = createFakeScreen();
+    const bridgeEvents: Array<{ readonly topic: string; readonly payload: unknown }> = [];
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn((topic: string, payload: unknown) => { bridgeEvents.push({ topic, payload }); }),
+    } as unknown as ScreenBridge;
+    let overlayRef: ReturnType<typeof createFakeOverlayWindow> | null = null;
+    const restoreFrontmostApp = vi.fn();
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      captureFrontmostApp: () => 4321,
+      restoreFrontmostApp,
+      isPointerPressed: () => pressed,
+      createOverlayWindow: (wa) => {
+        overlayRef = createFakeOverlayWindow(wa);
+        return overlayRef.win;
+      },
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    try {
+      controller.start();
+      controller.prepareScreen();
+      controller.talk({ event: { type: "close" } });
+      expect(overlayRef!.alwaysOnTopCalls).toContainEqual({ flag: true, level: "floating", relativeLevel: 1 });
+
+      // Open pinned Left panel and report its rect.
+      controller.openDesk({ left: true });
+      controller.setDesk({
+        rects: [
+          { x: 0, y: 0, width: 280, height: 1000 },
+        ],
+        left: 280,
+        center: null,
+        view: null,
+        talking: null,
+        heard: 0,
+        settled: true,
+      });
+
+      // Hovering an avatar overlapping the Left panel still forwards pointer coordinates to overlay.
+      cursor = { x: 240, y: 300 };
+      bridgeEvents.length = 0;
+      overlayRef!.webContents.emit("did-finish-load");
+      expect(bridgeEvents).toContainEqual({
+        topic: "companion.pointerChanged",
+        payload: { inside: true, x: 240, y: 300 },
+      });
+
+      // Opening Quick Input lifts the overlay above the panel.
+      overlayRef!.moveTopCalls.mockClear();
+      controller.talk({ event: { type: "press" }, anchor: { x: 1000, y: 500, actorSize: 56 } });
+      vi.advanceTimersByTime(300);
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+      expect(overlayRef!.moveTopCalls).toHaveBeenCalled();
+
+      // Clicking inside a desk panel while Quick Input is open closes Quick Input without restoring an external app or blurring the panel.
+      chat.panel.blurCalls.mockClear();
+      restoreFrontmostApp.mockClear();
+      controller.talk({ event: { type: "outside" } }, true);
+      expect(controller.getChatTarget().talk.form).toBe("away");
+      expect(restoreFrontmostApp).not.toHaveBeenCalled();
+      expect(chat.panel.blurCalls).not.toHaveBeenCalled();
+      expect(controller.getChatTarget().desk?.left).toBe(true);
+
+      // Reopen Quick Input, then click empty desktop (outside panel & overlay): notePress dismisses Quick Input while keeping pinned panels open.
+      controller.talk({ event: { type: "press" }, anchor: { x: 1000, y: 500, actorSize: 56 } });
+      vi.advanceTimersByTime(300);
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+      cursor = { x: 500, y: 500 };
+      vi.advanceTimersByTime(20);
+      pressed = true;
+      vi.advanceTimersByTime(20);
+      pressed = false;
+      expect(controller.getChatTarget().talk.form).toBe("away");
+      expect(controller.getChatTarget().desk?.left).toBe(true);
+      expect(chat.panel.blurCalls).not.toHaveBeenCalled();
+      expect(restoreFrontmostApp).not.toHaveBeenCalled();
     } finally {
       controller.dispose();
       vi.useRealTimers();

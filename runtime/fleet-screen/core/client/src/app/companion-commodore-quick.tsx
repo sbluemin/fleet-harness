@@ -124,10 +124,14 @@ function CommodoreQuick({ commodoreId, root, talk, onTalk, onQuickHeight, langua
     let left = 30;
     const look = (): void => {
       const field = stage.querySelector<HTMLElement>('.objectives-commodore-foot :is([contenteditable="true"], textarea)');
-      if (field) {
-        focused.current = { stage, nonce: selectionNonce };
+      if (field && !field.closest("[inert], [hidden]")) {
         field.focus({ preventScroll: true });
-      } else if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
+        if (stage.ownerDocument.activeElement === field) {
+          focused.current = { stage, nonce: selectionNonce };
+          return;
+        }
+      }
+      if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
     };
     look();
     return () => quickWin.cancelAnimationFrame(frame);

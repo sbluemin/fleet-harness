@@ -2,7 +2,7 @@ import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES } from "@fleet-console/pro
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { createHash } from "node:crypto";
 import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -489,6 +489,7 @@ async function boot(): Promise<void> {
     frontmostAppPid?(): number;
     onScreenWindows?(): readonly MacWindowRow[] | null;
     frontmostApp?(): { readonly pid: number; readonly bundleId?: string; readonly bundlePath?: string } | null;
+    setWindowStationary?(handle: Buffer): boolean;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
   type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean; isOtherAppFullScreen?(): Promise<boolean> };
@@ -2229,8 +2230,24 @@ async function boot(): Promise<void> {
         return (error as NodeJS.ErrnoException | null)?.code === "EPERM";
       }
     };
+    let darwinFrontmostRestoreSeq = 0;
+    let darwinFrontmostRestoreChild: ChildProcess | null = null;
+    const cancelDarwinFrontmostRestore = (): void => {
+      darwinFrontmostRestoreSeq += 1;
+      const child = darwinFrontmostRestoreChild;
+      darwinFrontmostRestoreChild = null;
+      if (child && !child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // 이미 종료된 자식 프로세스.
+        }
+      }
+    };
     const restoreDarwinFrontmostAppPid = (pid: number): void => {
       if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+      cancelDarwinFrontmostRestore();
+      const seq = darwinFrontmostRestoreSeq;
       const cachedMeta = darwinAppMetaByPid.get(pid);
       const script = [
         "function run(argv) {",
@@ -2247,11 +2264,13 @@ async function boot(): Promise<void> {
         '  return "fallback";',
         "}",
       ].join("\n");
-      execFile(
+      const child = execFile(
         "osascript",
         ["-l", "JavaScript", "-e", script, "--", String(pid)],
         { encoding: "utf8", timeout: 1_500, windowsHide: true },
         (_err, stdout) => {
+          if (darwinFrontmostRestoreChild === child) darwinFrontmostRestoreChild = null;
+          if (seq !== darwinFrontmostRestoreSeq) return;
           const out = typeof stdout === "string" ? stdout.trim() : "";
           if (out === "activated" || out === "gone") return;
           // macOS 14+/27 협력 활성화 정책으로 백그라운드 osascript의 activateWithOptions(2)가 무시될 때
@@ -2261,14 +2280,21 @@ async function boot(): Promise<void> {
           const jxaBundlePath = out.startsWith("bundle:") ? out.slice("bundle:".length).trim() : "";
           const bundlePath = jxaBundlePath || cachedMeta?.bundlePath || "";
           if (bundlePath) {
-            execFile("/usr/bin/open", [bundlePath], { timeout: 1_500, windowsHide: true }, () => undefined);
+            const openChild = execFile("/usr/bin/open", [bundlePath], { timeout: 1_500, windowsHide: true }, () => {
+              if (darwinFrontmostRestoreChild === openChild) darwinFrontmostRestoreChild = null;
+            });
+            darwinFrontmostRestoreChild = openChild;
             return;
           }
           if (cachedMeta?.bundleId) {
-            execFile("/usr/bin/open", ["-b", cachedMeta.bundleId], { timeout: 1_500, windowsHide: true }, () => undefined);
+            const openChild = execFile("/usr/bin/open", ["-b", cachedMeta.bundleId], { timeout: 1_500, windowsHide: true }, () => {
+              if (darwinFrontmostRestoreChild === openChild) darwinFrontmostRestoreChild = null;
+            });
+            darwinFrontmostRestoreChild = openChild;
           }
         },
       );
+      darwinFrontmostRestoreChild = child;
     };
     const windowsFullScreenDetector = createWindowsFullScreenDetector(() => windowsOverlayInput?.isOtherAppFullScreen?.());
     const screenSession = createScreenSession({
@@ -2351,7 +2377,13 @@ async function boot(): Promise<void> {
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
       passFocusBelow: () => [window?.base, quickPanel].some((base) => !!base && !base.isDestroyed()
         && windowsOverlayInput?.passFocusBelow?.(base.getNativeWindowHandle()) === true),
-      ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
+      ...(process.platform === "darwin" ? {
+        activateApp: () => { cancelDarwinFrontmostRestore(); app.focus({ steal: true }); },
+        keepWindowStationary: (target: { getNativeWindowHandle?(): Buffer }) => {
+          const handle = target.getNativeWindowHandle?.();
+          if (handle) macLocalAuth?.setWindowStationary?.(handle);
+        },
+      } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector(),
       globalShortcut: {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
@@ -2732,7 +2764,10 @@ async function boot(): Promise<void> {
           onClose: () => consoleShown && companionControllerRef?.closePanel() === true,
           onPanelChanged: (nextPanel) => {
             quickPanel = nextPanel;
-            if (nextPanel) companionQuickSlot?.setPanel(nextPanel);
+            if (nextPanel) {
+              if (process.platform === "darwin") nextPanel.on("focus", cancelDarwinFrontmostRestore);
+              companionQuickSlot?.setPanel(nextPanel);
+            }
           },
         });
         const panel = quickPanelHost.ensure();
@@ -2772,6 +2807,7 @@ async function boot(): Promise<void> {
           (createdWindow.base as NodeJS.EventEmitter).on(event, () => caption?.refresh());
         }
         createdWindow.base.on("focus", () => {
+          cancelDarwinFrontmostRestore();
           const previousAppPid = lastDarwinFrontmostPid;
           lastDarwinFrontmostPid = null;
           companionController.notifyMainWindowFocused(previousAppPid);

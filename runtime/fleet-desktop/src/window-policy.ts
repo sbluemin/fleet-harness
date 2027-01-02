@@ -274,8 +274,10 @@ export function createQuickPanel(
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 panel이어야 한다.
-    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    // macOS의 `type: "panel"`(NSWindowStyleMaskNonactivatingPanel)은 외부 앱에서 패널을 클릭할 때
+    // 앱은 활성화되지만 keyWindow가 nil로 남는 상태를 만들어 퀵 입력·중앙 채팅창의 키보드 입력이 먹통이 된다.
+    // 일반 floating BaseWindow + visibleOnFullScreen(skipTransformProcessType: true) 조합으로
+    // Dock 아이콘과 전체 화면 위 표시를 유지하면서 정상 keyWindow 전환을 보장한다.
   });
   if (options.platform === "darwin") panel.excludedFromShownWindowsMenu = true;
   keepWindowEnabled(panel, options.platform);

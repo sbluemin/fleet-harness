@@ -152,8 +152,11 @@ export function focusPartnerComposer(stage: HTMLElement | null, commander = fals
     const field = stage.querySelector<HTMLElement>(commander
       ? '.companion-commander-layer :is(.group-chat-dock, .group-standin-dock) :is([contenteditable="true"], textarea)'
       : ':is(.objectives-commodore-foot, .taskforce-foot) :is([contenteditable="true"], textarea)');
-    if (field) field.focus({ preventScroll: true });
-    else if (--left > 0) frame = requestAnimationFrame(look);
+    if (field && !field.closest("[inert], [hidden]")) {
+      field.focus({ preventScroll: true });
+      if (doc.activeElement === field) return;
+    }
+    if (--left > 0) frame = requestAnimationFrame(look);
   };
   frame = requestAnimationFrame(look);
   return () => cancelAnimationFrame(frame);
@@ -439,10 +442,14 @@ function CompanionAdmiralStageContent({
         let left = COMPOSER_FRAMES;
         const look = (): void => {
           const field = stage.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]');
-          if (field) {
-            quickFocusedRef.current = composerNonce;
+          if (field && !field.closest("[inert], [hidden]")) {
             field.focus({ preventScroll: true });
-          } else if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
+            if (quickDoc.activeElement === field) {
+              quickFocusedRef.current = composerNonce;
+              return;
+            }
+          }
+          if ((left -= 1) > 0) frame = quickWin.requestAnimationFrame(look);
         };
         look();
         return () => quickWin.cancelAnimationFrame(frame);

@@ -204,11 +204,13 @@ export interface CompanionOverlayWindowLike {
   setShape?(rects: CompanionBounds[]): void;
   setOpacity?(opacity: number): void;
   setIgnoreMouseEvents(ignore: boolean, options?: { readonly forward?: boolean }): void;
-  setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
+  setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver", relativeLevel?: number): void;
+  getNativeWindowHandle?(): Buffer;
   setVisibleOnAllWorkspaces?(
     visible: boolean,
     options?: { readonly visibleOnFullScreen?: boolean; readonly skipTransformProcessType?: boolean },
   ): void;
+  getNativeWindowHandle?(): Buffer;
   showInactive(): void;
   /** 초점을 주지 않고 같은 층의 맨 앞으로 올린다. */
   moveTop?(): void;
@@ -228,7 +230,8 @@ export interface CompanionChatWindowLike {
   setOpacity?(opacity: number): void;
   getBounds(): CompanionBounds;
   setBounds(bounds: CompanionBounds): void;
-  setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
+  setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver", relativeLevel?: number): void;
+  getNativeWindowHandle?(): Buffer;
   show(): void;
   showInactive(): void;
   focus(): void;
@@ -259,6 +262,7 @@ export interface CompanionPanelLike extends CompanionChatWindowLike {
     visible: boolean,
     options?: { readonly visibleOnFullScreen?: boolean; readonly skipTransformProcessType?: boolean },
   ): void;
+  getNativeWindowHandle?(): Buffer;
 }
 
 export interface CompanionScreenLike {
@@ -319,6 +323,8 @@ export interface CompanionControllerDeps {
   readonly passFocusBelow?: (window: CompanionChatWindowLike) => boolean;
   /** macOS: 앱을 활성으로 만든다. 쓰던 앱은 위에서 기록해 두었다가 닫을 때 되살린다. */
   readonly activateApp?: () => void;
+  /** macOS: 바탕화면 클릭(Show Desktop)이 패널과 아바타 창을 밀어내지 않도록 stationary 속성을 유지한다. */
+  readonly keepWindowStationary?: (window: { getNativeWindowHandle?(): Buffer }) => void;
   /** macOS: 직전 전면 앱 비동기 조회 최대 대기 시간(ms). 기본 250ms. */
   readonly frontmostCaptureTimeoutMs?: number;
   /** Windows: 현재 전면 외부 앱이 전체화면(영상·게임·브라우저 F11·프레젠테이션) 상태인지 조회한다. */
@@ -1084,7 +1090,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!panel || panel.isDestroyed()) return;
     if (nativeDialogGuardDepth > 0) panel.setAlwaysOnTop(false);
     else panel.setAlwaysOnTop(true, topLevel);
-    if (platform === "darwin") panel.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    if (platform === "darwin") {
+      panel.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      deps.keepWindowStationary?.(panel);
+    }
   };
 
   const isScreenReady = (): boolean =>
@@ -1249,18 +1258,30 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const stopChatHits = (): void => {
     if (chatPassthroughTimer !== null) clearTimeout(chatPassthroughTimer);
     chatPassthroughTimer = null;
+    pointerWasPressed = false;
   };
 
-  /** 빈 바탕을 눌러도 macOS는 이 창의 초점을 거두지 않을 때가 있다. 누르기 시작한 자리를 보고 고정하지 않은 칸을 접는다. */
+  /** 빈 바탕을 눌러도 macOS가 blur를 보내지 않는 경우를 대비해 외부 클릭을 감시해야 하는 패널 표면이 열려 있는가. */
+  const hasDismissiblePanelSurface = (): boolean =>
+    overlayQuick !== null || (talk.form !== "chat" && (chatOpen || hasLoose()));
+
+  /** 빈 바탕을 눌러도 macOS는 이 창의 초점을 거두지 않을 때가 있다. 누르기 시작한 자리를 보고 퀵 입력·갑판과 고정하지 않은 칸을 접는다. */
   const notePress = (): void => {
     const pressed = deps.isPointerPressed?.() === true;
     const began = pressed && !pointerWasPressed;
     pointerWasPressed = pressed;
-    if (!began || !hasLoose() || chatOpen || nativeDialogGuardDepth > 0) return;
+    if (!began || !hasDismissiblePanelSurface() || chatPresentPending || nativeDialogGuardDepth > 0) return;
     const { x, y } = panelCursor;
     // 캐릭터와 제독 곁의 칩은 밖이 아니다. 그 위에서는 제독 창이 클릭을 받는다.
-    if (deps.displays.getAllDisplays?.().some(({ id, workArea: area }) => id !== activeDisplayId && isPointInBounds(x, y, area))) foldLoose();
-    else if (chatPassthrough && overlayPassthrough) foldLoose(false);
+    const otherDisplay = deps.displays.getAllDisplays?.().some(({ id, workArea: area }) => id !== activeDisplayId && isPointInBounds(x, y, area)) === true;
+    if (!otherDisplay && !(chatPassthrough && overlayPassthrough)) return;
+    if (talk.form === "chat" && overlayQuick !== null) {
+      closeOverlayQuick(false, stepAdmiralTalk({ ...overlayQuick.talk, ways: false }, { type: "outside" }));
+      return;
+    }
+    const hadChat = chatOpen;
+    if (hasLoose()) foldLoose(otherDisplay && !hadChat);
+    if (hadChat) runTalk({ type: "outside" });
   };
 
   const startChatHits = (): void => {
@@ -1277,11 +1298,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         : now() - panelCursor.movedAt < DESK_IDLE_AFTER_MS ? DESK_POLL_MS : DESK_IDLE_POLL_MS;
       chatPassthroughTimer = setTimeout(() => {
         applyChatHits("poll");
-        if (platform === "darwin" && talk.form !== "chat" && isDeskOpen()) notePress();
+        if (platform === "darwin" && hasDismissiblePanelSurface()) notePress();
         if (chatPassthroughTimer !== null) poll();
       }, wait);
     };
-    if (chatPassthroughTimer === null) poll();
+    if (chatPassthroughTimer === null) {
+      if (platform === "darwin") pointerWasPressed = deps.isPointerPressed?.() === true;
+      poll();
+    }
   };
 
   const commodoreStates = (): readonly CompanionOutCommodore[] => shownCommodores().map(({ connectionId, commodoreId, position, flight, away, unread }) => ({
@@ -1791,9 +1815,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
 
     const overlayBounds = overlayWindow.getContentBounds?.() ?? overlayWindow.getBounds?.() ?? workArea;
-    const room = screen?.panel.isDestroyed() === false ? screen.panel.getBounds() : workArea;
-    const coveredByDesk = talk.form !== "chat" && isDeskOpen() && pointInRects(cursor.x - room.x, cursor.y - room.y, deskShape.rects);
-    const coveredByChat = coveredByDesk || (
+    // 아바타는 좌·중·우 칸보다 위에 있으므로 칸과 겹쳐도 포인터와 클릭을 받는다.
+    // 퀵 입력·콘솔 위에서만 오버레이를 통과시켜 입력 카드와 대화창 클릭을 방해하지 않는다.
+    const coveredByChat = (
       (chatOpen || overlayQuick !== null)
       && chatWindow !== null
       && !chatWindow.isDestroyed()
@@ -2112,6 +2136,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyOverlayPassthrough(true, true);
         overlayWindow.showInactive();
         overlayVisible = true;
+        liftOverlay();
         startOverlayPointerSync();
       }
       syncFullScreenMonitor();
@@ -2137,10 +2162,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ? bridge.attach(created.webContents, { role: "companion-overlay", windowId: "companion-overlay" })
       : null;
 
-    created.setAlwaysOnTop(true, topLevel);
+    // macOS에서는 오버레이를 패널(floating, relativeLevel=0)보다 한 층 위(relativeLevel=1)에 두어
+    // 좌측·중앙·우측 칸이나 퀵 입력이 초점을 받아도 아바타가 패널 뒤로 가려지지 않게 한다.
+    if (platform === "darwin") created.setAlwaysOnTop(true, topLevel, 1);
+    else created.setAlwaysOnTop(true, topLevel);
     if (platform === "darwin") {
       // 프로세스 종류를 바꾸면 Dock 아이콘이 사라지므로 그대로 둔다.
       created.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      deps.keepWindowStationary?.(created);
     }
     created.setBounds({
       x: workArea.x,
@@ -2194,6 +2223,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       deps.log?.(`companion overlay load failed: ${error instanceof Error ? error.message : String(error)}`);
     });
     created.showInactive();
+    liftOverlay();
     syncFullScreenMonitor();
   };
 
@@ -2279,6 +2309,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const hideChatWindow = (): void => {
     if (panelStays() && screen && chatWindow === screen.panel) {
       // 퀵 입력만 물러났다. 펼쳐 둔 칸은 제자리에 남는다.
+      liftOverlay();
       startChatHits();
       return;
     }
@@ -2326,14 +2357,22 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 문서가 콘솔에서 막 옮겨 왔으면 콘솔의 그림이 남아 있다. 새 그림이 오를 때까지 비치지 않게 하고, 화면은 그 뒤에 움직인다.
       if (!deps.showChatInactive && chatVeilTimer === null) veilChat(chatWindow);
       chatWindow.showInactive();
-      liftOverlay();
     }
+    liftOverlay();
     startChatHits();
   };
 
-  /** 가운데 칸이 떠 있어도 캐릭터와 칩은 그 위에서 눌린다. 투명한 창은 초점을 받거나 눌릴 때마다 맨 앞으로 올라온다. */
+  /** 투명 패널(좌·중·우 칸, 퀵 입력, 갑판)이 초점을 받거나 올라올 때도 바탕화면 아바타가 패널 뒤로 가지 않게 유지한다. */
   const liftOverlay = (): void => {
-    if (!isDeskOpen() || chatOpen || !overlayVisible || !overlayWindow || overlayWindow.isDestroyed()) return;
+    if (
+      !overlayVisible
+      || !overlayWindow
+      || overlayWindow.isDestroyed()
+      || !screen
+      || screen.panel.isDestroyed()
+      || !screen.panel.isVisible()
+      || (talk.form === "chat" && overlayQuick === null)
+    ) return;
     overlayWindow.moveTop?.();
   };
 
@@ -2539,10 +2578,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (platform === "win32" && asked && !sameBounds(panel.getBounds(), asked)) panel.setBounds(asked);
         panel.focus();
       }
+      liftOverlay();
       if (quickDrawnPendingShow && overlayQuick !== null) showQuick();
     };
     if (waitForFrontmostCapture !== null) {
-      if (!panel.isVisible()) panel.showInactive();
+      if (!panel.isVisible()) {
+        panel.showInactive();
+        liftOverlay();
+      }
       void waitForFrontmostCapture.finally(present);
     } else present();
   };
@@ -2648,6 +2691,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearOverlayHover();
     setChatBackgroundThrottling(false);
     presentOverlayQuick(captureWait);
+    if (platform === "darwin") pointerWasPressed = deps.isPointerPressed?.() === true;
     startChatHits();
     emitStateChanged();
     emitChatTargetChanged();
@@ -2875,14 +2919,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const lowersDeck = emit && wasOpen && prevForm === "deck" && besideShown;
     const lowersChat = emit && wasOpen && prevForm === "chat";
     const wasQuickMeasured = quickMeasured;
+    const keepsPanel = !lowersChat && panelStays() && screen !== null && chatWindow === screen.panel;
+    const keepsPanelFocus = keepsPanel && (desk.center || hasLoose());
+    const shouldRestoreFocus = restoreFocus && !keepsPanelFocus;
     if (chatWindow && !chatWindow.isDestroyed()) {
       const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && besideShown;
       const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && (talkCommodore !== null || !snoozed);
-      const releases = !deps.showChatInactive && restoreFocus && wasOpen && (lowersChat || !passChatFocusBelow());
+      const releases = !deps.showChatInactive && shouldRestoreFocus && wasOpen && (lowersChat || !passChatFocusBelow());
       resetChatSelection(next);
       foldReleases = folds && releases && platform === "win32";
       quickCloseReleases = lowersQuick && releases && platform === "win32";
-      if (releases && !folds && !lowersChat && !lowersQuick) releaseChatFocus();
+      // macOS에서 세 칸이 남아 있는 동안 panel.blur()를 부르면 창을 내렸다 올려 남은 칸이 깜빡인다(#4532).
+      if (releases && !folds && !lowersChat && !lowersQuick && !(platform === "darwin" && keepsPanel)) releaseChatFocus();
       if (folds) {
         // 제독 곁의 말은 다른 창에 그려진다. 그것이 카드 자리에 나온 뒤에 카드를 거두고 함께 줄어들기 시작한다.
         stopChatHits();
@@ -2915,9 +2963,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
     // 함께 숨겨지므로(showInactive로도 복구되지 않음) app.hide()를 쓰지 않고 chatWindow.blur()+hide() 후
     // 직전 전면 앱 PID를 활성화해 바탕화면 오버레이 가시를 유지하면서 OS 포커스만 복원한다.
-    if (wasOpen && restoreFocus && !lowersChat) {
+    if (wasOpen && shouldRestoreFocus && !lowersChat) {
       restoreCapturedFrontmostApp();
-    } else if (!restoreFocus) {
+    } else if (!shouldRestoreFocus) {
       previousFrontAppPid = null;
     }
     // 대화를 닫으면 오버레이도 기본 클릭 통과로 되돌리고 모든 플랫폼에서 호버 이름표 잔상을 정리한다.
@@ -2974,12 +3022,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
         chatWindow.focus();
       }
+      if (screen && chatWindow === screen.panel) liftOverlay();
       if (quickDrawnPendingShow && talk.form === "quick") showQuick();
     };
     if (waitForFrontmostCapture !== null) {
       // macOS는 숨은 패널에서도 drawn을 보낸다. 직전 앱의 초점은 그대로 두고,
       // 투명한 패널을 먼저 띄워 새 화면이 처음부터 그 패널에 그려지게 한다.
-      if (talk.form === "quick" && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isVisible()) chatWindow.showInactive();
+      if (talk.form === "quick" && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isVisible()) {
+        chatWindow.showInactive();
+        if (screen && chatWindow === screen.panel) liftOverlay();
+      }
       void waitForFrontmostCapture.finally(present);
     } else present();
   };
@@ -2999,7 +3051,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const { type } = mouse as { readonly type?: string };
       // 이미 초점이 있는 창도 누를 때마다 맨 앞으로 올라온다. 그때는 초점 알림이 없다.
       if (type === "mouseDown" || type === "mouseUp") {
-        if (chatWindow === bound.panel) liftOverlay();
+        if (chatWindow === bound.panel || overlayQuick !== null) liftOverlay();
         return;
       }
       // 커서가 같은 앱의 이 창으로 들어오면 제독 창은 떠난 줄 모른다. macOS는 커서를 직접 읽어 안다.
@@ -3012,7 +3064,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopQuickMouseWatch?.();
     stopQuickMouseWatch = bound.onQuickMouseEvent?.(onMouse) ?? null;
     const onPanelFocus = (): void => {
-      if (bound === screen && chatWindow === bound.panel) liftOverlay();
+      if (bound === screen && (chatWindow === bound.panel || overlayQuick !== null)) liftOverlay();
     };
     const onPanelMoved = (): void => {
       if (bound !== screen || chatWindow !== bound.panel || bound.panel.isDestroyed()) return;
@@ -3160,6 +3212,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     clearOverlayHover();
     setChatBackgroundThrottling(false);
     presentChat(waitForFrontmostCapture);
+    if (platform === "darwin" && !onConsole) pointerWasPressed = deps.isPointerPressed?.() === true;
     startChatHits();
     // 문서가 떠난 창은 비어 있다. 새 창이 초점을 받은 뒤에 거둔다.
     const left = onConsole ? screen.panel : screen.console;
@@ -4249,7 +4302,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (room !== null) return runRoomTalk(speaking, room, event);
         if (talk.form !== "chat" && resolveAllowedConnectionId(speaking.connectionId) !== null
           && talksInCenter(event, { commodore: { connectionId: speaking.connectionId, commodoreId: speaking.commodoreId } }, fromScreen)) return { ok: true };
-        return runCommodoreTalk(speaking, event, anchor, event.type === "outside");
+        // 세 칸이 열린 상태에서 패널 안의 다른 곳을 눌러 퀵 입력을 닫을 때는 직전 외부 앱으로 초점을 넘기지 않는다.
+        return runCommodoreTalk(speaking, event, anchor, event.type === "outside" && !isDeskOpen());
       }
       const connectionId = requested === undefined ? undefined : resolveAllowedConnectionId(requested);
       if (connectionId === null) {
@@ -4265,7 +4319,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         ...(connectionId !== undefined ? { connectionId } : {}),
         ...(anchor ? { anchor } : {}),
         // 창이 스스로 바깥이라고 알렸다. 카드 둘레의 그림자를 눌러 초점이 옮겨 가지 않았다.
-        holdsFocus: event.type === "outside",
+        // 단, 세 칸이 펼쳐져 있으면 패널 안을 누른 것이므로 직전 외부 앱으로 초점을 되돌리지 않는다.
+        holdsFocus: event.type === "outside" && !isDeskOpen(),
         fromDesktop: !fromScreen,
       });
     },
@@ -4486,6 +4541,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if ((chatOpen || isDeskOpen()) && activeTarget && !activeTarget.isDestroyed()) {
         activeTarget.show();
         activeTarget.focus();
+        if (activeTarget === screen?.panel) liftOverlay();
       }
       return picked;
     },
@@ -4761,6 +4817,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (nativeDialogGuardDepth === 0 && !quitting && !disposed) {
           try {
             applyPanelLayer();
+            liftOverlay();
           } catch {
             // 무시
           }
