@@ -10,7 +10,8 @@ import { browserServices } from "../../../../features/execution/client/agent/ind
 import { useSlotValue } from "../runtime/screen-context.js";
 import { ConversationLinkBand } from "../chrome/components/conversation-link-band.js";
 import { wasConversationRestored } from "../integration/conversation-place.js";
-import { FleetAvatarScope, findFleetObjective } from "../integration/fleet-read.js";
+import { taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
+import { FleetAvatarScope, findFleetObjective, fleetTaskforces } from "../integration/fleet-read.js";
 import { MachineScope, useMachine } from "../runtime/machine-scope.js";
 import type { ScreenWindowHost } from "../../../../slots/index.js";
 import { DeskContext } from "./console-desk-context.js";
@@ -88,6 +89,7 @@ export interface CompanionFlowRequestInput {
   readonly action?: "open" | "leave";
   readonly connectionId?: string;
   readonly commodoreId?: string;
+  readonly taskforceId?: string;
   readonly searchQuery?: string;
   readonly clearCommodoreFilter?: boolean;
   readonly whole?: boolean;
@@ -254,7 +256,9 @@ function CompanionAdmiralStageContent({
   }, [partners, stage]);
   const flowOpen = flowScene.scene === "flow" && chatForm;
   // 다른 함대로 가면 대화창이 새로 선다. 창에 남아 있는 지난 요청을 다시 따르지 않는다.
-  const windowHost = useContext(WindowChatContext)?.host;
+  const windowChat = useContext(WindowChatContext);
+  const windowHost = windowChat?.host;
+  const deskActive = useContext(DeskContext) !== null;
   const heardFlow = useRef(windowHost ? followedTalks.get(windowHost) ?? 0 : talk.selectionNonce);
   const hearTalk = (): void => {
     heardFlow.current = talk.selectionNonce;
@@ -275,7 +279,16 @@ function CompanionAdmiralStageContent({
         if (windowHost) followedRequests.set(windowHost, flowRequest.nonce);
         hearTalk();
         if (flowRequest.whole) {
-          openWholeCommandBoard({ direct: flowRequest.direct !== false });
+          openWholeCommandBoard({ direct: flowRequest.direct !== false, force: true });
+          return;
+        }
+        if (flowRequest.taskforceId) {
+          const members = fleetTaskforces.get().find(({ item }) => item.id === flowRequest.taskforceId)?.item.members ?? [];
+          openCommandBoard({
+            commodoreIds: members,
+            ...(flowRequest.searchQuery !== undefined ? { searchQuery: flowRequest.searchQuery } : {}),
+            ...(flowRequest.direct !== undefined ? { direct: flowRequest.direct } : {}),
+          });
           return;
         }
         openCommandBoard({
@@ -290,9 +303,10 @@ function CompanionAdmiralStageContent({
     if (!chatForm || heardFlow.current === talk.selectionNonce) return;
     hearTalk();
     // 갈래가 플로우를 골랐으면 플로우를, 다른 것을 골랐으면 그것이 보이는 대화를 앞에 둔다.
+    // 바탕화면의 가운데 칸에서는 `ConsoleDesk`가 소유자별 필터까지 함께 연다.
     if (!talk.openFlow) closeCommandBoard();
-    else if (!isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
-  }, [chatForm, flowRequest, talk.openFlow, talk.selectionNonce, windowHost]);
+    else if (!(deskActive && windowChat?.desk?.ask?.to === "flow") && !isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
+  }, [chatForm, deskActive, flowRequest, talk.openFlow, talk.selectionNonce, windowChat?.desk?.ask?.to, windowHost]);
   const [goal, setGoal] = useState<string | null>(null);
   if (goal !== null && !chatting) setGoal(null);
   const flightRef = useRef<((source: Element | null) => void) | null>(null);
@@ -566,8 +580,9 @@ function CompanionAdmiralStageContent({
     || reviews.items.some(({ item }) => item.commodoreId !== commodoreId)
     || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
   // 바탕화면에서 발밑의 칩을 눌렀다. 그 주인의 대화가 서면 옆 패널을 편다.
-  const openSidePanel = useContext(WindowChatContext)?.openSidePanel ?? null;
-  const sidePanelReady = chatting && !commander && dockStageWidth > 0 && openSidePanel !== null && openSidePanel.commodoreId === partnerId;
+  const openSidePanel = windowChat?.openSidePanel ?? null;
+  const sidePanelOwnerId = taskforceId !== null ? taskforceRowId(taskforceId) : commodoreId;
+  const sidePanelReady = chatting && !commander && dockStageWidth > 0 && openSidePanel !== null && openSidePanel.commodoreId === sidePanelOwnerId;
   useEffect(() => {
     if (!sidePanelReady || heardSidePanel === openSidePanel.seq) return undefined;
     setAdmiralRailOpen(true, isDrawerViewport);

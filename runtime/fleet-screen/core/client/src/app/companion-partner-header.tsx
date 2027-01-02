@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import {
@@ -16,7 +17,9 @@ import { taskforceAccent } from "../../../../features/commodore/client/taskforce
 import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { AvatarContextPill } from "../../../../features/workbench/client/conversation/context-rail/avatar-context-pill.js";
+import { useOutCommodores } from "../../../../features/workbench/client/sidebar/commodore-desktop.js";
 import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
+import type { DesktopOutCommodore } from "../../../../slots/index.js";
 import { MachineChip } from "../chrome/components/machine-chip.js";
 import { MachineScope } from "../runtime/machine-scope.js";
 import { CommanderFace, type CompanionCommander } from "./companion-commander.js";
@@ -223,6 +226,13 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
 
 /** 지휘관과 말하는 중임을 나타내는 값. 사령관이나 단체방의 id와 겹치지 않는다. */
 export const commanderKey = (objectiveId: string): string => `objective:${objectiveId}`;
+
+/** 이 사령관이나 태스크포스가 바탕화면에 나가 있어 상단 아바타를 흐리게 남길 상태인가. */
+function isPartnerAway(out: readonly DesktopOutCommodore[], partner: CompanionPartner | undefined): boolean {
+  if (!partner) return false;
+  const rowId = partner.members ? taskforceRowId(partner.id) : partner.id;
+  return out.some((item) => item.away && item.connectionId === partner.server.id && item.commodoreId === rowId);
+}
 
 const askText = ({ members, name }: CompanionPartner, text: Text): string => members ? text.asksRoom(name) : text.asks(name);
 
@@ -468,6 +478,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   /** `closing`은 줄어드는 동안만 남는다. */
   const [list, setList] = useState<"open" | "closing" | null>(null);
   const admiralDesktop = useAdmiralDesktop();
+  const outCommodores = useOutCommodores();
   const [desktopMenu, setDesktopMenu] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement | null } | null>(null);
   const isAdmiralHead = partnerId === null;
   const desktopHover = useAdmiralDesktopHover(admiralDesktop.available && isAdmiralHead, list !== null || desktopMenu !== null);
@@ -525,6 +536,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const pointed = useRef<string | null>(null);
   const [, release] = useState(0);
   const caller = callers.find(({ id }) => id === pointed.current) ?? callers[0];
+  const headAway = isAdmiralHead ? admiralDesktop.away : !commander && isPartnerAway(outCommodores, partner);
+  const callerAway = isPartnerAway(outCommodores, caller);
   const changeLabel = commander ? text.changeCommander(name) : text.change(name);
   const callText = caller ? caller.state === "ask" ? askText(caller, text) : text.replied(caller.name) : "";
 
@@ -576,7 +589,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           aria-label={changeLabel}
           title={changeLabel}
           data-testid="companion-partner-avatar"
-          data-out-away={isAdmiralHead && admiralDesktop.away ? "" : undefined}
+          data-out-away={headAway ? "" : undefined}
           {...(isAdmiralHead ? desktopHover.triggerProps : {})}
           onContextMenu={isAdmiralHead ? openDesktopMenu : undefined}
           onClick={() => {
@@ -620,9 +633,12 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
               aria-label={callText}
               title={callText}
               data-testid="companion-partner-waiting"
+              data-out-away={callerAway ? "" : undefined}
               onClick={(event) => pick(caller.id, event.currentTarget, event.detail === 0, caller.state === "ask")}
             >
-              <PartnerFace partner={caller} size={38} />
+              <span className="companion-partner-face">
+                <PartnerFace partner={caller} size={38} />
+              </span>
               <i className={`companion-partner-mark is-${caller.state}`} aria-hidden="true">{caller.state === "ask" ? "?" : null}</i>
             </button>
             {callers.length > 1 ? (
