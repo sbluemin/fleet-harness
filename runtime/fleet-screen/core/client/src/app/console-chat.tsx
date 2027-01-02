@@ -86,7 +86,7 @@ function FleetChat({ server, conversation, visible, destination }: ConsoleChatPr
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   useConsoleChatBindings(server, send, form, visible, page.send);
 
-  // 페이지에서 채팅을 떠날 때의 상대와, 그 뒤 새로 고른 상대를 구분한다. 창에서는 세 칸이 받는다(`ConsoleDesk`).
+  // 페이지에서 채팅을 떠날 때의 상대와, 그 뒤 새로 고른 상대를 구분한다. 창에서는 두 칸이 받는다(`ConsoleDesk`).
   const target = destination.surface ?? destination.objectiveId;
   const previous = useRef({ form, target });
   useLayoutEffect(() => {

@@ -15,7 +15,6 @@ import {
 } from "../conversation-composer-focus.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
-import { BrowserDesktopEntryPanel, BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
 import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../../../commodore/client/theaters/theater-inbox/store.js";
 import {
   ContextRailZone, contextRailExtraFlyoutId, toggleContextCard, toggleContextDetail, useContextFlyout, useContextRailState,
@@ -29,14 +28,11 @@ export type Translate = ReturnType<typeof useT>;
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 /** 다인 대화(지휘관 목표·태스크포스)의 우측 통합 컨텍스트 버튼 좌표. */
 export const UNIFIED_CONTEXT_KEY = "context-rail:unified";
-/** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
-const BROWSER_CHIP_KEY = "context-rail:browser";
 
 type RailFlyoutValue =
   | { readonly kind: "session"; readonly session: ContextRailSession }
   | { readonly kind: "unified"; readonly sessions: readonly ContextRailSession[]; readonly initialSessionId: string | null }
-  | { readonly kind: "extra"; readonly item: ContextRailExtraItem }
-  | { readonly kind: "browser-desktop-entry" };
+  | { readonly kind: "extra"; readonly item: ContextRailExtraItem };
 
 export function peakSessionOf(sessions: readonly ContextRailSession[]): {
   readonly session: ContextRailSession | null;
@@ -65,25 +61,6 @@ const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='d
  * 3열 레이아웃(`채팅 본문 | 카드 레일 | 우측 인-패널`)의 가운데 레일 열로, 입력 독 높이와 무관하게
  * 전체 세로 높이를 쓰며 채팅 본문과 겹치지 않는다.
  */
-function resolveBrowserEntryTarget(scope: ContextRailScope, server: ServerStore | null): {
-  readonly commodoreId: string | null;
-  readonly objectiveId: string | null;
-} {
-  if (scope.kind === "surface") {
-    const commodoreId = typeof scope.params.commodoreId === "string" && scope.params.commodoreId.length > 0
-      ? scope.params.commodoreId
-      : null;
-    return { commodoreId, objectiveId: null };
-  }
-  const objectiveId = scope.objectiveId || null;
-  const existing = objectiveId ? (findAnyObjective(objectiveId, server) ?? findFinishedObjective(objectiveId, server)) : null;
-  const matchedRecord = objectiveId
-    ? getServerConsoleState(server).objectiveRecords.find((item) => item.id === objectiveId)
-    : undefined;
-  const commodoreId = existing?.commodoreId ?? matchedRecord?.commodoreId ?? null;
-  return { commodoreId, objectiveId };
-}
-
 export function ContextRailHost({ scope, hidden, headerSessionId, children }: {
   readonly scope: ContextRailScope;
   /** 머리에서 여는 세션도 같은 플라이아웃 상태와 닫기 경로를 쓴다. `UNIFIED_CONTEXT_KEY`면 모든 세션을 머리가 맡는다. */
@@ -138,7 +115,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   const [flyBounds, setFlyBounds] = React.useState({ top: 0, maxHeight: 0, maxWidth: 0 });
   const [bubbleTop, setBubbleTop] = React.useState(0);
   const [fade, setFade] = React.useState({ top: false, bottom: false });
-  // 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만, 모든 카드의 맨 아래(브라우저 칩 바로 아래)에 이어 선다.
+  // 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만, 모든 카드의 맨 아래에 이어 선다.
   const topEntries = useComposerTopEntries();
   const showQuota = quota && topEntries.length > 0;
   const quotaRef = React.useRef<HTMLDivElement | null>(null);
@@ -149,8 +126,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   const showSessions = ordered.length > 0;
   const isUnified = ordered.length > 1;
   const peak = React.useMemo(() => peakSessionOf(ordered), [ordered]);
-  // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다.
-  const browser = useBrowserRailChip();
+  const hasCards = showSessions || extras.length > 0 || control != null || settings != null;
   const showOverlay = !hidden;
   const flyoutId = flyoutControl.flyout;
   const isUnifiedFlyout = isUnified && (flyoutId === UNIFIED_CONTEXT_KEY || ordered.some((session) => session.id === flyoutId));
@@ -168,11 +144,8 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
     if (single) return { kind: "session", session: single };
     const extra = extras.find((candidate) => !candidate.onPress && contextRailExtraFlyoutId(candidate.id) === flyoutId);
     if (extra) return { kind: "extra", item: extra };
-    if (flyoutId === BROWSER_CHIP_KEY && browser.desktopEntry) {
-      return { kind: "browser-desktop-entry" };
-    }
     return null;
-  }, [flyoutId, isUnifiedFlyout, ordered, extras, browser.desktopEntry]);
+  }, [flyoutId, isUnifiedFlyout, ordered, extras]);
   const { present, surfaceRef } = useAnchoredPopover<RailFlyoutValue>({
     active: showOverlay && flyoutValue && anchorFlyoutId !== null && flyChip?.id === anchorFlyoutId
       ? { id: anchorFlyoutId, anchor: flyChip.anchor, value: flyoutValue }
@@ -182,16 +155,14 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
       if (flyoutControl.read() === flyoutId) setContextFlyout(null);
     },
   });
-  const openPanel = present !== null && (present.value.kind === "extra" || present.value.kind === "unified" || present.value.kind === "browser-desktop-entry");
+  const openPanel = present !== null && (present.value.kind === "extra" || present.value.kind === "unified");
   const bubbleUnified = isUnified && bubbleId === UNIFIED_CONTEXT_KEY && !isUnifiedFlyout;
   const bubbleSession = showSessions && !isUnified ? ordered.find((session) => session.id === bubbleId && session.id !== flyoutId) ?? null : null;
   const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== flyoutId) ?? null;
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
-  const browserGuideOpen = browser.desktopEntry && flyoutId === BROWSER_CHIP_KEY;
-  const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY && !browserGuideOpen;
 
-  // 입력창에 쓰던 중 우측 레일 플라이아웃(웹 브라우저 안내·컨텍스트·루틴 등)을 열었으면
+  // 입력창에 쓰던 중 우측 레일 플라이아웃(컨텍스트·루틴 등)을 열었으면
   // Esc·닫기·같은 칩 토글로 닫을 때 칩 버튼 대신 원래 입력창으로 커서를 되돌린다.
   const flyoutReturnComposerRef = React.useRef<string | null>(null);
   const prevFlyoutIdRef = React.useRef<string | null>(null);
@@ -318,7 +289,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
     return () => observer.disconnect();
   }, [placeFloating, showQuota, showOverlay]);
 
-  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleBrowser || bubbleExtra !== null;
+  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleExtra !== null;
 
   return (
     <>
@@ -424,30 +395,10 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
                 </div>
               );
             })}
-            {showSessions || extras.length > 0 || control != null || settings != null ? <hr className="context-rail-divider is-browser" /> : null}
-            <div
-              className="context-rail-chip-slot"
-              ref={(node) => {
-                if (node) chipRefs.current.set(BROWSER_CHIP_KEY, node);
-                else chipRefs.current.delete(BROWSER_CHIP_KEY);
-              }}
-            >
-              <BrowserRailChip
-                model={browser}
-                guideOpen={browserGuideOpen}
-                onPress={() => setContextFlyout(null)}
-                onToggleGuide={() => {
-                  if (browserGuideOpen) closeFlyoutReturningFocus();
-                  else setContextFlyout(BROWSER_CHIP_KEY);
-                }}
-                onHover={(hover) => { overId.current = hover ? BROWSER_CHIP_KEY : overId.current === BROWSER_CHIP_KEY ? null : overId.current; syncBubble(); }}
-                onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
-              />
-            </div>
             {showQuota ? (
-              // 쿼터 링 열 — 모든 카드의 맨 아래, 브라우저 칩 바로 아래에 디바이더 하나를 두고 이어 선다. 레일이 넘치면 카드와 한 흐름으로 스크롤된다.
+              // 쿼터 링 열 — 모든 카드의 맨 아래에 디바이더 하나를 두고 이어 선다. 레일이 넘치면 카드와 한 흐름으로 스크롤된다.
               <>
-                <hr className="context-rail-divider is-quota" />
+                {hasCards ? <hr className="context-rail-divider is-quota" /> : null}
                 <div ref={quotaRef} className="context-rail-quota">
                   {topEntries.map((entry) => {
                     const Render = entry.render;
@@ -471,11 +422,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
                 ? <span className="context-rail-bubble-usage">{`${summaryOf(bubbleSession.measure)} · ${percentOf(bubbleSession.measure)}%`}</span>
                 : <span className="context-rail-bubble-plain">{t("conversation.rail.unmeasuredShort")}</span>}
             </div>
-          ) : bubbleBrowser ? (
-            <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
-              <strong>{browser.title}</strong>
-              <span className="context-rail-bubble-plain">{browser.detail}</span>
-            </div>
           ) : bubbleExtra ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{bubbleExtra.bubbleTitle}</strong>
@@ -495,19 +441,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
                     ? <RailPanel item={present.value.item} t={t} onClose={closeFlyoutReturningFocus} />
                     : present.value.kind === "unified"
                       ? <UnifiedContextPanel sessions={present.value.sessions} peak={peak} initialSessionId={present.value.initialSessionId} state={state} t={t} />
-                      : present.value.kind === "browser-desktop-entry"
-                        ? (() => {
-                            const entryTarget = resolveBrowserEntryTarget(scope, server);
-                            return (
-                              <BrowserDesktopEntryPanel
-                                executionStatus={browser.executionStatus}
-                                commodoreId={entryTarget.commodoreId}
-                                objectiveId={entryTarget.objectiveId}
-                                onClose={() => closeFlyoutReturningFocus()}
-                              />
-                            );
-                          })()
-                        : <ContextCard session={present.value.session} open forced state={state} t={t} />}
+                      : <ContextCard session={present.value.session} open forced state={state} t={t} />}
                 </div>
               </div>
             </div>

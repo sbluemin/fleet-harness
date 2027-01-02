@@ -133,9 +133,6 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   const isOffline = ({ connectionId }: CompanionCommodoreRef): boolean =>
     connections.length > 0 && !connections.some(({ id }) => connectionId === id || isMachineConnectionOf(connectionId, id));
 
-  /** 오른쪽에 펴 둔 칸이 덮는 자리. 그 밑에 선 이는 비켜선다. 몸보다 넓은 칩이 닿지 않을 만큼 틈을 둔다. */
-  const panelZone = (): readonly CompanionKeepOutRect[] =>
-    desk?.right !== undefined ? [{ left: desk.right - OBSTACLE_GAP_PX, right: shared.workArea.width, top: 0, bottom: shared.workArea.height, firm: true }] : [];
   /** 같은 모니터의 콘솔 창과, 왼쪽과 가운데에 펴 둔 칸. 겹친 캐릭터만 비켜 서고, 빈자리가 없으면 임시로 숨긴다. */
   const obstacles = (): readonly CompanionBounds[] => [
     ...(consoleObstacle ? [consoleObstacle] : []),
@@ -153,12 +150,13 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   const avoidKeyOf = (): string =>
     obstacles().map(({ x, y, width, height }) => `${x},${y},${width},${height}`).join(";");
   const isCovered = (from: { readonly x: number; readonly y: number }): boolean => {
-    const zones = [...obstacleZones(), ...panelZone()];
+    const zones = obstacleZones();
     return zones.length > 0 && !hasClearKeepOutPosition(computeSafeRoamBounds(shared.workArea.width, shared.workArea.height, shared.behaviorPreferences?.actorSize), zones, from);
   };
   const isCommodoreCovered = (out: CompanionOutCommodore, standing: { readonly x: number; readonly y: number } | null): boolean =>
     isCovered(standing ?? { x: out.position.xRatio * shared.workArea.width, y: out.position.yRatio * shared.workArea.height });
-  const panelOf = (key: string | null) => desk?.right === undefined ? null : { left: desk.right, own: (desk.owner?.commodore ? keyOf(desk.owner.commodore) : null) === key };
+  /** 이 사람의 일이 가운데 대화 옆에 펼쳐져 있다. 제독이 물으면 `null`이다. */
+  const showsWork = (key: string | null): boolean => desk?.work !== undefined && (desk.work.commodore ? keyOf(desk.work.commodore) : null) === key;
 
   const present = (member: Member): void => {
     const { talk, destination, ...quick } = talkOf(keyOf(member.ref));
@@ -168,7 +166,6 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     const isRoom = companionRoomId(member.ref.commodoreId) !== null;
     if (isRoom) {
       member.mount.update({
-        sidePanel: panelOf(keyOf(member.ref)),
         obstacles: currentObstacles,
         initialPosition: member.out.position,
         flight,
@@ -178,7 +175,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     } else {
       const covered = isCommodoreCovered(member.out, member.mount.getStandingPoint());
       member.mount.update({
-        sidePanel: panelOf(keyOf(member.ref)),
+        workOpen: showsWork(keyOf(member.ref)),
         avoidKey: avoidKeyOf(),
         onDeck: covered && !flight,
         initialPosition: member.out.position,
@@ -242,7 +239,6 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     if (taskforceId !== null) {
       const mount = mountCompanionRoom(element, {
         ...shared,
-        sidePanel: panelOf(key),
         obstacles: obstacles(),
         initialPosition: out.position,
         offline: isOffline(ref),
@@ -269,7 +265,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       onDeck: covered && !out.flight,
       talk,
       destination,
-      sidePanel: panelOf(key),
+      workOpen: showsWork(key),
       avoidKey: avoidKeyOf(),
       initialPosition: out.position,
       pointerTarget: "actor",
@@ -283,12 +279,12 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
         onReturn: sendBack,
         onGone: sendBack,
       },
-      roamConfig: { keepOut: () => [...othersOf(key), ...panelZone(), ...obstacleZones()], keepOutWalksOnly: true, glideFromFirm: true },
+      roamConfig: { keepOut: () => [...othersOf(key), ...obstacleZones()], keepOutWalksOnly: true, glideFromFirm: true },
       onActorHitChange: onHit,
       callbacks: {
         ...callbacks,
         onTalk: (event, { anchor }) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); },
-        onSidePanel: bridge.toggleDesk && (() => { void bridge.toggleDesk!({ part: "right", commodore: ref }).catch(() => {}); }),
+        onSidePanel: bridge.toggleDesk && (() => { void bridge.toggleDesk!({ part: "work", commodore: ref }).catch(() => {}); }),
         onOpenLink: bridge.openLink && ((url) => { void bridge.openLink!({ url }).catch(() => {}); }),
         onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
         onPreferencesChange: bridge.setPreferences && ((patch) => { void bridge.setPreferences!(patch).catch(() => {}); }),
@@ -325,10 +321,10 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
 
   return {
     /** 제독이 산책하며 비켜 갈 자리. */
-    spots: () => [...othersOf(null), ...panelZone(), ...obstacleZones()],
-    /** 제독이 보는 세 칸. 설 자리가 남지 않으면 물러났다가 칸이 접히면 돌아온다. */
+    spots: () => [...othersOf(null), ...obstacleZones()],
+    /** 제독이 보는 두 칸. 설 자리가 남지 않으면 물러났다가 칸이 접히면 돌아온다. */
     admiralDesk: (standing: { readonly x: number; readonly y: number } | null) => ({
-      sidePanel: panelOf(null),
+      workOpen: showsWork(null),
       leftPanel: desk?.left ?? 0,
       openChips: { list: desk?.left !== undefined, flow: desk?.view === "flow" },
       avoidKey: avoidKeyOf(),

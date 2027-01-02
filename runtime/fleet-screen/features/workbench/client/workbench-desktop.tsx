@@ -62,7 +62,7 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
   // 스토어에는 부유 카드 여백을 포함한 점유를 심고, 대화 칸에는 그 여백을 뺀 실제 열 폭을 넘긴다.
   const sideBar = useSideBarState();
   const railOccupiedPx = useRailSettledPx();
-  // 바탕화면에 세 칸으로 펼쳤으면 사이드바는 옆 칸이라 가운데를 밀지 않는다.
+  // 바탕화면에 두 칸으로 펼쳤으면 사이드바는 옆 칸이라 가운데를 밀지 않는다.
   const onDesk = useContext(WindowChatContext)?.desk != null;
   useLayoutEffect(() => {
     setSideBarOnDesk(onDesk);
@@ -135,7 +135,7 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
     await refreshCommodoreList(server);
   }, []);
 
-  // 세 칸을 여닫고 옮기는 동안 안쪽을 다시 그리지 않게 같은 요소를 넘긴다.
+  // 두 칸을 여닫고 옮기는 동안 안쪽을 다시 그리지 않게 같은 요소를 넘긴다.
   const sideBarChrome = useMemo(() => (
     <ObjectiveRecordsSideBar
       clampAlias={aliasEditor.clamp}

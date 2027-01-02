@@ -104,16 +104,15 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
 
 function normalizeDesk(raw: unknown): CompanionChatTarget["desk"] | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { left, center, right, from, pins: rawPins, ask: rawAsk, dismissed, outside } = raw as Record<string, unknown>;
+  const { left, center, from, pins: rawPins, ask: rawAsk, dismissed, outside } = raw as Record<string, unknown>;
   const pins = (typeof rawPins === "object" && rawPins !== null ? rawPins : {}) as Record<string, unknown>;
   const at = typeof from === "object" && from !== null ? from as Record<string, unknown> : null;
   const ask = normalizeDeskAsk(rawAsk);
   return {
     left: left === true,
     center: center === true,
-    right: right === true,
     from: at && typeof at.x === "number" && typeof at.y === "number" ? { x: at.x, y: at.y } : null,
-    pins: { left: pins.left === true, center: pins.center === true, right: pins.right === true },
+    pins: { left: pins.left === true, center: pins.center === true },
     ...(ask ? { ask } : {}),
     ...(dismissed === true ? { dismissed } : {}),
     ...(outside === true ? { outside } : {}),
@@ -123,7 +122,7 @@ function normalizeDesk(raw: unknown): CompanionChatTarget["desk"] | null {
 function normalizeDeskAsk(raw: unknown): NonNullable<CompanionChatTarget["desk"]>["ask"] | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { seq, to, person: rawPerson, notice: rawNotice, ask, latest } = raw as Record<string, unknown>;
-  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1 || (to !== "talk" && to !== "flow" && to !== "work")) return null;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1 || (to !== "talk" && to !== "flow")) return null;
   const { connectionId, commodoreId } = (typeof rawPerson === "object" && rawPerson !== null ? rawPerson : {}) as Record<string, unknown>;
   const person = commodoreId === undefined ? { connectionId: isValidConnectionId(connectionId) ? connectionId : null } : readCompanionCommodoreRef(rawPerson);
   if (!person) return null;

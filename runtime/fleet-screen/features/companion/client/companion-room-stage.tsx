@@ -36,7 +36,6 @@ const STACK_RATIO = 1.707;
 const FOOT_RATIO = 0.8;
 const EDGE_PX = 8;
 /** 켜 둔 패널과 띄우는 틈. */
-const PANEL_GAP_PX = 16;
 /** `companion-room-stage.css`의 이동 시간. */
 const GLIDE_MS = 420;
 const FLIGHT_MAX_STEP_MS = 34;
@@ -56,7 +55,7 @@ export interface CompanionRoomHit {
 }
 
 export type CompanionRoomMountState = Pick<CompanionOverlayMountState,
-  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "motion" | "sidePanel" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition"> & {
+  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "motion" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition"> & {
   /** 같은 모니터에서 가리면 안 되는 콘솔·플로우 영역(작업 영역 기준 DIP). */
   readonly obstacles?: readonly CompanionBounds[] | undefined;
 };
@@ -95,13 +94,12 @@ interface RoomZone {
 const inRoomZone = (zone: RoomZone, point: Point): boolean =>
   point.x > zone.minX && point.x < zone.maxX && point.y > zone.minY && point.y < zone.maxY;
 
-/** 옆 패널과 콘솔·플로우 영역을 피한 자리. 같은 모니터에 비켜 설 빈자리가 없으면 `covered: true`다. */
+/** 콘솔과 펴 둔 칸을 피한 자리. 같은 모니터에 비켜 설 빈자리가 없으면 `covered: true`다. */
 function placeRoomAvoidingObstacles(
   home: Point,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
   size: number,
   foot: number,
-  sidePanel: CompanionRoomMountState["sidePanel"],
   obstacles: readonly CompanionBounds[] | undefined,
 ): { readonly at: Point; readonly covered: boolean } {
   const minX = size / 2 + EDGE_PX;
@@ -109,14 +107,6 @@ function placeRoomAvoidingObstacles(
   const minY = size - foot + EDGE_PX;
   const maxY = Math.max(minY, workArea.height - foot - EDGE_PX);
   const zones: RoomZone[] = [];
-  if (sidePanel) {
-    zones.push({
-      minX: sidePanel.left - PANEL_GAP_PX - size / 2,
-      maxX: Number.POSITIVE_INFINITY,
-      minY: Number.NEGATIVE_INFINITY,
-      maxY: Number.POSITIVE_INFINITY,
-    });
-  }
   for (const rect of obstacles ?? []) {
     if (rect.width <= 0 || rect.height <= 0) continue;
     zones.push({
@@ -158,7 +148,7 @@ function placeRoomAvoidingObstacles(
 function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onReturn, onGone, onHitChange, callbacks, ...state }: CompanionRoomMountState & CompanionRoomMountOptions & {
   readonly handleRef: RefObject<StageHandle | null>;
 }) {
-  const { workArea, theme, locale, sidePanel, avatarFuzz } = state;
+  const { workArea, theme, locale, avatarFuzz } = state;
   const flight = state.flight ?? null;
   const flying = flight !== null;
   const [look, setLook] = useState<CompanionRoomLook | null>(null);
@@ -198,10 +188,10 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
     y: clamp(y, size - foot + EDGE_PX, workArea.height - foot - EDGE_PX),
   });
   const home = inArea(drag ?? { x: position.xRatio * workArea.width, y: position.yRatio * workArea.height });
-  // 켜 둔 패널·콘솔·플로우가 덮는 자리면 비켜서고, 걷히면 돌아온다. 빈자리가 없으면 임시로 숨긴다.
+  // 콘솔이나 펴 둔 칸이 덮는 자리면 비켜서고, 걷히면 돌아온다. 빈자리가 없으면 임시로 숨긴다.
   const placed = drag
     ? { at: home, covered: false }
-    : placeRoomAvoidingObstacles(home, workArea, size, foot, sidePanel, state.obstacles);
+    : placeRoomAvoidingObstacles(home, workArea, size, foot, state.obstacles);
   const at = placed.at;
   const hidden = placed.covered && !flying && drag === null;
   const anchor = useMemo<CompanionAnchorPoint>(() => ({ x: Math.round(at.x), y: Math.round(at.y), actorSize }), [actorSize, at.x, at.y]);
@@ -484,7 +474,7 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   });
   const chipsNear = hoveredChips || waysOpen;
   const chatChip = computeCompanionChatChip(
-    { width: sidePanel ? sidePanel.left : workArea.width, height: workArea.height },
+    { width: workArea.width, height: workArea.height },
     { x: anchor.x, y: Math.round(at.y + foot - size / 2), actorSize: size / 1.3 },
   );
 

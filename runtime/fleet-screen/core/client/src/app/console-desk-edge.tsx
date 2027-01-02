@@ -10,7 +10,6 @@ const ARROWS: Readonly<Record<DeskSide, string>> = {
   left: "M12.6 8H3.6M7.2 4.3 3.5 8l3.7 3.7",
   // 가운데 칸은 옆으로 빠지지 않고 제독에게 작아지며 돌아간다.
   center: "M13.2 2.8 9.5 6.5M9.4 3.4v3.2h3.2M2.8 13.2l3.7-3.7M6.6 12.6V9.4H3.4",
-  right: "M3.4 8h9M8.8 4.3 12.5 8l-3.7 3.7",
 };
 
 /**
@@ -23,7 +22,7 @@ export function DeskEdge({ side, open, pinned, near, at, labels, grip, edgeRef, 
   readonly pinned: boolean;
   readonly near: boolean;
   /** 칸의 그 가장자리. 가운데 칸은 오른쪽 위 모서리다. */
-  readonly at: { readonly left?: number; readonly right?: number; readonly top?: number };
+  readonly at: { readonly left: number; readonly top?: number };
   readonly labels: { readonly group: string; readonly close: string; readonly pin: string };
   /** 선을 끄는 동안의 처리기. */
   readonly grip: {

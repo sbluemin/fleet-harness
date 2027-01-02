@@ -1,4 +1,4 @@
-// Two Your turn items: a Swarm report for review and a separate Commodore question.
+// Two Decisions items: a Swarm report for review and a separate Commodore question.
 import { commanderTool } from "./commander.mjs";
 import { addSeedObjectives } from "./commodore.mjs";
 

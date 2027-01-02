@@ -386,8 +386,8 @@ export interface CompanionOverlayMountState {
   readonly offline?: boolean | undefined;
   /** 꺼낸 단체방에 읽지 않은 답이 있다. */
   readonly unread?: boolean | undefined;
-  /** 오른쪽 끝에 켜 둔 패널. `own`이면 이 캐릭터의 것이고, `left`는 작업 영역에서 잰 패널의 왼쪽 끝이다. */
-  readonly sidePanel?: { readonly own: boolean; readonly left: number } | null | undefined;
+  /** 이 캐릭터의 일을 대화 옆에 펼쳐 두었다. */
+  readonly workOpen?: boolean | undefined;
   /** 콘솔·플로우처럼 비켜 서야 할 영역이 바뀔 때마다 달라지는 열쇠. */
   readonly avoidKey?: string | undefined;
   /** 왼쪽에 펴 둔 칸의 오른쪽 끝. 작업 영역 왼쪽 위에서 재고, 접혀 있으면 0이다. */
@@ -437,7 +437,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     connections,
     displays,
     workArea,
-    bubbleArea = props.sidePanel ? { ...workArea, width: props.sidePanel.left } : workArea,
+    bubbleArea = workArea,
     paused = false,
     theme,
     locale,
@@ -1418,12 +1418,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     else setAnchor(null);
   }, [visible]);
   useEffect(() => { sourceRef.current?.setVisible(props.visible); }, [props.visible]);
-  // 켜 둔 패널이나 콘솔·플로우가 덮는 자리에 서 있으면 비켜서고, 걷히면 돌아온다. 끌어서 그 밑에 놓았을 때도 같다.
-  const panelLeft = props.sidePanel?.left ?? null;
+  // 콘솔이나 펴 둔 칸이 덮는 자리에 서 있으면 비켜서고, 걷히면 돌아온다. 끌어서 그 밑에 놓았을 때도 같다.
   const avoidKey = props.avoidKey ?? "";
   useEffect(() => {
     if (visible && !isDraggingActor) runtimeRef.current?.leaveKeepOut();
-  }, [avoidKey, isDraggingActor, panelLeft, talk.form, visible, waysOpen]);
+  }, [avoidKey, isDraggingActor, talk.form, visible, waysOpen]);
 
   useEffect(() => {
     runtimeRef.current?.setPaused(paused);
@@ -1623,7 +1622,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     ? { side: chipSpot.x < 0 ? "left" : "right", top: anchor.y + chipSpot.y, bottom: anchor.y + chipSpot.y + WORK_CHIP_HEIGHT }
     : null;
   const chipIds = !commodore && callbacks?.onChip ? ADMIRAL_ALL_CHIPS : CHAT_ONLY_CHIPS;
-  /** 칩은 펴 둔 왼쪽과 오른쪽 칸 사이에서 바깥쪽을 고른다. */
+  /** 칩은 펴 둔 왼쪽 칸 밖에서 바깥쪽을 고른다. */
   const chipsAt = (from: CompanionPlacementAnchor) => {
     const left = props.leftPanel ?? 0;
     const area = { width: Math.max(1, bubbleArea.width - left), height: workArea.height };
@@ -1732,7 +1731,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         <CompanionWorkChip
           ref={workChipRef}
           kinds={visible && !flying && anchor ? work : NO_WORK}
-          open={props.sidePanel?.own === true}
+          open={props.workOpen === true}
           offset={chipSpot ? scaled({ x: chipSpot.x, y: chipSpot.y }, toCss) : NO_OFFSET}
           accent={commodore ? tone ? toneAccent(tone) : undefined : admiralAccent}
           label={t("companion.work.open", { name: commodore ? commodoreName : t("companion.admiral"), kinds: work.map((kind) => t(`companion.work.${kind}`)).join(", ") })}

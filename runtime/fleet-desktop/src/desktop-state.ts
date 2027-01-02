@@ -106,7 +106,7 @@ export interface CompanionPrefs {
   readonly snoozed?: boolean;
   /** 바탕화면에 꺼내 둔 사령관과 단체방, 그 자리. */
   readonly commodores?: readonly (Pick<CompanionOutCommodore, "connectionId" | "commodoreId" | "position"> & { readonly placedByUser?: boolean })[];
-  /** 바탕화면의 세 칸 가운데 고정해 둔 것. 없으면 처음 값이다. */
+  /** 바탕화면의 두 칸 가운데 고정해 둔 것. 없으면 처음 값이다. */
   readonly deskPins?: CompanionDeskPins;
   readonly enabled: boolean;
 }
@@ -262,8 +262,8 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at, ...(typeof entry.placedByUser === "boolean" ? { placedByUser: entry.placedByUser } : {}) }] : [];
   }) : [];
   const pins = record.deskPins;
-  const deskPins = isRecord(pins) && typeof pins.left === "boolean" && typeof pins.center === "boolean" && typeof pins.right === "boolean"
-    ? { left: pins.left, center: pins.center, right: pins.right } : undefined;
+  const deskPins = isRecord(pins) && typeof pins.left === "boolean" && typeof pins.center === "boolean"
+    ? { left: pins.left, center: pins.center } : undefined;
   let shortcut: CompanionShortcutPrefs | undefined;
   const rawShortcut = record.shortcut;
   if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {

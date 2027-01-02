@@ -8,7 +8,7 @@ export interface PanelOwner {
   readonly taskforceId: string | null;
 }
 
-/** 그 사람의 작전, 목표, 활동. 콘솔에서는 대화 칸 안에, 바탕화면에서는 오른쪽 칸에 선다. */
+/** 그 사람의 작전, 목표, 활동. 대화 칸 안에서 나뉘어 선다. */
 export function OwnerPanel({ owner: { commodoreId, taskforceId }, language }: {
   readonly owner: PanelOwner;
   readonly language: "en" | "ko";

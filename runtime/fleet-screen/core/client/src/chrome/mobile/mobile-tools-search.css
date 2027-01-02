@@ -615,7 +615,7 @@
   left: 0;
 }
 
-/* ── 내 차례 · 대화 거르기(#4021) — 0.31.0 알약 필터 + 검색 입력 ── */
+/* ── 결정 · 대화 거르기(#4021) — 0.31.0 알약 필터 + 검색 입력 ── */
 .mobile-attention-controls {
   display: flex;
   flex-direction: column;

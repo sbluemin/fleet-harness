@@ -34,7 +34,7 @@ function admiralOpenAsks(commodoreId: string): readonly CommodoreAsk[] {
   return admiralAsks.byOwner.get(commodoreId) ?? NO_ASKS;
 }
 
-/** 폰의 「내 차례」 원천. 홈·도구의 건수와 확인 필요 화면이 이 하나를 읽어 같은 수를 말한다. */
+/** 폰의 「결정」 원천. 홈·도구의 건수와 확인 필요 화면이 이 하나를 읽어 같은 수를 말한다. */
 export function readTurnSource(commodoreId: string, server: ServerStore | null): MyTurnSource {
   const view = readCommodore(commodoreId, server).view;
   // 사령관이 이미 아는 질문은 사령관의 상태가 맞다. 답한 질문이 위임 목록에 잠시 남아도 다시 세지 않는다.

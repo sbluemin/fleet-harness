@@ -4,7 +4,7 @@
 .console-notices { display: contents; }
 
 /* ── 바탕화면 ──
-   콘솔 화면을 투명한 창에 세 칸으로 펼친다. 칸 밖은 비치고 눌리지 않는다. */
+   콘솔 화면을 투명한 창에 두 칸으로 펼친다. 칸 밖은 비치고 눌리지 않는다. */
 .companion-chat-shell.companion-chat-card[data-form="desk"] {
   /* 창 버튼은 콘솔 창에만 있다. */
   --titlebar-leading-width: 0px;
@@ -23,7 +23,11 @@
   box-shadow: none;
   contain: layout;
   pointer-events: none;
+  overflow: clip;
 }
+
+/* 칸을 감싼 상자와 칸은 굴러가지 않는다. hidden은 사람만 못 굴릴 뿐, 안에서 부른 scrollIntoView와 focus는 넘친 만큼 칸을 통째로 민다. */
+.companion-chat-shell[data-form="desk"] .console-route-content { overflow: clip; }
 
 :root[data-theme="light"] .companion-chat-shell.companion-chat-card[data-form="desk"] {
   --desk-rim: inset 0 0 0 1px rgb(0 0 0 / 10%), inset 0 1px 0 rgb(255 255 255 / 70%);
@@ -32,9 +36,9 @@
 }
 
 /* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다.
-   창 전체를 덮는 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 세 칸이 접힌 콘솔까지 끌 수 없게 된다. */
-.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .desk-out, .desk-sides > div),
-.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .console-right, .desk-edge, .console-area-popup-root) * { -webkit-app-region: no-drag !important; }
+   창 전체를 덮는 뿌리에는 걸지 않는다. 눌리지 않는 빈 자리도 끄는 영역에서 빠져, 두 칸이 접힌 콘솔까지 끌 수 없게 된다. */
+.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .desk-out, .desk-sides > div),
+.companion-chat-shell[data-form="desk"] :is(.console-left, .console-center, .desk-edge, .console-area-popup-root) * { -webkit-app-region: no-drag !important; }
 
 .companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view,
 .console-body.is-conversation[data-desk] { background: none; overflow: visible; }
@@ -42,18 +46,18 @@
 /* 콘솔 창에만 서는 것. 처음 안내와 떠 있는 위젯은 콘솔을 열면 그대로 있다. */
 .companion-chat-shell[data-form="desk"] :is(.console-shell-bars, .floating-widget-layer, .screen-monitoring-bar) { display: none; }
 
-.console-body[data-desk] > :is(.console-left, .console-center, .console-right) {
+.console-body[data-desk] > :is(.console-left, .console-center) {
   position: absolute;
   display: block;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: clip;
   border-radius: var(--desk-radius);
   color: var(--text-primary);
   pointer-events: auto;
   will-change: transform, opacity;
 }
 
-.console-body[data-desk] > :is(.console-left, .console-right) {
+.console-body[data-desk] > .console-left {
   top: 10px;
   bottom: 10px;
   z-index: 4;
@@ -61,7 +65,7 @@
 }
 
 /* 안쪽 가장자리의 밝은 선. 내용이 덮지 않게 위에 그리고, 화면 끝에 붙은 변의 선은 칸 밖으로 밀어 숨긴다. */
-.console-body[data-desk] > :is(.console-left, .console-right)::after {
+.console-body[data-desk] > .console-left::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -71,7 +75,6 @@
   pointer-events: none;
 }
 .console-body[data-desk] > .console-left::after { left: -1px; }
-.console-body[data-desk] > .console-right::after { right: -1px; }
 
 .console-body[data-desk] > .console-left {
   left: 0;
@@ -82,15 +85,6 @@
 .companion-chat-shell[data-form="desk"] .console-body.is-conversation .objective-records-side-bar.is-compact { padding-top: 0; }
 .companion-chat-shell[data-form="desk"] .console-shell.is-objective-records-view .objective-records-side-bar:not(.is-compact) .side-bar-top-strip { padding-left: var(--space-3); }
 .companion-chat-shell[data-form="desk"] .companion-flow .command-board-shell-bar { padding: 0 10px 0 var(--space-5); }
-
-.console-body[data-desk] > .console-right {
-  right: 0;
-  display: flex;
-  border-radius: var(--desk-radius) 0 0 var(--desk-radius);
-  background: var(--conversation-surface, var(--canvas-abyss));
-}
-/* 폭은 콘솔 패널이 정한다. 두 사람이 겹쳐 바뀌는 동안에도 저마다의 폭을 오른쪽 끝에 맞춘다. */
-.console-right > .panel-fade-switch > .panel-fade-layer { inset: 0 0 0 auto; }
 
 /* 가운데 칸. 안의 화면은 모두 이 칸을 화면으로 여기고 폭과 높이를 잰다. */
 .console-body[data-desk] > .console-center {
@@ -156,7 +150,6 @@
   height: 0;
   color: var(--text-primary);
 }
-.desk-edge[data-side="right"] { --edge-x: -7px; }
 .desk-edge[data-side="center"] { z-index: 5; }
 .desk-edge[data-near] { z-index: 7; }
 .desk-edge-zone { position: absolute; inset: 0; pointer-events: auto; }
@@ -301,7 +294,7 @@
   visibility: hidden;
   pointer-events: none;
 }
-.desk-edge:is([data-side="right"], [data-side="center"]) .desk-edge-label { left: auto; right: calc(100% + 7px); }
+.desk-edge[data-side="center"] .desk-edge-label { left: auto; right: calc(100% + 7px); }
 .desk-edge[data-side="center"] .desk-edge-button[data-act="pin"] > .desk-edge-label { left: calc(100% + 7px); right: auto; }
 .desk-edge-button:is(:hover, :focus-visible) > .desk-edge-label { opacity: 1; visibility: visible; }
 
@@ -314,16 +307,8 @@
   :root:not([data-reduce-motion="on"]) .desk-edge-button > svg { transition: rotate 340ms var(--ease-spring); }
 }
 
-/* 사람이 바뀌는 것은 화면을 옮기는 것이 아니라 내용이 바뀌는 것이다. 앞의 것이 사라지기를 기다리지 않고 함께 겹쳐 바꾼다. */
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion="on"]) .console-right > .panel-fade-switch > .panel-fade,
-  :root:not([data-reduce-motion="on"]) .console-right > .panel-fade-switch > .panel-fade[data-hidden="true"] {
-    transition: opacity 280ms ease-in-out;
-  }
-}
-
 @media (forced-colors: active) {
-  .console-body[data-desk] > :is(.console-left, .console-center, .console-right) { border: 1px solid CanvasText; }
+  .console-body[data-desk] > :is(.console-left, .console-center) { border: 1px solid CanvasText; }
   .desk-edge-line > i { background: CanvasText; }
   .desk-edge-button:focus-visible { outline: 2px solid Highlight; }
 }

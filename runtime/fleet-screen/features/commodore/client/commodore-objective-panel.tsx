@@ -292,7 +292,6 @@ function ObjectivePanelClose({ buttonRef, label, onClose }: {
   readonly label: string;
   readonly onClose: () => void;
 }) {
-  if (useContext(CommodorePanelHostContext)?.closesOutside) return null;
   return (
     <button
       ref={buttonRef}
@@ -446,7 +445,6 @@ export function ObjectivePanelShell({
   const scrimRef = useRef<HTMLDivElement | null>(null);
 
   const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(dockStageWidth);
-  const escapesInside = useContext(CommodorePanelHostContext)?.escapesInside === true;
   const widthSpec = useMemo(
     () => ({ ...OBJECTIVE_PANEL_WIDTH_SPEC, storageKey: widthKey, defaultWidthPx: responsiveDefaultWidth, maxWidthPx: OBJECTIVE_PANEL_MAX_WIDTH_PX }),
     [responsiveDefaultWidth, widthKey],
@@ -769,7 +767,6 @@ export function ObjectivePanelShell({
       // 다른 대화 뒤에 물러나 있거나 다른 화면에 가려진 채팅의 패널은 듣지 않는다.
       if ((splitRef.current ?? drawerColumnRef.current)?.closest("[inert], [hidden]")) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (escapesInside && !splitRef.current?.contains(target)) return;
       // 패널 위에 뜬 제독 대화창에서 누른 Esc는 그 창의 몫이다. 컴패니언에서는 패널이 대화창 안에 선다.
       const chat = target?.closest(".companion-chat-shell");
       if (chat && !chat.contains(splitRef.current ?? drawerColumnRef.current)) return;
@@ -787,7 +784,7 @@ export function ObjectivePanelShell({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => { document.removeEventListener("keydown", onKeyDown); };
-  }, [visible, isDrawerViewport, escapesInside]);
+  }, [visible, isDrawerViewport]);
 
   const contextSwitched = prevContextRef.current.contextKey !== contextKey;
   const shouldRender = contextSwitched ? visible : (visible || mountedForExit);

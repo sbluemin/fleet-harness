@@ -1,0 +1,199 @@
+/* 에이전트가 쓰는 동안의 점. 열림은 줄의 바탕이 말하고 이 점은 상태만 말한다. */
+.side-bar-browser-live {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--aurora);
+  box-shadow: 0 0 6px var(--aurora);
+}
+.side-bar-browser-entry.is-compact { position: relative; }
+.side-bar-browser-entry.is-compact > .side-bar-browser-live { position: absolute; top: 5px; right: 6px; }
+.side-bar-browser-entry > svg { width: 15px; height: 15px; }
+.side-bar-browser-entry.is-compact > svg { width: 16px; height: 16px; }
+.side-bar-browser-entry[aria-expanded="true"] { background: var(--wash-selected); color: var(--text-primary); }
+.side-bar-browser-entry[aria-disabled="true"],
+.side-bar-browser-entry[aria-disabled="true"]:hover { background: transparent; color: var(--text-tertiary); cursor: default; }
+
+.browser-entry-guide-surface { position: fixed; }
+/* 단추가 왼쪽에 있어 글도 왼쪽에서 들어온다. */
+.browser-entry-guide-surface.anchored-popover[data-anchored-side="right"] > .anchored-popover-window > .anchored-popover-content { translate: calc(-9px * (1 - var(--anchored-a, 0))) 0; }
+html[data-window-drag="true"] .browser-entry-guide-surface { -webkit-app-region: no-drag; }
+.browser-entry-guide {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  color: var(--text-primary);
+}
+.browser-entry-guide-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--popover-divider);
+}
+.browser-entry-guide-heading { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.browser-entry-guide-title { font-size: var(--t-sm); font-weight: var(--weight-bold); white-space: nowrap; }
+.browser-entry-guide-sub { overflow: hidden; font-size: var(--t-xs); color: var(--text-tertiary); text-overflow: ellipsis; white-space: nowrap; }
+.browser-entry-guide-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.browser-entry-guide-close:hover { background: var(--wash-hover); color: var(--text-primary); }
+:is(.browser-entry-guide-close, .browser-entry-guide-action, .browser-entry-guide-link):focus-visible { outline: none; box-shadow: var(--focus-face); }
+
+/* 웹 콘솔에서 누르면 뜨는 Fleet Desktop 진입 경로 안내 패널 — 심리스 미니멀리즘으로 중첩 카드 없이 여백·타이포·단일 구분선만 쓴다. */
+.browser-entry-guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.browser-entry-guide-lead {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.browser-entry-guide-status {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+.browser-entry-guide-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aurora);
+}
+.browser-entry-guide-status.is-disconnected .browser-entry-guide-dot {
+  background: var(--warn);
+}
+.browser-entry-guide-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.browser-entry-guide-group.is-divided {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--popover-divider);
+}
+.browser-entry-guide-eyebrow {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+}
+.browser-entry-guide-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  color: var(--text-secondary);
+}
+.browser-entry-guide-icon.is-action {
+  color: var(--brass-ink);
+}
+.browser-entry-guide-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.browser-entry-guide-copy strong {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.browser-entry-guide-copy p,
+.browser-entry-guide-copy span {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.browser-entry-guide-action,
+.browser-entry-guide-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 calc(var(--space-2) * -1);
+  padding: 8px var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide);
+}
+.browser-entry-guide-action:hover,
+.browser-entry-guide-link:hover {
+  background: var(--wash-hover);
+}
+.browser-entry-guide-action[aria-busy="true"] {
+  opacity: 0.7;
+  pointer-events: none;
+}
+.browser-entry-guide-feedback {
+  margin: 2px 0 0;
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.browser-entry-guide-feedback.is-opened {
+  color: var(--positive);
+}
+.browser-entry-guide-ext {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-tertiary);
+  transition: color var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-glide);
+}
+.browser-entry-guide-ext svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.browser-entry-guide-action:hover .browser-entry-guide-ext,
+.browser-entry-guide-action:focus-visible .browser-entry-guide-ext,
+.browser-entry-guide-link:hover .browser-entry-guide-ext,
+.browser-entry-guide-link:focus-visible .browser-entry-guide-ext {
+  color: var(--brass-ink);
+  transform: translate(1px, -1px);
+}
+.browser-entry-guide-icon svg { display: block; width: 16px; height: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.browser-entry-guide-action, .browser-entry-guide-link, .browser-entry-guide-ext) { transition: none; }
+}
+@media (forced-colors: active) {
+  :is(.browser-entry-guide-close, .browser-entry-guide-action, .browser-entry-guide-link):focus-visible { outline: 2px solid CanvasText; box-shadow: none; }
+}

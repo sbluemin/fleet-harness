@@ -129,7 +129,7 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
 }
 
-/* 쿼터 링 열 — 모든 카드의 맨 아래(브라우저 칩 바로 아래), 디바이더 하나 뒤에 이어 선다. 바닥에 고정하지 않고 칩 폭(58px) 열 가운데에 링을 세운다. */
+/* 쿼터 링 열 — 모든 카드의 맨 아래, 디바이더 하나 뒤에 이어 선다. 바닥에 고정하지 않고 칩 폭(58px) 열 가운데에 링을 세운다. */
 .context-rail-quota {
   flex: none;
   display: flex;
@@ -456,7 +456,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-chip.is-extra:where(:not([aria-expanded="true"], [aria-pressed="true"], .is-open)):is(:hover, :focus-visible) {
   color: var(--text-primary);
 }
-/* 공용 레일 활성/열림 하이라이트 — 컨텍스트 링·신경망·목표·루틴·브라우저 칩이 한 규칙으로 통일된다. */
+/* 공용 레일 활성/열림 하이라이트 — 컨텍스트 링·신경망·목표·루틴 칩이 한 규칙으로 통일된다. */
 .context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) {
   border-color: var(--rail-active-border);
   background: var(--rail-active-bg);
@@ -497,9 +497,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
 }
 @media (forced-colors: active) {
-  .context-rail-chip:focus-visible,
-  .context-rail-browser-entry-action:focus-visible,
-  .context-rail-browser-entry-link:focus-visible {
+  .context-rail-chip:focus-visible {
     outline: 2px solid CanvasText;
     box-shadow: none;
   }
@@ -535,8 +533,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   width: 18px;
   height: 18px;
 }
-.context-rail-extra-icon svg,
-.context-rail-browser-entry-icon svg {
+.context-rail-extra-icon svg {
   display: block;
   width: 16px;
   height: 16px;
@@ -552,8 +549,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   line-height: 1;
 }
 /* 안 읽음·진행·활성 점 — 아바타 활성 하이라이트와 분리된 상태 채널(--aurora) + 컷아웃 링으로 8톤 활성 면 위에서도 선명하다. */
-.context-rail-extra-dot,
-.context-rail-browser-live {
+.context-rail-extra-dot {
   position: absolute;
   top: 6px;
   right: 7px;
@@ -562,26 +558,10 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   border-radius: 50%;
   background: var(--aurora);
   pointer-events: none;
-}
-.context-rail-extra-dot {
   box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss));
 }
 .context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot {
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
-}
-
-/* 플릿 브라우저 칩 — 레일 맨 아래, 가로선 아래에 선다. 열림은 공용 아바타 활성 하이라이트를 따르고,
-   에이전트가 쓰는 동안은 오른쪽 위 aurora 점(상태 채널)이 말한다 — 두 채널을 한 색으로 합치지 않는다. */
-.context-rail-chip.is-browser[aria-disabled="true"] { cursor: default; color: var(--text-tertiary); }
-.context-rail-chip.is-browser[aria-disabled="true"]:hover {
-  background: transparent;
-  border-color: transparent;
-}
-.context-rail-browser-live {
-  box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss)), 0 0 6px var(--aurora);
-}
-.context-rail-chip.is-browser.is-open .context-rail-browser-live {
-  box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid), 0 0 6px var(--aurora);
 }
 
 /* 보조 엣지 칩의 좌향 플라이아웃 —Console 공통 팝오버 표면(--popover-*)으로 목표·루틴 목록을 싣는다. */
@@ -657,8 +637,6 @@ html[data-window-drag="true"] .context-rail-fly {
   color: var(--text-primary);
 }
 .context-rail-panel-close:focus-visible,
-.context-rail-browser-entry-action:focus-visible,
-.context-rail-browser-entry-link:focus-visible,
 .context-rail-unified-head:focus-visible,
 .context-rail-unified-action:focus-visible {
   box-shadow: var(--focus-face);
@@ -677,137 +655,6 @@ html[data-window-drag="true"] .context-rail-fly {
 .context-rail-panel-foot {
   flex: none;
   border-top: 1px solid var(--popover-divider);
-}
-
-/* 웹 콘솔 브라우저 칩 → Fleet Desktop 진입 경로 안내 패널 — 심리스 미니멀리즘으로 중첩 카드 없이 여백·타이포·단일 구분선만 쓴다. */
-.context-rail-browser-entry-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.context-rail-browser-entry-lead {
-  margin: 0;
-  font-size: var(--t-xs);
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-.context-rail-browser-entry-status {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.45;
-  color: var(--text-primary);
-}
-.context-rail-browser-entry-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--aurora);
-}
-.context-rail-browser-entry-status.is-disconnected .context-rail-browser-entry-dot {
-  background: var(--warn);
-}
-.context-rail-browser-entry-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.context-rail-browser-entry-group.is-divided {
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--popover-divider);
-}
-.context-rail-browser-entry-eyebrow {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.02em;
-  color: var(--text-tertiary);
-}
-.context-rail-browser-entry-icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-top: 1px;
-  color: var(--text-secondary);
-}
-.context-rail-browser-entry-icon.is-action {
-  color: var(--brass-ink);
-}
-.context-rail-browser-entry-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.context-rail-browser-entry-copy strong {
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  line-height: 1.35;
-  color: var(--text-primary);
-}
-.context-rail-browser-entry-copy p,
-.context-rail-browser-entry-copy span {
-  margin: 0;
-  font-size: var(--t-xs);
-  line-height: 1.48;
-  color: var(--text-secondary);
-}
-.context-rail-browser-entry-action,
-.context-rail-browser-entry-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 calc(var(--space-2) * -1);
-  padding: 8px var(--space-2);
-  border-radius: var(--radius-md);
-  color: var(--text-primary);
-  text-decoration: none;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide);
-}
-.context-rail-browser-entry-action:hover,
-.context-rail-browser-entry-link:hover {
-  background: var(--wash-hover);
-}
-.context-rail-browser-entry-action[aria-busy="true"] {
-  opacity: 0.7;
-  pointer-events: none;
-}
-.context-rail-browser-entry-feedback {
-  margin: 2px 0 0;
-  font-size: var(--t-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-.context-rail-browser-entry-feedback.is-opened {
-  color: var(--positive);
-}
-.context-rail-browser-entry-ext {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  color: var(--text-tertiary);
-  transition: color var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-glide);
-}
-.context-rail-browser-entry-ext svg {
-  display: block;
-  width: 14px;
-  height: 14px;
-}
-.context-rail-browser-entry-action:hover .context-rail-browser-entry-ext,
-.context-rail-browser-entry-action:focus-visible .context-rail-browser-entry-ext,
-.context-rail-browser-entry-link:hover .context-rail-browser-entry-ext,
-.context-rail-browser-entry-link:focus-visible .context-rail-browser-entry-ext {
-  color: var(--brass-ink);
-  transform: translate(1px, -1px);
 }
 
 /* 다인 통합 컨텍스트 플라이아웃 — 참여자 전원 요약 목록과 펼침 상세(ContextBody + 개별 조작). */
@@ -983,10 +830,7 @@ html[data-window-drag="true"] .context-rail-fly {
   .context-rail-chip,
   .context-rail-ring-fill,
   .context-rail-ring-face,
-  .context-rail-bubble,
-  .context-rail-browser-entry-action,
-  .context-rail-browser-entry-link,
-  .context-rail-browser-entry-ext { transition: none; }
+  .context-rail-bubble { transition: none; }
 }
 
 /* 레일이 없는 화면(Inbox 시트)의 칩 — 입력창 위 오른쪽 끝에 서고, 카드는 위로 뜬다. */

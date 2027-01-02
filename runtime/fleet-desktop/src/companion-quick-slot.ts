@@ -19,7 +19,7 @@ import {
  *
  * - `popup-layer-pool.ts`와 같은 보안 경계를 쓴다: 정확히 `fleet-desktop://app/popup.html?slot=quick`
  *   하나만 주 프레임에서 열 수 있고, preload 없음·sandbox·contextIsolation·탐색/중첩 `window.open` 차단을 적용한다.
- * - `screen.panel`이 본 화면 문서(`consoleContents`)를 직접 얹는 동안(바탕화면 세 칸·콘솔 닫힘)에는
+ * - `screen.panel`이 본 화면 문서(`consoleContents`)를 직접 얹는 동안(바탕화면 두 칸·콘솔 닫힘)에는
  *   자식 뷰를 패널에서 떼어 두고, 본 화면 문서가 콘솔 본창에 있을 때만 패널에 얹는다.
  */
 

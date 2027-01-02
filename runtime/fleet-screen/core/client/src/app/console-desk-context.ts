@@ -2,18 +2,19 @@ import { createContext, useSyncExternalStore } from "react";
 
 import { createListenerSet } from "../integration/listener-set.js";
 
-/** 바탕화면에 펼친 세 칸 가운데 지금 펴져 있는 것. */
+/** 바탕화면에 펼친 두 칸 가운데 지금 펴져 있는 것. */
 export interface DeskOpen {
   readonly left: boolean;
   readonly center: boolean;
-  readonly right: boolean;
 }
 
-/** 콘솔 화면이 바탕화면의 세 칸으로 펼쳐져 있을 때만 있다. 콘솔 창과 페이지에서는 `null`이다. */
+/** 콘솔 화면이 바탕화면의 두 칸으로 펼쳐져 있을 때만 있다. 콘솔 창과 페이지에서는 `null`이다. */
 export interface DeskControls extends DeskOpen {
   /** 가운데 칸이 펴져 있거나 아직 물러나는 중이다. */
   readonly centerShown: boolean;
   readonly setOpen: (patch: Partial<DeskOpen>) => void;
+  /** 가운데 대화가 옆에 일을 펼치거나 접었다. 그 사람의 발밑 칩이 따라 켜진다. */
+  readonly setWorking: (working: boolean) => void;
 }
 
 export const DeskContext = createContext<DeskControls | null>(null);

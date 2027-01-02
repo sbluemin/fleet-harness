@@ -48,7 +48,7 @@ import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admira
 import { commodoreContextSession } from "../../../../features/commodore/client/commodore-context.js";
 import { COMMODORE_SURFACE_ID, openCommodoreConversation, readCommodoreConversationParams } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CommanderObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel.js";
-import { CommodorePanelHostContext, CommodorePanelSeatContext, type CommodorePanelHost, type CommodorePanelSeat } from "../../../../features/commodore/client/commodore-panel-host.js";
+import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { useCommodoreView, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
 import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { OwnerPanel } from "../../../../features/workbench/client/conversation/owner-panel.js";
@@ -177,7 +177,7 @@ const composedRequests = new WeakMap<object, number>();
 /** 플로우에서 돌아갈 대화. */
 interface WayBack { readonly name: string; readonly go: () => void }
 
-/** 마지막으로 따른 「우측 패널을 펴라」. 다른 함대로 가면 화면이 새로 서므로 화면 밖에 둔다. */
+/** 마지막으로 따른 「옆 패널을 펴라」. 다른 함대로 가면 화면이 새로 서므로 화면 밖에 둔다. */
 let heardSidePanel = 0;
 const SIDE_PANEL_SETTLE_MS = 600;
 
@@ -213,7 +213,7 @@ function CompanionAdmiralStageContent({
   const reconnecting = useSlotValue(server.connection.status) === "reconnecting" && settingsLoad !== "ready";
   const { isDrawer: stageDrawer, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
   const seat = usePanelSeat(isAdmiralRailVisible(snap, stageDrawer), stageDrawer);
-  const isDrawerViewport = seat.isDrawer;
+  const isDrawerViewport = stageDrawer;
   const chatForm = talk.form === "chat";
   const usable = enabled && snap.installed;
   const chatting = usable && chatForm;
@@ -349,13 +349,13 @@ function CompanionAdmiralStageContent({
   }, [flowReturn]);
   const here = useMemo<InPlaceNavigation>(() => ({
     openObjective: openCommander,
-    openObjectiveDetail: seat.openDetail,
+    openObjectiveDetail,
     openCommodore: turnTo,
     openTaskforce: (id, seq) => {
       closeCommandBoard();
       openTaskforce(id, seq === undefined ? {} : { requestSeq: seq, focusComposer: false });
     },
-  }), [openCommander, seat.openDetail, turnTo]);
+  }), [openCommander, turnTo]);
   const resumeStart = useStartResume(language === "ko" ? "ko" : "en");
   const links = useMemo<AdmiralNavigationOverrides>(() => ({
     openObjective: openCommander,
@@ -565,7 +565,7 @@ function CompanionAdmiralStageContent({
     || approvals.items.length > ownApprovals.length
     || reviews.items.some(({ item }) => item.commodoreId !== commodoreId)
     || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
-  // 바탕화면에서 칩을 눌렀는데 콘솔이 열려 있었다. 그 주인의 대화가 서면 우측 패널을 편다.
+  // 바탕화면에서 발밑의 칩을 눌렀다. 그 주인의 대화가 서면 옆 패널을 편다.
   const openSidePanel = useContext(WindowChatContext)?.openSidePanel ?? null;
   const sidePanelReady = chatting && !commander && dockStageWidth > 0 && openSidePanel !== null && openSidePanel.commodoreId === partnerId;
   useEffect(() => {
@@ -575,6 +575,13 @@ function CompanionAdmiralStageContent({
     const settle = window.setTimeout(() => { heardSidePanel = openSidePanel.seq; }, SIDE_PANEL_SETTLE_MS);
     return () => window.clearTimeout(settle);
   }, [isDrawerViewport, openSidePanel, sidePanelReady]);
+  const setDeskWorking = useContext(DeskContext)?.setWorking;
+  const showsWork = visible && chatting && !flowOpen && seat.open;
+  useLayoutEffect(() => {
+    if (quick || !setDeskWorking) return undefined;
+    setDeskWorking(showsWork);
+    return () => setDeskWorking(false);
+  }, [quick, setDeskWorking, showsWork]);
   const ownerId = commander
     ? speaking?.commodoreId ?? (typeof destination.surface?.params.commodoreId === "string" ? destination.surface.params.commodoreId : undefined)
     : partnerId ?? undefined;
@@ -728,36 +735,31 @@ function CompanionAdmiralStageContent({
           </ContextRailHost>
         </div>
         <BehindConversationContext.Provider value={commander}>
-        {seat.inside ? (
-          <div className="companion-side-panel" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
-            <MachineScope machine={surfaceMachine}>
-              {!enabled || !snap.installed || quick || readOnly ? null
-                : <OwnerPanel owner={{ commodoreId, taskforceId }} language={language === "ko" ? "ko" : "en"} />}
-            </MachineScope>
-          </div>
-        ) : null}
+        <div className="companion-side-panel" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
+          <MachineScope machine={surfaceMachine}>
+            {!enabled || !snap.installed || quick || readOnly ? null
+              : <OwnerPanel owner={{ commodoreId, taskforceId }} language={language === "ko" ? "ko" : "en"} />}
+          </MachineScope>
+        </div>
         {(flowScene.drawn || flowReturn !== null) && flowHost
           ? createPortal(<CompanionFlow navigation={flow} shown={visible && flowOpen} onLeave={leaveCommandBoard} />, flowHost)
           : null}
         </BehindConversationContext.Provider>
-        {commander && seat.inside ? <CommanderObjectivePanel key={commanderId} objectiveId={commanderId} commodoreId={ownerId ?? null} language={language === "ko" ? "ko" : "en"} /> : null}
+        {commander ? <CommanderObjectivePanel key={commanderId} objectiveId={commanderId} commodoreId={ownerId ?? null} language={language === "ko" ? "ko" : "en"} /> : null}
       </CommodorePanelHostContext.Provider>
     </AdmiralNavigationContext.Provider>
     </InPlaceNavigationContext.Provider>
   );
 }
 
-/** 옆 패널의 자리. 밖에서 정해 주지 않으면 콘솔의 답을 준다. 여닫힘은 기기가 기억하고, 좁으면 서랍으로 덮는다. */
-function usePanelSeat(open: boolean, isDrawer: boolean): CommodorePanelSeat {
-  const given = useContext(CommodorePanelSeatContext);
-  return useMemo(() => given ?? {
+/** 옆 패널의 여닫힘. 콘솔과 바탕화면이 같은 값을 쓰고 기기가 기억한다. 좁으면 서랍으로 덮는다. */
+function usePanelSeat(open: boolean, isDrawer: boolean): Pick<CommodorePanelHost, "open" | "setOpen" | "isDrawer"> & { readonly toggle: () => void } {
+  return useMemo(() => ({
     open,
     setOpen: (next) => setAdmiralRailOpen(next, isDrawer),
     toggle: () => toggleAdmiralRail(isDrawer),
     isDrawer,
-    openDetail: openObjectiveDetail,
-    inside: true,
-  }, [given, isDrawer, open]);
+  }), [isDrawer, open]);
 }
 
 /** 퀵 입력은 담긴 만큼만 자란다. 창이나 껍데기가 맞출 높이를 알린다. */

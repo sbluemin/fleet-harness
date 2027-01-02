@@ -385,7 +385,7 @@ const PLAIN_TALK: AdmiralTalk = { ...ADMIRAL_TALK_AWAY, form: "chat" };
 
 /** 콘솔과 가운데 칸이 함께 쓰는 대화가 마지막으로 따른 것. */
 interface MainSelection {
-  /** 콘솔 창이 고른 번호와, 세 칸이 들은 번호. 이미 따른 것을 다시 따르지 않는다. */
+  /** 콘솔 창이 고른 번호와, 두 칸이 들은 번호. 이미 따른 것을 다시 따르지 않는다. */
   readonly chat: number;
   readonly ask: number;
   /** 새로 고를 때마다 는다. 두 창을 오가는 것으로는 늘지 않는다. */
@@ -430,10 +430,10 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   /** 이 창이 보는 함대의 대표. 제독과 갑판이 거기 산다. */
   const lead = useFleetLead();
   const machines = useFleetMachines();
-  /** 콘솔 화면이 서는 면. 콘솔 창에서는 창을 채우고, 바탕화면에서는 투명한 채 세 칸만 보인다. */
+  /** 콘솔 화면이 서는 면. 콘솔 창에서는 창을 채우고, 바탕화면에서는 투명한 채 두 칸만 보인다. */
   const consoleRef = useRef<HTMLDivElement | null>(null);
   const [consolePopupRoot, setConsolePopupRoot] = useState<HTMLDivElement | null>(null);
-  /** 퀵 입력의 카드와 작전 입안의 갑판이 서는 면. 세 칸 위에 함께 뜰 수 있어 콘솔 화면과 따로 둔다. */
+  /** 퀵 입력의 카드와 작전 입안의 갑판이 서는 면. 두 칸 위에 함께 뜰 수 있어 콘솔 화면과 따로 둔다. */
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   const { desk } = ui;
@@ -485,7 +485,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   } else if (heldQuick && !quick && !ui.quickClosing && !ui.folding) {
     setHeldQuick(null);
   }
-  // 콘솔도 세 칸도 모두 물러나면 제독으로 돌아간다. 먼저 걷으면 흐려지는 동안 다른 화면이 비친다. 세 칸이 남아 있으면 가운데 칸이 스스로 걷는다.
+  // 콘솔도 두 칸도 모두 물러나면 제독으로 돌아간다. 먼저 걷으면 흐려지는 동안 다른 화면이 비친다. 두 칸이 남아 있으면 가운데 칸이 스스로 걷는다.
   const consoleGone = ui.form !== "chat" && !closingChat && !onDesk;
   useLayoutEffect(() => {
     if (!consoleGone) return;
@@ -540,7 +540,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useEffect(() => {
     if (!quick) blurFocusedElement(shellRef.current);
   }, [quick]);
-  // 세 칸이 모두 물러나면 거기서 연 결과도 걷는다. 보던 그대로 콘솔을 연 것이면 거기서 이어 본다.
+  // 두 칸이 모두 물러나면 거기서 연 결과도 걷는다. 보던 그대로 콘솔을 연 것이면 거기서 이어 본다.
   useEffect(() => onDesk ? () => { if (!uiStore.get().carried) resetUnifiedViewer(); } : undefined, [onDesk, uiStore]);
 
   useEffect(() => {
@@ -720,7 +720,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     setSelection(ui.carried
       ? { ...selection, chat: selectionNonce, follows: false }
       : { ...selection, chat: selectionNonce, nonce: selection.nonce + 1, follows: true, talk: PLAIN_TALK });
-  } else if (ask && ask.to !== "work" && selection.ask !== ask.seq) {
+  } else if (ask && selection.ask !== ask.seq) {
     setSelection({
       ...selection, ask: ask.seq, nonce: selection.nonce + 1, follows: false,
       talk: {

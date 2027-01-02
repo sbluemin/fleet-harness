@@ -20,7 +20,7 @@
 
 Fleet is an app for running Claude Code, Codex and Antigravity agents on your computer. You ask for a result. Fleet passes it to the agent in charge of that project and brings the work back with screenshots or test results attached.
 
-It’s for people who use coding agents on more than one project and don’t want to watch every session. Questions and finished work that need you wait in one list, **My turn**.
+It’s for people who use coding agents on more than one project and don’t want to watch every session. Questions and finished work that need you wait in one list, **Decisions**.
 
 <p align="center">
   <picture>
@@ -51,7 +51,7 @@ It’s for people who use coding agents on more than one project and don’t wan
   </picture>
 </p>
 
-**3. You check the result.** The Commodore reviews the evidence first and can close the objective itself. If you want the final say, ask for it in your request. The result then waits in My turn, where you complete it or return it.
+**3. You check the result.** The Commodore reviews the evidence first and can close the objective itself. If you want the final say, ask for it in your request. The result then waits in **Decisions**, where you complete it or return it.
 
 <p align="center">
   <picture>

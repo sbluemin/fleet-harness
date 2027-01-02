@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DESKTOP_BROWSER_OPEN_PATH } from "@fleet-console/protocol/desktop/browser-surface";
-import { BrowserDesktopEntryPanel } from "../features/workbench/client/conversation/context-rail/browser-chip.js";
+import { BrowserDesktopEntryPanel, BrowserSidebarEntry } from "../features/workbench/client/sidebar/browser-entry.js";
 
 import { MemoryRouter } from "react-router-dom";
 import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-search.js";
@@ -260,6 +260,7 @@ function setupShellHarness() {
           <ConversationShellHost />
           <div className="side-bar-nav-wrap">
             <GlobalPluginsEntry />
+            <BrowserSidebarEntry compact={false} commodoreId={null} objectiveId={null} />
           </div>
           <ConversationStage
             state={getServerConsoleState(getFleetLead())}
@@ -431,14 +432,15 @@ describe("plugin stage shell integration", () => {
     expect(getContextRailState(store).flyout).toBeNull();
     expect(railOverlay.classList.contains("has-floating")).toBe(false);
 
-    // Without a native PageSlot (web), clicking the right-rail browser chip opens the Desktop entry guide
-    // with the official release download link instead of staying disabled, and Escape restores chip focus.
-    const browserChip = mountNode!.querySelector<HTMLButtonElement>('[data-edge-chip="browser"]')!;
+    // The rail leaves the browser to the sidebar. Without a native PageSlot (web), its button opens the Desktop entry guide
+    // with the official release download link instead of staying disabled, and Escape restores its focus.
+    expect(mountNode!.querySelector('.context-rail-overlay [data-edge-chip="browser"]')).toBeNull();
+    const browserChip = mountNode!.querySelector<HTMLButtonElement>('[data-testid="side-bar-browser-entry"]')!;
     expect(browserChip.getAttribute("aria-disabled")).toBeNull();
     expect(browserChip.getAttribute("aria-expanded")).toBe("false");
     act(() => { browserChip.click(); });
     expect(browserChip.getAttribute("aria-expanded")).toBe("true");
-    const entryPanel = mountNode!.querySelector<HTMLElement>('[data-browser-desktop-entry="true"]');
+    const entryPanel = document.querySelector<HTMLElement>('[data-browser-desktop-entry="true"]');
     expect(entryPanel).not.toBeNull();
     const openLink = entryPanel!.querySelector<HTMLAnchorElement>('[data-browser-desktop-open="true"]');
     expect(openLink?.getAttribute("href")).toBe("fleet://browser");
@@ -446,7 +448,7 @@ describe("plugin stage shell integration", () => {
     expect(downloadLink?.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/releases/latest");
     act(() => { browserChip.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.activeElement).toBe(browserChip);
-    expect(mountNode!.querySelector('[data-browser-desktop-entry="true"]')).toBeNull();
+    expect(document.querySelector('[data-browser-desktop-entry="true"]')).toBeNull();
     expect(browserChip.getAttribute("aria-expanded")).toBe("false");
 
     // 2) Enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> ContextRail does NOT appear.
@@ -900,6 +902,7 @@ describe("plugin stage shell integration", () => {
         <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
           <FeatureRegistryProvider value={registry}>
             <ConversationShellHost />
+            <BrowserSidebarEntry compact commodoreId="c1" objectiveId={null} />
             <ConversationStage
               state={getServerConsoleState(getFleetLead())}
               insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
@@ -947,19 +950,19 @@ describe("plugin stage shell integration", () => {
     expect(document.activeElement).toBe(getComposer("c1"));
     expect(getComposer("c1").selectionStart).toBe(2);
 
-    // 3. Clicking Web Browser guide chip while typing -> Esc restores composer focus (not browser chip).
-    const browserChip = mountNode!.querySelector<HTMLButtonElement>('[data-edge-chip="browser"]')!;
+    // 3. Clicking the sidebar's browser while typing -> Esc restores composer focus (not the button).
+    const browserChip = mountNode!.querySelector<HTMLButtonElement>('[data-testid="side-bar-browser-entry"]')!;
     expect(browserChip).not.toBeNull();
     act(() => {
       browserChip.dispatchEvent(new Event("pointerdown", { bubbles: true }));
       browserChip.focus();
       browserChip.click();
     });
-    expect(mountNode!.querySelector('[data-browser-desktop-entry="true"]')).not.toBeNull();
+    expect(document.querySelector('[data-browser-desktop-entry="true"]')).not.toBeNull();
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(mountNode!.querySelector('[data-browser-desktop-entry="true"]')).toBeNull();
+    expect(document.querySelector('[data-browser-desktop-entry="true"]')).toBeNull();
     expect(document.activeElement).toBe(getComposer("c1"));
     expect(getComposer("c1").selectionStart).toBe(2);
 

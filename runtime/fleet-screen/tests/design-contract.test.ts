@@ -625,19 +625,12 @@ describe("Console core design contract", () => {
       expect(body, selector).not.toBe("");
       return body;
     }
-    const shared = dotRule(".context-rail-extra-dot, .context-rail-browser-live");
+    const shared = dotRule(".context-rail-extra-dot");
     expect(shared.match(/\bbackground(?:-[\w-]+)?\s*:[^;]+;/gi)).toEqual(["background: var(--aurora);"]);
     expect(shared).not.toContain("--brass");
-    for (const selector of [
-      ".context-rail-extra-dot",
-      '.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot',
-      ".context-rail-browser-live",
-      ".context-rail-chip.is-browser.is-open .context-rail-browser-live",
-    ]) {
-      const body = dotRule(selector);
-      expect(body, selector).not.toContain("--brass");
-      expect(body, selector).not.toMatch(/\bbackground(?:-[\w-]+)?\s*:/i);
-    }
+    const openDot = dotRule('.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot');
+    expect(openDot).not.toContain("--brass");
+    expect(openDot).not.toMatch(/\bbackground(?:-[\w-]+)?\s*:/i);
 
     // 라벨 없는 마크가 서는 줄이므로 이름표는 전부 같은 말풍선이다 — 브라우저 기본 title은 쓰지 않는다.
     expect(shelf).toContain('className="fleet-caption-slot"');
