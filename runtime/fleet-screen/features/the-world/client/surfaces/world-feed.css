@@ -32,8 +32,8 @@
 .twk-feed {
   display: flex;
   flex-direction: column;
-  width: var(--twk-feed-w);
-  height: var(--twk-feed-h);
+  width: var(--twk-feed-w, 440px);
+  height: var(--twk-feed-h, 384px);
   max-width: calc(100% - max(var(--titlebar-leading-width, 0px), var(--world-sidebar-inset, 0px)) - 24px);
   max-height: calc(100% - 72px);
 }
