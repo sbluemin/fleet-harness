@@ -258,10 +258,10 @@ export function setMobileDestination(next: MobileDestination): void {
     && (destination as { from?: MobileDestination }).from === (next as { from?: MobileDestination }).from
     && paramsSuffix((destination as { params?: Readonly<Record<string, string>> }).params) === paramsSuffix((next as { params?: Readonly<Record<string, string>> }).params)) { writeDestinationToUrl(next); return; }
   if (next.kind === "info") {
-    // 방에서 상세로 직행한 경우에만 복귀 주소를 정보 화면에 옮긴다. 탭 이동에는 유지하고, 원장 선택 등으로 나가면 함께 버린다.
-    // 세션(home) 위에서 연 정보는 세션으로 돌아가야 하므로 세션 자체의 복귀 주소를 건드리지 않는다.
-    const fromRoom = destination.kind === "taskforce" || (destination.kind === "plugin" && destination.entryId === "commodore");
-    const returnTo = destination.kind === "info" ? destination.returnTo : fromRoom ? consumeMobileReturnDestination() : null;
+    // 대화 밖(플로우·방·확인 필요·보관함·검색 등)에서 상세로 직행한 경우에만 복귀 주소를 정보 화면에 옮긴다.
+    // 탭 이동에는 유지하고, 세션(home) 위에서 연 정보는 세션으로 돌아가야 하므로 세션 자체의 복귀 주소를 건드리지 않는다.
+    const fromOutside = destination.kind !== "home" && destination.kind !== "info";
+    const returnTo = destination.kind === "info" ? destination.returnTo : fromOutside ? consumeMobileReturnDestination() : null;
     if (returnTo) next = { ...next, returnTo };
   }
   bucket.destination = next;

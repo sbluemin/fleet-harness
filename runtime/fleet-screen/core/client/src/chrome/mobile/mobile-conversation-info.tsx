@@ -111,13 +111,14 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const setTabId = useCallback((id: string) => setMobileDestination({ kind: "info", tab: id }), []);
   const tab = tabs.find((item) => item.id === tabId)
     ?? (tabId === LEGACY_MEMBERS_TAB_ID ? tabs.find((item) => item.kind === "pane" && item.id.endsWith(":crew")) : undefined)
+    ?? tabs.find((item) => item.kind === "pane" && item.routeId === tabId && item.id.endsWith(":goal"))
     ?? tabs.find((item) => item.kind === "pane" && item.routeId === tabId && item.selected)
     ?? tabs[0]!;
   // 주소로 들어온 보기는 플러그인에 적용한다. 반대로 본문 동작이 보기를 바꾸면 그 선택을 주소에 남긴다.
   const paneNavigation = useRef<{ readonly route: string; selected: string } | null>(null);
   useEffect(() => {
     if (tab.kind !== "pane") { paneNavigation.current = null; return; }
-    if (tabId === LEGACY_MEMBERS_TAB_ID) {
+    if (tabId === LEGACY_MEMBERS_TAB_ID || (tabId === tab.routeId && tab.id !== tabId)) {
       if (!tab.selected) tab.select?.();
       setTabId(tab.id);
       return;

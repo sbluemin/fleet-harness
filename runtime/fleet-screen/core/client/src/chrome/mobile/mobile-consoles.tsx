@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 
-import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
+import { openObjectiveOnPhone } from "../../../../../features/objectives/client/objectives-state.js";
 import { resetCommodoreMobilePanel } from "../../../../../features/commodore/client/commodore-mobile.js";
 import { selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -33,11 +33,13 @@ export function openMobileHomeCommodore(commodore: ConsoleCommodoreSummary): voi
   setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
 }
 
-/** 지휘판에서 고른 목표를 연다. 어느 머신의 목표인지는 여는 쪽이 id로 찾는다. */
-export function openBoardObjective(item: { readonly commodoreId: string; readonly id: string }, returnTo: MobileDestination): void {
+/** 지휘판에서 고른 목표의 통일 상세를 연다. ‹ 는 지휘판으로 돌아온다. */
+export function openBoardObjective(
+  item: { readonly id: string; readonly objective: { readonly theaterId: string }; readonly server: ServerStore | null },
+  returnTo: MobileDestination,
+): void {
   setMobileReturnDestination(returnTo);
-  setMobileDestination({ kind: "home" });
-  openCommanderOnPhone(item.commodoreId, item.id);
+  openObjectiveOnPhone(item.id, item.objective.theaterId, item.server);
 }
 
 /** 실제 compact 콘텐츠가 커밋되었을 때 `slots.shell.signalReady`를 1회 알린다. */

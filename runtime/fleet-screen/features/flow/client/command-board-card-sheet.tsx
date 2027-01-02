@@ -37,7 +37,6 @@ import { ConversationCommodoreContext } from "../../execution/client/agent/chat/
 import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../objectives/client/unified-detail-nav.js";
 import type { CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import { CommandBoardConversationDrawer } from "./command-board-conversation-drawer.js";
-import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { createFlowPresence } from "./flow-presence.js";
 import {
   criterionFoldKey,
@@ -301,7 +300,6 @@ export interface CommandBoardCardSheetProps {
   readonly item?: CommandBoardCardItem;
   readonly closing?: boolean;
   readonly language: "en" | "ko";
-  readonly phone?: boolean;
   readonly autoFocusClose?: boolean;
   readonly conversationRequest?: ConversationOpenRequest;
   readonly decisionTarget?: PersonHoldTarget;
@@ -544,8 +542,6 @@ export interface CommandBoardSheetFrameProps {
   readonly title: string;
   readonly accent?: CSSProperties | undefined;
   readonly hideBack?: boolean;
-  /** 폰 전체 화면 시트 — 다른 폰 화면의 상단 막대처럼 둥근 뒤로 단추와 가운데 제목을 쓴다. */
-  readonly phone?: boolean;
   readonly backLabel: string;
   readonly backTitle?: string | undefined;
   readonly backRef?: RefObject<HTMLButtonElement | null>;
@@ -567,7 +563,6 @@ export function CommandBoardSheetFrame({
   title,
   accent,
   hideBack = false,
-  phone = false,
   backLabel,
   backTitle,
   backRef,
@@ -590,14 +585,9 @@ export function CommandBoardSheetFrame({
       data-testid={testId}
       style={accent}
     >
-      <header className={`command-board-sheet-topbar${phone ? " is-phone" : ""}`}>
-        {phone && !hideBack ? (
-          <button type="button" ref={backRef} data-detail-back="" className="mobile-bar-button command-board-sheet-round-back" onClick={onClose} aria-label={backLabel}>
-            <MobileIcon name="back" />
-          </button>
-        ) : null}
+      <header className="command-board-sheet-topbar">
         <Heading className="command-board-sheet-title" role={status ? "status" : undefined}>
-          {hideBack || phone ? label : (
+          {hideBack ? label : (
             <button
               type="button"
               ref={backRef}
@@ -646,7 +636,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMemberId, focusMissionId,
-  section, focusNonce, timeline, phone = false, showCommanderAvatar = true, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, showCommanderAvatar = true, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -1770,8 +1760,7 @@ function ObjectiveDetailBody({
       </div>
   );
 
-  const showWorldShortcut = !phone
-    && !hideWorldShortcut
+  const showWorldShortcut = !hideWorldShortcut
     && !theWorldActive
     && typeof theWorld?.enterObjectiveQuest === "function";
   const worldQuestLabel = t("conversation.pill.openInWorld");
@@ -1786,7 +1775,6 @@ function ObjectiveDetailBody({
       title={objective.title}
       accent={accent}
       hideBack={hideBack}
-      phone={phone}
       backRef={closeRef}
       backLabel={backLabel ?? t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}
       backTitle={backLabel}
