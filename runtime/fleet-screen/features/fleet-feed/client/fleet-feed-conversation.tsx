@@ -6,6 +6,7 @@ import { MachineScope, useMachine } from "../../../core/client/src/runtime/machi
 import { getServerScrollMemory } from "../../../core/client/src/runtime/scroll-memory.js";
 import { collectAdmiralAskItems, directAskDelegationId, useAdmiralDecisionDock } from "../../admiral/client/admiral-decision-dock.js";
 import { useAdmiralSettled, type AdmiralAskFocusRequest } from "../../admiral/client/admiral-state.js";
+import { serverOfObjective } from "../../../core/client/src/integration/fleet-machines.js";
 import { serverOfCommodore } from "../../commodore/client/commodore-list.js";
 import { commodoreConversationRenderer, commodoreFileTarget } from "../../commodore/client/commodore-state.js";
 import { taskforceAccent } from "../../commodore/client/taskforce/taskforce-accent.js";
@@ -264,7 +265,7 @@ function FleetFeedBody({ language, onOpenSpeaker, query = "", onClearQuery, clas
     const many = entry.kind === "player" && recipients.length > 1;
     // 모두에게 한 말은 이름을 늘어놓지 않는다.
     const all = many && recipients.length >= everyone;
-    const home = entry.commodoreId ? serverOfCommodore(entry.commodoreId) : null;
+    const home = entry.commodoreId ? serverOfCommodore(entry.commodoreId) : entry.rootObjectiveId ? serverOfObjective(entry.rootObjectiveId) : null;
     const attachments = entry.attachments?.length
       ? <MachineScope machine={home ?? server}><ChatDispatchAttachments attachments={entry.attachments} language={language} /></MachineScope> : null;
     const header = attachments || many ? (

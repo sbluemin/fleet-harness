@@ -1,3 +1,4 @@
+import { serverOfObjective } from "../../../core/client/src/integration/fleet-machines.js";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
@@ -42,8 +43,8 @@ function AdmiralBoundary({ id: _id, ...rest }: BoundaryProps) {
 /** 섞인 대화에서도 답 속의 카드는 그 말이 나온 대화의 것을 연다. */
 export function FeedOpenUIBoundary({ origin, ...rest }: Omit<BoundaryProps, "id"> & { readonly origin: Origin }) {
   const Kind = origin.kind === "commodore" ? CommodoreBoundary : origin.kind === "admiral" ? AdmiralBoundary : ObjectiveBoundary;
-  // 사령관의 목표와 이름은 그 사령관의 머신에서 읽는다.
-  const home = origin.kind === "commodore" ? serverOfCommodore(origin.id) : null;
+  // 사령관과 목표는 저마다의 머신에서 읽는다.
+  const home = origin.kind === "commodore" ? serverOfCommodore(origin.id) : origin.kind === "objective" ? serverOfObjective(origin.id) : null;
   const body = <Kind id={origin.id} {...rest} />;
   return home ? <MachineScope machine={home}>{body}</MachineScope> : body;
 }

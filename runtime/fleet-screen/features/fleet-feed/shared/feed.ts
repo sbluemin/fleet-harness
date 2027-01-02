@@ -175,9 +175,11 @@ export function foldFleetFeed(entries: readonly FleetFeedEntry[]): readonly Flee
       const words = entry.markedText ?? entry.text;
       const at = spoken.get(words);
       const first = at === undefined ? undefined : rows[at]!;
-      if (first && entry.at - first.at <= SAME_WORDS_MS && !entry.attachments?.length && !first.attachments?.length) {
-        const known = new Set((first.recipients ?? []).map(recipientKey));
-        rows[at!] = { ...first, recipients: [...(first.recipients ?? []), ...(entry.recipients ?? []).filter((one) => !known.has(recipientKey(one)))] };
+      const heard = new Set((first?.recipients ?? []).map(recipientKey));
+      // 같은 사람에게 같은 말을 또 했으면 두 번 말한 것이다.
+      const again = (entry.recipients ?? []).some((one) => heard.has(recipientKey(one)));
+      if (first && !again && entry.at - first.at <= SAME_WORDS_MS && !entry.attachments?.length && !first.attachments?.length) {
+        rows[at!] = { ...first, recipients: [...(first.recipients ?? []), ...(entry.recipients ?? [])] };
         continue;
       }
       spoken.set(words, rows.length);
