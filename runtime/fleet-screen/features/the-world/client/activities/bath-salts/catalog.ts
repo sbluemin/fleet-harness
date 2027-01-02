@@ -34,7 +34,6 @@ export interface BathPoolSpotSpec {
   readonly lx: number;
   readonly lz: number;
   readonly radius: number;
-  readonly poolName: BathSaltLocalizedText;
 }
 
 export interface MixedBathColor {

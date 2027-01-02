@@ -90,7 +90,9 @@ export function PlayRow({ done = false, art, name, sub, note, end, on = false, q
 }
 
 const PART = /\s·\s|,\s/;
-const KEY = /(?<![A-Za-z])(WASD|Shift|Space|Enter|Esc|[WASDEQ]|[←→↑↓])(?![A-Za-z])/;
+const KEY = /(?<![A-Za-z])(?:WASD|Shift|Space|Enter|Esc|[WASDEQ]|[←→↑↓])(?![A-Za-z])/g;
+/** 나란한 자판(「A D」)은 한 묶음이라 줄이 바뀌어도 떨어지지 않는다. */
+const KEYS = new RegExp(`(${KEY.source}(?:[\\s·/]+${KEY.source})*)`);
 
 /** 끊어 쓴 자리로 나누되, 자판만 있는 조각은 뒤의 글에 붙인다(「A · D 방향」은 하나다). */
 function keyParts(text: string): string[] {
@@ -98,7 +100,7 @@ function keyParts(text: string): string[] {
   let held = "";
   for (const part of text.split(PART)) {
     held = held ? `${held} ${part}` : part;
-    if (!held.split(KEY).some((piece, at) => at % 2 === 0 && piece.trim())) continue;
+    if (!held.replace(KEY, "").replace(/[·/]/g, "").trim()) continue;
     parts.push(held);
     held = "";
   }
@@ -111,8 +113,8 @@ export function PlayKeys({ text, className }: { readonly text: string; readonly 
     <p className={`twk-acts-keys${className ? ` ${className}` : ""}`}>
       {keyParts(text).map((part, index) => (
         <span key={index}>
-          {part.split(KEY).map((piece, at) => {
-            if (at % 2) return <kbd key={at} className="twk-key">{piece}</kbd>;
+          {part.split(KEYS).map((piece, at) => {
+            if (at % 2) return <span key={at}>{piece.match(KEY)?.map((key) => <kbd key={key} className="twk-key">{key}</kbd>)}</span>;
             const word = piece.replace(/^[\s·/]+|[\s·/]+$/g, "");
             return word ? <span key={at}>{word}</span> : null;
           })}
@@ -132,13 +134,13 @@ export function PlayRideBar({ locale, rideId, text, onStop }: {
   readonly onStop: () => void;
 }) {
   const parts = keyParts(text);
-  const keys = parts.filter((part) => KEY.test(part)).join();
+  const keys = parts.filter((part) => KEYS.test(part)).join();
   const [seen, setSeen] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setSeen(keys), KEYS_SEEN_MS);
     return () => window.clearTimeout(timer);
   }, [keys]);
-  const shown = keys === seen ? parts.filter((part) => !KEY.test(part)) : parts;
+  const shown = keys === seen ? parts.filter((part) => !KEYS.test(part)) : parts;
   return (
     <div className="twk twk-acts-ride" onPointerDown={(event) => event.stopPropagation()}>
       <div className="twk-bar twk-in">
