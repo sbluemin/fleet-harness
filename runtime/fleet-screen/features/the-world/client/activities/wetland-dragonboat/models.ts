@@ -232,7 +232,7 @@ export function createDragonboatMaterials(): DragonboatMaterials {
   return {
     lacquer: own(new MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })),
     glow: own(new MeshBasicMaterial({ vertexColors: true })),
-    pearl: own(new MeshBasicMaterial({ vertexColors: true })),
+    pearl: own(new MeshBasicMaterial({ vertexColors: true, transparent: true })),
     ghost,
     wake: flat(own(wakeTexture()), { opacity: 0 }),
     whirl: flat(own(whirlTexture())),
