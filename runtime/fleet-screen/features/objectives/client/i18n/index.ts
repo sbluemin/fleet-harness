@@ -767,7 +767,7 @@ export const objectivesKo: Record<keyof typeof objectivesEn, string> = {
   "objectives.review.reason": "이유 (선택)",
   "objectives.review.confirm": "돌려주기",
   "objectives.review.returned": "사령관에게 돌려줌",
-  "objectives.review.returnedNamed": "돌려보냄 · 다음 담당은 {name} 사령관",
+  "objectives.review.returnedNamed": "돌려보냄 · 다음 담당은 {name}",
   "objectives.review.noReason": "이유 없음",
   "objectives.review.approval": "기준 승인",
   "objectives.review.images": "이미지 {n}",
