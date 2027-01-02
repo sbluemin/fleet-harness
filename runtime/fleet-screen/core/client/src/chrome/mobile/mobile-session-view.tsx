@@ -15,9 +15,11 @@ import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
 import { ConversationAvatar, conversationStateWord, useMobileConversationOf } from "./mobile-conversation-row.js";
 import { useConsoleState } from "../../hooks/use-store.js";
+import { selectNestedBody } from "../../integration/store.js";
+import { useMachine } from "../../runtime/machine-scope.js";
 import { closeMobileObjective } from "./mobile-objective-url.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
-import { closeTopBackLayer } from "./mobile-back.js";
+import { closeTopBackLayer, pushBackLayer } from "./mobile-back.js";
 import { pushMobileSheet, setMobileDestination, setMobileObjectiveMenu, useMobileObjectiveMenu } from "./mobile-store.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../pane/objective-body-pool.js";
 import { ConversationPillContext, useConversationPillHost } from "../../../../../features/workbench/client/conversation/pill-takeover.js";
@@ -147,9 +149,15 @@ export function MobileSessionView({ objectiveRecord, language, active, runtimeSt
   // 본문이 덮는 화면(그룹 대화의 전언 대화 화면)이 이 pill 을 잠깐 바꾼다 — 그룹 대화는 화면 주인(지휘관)의 본문에 선다.
   const pill = useConversationPillHost({ kind: "objective", id: objectiveRecord.id }, !covered);
   const pillTakeover = pill.takeover;
+  const machine = useMachine();
   const inLedger = bodyObjective !== null;
+  const exitMember = useCallback(() => {
+    selectNestedBody(objectiveRecord.id, null, machine);
+  }, [machine, objectiveRecord.id]);
+  useEffect(() => (inLedger && active && !covered ? pushBackLayer(exitMember) : undefined), [active, covered, exitMember, inLedger]);
   const stepBack = () => {
-    closeMobileObjective();
+    if (inLedger) exitMember();
+    else closeMobileObjective();
   };
   // 머리: 대화 최상위는 ≡(좌측 글래스 드로어), 원장·전언 상세에서는 ‹(대화 복귀) · 아바타와 제목·사령관/상태가 든 pill(누르면 세그먼트 대화 정보) · 지휘관 목록 글리프.
   const openCommanders = () => openMobileCommanderSheet(objectiveRecord.commodoreId);

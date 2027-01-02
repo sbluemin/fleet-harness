@@ -104,15 +104,19 @@ interface MobileSettingsLocationState {
 
 /** 현재 `/objectives` 위치(목적지·열린 Objective 쿼리)를 기억한 채 전체 화면 `/settings`를 연다. */
 export function openMobileSettings(sectionId?: string): void {
+  const search = sectionId === undefined ? "" : `?section=${encodeURIComponent(sectionId)}`;
   if (typeof window !== "undefined") {
     const base = getConsoleRouteBase();
     const rawPath = window.location.pathname;
     const stripped = (base && rawPath.startsWith(base) ? rawPath.slice(base.length) : rawPath).replace(/\/+$/, "");
-    if (stripped !== "/settings") {
-      setMobileSettingsReturn(window.location.search);
+    if (stripped === "/settings") {
+      if (window.location.search === search) return;
+      navigateConsoleRoute("/settings", search, true);
+      return;
     }
+    setMobileSettingsReturn(window.location.search);
   }
-  navigateConsoleRoute("/settings", sectionId === undefined ? "" : `?section=${encodeURIComponent(sectionId)}`);
+  navigateConsoleRoute("/settings", search);
 }
 
 /**
@@ -215,12 +219,15 @@ export function MobileSettingsPage() {
 
   const leaveSettings = () => {
     const returnSearch = consumeMobileSettingsReturn();
-    navigate({ pathname: "/objectives", search: returnSearch ?? "" }, { replace: true });
+    if (returnSearch !== null) { navigate(-1); return; }
+    navigate({ pathname: "/objectives", search: "" }, { replace: true });
   };
   const close = () => {
     // Popping is only correct when the entry above is this list. A direct load or a reload has no
     // such entry, and popping there would leave the Console entirely.
     if ((location.state as MobileSettingsLocationState | null)?.mobileSettingsEntry) { navigate(-1); return; }
+    // Direct entry from outside /settings (routing pool, More cards) returns to the caller in one step.
+    if (consumeMobileSettingsReturn() !== null) { navigate(-1); return; }
     navigate({ pathname: "/settings", search: "" }, { replace: true });
   };
 

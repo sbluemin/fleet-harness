@@ -58,6 +58,7 @@ function ViewerContent({
   item,
   t,
   language,
+  mobile,
   zoom,
   close,
   editing,
@@ -69,6 +70,7 @@ function ViewerContent({
   item: UnifiedViewerItem;
   t: T;
   language: ConsoleLocale;
+  mobile: boolean;
   zoom: Zoom;
   close: () => void;
   editing: boolean;
@@ -99,10 +101,14 @@ function ViewerContent({
   const setFrame = useCallback((node: HTMLDivElement | null) => { frame.current = node; stageRef(node); }, [stageRef]);
   return <>
     <header className="media-viewer-header">
-      <button type="button" className="media-viewer-back" onClick={close} title={`${t("viewer.back")} (Esc)`} aria-label={t("viewer.back")}>
-        <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4.5 3.5 10 9 15.5M3.5 10H17" /></svg>
-      </button>
       <div className="media-viewer-meta" aria-live="polite">
+        <button type="button" className="media-viewer-back" onClick={close} title={`${t("viewer.back")} (Esc)`} aria-label={t("viewer.back")}>
+          {mobile ? (
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+          ) : (
+            <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4.5 3.5 10 9 15.5M3.5 10H17" /></svg>
+          )}
+        </button>
         <span className="media-viewer-kind">{badge(item, t)}</span>
         <div>
           <strong title={item.title}>{item.title}</strong>
@@ -134,9 +140,11 @@ function ViewerContent({
         {"downloadUrl" in item && item.downloadUrl && !editing && <a href={item.downloadUrl} download={item.downloadName ?? path?.split(/[\\/]/).at(-1) ?? item.title} aria-label={t("viewer.download")} title={t("viewer.download")}>
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 17h14" /></svg>
         </a>}
-        <button type="button" className="media-viewer-close" onClick={close} title={`${t("common.close")} (Esc)`} aria-label={t("common.close")}>
-          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg>
-        </button>
+        {!mobile && (
+          <button type="button" className="media-viewer-close" onClick={close} title={`${t("common.close")} (Esc)`} aria-label={t("common.close")}>
+            <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg>
+          </button>
+        )}
       </div>
     </header>
     <div ref={setFrame} className="media-viewer-frame" onClick={onBackdropClick}>
@@ -637,6 +645,7 @@ function Viewer({ state, layerId, language, mobile, page, t }: { state: UnifiedV
           item={item}
           t={t}
           language={language}
+          mobile={mobile}
           zoom={zoom}
           close={editing ? requestLeaveEdit : close}
           editing={editing}

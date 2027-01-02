@@ -16,6 +16,7 @@ import { FlowNavigationContext, type FlowNavigation } from "./flow-navigation.js
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot } from "../../settings/client/settings-door.js";
+import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { getObjectiveArchiveState, subscribeObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
 import { FleetScope } from "../../../core/client/src/integration/fleet-read.js";
 import { getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
@@ -3123,6 +3124,8 @@ function FleetMobileCommandBoard({
     tabFadeAnimRef.current?.cancel();
   }, [cancelFilterAnimations]);
 
+  const closeMobileSheet = useCallback(() => setSelectedCardId(null), []);
+  const leaveCardSheet = useMobileOverlayBack(selectedCardId !== null, closeMobileSheet, false);
   usePopupDismiss({
     open: selectedCardId !== null,
     surfaceRef: mobileInspectorRef,
@@ -3303,7 +3306,7 @@ function FleetMobileCommandBoard({
               language={language}
               phone
               onClose={() => setSelectedCardId(null)}
-              onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(mobileSheet.presented!.card); } : undefined}
+              onOpenObjective={onOpenObjective ? () => { const card = mobileSheet.presented!.card; leaveCardSheet(() => { setSelectedCardId(null); onOpenObjective(card); }); } : undefined}
               onSelectObjective={(nextId) => {
                 if (!board.items.some((entry) => entry.id === nextId)) return false;
                 setDecisionTarget(undefined);

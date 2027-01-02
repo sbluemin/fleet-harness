@@ -1372,8 +1372,9 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-commander-list button.mobile-conv-section { width: 100%; border: 0; background: none; font: inherit; font-weight: var(--weight-medium); text-align: inherit; cursor: pointer; }
 .mobile-commander-line { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--m-text-muted); font-size: var(--m-fs-meta); }
 .mobile-commander-line > .mobile-conv-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mobile-commander-line .side-bar-cluster-row-gauge { width: 56px; background: var(--m-hairline-strong); }
-.mobile-commander-line .side-bar-cluster-row-gauge > span { background: var(--m-text-muted); }
+/* 막대의 높이·모서리는 데스크톱 대화 스타일(conversation.css)에 있고 모바일은 그 파일을 싣지 않는다 — 여기서 정한다. */
+:is(.mobile-commander-line, .mobile-commander-sheet) .side-bar-cluster-row-gauge { flex: none; width: 56px; height: 3px; overflow: hidden; background: var(--m-hairline-strong); border-radius: var(--radius-pill); }
+:is(.mobile-commander-line, .mobile-commander-sheet) .side-bar-cluster-row-gauge > span { display: block; height: 100%; background: var(--m-text-muted); border-radius: inherit; }
 .mobile-commander-line .side-bar-cluster-row-gauge.is-complete > span { background: var(--m-idle); }
 .mobile-commander-line .side-bar-cluster-row-fraction { font-size: var(--m-fs-small); color: var(--m-text-faint); }
 
