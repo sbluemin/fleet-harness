@@ -5,6 +5,43 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.399.0] - 2027-01-02
+
+### fleet-console
+
+#### Changed
+- Open Fleet Browser from the sidebar, right below Decisions, even when the sidebar is narrowed to faces.
+- "My turn" is now called "Decisions" everywhere, including Flow and the mobile screen.
+- Watch gulls along the naval pier in The World. Birds, butterflies, koi and other wildlife now have more detailed feathers, wings and markings.
+- Sheep in The World lie down, shake out their fleece and greet one another. Rabbits, goats and lizards also have new shapes and markings.
+- Deer in The World's forest now have distinct coats with fine fur and different patterns of spots.
+
+#### Fixed
+- `/clear` in the Admiral chat now asks for a second Enter before it erases the conversation.
+- Pressing Esc while editing a member's role or description now cancels the edit instead of saving it and closing the details.
+- Search keeps the result you are looking at when slower results arrive, and Enter opens the result you reached with Tab.
+- Pressing Enter on Add Theater or Cancel in the folder picker now uses that button instead of opening a subfolder.
+- An unsaved Task Force topic stays when you close the discussion settings, and you can rename a Task Force from its sidebar row again with a double-click or F2.
+- Work you stopped now shows as stopped instead of done in the Commander conversation.
+- A revoked access link no longer stays on the remote access card or reports a device as connected.
+- The approval button keeps its label readable when you point at it.
+- Keep existing draft text and references when using quick-instruction preset buttons on Flow cards, prepending the preset prompt instead of replacing the input.
+- Close Flow search first when pressing Escape in the search box so an open quick-add objective draft is not discarded.
+- Restore the open Decision Packet item and progress when returning to Flow after answering a question in Commodore chat.
+- Reduced stutter at night in The World's naval base.
+
+#### Removed
+- The button that opened The World from a Commander's chat is gone. You can still enter from the sidebar or Flow.
+
+### fleet-desktop
+
+#### Changed
+- On the desktop, operations and objective details now open beside the chat in the center, just as they do in the Console.
+
+#### Fixed
+- Opening a card in Flow on the desktop no longer pushes the list on the left off the screen.
+- Fixed desktop Quick Input and Center Chat losing keyboard focus or failing to close on desktop clicks when desktop panels are open, and kept desktop avatars in front of desktop panels.
+
 ## [1.398.0] - 2027-01-01
 
 ### fleet-console
