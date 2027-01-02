@@ -615,7 +615,9 @@
 [data-host-surface="mobile-sheet"] .taskforce-mobile-hero-copy span { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
 [data-host-surface="mobile-sheet"] .taskforce-mobile-rename { flex: none; min-height: 36px; padding: 0 14px; font-size: var(--m-fs-meta); }
 [data-host-surface="mobile-sheet"] .taskforce-mobile-danger-zone { display: flex; padding-top: 12px; border-top: 1px solid var(--m-hairline); }
-[data-host-surface="mobile-sheet"] .taskforce-mobile-delete { width: 100%; }
+[data-host-surface="mobile-sheet"] .taskforce-mobile-delete { justify-content: center; width: 100%; }
+/* 카드 없이 서는 시트에서는 설정 행도 주제 글과 같은 왼쪽 선에서 시작한다. */
+:root [data-host-surface="mobile-sheet"] .taskforce-chain-limit .fc-settings-row.is-mobile { padding-inline: 0; background: transparent; }
 [data-host-surface="mobile-sheet"] .taskforce-mobile-delete-question { margin: 0 0 8px; color: var(--m-text); font-size: var(--m-fs-list); line-height: 1.5; }
 [data-host-surface="mobile-sheet"] .taskforce-member { min-width: 0; gap: 6px; padding-right: 0; }
 [data-host-surface="mobile-sheet"] .taskforce-member-chat { font-size: var(--t-xs); white-space: nowrap; }
