@@ -86,7 +86,6 @@ export function MobileAdmiralRosterRow({
         </span>
         <span className="mobile-conv-row-sub">{preview}</span>
       </span>
-      {!compact ? <MobileIcon name="right" size={16} className="mobile-home-chip-caret" /> : null}
     </button>
   );
   if (compact) return button;

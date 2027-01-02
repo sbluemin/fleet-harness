@@ -354,6 +354,8 @@ export interface MobileBarState {
   readonly leading: "back" | "menu";
   readonly onBack?: () => void;
   readonly hidden?: boolean;
+  /** 막대를 숨긴 화면이 연결·상태 띠를 자기 머리 아래에 그린다(`MobileBandsContext`). */
+  readonly ownBands?: boolean;
   readonly round?: boolean;
   readonly surface?: "glass";
   readonly actions?: readonly MobileBarAction[];
@@ -377,7 +379,7 @@ export function useMobileBarMachine(): ServerStore | null {
 
 function barSignature(state: MobileBarState): string {
   return JSON.stringify({
-    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, prl: state.portrait?.label, pru: state.portrait?.unread === true, prcl: state.portrait?.compactLandscape === true, t: state.title, mode: state.objectiveMode, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true, sf: state.surface ?? null,
+    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, prl: state.portrait?.label, pru: state.portrait?.unread === true, prcl: state.portrait?.compactLandscape === true, t: state.title, mode: state.objectiveMode, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, ob: state.ownBands === true, r: state.round === true, sf: state.surface ?? null,
     a: state.actions?.map((action) => [action.id, action.label, action.pressed]),
     m: state.menu ? [state.menu.label, state.menu.caption, state.menu.items.map((item) => [item.id, item.label, item.destructive, item.disabled, item.checked])] : null,
   });

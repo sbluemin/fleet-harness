@@ -1,4 +1,4 @@
-import { createContext, createElement, Fragment, useContext, useEffect, useMemo, useRef } from "react";
+import { createContext, createElement, Fragment, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 
 import type { ClientMobileBarCapability, MobileBarSpec } from "../../../../../features/workbench/shared/pane.js";
 
@@ -18,6 +18,9 @@ export const MobileBarContext = createContext<ClientMobileBarCapability | null>(
  * 영역이 상단 막대와 뒤로 레이어를 가로채지 못하게 막는 컨텍스트(기본값 true).
  */
 export const MobileBarActiveContext = createContext<boolean>(true);
+
+/** 막대를 숨기고 `ownBands`를 올린 화면이 자기 머리 아래에 그릴 연결·상태 띠. 그 밖의 화면에서는 프레임이 막대 아래에 그리므로 null이다. */
+export const MobileBandsContext = createContext<ReactNode>(null);
 
 export function useMobileBarCapabilityValue(): ClientMobileBarCapability | null {
   return useContext(MobileBarContext);
