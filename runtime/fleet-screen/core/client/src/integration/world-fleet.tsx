@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 import { commodoreListLoaded, readCommodoreList, readLastCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { readTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
@@ -168,6 +169,10 @@ export async function sendToWorldObjective(objectiveId: string, text: string): P
     return failed(error);
   }
 }
+
+/** 원탁이 놓인 콘솔. 구성원은 함대의 어느 머신에나 산다. */
+export const taskforceHome = (taskforceId: string): ServerStore | null =>
+  worldMachines().find((server) => readTaskforces(server).some((row) => row.id === taskforceId)) ?? getFleetLead();
 
 /** 이 머신에서 여는 월드 안쪽 화면. 끊긴 머신이면 그 자리에 연결 상태를 보인다. */
 export function MachineStage({ server, children }: { readonly server: ServerStore | null; readonly children: ReactNode }) {

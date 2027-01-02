@@ -188,7 +188,6 @@ export function createSeesawRuns(ctx: WorldActivityEngineContext, stage: ReturnT
 
     const ride: WorldRideHandle = {
       id: SEESAW_RIDE_ID,
-      bannerLabel: SEESAW_COPY.leave,
       step(input): WorldRidePose | null {
         clock += input.dt;
         if (phase === "climb" && clock >= STEP_ON_SEC) phase = "play";

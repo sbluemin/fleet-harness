@@ -1,3 +1,5 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
+
 import {
   resolveActivitySpotWorldPos,
   type ResolvedWorldActivitySpot,
@@ -5,6 +7,7 @@ import {
   type WorldActivityDefinition,
   type WorldActivityQueryContext,
   type WorldActivitySeatAction,
+  type WorldActivitySeatView,
   type WorldActivityStorageReader,
   type WorldSeatSpec,
 } from "./activity-contract.js";
@@ -48,6 +51,11 @@ export interface WorldActivityRegistry {
     seat: WorldSeatSpec,
     queryCtx: WorldActivityQueryContext,
   ): readonly ResolvedActivitySeatAction[];
+  describeSeat(
+    seat: WorldSeatSpec,
+    queryCtx: WorldActivityQueryContext,
+    locale: ConsoleLocale | undefined,
+  ): WorldActivitySeatView | null;
   getUnlockedAmbientSounds(
     storage: WorldActivityStorageReader,
   ): readonly WorldActivityAmbientSound[];
@@ -197,6 +205,13 @@ export function createWorldActivityRegistry(
         });
       }
       return out;
+    },
+    describeSeat(seat, queryCtx, locale) {
+      for (const activity of activities) {
+        const view = activity.describeSeat?.(seat, queryCtx, locale);
+        if (view) return view;
+      }
+      return null;
     },
     getUnlockedAmbientSounds(storage) {
       if (ambientSounds.length === 0) return [];

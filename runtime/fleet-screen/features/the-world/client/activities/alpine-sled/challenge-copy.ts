@@ -20,7 +20,6 @@ export const CHALLENGE_COPY = {
   stars: { ko: "별", en: "Stars" },
   time: { ko: "시간", en: "Time" },
   reason: { ko: "실패 이유", en: "Reason" },
-  riding: { ko: "Space 점프 · 내리기", en: "Space to hop · Step off" },
 } as const satisfies Record<string, ActivityLocalizedText>;
 
 export const CHALLENGE_FAIL_COPY: Readonly<Record<ChallengeFailReason, ActivityLocalizedText>> = {
@@ -30,12 +29,10 @@ export const CHALLENGE_FAIL_COPY: Readonly<Record<ChallengeFailReason, ActivityL
   avalanche: { ko: "눈사태에 따라잡혔어요", en: "Caught by the avalanche" },
 };
 
-/** 수치는 공용 진행 표시가 보여 주므로 여기서는 지금 누를 것만 알린다. */
-export function challengeBanner(state: ChallengeState, reason: ChallengeFailReason | null, count: number): ActivityLocalizedText {
-  if (state.phase === "countdown") return { ko: `${count}`, en: `${count}` };
-  if (state.phase === "failed" && reason) {
-    const why = CHALLENGE_FAIL_COPY[reason];
-    return { ko: `${why.ko} · Space 바로 다시`, en: `${why.en} · Space to retry` };
-  }
-  return CHALLENGE_COPY.riding;
+/** 출발 셈과 넘어진 까닭은 진행 막대의 목표 자리에 잠깐 선다. */
+export function challengeCue(state: ChallengeState, reason: ChallengeFailReason | null, count: number): { readonly goal?: ActivityLocalizedText } {
+  if (state.phase === "countdown") return { goal: { ko: `${count}`, en: `${count}` } };
+  if (state.phase !== "failed" || !reason) return {};
+  const why = CHALLENGE_FAIL_COPY[reason];
+  return { goal: { ko: `${why.ko}. Space로 바로 다시`, en: `${why.en}. Space to retry` } };
 }

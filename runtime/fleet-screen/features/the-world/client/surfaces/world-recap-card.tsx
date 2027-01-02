@@ -117,6 +117,8 @@ export function computeWorldRecapDeltas(
 export interface WorldRecapCardProps {
   readonly items: readonly WorldRecapDeltaItem[];
   readonly actors: readonly WorldActorSpec[];
+  /** 좁은 창에서 위쪽 알림과 겹치지 않게 그 아래로 내린다. */
+  readonly below?: boolean | undefined;
   readonly locale?: ConsoleLocale | undefined;
   readonly onSelectItem: (item: WorldRecapDeltaItem) => void;
   readonly onDismiss: () => void;
@@ -126,6 +128,7 @@ export interface WorldRecapCardProps {
 export const WorldRecapCard = memo(function WorldRecapCard({
   items,
   actors,
+  below = false,
   locale,
   onSelectItem,
   onDismiss,
@@ -134,7 +137,7 @@ export const WorldRecapCard = memo(function WorldRecapCard({
   if (items.length === 0) return null;
 
   return (
-    <section className="twk twk-pop twk-in twk-hud-recap" role="status" aria-live="polite" aria-label={t("theWorld.hud2.recap")} onPointerDown={(e) => e.stopPropagation()}>
+    <section className={`twk twk-pop twk-in twk-hud-recap${below ? " is-below" : ""}`} role="status" aria-live="polite" aria-label={t("theWorld.hud2.recap")} onPointerDown={(e) => e.stopPropagation()}>
       <div className="twk-fx">
         <h3 className="twk-sp">{t("theWorld.hud2.recap")}</h3>
         <KitButton size="sm" icon="close" label={t("theWorld.recap.dismissAria")} onClick={onDismiss} />

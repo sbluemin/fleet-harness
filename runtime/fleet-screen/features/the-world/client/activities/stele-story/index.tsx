@@ -1,5 +1,3 @@
-import "./stele-story.css";
-
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import type {
   WorldActivityDefinition,

@@ -33,7 +33,6 @@ export function startGlide(tier: WorldChallengeTier, ctx: WorldActivityActionCon
 
   const ride: WorldRideHandle = {
     id: GLIDE_RIDE_ID,
-    bannerLabel: GLIDE_COPY.riding,
     step(input) {
       const host = engine.current;
       const reduced = host?.isReducedMotion() ?? false;

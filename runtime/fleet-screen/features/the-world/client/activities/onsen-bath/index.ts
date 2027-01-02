@@ -1,4 +1,4 @@
-import type { WorldActivityDefinition, WorldActivitySeatAction, WorldActivitySpot } from "../activity-contract.js";
+import type { WorldActivityDefinition, WorldActivitySpot } from "../activity-contract.js";
 import {
   ONSEN_POOLS,
   ONSEN_POOLS_BY_ID,
@@ -6,8 +6,8 @@ import {
   ONSEN_WEATHER_SCENES,
   buildOnsenSeatSpec,
 } from "./onsen-data.js";
-import { OnsenBathOverlay } from "./onsen-overlay.js";
 import { createOnsenStage } from "./onsen-stage.js";
+import { describeOnsenSeat } from "./onsen-view.js";
 
 const ONSEN_SPOTS: readonly WorldActivitySpot[] = ONSEN_POOLS.map((pool) => ({
   id: pool.id,
@@ -21,20 +21,6 @@ const ONSEN_SPOTS: readonly WorldActivitySpot[] = ONSEN_POOLS.map((pool) => ({
   priority: "facility",
 }));
 
-const ONSEN_SEAT_ACTIONS: readonly WorldActivitySeatAction[] = [
-  {
-    id: "onsen-bath:weather-mood",
-    seatKinds: ["onsen"],
-    label: { ko: "온천 풍경", en: "Onsen Mood" },
-    icon: "weather",
-    tone: "teal",
-    onTrigger(seat, ctx) {
-      ctx.playSfx("select");
-      ctx.openOverlay({ poolId: seat.id });
-    },
-  },
-];
-
 /**
  * 13 온천욕: 온천 버섯숲 세 탕(`POOLS`)에 몸을 담그고 김과 날씨별 풍경을 즐긴다.
  * 착석 kind는 "onsen", pose는 "soak"이며 seat 좌표는 해당 POOLS 내부에 두어
@@ -43,9 +29,8 @@ const ONSEN_SEAT_ACTIONS: readonly WorldActivitySeatAction[] = [
 export const onsenBathActivity: WorldActivityDefinition = {
   id: "onsen-bath",
   spots: ONSEN_SPOTS,
-  seatActions: ONSEN_SEAT_ACTIONS,
+  describeSeat: describeOnsenSeat,
   createStage: createOnsenStage,
-  Overlay: OnsenBathOverlay,
   onInteract(resolved, ctx) {
     const pool = ONSEN_POOLS_BY_ID[resolved.spot.id];
     if (!pool) return;
@@ -53,7 +38,7 @@ export const onsenBathActivity: WorldActivityDefinition = {
     const prevSoaks = ctx.storage.getRecord(ONSEN_RECORD_ID);
     const weatherScene = ONSEN_WEATHER_SCENES[ctx.weatherMode];
 
-    ctx.setSeat(buildOnsenSeatSpec(pool, ctx.weatherMode));
+    ctx.setSeat(buildOnsenSeatSpec(pool));
     ctx.playSfx("splash");
 
     // 저장은 1회만 요청하고, applied: true를 확인한 뒤에만 기록 완료 토스트를 노출한다(자동 재전송 금지).
