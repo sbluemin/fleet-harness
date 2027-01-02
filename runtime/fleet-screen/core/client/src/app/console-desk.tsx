@@ -11,7 +11,7 @@ import { clampUnit } from "../../../../features/commodore/client/commodore-objec
 import { useCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { openTaskforce, TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
 import { taskforceServer } from "../../../../features/commodore/client/taskforce/state.js";
-import { closeCommandBoard, isCommandBoardOpen, subscribeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
+import { closeCommandBoard, isCommandBoardOpen, openCommandBoard, openWholeCommandBoard, subscribeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
 import { getSettingsModalSnapshot, subscribeSettingsModal, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { getConversationSurface, subscribeConversationSurface, useConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import type { PanelOwner } from "../../../../features/workbench/client/conversation/owner-panel.js";
@@ -22,6 +22,7 @@ import { useOpenObjective } from "../../../../features/workbench/client/sidebar/
 import { closeUnifiedViewer, getUnifiedViewerState, subscribeUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { useConsoleLocale, useT } from "../i18n/index.js";
 import { useFeatureRegistry } from "../integration/feature-registry.js";
+import { fleetTaskforces } from "../integration/fleet-read.js";
 import { getChromeState, subscribeChromeState } from "../integration/store.js";
 import { useFleetLead } from "../runtime/fleet.js";
 import { usesAppleCommandKey } from "../runtime/keyboard-convention.js";
@@ -169,14 +170,43 @@ export function ConsoleDesk({ left, center, notices }: {
     } finally { quiet.current = false; }
   }, []);
   const heard = useRef(0);
+  const pendingHeard = useRef<{ readonly seq: number; readonly to: CompanionDeskAsk["to"] } | null>(null);
+  useLayoutEffect(() => {
+    if (pendingHeard.current && view === pendingHeard.current.to) {
+      heard.current = pendingHeard.current.seq;
+      pendingHeard.current = null;
+    }
+  }, [view]);
   useLayoutEffect(() => {
     const ask = target?.ask;
     if (!windowHost || !ask) return;
-    heard.current = ask.seq;
-    if (heardAsks.get(windowHost) === ask.seq) return;
+    const markHeard = (): void => {
+      if (latest.current.view === ask.to) {
+        heard.current = ask.seq;
+        pendingHeard.current = null;
+      } else {
+        pendingHeard.current = { seq: ask.seq, to: ask.to };
+      }
+    };
+    if (heardAsks.get(windowHost) === ask.seq) {
+      markHeard();
+      return;
+    }
     heardAsks.set(windowHost, ask.seq);
+    markHeard();
     const person = ownerOf(ask.person);
-    if (ask.to === "flow") return;
+    if (ask.to === "flow") {
+      quiet.current = true;
+      try {
+        showConsoleChat();
+        if (person.commodoreId !== null) openCommandBoard({ commodoreId: person.commodoreId, direct: true });
+        else if (person.taskforceId !== null) {
+          const members = fleetTaskforces.get().find(({ item }) => item.id === person.taskforceId)?.item.members ?? [];
+          openCommandBoard({ commodoreIds: members, direct: true });
+        } else openWholeCommandBoard({ direct: true, force: true });
+      } finally { quiet.current = false; }
+      return;
+    }
     bringTalk(() => {
       if (person.taskforceId !== null) openTaskforce(person.taskforceId);
       else if (person.commodoreId === null) selectAdmiral();

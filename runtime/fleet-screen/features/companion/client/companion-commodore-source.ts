@@ -126,6 +126,8 @@ interface FeedListener {
   readonly spoke?: (entry: CommodoreTranscriptEntry) => void;
   /** 이 단체방과 그 구성원의 소식을 듣는다. */
   readonly roomId?: string;
+  /** 이 리스너가 진행 중인 목표를 함께 살필 사령관들(단체방 구성원). */
+  readonly members?: () => readonly string[];
   /** 서버가 이 사령관이나 단체방은 없다고 했다. */
   readonly gone?: () => void;
 }
@@ -140,6 +142,8 @@ export interface CommodoreFeed {
   outfit(commodoreId: string): WorldOutfit | undefined;
   /** 진행 중인 목표의 종류. 연결이 끊긴 동안에는 마지막으로 안 것이다. */
   work(commodoreId: string): readonly CompanionWorkKind[];
+  /** 이 머신에 있는 사령관들이 해당 단체방에서 만든 목표들. */
+  roomObjectives(taskforceId: string): readonly Objective[];
   refreshAvatars(): void;
   refresh(): Promise<void>;
   /** 마지막 구독이 떠나면 소켓을 닫는다. */
@@ -179,10 +183,33 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     }
   };
   const watched = (): Set<string> => new Set([...listeners].flatMap(({ commodoreId }) => commodoreId ?? []));
+  const watchedObjectives = (): Set<string> => {
+    const ids = watched();
+    for (const listener of listeners) {
+      if (listener.roomId !== undefined) {
+        for (const id of rooms.get(listener.roomId)?.members ?? []) if (rows.has(id)) ids.add(id);
+      }
+      for (const id of listener.members?.() ?? []) if (rows.has(id)) ids.add(id);
+    }
+    return ids;
+  };
+  const loadedObjectives = new Set<string>();
+  const ensureMemberObjectives = (memberIds: readonly string[]): void => {
+    const missing = [...new Set(memberIds)].filter((id) => rows.has(id) && !loadedObjectives.has(id));
+    if (missing.length === 0) return;
+    if (missing.length === 1) {
+      void readObjectives(missing[0]!);
+      return;
+    }
+    void readObjectivesBatch(missing).then((ok) => {
+      if (!ok && !closed) void Promise.all(missing.map((id) => readObjectives(id)));
+    });
+  };
   const notify = (commodoreId?: string): void => {
     for (const listener of [...listeners]) {
       if (commodoreId === undefined || listener.commodoreId === commodoreId
-        || (listener.roomId !== undefined && rooms.get(listener.roomId)?.members.includes(commodoreId))) listener.changed();
+        || (listener.roomId !== undefined && rooms.get(listener.roomId)?.members.includes(commodoreId))
+        || listener.members?.().includes(commodoreId) === true) listener.changed();
     }
   };
   const roomListeners = (taskforceId?: string): readonly FeedListener[] =>
@@ -210,7 +237,10 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       missedRooms = 0;
       for (const listener of missing) listener.gone?.();
     }
-    for (const listener of roomListeners()) listener.changed();
+    for (const listener of roomListeners()) {
+      ensureMemberObjectives(rooms.get(listener.roomId!)?.members ?? []);
+      listener.changed();
+    }
   };
   const readRoomEvent = (event: TaskforceEvent): void => {
     const { taskforceId: id } = event;
@@ -223,6 +253,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       return;
     }
     rooms.set(id, { name: event.state.name, members: event.state.members });
+    if (roomListeners(id).length > 0) ensureMemberObjectives(event.state.members);
     for (const listener of roomListeners(id)) listener.changed();
   };
   const drop = (commodoreId: string): void => {
@@ -250,6 +281,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     const at = version;
     const board = await request(OBJECTIVES_STATE_PATH, { commodoreId });
     if (closed || !isRecord(board) || !Array.isArray(board.objectives)) return;
+    loadedObjectives.add(commodoreId);
     const fresh = (id: string): boolean => (touched.get(id) ?? 0) <= at;
     for (const [id, objective] of [...objectives]) if (objective.commodoreId === commodoreId && fresh(id)) objectives.delete(id);
     for (const objective of board.objectives as readonly Objective[]) if (fresh(objective.id)) objectives.set(objective.id, objective);
@@ -294,6 +326,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     for (const commodoreId of ids) {
       const list = batch.boards[commodoreId];
       if (!Array.isArray(list)) continue;
+      loadedObjectives.add(commodoreId);
       for (const [id, objective] of [...objectives]) if (objective.commodoreId === commodoreId && fresh(id)) objectives.delete(id);
       for (const objective of list as readonly Objective[]) if (fresh(objective.id)) objectives.set(objective.id, objective);
       notify(commodoreId);
@@ -333,17 +366,24 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       }
     }
     notify();
-    const targets = [...watched()];
-    if (targets.length === 0) return;
-    if (targets.length === 1) {
-      await Promise.all([readState(targets[0]!), readObjectives(targets[0]!)]);
-      return;
-    }
-    const [statesOk, objectivesOk] = await Promise.all([readStatesBatch(targets), readObjectivesBatch(targets)]);
+    const stateTargets = [...watched()];
+    const objectiveTargets = [...watchedObjectives()];
+    if (stateTargets.length === 0 && objectiveTargets.length === 0) return;
+    const stateWork = stateTargets.length === 0
+      ? Promise.resolve(true)
+      : stateTargets.length === 1
+        ? readState(stateTargets[0]!).then(() => true)
+        : readStatesBatch(stateTargets);
+    const objectiveWork = objectiveTargets.length === 0
+      ? Promise.resolve(true)
+      : objectiveTargets.length === 1
+        ? readObjectives(objectiveTargets[0]!).then(() => true)
+        : readObjectivesBatch(objectiveTargets);
+    const [statesOk, objectivesOk] = await Promise.all([stateWork, objectiveWork]);
     if (closed) return;
     const fallback: Promise<void>[] = [];
-    if (!statesOk) fallback.push(...targets.map((id) => readState(id)));
-    if (!objectivesOk) fallback.push(...targets.map((id) => readObjectives(id)));
+    if (!statesOk) fallback.push(...stateTargets.map((id) => readState(id)));
+    if (!objectivesOk) fallback.push(...objectiveTargets.map((id) => readObjectives(id)));
     if (fallback.length > 0) await Promise.all(fallback);
   };
 
@@ -423,6 +463,9 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     book: () => avatarBook,
     outfit: (id) => outfits[`commodore:${id}`],
     work: (id) => commodoreWorkKinds([...objectives.values()].filter(({ commodoreId }) => commodoreId === id)),
+    roomObjectives: (taskforceId) => [...objectives.values()].filter(
+      (objective) => !objective.removed && objective.requestSource?.kind === "taskforce" && objective.requestSource.taskforceId === taskforceId,
+    ),
     refreshAvatars: () => { void refreshAvatars(); },
     refresh,
     subscribe(listener) {
@@ -432,7 +475,11 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
         void Promise.all([readState(listener.commodoreId), readObjectives(listener.commodoreId), refreshAvatars()]);
       } else if (listener.commodoreId !== null && socket) void refresh();
       else if (listener.roomId !== undefined && socket) void Promise.all([readRooms(), refreshAvatars()]);
-      else if (socket) void refreshAvatars();
+      else if (socket) {
+        const extra = listener.members?.() ?? [];
+        if (extra.length > 0) ensureMemberObjectives(extra);
+        void refreshAvatars();
+      }
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return;
         closed = true;

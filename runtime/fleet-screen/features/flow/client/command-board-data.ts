@@ -241,6 +241,7 @@ export interface CommandBoardOpenAsk {
 
 export interface CommandBoardOpenAskFilter {
   readonly selectedCommodores?: ReadonlySet<string>;
+  readonly emptyCommodoreScope?: boolean;
   readonly searchQuery?: string;
   readonly onlyDue?: boolean;
   readonly onlyOverdue?: boolean;
@@ -323,7 +324,7 @@ export function selectTriageOpenAsks(
   filter?: CommandBoardOpenAskFilter,
 ): readonly CommandBoardOpenAsk[] {
   if (asks.length === 0) return EMPTY_OPEN_ASKS;
-  if (filter?.onlyDue || filter?.onlyOverdue) return EMPTY_OPEN_ASKS;
+  if (filter?.onlyDue || filter?.onlyOverdue || filter?.emptyCommodoreScope) return EMPTY_OPEN_ASKS;
   const selected = filter?.selectedCommodores;
   const hasCommodoreFilter = selected !== undefined && selected.size > 0;
   const query = filter?.searchQuery?.trim().toLowerCase() ?? "";

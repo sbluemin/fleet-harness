@@ -229,6 +229,8 @@ export interface CompanionDeskState {
   readonly center?: CompanionBounds;
   /** 가운데 칸이 펼쳐져 있을 때 거기 선 것. */
   readonly view?: CompanionDeskView;
+  /** 가운데 칸에 플로우를 연 주인. 제독이면 `{}`이고 사령관·단체방이면 그 참조다. */
+  readonly flow?: CompanionDeskPerson;
   /** 가운데의 대화 옆에 일(작전, 목표)을 펼쳐 둔 사람. */
   readonly work?: CompanionDeskPerson;
 }
@@ -309,6 +311,7 @@ export interface CompanionOpenChatInput {
 export interface CompanionOpenFlowInput {
   readonly connectionId?: string;
   readonly commodoreId?: string;
+  readonly taskforceId?: string;
   readonly searchQuery?: string;
   readonly clearCommodoreFilter?: boolean;
   readonly whole?: boolean;
@@ -706,9 +709,10 @@ function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
 function validateOpenFlowArgs(raw: unknown): CompanionOpenFlowInput | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
-  const { connectionId, commodoreId, searchQuery, clearCommodoreFilter, whole, direct } = raw;
+  const { connectionId, commodoreId, taskforceId, searchQuery, clearCommodoreFilter, whole, direct } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
   if (commodoreId !== undefined && !isValidCompanionCommodoreId(commodoreId)) return null;
+  if (taskforceId !== undefined && (typeof taskforceId !== "string" || !TASKFORCE_ID.test(taskforceId))) return null;
   if (searchQuery !== undefined && (typeof searchQuery !== "string" || searchQuery.length > 256)) return null;
   if (clearCommodoreFilter !== undefined && typeof clearCommodoreFilter !== "boolean") return null;
   if (whole !== undefined && typeof whole !== "boolean") return null;
@@ -716,6 +720,7 @@ function validateOpenFlowArgs(raw: unknown): CompanionOpenFlowInput | null {
   return {
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(commodoreId !== undefined ? { commodoreId } : {}),
+    ...(taskforceId !== undefined ? { taskforceId } : {}),
     ...(searchQuery !== undefined ? { searchQuery } : {}),
     ...(clearCommodoreFilter !== undefined ? { clearCommodoreFilter } : {}),
     ...(whole !== undefined ? { whole } : {}),

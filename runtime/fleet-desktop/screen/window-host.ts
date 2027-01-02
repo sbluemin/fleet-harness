@@ -59,6 +59,7 @@ function normalizeFlowRequest(raw: unknown): CompanionFlowRequest | null {
     action,
     ...(isValidConnectionId(rec.connectionId) ? { connectionId: rec.connectionId } : {}),
     ...(typeof rec.commodoreId === "string" && rec.commodoreId.length > 0 ? { commodoreId: rec.commodoreId } : {}),
+    ...(typeof rec.taskforceId === "string" && rec.taskforceId.length > 0 ? { taskforceId: rec.taskforceId } : {}),
     ...(typeof rec.searchQuery === "string" ? { searchQuery: rec.searchQuery } : {}),
     ...(typeof rec.clearCommodoreFilter === "boolean" ? { clearCommodoreFilter: rec.clearCommodoreFilter } : {}),
     ...(typeof rec.whole === "boolean" ? { whole: rec.whole } : {}),

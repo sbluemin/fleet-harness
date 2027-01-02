@@ -1,9 +1,43 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import type { AdmiralChipId } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import {
+  ADMIRAL_CHIP_IDS,
+  computeAdmiralChips,
+  type AdmiralChipId,
+  type CompanionChipAvoidY,
+  type CompanionPlacementAnchor,
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { CommandBoardGlyph } from "../../flow/client/command-board-glyph.js";
+import type { CompanionMessageKey } from "./i18n.js";
 import "./companion-work-chip.css";
 
 interface Point { readonly x: number; readonly y: number }
+
+/** 제독·사령관·태스크포스 곁에 나란히 서는 네 칩의 화면 좌표(CSS px). 왼쪽 칸 밖에서 바깥쪽을 고른다. */
+export function placeCompanionChips(
+  area: { readonly width: number; readonly height: number },
+  anchor: CompanionPlacementAnchor,
+  leftPanel: number,
+  toCss: number,
+  avoidY?: CompanionChipAvoidY | null,
+): Readonly<Record<AdmiralChipId, Point>> {
+  const shiftedArea = { width: Math.max(1, area.width - leftPanel), height: area.height };
+  const shiftedAnchor = { ...anchor, x: anchor.x - leftPanel };
+  const { chat, list, flow, console } = computeAdmiralChips(shiftedArea, shiftedAnchor, avoidY);
+  const at = ({ x, y }: Point): Point => ({ x: (x + leftPanel) * toCss, y: y * toCss });
+  return { chat: at(chat), list: at(list), flow: at(flow), console: at(console) };
+}
+
+/** 네 칩의 화면 낭독용 이름. 제독·사령관·태스크포스가 같은 목록을 쓴다. */
+export function companionChipLabels(
+  t: (key: CompanionMessageKey) => string,
+): Readonly<Record<AdmiralChipId, string>> {
+  return {
+    chat: t("companion.ways.openChat"),
+    list: t("companion.chips.list"),
+    flow: t("companion.ways.openFlow"),
+    console: t("companion.ways.openConsole"),
+  };
+}
 
 const GLYPHS: Record<AdmiralChipId, React.JSX.Element> = {
   chat: <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.3 4.8a2 2 0 0 1 2-2h7.4a2 2 0 0 1 2 2v4.4a2 2 0 0 1-2 2H6.6l-2.6 2.1V11.2h-.1a1.6 1.6 0 0 1-1.6-1.6z" /></svg>,
@@ -31,18 +65,17 @@ export function chipsBoundingBox(group: HTMLElement | null): { readonly left: nu
 }
 
 /** 캐릭터의 바깥쪽 어깨를 따라 서는 작은 아이콘 칩. 평소에는 숨어 있다가 커서를 올리면 나온다. 이름표와 기본 툴팁은 두지 않고 화면 낭독용 이름만 남긴다. */
-export function CompanionAdmiralChips({ ids, shown, open, near, at, accent, groupLabel, labels, groupRef, onPress, onHover, onLeave }: {
-  readonly ids: readonly AdmiralChipId[];
+export function CompanionAdmiralChips({ shown, open, near, at, accent, groupLabel, labels, groupRef, onPress, onHover, onLeave }: {
   readonly shown: boolean;
   /** 지금 펴져 있는 칸의 칩. */
   readonly open: Readonly<Partial<Record<AdmiralChipId, boolean>>>;
   /** 커서가 캐릭터나 칩 가까이에 있거나 키보드·길게 누르기로 폈다. */
   readonly near: boolean;
   /** 칩의 가운데. 무대 왼쪽 위에서 잰다. */
-  readonly at: Readonly<Partial<Record<AdmiralChipId, Point>>>;
+  readonly at: Readonly<Record<AdmiralChipId, Point>>;
   readonly accent: CSSProperties | undefined;
   readonly groupLabel: string;
-  readonly labels: Readonly<Partial<Record<AdmiralChipId, string>>>;
+  readonly labels: Readonly<Record<AdmiralChipId, string>>;
   readonly groupRef?: RefObject<HTMLDivElement | null> | undefined;
   readonly onPress: (id: AdmiralChipId) => void;
   readonly onHover: (hovering: boolean) => void;
@@ -81,9 +114,8 @@ export function CompanionAdmiralChips({ ids, shown, open, near, at, accent, grou
 
   return (
     <div ref={ref} className="companion-admiral-chips" role="group" aria-label={groupLabel}>
-      {ids.map((id) => {
+      {ADMIRAL_CHIP_IDS.map((id) => {
         const point = at[id];
-        if (!point) return null;
         // 감춘 칩은 누르는 자리도 내놓는다. 그 자리를 누르면 뒤 앱이 받는다.
         const out = shown && (near || focused === id);
         return <button

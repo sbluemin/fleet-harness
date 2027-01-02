@@ -1,6 +1,6 @@
 import { admiralAccent } from "../../admiral/client/admiral-accent.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
-import { CompanionAdmiralChips, chipsBoundingBox } from "./companion-admiral-chips.js";
+import { CompanionAdmiralChips, chipsBoundingBox, companionChipLabels, placeCompanionChips } from "./companion-admiral-chips.js";
 import { CompanionWorkChip, placeWorkChip, WORK_CHIP_HEIGHT } from "./companion-work-chip.js";
 import type { CompanionWorkKind } from "./companion-work.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -19,7 +19,7 @@ import {
   type AdmiralTalkEvent,
   type AdmiralTalkForm,
 } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
-import { computeAdmiralChips, computeCompanionChatChip, type AdmiralChipId, type CompanionChipAvoidY } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import type { AdmiralChipId, CompanionChipAvoidY } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./companion-overlay.css";
@@ -414,8 +414,6 @@ export interface CompanionSeatFlight {
 }
 
 const NO_CHIPS: Readonly<Partial<Record<AdmiralChipId, boolean>>> = {};
-const ADMIRAL_ALL_CHIPS: readonly AdmiralChipId[] = ["chat", "list", "flow", "console"];
-const CHAT_ONLY_CHIPS: readonly AdmiralChipId[] = ["chat"];
 
 /** 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. */
 const FLIGHT_STAND_LIMIT_MS = 300;
@@ -1619,17 +1617,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const chipAvoidY: CompanionChipAvoidY | null = anchor && work.length > 0 && callbacks?.onSidePanel && chipSpot?.beside
     ? { side: chipSpot.x < 0 ? "left" : "right", top: anchor.y + chipSpot.y, bottom: anchor.y + chipSpot.y + WORK_CHIP_HEIGHT }
     : null;
-  const chipIds = !commodore && callbacks?.onChip ? ADMIRAL_ALL_CHIPS : CHAT_ONLY_CHIPS;
-  /** 칩은 펴 둔 왼쪽 칸 밖에서 바깥쪽을 고른다. */
-  const chipsAt = (from: CompanionPlacementAnchor) => {
-    const left = props.leftPanel ?? 0;
-    const area = { width: Math.max(1, bubbleArea.width - left), height: workArea.height };
-    const shifted = { ...from, x: from.x - left };
-    const at = ({ x, y }: { readonly x: number; readonly y: number }) => scaled({ x: x + left, y }, toCss);
-    if (chipIds === CHAT_ONLY_CHIPS) return { chat: at(computeCompanionChatChip(area, shifted, chipAvoidY)) };
-    const { chat, list, flow, console } = computeAdmiralChips(area, shifted, chipAvoidY);
-    return { chat: at(chat), list: at(list), flow: at(flow), console: at(console) };
-  };
   const noticeHover = {
     onPointerEnter: () => runtimeRef.current?.setBadgeHovering(true),
     onPointerLeave: () => runtimeRef.current?.setBadgeHovering(false),
@@ -1743,14 +1730,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       )}
       {anchor && (
         <CompanionAdmiralChips
-          ids={chipIds}
           shown={chipsEnabled}
-          open={commodore ? { chat: chatOpen } : { ...(props.openChips ?? NO_CHIPS), chat: chatOpen }}
+          open={{ ...(props.openChips ?? NO_CHIPS), chat: chatOpen }}
           near={chipsNear}
-          at={chipsAt(anchor)}
+          at={placeCompanionChips({ width: bubbleArea.width, height: workArea.height }, anchor, props.leftPanel ?? 0, toCss, chipAvoidY)}
           accent={commodore ? tone ? toneAccent(tone) : undefined : admiralAccent}
           groupLabel={t("companion.ways.aria")}
-          labels={{ chat: t("companion.ways.openChat"), list: t("companion.chips.list"), flow: t("companion.ways.openFlow"), console: t("companion.ways.openConsole") }}
+          labels={companionChipLabels(t)}
           groupRef={waysBoxRef}
           onPress={(id) => {
             runtimeRef.current?.setBadgeHovering(false);
@@ -2059,7 +2045,7 @@ export function mountCompanionOverlay(
       return activeSource;
     },
     getStandingPoint: () => activeRuntime?.getStandingPoint() ?? null,
-    getChipHeight: () => container.querySelector(".companion-work-chip[data-on]") ? WORK_CHIP_HEIGHT + 18 : 0,
+    getChipHeight: () => container.querySelector(".companion-work-chip-seat .companion-work-chip[data-on]") ? WORK_CHIP_HEIGHT + 18 : 0,
     getPerfStats() {
       return window.__fleetCompanionPerf?.() ?? null;
     },

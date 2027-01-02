@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
 import type { CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import { computeCompanionChatChip, type AdmiralChipId, type CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
+import type { AdmiralChipId, AdmiralDeskChipId, CompanionBounds, CompanionChipAvoidY } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 
 import "../../character/portrait/mongle-avatar.css";
@@ -11,10 +11,13 @@ import { DRAWN_DELAY_FRAMES, waitAnimationFrames, waitPresentedThen } from "../.
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { setAvatarFuzzSetting } from "../../character/portrait/mongle-renderer.js";
 import { portraitOutfit } from "../../character/portrait/portrait-outfit.js";
+import { taskforceAccent } from "../../commodore/client/taskforce/taskforce-accent.js";
 import { TaskforceFaces } from "../../commodore/client/taskforce/taskforce-faces.js";
 import type { CompanionAnchorPoint, CompanionOverlayHostCallbacks, CompanionSavedPosition, CompanionWorkArea } from "../shared/companion-types.js";
 import { createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
-import { CompanionAdmiralChips, chipsBoundingBox } from "./companion-admiral-chips.js";
+import { CompanionAdmiralChips, chipsBoundingBox, companionChipLabels, placeCompanionChips } from "./companion-admiral-chips.js";
+import { CompanionWorkChip, placeWorkChip, WORK_CHIP_HEIGHT } from "./companion-work-chip.js";
+import type { CompanionWorkKind } from "./companion-work.js";
 import { COMPANION_DRAG_THRESHOLD_PX } from "./companion-3d-runtime.js";
 import type { CommodoreFeeds } from "./companion-commodore-source.js";
 import {
@@ -41,8 +44,8 @@ const GLIDE_MS = 420;
 const FLIGHT_MAX_STEP_MS = 34;
 const MENU_WIDTH_PX = 188;
 const MENU_HEIGHT_PX = 76;
-const ROOM_CHIPS: readonly AdmiralChipId[] = ["chat"];
-const ROOM_OPEN_CHIPS: Readonly<Partial<Record<AdmiralChipId, boolean>>> = {};
+const NO_CHIPS: Readonly<Partial<Record<AdmiralChipId, boolean>>> = {};
+const NO_WORK: readonly CompanionWorkKind[] = [];
 
 interface Point { readonly x: number; readonly y: number }
 
@@ -55,7 +58,7 @@ export interface CompanionRoomHit {
 }
 
 export type CompanionRoomMountState = Pick<CompanionOverlayMountState,
-  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "motion" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition"> & {
+  "workArea" | "theme" | "locale" | "paused" | "behaviorPreferences" | "motion" | "flight" | "offline" | "unread" | "avatarFuzz" | "initialPosition" | "workOpen" | "leftPanel" | "openChips"> & {
   /** 같은 모니터에서 가리면 안 되는 콘솔·플로우 영역(작업 영역 기준 DIP). */
   readonly obstacles?: readonly CompanionBounds[] | undefined;
 };
@@ -69,8 +72,9 @@ export interface CompanionRoomMountOptions {
   /** 서버에 이 방이 더는 없다. */
   readonly onGone: () => void;
   readonly onHitChange: (hit: CompanionRoomHit | null) => void;
-  readonly callbacks: Pick<CompanionOverlayHostCallbacks, "onPointerPassthroughChange" | "isPointerPressed" | "onSeatFlight"> & {
+  readonly callbacks: Pick<CompanionOverlayHostCallbacks, "onPointerPassthroughChange" | "isPointerPressed" | "onSeatFlight" | "onSidePanel"> & {
     readonly onTalk: (event: { readonly type: "press" | "toggle-chat" | "console" }, anchor: CompanionAnchorPoint) => void;
+    readonly onChip?: ((id: AdmiralDeskChipId, anchor: CompanionAnchorPoint) => void) | undefined;
     readonly onPositionChange: (position: CompanionSavedPosition) => void;
   };
 }
@@ -152,6 +156,8 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
   const flight = state.flight ?? null;
   const flying = flight !== null;
   const [look, setLook] = useState<CompanionRoomLook | null>(null);
+  const [work, setWork] = useState<readonly CompanionWorkKind[]>(NO_WORK);
+  const workChipRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<CompanionSavedPosition>(() => state.initialPosition ?? { xRatio: 0.915, yRatio: 0.74 });
   const initialX = state.initialPosition?.xRatio;
   const initialY = state.initialPosition?.yRatio;
@@ -232,7 +238,14 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
 
   const refresh = useRef<() => void>(() => undefined);
   useEffect(() => {
-    const source = createCompanionRoomSource({ feeds, connectionId, taskforceId, onChange: setLook, onGone: () => latest.current.onGone() });
+    const source = createCompanionRoomSource({
+      feeds,
+      connectionId,
+      taskforceId,
+      onChange: setLook,
+      onWorkChanged: setWork,
+      onGone: () => latest.current.onGone(),
+    });
     refresh.current = source.refreshAvatars;
     return () => source.dispose();
   }, [connectionId, feeds, taskforceId]);
@@ -473,18 +486,33 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
       : isOverHitTarget(surfaceRef.current, point, latest.current.workArea, ".companion-admiral-chip[data-companion-hit]");
   });
   const chipsNear = hoveredChips || waysOpen;
-  const chatChip = computeCompanionChatChip(
-    { width: workArea.width, height: workArea.height },
-    { x: anchor.x, y: Math.round(at.y + foot - size / 2), actorSize: size / 1.3 },
-  );
+  const chipAnchor = { x: anchor.x, y: Math.round(at.y + foot - size / 2), actorSize: size / 1.3 };
+  const mark = computeOverlayMarkerLayout({
+    xRatio: at.x / workArea.width, yRatio: (at.y + foot - size) / workArea.height, footYRatio: (at.y + foot) / workArea.height,
+  }, workArea);
+  const workChipSpot = placeWorkChip(chipAnchor, workArea, work.length, mark.edgeY === "below");
+  const chipAvoidY: CompanionChipAvoidY | null = work.length > 0 && callbacks.onSidePanel && workChipSpot.beside
+    ? { side: workChipSpot.x < 0 ? "left" : "right", top: chipAnchor.y + workChipSpot.y, bottom: chipAnchor.y + workChipSpot.y + WORK_CHIP_HEIGHT }
+    : null;
+  const chipsAt = placeCompanionChips({ width: workArea.width, height: workArea.height }, chipAnchor, state.leftPanel ?? 0, toCss, chipAvoidY);
+  const chipHover = (hovering: boolean): void => {
+    overChip.current = hovering;
+    if (!external.current) {
+      over.current = hovering;
+      settlePointer.current();
+    }
+  };
+  const hasSidePanel = Boolean(callbacks.onSidePanel);
+  useLayoutEffect(() => {
+    const seat = workChipRef.current;
+    if (!seat) return;
+    seat.style.transform = `translate(${chipAnchor.x * toCss}px, ${chipAnchor.y * toCss}px)`;
+  }, [chipAnchor.x, chipAnchor.y, drawn, hasSidePanel, toCss]);
 
   const faces = useMemo(() => new Map(look?.faces.map((face) => [face.id, { ...face, outfit: face.outfit && portraitOutfit(face.outfit) }])), [look]);
   if (!look || hidden) return null;
   // 「가만히」와 배터리 멈춤은 걷기만 멈춘다. 부드럽게 단계에서는 움직임 줄이기 예외도 두지 않는다.
   const resting = (state.motion !== "smooth" && still) || state.paused === true;
-  const mark = computeOverlayMarkerLayout({
-    xRatio: at.x / workArea.width, yRatio: (at.y + foot - size) / workArea.height, footYRatio: (at.y + foot) / workArea.height,
-  }, workArea);
   const showsName = hovered && !flying && !drag && !menu;
   const item = (action: string, label: string, run: () => void) => (
     <button type="button" role="menuitem" className="companion-overlay-menu-item" data-companion-menu-action={action} onClick={() => { setMenu(null); run(); }}><span>{label}</span></button>
@@ -545,24 +573,39 @@ function CompanionRoomStage({ handleRef, feeds, connectionId, taskforceId, onRet
           </div>
         </div>
       ) : null}
+      {callbacks.onSidePanel && (
+        <CompanionWorkChip
+          ref={workChipRef}
+          kinds={!flying && !drag ? work : NO_WORK}
+          open={state.workOpen === true}
+          offset={{ x: workChipSpot.x * toCss, y: workChipSpot.y * toCss }}
+          accent={taskforceAccent}
+          label={t("companion.work.open", { name: look.name, kinds: work.map((kind) => t(`companion.work.${kind}`)).join(", ") })}
+          onPress={() => {
+            tracker.current?.close(true);
+            callbacks.onSidePanel?.();
+          }}
+          onHover={chipHover}
+        />
+      )}
       <CompanionAdmiralChips
-        ids={ROOM_CHIPS}
         shown={chipsEnabled}
-        open={ROOM_OPEN_CHIPS}
+        open={state.openChips ?? NO_CHIPS}
         near={chipsNear}
-        at={{ chat: { x: chatChip.x * toCss, y: chatChip.y * toCss } }}
-        accent={undefined}
+        at={chipsAt}
+        accent={taskforceAccent}
         groupLabel={t("companion.ways.aria")}
-        labels={{ chat: t("companion.ways.openChat") }}
+        labels={companionChipLabels(t)}
         groupRef={waysBoxRef}
-        onPress={() => tell("toggle-chat")}
-        onHover={(hovering) => {
-          overChip.current = hovering;
-          if (!external.current) {
-            over.current = hovering;
-            settlePointer.current();
+        onPress={(id) => {
+          if (id === "chat") {
+            tell("toggle-chat");
+            return;
           }
+          tracker.current?.close(true);
+          callbacks.onChip?.(id, latest.current.anchor);
         }}
+        onHover={chipHover}
         onLeave={() => {
           tracker.current?.close(true);
           returningFocus.current = true;
@@ -598,7 +641,7 @@ export function mountCompanionRoom(
     invalidateAppearance(kind: CompanionAppearanceInvalidationKind) { if (kind === "avatars") handleRef.current?.refreshAvatars(); },
     syncExternalPointer(pointer) { handleRef.current?.syncExternalPointer(pointer); },
     getStandingPoint: () => handleRef.current?.standing() ?? null,
-    getChipHeight: () => 0,
+    getChipHeight: () => container.querySelector(".companion-work-chip-seat .companion-work-chip[data-on]") ? WORK_CHIP_HEIGHT + 18 : 0,
     unmount() { root.unmount(); },
   };
 }

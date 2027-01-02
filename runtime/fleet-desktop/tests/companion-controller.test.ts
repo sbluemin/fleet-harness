@@ -389,9 +389,19 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(first.getState()).toMatchObject({ enabled: true, snoozed: false, overlayVisible: true, mainWindowVisible: true });
     expect(overlays).toHaveLength(1);
 
-    // Hiding Admiral persists snoozed: true and survives a restart (including quit/update).
+    // Pre-update snoozed config (without admiralDefaultRestored) brings Admiral back out once and records the marker.
+    saved = { enabled: true, snoozed: true };
+    const upgraded = makeController();
+    upgraded.start();
+    expect(upgraded.getState()).toMatchObject({ enabled: true, snoozed: false, overlayVisible: true });
+    expect(saved.snoozed).toBeUndefined();
+    expect(saved.admiralDefaultRestored).toBe(true);
+    upgraded.dispose();
+
+    // Hiding Admiral persists snoozed: true with the marker and survives a restart (including quit/update).
     first.setSnoozed(true);
     expect(saved.snoozed).toBe(true);
+    expect(saved.admiralDefaultRestored).toBe(true);
     expect(first.getState()).toMatchObject({ snoozed: true, overlayVisible: false });
     first.prepareForQuit();
     expect(saved.snoozed).toBe(true);
@@ -400,13 +410,13 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     const restarted = makeController();
     restarted.start();
     expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false });
-    expect(overlays).toHaveLength(1);
+    expect(overlays).toHaveLength(2);
 
     // While hidden, openFlow / openChat / summonChat open only the window and keep the floating Admiral hidden.
     expect(restarted.openFlow({ connectionId: "home", direct: true })).toEqual({ ok: true });
     expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false, chatOpen: false });
     expect(restarted.getChatTarget().desk).toMatchObject({ center: true, ask: { to: "flow" } });
-    expect(overlays).toHaveLength(1);
+    expect(overlays).toHaveLength(2);
     expect(chats).toHaveLength(1);
     restarted.closeFlow();
     expect(emitted.some((e) => e.topic === "companion.flowClosed")).toBe(true);
@@ -419,7 +429,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     restarted.setSnoozed(false);
     expect(saved.snoozed).toBeUndefined();
     expect(restarted.getState()).toMatchObject({ snoozed: false, overlayVisible: true });
-    expect(overlays).toHaveLength(2);
+    expect(overlays).toHaveLength(3);
     restarted.dispose();
   });
 
@@ -2752,7 +2762,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
   it("keeps the screen reachable without an avatar, server or shortcut, and restores console and Admiral monitors across disconnects and restarts", () => {
     const chat = createFakeScreen();
-    let saved: CompanionPrefs = { enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } };
+    let saved: CompanionPrefs = { enabled: true, snoozed: true, admiralDefaultRestored: true, chatSize: { width: 520, height: 700 } };
     let displays = [
       { id: 1, label: "Built-in", primary: true, workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 } },
       { id: 2, label: "External", primary: false, workArea: { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 } },
@@ -3183,12 +3193,32 @@ describe("companion.openMainWindow argument validation", () => {
       controller.talk({ event: { type: "toggle-chat" }, ...far, anchor: at });
       expect(controller.getChatTarget()).toMatchObject({ connectionId: "away", desk: { ask: { to: "talk", person: far } } });
 
-      // 플로우 칩은 다시 누르면 접힌다.
+      // 플로우 칩은 다시 누르면 접힌다. 사령관·태스크포스 플로우 칩은 각자 소유자를 가리키고, 다른 소유자로 바로 바뀐다.
+      const room = { connectionId: "home", commodoreId: "taskforce:tf-1" };
+      controller.setCommodoreOut({ ...room, out: true });
       controller.talk({ event: { type: "flow" }, connectionId: "home" });
       draw("flow", null);
-      expect(ask()?.to).toBe("flow");
-      controller.talk({ event: { type: "flow" }, connectionId: "home" });
+      expect(ask()).toMatchObject({ to: "flow", person: { connectionId: "home" } });
+      controller.talk({ event: { type: "flow" }, ...near, anchor: at });
+      draw("flow", null);
+      expect(ask()).toMatchObject({ to: "flow", person: near });
+      expect(controller.getState().desk?.flow).toEqual({ commodore: near });
+      controller.talk({ event: { type: "flow" }, ...room, anchor: at });
+      draw("flow", null);
+      expect(ask()).toMatchObject({ to: "flow", person: room });
+      expect(controller.getState().desk?.flow).toEqual({ commodore: room });
+      controller.talk({ event: { type: "flow" }, ...room, anchor: at });
       expect(open()).toBe("left");
+      // 태스크포스 발밑 칩은 방 대화와 활동 패널을 연다.
+      controller.toggleDesk({ part: "work", commodore: room });
+      expect(open()).toBe("left center");
+      expect(ask()).toMatchObject({ to: "talk", person: room });
+      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 3, commodoreId: "taskforce:tf-1" });
+      draw("talk", { commodore: room }, true);
+      controller.toggleDesk({ part: "work", commodore: room });
+      expect(open()).toBe("left");
+      draw("talk", null);
+      controller.setCommodoreOut({ ...room, out: false });
 
       // 월드가 가운데에 보여도 바탕화면의 제독은 사령관처럼 남는다.
       controller.setWorldVisible(true);
@@ -3208,7 +3238,7 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget()).toMatchObject({ talk: { form: "chat" }, carried: true });
       controller.toggleDesk({ part: "work", commodore: near });
       expect(showMainWindow).toHaveBeenLastCalledWith("near", undefined, "home");
-      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 3, commodoreId: "near" });
+      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 4, commodoreId: "near" });
       emit.mockClear();
       controller.closeScreen();
       vi.advanceTimersByTime(4000);
@@ -3375,6 +3405,24 @@ describe("companion.openMainWindow argument validation", () => {
       controller.closeScreen();
       vi.advanceTimersByTime(4000);
       expect(desk()).toBeUndefined();
+
+      // When a Commodore or TaskForce remains out, putting the Admiral back keeps the left and center cards open,
+      // and only putting the last remaining companion back folds them together.
+      const comm = { connectionId: "home", commodoreId: "comm-1" };
+      const room = { connectionId: "home", commodoreId: "taskforce:tf-2" };
+      controller.setSnoozed(false);
+      controller.setCommodoreOut({ ...comm, out: true });
+      controller.setCommodoreOut({ ...room, out: true });
+      controller.openDesk({ left: true, center: true });
+      controller.setSnoozed(true);
+      expect(desk()).toMatchObject({ left: true, center: true });
+      controller.setCommodoreOut({ ...comm, out: false });
+      expect(desk()).toMatchObject({ left: true, center: true });
+      controller.setCommodoreOut({ ...room, out: false });
+      expect(desk()).toMatchObject({ left: false, center: false, dismissed: true });
+      vi.advanceTimersByTime(4000);
+      expect(desk()).toBeUndefined();
+      expect(chat.panel.win.isVisible()).toBe(false);
       controller.dispose();
     } finally {
       vi.useRealTimers();

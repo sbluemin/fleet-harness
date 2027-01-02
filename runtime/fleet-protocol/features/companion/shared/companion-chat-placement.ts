@@ -146,11 +146,13 @@ export function computeAdmiralWaysPlacement(
   };
 }
 
-/** 제독과 사령관 곁 칩의 지름. */
+/** 캐릭터 곁 칩의 지름. */
 export const ADMIRAL_CHIP = 26;
 
 export type AdmiralChipId = "chat" | "list" | "flow" | "console";
 export type AdmiralDeskChipId = Exclude<AdmiralChipId, "chat">;
+/** 제독·사령관·태스크포스가 함께 쓰는 곁 칩 목록. */
+export const ADMIRAL_CHIP_IDS: readonly AdmiralChipId[] = ["chat", "list", "flow", "console"];
 
 export interface CompanionChipAvoidY {
   readonly side: "left" | "right";
@@ -220,18 +222,6 @@ export function computeAdmiralChips(
     flow: at(midX, rawY.flow),
     console: at(endX, rawY.console),
   };
-}
-
-/** 사령관과 단체방 곁에 서는 채팅 칩 하나의 가운데. 제독의 칩과 같은 쪽 규칙을 따른다. */
-export function computeCompanionChatChip(
-  area: Pick<CompanionPlacementArea, "width" | "height">,
-  anchor: CompanionPlacementAnchor,
-  avoidY?: CompanionChipAvoidY | null,
-): { readonly x: number; readonly y: number } {
-  const { reach, edge, midX, minY, maxY, placeX } = chipSideMetrics(area, anchor, avoidY);
-  const targetY = Math.round(anchor.y - reach * 0.17);
-  const y = Math.round(Math.max(edge, Math.min(Math.max(edge, area.height - edge), Math.max(minY, Math.min(maxY, targetY)))));
-  return { x: placeX(midX, y), y };
 }
 
 /** 곁 칩이 몸의 옆으로 나가는 폭. 안쪽에 설 때도 있어 양쪽을 같게 본다. */
