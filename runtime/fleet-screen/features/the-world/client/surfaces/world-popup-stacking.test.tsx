@@ -792,10 +792,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion={false}
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
@@ -805,18 +801,18 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudHarness />)); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
 
       // Open external modal -> Escape closes ONLY external modal.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
 
       // Topmost: Escape closes tools popover.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       // 2. WorldRadialMenu: yields number keys and Escape to external modal, then closes on Escape when topmost.
       act(() => { openActorRadialMenu(SAMPLE_ACTOR.id); });
@@ -888,10 +884,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={onHudStatusBanner}
             />
             {store.interactionMode === "chat" ? (
@@ -944,10 +936,10 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       // Stacked with WorldHud tools popover on top of drawer -> 1st Escape closes tools popover only, 2nd closes drawer.
       act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
       act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
       // Unsaved drawer draft blocks surface-switching HUD actions.
@@ -1196,10 +1188,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
@@ -1209,9 +1197,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudPopoversHarness />)); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       // Tools popover while overviewMode is active: 1st Escape closes tools only, 2nd exits overviewMode.
       vi.useFakeTimers();
@@ -1220,11 +1208,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         act(() => { vi.advanceTimersByTime(200); });
         act(() => { setOverviewMode(true); });
         act(() => { setToolsMenuOpen(true); });
-        expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+        expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
-        expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+        expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
@@ -1282,25 +1270,25 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(getWorldStoreSnapshot().selectedDistrictId).toBe(SAMPLE_DISTRICT.id);
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().selectedDistrictId).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
       // 5. WorldWarRoom with focused non-empty search query closes immediately on dismissAllLayers().
