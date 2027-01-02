@@ -1,7 +1,7 @@
 import { ExtrudeGeometry, Shape, type Group } from "three";
 import { GLOW, type PaintKit, type Vec3 } from "../harbor/harbor-paint.js";
 import { POST_GRAIN, REED_ROPE, TIMBER, stamp } from "./marsh-materials.js";
-import { BANK, DECK, HALF_WIDTH, HALL, JETTY, PIER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
+import { BANK, DECK, HALF_WIDTH, HALL, JETTY, PIER, centerV, columns, deckY, jettyRootV, lamps, noise } from "./marsh-layout.js";
 
 const BEAM = 0x733e27;
 const POST = 0x8a5233;
@@ -55,10 +55,13 @@ function planks(kit: PaintKit): void {
     const u = -BANK + (i + 0.5) / 2;
     const width = Math.abs(u - HALL.u) < HALL.half ? HALL.half : HALF_WIDTH;
     const plank = plankGeometry(0.488, 2 * width + noise(i, 20) * 0.08);
+    // Trim only the ends that meet the jetty. Leave the other ends uneven.
+    const meetsJetty = Math.abs(u - JETTY.u) < JETTY.half + 0.25;
     const p = plank.getAttribute("position");
     for (let j = 0; j < p.count; j++) {
       const x = u + p.getX(j);
-      p.setXYZ(j, x, deckY(x) + p.getY(j) - 0.1, centerV(x) + p.getZ(j));
+      const v = meetsJetty && p.getZ(j) < 0 ? jettyRootV(x) : centerV(x) + p.getZ(j);
+      p.setXYZ(j, x, deckY(x) + p.getY(j) - 0.1, v);
     }
     plank.computeVertexNormals();
     kit.geometry(plank, PLANKS[Math.floor(noise(i, 14) * PLANKS.length)]!,

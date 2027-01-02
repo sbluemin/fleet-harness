@@ -4,7 +4,7 @@ import { plantTrees, preloadTrees } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
 import type { PaintKit } from "../harbor/harbor-paint.js";
 import { leafMaterials, paintedUv } from "./marsh-materials.js";
-import { PIER, WATER, centerV, local, noise, onDeck, shoreDistance, shoreRadius, waterWillows, willows } from "./marsh-layout.js";
+import { JETTY, PIER, WATER, centerV, jettyRootV, local, noise, onDeck, shoreDistance, shoreRadius, waterWillows, willows } from "./marsh-layout.js";
 
 const TAU = Math.PI * 2;
 const FLORA_CELL_SIZE = 8;
@@ -229,6 +229,13 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       }
     }
   }
+
+  // Three rafts converge beside the jetty. Keep the outer leaf where smaller curled pads nest inside it.
+  const right = JETTY.u + JETTY.half;
+  pads[1] = pads[1].filter(({ u, v, scale }, _, raft) => {
+    if (u < right || u > right + 3 || v < JETTY.end || v > jettyRootV(u)) return true;
+    return !raft.some((other) => Math.hypot(other.u - u, other.v - v) < 0.8 * (other.scale - scale));
+  });
 
   const floating: InstancedMesh[] = [];
   const layers: FloatingLayer[] = [];
