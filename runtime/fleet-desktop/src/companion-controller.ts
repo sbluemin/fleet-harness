@@ -870,6 +870,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   let unsubscribeDisplays: (() => void) | null = null;
   let unsubscribeActiveSpace: (() => void) | null = null;
+  let panelNonactivatingSettleTimer: ReturnType<typeof setTimeout> | null = null;
   let quitting = false;
   let disposed = false;
 
@@ -2012,11 +2013,23 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     unsubscribeDisplays = deps.displays.subscribe(handleDisplayMetricsChanged);
     unsubscribeActiveSpace = deps.subscribeActiveSpace?.(() => {
       syncFullScreenMonitor();
+      syncPanelNonactivating();
+      if (platform === "darwin" && deps.setPanelNonactivating) {
+        if (panelNonactivatingSettleTimer !== null) clearTimeout(panelNonactivatingSettleTimer);
+        panelNonactivatingSettleTimer = setTimeout(() => {
+          panelNonactivatingSettleTimer = null;
+          if (!quitting && !disposed) syncPanelNonactivating();
+        }, MACOS_FULLSCREEN_SETTLE_MS);
+      }
     }) ?? null;
   };
 
   const stopDisplaySubscription = (): void => {
     clearWindowsDisplaySettle();
+    if (panelNonactivatingSettleTimer !== null) {
+      clearTimeout(panelNonactivatingSettleTimer);
+      panelNonactivatingSettleTimer = null;
+    }
     unsubscribeDisplays?.();
     unsubscribeDisplays = null;
     unsubscribeActiveSpace?.();
@@ -2323,6 +2336,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const hideChatWindow = (): void => {
     if (panelStays() && !hiddenByFullScreen && screen && chatWindow === screen.panel) {
       // 퀵 입력만 물러났다. 펼쳐 둔 칸은 제자리에 남는다.
+      syncPanelNonactivating();
       liftOverlay();
       startChatHits();
       return;

@@ -4001,6 +4001,17 @@ describe("companion.openMainWindow argument validation", () => {
       for (const listener of spaceListeners) listener();
       await vi.advanceTimersByTimeAsync(10);
       expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
+
+      // Even with hideOnFullScreen disabled, Space changes resync NonactivatingPanel back to false on Desktop.
+      controller.setPreferences({ hideOnFullScreen: false });
+      thirdPartyFullScreen = true;
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(700);
+      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, true);
+      thirdPartyFullScreen = false;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(750);
+      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
     } finally {
       controller.dispose();
       vi.useRealTimers();
