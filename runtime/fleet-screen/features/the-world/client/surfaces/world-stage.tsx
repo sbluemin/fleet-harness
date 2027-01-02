@@ -1740,12 +1740,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     suspendTheWorld();
   }, [deps]);
 
-  const handleDeleteRoundtableTaskforce = useCallback(() => {
-    const taskforceId = getWorldStoreSnapshot().activeRoundtableTaskforceId;
-    if (!taskforceId) return;
-    deps.deleteTaskforceInConsole?.(taskforceId);
-  }, [deps]);
-
   const handleOpenWarRoomFromRoundtable = useCallback(() => {
     closeRoundtable();
     setWarRoomInitialTab("overview");
@@ -8340,8 +8334,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
               admiralLive={admiralLive}
-              pendingApprovals={questBoardData.pendingApprovals}
-              onOpenAllApprovals={handleOpenApprovals}
               onSwitchActor={handleSwitchPanelActor}
               onDrilldownFromAdmiral={handleDrilldownFromAdmiral}
               onOpenObjectiveFromAdmiral={handleOpenObjectiveFromAdmiral}
@@ -8357,7 +8349,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onSelectCommodore={handleSelectCommodoreFromRoundtable}
               onOpenObjective={handleOpenObjectiveFromRoundtable}
               onOpenInConsole={deps.openTaskforceInConsole ? handleOpenRoundtableInConsole : undefined}
-              onDeleteTaskforce={deps.deleteTaskforceInConsole ? handleDeleteRoundtableTaskforce : undefined}
               onClose={handleCloseRoundtableMeeting}
             />
           ) : null}

@@ -526,7 +526,7 @@ describe("Console core design contract", () => {
     // 입력 셸의 위 칸(데스크톱 결정 칸·목표 동작 줄)은 캡슐과 한 몸이라 캡슐 자신의 면 하나만 쓴다 — 그 밖의 바탕이나 그라데이션을 깔지 않는다.
     const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
     const rules = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(^[^{}\n@][^{}]*)\{([^}]*)\}/gm)].map(([, selector = "", body = ""]) => [selector.trim(), body] as const);
-    const rail = [read("../features/workbench/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-drawer-console.css")].join("\n");
+    const rail = [read("../features/workbench/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-talk.css")].join("\n");
     const railBoxes = rules(rail).filter(([selector]) => /\.context-rail-(?:overlay|stack|quota)\b(?![-\w])(?:\[[^\]]*\]|::?[\w-]+|\.[\w-]+)*\s*(?:,|$)/.test(selector));
     expect(railBoxes.length).toBeGreaterThan(0);
     for (const [selector, body] of railBoxes) expect(body, selector).not.toMatch(/(?:^|[;\s])background(?:-image)?\s*:\s*(?!none\b)/);
