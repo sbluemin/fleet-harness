@@ -9,6 +9,7 @@ import type { MobileBarMenuItem, PaneContext } from "../../workbench/shared/pane
 import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workbench/shared/rail.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
+import { focusAdmiralAsk } from "../../admiral/client/admiral-state.js";
 
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
@@ -20,7 +21,7 @@ import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
-import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { findServer } from "../../../core/client/src/runtime/fleet.js";
 import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
@@ -199,7 +200,19 @@ export function decisionAttentionItems(commodoreId: string | null, locale: Conso
   if (turns.length === 0) return NO_ITEMS;
   const t = getT(locale, true);
   return turns.map((item) => item.kind === "ask"
-    ? { id: item.key, title: item.ask.questions[0]?.text ?? item.ask.reason, reason: t("objectives.ask.title"), open: () => openCommodoreMobile("log", commodoreId) }
+    ? {
+      id: item.key,
+      title: item.ask.questions[0]?.text ?? item.ask.reason,
+      reason: t("objectives.ask.title"),
+      open: item.ask.admiralDelegationId
+        ? () => {
+          const delegationId = item.ask.admiralDelegationId!;
+          setMobileReturnDestination(null);
+          setMobileDestination({ kind: "admiral" });
+          focusAdmiralAsk(delegationId, item.ask.id);
+        }
+        : () => openCommodoreMobile("log", commodoreId),
+    }
     : { id: item.key, clusterId: item.objective.id, title: item.objective.title, reason: t("objectives.autonomy.note.handed"), open: () => openObjectiveOnPhone(item.objective.id, item.objective.theaterId, server) });
 }
 
