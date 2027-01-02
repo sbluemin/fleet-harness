@@ -169,6 +169,9 @@
 /* 번호는 누르는 키다. 고른 것은 바탕색으로 알린다. 부품의 점과 체크는 자리만 접는다. */
 .twk-decide-card .group-card .group-card-key,
 .twk-decide-card .group-card.is-decision .group-card-choice.is-on .group-card-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
   border: 0;
@@ -297,7 +300,7 @@
   .twk-decide-card .group-card-title { margin-bottom: 4px; }
   .twk-decide-card .group-card-question + .group-card-question { margin-top: 8px; }
   .twk-decide-card .group-card-choice { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; padding-block: 5px; }
-  .twk-decide-card .group-card-choice-pick { flex: none; max-width: 60%; }
+  .twk-decide-card .group-card-choice-pick:not(:only-child) { flex: none; max-width: 60%; }
   .twk-decide-card .group-card-choice-sub { min-width: 0; padding-left: 0; }
   .twk-decide-card .group-card-own { height: 32px; margin-top: 0; }
   .twk-decide-foot { min-height: 56px; padding-block: 8px; }

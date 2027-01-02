@@ -3397,8 +3397,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         ? "theWorld.standup2.decide.toastBrowser"
         : fresh.admiral ? "theWorld.standup2.decide.toastAsk" : "theWorld.standup2.decide.toastApproval",
       { name: decisionName(fresh, actor, tNow("theWorld.standup2.decide.someone")) },
-    ));
-  }, [approvalsOpen, decisions, deps, isForeground, pushToast]);
+    ), {
+      actor,
+      icon: "bell",
+      action: { label: tNow("theWorld.standup2.decide.look"), onSelect: handleOpenApprovals },
+    });
+  }, [approvalsOpen, decisions, deps, handleOpenApprovals, isForeground, pushToast]);
 
   const handleOpenApprovalChip = useCallback(() => {
     if (approvalsOpen) {
@@ -6463,7 +6467,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return null;
   }, [questBoardData.asks, questBoardData.reviewMissions, snapshot.actors, store.nearActorId]);
 
-  // 콘솔 승인 화면(`approval-surface`)과 월드 모달·드로어가 동시에 열리지 않도록 상호 배타로 정리한다.
+  // 결정 서랍과 월드의 다른 창·서랍이 함께 열리지 않게 한다.
   const hasExclusiveApprovalConflict =
     anyModalOpen
     || store.roundtableOpen

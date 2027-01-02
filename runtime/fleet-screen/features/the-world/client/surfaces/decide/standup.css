@@ -74,6 +74,19 @@
   pointer-events: auto;
   animation-name: twk-stand-in;
 }
+.twk-stand-mini-short { display: none; }
+
+/* 서랍이 위쪽 막대 밑까지 차는 좁은 창에서는 막대 왼쪽의 빈자리에 줄여서 선다. */
+.the-world-root[data-drawer-clears-hud="true"] .twk-stand-mini {
+  top: 12px;
+  left: calc(var(--world-sidebar-inset, 0px) + 12px);
+  gap: 2px;
+  padding: 0 4px 0 12px;
+  transform: none;
+  animation: none;
+}
+.the-world-root[data-drawer-clears-hud="true"] :is(.twk-stand-mini > .the-world-icon, .twk-stand-mini-full) { display: none; }
+.the-world-root[data-drawer-clears-hud="true"] .twk-stand-mini-short { display: inline; }
 .twk-stand-steps { display: flex; }
 .twk-stand-mini.twk .twk-btn { border-radius: var(--radius-pill); }
 

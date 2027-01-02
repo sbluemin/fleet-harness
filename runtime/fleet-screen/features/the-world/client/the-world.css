@@ -529,6 +529,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--world-radius-sheet);
 }
 
+/* 반투명 글래스 팝오버에서 회전 마름모 꼬리의 안쪽 절반을 잘라 이중 합성 이음선을 없앤다. */
 :root[data-the-world-open="true"] .quota-hover-card .quota-hover-card__arrow {
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
   backdrop-filter: var(--world-glass-blur-chrome);

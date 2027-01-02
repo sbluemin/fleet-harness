@@ -38,15 +38,19 @@ export const WorldStandupCompactBar = memo(function WorldStandupCompactBar({
       onWheel={(event) => event.stopPropagation()}
     >
       <WorldIcon name="bell" size={16} />
-      <b>{entries.length > 0 ? t("theWorld.standup2.stand.mini", { current: index + 1, total: entries.length }) : t("theWorld.standup2.stand.title")}</b>
+      <b>
+        <span className="twk-stand-mini-full">{t("theWorld.standup2.stand.title")} </span>
+        {entries.length > 0 ? `${index + 1}/${entries.length}` : null}
+      </b>
       {entries.length > 1 ? (
         <span className="twk-stand-steps">
           <KitButton icon="chevronLeft" size="sm" label={t("theWorld.standup2.stand.prev")} data-testid="world-standup-compact-prev" onClick={() => onStepCommodore(-1)} />
           <KitButton icon="chevronRight" size="sm" label={t("theWorld.standup2.stand.next")} data-testid="world-standup-compact-next" onClick={() => onStepCommodore(1)} />
         </span>
       ) : null}
-      <KitButton tone="pri" size="sm" title={t("theWorld.standup2.stand.backTitle")} data-testid="world-standup-compact-return" onClick={onReturnToStandup}>
-        {t("theWorld.standup2.stand.back")}
+      <KitButton tone="pri" size="sm" title={t("theWorld.standup2.stand.backTitle")} aria-label={t("theWorld.standup2.stand.back")} data-testid="world-standup-compact-return" onClick={onReturnToStandup}>
+        <span className="twk-stand-mini-full">{t("theWorld.standup2.stand.back")}</span>
+        <span className="twk-stand-mini-short">{t("theWorld.standup2.stand.backShort")}</span>
       </KitButton>
     </section>
   );
