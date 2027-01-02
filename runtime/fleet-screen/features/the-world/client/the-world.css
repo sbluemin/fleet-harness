@@ -5306,7 +5306,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
 .the-world-root.is-photo-mode .the-world-customizer-sheet,
 .the-world-root.is-photo-mode .the-world-labels,
 .the-world-root.is-photo-mode .the-world-district-card,
-.the-world-root.is-photo-mode .the-world-campfire-banner,
 .the-world-root.is-photo-mode .the-world-seat-dock,
 .the-world-root.is-photo-mode .the-world-activity-seat-actions,
 .the-world-root.is-photo-mode .the-world-overview-drag-svg,
@@ -5319,7 +5318,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
 .the-world-root.is-cinema-mode .the-world-chat-shell,
 .the-world-root.is-cinema-mode .the-world-empty-welcome,
 .the-world-root.is-cinema-mode .the-world-district-card,
-.the-world-root.is-cinema-mode .the-world-campfire-banner,
 .the-world-root.is-cinema-mode .the-world-activity-seat-actions,
 .the-world-root.is-cinema-mode .the-world-quick-menu,
 .the-world-root.is-cinema-mode .the-world-companion-shell,
@@ -5657,7 +5655,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
 }
 
 .the-world-district-note-btn:focus-visible,
-.the-world-campfire-banner:focus-visible,
 .the-world-urgent-beacon:focus-visible,
 .the-world-gazette-row:focus-visible,
 .the-world-companion-pill-trigger:focus-visible,
@@ -5667,38 +5664,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
 .the-world-companion-roster-join:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
-}
-
-.the-world-campfire-banner {
-  position: absolute;
-  top: auto;
-  bottom: var(--space-4);
-  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
-  transform: translateX(-50%);
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--world-hud-glass, oklch(12% 0.014 255 / 72%));
-  backdrop-filter: var(--world-glass-blur-chrome);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, var(--world-hud-border, oklch(100% 0 none / 16%)));
-  box-shadow: var(--world-hud-shadow, var(--shadow-floating));
-  color: var(--world-hud-ink-strong, oklch(96% 0.005 255));
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-  animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-campfire-banner:hover {
-  background: var(--world-hud-glass-hover, oklch(16% 0.016 255 / 86%));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-hud-border, transparent));
 }
 
 .the-world-seat-dock-passthrough {
@@ -5722,20 +5687,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
   animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
 }
 
-.the-world-seat-dock .the-world-campfire-banner {
-  position: static;
-  top: auto;
-  bottom: auto;
-  left: auto;
-  transform: none;
-  animation: none;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-  white-space: normal;
-  text-align: center;
-}
-
 .the-world-seat-dock .the-world-focus-timer.is-campfire {
   position: static;
   top: auto;
@@ -5745,16 +5696,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
   max-width: 100%;
   flex-wrap: wrap;
   justify-content: center;
-}
-
-.the-world-activity-seat-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  max-width: 100%;
-  pointer-events: auto;
 }
 
 /* 하늘 조망(M) 마을→마을 드래그 합동 연락 조준선 SVG */
@@ -11308,13 +11249,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink);
 }
 
-.the-world-campfire-banner .the-world-keycap {
-  background: var(--world-glass-keycap);
-  border-color: var(--world-glass-keycap-border);
-  box-shadow: var(--world-glass-keycap-shadow);
-  color: var(--world-hud-ink);
-}
-
 /* ── 원탁 회의 인월드 드로어 & 팝오버 진행 중 강조 ── */
 
 .the-world-roundtable-item.is-active {
@@ -15253,8 +15187,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
   .the-world-empty-welcome,
   .the-world-district-card,
-  .the-world-campfire-banner,
-  .the-world-activity-seat-actions,
   .the-world-quick-menu,
   .the-world-companion-pill
 ) {

@@ -7,7 +7,6 @@ export const DRAGONBOAT_COPY = {
     ko: "고리가 겹칠 때 Space로 북 치기 · A · D로 방향 잡기",
     en: "Space to drum when the rings meet · A · D to steer",
   },
-  banner: { ko: "용선 경주 중 · 내릴 땐 Esc", en: "Racing · Esc to leave" },
   goal1: { ko: "일정한 북소리에 맞춰 두 배를 앞질러 연꽃문을 지나요", en: "Drum a steady beat and pass the lotus gate ahead of two boats" },
   goal2: { ko: "바뀌는 박자에 맞추며 연잎과 소용돌이를 피해 1위로 들어와요", en: "Follow the changing beat, dodge pads and whirlpools and finish first" },
   goal3: { ko: "안개 낀 밤, 좁은 물길에서 앞서간 유령 용선을 따라잡아요", en: "Catch the ghost dragon boat through a narrow channel in the night fog" },

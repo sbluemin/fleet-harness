@@ -1,5 +1,7 @@
 import { memo } from "react";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+
+import { PlayCard, PlayRow } from "../../surfaces/acts/play-card.js";
+import { KitButton } from "../../surfaces/kit/world-kit.js";
 import {
   SOUND_BOTTLES,
   SOUND_BOTTLE_BY_SLUG,
@@ -7,7 +9,6 @@ import {
   type SoundBottleSlug,
   type SoundBottleSpec,
 } from "./catalog.js";
-import "./sound-bottles.css";
 
 export interface SoundBottlesOverlayViewProps {
   readonly locale: string | undefined;
@@ -27,7 +28,7 @@ function BottleIconSvg({
   readonly collected: boolean;
 }) {
   return (
-    <svg className="the-world-soundbottle-glyph" viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+    <svg viewBox="0 0 36 36" width="28" height="28" aria-hidden="true">
       <rect
         x="15"
         y="4"
@@ -66,141 +67,25 @@ export const SoundBottlesOverlayView = memo(function SoundBottlesOverlayView({
   onClose,
 }: SoundBottlesOverlayViewProps) {
   const isEn = locale === "en";
-  const collectedCount = SOUND_BOTTLES.filter((b) => getRecord(b.recordId) > 0).length;
-  const activeSpec = SOUND_BOTTLES.find((b) => b.soundId === activeAmbientSoundId) ?? null;
-  const highlighted = highlightSlug ? SOUND_BOTTLE_BY_SLUG[highlightSlug] : null;
+  const collected = SOUND_BOTTLES.filter((b) => getRecord(b.recordId) > 0).length;
+  const active = SOUND_BOTTLES.find((b) => b.soundId === activeAmbientSoundId) ?? null;
+  const fresh = highlightSlug ? SOUND_BOTTLE_BY_SLUG[highlightSlug] : null;
 
   return (
-    <div
-      className="the-world-soundbottle-backdrop"
-      role="dialog"
-      aria-label={isEn ? "Sound Bottle Shelf" : "소리병 선반"}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="the-world-soundbottle-sheet"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="the-world-soundbottle-header">
-          <div className="the-world-soundbottle-title-group">
-            <span className="the-world-soundbottle-kicker">
-              <WorldIcon name="music" size={14} tone="cerulean" />
-              <span>{isEn ? "WORLD SOUND BOTTLES" : "전 명소 소리병"}</span>
-            </span>
-            <h2 className="the-world-soundbottle-title">
-              {isEn ? "Sound Bottle Shelf" : "담은 소리병 선반"}
-            </h2>
-          </div>
-          <button
-            type="button"
-            className="the-world-soundbottle-close"
-            aria-label={isEn ? "Close" : "닫기"}
-            onClick={onClose}
-          >
-            <WorldIcon name="close" size={14} />
-          </button>
-        </div>
-
-        <div className="the-world-soundbottle-summary">
-          <span className="the-world-soundbottle-pill">
-            <WorldIcon name="sparkle" size={13} tone="amber" />
-            <span>
-              {isEn
-                ? `Collected ${collectedCount} / ${SOUND_BOTTLES.length}`
-                : `담은 소리 ${collectedCount} / ${SOUND_BOTTLES.length}종`}
-            </span>
-          </span>
-          {activeSpec ? (
-            <div className="the-world-soundbottle-now-playing">
-              <WorldIcon name="soundOn" size={13} tone="cerulean" />
-              <span>
-                {isEn
-                  ? `Playing: ${pickSoundBottleText(activeSpec.name, locale)}`
-                  : `재생 중: ${pickSoundBottleText(activeSpec.name, locale)}`}
-              </span>
-              <button
-                type="button"
-                className="the-world-soundbottle-stop-btn"
-                onClick={onStop}
-              >
-                {isEn ? "Stop" : "끄기"}
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-        {highlighted ? (
-          <div className="the-world-soundbottle-banner">
-            <WorldIcon name="music" size={14} tone="cerulean" />
-            <span>
-              {isEn
-                ? `Captured ${pickSoundBottleText(highlighted.name, locale)} in a glass bottle!`
-                : `${pickSoundBottleText(highlighted.name, locale)}를 유리병에 담았어요!`}
-            </span>
-          </div>
-        ) : null}
-
-        <div className="the-world-soundbottle-list">
-          {SOUND_BOTTLES.map((spec) => {
-            const collected = getRecord(spec.recordId) > 0;
-            const isPlaying = activeAmbientSoundId === spec.soundId;
-            const isHighlight = highlightSlug === spec.slug;
-            return (
-              <div
-                key={spec.slug}
-                className={`the-world-soundbottle-row${collected ? " is-collected" : " is-locked"}${isPlaying ? " is-playing" : ""}${isHighlight ? " is-highlight" : ""}`}
-              >
-                <div className="the-world-soundbottle-badge">
-                  <BottleIconSvg spec={spec} collected={collected} />
-                </div>
-                <div className="the-world-soundbottle-meta">
-                  <div className="the-world-soundbottle-name-row">
-                    <span className="the-world-soundbottle-name">
-                      {pickSoundBottleText(spec.name, locale)}
-                    </span>
-                    <span className="the-world-soundbottle-region">
-                      {pickSoundBottleText(spec.regionName, locale)}
-                    </span>
-                  </div>
-                  <span className="the-world-soundbottle-desc">
-                    {pickSoundBottleText(spec.description, locale)}
-                  </span>
-                </div>
-                <div className="the-world-soundbottle-actions">
-                  {collected ? (
-                    <button
-                      type="button"
-                      className={`the-world-soundbottle-btn${isPlaying ? " is-primary" : ""}`}
-                      onClick={() => (isPlaying ? onStop() : onPlay(spec.soundId))}
-                    >
-                      {isPlaying
-                        ? isEn
-                          ? "Stop"
-                          : "끄기"
-                        : isEn
-                          ? "Play"
-                          : "틀기"}
-                    </button>
-                  ) : (
-                    <span className="the-world-soundbottle-undiscovered">
-                      {isEn ? "Uncollected" : "미수집"}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <p className="the-world-soundbottle-footer">
-          {isEn
-            ? "Collected sound bottles also appear at scenic spots and in the Focus Timer."
-            : "담은 소리병은 명당 자리와 집중 타이머 배경음으로 언제든 틀 수 있어요."}
-        </p>
-      </div>
-    </div>
+    <PlayCard locale={isEn ? "en" : "ko"} icon="music" name={isEn ? "Sound bottles" : "소리병"} onClose={onClose} pressOutside
+      line={isEn ? `Sounds bottled along the way: ${collected}/${SOUND_BOTTLES.length}` : `지나온 곳의 소리를 병에 담아 다시 들어요. ${collected}/${SOUND_BOTTLES.length}`}
+      action={active ? <KitButton size="lg" tone="soft" icon="soundOff" onClick={onStop}>{isEn ? "Turn the sound off" : "소리 끄기"}</KitButton> : null}>
+      {SOUND_BOTTLES.map((spec) => {
+        const has = getRecord(spec.recordId) > 0;
+        const playing = has && activeAmbientSoundId === spec.soundId;
+        return (
+          <PlayRow key={spec.slug} art={<BottleIconSvg spec={spec} collected={has} />} name={pickSoundBottleText(spec.name, locale)}
+            sub={pickSoundBottleText(spec.regionName, locale)} title={pickSoundBottleText(spec.description, locale)}
+            note={playing ? (isEn ? "Playing" : "듣는 중") : has ? null : isEn ? "Not yet" : "안 담았어요"}
+            on={playing || (!active && fresh === spec)} aria-pressed={playing}
+            onPress={has ? () => (playing ? onStop() : onPlay(spec.soundId)) : undefined} />
+        );
+      })}
+    </PlayCard>
   );
 });

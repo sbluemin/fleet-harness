@@ -1,5 +1,3 @@
-import "./canyon-echo.css";
-
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type {
   WorldActivityDefinition,

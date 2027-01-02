@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { WorldCameraOverrideSpec } from "../activity-contract.js";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitStatus } from "../../surfaces/kit/world-kit.js";
 import { playStoneStackSound } from "./audio.js";
 import {
   clampStoneTowerCount,
@@ -23,12 +24,10 @@ function pickText(text: StoneTowerLocalizedText, locale: ConsoleLocale | undefin
 
 const UI_COPY = {
   title: { ko: "고산 돌탑", en: "Alpine Stone Tower" },
-  subtitle: { ko: "눈 덮인 첫 굽이의 흔적", en: "A quiet trace at the alpine bend" },
-  closeLabel: { ko: "닫기", en: "Close" },
   emptyCount: { ko: "아직 얹은 돌이 없어요", en: "No stones placed yet" },
   placeButton: { ko: "돌 하나 얹기", en: "Place a stone" },
   placingButton: { ko: "돌을 얹는 중…", en: "Placing stone…" },
-  completeLabel: { ko: "돌탑이 고요히 완성되었어요", en: "Your cairn stands complete" },
+  completeLabel: { ko: "다 쌓았어요", en: "Complete" },
   saveFailedNote: {
     ko: "지금은 돌을 얹지 못했어요. 잠시 뒤 다시 시도해 보세요.",
     en: "Could not place the stone just now. Feel free to try again in a moment.",
@@ -105,14 +104,14 @@ function StoneTowerSilhouette({
 }) {
   return (
     <svg
-      className="the-world-stone-tower-silhouette"
+      className="twk-acts-tower"
       viewBox="0 0 180 92"
       role="img"
       aria-label={ariaLabel}
     >
       {/* 눈 덮인 바닥선 */}
       <path
-        className="the-world-stone-tower-ground"
+        className="twk-acts-tower-ground"
         d="M 16 86 Q 90 81 164 86"
         fill="none"
         strokeWidth="1.5"
@@ -124,7 +123,7 @@ function StoneTowerSilhouette({
         return (
           <ellipse
             key={stone.index}
-            className={`the-world-stone-tower-pebble${placed ? " is-placed" : " is-empty"}${isLatest ? " is-latest" : ""}`}
+            className={`twk-acts-tower-pebble${placed ? " is-placed" : " is-empty"}${isLatest ? " is-latest" : ""}`}
             cx={stone.cx}
             cy={stone.cy}
             rx={stone.rx}
@@ -145,7 +144,7 @@ export interface StoneTowerOverlayProps {
 }
 
 /**
- * 3D 돌탑을 가리지 않도록 화면 구석에 조용히 뜨는 컴팩트 오버레이.
+ * 3D 돌탑을 보며 돌을 얹는 카드.
  */
 export function StoneTowerOverlay({
   count,
@@ -227,75 +226,19 @@ export function StoneTowerOverlay({
       : `${UI_COPY.meterAria.ko}: ${safeCount} / ${MAX_STONE_TOWER_STONES}`;
 
   return (
-    <section
-      className="the-world-stone-tower"
-      role="dialog"
-      aria-modal="false"
-      aria-label={pickText(UI_COPY.title, locale)}
-    >
-      <header className="the-world-stone-tower-header">
-        <div className="the-world-stone-tower-title-group">
-          <span className="the-world-stone-tower-badge-icon" aria-hidden="true">
-            <WorldIcon name="snow" size={16} tone="cerulean" />
-          </span>
-          <div className="the-world-stone-tower-titles">
-            <h2 className="the-world-stone-tower-title">{pickText(UI_COPY.title, locale)}</h2>
-            <p className="the-world-stone-tower-subtitle">{pickText(UI_COPY.subtitle, locale)}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="the-world-stone-tower-close"
-          onClick={onClose}
-          aria-label={pickText(UI_COPY.closeLabel, locale)}
-        >
-          <WorldIcon name="close" size={14} />
-        </button>
-      </header>
-
-      <div className="the-world-stone-tower-visual">
-        <StoneTowerSilhouette
-          count={safeCount}
-          latestIndex={latestIndex}
-          ariaLabel={meterAria}
-        />
-        <div className="the-world-stone-tower-count-row">
-          <span className="the-world-stone-tower-count">{countHeading}</span>
-          <span className="the-world-stone-tower-cap" aria-hidden="true">
-            {safeCount} / {MAX_STONE_TOWER_STONES}
-          </span>
-        </div>
-      </div>
-
-      <p className="the-world-stone-tower-milestone">{milestoneText}</p>
-
-      {statusError ? (
-        <p className="the-world-stone-tower-status" role="status">
-          {pickText(UI_COPY.saveFailedNote, locale)}
-        </p>
-      ) : null}
-
-      <footer className="the-world-stone-tower-footer">
-        {isComplete ? (
-          <div className="the-world-stone-tower-complete" role="status">
-            <WorldIcon name="sparkle" size={14} tone="cerulean" />
-            <span>{pickText(UI_COPY.completeLabel, locale)}</span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="the-world-stone-tower-action"
-            onClick={() => {
-              void handlePlaceClick();
-            }}
-            disabled={busy}
-          >
-            <WorldIcon name="sparkle" size={14} />
-            <span>{pickText(busy ? UI_COPY.placingButton : UI_COPY.placeButton, locale)}</span>
-          </button>
-        )}
-      </footer>
-    </section>
+    <PlayCard locale={locale} icon="stage" name={pickText(UI_COPY.title, locale)} onClose={onClose}
+      line={statusError ? <span role="status">{pickText(UI_COPY.saveFailedNote, locale)}</span> : milestoneText}
+      action={isComplete ? null : (
+        <KitButton size="lg" tone="pri" disabled={busy} onClick={() => { void handlePlaceClick(); }}>
+          {pickText(busy ? UI_COPY.placingButton : UI_COPY.placeButton, locale)}
+        </KitButton>
+      )}>
+      <StoneTowerSilhouette count={safeCount} latestIndex={latestIndex} ariaLabel={meterAria} />
+      <p className="twk-fx twk-acts-pad">
+        <b className="twk-sp">{countHeading}</b>
+        {isComplete ? <KitStatus kind="done">{pickText(UI_COPY.completeLabel, locale)}</KitStatus> : <span className="twk-dim" aria-hidden="true">{safeCount}/{MAX_STONE_TOWER_STONES}</span>}
+      </p>
+    </PlayCard>
   );
 }
 

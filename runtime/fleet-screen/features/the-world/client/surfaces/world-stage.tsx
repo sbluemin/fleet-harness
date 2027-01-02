@@ -69,6 +69,7 @@ import {
   type WorldActivityActionContext,
   type WorldActivityOverlaySession,
   type WorldActivityQueryContext,
+  type WorldActivitySeatView,
   type WorldActivityStorage,
   type WorldChallengeAtmosphere,
   type WorldChallengeControls,
@@ -4072,8 +4073,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     def.onInteract(resolved, ctx);
   }, [buildActivityActionContext]);
 
-  const activeSeatActions = useMemo<readonly ResolvedActivitySeatAction[]>(() => {
-    if (!effectiveSeat) return [];
+  const seatLocale = deps.commodore.language();
+  const seatInfo = useMemo<{ readonly actions: readonly ResolvedActivitySeatAction[]; readonly view: WorldActivitySeatView | null }>(() => {
+    if (!effectiveSeat) return { actions: [], view: null };
     const curPos = playerWorldPosRef.current;
     const queryCtx: WorldActivityQueryContext = {
       playerX: curPos.x,
@@ -4090,10 +4092,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       restingMonggleCount: selectRestingWorldMonggles(snapshot.actors).length,
       storage: activityStorage,
     };
-    return WORLD_ACTIVITY_REGISTRY.getSeatActions(effectiveSeat, queryCtx);
+    return {
+      actions: WORLD_ACTIVITY_REGISTRY.getSeatActions(effectiveSeat, queryCtx),
+      view: WORLD_ACTIVITY_REGISTRY.describeSeat(effectiveSeat, queryCtx, seatLocale),
+    };
+    // hudSkyPhase: 하늘이 바뀌면 지금 경치의 글도 바뀐다.
   }, [
     activityStorage,
     effectiveSeat,
+    hudSkyPhase,
+    seatLocale,
     snapshot.actors,
     store.companionActorIds,
     store.timeMode,
@@ -6608,8 +6616,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   // 바퀴 뒤에는 글이 비치지 않게 한다.
   const wheelOpen = store.interactionMode === "radial" || store.emoteWheelOpen;
+  const playCardOpen = (activeActivitySession !== null && !relayRunning) || (effectiveSeat !== null && !store.sittingAtCampfire) || challenge.run !== null;
   const minimapVisible =
     !store.photoMode
+    && !playCardOpen
     && !store.cinemaMode
     && !anyModalOpen
     && !pondViewOpen
@@ -7263,8 +7273,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           <WorldActivityHost
             locale={locale}
             suppressed={store.photoMode || anyModalOpen}
-            weatherMode={store.weatherMode}
-            timeMode={store.timeMode}
             activeSession={activeActivitySession}
             challenge={{
               state: challenge, activity: findActivity, resting: getRestingMonggles, reducedMotion, onWear: wearNewProp,
@@ -7272,7 +7280,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             activeActivity={activeOverlayActivity}
             actionCtx={activeOverlayActionCtx}
             activeSeat={effectiveSeat}
-            seatActions={activeSeatActions}
+            seatActions={seatInfo.actions}
+            seatView={seatInfo.view}
             activeRideId={relayRunning ? null : activeActivityRideId}
             rideBannerText={activityRideBannerText}
             campfireBanner={
@@ -7301,6 +7310,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onStopRide={handleStopActivityRide}
             onCloseOverlay={handleCloseActivityOverlay}
             onTriggerSeatAction={handleTriggerSeatAction}
+            onPhoto={handleOpenPhotoFromGazette}
           />
           {operationFlag
             && !store.photoMode
@@ -7608,6 +7618,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || roundtableMeetingOpen
               || anyModalOpen
               || store.cinemaMode
+              || (challenge.run !== null && !store.chatActive)
               || store.photoMode
               || store.standupOpen
               || pondViewOpen
