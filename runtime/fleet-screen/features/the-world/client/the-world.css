@@ -322,17 +322,9 @@ html[data-window-drag="true"] .the-world-root :is(
   .twk-bar,
   .twk-pop,
   .twk-win,
-  .the-world-overview-banner,
-  .the-world-campfire-banner,
   .the-world-activity-seat-actions,
-  .the-world-ring-combo-pill,
-  .the-world-ring-guide-arrow,
-  .the-world-pond-card,
-  .the-world-sky-hover-card,
-  .the-world-sky-cmd-popover,
   .the-world-drawer,
   .the-world-panel-backdrop,
-  .the-world-radial-backdrop,
   .the-world-fallback-veil,
   .the-world-district-card,
   .the-world-quick-menu
@@ -4061,14 +4053,12 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root.is-photo-mode .the-world-chat-shell,
 .the-world-root.is-photo-mode .the-world-labels,
 .the-world-root.is-photo-mode .the-world-district-card,
-.the-world-root.is-photo-mode .the-world-campfire-banner,
 .the-world-root.is-photo-mode .the-world-seat-dock,
 .the-world-root.is-photo-mode .the-world-activity-seat-actions,
 .the-world-root.is-photo-mode .the-world-overview-drag-svg,
 .the-world-root.is-photo-mode .the-world-quick-menu,
 .the-world-root.is-cinema-mode .the-world-chat-shell,
 .the-world-root.is-cinema-mode .the-world-district-card,
-.the-world-root.is-cinema-mode .the-world-campfire-banner,
 .the-world-root.is-cinema-mode .the-world-activity-seat-actions,
 .the-world-root.is-cinema-mode .the-world-quick-menu {
   opacity: 0;
@@ -4150,42 +4140,9 @@ html[data-window-drag="true"] .the-world-root :is(
   cursor: default;
 }
 
-.the-world-district-note-btn:focus-visible,
-.the-world-campfire-banner:focus-visible {
+.the-world-district-note-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
-}
-
-.the-world-campfire-banner {
-  position: absolute;
-  top: auto;
-  bottom: var(--space-4);
-  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
-  transform: translateX(-50%);
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--world-hud-glass, oklch(12% 0.014 255 / 72%));
-  backdrop-filter: var(--world-glass-blur-chrome);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, var(--world-hud-border, oklch(100% 0 none / 16%)));
-  box-shadow: var(--world-hud-shadow, var(--shadow-floating));
-  color: var(--world-hud-ink-strong, oklch(96% 0.005 255));
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-  animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-campfire-banner:hover {
-  background: var(--world-hud-glass-hover, oklch(16% 0.016 255 / 86%));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-hud-border, transparent));
 }
 
 .the-world-seat-dock-passthrough {
@@ -4207,20 +4164,6 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
   pointer-events: none;
   animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
-}
-
-.the-world-seat-dock .the-world-campfire-banner {
-  position: static;
-  top: auto;
-  bottom: auto;
-  left: auto;
-  transform: none;
-  animation: none;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-  white-space: normal;
-  text-align: center;
 }
 
 .the-world-seat-dock .the-world-focus-timer.is-campfire {
@@ -4297,30 +4240,6 @@ html[data-window-drag="true"] .the-world-root :is(
   from {
     opacity: 0;
     transform: translate(-50%, 10px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
-  }
-}
-
-/* ── Sprint 17: 동행 상태 배지 · 스카이 커맨드 · 포토 스튜디오 · 방사형 이모트 휠 ── */
-
-@keyframes the-world-s17-pop {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes the-world-s17-pill-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -8px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -6405,13 +6324,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink);
 }
 
-.the-world-campfire-banner .the-world-keycap {
-  background: var(--world-glass-keycap);
-  border-color: var(--world-glass-keycap-border);
-  box-shadow: var(--world-glass-keycap-shadow);
-  color: var(--world-hud-ink);
-}
-
 /* ── 원탁 회의 인월드 드로어 & 팝오버 진행 중 강조 ── */
 
 .the-world-roundtable-item.is-active {
@@ -7212,7 +7124,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root :is(
   .the-world-standup-dock,
   .the-world-standup-compact-bar,
-  .the-world-fishing-hud,
   .the-world-drawer
 ) .the-world-keycap {
   background: var(--world-glass-keycap);
@@ -8954,19 +8865,42 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
   .the-world-district-card,
-  .the-world-overview-banner,
-  .the-world-campfire-banner,
   .the-world-activity-seat-actions,
-  .the-world-quick-menu,
-  .the-world-sky-hover-card,
-  .the-world-sky-cmd-popover,
-  .the-world-fishing-hud,
-  .the-world-fish-catch-card,
-  .the-world-ring-combo-pill,
-  .the-world-ring-guide-arrow
+  .the-world-quick-menu
 ),
 .the-world-root.is-photo-mode :is(
   .the-world-drawer
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    visibility var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-empty-welcome,
+  .the-world-district-card,
+  .the-world-quick-menu,
+  .the-world-companion-pill
+) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-soft),
+    visibility var(--duration-fast) var(--ease-soft),
+    backdrop-filter 0s linear var(--duration-fast),
+    -webkit-backdrop-filter 0s linear var(--duration-fast);
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
+  .the-world-empty-welcome,
+  .the-world-district-card,
+  .the-world-activity-seat-actions,
+  .the-world-quick-menu,
+  .the-world-companion-pill
 ) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
