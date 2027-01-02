@@ -83,6 +83,8 @@ export interface CommandBoardStoreState {
   readonly open: boolean;
   readonly viewMode: CommandBoardViewMode;
   readonly selectedCommodores: ReadonlySet<string>;
+  /** 구성원이 0명인 태스크포스처럼 명시적으로 빈 사령관 범위를 열어 둔 상태. */
+  readonly emptyCommodoreScope: boolean;
   readonly onlyAttention: boolean;
   readonly onlyDue: boolean;
   readonly onlyOverdue: boolean;
@@ -96,6 +98,7 @@ export interface CommandBoardStoreState {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_BOARD_CONDITIONS = {
+  emptyCommodoreScope: false,
   onlyAttention: false,
   onlyDue: false,
   onlyOverdue: false,
@@ -240,6 +243,7 @@ interface CommandBoardBucket {
   moves: CommandBoardStoreState["moves"];
   open: boolean;
   selectedCommodores: ReadonlySet<string>;
+  emptyCommodoreScope: boolean;
   onlyAttention: boolean;
   onlyDue: boolean;
   onlyOverdue: boolean;
@@ -281,7 +285,7 @@ export function showSentGoal(sent: SentGoal, server: ServerStore | null): void {
   if (bucket.server !== getFleetLead()) return;
   updateBucket(bucket, { selectedCardId: null, resumeReview: null });
   setCommandBoardViewMode("unified");
-  openCommandBoard({ clearCommodoreFilter: bucket.selectedCommodores.size > 0 && !bucket.selectedCommodores.has(sent.commodoreId) });
+  openCommandBoard({ clearCommodoreFilter: bucket.emptyCommodoreScope || (bucket.selectedCommodores.size > 0 && !bucket.selectedCommodores.has(sent.commodoreId)) });
 }
 
 export function takeSentGoal(server: ServerStore | null): SentGoal | null {
@@ -297,6 +301,7 @@ interface CommandBoardBucketPatch {
   moves?: CommandBoardStoreState["moves"];
   open?: boolean;
   selectedCommodores?: ReadonlySet<string>;
+  emptyCommodoreScope?: boolean;
   onlyAttention?: boolean;
   onlyDue?: boolean;
   onlyOverdue?: boolean;
@@ -318,6 +323,7 @@ function makeSnapshot(
     open: bucket.open,
     viewMode: bucket.unifiedOnEntry ? "unified" : deviceViewMode,
     selectedCommodores: bucket.selectedCommodores,
+    emptyCommodoreScope: bucket.emptyCommodoreScope,
     onlyAttention: bucket.onlyAttention,
     onlyDue: bucket.onlyDue,
     onlyOverdue: bucket.onlyOverdue,
@@ -369,6 +375,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.moves = new Map();
   bucket.open = false;
   bucket.selectedCommodores = EMPTY_SET;
+  bucket.emptyCommodoreScope = false;
   bucket.onlyAttention = false;
   bucket.onlyDue = false;
   bucket.onlyOverdue = false;
@@ -427,6 +434,7 @@ function updateBucket(
   }
   if (patch.resumeReview !== undefined) bucket.resumeReview = patch.resumeReview;
   if (patch.selectedCommodores !== undefined) bucket.selectedCommodores = patch.selectedCommodores;
+  if (patch.emptyCommodoreScope !== undefined) bucket.emptyCommodoreScope = patch.emptyCommodoreScope;
   if (patch.onlyAttention !== undefined) bucket.onlyAttention = patch.onlyAttention;
   if (patch.onlyDue !== undefined) bucket.onlyDue = patch.onlyDue;
   if (patch.onlyOverdue !== undefined) bucket.onlyOverdue = patch.onlyOverdue;
@@ -539,12 +547,11 @@ export function openCommandBoard(
     if (!showing) bucket.direct = direct;
     flowWindow?.show();
   }
-  const narrowedIds = options?.commodoreIds !== undefined
-    ? options.commodoreIds.filter((id) => id.length > 0)
-    : options?.commodoreId
-      ? [options.commodoreId]
-      : null;
-  if (narrowedIds && narrowedIds.length > 0) {
+  const hasExplicitScope = options?.commodoreIds !== undefined || Boolean(options?.commodoreId);
+  if (hasExplicitScope) {
+    const narrowedIds = options?.commodoreIds !== undefined
+      ? options.commodoreIds.filter((id) => id.length > 0)
+      : [options!.commodoreId!];
     // 사령관·태스크포스 단추에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
     bucket.unifiedOnEntry = true;
     settleNarrowed(bucket);
@@ -552,8 +559,9 @@ export function openCommandBoard(
     const searchQuery = options?.searchQuery?.trim() ?? "";
     updateBucket(bucket, {
       open: true,
-      selectedCommodores: new Set(narrowedIds),
+      selectedCommodores: narrowedIds.length > 0 ? new Set(narrowedIds) : EMPTY_SET,
       ...EMPTY_BOARD_CONDITIONS,
+      emptyCommodoreScope: narrowedIds.length === 0,
       searchQuery,
       searchOpen: !!searchQuery,
       selectedCardId: null,
@@ -571,7 +579,7 @@ export function openCommandBoard(
   }
   if (options?.clearCommodoreFilter) {
     bucket.unifiedOnEntry = false;
-    updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, resumeReview: null });
+    updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, emptyCommodoreScope: false, resumeReview: null });
     return true;
   }
   if (!bucket.open) {
@@ -585,10 +593,10 @@ export function openCommandBoard(
 type BoardConditions = Pick<CommandBoardStoreState, "selectedCommodores" | keyof typeof EMPTY_BOARD_CONDITIONS>;
 
 const hasBoardConditions = (bucket: BoardConditions): boolean =>
-  bucket.selectedCommodores.size > 0 || bucket.onlyAttention || bucket.onlyDue || bucket.onlyOverdue || bucket.searchQuery !== "" || bucket.searchOpen;
+  bucket.selectedCommodores.size > 0 || bucket.emptyCommodoreScope || bucket.onlyAttention || bucket.onlyDue || bucket.onlyOverdue || bucket.searchQuery !== "" || bucket.searchOpen;
 
-const pickBoardConditions = ({ selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen }: BoardConditions): BoardConditions =>
-  ({ selectedCommodores, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen });
+const pickBoardConditions = ({ selectedCommodores, emptyCommodoreScope, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen }: BoardConditions): BoardConditions =>
+  ({ selectedCommodores, emptyCommodoreScope, onlyAttention, onlyDue, onlyOverdue, searchQuery, searchOpen });
 
 /** 한 사령관만 보던 조건을 걷는다. 그 사이 사람이 조건을 바꿨으면 사람이 고른 것으로 남긴다. */
 function settleNarrowed(bucket: CommandBoardBucket): void {
@@ -710,7 +718,7 @@ export function toggleCommandBoardCommodoreFilter(
   const next = new Set(bucket.selectedCommodores);
   if (next.has(commodoreId)) next.delete(commodoreId);
   else next.add(commodoreId);
-  updateBucket(bucket, { selectedCommodores: next });
+  updateBucket(bucket, { selectedCommodores: next, emptyCommodoreScope: false });
 }
 
 export function setCommandBoardOnlyAttention(onlyAttention: boolean, targetServer?: ServerStore | null): void {
@@ -735,6 +743,7 @@ export function clearCommandBoardFilters(targetServer?: ServerStore | null): voi
   const bucket = resolveBucket(targetServer);
   if (
     bucket.selectedCommodores.size === 0
+    && !bucket.emptyCommodoreScope
     && !bucket.onlyAttention
     && !bucket.onlyDue
     && !bucket.onlyOverdue

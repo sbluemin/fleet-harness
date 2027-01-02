@@ -1058,9 +1058,11 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   }, [asksByCard, board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query]);
 
   const allFiltered = useMemo(() => allFilteredItems.filter((item) => !item.objective.archived), [allFilteredItems]);
-  const matchingItems = useMemo(() => store.selectedCommodores.size
-    ? allFilteredItems.filter((item) => store.selectedCommodores.has(item.commodoreId))
-    : allFilteredItems, [allFilteredItems, store.selectedCommodores]);
+  const matchingItems = useMemo(() => store.emptyCommodoreScope
+    ? []
+    : store.selectedCommodores.size
+      ? allFilteredItems.filter((item) => store.selectedCommodores.has(item.commodoreId))
+      : allFilteredItems, [allFilteredItems, store.emptyCommodoreScope, store.selectedCommodores]);
   const visibleItems = useMemo(() => matchingItems === allFilteredItems
     ? allFiltered
     : matchingItems.filter((item) => !item.objective.archived), [allFiltered, allFilteredItems, matchingItems]);
@@ -1073,18 +1075,19 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   const triageAsks = useMemo(
     () => selectTriageOpenAsks(boardOpenAsks, {
       selectedCommodores: store.selectedCommodores,
+      emptyCommodoreScope: store.emptyCommodoreScope,
       searchQuery,
       onlyDue,
       onlyOverdue,
     }),
-    [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores],
+    [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.emptyCommodoreScope, store.selectedCommodores],
   );
   const allFilteredTriageItems = useMemo(() => matchingItems === allFilteredItems
     ? triageItems
     : selectTriageItems(allFilteredItems), [allFilteredItems, matchingItems, triageItems]);
-  const allFilteredTriageAsks = useMemo(() => store.selectedCommodores.size
+  const allFilteredTriageAsks = useMemo(() => (store.emptyCommodoreScope || store.selectedCommodores.size > 0)
     ? selectTriageOpenAsks(boardOpenAsks, { searchQuery, onlyDue, onlyOverdue })
-    : triageAsks, [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores, triageAsks]);
+    : triageAsks, [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.emptyCommodoreScope, store.selectedCommodores, triageAsks]);
   const personItems = useMemo(() => triageItems.filter((item) => board.personObjectiveIds.has(item.id)), [board.personObjectiveIds, triageItems]);
   const commodoreItems = useMemo(() => triageItems.filter((item) => !board.personObjectiveIds.has(item.id)), [board.personObjectiveIds, triageItems]);
   const personTotal = triageAsks.length + personItems.length;
@@ -1110,10 +1113,12 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     [triageAsks],
   );
   const packetCommodoreIds = useMemo(
-    () => board.commodores
-      .filter((comm) => store.selectedCommodores.size === 0 || store.selectedCommodores.has(comm.id))
-      .map((comm) => comm.id),
-    [board.commodores, store.selectedCommodores],
+    () => store.emptyCommodoreScope
+      ? []
+      : board.commodores
+        .filter((comm) => store.selectedCommodores.size === 0 || store.selectedCommodores.has(comm.id))
+        .map((comm) => comm.id),
+    [board.commodores, store.emptyCommodoreScope, store.selectedCommodores],
   );
   const packetFilterKey = useMemo(
     // 머신이 끊겨 빠진 항목은 처리한 것으로 세지 않는다.
@@ -1148,6 +1153,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   const headerCount = inTriage ? filteredTriageTotal : visibleItems.length;
 
   const activeFilterCount = store.selectedCommodores.size
+    + (store.emptyCommodoreScope ? 1 : 0)
     + (onlyAttention ? 1 : 0)
     + (onlyDue ? 1 : 0)
     + (onlyOverdue ? 1 : 0)
@@ -1185,7 +1191,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   const noMatches = !inTriage && listedCount > 0 && isFiltered && visibleItems.length === 0;
   const scrollReady = hasCommodores && !noMatches && (store.viewMode !== "unified" || listedCount > 0);
   const scrollFilters = {
-    key: JSON.stringify([[...store.selectedCommodores].sort(), query, onlyAttention, onlyDue, onlyOverdue]),
+    key: JSON.stringify([[...store.selectedCommodores].sort(), store.emptyCommodoreScope, query, onlyAttention, onlyDue, onlyOverdue]),
     count: activeFilterCount,
   };
   const scrollSignature = visibleItems.length + collapsedLanes.size * 1000;
@@ -2256,9 +2262,11 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
 
                     <div className="command-board-lanes">
                       {(() => {
-                        const activeComms = board.commodores.filter(
-                          (comm) => store.selectedCommodores.size === 0 || store.selectedCommodores.has(comm.id),
-                        );
+                        const activeComms = store.emptyCommodoreScope
+                          ? []
+                          : board.commodores.filter(
+                            (comm) => store.selectedCommodores.size === 0 || store.selectedCommodores.has(comm.id),
+                          );
                         const populated = activeComms.filter((comm) => visibleItems.some((item) => item.commodoreId === comm.id));
                         const empty = activeComms.filter((comm) => !comm.off && !visibleItems.some((item) => item.commodoreId === comm.id));
                         return (
