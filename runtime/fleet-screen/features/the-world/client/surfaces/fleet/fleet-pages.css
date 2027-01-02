@@ -14,8 +14,8 @@
 
 /* 줄의 「더 보기」와 제목 줄의 「거르기」. 떠 있는 층에 서지만 창 밖으로 나가지 않는다. */
 .twk-page-menu { position: fixed; width: 236px; padding: 6px; }
-.twk .twk-page-menu .twk-row { min-height: 34px; padding: 4px 8px; font-weight: var(--weight-bold); }
-.twk .twk-page-menu .twk-row:focus-visible { background: var(--twk-wash); }
+.twk.twk-page-menu .twk-row { min-height: 34px; padding: 4px 8px; font-weight: var(--weight-bold); }
+.twk.twk-page-menu .twk-row:focus-visible { background: var(--twk-wash); }
 .twk-page-menu .twk-cap { padding-top: 8px; }
 .twk-page-check { display: grid; flex: none; place-items: center; width: 16px; color: var(--twk-done); }
 
