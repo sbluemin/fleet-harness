@@ -6,6 +6,7 @@ import { writeAtomicSync } from "@fleet-console/infra";
 import type { FleetChromeResult } from "@fleet-console/protocol/desktop";
 import { isTunnelPort, parseHomeUseReport, type HomeTunnel, type HomeUseReport } from "@fleet-console/protocol/desktop/home-use";
 
+import { runWithTabReuse } from "./chrome-tab-reuse.js";
 import { BrowserPolicyError } from "./service.js";
 import { remoteBrowserCopy, SSH_DEV_SERVER, type RemoteBrowserServer, type RemoteMachine, type RemoteNote } from "./remote-copy.js";
 
@@ -92,6 +93,7 @@ export async function openDevServer(raw: string, machine: RemoteMachine | null, 
 }
 
 type ChromeInput = Record<string, unknown>;
+type ChromeRun = (action: string, input: ChromeInput) => Promise<FleetChromeResult>;
 interface ChromeStep { readonly name: string; readonly input: ChromeInput }
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
@@ -128,35 +130,62 @@ export async function openDevServers(machine: RemoteMachine | null, action: stri
   };
 }
 
+/** A batch would continue a tab whose page may be from before the tunnel. */
+export const STALE_TUNNEL_TAB: Required<RemoteNote> & { readonly error: string } = {
+  error: "tunnel_tab_stale",
+  agentInstruction: "A tab at this address may still show the home server. No batch action ran. Open the remote URL in a new tab with tabs_create, or navigate there outside browser_batch, before acting.",
+  message: {
+    en: "A tab already open at this address may still show the home machine's server, so nothing was done in it.",
+    ko: "이 주소로 이미 열린 탭이 홈 머신의 서버를 보여 주고 있을 수 있어 아무 작업도 하지 않았습니다.",
+  },
+};
+
 /**
  * Chrome continues a tab that is already at an address instead of loading it again. A tab from before the tunnel still
- * shows the home computer's own server there, so it is loaded again once before it is used. Chrome keeps its tabs when
- * this Console restarts, and this forgets them, so they are then loaded once more.
+ * shows the home computer's own server there. Navigating such a tab loads it again, and no other tab is touched: what a
+ * person typed in one stays, and the selection stays where it is. Tabs are forgotten when this Console restarts.
  */
 export function createTunnelTabs() {
   /** Tabs known to show this machine's server, by origin. */
   const loaded = new Map<string, Set<string>>();
-  return async (tunnelled: readonly { readonly url: string; readonly fresh: boolean }[], run: (action: string, input: Record<string, unknown>) => Promise<FleetChromeResult>): Promise<FleetChromeResult | null> => {
-    if (tunnelled.length === 0) return null;
+  const trust = (url: string, id: unknown): void => {
+    if (typeof id !== "string") return;
+    const { origin } = new URL(url);
+    loaded.set(origin, (loaded.get(origin) ?? new Set()).add(id));
+  };
+  return async (run: ChromeRun, action: string, input: ChromeInput, tunnelled: readonly { readonly url: string; readonly fresh: boolean }[]): Promise<FleetChromeResult> => {
     for (const { url, fresh } of tunnelled) if (fresh) loaded.delete(new URL(url).origin);
-    const listing = await run("tabs_context", {});
-    if (listing.error) return listing;
-    const tabs = record(listing.value)?.tabs;
-    for (const entry of Array.isArray(tabs) ? tabs : []) {
-      const tab = record(entry);
-      const href = typeof tab?.url === "string" ? URL.parse(tab.url)?.href : undefined;
-      if (typeof tab?.id !== "string" || !href || !tunnelled.some(({ url }) => url === href)) continue;
-      const { origin } = new URL(href);
-      const known = loaded.get(origin) ?? new Set<string>();
-      loaded.set(origin, known);
-      if (known.has(tab.id)) continue;
-      // Someone else works in it, so this call will not continue it either.
-      if (tab.busy === true) continue;
-      const again = await run("navigate", { tabId: tab.id, url: "reload" });
-      if (again.error) return again;
-      known.add(tab.id);
+    const batch = action === "browser_batch";
+    const steps = batch ? input.actions as readonly ChromeStep[] : [{ name: action, input }];
+    const leadsHere = (url: unknown): url is string => tunnelled.some((entry) => entry.url === url);
+    const navigates = steps.filter((step) => step.name === "navigate" && leadsHere(step.input.url));
+    let target: unknown = null;
+    if (navigates.length > 0) {
+      const listing = await run("tabs_context", {});
+      if (listing.error) return listing;
+      const { tabs, currentTabId } = record(listing.value) ?? {};
+      target = input.tabId ?? currentTabId ?? null;
+      const stale = new Set((Array.isArray(tabs) ? tabs : []).map(record).filter((tab) => {
+        const url = typeof tab?.url === "string" ? URL.parse(tab.url) : null;
+        return url && navigates.some((step) => step.input.url === url.href) && !loaded.get(url.origin)?.has(String(tab!.id));
+      }).map((tab) => tab!.id));
+      if (batch && stale.size > 0) return { error: STALE_TUNNEL_TAB.error };
+      if (stale.has(target) || (target === null && stale.size > 0)) {
+        const { url, tabId: _tab, ...rest } = input;
+        const result = target === null ? await run("tabs_create", { url, ...rest }) : await run("navigate", { tabId: target, url: "reload", ...rest });
+        if (!result.error) trust(url as string, target ?? record(result.value)?.tabId);
+        return result;
+      }
     }
-    return null;
+    const result = await runWithTabReuse(run, action, input);
+    if (result.error) return result;
+    if (!batch) { if (leadsHere(input.url)) trust(input.url, record(result.value)?.tabId ?? target); return result; }
+    const results = record(result.value)?.results;
+    for (const [index, entry] of (Array.isArray(results) ? results : []).entries()) {
+      const url = steps[index]?.input.url;
+      if (leadsHere(url)) trust(url, record(record(entry)?.value)?.tabId);
+    }
+    return result;
   };
 }
 

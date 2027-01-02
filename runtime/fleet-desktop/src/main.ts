@@ -865,11 +865,19 @@ async function boot(): Promise<void> {
   /** 머신마다 그 Core가 마지막으로 받아들인 말. Core가 다시 켜지면 토큰이 달라져 다시 말한다. */
   const homeUseTold = new Map<string, string>();
   /** 지금 설정을 그 Core가 받아들였는가. 아니면 브라우저도 크롬도 열지 않는다. Core가 옛 설정으로 이 컴퓨터의 localhost를 열 수 있다. */
+  const homeUseReport = ({ key }: ManagedBrowserConnection): HomeUseReport => {
+    const ssh = isSshConnectionKey(key);
+    const use = homeUseOf(key);
+    return { ...use, tunnel: ssh && tunnels(use), via: ssh ? "ssh" : "wsl", home: browserHostLabel() || null, machine: ownScreenMachineLabelHook?.(key)?.slice(0, 200) || null };
+  };
+  const homeUseWords = (connection: ManagedBrowserConnection, body: string): string => `${connection.origin} ${connection.token} ${body}`;
+  /** 다른 머신의 답을 기다리는 사이에 사람이 바꿨으면 그 전에 받아들인 것은 지금 설정이 아니다. 그래서 여는 순간에 다시 본다. */
+  const knowsHomeUse = (connection: ManagedBrowserConnection): boolean =>
+    connection.key === HOME_CONNECTION_KEY || homeUseTold.get(connection.key) === homeUseWords(connection, JSON.stringify(homeUseReport(connection)));
   const tellHomeUse = async (connection: ManagedBrowserConnection): Promise<boolean> => {
-    const ssh = isSshConnectionKey(connection.key);
-    const use = homeUseOf(connection.key);
-    const body = JSON.stringify({ ...use, tunnel: ssh && tunnels(use), via: ssh ? "ssh" : "wsl", home: browserHostLabel() || null, machine: ownScreenMachineLabelHook?.(connection.key)?.slice(0, 200) || null } satisfies HomeUseReport);
-    const told = `${connection.origin} ${connection.token} ${body}`;
+    const report = homeUseReport(connection);
+    const body = JSON.stringify(report);
+    const told = homeUseWords(connection, body);
     if (homeUseTold.get(connection.key) === told) return true;
     homeUseTold.delete(connection.key);
     try {
@@ -877,8 +885,8 @@ async function boot(): Promise<void> {
         method: "PUT", headers: { ...browserJsonHeaders(connection.origin), ...managedBrowserHeaders(connection) }, body, signal: AbortSignal.timeout(5_000),
       });
       await releaseFetchBody(response);
-      // 이 말을 모르는 옛 Core는 404로 답한다. 같은 Core에 되풀이하지 않는다.
-      if (response.ok || response.status === 404) { homeUseTold.set(connection.key, told); return true; }
+      // 이 말을 모르는 옛 Core는 404로 답한다. 그 Core는 터널도 몰라 이 컴퓨터의 localhost를 열므로, 터널을 켰으면 업데이트할 때까지 열지 않는다.
+      if (response.ok || (response.status === 404 && !report.tunnel)) { homeUseTold.set(connection.key, told); return knowsHomeUse(connection); }
       logger.error(`home use not accepted key=${connection.key} status=${response.status}`);
     } catch (error) {
       logger.info(`home use not told key=${connection.key}: ${describeError(error)}`);
@@ -967,10 +975,9 @@ async function boot(): Promise<void> {
     // Computer Use acts on this computer itself. A Console on another computer does not get it.
     computerUseHost?.sync(next.filter(({ key }) => !isSshConnectionKey(key)));
     machinesNow = next.filter(({ key }) => key !== HOME_CONNECTION_KEY);
-    const told = new Set<string>([HOME_CONNECTION_KEY]);
-    await Promise.all(machinesNow.map(async (connection) => { if (await tellHomeUse(connection)) told.add(connection.key); }));
+    await Promise.all(machinesNow.map(tellHomeUse));
     if (!alive()) return;
-    const mayUse = (kind: "browser" | "chrome") => ({ key }: ManagedBrowserConnection): boolean => told.has(key) && homeUseOf(key)[kind];
+    const mayUse = (kind: "browser" | "chrome") => (connection: ManagedBrowserConnection): boolean => knowsHomeUse(connection) && homeUseOf(connection.key)[kind];
     for (const { address, connectionKey, homeUse } of sshConsoles.machines()) if (!tunnels(homeUse) || !connectionOf(connectionKey)) sshHost.closePorts(address);
     chromeConnection?.sync(next.filter(mayUse("chrome")));
     await followHomeStorage(connectionOf(HOME_CONNECTION_KEY));

@@ -30,7 +30,7 @@ import {
 } from "./mcp.js";
 import type { ChromePreviewContext } from "./chrome-preview.js";
 import { createChromeSharedGroup } from "./chrome-shared-group.js";
-import { createTunnelTabs, openDevServers, remoteInstructions, remoteRefusal, remoteRefusalResult, TunnelFailedError, tunnelRefusal } from "./home-use.js";
+import { createTunnelTabs, openDevServers, remoteInstructions, remoteRefusal, remoteRefusalResult, STALE_TUNNEL_TAB, TunnelFailedError, tunnelRefusal } from "./home-use.js";
 import { runWithTabReuse } from "./chrome-tab-reuse.js";
 import type { BrowserCondition } from "./semantic.js";
 
@@ -692,7 +692,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const pluginConnections = new Map<string, BrowserPluginConnection>();
   const activeCalls = new Map<AbortController, ChromeCaller>();
   const sharedGroup = createChromeSharedGroup();
-  const settleTunnelTabs = createTunnelTabs();
+  const runOverTunnel = createTunnelTabs();
   // Claims are per Console, so the group is too. As the tabs' owner, it also keeps them out of an Objective's cleanup.
   const sharedKey = () => `fleet:shared:${deps.consoleId()}`;
   const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
@@ -823,7 +823,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         if (reply.recordingPreserved === true) preserved = true;
         return reply;
       };
-      const result = await settleTunnelTabs(opened.tunnelled, run) ?? await runWithTabReuse(run, spec.id, opened.input);
+      const result = opened.tunnelled.length > 0 ? await runOverTunnel(run, spec.id, opened.input, opened.tunnelled) : await runWithTabReuse(run, spec.id, opened.input);
       if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);
       if (call.signal.aborted || signal?.aborted) {
         return {
@@ -834,6 +834,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const notice = language() === "ko"
         ? "이전 탭의 녹화를 전환 직전까지 보존했습니다. 녹화 종료 후 2분 안에 stop으로 파일을 받으세요. 돌아가도 녹화가 재개되지 않습니다."
         : "Recording of the previous tab was preserved up to this switch. Call stop within two minutes of capture ending to save it. Returning will not resume recording.";
+      if (result.error === STALE_TUNNEL_TAB.error) return remoteRefusalResult(STALE_TUNNEL_TAB, language());
       if (result.error) {
         const refusal = refusalForError(result.error);
         if (refusal) {

@@ -40,22 +40,49 @@ describe("browsers of the home computer, used from another machine", () => {
     expect(unused).not.toHaveBeenCalled();
   });
 
-  it("loads a tab from before the tunnel again, once, before Chrome may continue it", async () => {
-    const ran: string[] = [];
-    const run = async (action: string, input: Record<string, unknown>) => {
-      if (action === "tabs_context") return { value: { tabs: [{ id: "old", url: "http://localhost:3000/", busy: false }, { id: "other", url: "https://example.com/", busy: false }] } };
-      ran.push(`${action} ${String(input.tabId)} ${String(input.url)}`);
-      return { value: {} };
-    };
-    const settle = createTunnelTabs();
+  it("loads again only the tab it is told to use when that may still show the home computer's server", async () => {
     const url = "http://localhost:3000/";
-    await expect(settle([{ url, fresh: true }], run)).resolves.toBeNull();
-    await expect(settle([{ url, fresh: false }], run)).resolves.toBeNull();
-    expect(ran).toEqual(["navigate old reload"]);
-    await settle([{ url, fresh: true }], run);
-    expect(ran).toHaveLength(2);
-    // A page that cannot be loaded again is not handed on as this machine's.
-    await expect(createTunnelTabs()([{ url, fresh: false }], async (action, input) => action === "navigate" ? { error: "tab_closed" } : run(action, input))).resolves.toEqual({ error: "tab_closed" });
+    /** Chrome as the extension runs it: a tab already at an address is continued, and working in a tab selects it. */
+    const chrome = (selected: string | null) => {
+      const tabs = [{ id: "old", url, busy: false, groupTitle: "g" }, { id: "form", url: "https://example.com/", busy: false, groupTitle: "g" }];
+      let current = selected;
+      const ran: string[] = [];
+      const run = async (action: string, input: Record<string, unknown>): Promise<{ value?: unknown; error?: string }> => {
+        if (action === "tabs_context") return { value: { tabs: [...tabs], currentTabId: current, activeGroup: "g" } };
+        if (action === "browser_batch") {
+          const results = [];
+          for (const step of input.actions as { name: string; input: Record<string, unknown> }[]) results.push({ name: step.name, value: (await run(step.name, step.input)).value });
+          return { value: { results } };
+        }
+        ran.push(`${action} ${String(input.tabId ?? current)} ${String(input.url ?? "")}`.trim());
+        if (action === "tabs_create") { current = `new${tabs.length}`; tabs.push({ id: current, url: String(input.url), busy: false, groupTitle: "g" }); return { value: { tabId: current } }; }
+        current = String(input.tabId ?? current);
+        return { value: { tabId: current, url: tabs.find(({ id }) => id === current)?.url } };
+      };
+      return { ran, run, over: createTunnelTabs() };
+    };
+    const open = [{ url, fresh: true }], known = [{ url, fresh: false }];
+
+    const same = chrome("old");
+    await same.over(same.run, "navigate", { url }, open);
+    expect(same.ran).toEqual(["navigate old reload"]);
+    await same.over(same.run, "navigate", { url }, known);
+    expect(same.ran.slice(1).some((line) => line.includes("reload"))).toBe(false);
+    await same.over(same.run, "navigate", { url }, open);
+    expect(same.ran.at(-1)).toBe("navigate old reload");
+
+    // Nothing is selected: the old tab keeps what it shows, and the address opens beside it.
+    const none = chrome(null);
+    await none.over(none.run, "navigate", { url }, open);
+    expect(none.ran).toEqual([`tabs_create null ${url}`]);
+
+    // A later step must not change where an earlier one types.
+    const typing = chrome("form");
+    await typing.over(typing.run, "browser_batch", { actions: [{ name: "form_input", input: {} }, { name: "tabs_create", input: { url } }] }, open);
+    expect(typing.ran).toEqual(["form_input form", `tabs_create form ${url}`]);
+    const batch = chrome("form");
+    await expect(batch.over(batch.run, "browser_batch", { actions: [{ name: "form_input", input: {} }, { name: "navigate", input: { url, tabId: "old" } }] }, open)).resolves.toEqual({ error: "tunnel_tab_stale" });
+    expect(batch.ran).toEqual([]);
   });
 
   it("settles every address of a batch before it runs, and explains each step in its own answer", async () => {
