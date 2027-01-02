@@ -46,7 +46,7 @@ export class FaunaBatch {
   private readonly flock: SheepFlock;
   private readonly hills: HillsideFauna;
   private readonly deer: DeerHerd;
-  private repack = true;
+  private changed = false;
 
   constructor(ctx: SceneContext, capacity: number, sheepLimit: number) {
     const shadows = new InstancedMesh(new PlaneGeometry().rotateX(-Math.PI / 2), ctx.materials.contactShadowMat, capacity);
@@ -73,7 +73,7 @@ export class FaunaBatch {
   }
 
   begin(repack = true): void {
-    this.repack = repack;
+    this.changed = false;
     this.bounds.makeEmpty();
     this.flock.begin();
     this.hills.begin(repack);
@@ -87,23 +87,25 @@ export class FaunaBatch {
     this.deer.end();
     const mesh = this.shadows;
     mesh.visible = mesh.count > 0;
-    if (!mesh.visible) return;
+    if (!mesh.visible || !this.changed) return;
     const matrix = mesh.instanceMatrix;
     matrix.clearUpdateRanges();
     matrix.addUpdateRange(0, mesh.count * 16);
     matrix.needsUpdate = true;
   }
 
-  draw(a: Animal, rest: boolean): void {
+  draw(a: Animal, rest: boolean, reuse: boolean): void {
     this.animalBounds.center.set(a.x, a.y + 1, a.z);
     this.animalBounds.radius = 2.6;
     this.bounds.union(this.animalBounds);
-    if (a.species === "deer") this.deer.draw(a, rest);
-    else if (a.species === "sheep") this.flock.draw(a, rest, !this.repack);
-    else this.hills.draw(a, rest);
+    if (a.species === "deer") {
+      if (!reuse) this.deer.draw(a, rest);
+    } else if (a.species === "sheep") this.flock.draw(a, rest, reuse);
+    else this.hills.draw(a, rest, reuse);
 
     const slot = this.shadows.count++;
-    if (rest && !this.repack) return;
+    if (reuse) return;
+    this.changed = true;
     const width = a.species === "rabbit" ? .78 : a.species === "lizard" ? .72 : 1.44;
     this.point.set(a.x, a.y + .035, a.z);
     this.size.set(width * a.scale, 1, width * 1.55 * a.scale);

@@ -11,6 +11,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  Vector3,
 } from "three";
 
 import { brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
@@ -333,6 +334,16 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
   }
 }
 
+// 동선이 통째로 카메라 뒤에 있으면 관절·지형 계산도 건너뛴다. 다시 보일 때는
+// 누적 시간이 아닌 월드 시각으로 위치를 구하므로 중간 자세를 따라잡을 필요가 없다.
+const cameraBack = new Vector3();
+function behindCamera(frame: SceneFrame, x: number, y: number, z: number, radius: number): boolean {
+  const { cameraPos, cameraQuat } = frame;
+  if (!cameraPos || !cameraQuat) return false;
+  const back = cameraBack.set(0, 0, 1).applyQuaternion(cameraQuat);
+  return (x - cameraPos.x) * back.x + (y - cameraPos.y) * back.y + (z - cameraPos.z) * back.z > radius;
+}
+
 /** 나비 떼와 비단잉어를 갱신한다. */
 export function updateButterfliesAndKoi(ctx: SceneContext, frame: SceneFrame): void {
   const { animEuler, animFinalMat, animMat, animPos, animQuat, animScale } = ctx.core;
@@ -349,11 +360,15 @@ export function updateButterfliesAndKoi(ctx: SceneContext, frame: SceneFrame): v
     && ctx.core.currentWeather !== "rain"
     && ctx.core.currentWeather !== "snow"
     && nightFactor <= 0.45
-    && butterflyLayers.length > 0;
+    && butterflyLayers.length > 0
+    && !(behindCamera(frame, 0, 2, 0, 65)
+      && behindCamera(frame, PLAZA_LAYOUT.well.x, 2, PLAZA_LAYOUT.well.z, 10));
   ecosystemButterflyGroup.visible = butterfliesVisible;
   if (butterfliesVisible) {
     for (let i = 0; i < butterflySeeds.length; i += 1) {
       const b = butterflySeeds[i]!;
+      // 해군기지 우물의 한 마리만 앞에 있고 초원 무리는 등진 경우도 있다.
+      if (behindCamera(frame, b.anchorX, 2, b.anchorZ, 10)) continue;
       const t = elapsed * b.speed + b.phase;
       const bx = b.anchorX + Math.sin(t) * b.radiusX;
       const bz = b.anchorZ + Math.sin(t * 2.0 + 0.4) * b.radiusZ * 0.55;
@@ -383,7 +398,7 @@ export function updateButterfliesAndKoi(ctx: SceneContext, frame: SceneFrame): v
   }
 
   // 살아있는 생태계 2: 시냇물 비단잉어 (고고도 비행 시 숨겨 GPU 부하 절감)
-  const koiVisible = koiLayers.length > 0 && flightAlt < 12.0;
+  const koiVisible = koiLayers.length > 0 && flightAlt < 12.0 && !behindCamera(frame, 0, 0, 14, 86);
   ecosystemKoiGroup.visible = koiVisible;
   if (koiVisible) {
     for (let i = 0; i < koiSeeds.length; i += 1) {
@@ -425,8 +440,9 @@ export function updateDuckFamily(ctx: SceneContext, frame: SceneFrame): void {
   const isRiverFrozen = ctx.core.snowStrength > 0.5;
   if (ctx.water.lilypadGroup) ctx.water.lilypadGroup.visible = !isRiverFrozen;
   if (ctx.water.iceHoleGroup) ctx.water.iceHoleGroup.visible = isRiverFrozen;
-  duckFamilyGroup.visible = !isRiverFrozen;
-  if (!isRiverFrozen) {
+  // 오리는 그림자를 드리우므로 가까운 물가는 시야 뒤에서도 갱신한다.
+  duckFamilyGroup.visible = !isRiverFrozen && !behindCamera(frame, 0, 0, 14, 85);
+  if (duckFamilyGroup.visible) {
     const duckT = elapsed * 0.135;
     const duckLeadX = -1.5 + Math.sin(duckT) * 7.2;
     const duckVelSign = Math.cos(duckT) >= 0 ? 1 : -1;
@@ -461,8 +477,8 @@ export function updateSkyBirds(ctx: SceneContext, frame: SceneFrame): void {
   const { elapsed, isEcoQuality } = frame;
 
   // 살아있는 생태계 4: 하늘 지브리 하얀 철새 떼 8마리 (eco 모드에서는 숨김)
-  skyBirdsGroup.visible = !isEcoQuality;
-  if (!isEcoQuality) {
+  skyBirdsGroup.visible = !isEcoQuality && !behindCamera(frame, 0, 28, 0, 100);
+  if (skyBirdsGroup.visible) {
   for (let i = 0; i < skyBirds.length; i += 1) {
     const b = skyBirds[i]!;
     const bt = elapsed - b.timeLag;

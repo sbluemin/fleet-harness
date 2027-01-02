@@ -27,6 +27,7 @@ interface Resident extends Animal {
   gesture: "idle" | "lie" | "shake" | "greet";
   partner: Resident | null;
   attentive: boolean;
+  lastPose: number;
 }
 
 export interface FaunaState {
@@ -124,7 +125,7 @@ function placeGroup(ctx: SceneContext, pass: WorldRebuildPass, species: Species,
       species, variant, coat: (hash2(cx, cz) + index * .618) % 1, fold: 0, shake: 0, greet: 0, scale: 0.91 + hash2(z, x) * 0.19,
       x, z, y: 0, homeX: x, homeZ: z, yaw: seed * TAU, tilt: new Quaternion(),
       time: seed * 16, graze: 0, stride: 0, turn: 0, moving: false, visible: false, frozen: false,
-      gesture, partner: null, attentive: false,
+      gesture, partner: null, attentive: false, lastPose: -Infinity,
       duration, remaining: gesture === "idle" ? 0.6 + hash2(x, cz) * 3.4 : duration,
       grazing: gesture === "idle" && seed < 0.65,
     };
@@ -389,7 +390,12 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
   for (let i = 0; i < animals.length; i++) {
     const a = animals[i]!;
     if (!a.visible) continue;
-    batch.draw(a, a.frozen);
+    // 이동과 상호작용은 매번 처리한다. 먼 동물의 뼈와 그림자만 초당 24번으로 제한한다.
+    const distant = camera && (a.x - camera.x) ** 2 + (a.z - camera.z) ** 2 > 28 ** 2;
+    const reuse = !repack && (a.frozen || (!!distant && a !== friend && !a.attentive
+      && frame.elapsed >= a.lastPose && frame.elapsed - a.lastPose < 1 / 24));
+    batch.draw(a, a.frozen, reuse);
+    if (!reuse) a.lastPose = frame.elapsed;
   }
   batch.end();
 }

@@ -85,7 +85,7 @@ export class HillsideFauna {
     for (const pack of this.packs.values()) pack.count = 0;
   }
 
-  draw(a: Animal, rest: boolean): void {
+  draw(a: Animal, rest: boolean, reuse = false): void {
     const pack = this.packs.get(a.species);
     if (!pack) {
       this.waiting.set(a, rest);
@@ -97,7 +97,7 @@ export class HillsideFauna {
     if (this.repack) {
       if (!body.root.parent) this.ctx.core.root.add(body.root);
       body.mesh.material = this.coats[Math.min(3, Math.floor(a.coat * 4))]!;
-    } else if (rest) return;
+    } else if (reuse) return;
     this.pose(body, a, rest);
   }
 
