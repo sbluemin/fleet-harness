@@ -173,7 +173,7 @@
 }
 
 /* ── 색 ── */
-.the-world-root .the-world-drawer {
+.the-world-root :is(.the-world-drawer, .twk-feed) {
   --canvas-abyss: var(--twk-solid);
   --text-primary: var(--twk-ink);
   --text-secondary: var(--twk-ink2);
@@ -217,7 +217,7 @@
   --context-rail-accent: var(--twk-work);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-drawer {
+.the-world-root[data-sky-phase="day"] :is(.the-world-drawer, .twk-feed) {
   color-scheme: light;
   --surface-panel: var(--world-day-kit-bubble-face);
   --surface-panel-raised: var(--world-day-kit-bubble-face);
@@ -259,7 +259,7 @@
   --admiral-composer-line-lit: var(--admiral-line-day-lit);
 }
 
-.the-world-root[data-sky-phase="sunset"] .the-world-drawer {
+.the-world-root[data-sky-phase="sunset"] :is(.the-world-drawer, .twk-feed) {
   color-scheme: dark;
   --surface-panel: var(--world-sunset-kit-bubble-face);
   --surface-panel-raised: var(--world-sunset-kit-bubble-face);
@@ -301,7 +301,7 @@
   --admiral-composer-line-lit: var(--admiral-line-night-lit);
 }
 
-.the-world-root[data-sky-phase="night"] .the-world-drawer {
+.the-world-root[data-sky-phase="night"] :is(.the-world-drawer, .twk-feed) {
   color-scheme: dark;
   --surface-panel: var(--world-night-kit-bubble-face);
   --surface-panel-raised: var(--world-night-kit-bubble-face);

@@ -661,8 +661,8 @@ export const WorldLabelsOverlay = memo(
       const measureAmbientChat = () => {
         const rootEl = labelsRootRef.current;
         const stageRoot = rootEl?.closest<HTMLElement>(".the-world-root") ?? null;
-        const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
-        if (!stageRoot || !shellEl || shellEl.classList.contains("is-hidden") || shellEl.classList.contains("is-active")) {
+        const dock = stageRoot?.querySelector<HTMLElement>(".twk-feed-dock") ?? null;
+        if (!stageRoot || !dock || dock.hidden) {
           ambientChatRectRef.current = null;
           return;
         }
@@ -687,36 +687,13 @@ export const WorldLabelsOverlay = memo(
           if (t < minTop) minTop = t;
           if (b > maxBottom) maxBottom = b;
         };
-        const barEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient-bar");
-        if (barEl) {
-          includeRect(barEl.getBoundingClientRect());
-        }
-        const ambientEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient");
-        const linesEl = shellEl.querySelector<HTMLElement>(".the-world-chat-ambient-lines");
-        if (
-          ambientEl
-          && !ambientEl.classList.contains("is-collapsed")
-          && linesEl
-          && !linesEl.classList.contains("is-faded")
-        ) {
-          const lineParts = linesEl.querySelectorAll<HTMLElement>(
-            ".the-world-chat-bubble, .the-world-chat-avatar-slot, .the-world-chat-notice",
-          );
-          if (lineParts.length > 0) {
-            for (const part of lineParts) {
-              const rect = part.getBoundingClientRect();
-              if (rect.width > 0 && rect.height > 0) {
-                includeRect(rect);
-                hasLines = true;
-              }
-            }
-          } else {
-            const rect = linesEl.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-              includeRect(rect);
-              hasLines = true;
-            }
-          }
+        const openEl = dock.querySelector<HTMLElement>(".twk-feed-open");
+        if (openEl) includeRect(openEl.getBoundingClientRect());
+        for (const line of dock.querySelectorAll<HTMLElement>(".twk-feed-lines:not(.is-faded) > .twk-feed-line")) {
+          const rect = line.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          includeRect(rect);
+          hasLines = true;
         }
         if (Number.isFinite(minLeft) && Number.isFinite(minTop) && maxRight > minLeft && maxBottom > minTop) {
           ambientChatRectRef.current = {
@@ -742,43 +719,26 @@ export const WorldLabelsOverlay = memo(
 
       measureAmbientChat();
       const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
-      const shellEl = stageRoot?.querySelector<HTMLElement>(".the-world-chat-shell") ?? null;
-      const ambientEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient") ?? null;
-      const linesEl = shellEl?.querySelector<HTMLElement>(".the-world-chat-ambient-lines") ?? null;
+      const dock = stageRoot?.querySelector<HTMLElement>(".twk-feed-dock") ?? null;
       let ro: ResizeObserver | null = null;
-      if (typeof ResizeObserver !== "undefined") {
+      if (dock && typeof ResizeObserver !== "undefined") {
         ro = new ResizeObserver(scheduleMeasureAmbientChat);
-        if (shellEl) ro.observe(shellEl);
-        if (ambientEl) ro.observe(ambientEl);
-        if (linesEl) ro.observe(linesEl);
+        ro.observe(dock);
       }
       let mo: MutationObserver | null = null;
       if (typeof MutationObserver !== "undefined") {
         mo = new MutationObserver(scheduleMeasureAmbientChat);
-        if (shellEl) {
-          mo.observe(shellEl, {
-            attributes: true,
-            attributeFilter: ["class", "style"],
-          });
-        }
-        if (ambientEl) {
-          mo.observe(ambientEl, {
-            subtree: true,
-            childList: true,
-            attributes: true,
-            attributeFilter: ["class", "style", "aria-hidden"],
-          });
-        }
+        if (dock) mo.observe(dock, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden"] });
         if (stageRoot) {
           mo.observe(stageRoot, {
-            childList: !shellEl,
+            childList: !dock,
             attributes: true,
             attributeFilter: ["data-approval-card-open", "data-tactical-map-open"],
           });
         }
       }
       const onTransitionEnd = () => scheduleMeasureAmbientChat();
-      shellEl?.addEventListener("transitionend", onTransitionEnd);
+      dock?.addEventListener("transitionend", onTransitionEnd);
       window.addEventListener("resize", scheduleMeasureAmbientChat);
       return () => {
         if (pendingRafId !== 0) {
@@ -786,7 +746,7 @@ export const WorldLabelsOverlay = memo(
         }
         ro?.disconnect();
         mo?.disconnect();
-        shellEl?.removeEventListener("transitionend", onTransitionEnd);
+        dock?.removeEventListener("transitionend", onTransitionEnd);
         window.removeEventListener("resize", scheduleMeasureAmbientChat);
       };
     }, [chatActive, lifecycle, standupOpen, suppressAllLabels]);

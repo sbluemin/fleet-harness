@@ -59,7 +59,6 @@ import { createTheWorldClient } from "../index.js";
 import { PortalDockEntry } from "./portal-dock-entry.js";
 import { useWorldShortcuts } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
-import { WorldChatLog } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
 import { WorldDistrictInspector } from "./world-district-inspector.js";
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
@@ -653,96 +652,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(onSkyClose).toHaveBeenCalledTimes(1);
     });
 
-    it(`preserves WorldChatLog settings/search LIFO, EmoteWheel modal yield, and useWorldShortcuts cross-document guard (${mode})`, () => {
+    it(`preserves EmoteWheel modal yield and useWorldShortcuts cross-document guard (${mode})`, () => {
       const { wrap, flushRaf } = setupHost(withProvider);
       const deps = createStubDeps();
       const onEmoteSelect = vi.fn();
       const onEmoteClose = vi.fn();
       const onToggleMinimap = vi.fn();
 
-      // 1. WorldChatLog active chat: search 2-stage Escape + settings popover Escape & focus return + external modal LIFO.
-      activateChat();
-      function ChatHarness() {
-        const [externalOpen, setExternalOpen] = useState(false);
-        return (
-          <div className="the-world-root">
-            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
-            <WorldChatLog
-              actors={[SAMPLE_ACTOR]}
-              feed={[]}
-              deps={deps}
-              onStatusBanner={vi.fn()}
-            />
-            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
-          </div>
-        );
-      }
-
-      act(() => { root!.render(wrap(<ChatHarness />)); });
-      flushRaf();
-      // Open search via Ctrl+F
-      pressKey(document, "f", { code: "KeyF", ctrlKey: true });
-      flushRaf();
-      const searchInput = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!;
-      expect(searchInput).not.toBeNull();
-      expect(document.activeElement).toBe(searchInput);
-      setInputValue(searchInput, "hello");
-
-      // Open external modal over search bar -> Escape closes ONLY external modal.
-      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
-      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      pressKey(document, "Escape");
-      expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!.value).toBe("hello");
-
-      // Back in search bar: 1st Escape clears query, 2nd Escape closes search bar and focuses composer.
-      act(() => { searchInput.focus(); });
-      pressKey(searchInput, "Escape");
-      expect(searchInput.value).toBe("");
-      expect(mountNode!.querySelector(".the-world-chat-search-bar")).not.toBeNull();
-
-      pressKey(searchInput, "Escape");
-      flushRaf();
-      expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
-      const composerInput = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-      expect(document.activeElement).toBe(composerInput);
-
-      // Open chat settings popover -> Escape closes settings popover and restores composer focus; outside click also closes.
-      const settingsBtn = mountNode!.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
-      expect(settingsBtn).not.toBeNull();
-      act(() => { settingsBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-chat-settings")).not.toBeNull();
-      pressKey(document, "Escape");
-      flushRaf();
-      expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
-      expect(document.activeElement).toBe(composerInput);
-
-      act(() => { settingsBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-chat-settings")).not.toBeNull();
-      pointerDown(mountNode!.querySelector(".open-ext")!);
-      expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
-
-      // Stepped Escape on floating chat: external modal topmost closes first, then @mention popover, then chat panel itself.
-      setInputValue(composerInput, "@");
-      act(() => { composerInput.focus(); });
-      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).not.toBeNull();
-      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
-      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      pressKey(document, "Escape");
-      expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).not.toBeNull();
-      expect(getWorldStoreSnapshot().chatActive).toBe(true);
-
-      pressKey(composerInput, "Escape");
-      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).toBeNull();
-      expect(getWorldStoreSnapshot().chatActive).toBe(true);
-
-      act(() => { composerInput.blur(); });
-      pressKey(document, "Escape");
-      expect(getWorldStoreSnapshot().chatActive).toBe(false);
-      expect(mountNode!.querySelector(".the-world-chat-shell.is-active")).toBeNull();
-
-      // 2. WorldEmoteWheel + useWorldShortcuts yield when external blocking modal is open.
+      // WorldEmoteWheel + useWorldShortcuts yield when external blocking modal is open.
       function WheelAndShortcutHarness() {
         const rootRef = useRef<HTMLDivElement | null>(null);
         const falseRef = useRef(false);
@@ -1325,27 +1242,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { wrInput.focus(); });
       act(() => { getController()!.dismissAllLayers(); });
       expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).toBeNull();
-
-      // 6. WorldChatLog search bar with focused non-empty query closes immediately on dismissAllLayers() without refocusing composer.
-      act(() => { activateChat(); });
-      act(() => {
-        root!.render(wrap(
-          <div className="the-world-root">
-            <WorldChatLog actors={[SAMPLE_ACTOR]} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
-          </div>,
-        ));
-      });
-      flushRaf();
-      pressKey(document, "f", { code: "KeyF", ctrlKey: true });
-      flushRaf();
-      const chatSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!;
-      setInputValue(chatSearch, "hello");
-      act(() => { chatSearch.focus(); });
-      act(() => { getController()!.dismissAllLayers(); });
-      flushRaf();
-      expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
-      const chatComposer = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-      expect(document.activeElement).not.toBe(chatComposer);
     });
 
     it(`handles WorldPanelModal tabless console drawer, header switching, and draft guard (${mode})`, () => {
@@ -1481,177 +1377,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
     });
   }
-});
-
-describe("WorldChatLog @mention picker contract", () => {
-  it("shows live status dots and shared theater groups, inserts shared chip without auto-send, dedupes delivery, and preserves @all", async () => {
-    const { wrap, flushRaf } = setupHost(true);
-    const deps = createStubDeps();
-    const sendToCommodore = deps.sendMessageToCommodore as ReturnType<typeof vi.fn>;
-
-    const actors: WorldActorSpec[] = [
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "토리", state: "awaiting", needsAttention: true },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "보리", state: "running", workStep: "edit", tone: "teal" },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-3", commodoreId: "cmd-3", name: "꽃이", state: "idle", tone: "rose" },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-4", commodoreId: "cmd-4", name: "몽이", state: "idle", tone: "cerulean" },
-    ];
-    const sharedTheaters: WorldUniqueTheaterEntry[] = [
-      {
-        theaterId: "th-nebula",
-        label: "nebula-design-kit",
-        status: "available",
-        tone: "plum",
-        tier: 4,
-        fileCount: 80,
-        dirCount: 12,
-        totalEntries: 92,
-        truncated: false,
-        metricsLoaded: true,
-        isShared: true,
-        linkedObjectives: [],
-        needsAttention: true,
-        activeWorkStep: "edit",
-        hasError: false,
-        owners: [
-          { commodoreId: "cmd-1", commodoreName: "토리", villageId: "v-1", villageTone: "amber", villageX: 0, villageZ: 0, districtId: "d-1", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
-          { commodoreId: "cmd-2", commodoreName: "보리", villageId: "v-2", villageTone: "teal", villageX: 0, villageZ: 0, districtId: "d-2", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
-          { commodoreId: "cmd-3", commodoreName: "꽃이", villageId: "v-3", villageTone: "rose", villageX: 0, villageZ: 0, districtId: "d-3", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
-        ],
-      },
-    ];
-
-    act(() => { activateChat(); });
-    act(() => {
-      root!.render(wrap(
-        <div className="the-world-root">
-          <WorldChatLog actors={actors} sharedTheaters={sharedTheaters} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
-        </div>,
-      ));
-    });
-    flushRaf();
-
-    const atBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-at-btn")!;
-    act(() => { atBtn.click(); });
-    flushRaf();
-
-    // 1. Live actor status dots + shared theater group appear in @ popover.
-    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"][data-status="attention"]')).not.toBeNull();
-    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-2"][data-status="working"]')).not.toBeNull();
-    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-3"][data-status="idle"]')).not.toBeNull();
-
-    const sharedOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="shared"][data-shared-theater-id="th-nebula"]')!;
-    expect(sharedOpt).not.toBeNull();
-
-    // 2. Selecting shared theater inserts one shared chip with ZERO auto-send.
-    act(() => { sharedOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
-    flushRaf();
-    expect(sendToCommodore).not.toHaveBeenCalled();
-    expect(mountNode!.querySelectorAll(".the-world-chat-mention-chip.is-shared")).toHaveLength(1);
-    expect(mountNode!.querySelector('.the-world-chat-mention-chip.is-shared[data-shared-theater-id="th-nebula"]')).not.toBeNull();
-
-    // 3. Combining shared chip + overlapping individual actor chip and sending dedupes to the 3 owners only.
-    const input = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-    setInputValue(input, "@토리");
-    const toriOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"]')!;
-    act(() => { toriOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
-    flushRaf();
-    expect(sendToCommodore).not.toHaveBeenCalled();
-
-    setInputValue(input, "디자인 토큰 점검 부탁");
-    const sendBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-send")!;
-    await act(async () => { sendBtn.click(); });
-    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3"]);
-    expect(sendToCommodore.mock.calls.every((c) => c[1] === "디자인 토큰 점검 부탁")).toBe(true);
-
-    // 4. Existing @all broadcast still sends to all 4 commodores.
-    sendToCommodore.mockClear();
-    setInputValue(input, "@all");
-    const allOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="broadcast"]')!;
-    act(() => { allOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
-    flushRaf();
-    expect(sendToCommodore).not.toHaveBeenCalled();
-    setInputValue(input, "전체 브리핑");
-    await act(async () => { sendBtn.click(); });
-    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
-  });
-
-  it("treats Shift+Enter as newline, Enter as send, preserves IME composition, and gates ArrowUp history to the first line", async () => {
-    const { wrap, flushRaf } = setupHost(true);
-    const sendToCommodore = vi.fn(async () => ({ ok: true as const }));
-    const deps: TheWorldClientDeps = {
-      ...createStubDeps(),
-      sendMessageToCommodore: sendToCommodore,
-    };
-    const actors: WorldActorSpec[] = [
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "보리" },
-    ];
-    act(() => {
-      activateChat();
-      root!.render(wrap(
-        <WorldChatLog
-          actors={actors}
-          deps={deps}
-          onStatusBanner={() => {}}
-          onExecuteSlashCommand={() => true}
-        />,
-      ));
-    });
-    flushRaf();
-
-    const input = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-    expect(input.tagName).toBe("TEXTAREA");
-    act(() => { input.focus(); });
-
-    // 1. Shift+Enter does not preventDefault or send, while plain Enter sends multiline text.
-    setInputValue(input, "@보리 첫째 줄");
-    const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(shiftEnter); });
-    expect(shiftEnter.defaultPrevented).toBe(false);
-    expect(sendToCommodore).not.toHaveBeenCalled();
-
-    // Composing Enter does not send either.
-    const composingEnter = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(composingEnter); });
-    expect(composingEnter.defaultPrevented).toBe(false);
-    expect(sendToCommodore).not.toHaveBeenCalled();
-
-    setInputValue(input, "@보리 첫째 줄\n둘째 줄");
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(sendToCommodore).toHaveBeenCalledTimes(1);
-    expect(sendToCommodore).toHaveBeenCalledWith("cmd-1", "첫째 줄\n둘째 줄");
-    expect(input.value).toBe("");
-
-    // Send a second single-line message so sent history has 2 entries.
-    sendToCommodore.mockClear();
-    setInputValue(input, "@보리 이전 질문");
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(sendToCommodore).toHaveBeenCalledWith("cmd-1", "이전 질문");
-    expect(input.value).toBe("");
-
-    // 2. ArrowUp recalls latest history on empty draft (first line), and next ArrowUp on single line recalls older multiline message.
-    pressKey(input, "ArrowUp");
-    expect(input.value).toBe("이전 질문");
-    input.setSelectionRange(input.value.length, input.value.length);
-    pressKey(input, "ArrowUp");
-    expect(input.value).toBe("첫째 줄\n둘째 줄");
-
-    // 3. When caret is on line 2 of the multiline message, ArrowUp does NOT overwrite draft with history.
-    input.setSelectionRange(input.value.length, input.value.length);
-    const arrowUpLine2 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(arrowUpLine2); });
-    expect(arrowUpLine2.defaultPrevented).toBe(false);
-    expect(input.value).toBe("첫째 줄\n둘째 줄");
-
-    // When caret moves to line 1, ArrowUp is intercepted for history navigation (stays clamped at oldest entry).
-    input.setSelectionRange(2, 2);
-    const arrowUpLine1 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(arrowUpLine1); });
-    expect(arrowUpLine1.defaultPrevented).toBe(true);
-  });
 });
 
 describe("World drawer composer auto-focus contract", () => {

@@ -796,7 +796,9 @@ export type WorldDrawerReturnOrigin =
   | { readonly kind: "admiral"; readonly activityOpen: boolean }
   | { readonly kind: "roundtable"; readonly taskforceId: string }
   | { readonly kind: "warRoom" }
-  | { readonly kind: "mailbox" };
+  | { readonly kind: "mailbox" }
+  /** 전체 채팅에서 얼굴이나 이름을 눌러 왔다. 돌아가면 누른 말이 그 자리에 보인다. */
+  | { readonly kind: "feed" };
 
 export interface WorldDetailReturnFocus {
   readonly openerKey: string;
@@ -3881,6 +3883,11 @@ export function returnFromDrawerOrigin(): WorldDrawerReturnOrigin | null {
       return origin;
     case "mailbox":
       openMailbox();
+      return origin;
+    case "feed":
+      closeActorInteraction();
+      closeRoundtableMeeting();
+      setChatActive(true);
       return origin;
   }
 }

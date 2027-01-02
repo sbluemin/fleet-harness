@@ -35,6 +35,7 @@ import {
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
 import { rawTheaterId } from "../../shared/world-types.js";
+import type { FleetFeedTarget } from "../../../fleet-feed/shared/call.js";
 import type {
   TheWorldClientDeps,
   WorldSurfaceCommodoreInboxHandler,
@@ -224,7 +225,8 @@ import {
 } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
-import { WorldChatLog, WorldSpeechSync } from "./world-chat-log.js";
+import { WorldFeed } from "./world-feed.js";
+import { WorldSpeechSync } from "./world-speech-sync.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
 import { WorldDistrictInspector, type WorldDistrictLinkedObjective, type WorldDistrictOrderInput } from "./world-district-inspector.js";
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
@@ -3012,19 +3014,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
   }, [approachActorAndArrive]);
 
-  const handleFocusActorFromChatLog = useCallback((actorId: string) => {
-    if (actorId === WORLD_ADMIRAL_ACTOR_ID && admiralLive.enabled) {
-      closeAllWorldModals();
-      setPondViewOpen(false);
-      setControlsGuideOpen(false);
-      deps.closeApprovals?.();
-      openAdmiralCommandRoom();
+  /** 전체 채팅에서 누른 사람에게 간다. 돌아오면 누른 말이 그 자리에 보인다. */
+  const handleOpenSpeakerFromFeed = useCallback((target: FleetFeedTarget) => {
+    const returnStack: readonly WorldDrawerReturnOrigin[] = [{ kind: "feed" }];
+    if (target.kind === "admiral") {
+      if (admiralLive.enabled) openAdmiralCommandRoom({ returnStack });
       return;
     }
-    approachActorAndArrive(actorId, {
+    if (target.kind === "everyone") return;
+    const commodoreId = target.kind === "commodore" ? target.commodoreId : deps.resolveObjectiveCommodoreId?.(target.objectiveId) ?? null;
+    const standing = target.kind === "crew"
+      ? actorsRef.current.find((actor) => actor.objectiveId === (target.memberId ?? target.objectiveId) && actor.role !== "commodore") ?? null
+      : null;
+    if (!standing && !commodoreId) return;
+    approachActorAndArrive(standing?.id ?? `commodore:${commodoreId}`, {
       openMode: "chat",
+      objectiveId: !standing && target.kind === "crew" ? target.objectiveId : null,
       greet: "emote",
       impactSound: "select",
+      returnStack,
     });
   }, [admiralLive.enabled, approachActorAndArrive, deps]);
 
@@ -7137,12 +7145,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onStepCommodore={handleStepStandupCommodore}
             onReturnToStandup={handleReturnToStandupFromChat}
           />
-          <WorldChatLog
+          <WorldFeed
             actors={snapshot.actors}
             sharedTheaters={theaterAggregation.sharedTheaters}
             deps={deps}
-            admiralEnabled={admiralLive.enabled}
-            onOpenAdmiralCommandRoom={handleOpenAdmiralCommandRoom}
             hidden={
               panelMode !== null
               || approvalsOpen
@@ -7158,9 +7164,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)
             }
-            onStatusBanner={pushToast}
-            onFocusActor={handleFocusActorFromChatLog}
-            onExecuteSlashCommand={handleExecuteSlashCommand}
+            onOpenSpeaker={handleOpenSpeakerFromFeed}
+            onCommand={handleExecuteSlashCommand}
           />
           <WorldNotice item={notice} locale={locale} />
           <div className="twk twk-hud-corner" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>

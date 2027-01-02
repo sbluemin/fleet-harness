@@ -1,6 +1,7 @@
 import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
 import { useState, type ReactNode, type RefObject } from "react";
 
+import { FleetFeedGlyph } from "../../../fleet-feed/client/identity.js";
 import type { TheWorldClientDeps, WorldConversationFrameProps } from "../deps.js";
 import { playDistrictHover } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
@@ -21,10 +22,10 @@ export function useDrawerOrigin(deps: TheWorldClientDeps, guard: () => boolean):
   const t = getWorldT(deps.commodore.language());
   const origin: WorldDrawerReturnOrigin | null = useWorldStore().drawerReturnStack.at(-1) ?? null;
   if (origin === null || origin.kind === "admiral") return null;
-  const { label, icon } = ORIGIN[origin.kind];
+  const place = origin.kind === "feed" ? null : ORIGIN[origin.kind];
   return {
-    label: t(label),
-    icon: <WorldIcon name={icon} size={12} tone="inherit" />,
+    label: place ? t(place.label) : t("theWorld.talk2.backToPlace", { name: t("theWorld.talk2.name") }),
+    icon: place ? <WorldIcon name={place.icon} size={12} tone="inherit" /> : <FleetFeedGlyph size={12} />,
     onBack: () => {
       if (!guard()) return;
       playDistrictHover();

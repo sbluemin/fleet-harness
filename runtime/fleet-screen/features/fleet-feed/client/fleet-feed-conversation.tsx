@@ -52,7 +52,7 @@ export interface FleetFeedConversationProps {
   readonly query?: string | undefined;
   readonly className?: string | undefined;
   readonly chatWidth?: CommodoreChatWidth | undefined;
-  readonly composer?: Pick<FleetFeedComposerProps, "nearby" | "commands" | "onCommand" | "onSent" | "onEmptyEnter" | "showWidth" | "active"> | undefined;
+  readonly composer?: Pick<FleetFeedComposerProps, "nearby" | "groups" | "commands" | "onCommand" | "onSent" | "onEmptyEnter" | "showWidth" | "active"> | undefined;
 }
 
 const HUMAN: ConversationSpeaker = { kind: "human", name: "" };

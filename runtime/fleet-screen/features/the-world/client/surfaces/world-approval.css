@@ -105,11 +105,6 @@
 }
 
 /* 가운데 창에서는 좌우 여백과 카드 앞 간격을 남긴다. 전술 지도의 폭 제한이 더 좁다. */
-@container world-stage (min-width: 860px) and style(--world-sidebar-inset: 0px) {
-  .the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell.is-active {
-    max-width: calc(100% - var(--world-approval-width) - 3 * var(--space-3));
-  }
-}
 
 .the-world-approval-card-header {
   display: flex;

@@ -1,8 +1,5 @@
-/**
- * 전체 채팅의 이름과 그림. 이 파일에서만 내보내고 콘솔, 바탕화면, 더 월드가 모두 이것을 쓴다.
- * 이름은 아직 고르는 중이다. 정해지면 여기의 두 값만 바꾼다. 월드의 `theWorld.talk2.name`도 이 값을 읽는다.
- */
-export const FLEET_FEED_NAME = { ko: "전체 채팅", en: "All chat" } as const;
+/** 전체 채팅의 이름과 그림. 이 파일에서만 내보내고 콘솔, 바탕화면, 더 월드가 모두 이것을 쓴다. */
+export const FLEET_FEED_NAME = { ko: "도란도란", en: "Chatter" } as const;
 
 export const fleetFeedName = (language: string | null | undefined): string => language === "ko" ? FLEET_FEED_NAME.ko : FLEET_FEED_NAME.en;
 
