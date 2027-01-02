@@ -140,6 +140,15 @@ export function SharedRoutinesPanel({
       buttons[(next + buttons.length) % buttons.length]?.focus();
     }
   };
+  const menuActions = selected ? <>
+    <button type="button" role="menuitem" disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
+    <button type="button" role="menuitem" disabled={!online || busy || !selected.enabled} onClick={() => runNow(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true"><PlayIcon /></span><span>{t("commodore.routines.runNow")}</span></button>
+    <div className="commodore-routines-separator" role="separator" />
+    <button type="button" role="menuitem" className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
+      if (!armed) { setArmed(true); return; }
+      void act(() => onRemove(selected.id));
+    }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
+  </> : null;
   return <div className="commodore-routines">
     {!loaded ? <p>{t("commodore.board.launch.loading")}</p> : !routines.length ? <div className="commodore-routines-empty">
       <p>{emptyCopy?.empty ?? t("commodore.routines.empty")}</p><p>{emptyCopy?.example ?? t("commodore.routines.example")}</p>
@@ -162,30 +171,14 @@ export function SharedRoutinesPanel({
     {isMobile ? (
       isOpen && selected ? (
         <MobileSheet title={selected.name} focusInputOnTouch={false} onClose={close}>
-          <div className="commodore-routines-sheet-actions" role="menu" aria-label={selected.name}>
-            <button type="button" role="menuitem" disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
-            <button type="button" role="menuitem" disabled={!online || busy || !selected.enabled} onClick={() => runNow(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true"><PlayIcon /></span><span>{t("commodore.routines.runNow")}</span></button>
-            <div className="commodore-routines-separator" role="separator" />
-            <button type="button" role="menuitem" className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
-              if (!armed) { setArmed(true); return; }
-              void act(() => onRemove(selected.id));
-            }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
-          </div>
+          <div className="commodore-routines-sheet-actions" role="menu" aria-label={selected.name}>{menuActions}</div>
         </MobileSheet>
       ) : null
     ) : (
       <PopupPortal open={isOpen} layerId={layerId} mode="modal" blocking={false}>
         {menu && selected ? (
           <div data-context-rail-keep="" className="commodore-routines-menu-host">
-            <div ref={menuRef} className="commodore-routines-menu" role="menu" aria-label={selected.name} onKeyDown={onMenuKey}>
-              <button type="button" role="menuitem" disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
-              <button type="button" role="menuitem" disabled={!online || busy || !selected.enabled} onClick={() => runNow(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true"><PlayIcon /></span><span>{t("commodore.routines.runNow")}</span></button>
-              <div className="commodore-routines-separator" role="separator" />
-              <button type="button" role="menuitem" className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
-                if (!armed) { setArmed(true); return; }
-                void act(() => onRemove(selected.id));
-              }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
-            </div>
+            <div ref={menuRef} className="commodore-routines-menu" role="menu" aria-label={selected.name} onKeyDown={onMenuKey}>{menuActions}</div>
           </div>
         ) : null}
       </PopupPortal>
