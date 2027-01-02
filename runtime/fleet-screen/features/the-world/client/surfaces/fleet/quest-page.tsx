@@ -13,6 +13,7 @@ import { playDistrictHover, playDistrictSelect } from "../../engine/world-audio.
 import { getWorldT } from "../../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../../standup/standup-status-adapter.js";
 import { suspendTheWorld } from "../../world-store.js";
+import { DecisionCard } from "../decide/decision-card.js";
 import { KitButton, KitPage, KitProgress, KitSeg } from "../kit/world-kit.js";
 import { useApprovalClock, WorldApprovalItem } from "../world-approval-card.js";
 import { WorldIcon } from "../world-icons.js";
@@ -251,7 +252,7 @@ export const WorldQuestPage = memo(function WorldQuestPage({
         </button>
         <span className="twk-acts">{acts}</span>
         {open ? null : <KitButton size="sm" tone={pri ? "pri" : "soft"} tabIndex={-1} aria-hidden="true" onClick={() => toggle(id)}>{head.button}</KitButton>}
-        {open ? <div className="twk-fleet-more twk-fleet-answer"><div className="twk-decide-card">{body()}</div></div> : null}
+        {open ? <div className="twk-fleet-more twk-fleet-answer"><DecisionCard itemKey={id}>{body()}</DecisionCard></div> : null}
       </div>
     );
   };

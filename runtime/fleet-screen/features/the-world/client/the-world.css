@@ -53,19 +53,6 @@
 .the-world-icon.is-tone-warn { color: var(--warn-ink); }
 
 /* 공용 상단 스타라이트 크레스트 헤어라인 (채팅 설정 · 디버그 · 대화창 · 작전 모달 통일) */
-.the-world-crest {
-  height: 2px;
-  width: 100%;
-  flex-shrink: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in oklab, var(--world-ink-cerulean) 55%, transparent) 28%,
-    oklch(97% 0.008 255 / 95%) 50%,
-    color-mix(in oklab, var(--world-ink-cerulean) 55%, transparent) 72%,
-    transparent 100%
-  );
-}
 
 .the-world-root {
   color-scheme: dark;
@@ -322,7 +309,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .twk-bar,
   .twk-pop,
   .twk-win,
-  .the-world-activity-seat-actions,
   .the-world-drawer,
   .the-world-panel-backdrop,
   .the-world-fallback-veil) {
@@ -739,34 +725,6 @@ html[data-window-drag="true"] .the-world-root :is(
   pointer-events: none;
 }
 
-/* 작업 중인 사령관·지휘관 머리 위 실시간 작업 스텝 칩 */
-
-.the-world-work-chip-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--world-ink-teal);
-  animation: the-world-pulse 1.2s ease-in-out infinite;
-  flex-shrink: 0;
-}
-
-.the-world-keycap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  background: color-mix(in oklab, var(--world-ink-amber) 24%, oklch(16% 0.014 255));
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 65%, transparent);
-  color: var(--world-ink-amber);
-  font-family: var(--font-code);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-}
-
 /* 끊긴 머신의 사령관과 마을은 사이드바의 흐린 줄처럼 자리만 지킨다. */
 .the-world-machine-stage {
   display: flex;
@@ -815,57 +773,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* ─── 하단 중앙 시네마틱 RPG 2샷 대화 바 & 공통 모달 화자 요소 ────────────────── */
 
-@keyframes the-world-dialogue-rise {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.the-world-dialogue-role {
-  margin: 2px 0 0;
-  color: oklch(74% 0.01 255);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-regular);
-  line-height: 1.35;
-}
-
-.the-world-primary-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--brass);
-  color: var(--text-on-brass);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.the-world-primary-action:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.the-world-primary-action:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 /* ── 대화 진행 점 & 대기 질문(Ask) 도크 ───────────────────────────────────── */
-
-@keyframes the-world-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.15); }
-}
 
 /* 활성 상태: 바닥 기준 GPU 합성(transform + opacity) 부드러운 확장/수축 애니메이션 */
 
@@ -903,10 +811,6 @@ html[data-window-drag="true"] .the-world-root :is(
   height: min(480px, calc(100cqh - 110px));
 }
 
-.the-world-chat.has-custom-height {
-  height: min(var(--world-chat-height, 360px), calc(100cqh - 110px));
-}
-
 .the-world-chat.is-resizing {
   transition: none;
   user-select: none;
@@ -933,45 +837,15 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: 100%;
 }
 
-.the-world-panel-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  background: oklch(14% 0.02 258 / 48%);
-  user-select: text;
-}
-
 /* 사령관 작전 수첩 우측(월드 쪽) 경계 드래그 리사이즈 핸들.
  * 드로어가 좌측으로 옮겨 오면서 핸들이 채팅 로그 세로 스크롤바(10px)와 같은 가장자리에 서므로,
  * 폭을 7px로 줄여 스크롤바 썸의 안쪽 절반은 그대로 잡히게 둔다. */
 
 @media (forced-colors: active) {
-  .the-world-district-biome-toggle:focus-visible,
-  .the-world-district-opflag-trigger:focus-visible,
   .the-world-portal-btn:focus-visible,
-  .the-world-portal-compact:focus-visible,
-  .the-world-btn:focus-visible,
-  .the-world-primary-action:focus-visible,
-  .the-world-district-owner:focus-visible,
-  .the-world-district-switch-pill:focus-visible,
-  .the-world-district-objective-chip:focus-visible,
-  .the-world-district-biome-pill:focus-visible,
-  .the-world-district-note-input:focus-visible,
-  .the-world-district-note-btn:focus-visible,
-  .the-world-district-action:focus-visible,
-  .the-world-quick-menu-item:focus-visible {
+  .the-world-portal-compact:focus-visible {
     outline: 2px solid ButtonText;
     outline-offset: 2px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .the-world-work-chip-dot,
-  .the-world-district-switch-pill,
-  .the-world-standup-roster-pill {
-    animation: none;
-    transition: none;
   }
 }
 
@@ -985,9 +859,7 @@ html[data-window-drag="true"] .the-world-root :is(
 /* 포토 모드(P): 모든 HUD·채팅·미니맵·푯말·대화 바·드로어 부드럽게 숨김 + 우하단 은은한 복원 필 */
 .the-world-root.is-photo-mode .the-world-labels,
 .the-world-root.is-photo-mode .the-world-seat-dock,
-.the-world-root.is-photo-mode .the-world-activity-seat-actions,
-.the-world-root.is-photo-mode .the-world-overview-drag-svg,
-.the-world-root.is-cinema-mode .the-world-activity-seat-actions {
+.the-world-root.is-photo-mode .the-world-overview-drag-svg {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
@@ -1082,13 +954,6 @@ html[data-window-drag="true"] .the-world-root :is(
   }
 }
 
-/* ── Sprint 24: 통합 도구 드롭다운 · 앰비언트 채팅 접기/클램프 · 함대 우체통 · 연못 방생 · 작전 깃발 · 링 콤보 ── */
-
-.the-world-tools-caret {
-  font-size: var(--t-2xs);
-  opacity: 0.78;
-}
-
 /* ── Sprint 16: 「더 월드」 전용 커스텀 SVG 포인터 커서 캐스케이드 ───────────── */
 
 .the-world-root :is(
@@ -1175,29 +1040,6 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklab, var(--world-ink-cerulean) 52%, oklch(100% 0 none / 16%));
 }
 
-/* 좌측 사이드바가 펼쳐진 데스크톱 레이아웃에서는 사령관 목록이 상시 노출되므로
- * 드로어 상단 사령관 전환 스트립을 숨겨 중복을 줄인다. (컴팩트 아이콘 레일에서만 표시)
- * 루트 `.console-shell:has(...)` 대신 형제 결합자를 사용해 전역 DOM 변경 시 `:has()` 무효화를 차단한다. */
-
-.the-world-drawer-switch-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.the-world-drawer-switch-dot.is-attention {
-  background: var(--world-ink-amber);
-}
-
-.the-world-drawer-switch-dot.is-working {
-  background: var(--world-ink-teal);
-}
-
-.the-world-drawer-switch-dot.is-error {
-  background: var(--world-ink-crimson);
-}
-
 /* ── 함대 우체통 필터 툴바 · 종류 배지 · 공용 빈 상태 액션 바 ── */
 
 .the-world-inline-link {
@@ -1218,13 +1060,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* ── P2-1 광장 아침 점호 (Morning Standup) 3D 머리 위 요약 카드 & 하단 순차 브리핑 도크 ── */
-
-@keyframes the-world-standup-celebrate-pop {
-  0% { transform: scale(1); }
-  30% { transform: scale(1.06); }
-  65% { transform: scale(0.99); }
-  100% { transform: scale(1); }
-}
 
 .the-world-standup-body-hit {
   position: absolute;
@@ -1330,10 +1165,8 @@ html[data-window-drag="true"] .the-world-root :is(
 
 @media (prefers-reduced-motion: reduce) {
   .the-world-chat,
-  .the-world-rpg-status.is-working .the-world-rpg-status-dot,
   .the-world-panel,
-  .the-world-district-card,
-  .the-world-quick-menu {
+  .the-world-district-card {
     animation: none;
     transition: none;
   }
@@ -2093,18 +1926,6 @@ html[data-window-drag="true"] .the-world-root :is(
   --popover-face: oklch(26% 0.026 38 / 78%);
 }
 
-/* 공용 크레스트 · 키캡 · 보조 버튼 */
-.the-world-root .the-world-crest {
-  background: var(--world-read-crest);
-}
-
-.the-world-root :is(.the-world-drawer) .the-world-keycap {
-  background: var(--world-glass-keycap);
-  border-color: var(--world-glass-keycap-border);
-  box-shadow: var(--world-glass-keycap-shadow);
-  color: var(--world-hud-ink);
-}
-
 /* ── Tier 1 (가벼운 단): HUD와 같은 색온도·투명도·질감 ── */
 
 /* 1-1. 미니맵 (외곽 링·바탕·닫기 버튼·축소 필·툴팁) */
@@ -2152,79 +1973,15 @@ html[data-window-drag="true"] .the-world-root :is(
   background: oklch(95% 0.006 235 / 36%);
 }
 
-.the-world-root .the-world-panel-body {
-  background: transparent;
-  color: var(--world-hud-ink-strong);
-}
-
 .the-world-root .the-world-panel-empty {
   color: var(--world-hud-ink-muted);
 }
 
 /* 포토·시네마 모드에서 완전히 숨겨진 유리 HUD는 기존 transition 목록을 그대로 유지한 채 페이드아웃 완료 뒤에만 backdrop-filter 합성을 해제한다. */
 
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(.the-world-activity-seat-actions),
 .the-world-root.is-photo-mode :is(
   .the-world-drawer
 ) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    visibility var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-fast),
-    -webkit-backdrop-filter 0s linear var(--duration-fast);
-}
-
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
-  .the-world-empty-welcome,
-  .the-world-companion-pill
-) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    visibility var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-fast),
-    -webkit-backdrop-filter 0s linear var(--duration-fast);
-}
-
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
-  .the-world-empty-welcome,
-  .the-world-activity-seat-actions,
-  .the-world-companion-pill
-) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    visibility var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-fast),
-    -webkit-backdrop-filter 0s linear var(--duration-fast);
-}
-
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
-  .the-world-overview-banner,
-  .the-world-campfire-banner,
-  .the-world-sky-hover-card,
-  .the-world-sky-cmd-popover,
-  .the-world-fishing-hud,
-  .the-world-fish-catch-card,
-  .the-world-ring-combo-pill,
-  .the-world-ring-guide-arrow
-) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition:
-    opacity var(--duration-fast) var(--ease-soft),
-    visibility var(--duration-fast) var(--ease-soft),
-    backdrop-filter 0s linear var(--duration-fast),
-    -webkit-backdrop-filter 0s linear var(--duration-fast);
-}
-
-.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(
-  .the-world-campfire-banner,
-  .the-world-activity-seat-actions) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
