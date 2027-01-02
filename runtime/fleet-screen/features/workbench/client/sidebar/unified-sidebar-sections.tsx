@@ -246,7 +246,7 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
     if (source === FLEET_FEED_ROW) { saveFleetFeedRowPlace(placeInRow(shown, sectionId)); return; }
     // 기준이 되던 줄이 자리를 떠나도 전체 채팅은 있던 자리에 남는다.
     if (shown.includes(FLEET_FEED_ROW) && feedPlace !== null) saveFleetFeedRowPlace(placeInRow(shown, sectionId));
-    else if (feedPlace?.targetId === source) saveFleetFeedRowPlace(placeInRow(bucket(feedPlace.sectionId).filter((key) => key !== source), feedPlace.sectionId));
+    else if (feedPlace && (feedPlace.below === source || feedPlace.above === source)) saveFleetFeedRowPlace(placeInRow(bucket(feedPlace.sectionId).filter((key) => key !== source), feedPlace.sectionId));
     const near = nearestPlacedRow(shown, source);
     void runRef.current({ op: "move", rowId: source, sectionId, ...(near ? { targetId: near.targetId, ...(near.after ? { after: true } : {}) } : {}) });
   };
