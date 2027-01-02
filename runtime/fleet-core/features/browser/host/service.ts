@@ -277,7 +277,7 @@ export interface BrowserSideEffects { readonly openedTabIds?: readonly string[];
 export interface BrowserSideEffectBaseline { readonly tabIds: ReadonlySet<string>; readonly consoleErrors: number; readonly existingRequestIds: ReadonlySet<string>; readonly existingFailedIds: ReadonlySet<string> }
 interface CachedResponseBody { readonly body: string; readonly base64: boolean; readonly truncated: boolean; readonly bytes: number }
 
-export interface ChromeImportSources { readonly available: boolean; readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | null; readonly profiles: readonly { readonly id: string; readonly name: string; readonly account: string | null }[] }
+export interface ChromeImportSources { readonly available: boolean; readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | "machine_off" | null; readonly profiles: readonly { readonly id: string; readonly name: string; readonly account: string | null }[] }
 
 /** Chrome 에서 가져오기가 실패한 까닭별 안내 문장. 여기 없는 까닭은 "사본을 열지 못했다"로 묶인다. */
 const CHROME_IMPORT_FAILURES: Record<string, string> = {

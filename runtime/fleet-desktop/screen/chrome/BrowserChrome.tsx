@@ -504,7 +504,9 @@ function BrowserChromeInner({
                 ? "import.noProfiles"
                 : sources.reason === "access_denied"
                   ? "import.accessDenied"
-                  : "requestFailed";
+                  : sources.reason === "machine_off"
+                    ? "import.machineOff"
+                    : "requestFailed";
           showLocalToast("error", t(messageKey));
         }
       })

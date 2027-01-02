@@ -143,7 +143,7 @@ export interface ChromeSuggestResult {
 
 export interface ChromeImportSources {
   readonly available: boolean;
-  readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | null;
+  readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | "machine_off" | null;
   readonly profiles: readonly {
     readonly id: string;
     readonly name: string;

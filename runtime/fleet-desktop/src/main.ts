@@ -90,7 +90,7 @@ import { createManagedBrowserHost } from "./browser-host.js";
 import { createRecorder } from "./recorder.js";
 import { createBrowserRemoteShell } from "./browser-remote-shell.js";
 import { browserJsonHeaders, isSshConnectionKey, managedBrowserHeaders, shellPublishHeaders, sshConnectionKey, type ManagedBrowserConnection } from "./browser-connection.js";
-import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
+import { chromeImportSources, type ChromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
 import { createBrowserHistoryStorage, readChromeHistory } from "./browser-history.js";
 import { alignMachine, BROWSER_DEFAULT_PROFILE_PATH, browserProfileDirectory, createBrowserMachineProfiles, readKeepsLogins } from "./browser-machine-profiles.js";
 import { createBrowserPasswordVault } from "./browser-password-vault.js";
@@ -768,7 +768,10 @@ async function boot(): Promise<void> {
       if (method === DESKTOP_BROWSER_PASSWORDS) return browserPasswordVault.command(params);
       if (method === DESKTOP_HOME_TUNNEL) return openHomeTunnel(connection, params.port);
       // 이 컴퓨터의 크롬을 쓸 수 없는 머신은 그 로그인과 방문 기록도 가져가지 못한다.
-      if ((method === DESKTOP_BROWSER_CHROME_PROFILES || method === DESKTOP_BROWSER_CHROME_HISTORY || method === DESKTOP_BROWSER_IMPORT_COOKIES) && !homeUseOf(connection.key).chrome) throw new Error("chrome_off_for_machine");
+      if ((method === DESKTOP_BROWSER_CHROME_PROFILES || method === DESKTOP_BROWSER_CHROME_HISTORY || method === DESKTOP_BROWSER_IMPORT_COOKIES) && !homeUseOf(connection.key).chrome) {
+        if (method === DESKTOP_BROWSER_CHROME_PROFILES) return { available: false, reason: "machine_off", profiles: [] } satisfies ChromeImportSources;
+        throw new Error("chrome_off_for_machine");
+      }
       if (method === DESKTOP_BROWSER_CHROME_PROFILES) return chromeImportSources();
       if (method === DESKTOP_BROWSER_HISTORY) return browserHistoryStorage.command(params, machineProfiles.forHistory(connection, params.browserProfile));
       if (method === DESKTOP_BROWSER_CHROME_HISTORY) {

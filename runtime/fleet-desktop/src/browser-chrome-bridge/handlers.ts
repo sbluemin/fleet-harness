@@ -116,6 +116,7 @@ function parseImportSources(raw: unknown): ChromeImportSources {
     || record.reason === "no_profiles"
     || record.reason === "access_denied"
     || record.reason === "read_failed"
+    || record.reason === "machine_off"
       ? record.reason
       : null;
   const profiles: Array<{ readonly id: string; readonly name: string; readonly account: string | null }> = [];
