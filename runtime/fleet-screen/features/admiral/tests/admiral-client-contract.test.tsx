@@ -817,7 +817,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralSnapshot().requestedAsk).toMatchObject({ delegationId: "del-host", askId: "ask-host" });
     expect(setOpen).not.toHaveBeenCalled();
 
-    act(() => { host.querySelector<HTMLButtonElement>("[data-objective-panel-close]")!.click(); });
+    expect(host.querySelector<HTMLButtonElement>("[data-objective-panel-close]")).toBeNull();
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect(setOpen).toHaveBeenLastCalledWith(false);
     expect(consolePanel()).toEqual({ railOpen: true, railDrawerOpen: false });
   });

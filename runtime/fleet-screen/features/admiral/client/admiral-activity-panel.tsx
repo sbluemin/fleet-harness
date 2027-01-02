@@ -1405,12 +1405,10 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
               : t("admiral.rail.searchPlaceholder"),
             filterAria: t("admiral.rail.filterAria"),
             clearLabel: t("admiral.rail.clearFilter"),
-            closeLabel: t("admiral.rail.closeAria"),
-            closeButtonRef,
+            close: isDrawerViewport ? { label: t("admiral.rail.closeAria"), buttonRef: closeButtonRef, onClose: handleClose } : undefined,
             onSearch: setQuery,
             onFilter: setFilter,
             onToggle: () => setFilterOpen((prev) => !prev),
-            onClose: handleClose,
             className: "admiral-activity-search",
             testId: "admiral-activity-search",
           }}

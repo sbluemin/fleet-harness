@@ -699,12 +699,10 @@ export function TaskforceActivityPanel({
             placeholder: t("taskforce.activity.searchPlaceholder"),
             filterAria: t("taskforce.activity.filterAria"),
             clearLabel: t("taskforce.activity.clearFilter"),
-            closeLabel: t("taskforce.activity.closeToggle"),
-            closeButtonRef,
+            close: isDrawerViewport ? { label: t("taskforce.activity.closeToggle"), buttonRef: closeButtonRef, onClose: handleClosePanel } : undefined,
             onSearch: setTaskforceActivitySearchQuery,
             onFilter: setTaskforceActivityFilter,
             onToggle: toggleTaskforceActivityFilterOpen,
-            onClose: handleClosePanel,
           }}
           sheet={() => ({
             accent: taskforceAccent,
