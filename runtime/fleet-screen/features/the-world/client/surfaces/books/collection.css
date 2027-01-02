@@ -65,10 +65,10 @@
 .twk-books2-paints { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; justify-self: stretch; }
 .twk-books2-paints canvas { display: block; width: 56px; max-width: 100%; height: auto; }
 
-/* ── 새 소품 알림: 화면 위쪽 가운데, 무엇보다 앞에 ── */
+/* ── 새 소품 알림: 화면 위쪽 가운데, 한 줄 알림 바로 아래 ── */
 .twk-books2-pop {
   position: absolute;
-  top: 60px;
+  top: 108px;
   left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
   z-index: 49;
   display: flex;
@@ -87,6 +87,7 @@
 
 /* 꾸미기 서랍이 열려 있으면 남은 자리의 가운데에 선다. */
 .twk-books2-pop:has(~ .twk-books2-fit) {
+  top: 60px;
   left: var(--world-outfit-center, 50%);
   flex-wrap: wrap;
   max-width: min(420px, calc((var(--world-outfit-center, 50%) - var(--world-sidebar-inset, 0px)) * 2 - 24px));

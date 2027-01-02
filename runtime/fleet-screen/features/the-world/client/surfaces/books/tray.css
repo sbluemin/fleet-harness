@@ -14,7 +14,7 @@
 
 /* 막대가 아래 가운데를 쓰는 동안 채팅과 작은 지도는 자리를 비킨다. */
 .the-world-root:not(.is-chat-active):has(.twk-books2-tray, .twk-books2-relay) .the-world-chat-shell,
-.the-world-root:has(.twk-books2-tray) .the-world-minimap { visibility: hidden; }
+.the-world-root:has(.twk-books2-tray) .twk-hud-corner { visibility: hidden; }
 
 .twk-books2-tray { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 12px; max-width: 100%; padding: 10px; word-break: keep-all; animation: twk-in var(--twk-open); }
 .twk-books2-tray-side { display: grid; gap: 4px; align-content: center; max-width: 168px; padding-left: 6px; }

@@ -4051,14 +4051,6 @@ html[data-window-drag="true"] .the-world-root.is-modal-open .the-world-desktop-d
   }
 }
 
-.the-world-drawer-crest {
-  height: 3px;
-  width: 100%;
-  flex-shrink: 0;
-  border-radius: calc(var(--world-radius-sheet) - 1px) calc(var(--world-radius-sheet) - 1px) 0 0;
-  background: linear-gradient(90deg, var(--drawer-tone) 0%, color-mix(in oklab, var(--drawer-tone) 24%, transparent) 100%);
-}
-
 .the-world-village-sign:focus-visible,
 .the-world-sky-pin:focus-visible {
   outline: none;

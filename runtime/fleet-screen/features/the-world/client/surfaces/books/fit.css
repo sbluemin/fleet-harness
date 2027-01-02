@@ -12,7 +12,7 @@
 }
 
 /* 서랍이 위쪽 막대와 작은 지도 자리를 쓴다. 전시관도 같은 자리에 선다. */
-.the-world-root:has(.twk-books2-fit, .twk-books2-gallery) :is(.the-world-hud-top, .the-world-minimap) { visibility: hidden; }
+.the-world-root:has(.twk-books2-fit, .twk-books2-gallery) :is(.twk-hud-top, .twk-hud-corner) { visibility: hidden; }
 
 /* 입힐 대상 */
 .twk-books2-wearers { display: flex; flex: none; gap: 2px; padding: 2px 12px 8px; scrollbar-width: none; }
