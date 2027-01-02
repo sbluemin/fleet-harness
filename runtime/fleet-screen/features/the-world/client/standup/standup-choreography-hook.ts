@@ -10,7 +10,6 @@ import type { StandupCommodoreStatus } from "./standup-status-adapter.js";
  * 미션 4 통합 시 공통 연출 본체 구현을 이 인터페이스에 연결한다.
  */
 
-
 export interface StandupActorPresentationState {
   readonly actorId: string;
   readonly commodoreId: string;

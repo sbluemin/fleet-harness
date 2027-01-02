@@ -18,12 +18,6 @@ export const ComposerField = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivEl
   },
 );
 
-
-
-
-
-
-
 export interface ComposerSubmitButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly children?: ReactNode;
 }

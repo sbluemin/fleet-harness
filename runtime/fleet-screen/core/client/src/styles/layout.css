@@ -40,7 +40,6 @@
 }
 
 .console-shell {
-  --z-floating: 60;
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -50,15 +49,6 @@
   min-width: 0;
   min-height: 0;
 }
-
-
-/* 레이어도 위젯 상자도 클릭을 먹지 않는다 — 위젯이 실제로 그린 표면만 스스로 auto로 되살린다.
-   전면 오버레이가 그 아래 콘솔 조작을 가로채면 안 된다. */
-
-/* 차단형 오버레이가 열린 동안에는 부유 위젯이 스스로 되살린 표면까지 입력을 놓는다 —
-   모달의 입력 독점이 위젯의 상주보다 우선한다. 모달 여부는 `body:has(...)`로 묻지 않는다 — 그 앵커는
-   문서의 모든 노드·글자 변경마다 body 서브트리 전체를 다시 계산하게 만든다(modal-open-marker.ts). */
-/* 모달이 캔버스의 로컬 스택 안에 있어도 부유 위젯은 스크림 아래로 물러난다. */
 
 /* 흐름 바 자리. 상자를 만들지 않으므로 자식이 그대로 .console-shell의 플렉스 아이템이 되고
    레이아웃은 이 래퍼가 없던 때와 같다 — 이 요소는 오직 "지금 흐름 바가 서 있는가"를
@@ -453,8 +443,6 @@
 .screen-server-mark[data-tone="indigo"] { background: color-mix(in oklch, var(--mongle-indigo) 20%, transparent); color: var(--mongle-indigo); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-indigo) 32%, transparent); }
 .screen-server-mark[data-tone="plum"] { background: color-mix(in oklch, var(--mongle-plum) 20%, transparent); color: var(--mongle-plum); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-plum) 32%, transparent); }
 .screen-server-mark[data-tone="rose"] { background: color-mix(in oklch, var(--mongle-rose) 20%, transparent); color: var(--mongle-rose); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-rose) 32%, transparent); }
-
-
 
 /* 사이드바가 없는 화면에서 다른 함대로 가는 줄. 상자 없이 휴대폰 시트의 함대 줄과 같은 모양이다. */
 .screen-status-switcher {

@@ -411,9 +411,6 @@
 .approval-card.is-decision .admiral-approval-item.is-structured { gap: 4px; }
 .approval-card.is-decision .admiral-approval-target { color: var(--text-primary); }
 .approval-card.is-decision .admiral-approval-request { color: var(--text-secondary); }
-.approval-card.is-decision .admiral-operation-hold-copy strong { font-size: var(--t-md); color: var(--text-primary); }
-.approval-card.is-decision .admiral-operation-hold-copy p { font-size: var(--t-sm); color: var(--text-secondary); }
-.approval-card.is-decision .admiral-operation-advance-btn { align-self: flex-end; }
 .approval-card.is-decision .taskforce-paused { flex-wrap: wrap; }
 .approval-card.is-decision .taskforce-paused > span:first-child { display: none; }
 .approval-card.is-decision .taskforce-paused > span:last-child { margin-left: auto; }

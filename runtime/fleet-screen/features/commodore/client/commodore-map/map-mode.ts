@@ -65,7 +65,6 @@ export function readCommodoreMapMode(commodoreId: string | null | undefined): Co
   return read(commodoreId).mode;
 }
 
-
 export function setCommodoreMapMode(commodoreId: string, mode: CommodoreMapMode): void {
   const current = read(commodoreId);
   write(commodoreId, { mode, selectedId: current.selectedId, editRequest: mode === "map" ? current.editRequest : null });
@@ -85,7 +84,6 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-
 
 export function useCommodoreMapMode(commodoreId: string | null | undefined): CommodoreMapMode {
   return useSyncExternalStore(subscribe, () => read(commodoreId).mode, () => "chat");

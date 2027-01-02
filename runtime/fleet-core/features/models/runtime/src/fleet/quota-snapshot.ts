@@ -59,7 +59,6 @@ export interface ModelQuotaWindow {
   readonly amounts?: { readonly used: string; readonly limit: string };
 }
 
-
 export interface CatalogProviderQuota {
   readonly status: string;
   readonly windows?: readonly ModelQuotaWindow[];

@@ -95,4 +95,3 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
     },
   };
 }
-

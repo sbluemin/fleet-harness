@@ -3,7 +3,6 @@ import { publishConversationClusters, publishConversationSubject } from "../../.
 import { useObjectiveClusters } from "../../../../../features/objectives/client/objective-clusters.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-
 import { useT } from "../../i18n/index.js";
 import { setActiveObjective } from "../../integration/store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";

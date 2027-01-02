@@ -36,7 +36,6 @@ function resolvePlatform(source?: KeyboardPlatformSource | null): KeyboardConven
   return convention;
 }
 
-
 /** 주 명령 수식키가 ⌘(Meta)인지 여부. 단축키 표시·파싱·터미널 검색 단축키가 쓴다. */
 export function usesAppleCommandKey(source?: KeyboardPlatformSource | null): boolean {
   return resolvePlatform(source) === "apple";

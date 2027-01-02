@@ -124,8 +124,6 @@ export type UnifiedSidebarCommand =
   | { readonly op: "collapse"; readonly sectionId: string | null; readonly collapsed: boolean }
   | { readonly op: "delete"; readonly sectionId: string; readonly confirm: true };
 
-
-
 export interface UnifiedSeedHome {
   readonly sections: readonly { readonly id: string; readonly name: string; readonly collapsed: boolean }[];
   readonly membership: Readonly<Record<string, string>>;
@@ -430,7 +428,6 @@ export function projectUnifiedSidebar(layout: UnifiedSidebarLayout, snapshots: r
   return { v: 1, layout, machines, rows };
 }
 
-
 export function isUnifiedSidebarLayout(value: unknown): value is UnifiedSidebarLayout {
   if (!record(value) || value.v !== 1 || typeof value.seeded !== "boolean" || typeof value.unsectionedCollapsed !== "boolean") return false;
   if (!Array.isArray(value.sections) || value.sections.length > UNIFIED_SIDEBAR_MAX_SECTIONS) return false;
@@ -459,6 +456,3 @@ export function isUnifiedSidebarLayout(value: unknown): value is UnifiedSidebarL
   }
   return true;
 }
-
-
-

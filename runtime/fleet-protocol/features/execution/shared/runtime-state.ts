@@ -1,4 +1,3 @@
-
 export type ObjectiveActivity = "idle" | "running" | "awaiting" | "background";
 
 export type ObjectiveRuntimeState =

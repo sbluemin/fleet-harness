@@ -122,7 +122,6 @@ export function toWorld(p: FarmPoint, origin: { readonly x: number; readonly z: 
   return { x: origin.x + local.x, z: origin.z + local.z };
 }
 
-
 export function layerAt(course: BalloonCourse, y: number): number {
   const i = course.winds.findIndex(w => y < w.top);
   return i < 0 ? course.winds.length - 1 : i;

@@ -560,9 +560,6 @@ export function SegmentedThumb({
   return <span ref={thumbRef} className="segmented-thumb" aria-hidden="true" />;
 }
 
-
-
-
 /**
  * 떠 있는 모바일 크롬(상단 막대·화면 머리·입력 독)의 높이를 `target`의 CSS 사용자 속성으로 옮겨 적는다. 크롬 밑으로 흐르는 스크롤
  * 내용은 이 값만큼 크롬 뒤로 늘어나고 같은 값만큼 안쪽 여백을 두어, 스크롤 끝의 첫·마지막 줄이 크롬에 가리지 않는다. 큰 글자 배율이나

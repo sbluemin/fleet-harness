@@ -101,7 +101,6 @@ export interface SettingsSliderProps {
   readonly onReset?: () => void;
 }
 
-
 /**
  * 모바일 설명 줄 — 5줄까지는 그대로 다 보이고, 넘으면 4줄에서 말줄임하고 「더 보기」 글자 버튼이 그 자리에서 펼친다(P-2).
  * 호스트가 `moreLabel`을 주지 않으면 접지 않는다.

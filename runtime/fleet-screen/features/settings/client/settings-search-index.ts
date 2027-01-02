@@ -38,7 +38,6 @@ export interface SettingsSearchItem {
   readonly fallbackId?: string;
 }
 
-
 export interface BuildSettingsSearchItemsInput {
   readonly t: Translate<CoreMessageKey>;
   readonly locale: ConsoleLocale;

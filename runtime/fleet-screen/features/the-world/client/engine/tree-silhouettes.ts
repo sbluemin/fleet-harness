@@ -10,7 +10,6 @@ import { BufferAttribute, BufferGeometry, MeshStandardMaterial } from "three";
 
 export type TreeSilhouetteKind = "round" | "pointed";
 
-
 type Rgb = readonly [number, number, number];
 type Vec3 = readonly [number, number, number];
 

@@ -58,4 +58,3 @@ export const BOARD_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const COMMODORES_TOOL_NAMES: ReadonlySet<string> = new Set([COMMODORES_TOOL, LEGACY_COMMODORES_TOOL]);
-

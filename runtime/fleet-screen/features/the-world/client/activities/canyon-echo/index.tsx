@@ -175,7 +175,6 @@ function createConnectedCanyonEchoStage(ctx: WorldActivityEngineContext): WorldA
   };
 }
 
-
 export const canyonEchoActivity: WorldActivityDefinition = {
   id: CANYON_ECHO_ACTIVITY_ID,
   spots: CANYON_ECHO_SPOTS.map((spot: CanyonEchoSpotSpec) => ({

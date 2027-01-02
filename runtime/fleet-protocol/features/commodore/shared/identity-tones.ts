@@ -8,5 +8,3 @@ export type IdentityTone = (typeof IDENTITY_TONES)[number];
 export function isIdentityTone(value: unknown): value is IdentityTone {
   return typeof value === "string" && (IDENTITY_TONES as readonly string[]).includes(value);
 }
-
-

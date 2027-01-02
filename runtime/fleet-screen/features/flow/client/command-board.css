@@ -2288,8 +2288,6 @@
   outline: none;
 }
 
-
-
 .command-board-presets {
   display: flex;
   flex-wrap: wrap;
@@ -2334,8 +2332,6 @@
   cursor: default;
 }
 
-
-
 .command-board-ref-chip {
   display: inline-flex;
   align-items: center;
@@ -2351,7 +2347,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
 
 .command-board-textarea {
   flex: 1;
@@ -3677,7 +3672,6 @@
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
   .command-board-card-conversation:focus-visible,
-  .command-board-card-retro-btn:focus-visible,
   .command-board-card-quick-btn:focus-visible,
   .command-board-dispatch-link:focus-visible,
   .command-board-narrow-col-btn:focus-visible,
@@ -4130,8 +4124,6 @@
   }
 }
 
-
-
 @media (prefers-reduced-motion: reduce) {
   .command-board-mobile-track,
   .command-board-mobile-tab-indicator,
@@ -4163,4 +4155,3 @@
 :root[data-reduce-motion="on"] .command-board-mobile .command-board-pill:not(.is-all).is-active .command-board-mobile-avatar-ring {
   transform: none !important;
 }
-

@@ -329,8 +329,6 @@ export function sanitizeWorldCommodoreGifts(raw: unknown): WorldCommodoreGifts {
   return sanitized;
 }
 
-
-
 /**
  * 홈 연결에서 컴패니언이 소비하는 외형 원천(전역 솜결·사령관 아바타) 쓰기가 실제 영속 값을 바꿨을 때
  * 열린 컴패니언 오버레이가 해당 원천만 다시 읽게 하는 좁은 무효화 구분과 응답 표식 헤더.

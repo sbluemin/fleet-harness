@@ -109,7 +109,6 @@ export function resolveAgentCliBinary(options: {
   };
 }
 
-
 function resolveConfiguredPath(
   executablePath: string,
   env: NodeJS.ProcessEnv,

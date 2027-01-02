@@ -278,10 +278,6 @@
   from { transform: translate3d(-24%, 0, 0); opacity: 0.78; }
   to { transform: translate3d(0, 0, 0); opacity: 1; }
 }
-@keyframes mobile-pane-subtle-in {
-  from { transform: translate3d(14px, 0, 0); opacity: 0.72; }
-  to { transform: translate3d(0, 0, 0); opacity: 1; }
-}
 @keyframes mobile-bar-fade {
   from { opacity: 0.5; transform: translate3d(0, 2px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
@@ -314,9 +310,6 @@
   .mobile-detail-layer.is-pop-enter,
   .mobile-info-layer.is-enter,
   .mobile-route-overlay.is-enter,
-  .mobile-fold-pane-swap,
-  .mobile-conv-sub-push,
-  .mobile-conv-sub-pop,
   .mobile-top-bar-swap {
     animation: mobile-reduced-fade-in 60ms linear both;
   }
@@ -345,9 +338,6 @@
   .mobile-detail-layer.is-pop-enter,
   .mobile-info-layer.is-enter,
   .mobile-route-overlay.is-enter,
-  .mobile-fold-pane-swap,
-  .mobile-conv-sub-push,
-  .mobile-conv-sub-pop,
   .mobile-top-bar-swap {
     animation: mobile-reduced-fade-in 60ms linear both;
   }

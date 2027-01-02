@@ -28,7 +28,6 @@ export const REMOTE_STREAM_VIEWER_WS_PATH = "/api/v1/remote-stream/ws";
 /** Fixed loopback WebSocket upgrade path for the managed Desktop publisher. */
 export const REMOTE_STREAM_PUBLISHER_WS_PATH = "/api/v1/desktop/remote-stream/ws";
 
-
 export const REMOTE_STREAM_CHANNELS = ["browser", "computer-use"] as const;
 export type RemoteStreamChannel = (typeof REMOTE_STREAM_CHANNELS)[number];
 
@@ -369,7 +368,6 @@ function hasOnlyKeys(record: Record<string, unknown>, allowed: ReadonlySet<strin
   }
   return true;
 }
-
 
 export function isRemoteStreamChannel(value: unknown): value is RemoteStreamChannel {
   return value === "browser" || value === "computer-use";

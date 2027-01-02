@@ -65,9 +65,6 @@ export function isRoutableLink(url: string, currentOrigin?: string): boolean {
   }
 }
 
-
-
-
 /**
  * OS 기본 브라우저로 여는 단일 헬퍼.
  * 모든 "내 브라우저" 탈출구는 이 함수를 통과하여 일관된 window.open 정책을 유지한다.

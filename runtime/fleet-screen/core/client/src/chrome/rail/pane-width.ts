@@ -44,7 +44,6 @@ export const PANE_WIDTH_CLASS_PX: Readonly<Record<PaneWidthClass, number>> = {
   broad: 1000,
 };
 
-
 /** 페인이 선언한 등급의 폭. 말하지 않았으면 호스트 기본값이다. */
 export function resolvePaneDefaultWidth(pane: Pick<PaneDescriptor, "widthClass"> | null | undefined): number {
   return pane?.widthClass === undefined ? DEFAULT_PANEL_WIDTH : PANE_WIDTH_CLASS_PX[pane.widthClass];

@@ -72,7 +72,6 @@ export const REMOTE_AUTO_PORT_MAX = 65535;
 export const REMOTE_PORT_MIN = 1;
 export const REMOTE_PORT_MAX = 65535;
 
-
 function remoteAccessOrigin(host: string, port: number): string {
   const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return `https://${formattedHost}:${port}`;

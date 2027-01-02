@@ -102,7 +102,6 @@ export function forgetUnresolvedFonts(): void {
   }
 }
 
-
 function measureFontWidth(context: CanvasRenderingContext2D, family: string): number {
   context.font = `28px ${family}`;
   return context.measureText(FONT_RESOLVE_PROBE).width;

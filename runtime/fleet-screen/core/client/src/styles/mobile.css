@@ -216,24 +216,6 @@
   overflow: auto;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-/* Waiting is a state, so it speaks on the signal channel — not on brass, which carries location. */
-
-
-
-
-
-
 .mobile-session-view {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -249,10 +231,6 @@
 /* Objective 본문은 떠 있는 상단 막대 뒤까지 닿는다. 모바일 판정([data-mobile-surface])을 단 본문은 자기 부품이 막대 몫(--m-chrome-top)을
    비우고(대화 로그는 막대 뒤로 흐르고, 터미널 격자는 막대 아래에서 시작한다), 그렇지 않은 본문은 슬롯이 막대 아래에서 시작한다. */
 .mobile-session-body:not([data-has-mobile-surface]) > .mobile-objective-body-slot { padding-top: var(--m-chrome-top); }
-
-/* 시트 머리의 44px 닫기가 유일한 닫기 조작이다. 표면 tools(위치 배지)는 그대로 남긴다. */
-
-
 
 /* ===== Settings — 목록 화면과 상세 화면 ===== */
 
@@ -275,9 +253,6 @@
   scrollbar-width: none;
 }
 .mobile-settings-scroll::-webkit-scrollbar { display: none; }
-
-/* 헤더는 뒤로가기·제목·저장 표시 세 자리다. 제목이 가운데 자리를 다 쓰도록 남은 둘은 늘어나지 않는다. */
-
 
 .mobile-settings-saving {
   position: relative;
@@ -455,13 +430,11 @@
  * 모바일 배치인 경우를 놓친다. 스위처에서 연 같은 팝업도
  * 함께 손가락 치수가 된다.
  */
-:root[data-view-mode="mobile"] .add-host-back,
 :root[data-view-mode="mobile"] .add-host-close {
   width: 44px;
   height: 44px;
 }
 
-:root[data-view-mode="mobile"] .add-host-field textarea,
 :root[data-view-mode="mobile"] .add-host-cancel,
 :root[data-view-mode="mobile"] .add-host-submit {
   min-height: 44px;
@@ -496,17 +469,6 @@
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr) auto;
   }
-
-
-
-
-
-
-
-
-
-
-  /* Width is the plentiful axis here, so two card columns halve the scroll distance. */
 }
 
 /* ───────────────────────── 상단 막대 · ⋮ 메뉴 · 하단 시트 ─────────────────────────
@@ -724,7 +686,6 @@
 /* AI Gateway 모델 추가 — 폰에서는 팔레트가 대화의 모델 시트(.mobile-sheet)와 같은 바텀시트로 선다: 덮개 + 위가 둥근 면.
    목록은 남은 높이를 다 쓰고, 터치에는 없는 방향키 힌트와 크기 손잡이는 서지 않는다. */
 :root[data-view-mode="mobile"] :is(.ai-gateway-palette-resize, .ai-gateway-palette-kbd) { display: none; }
-/* 모델 하위 화면의 제거 — 행 전체가 버튼인 파괴 동작이라 위험 잉크로 가운데 선다. */
 
 /* 입력 시트(P-4) — 설명 → 입력칸 → 오류 줄, 발 왼쪽에 「지우기」. */
 .mobile-input-desc { margin: 0 0 12px; color: var(--m-text-muted); font-size: var(--m-fs-secondary); line-height: 21px; }
@@ -961,8 +922,7 @@
 :root[data-view-mode="mobile"] .archive-sheet-item { grid-template-columns: 24px minmax(0, 1fr); min-height: 48px; border-radius: var(--popover-row-radius); }
 :root[data-view-mode="mobile"] .archive-sheet-item-title { font-size: var(--m-fs-list); }
 :root[data-view-mode="mobile"] .archive-sheet-actions { position: static; grid-column: 2; justify-content: flex-start; max-width: 100%; opacity: 1; pointer-events: auto; background: transparent; }
-:root[data-view-mode="mobile"] .archive-sheet-commodore + .archive-sheet-commodore,
-:root[data-view-mode="mobile"] .archive-sheet-other-archives { border-top: var(--popover-divider-width) solid var(--popover-divider); }
+:root[data-view-mode="mobile"] .archive-sheet-commodore + .archive-sheet-commodore { border-top: var(--popover-divider-width) solid var(--popover-divider); }
 
 /* 묶음 카드(목록 화면 공통) */
 .mobile-group { display: flex; flex-direction: column; gap: 2px; padding: 4px 14px 24px; }
@@ -1004,7 +964,6 @@
 .mobile-plugin-list { height: 100%; padding-top: var(--m-chrome-top); overflow-y: auto; background: var(--m-bg); }
 .mobile-attention-empty,
 .mobile-plugin-list-empty { margin: 0; padding: 24px 18px; color: var(--m-text-muted); font-size: var(--t-md); }
-
 
 /* 플러그인 화면은 기본으로 막대 몫을 비우고 그 아래에서 시작한다(막대의 페이드가 첫 줄 위에 겹친다). 자기 스크롤 영역이 --m-chrome-top만큼
    위를 비우는 플러그인은 보이는 페인의 본문 루트에 data-mobile-chrome="flow"를 달아 본문을 막대 뒤로 흘린다(숨은 페인의 표식은 세지 않는다).
@@ -1149,7 +1108,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 
 /* 빈 홈 · 첫 실행 */
 .mobile-group.is-flush { padding-right: 0; padding-left: 0; }
-
 
 .mobile-first-run { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 14px; height: 100%; padding: var(--m-chrome-top) 36px 0; overflow-y: auto; background: var(--m-bg); }
 .mobile-first-run .mobile-wordmark { text-align: center; }
@@ -1310,8 +1268,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 
 /* 새 기능 시트 본문 · 업데이트 화면(S-50) */
 .mobile-whatsnew-version { margin: 8px 4px 6px; font-family: var(--m-reading); font-size: var(--t-xl); font-weight: var(--weight-medium); line-height: 32px; }
-/* 확대 표면 본문(Shell)이 목적지 화면을 채운다 — 도구 시트의 표면 규칙과 같다. */
-/* Shell 화면은 틀 없이 화면 면 그대로다(S-45) — 둥근 테두리와 오른쪽 위 Theater 칩을 걷는다(Theater 이름은 상단 막대 보조 줄이 말한다). */
 
 /* 폴더 시트 행: 고르기(라디오 · 폴더 · 이름)와 들어가기(›)를 한 행에 나란히 둔다. */
 .mobile-group-row.mobile-folder-row, .mobile-folder-row { padding: 0; }
@@ -1394,7 +1350,7 @@ html[data-view-mode="mobile"] .app-toast-action {
 }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-plus svg { width: 20px; height: 20px; }
 :root[data-view-mode="mobile"] .fc-composer-capsule .fc-composer-plus:is([aria-expanded="true"], :focus-visible) { background: var(--brass-glow); }
-.mobile-conv-head, .mobile-conv-searchbar { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 8px 14px 6px; }
+.mobile-conv-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 8px 14px 6px; }
 .mobile-conv-round { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; color: var(--m-text-nav); background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: 50%; --pr-r: 50%; }
 .mobile-conv-round.is-static { background: transparent; border-color: var(--m-hairline-strong); }
 .mobile-conv-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-top: calc(var(--m-chrome-top) + var(--m-screen-head, 60px)); padding-bottom: 24px; }

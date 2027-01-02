@@ -143,7 +143,6 @@ export function ComposerDeck({ id, label, listbox, contentKey, className, childr
   );
 }
 
-
 /**
  * 묶음 — role=group 이고 상자를 만들지 않는다(display: contents). 행이 목록 격자의 직계 칸이어야 subgrid 가 열을 받는다.
  * 멘션·슬래시 덱은 한 목록이라 시각 머리를 세우지 않는다 — 구분은 행의 내용만 말하고, 이름은 group 의 aria-label 이 진다.
@@ -156,7 +155,6 @@ export function ComposerDeckGroup({ label, children }: { readonly label: string;
     </div>
   );
 }
-
 
 /** 빈 상태 한 줄 — 고를 것이 없다. Enter 는 막히지 않고 쓴 문장이 그대로 나간다. */
 export function ComposerDeckEmpty({ children }: { readonly children: ReactNode }) {
@@ -215,9 +213,6 @@ export function ComposerDeckRow({ id, active, disabled = false, lead, name, valu
     </button>
   );
 }
-
-
-
 
 /** 덱의 키 문법이 읽는 행 — 어떤 모양이든 받고, `disabled: true` 인 행만 고를 수 없는 행으로 본다. */
 export type ComposerDeckKeyRow = unknown;

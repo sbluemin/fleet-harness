@@ -47,4 +47,3 @@ export function useViewMode(): ViewModeSnapshot {
 export function __setViewportNarrowForTests(viewportNarrow: boolean): void {
   activeStore.__setViewportNarrowForTests(viewportNarrow);
 }
-

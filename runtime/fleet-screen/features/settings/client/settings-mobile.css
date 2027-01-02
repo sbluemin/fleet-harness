@@ -1,7 +1,3 @@
-/* Settings in the mobile grammar (Attachment 3). Colours are mobile tokens only,
-   and every rule is scoped to mobile host surfaces so desktop settings stay untouched. */
-
-
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__title {
   padding: 0 10px 8px;
   color: var(--m-text-muted);

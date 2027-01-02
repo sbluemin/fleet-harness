@@ -73,7 +73,6 @@ export function publishConversationStandIn(next: string | null): void {
   for (const listener of standInListeners) listener();
 }
 
-
 export function subscribeConversationStandIn(listener: () => void): () => void {
   standInListeners.add(listener);
   return () => { standInListeners.delete(listener); };
@@ -199,8 +198,3 @@ export function useConversationObjectiveRename(): ConversationObjectiveRename | 
 }
 
 // ── 사이드바 행 미리보기 ───────────────────────────────────────────────────
-
-
-
-
-

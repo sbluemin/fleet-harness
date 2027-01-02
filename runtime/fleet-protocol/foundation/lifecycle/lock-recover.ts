@@ -309,5 +309,3 @@ function copyOwnedEntry(from: string, to: string): void {
   if (stat.isSymbolicLink()) throw new Error(`refusing to copy symbolic link ${from}`);
   fs.cpSync(from, to, { recursive: true, dereference: false });
 }
-
-

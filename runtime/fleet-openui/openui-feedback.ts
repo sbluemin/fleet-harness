@@ -9,16 +9,6 @@ import { Marked, type Token } from "marked";
 import { OPENUI_LANGUAGES } from "./openui-actions.js";
 import { prune } from "./openui-prune.js";
 
-/** 한 응답 안 openui-lang 블록에서 그리지 못하고 뺀 부분 하나. */
-export interface OpenUIDropped {
-  /** 응답 안 openui-lang(별칭 openui) 펜스 순서, 1부터. */
-  readonly block: number;
-  /** 빠진 요소의 컴포넌트 이름. 블록 전체를 숨겼거나 요소에 묶이지 않는 문장이면 null. */
-  readonly element: string | null;
-  /** 모델이 다음 응답에서 고칠 수 있게 쓴 영어 한 문장. */
-  readonly reason: string;
-}
-
 const MAX_NOTE_ITEMS = 8;
 const lexer = new Marked({ gfm: true });
 

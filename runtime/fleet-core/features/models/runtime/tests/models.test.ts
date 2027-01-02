@@ -5,7 +5,7 @@ import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThreshol
 import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
   applyClaudeNativeModels, catalogModelRuntime, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
-  catalogModelQualifiesForRole, parseCatalogModelsRegistry, recommendedModelRole, runtimeNativeModel,
+  catalogModelQualifiesForRole, parseCatalogModelsRegistry, runtimeNativeModel,
 } from "../src/models.js";
 
 describe("model catalog", () => {
@@ -148,11 +148,8 @@ describe("model catalog", () => {
     const efforts = Object.keys(scores);
     expect(lowestQualifyingEffort(scores, efforts, overseer)).toBe("xhigh");
     expect(lowestQualifyingEffort(scores, efforts, lead)).toBe("medium");
-    expect(Object.values(scores).map(recommendedModelRole)).toEqual([undefined, "lead", "lead", "overseer"]);
-    // 제독 기준은 선택기 안내 전용이라 라우팅 풀 추천 역할로 나오지 않는다.
     expect(CATALOG_ROLE_THRESHOLDS.admiral).toBe(57);
     expect(lowestQualifyingEffort({ low: 56, medium: 57 }, ["low", "medium"], CATALOG_ROLE_THRESHOLDS.admiral)).toBe("medium");
-    expect(recommendedModelRole(57)).toBe("overseer");
     expect(catalogModelQualifiesForRole("codex--gpt-6.3-astra", "high", "admiral")).toBe(true);
 
     const model = "codex--gpt-6.3-astra";
@@ -161,12 +158,9 @@ describe("model catalog", () => {
     expect(catalogModelQualifiesForRole(model, "high", "lead")).toBe(true);
     expect(catalogModelQualifiesForRole(model, "high", "overseer")).toBe(true);
     expect(catalogModelQualifiesForRole("antigravity--gemini-pro-orchestrator-neon", "high", "lead")).toBe(false);
-    expect(recommendedModelRole(undefined)).toBeUndefined();
-    // Claude 가족은 단일 1M 카탈로그 id로 점수를 찾는다. 점수가 없는 강도는 추천하지 않는다.
+    // Claude 가족은 단일 1M 카탈로그 id로 점수를 찾는다.
     const opus = catalogModelIntelligence("claude--opus-1m");
     expect(opus?.scores.max).toBeTypeOf("number");
-    expect(recommendedModelRole(opus?.scores.max)).toBe("overseer");
-    expect(recommendedModelRole(catalogModelIntelligence("antigravity--gemini-pro-orchestrator-neon")?.scores.high)).toBeUndefined();
   });
 
   it("gives every name of a Claude model the same auto-compact window", () => {

@@ -32,7 +32,6 @@ function resolveSharedTrickDurationSec(trick: AdmiralTrick): number {
   return actorLeisurePreset(trick, true)?.durationSec ?? 1.2;
 }
 
-
 export interface AdmiralIdleTrickStepInput {
   readonly dtSec: number;
   readonly enabled: boolean;

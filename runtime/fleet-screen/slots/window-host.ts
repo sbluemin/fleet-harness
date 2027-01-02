@@ -2,7 +2,6 @@ import type { AdmiralTalk, AdmiralTalkEvent, AdmiralTalkNotice } from "@fleet-co
 import type { AdmiralWaysPlacement, CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { ScreenHandle, SlotValue } from "./index.js";
 
-
 export type CompanionChatTheme = "dark" | "light";
 export type CompanionChatLocale = "en" | "ko";
 

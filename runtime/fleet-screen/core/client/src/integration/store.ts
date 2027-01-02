@@ -370,7 +370,6 @@ export function findObjective(objectiveId: string, current: ConsoleState): Objec
     ?? null;
 }
 
-
 export function selectNestedBody(parentObjectiveId: string, objectiveId: string | null, server?: ServerStore | null): void {
   const bucket = bucketOfObjective(parentObjectiveId, server);
   const body = withNestedBody(bucket.serverState, parentObjectiveId, objectiveId);

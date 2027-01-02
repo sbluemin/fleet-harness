@@ -78,10 +78,6 @@ export interface ObjectiveArchiveRestoreResult {
   readonly revision: number;
 }
 
-
-
-
-
 /**
  * Host는 이 capability를 구현한다. get/list는 여전히 active 저장소만 읽는다.
  * 보관·삭제는 최상위 Objective만 받으며 sessions를 함께 이동한다.

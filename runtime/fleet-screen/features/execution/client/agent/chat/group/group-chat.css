@@ -6,7 +6,6 @@
 :root {
   --group-chat-radius-stop: 2px;
   --group-chat-radius-mark: 7px; /* 22px 발화자 표식 */
-  --group-chat-radius-mobile-ledger: 18px;
   --group-chat-radius-mobile-card: 22px;
 }
 
@@ -1392,7 +1391,6 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 @media (prefers-reduced-motion: reduce) { .group-share-actor-dot { animation: none; } }
 /* 진행 줄의 도구 꼬리 — 「구현 작업하는 중 · 컴퓨터 사용」. */
 .group-chat-working-tool { flex: none; color: var(--text-tertiary); white-space: nowrap; }
-/* 허용 요청 카드 머리 — 요청한 참여자를 겹친 표식으로. */
 
 /* 사령관·지휘관 이름표만 TF와 같은 잉크를 쓴다. 사람·구성원과 말풍선 면은 바꾸지 않는다. */
 :root :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { --speaker-name-ink: var(--text-primary); --speaker-name-face: var(--text-primary); color: var(--speaker-name-ink); }

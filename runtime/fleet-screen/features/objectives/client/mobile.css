@@ -39,8 +39,6 @@
 .objectives-m-prow-caret { display: grid; flex: none; place-items: center; color: var(--m-text-faint); }
 .objectives-m-profile-foot { margin: 10px 18px 0; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-m-profile .objectives-m-profile-actions { padding: 16px 0 0; }
-/* 일정은 프로필·목표 구역 맨 위 글자 줄 — 테두리·배경·세로 띠 없이 잉크와 굵기만 상태를 말한다. */
-/* 회고 — 데스크톱 표를 모바일 잉크로 읽는다. 카드 안쪽 여백은 카드가 준다. */
 
 /* 동작 줄 — 목표 화면 막대 ⋮ 와 같은 사람 동작(메시지·완료·검토로 넘기기·중단)을 알약 줄로. 넘치면 다음 줄로 접는다.
    누를 자리 44 는 .objectives-m-b2 와 같이 투명 ::before 를 위아래 2씩 내민다. */
@@ -198,8 +196,8 @@
 .objectives-m-field:focus-visible { box-shadow: var(--focus-face); }
 /* 누를 자리 44 — 보이는 알약(40)은 그대로 두고 투명 ::before 를 위아래 2씩 내민다(R3 누름 겹침은 ::after 라 겹치지 않는다).
    옆 단추와는 가로로 내밀지 않아 칸이 겹치지 않는다. 시트의 알약(.objectives-m-pill2)도 같다. */
-.objectives-m .objectives-m-b2, .objectives-m-sheet-layer .objectives-m-pill2 { position: relative; }
-.objectives-m .objectives-m-b2::before, .objectives-m-sheet-layer .objectives-m-pill2::before { content: ""; position: absolute; inset: -2px 0; }
+.objectives-m-sheet-layer .objectives-m-pill2 { position: relative; }
+.objectives-m-sheet-layer .objectives-m-pill2::before { content: ""; position: absolute; inset: -2px 0; }
 .objectives-m-fault { margin: 0; font-size: var(--m-fs-caption); color: var(--m-danger); }
 
 /* 보조 알약 — 받는 사람 칩, 시트의 「보내기」(.is-inv). */
@@ -281,13 +279,6 @@
 .objectives-m-sheet-layer .objectives-m-followups .objectives-followup-discard.is-armed { background: transparent; color: var(--m-danger); box-shadow: inset 0 0 0 1px var(--m-danger); }
 .objectives-m-followups .objectives-followup-trace { margin: 4px 4px 0; border-top-color: var(--m-hairline); color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-m-sheet-layer .objectives-m-followups .objectives-followup-trace > button { min-height: 32px; }
-
-
-/*
- * 결과물 보기(body 포털) — 모바일 배치에서는 전체 화면이다. 데스크톱의 떠 있는 유리 틀·바깥 모서리 닫기 대신 위 머리 줄(설명 · 닫기 44)과
- * 그 아래 본문 한 칸. 본문만 세로·가로로 스크롤하고, 넓은 표는 마크다운 표 상자 안에서 가로로 흐른다(문서 자체는 넘치지 않는다).
- * 렌더·무력화는 데스크톱 보기 구성요소 그대로다 — 여기서는 모양만 바꾼다.
- */
 /* 텍스트 증거 본문 — 스크롤은 뷰어의 글 칸이 갖는다. */
 :root[data-view-mode="mobile"] .objectives-result-markdown.markdown-body { padding: 16px 16px 24px; border-radius: 0; background: none; color: var(--m-text); font-size: var(--m-fs-secondary); line-height: 1.6; }
 :root[data-view-mode="mobile"] .objectives-result-markdown :is(h1, h2, h3, h4, h5, h6, p, li, td) { color: var(--m-text); }
@@ -309,15 +300,12 @@ html[data-mobile-scheme="light"] .objectives-m-toast { border: 1px solid var(--m
 @keyframes objectives-m-fade { from { opacity: 0; } }
 @keyframes objectives-m-sheet-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold,
-  .objectives-m-brief-wrap, .objectives-m-collapse, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
+  .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold, .objectives-m-brief-wrap, .objectives-m-more-ic, .objectives-m-meter i { animation: none; transition: none; }
 }
 :root[data-reduce-motion="on"] .objectives-m-sheet,
 :root[data-reduce-motion="on"] .objectives-m-scrim,
 :root[data-reduce-motion="on"] .objectives-m-toast,
 :root[data-reduce-motion="on"] .objectives-m-field.is-unfold,
 :root[data-reduce-motion="on"] .objectives-m-brief-wrap,
-:root[data-reduce-motion="on"] .objectives-m-collapse,
 :root[data-reduce-motion="on"] .objectives-m-more-ic,
 :root[data-reduce-motion="on"] .objectives-m-meter i { animation: none; transition: none; }
-

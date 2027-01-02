@@ -28,7 +28,6 @@ export const WORLD_SPATIAL_GRID_HALF_EXTENT = WORLD_PLAY_RADIUS + 10;
 /** 동적 FX 전체를 감싸는 컬링 구체 반경. */
 export const WORLD_FX_BOUND_RADIUS = WORLD_PLAY_RADIUS + 44;
 
-
 // 시냇물
 /** 시냇물이 흐르는 x 범위의 절반. 양 끝은 고산·항구 지역(가장자리 |x| = 240) 안에서 지역의 물이 이어받는다. */
 export const WORLD_BROOK_SPAN_HALF_X = 252;

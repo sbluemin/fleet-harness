@@ -341,12 +341,6 @@ button.dispatch-flow-node-target:hover .dispatch-flow-open-glyph {
 .dispatch-flow-live-status.is-fail { color: var(--coral-ink); }
 .dispatch-flow-live-status.is-fail .dispatch-flow-live-status-dot { background: var(--coral); }
 
-/* exchange 카드(ask) 상태 배지 */
-
-
-
-
-
 .dispatch-flow-open {
   display: inline-flex;
   align-items: center;
@@ -781,10 +775,6 @@ button.dispatch-flow-step:hover {
   max-width: 100%;
 }
 
-
-
-
-
 :root[data-view-mode="mobile"] .dispatch-flow-ribbon {
   flex-direction: column;
   align-items: stretch;
@@ -810,9 +800,6 @@ button.dispatch-flow-step:hover {
   flex-wrap: wrap;
 }
 
-
-
-
 :root[data-view-mode="mobile"] .dispatch-flow-ribbon-title {
   flex: 1 1 auto;
   white-space: normal;
@@ -833,4 +820,3 @@ button.dispatch-flow-step:hover {
 :root[data-view-mode="mobile"] .dispatch-flow-ribbon-chev {
   margin-left: auto;
 }
-

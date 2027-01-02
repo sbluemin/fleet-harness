@@ -83,9 +83,6 @@ export function clearDeparture(id: string, server: ServerStore | null): void {
   emitDeparture();
 }
 
-
-
-
 function scheduleExpirySweep(bucket: ObjectiveMarksBucket, now: number): void {
   if (bucket.expiryTimer !== null) clearTimeout(bucket.expiryTimer);
   bucket.expiryTimer = null;
@@ -153,7 +150,6 @@ export function acknowledgeIdleArrival(id: string, server: ServerStore | null): 
   return true;
 }
 
-
 export function isIdleArrivalAcknowledgementSuspended(server: ServerStore | null): boolean {
   return getBucket(server).acknowledgementSuspended;
 }
@@ -177,10 +173,7 @@ export function subscribeIdleArrival(listener: () => void): () => void {
   };
 }
 
-
 // ─── status detail ─────────────────────────────────────────────────────────────
-
-
 
 export function clearObjectiveStatusDetail(objectiveId: string, server: ServerStore | null): void {
   const bucket = getBucket(server);
@@ -221,5 +214,3 @@ export function pruneObjectiveMarks(liveIds: ReadonlySet<string>, server: Server
   }
   if (idleChanged) emitIdleArrival();
 }
-
-

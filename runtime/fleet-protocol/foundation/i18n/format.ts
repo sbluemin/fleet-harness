@@ -37,7 +37,6 @@ export function formatAbsoluteDateTime(value: Date | string | number, locale: Co
   }).format(date);
 }
 
-
 function toDate(value: Date | string | number): Date {
   return value instanceof Date ? value : new Date(value);
 }

@@ -1024,7 +1024,6 @@ export function useCommodoreMemory(commodoreId: string | null): CommodoreMemoryV
   return useCommodoreSelector(select);
 }
 
-
 /** 실험 기능 「자율 운영」을 읽었는가와 켜져 있는가 — Theater Inbox 섹션이 리액트 밖에서 읽는다(부수효과 없음). */
 const EXPERIMENT_STATES = {
   unknown: { known: false, enabled: false },
@@ -1052,8 +1051,6 @@ export const commodoreDestinationShown = {
     return !bucket.experimentsKnown || bucket.enabledSnapshot;
   },
 };
-
-
 
 /** 별칭은 UUID 소유 상태다 — 없거나 지웠으면 null. 아직 상태를 읽지 않았으면 사령관 목록의 같은 UUID 행을 쓴다. */
 export function commodoreOwnerAlias(commodoreId: string, server: ServerStore | null = serverOfCommodore(commodoreId)): string | null {
@@ -1179,7 +1176,6 @@ export function useCommodoreRetryWakeAt(id: string | null): number | undefined {
     return run?.phase === "retrying" && run.failedMessage ? run.nextWakeAt : undefined;
   }, id);
 }
-
 
 // 같은 서버·사령관의 모든 화면에서 재시도와 건너뛰기를 한 번에 하나만 보낸다.
 async function recoverCommodore(id: string, action: "retry" | "retry-new-session" | "skip-failed", server: ServerStore | null = serverOfCommodore(id)): Promise<void> {

@@ -1,9 +1,5 @@
 import { Fragment, type ReactNode } from "react";
 
-
-
-
-
 // 번역 문자열의 {name} 자리에 React 노드를 끼워 넣는다. 문자열 조각과 노드를 섞은
 // 배열을 반환하므로 <strong> 같은 강조 마크업을 로케일별 문장 구조 안에서 유지할 수 있다.
 export function renderMessage(template: string, nodes: Readonly<Record<string, ReactNode>>): ReactNode[] {
@@ -31,5 +27,3 @@ export function renderMessage(template: string, nodes: Readonly<Record<string, R
   }
   return parts;
 }
-
-

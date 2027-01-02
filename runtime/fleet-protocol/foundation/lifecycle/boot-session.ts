@@ -14,7 +14,6 @@ const WIN_PREFETCH_BOOT_ID_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Sess
 let cached: string | null | undefined;
 let sourceOverride: (() => string | null) | undefined;
 
-
 /** The current OS boot session, cached for this process, or null when it cannot be read. */
 export function currentConsoleBootSession(): string | null {
   if (sourceOverride) return normalizeBootSession(sourceOverride());

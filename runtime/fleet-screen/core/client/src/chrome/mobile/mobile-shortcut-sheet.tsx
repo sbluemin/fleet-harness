@@ -1,5 +1,3 @@
-
-
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { setCommodoreMobileTab } from "../../../../../features/commodore/client/commodore-state.js";

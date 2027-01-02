@@ -30,4 +30,3 @@ export function resolveMobileSplitWidth(
   const preferred = Math.round(width * MOBILE_SPLIT_LIST_RATIO);
   return Math.min(MOBILE_SPLIT_MAX_LIST_WIDTH_DP, maxByContent, Math.max(MOBILE_SPLIT_MIN_LIST_WIDTH_DP, preferred));
 }
-

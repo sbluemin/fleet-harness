@@ -117,7 +117,6 @@ export function resolveMapDetailNode(
   return null;
 }
 
-
 export function buildMapGraph(input: MapGraphInput): MapGraph {
   const now = input.now ?? Date.now();
   const { state } = input;

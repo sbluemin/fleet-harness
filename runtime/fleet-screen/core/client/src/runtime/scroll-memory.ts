@@ -97,5 +97,3 @@ export function restoreElementScrollSnapshot(
   const maxScroll = Math.max(0, element.scrollHeight - element.clientHeight);
   element.scrollTop = Math.min(maxScroll, Math.max(0, snapshot.scrollTop));
 }
-
-

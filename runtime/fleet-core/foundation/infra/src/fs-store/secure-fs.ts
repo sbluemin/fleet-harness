@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-
 // 파일 권한 상수
 const SECURE_DIR_MODE = 0o700;
 export const SECURE_FILE_MODE = 0o600;

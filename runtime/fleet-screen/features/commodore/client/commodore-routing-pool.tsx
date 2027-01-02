@@ -31,7 +31,6 @@ import { effortWord, hasAnyScore, qualifying, type IntelligenceScores } from "./
 
 type T = Translate<CommodoreMessageKey>;
 
-
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   fable: "commodore.pool.sub.fable",
   opus: "commodore.pool.sub.opus",

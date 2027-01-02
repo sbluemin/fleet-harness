@@ -9,7 +9,6 @@ export function workspaceHash(canonicalCwd: string): string {
   return crypto.createHash("sha256").update(canonicalCwd).digest("hex").slice(0, 12);
 }
 
-
 export function canonicalizeTheaterPathSync(cwd: string): string {
   const resolved = path.resolve(cwd);
   try {
@@ -18,7 +17,6 @@ export function canonicalizeTheaterPathSync(cwd: string): string {
     return resolved;
   }
 }
-
 
 export type TheaterFolderListErrorCode = "invalid_path" | "not_found" | "forbidden";
 

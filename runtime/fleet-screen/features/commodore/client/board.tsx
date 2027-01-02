@@ -85,4 +85,3 @@ export function openCommanderOnPhone(commodoreId: string, objectiveId: string): 
   setMobileDestination({ kind: "home" });
   focusObjective(objectiveId, { server });
 }
-

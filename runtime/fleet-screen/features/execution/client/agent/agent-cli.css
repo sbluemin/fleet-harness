@@ -1,15 +1,3 @@
-/* Model catalog 설정 카드. 대화 중심 화면의 설정 모달과 같은 결로 선다 — 공급자 로그인과
-   특수 설정만 컴팩트한 행으로 남고, 위임에 쓸 모델(라우팅 풀)은 사령관 대화 입력창에서 다룬다.
-   글자는 문장형이고 대문자·자간·테두리 칩을 쓰지 않는다. 프로바이더 정체성은
-   박스 없는 순수 글리프(사령관·지휘관 칩의 ProviderMark와 같은 클래스)로만 말한다. */
-
-/* 공급자 마크의 색 대조표는 --provider-* 하나뿐이다 — 여기 빠진 공급자는 톤이 미정의가 되어
-   color-mix()가 통째로 무효화되고, 글리프 테두리·배경만 사라진 채 마크가 회색으로 남는다. Quota
-   레일의 대조표(.quota-provider__mark--*)와 같은 축을 써야 두 화면이 같은 공급자를 같은 색으로 부른다.
-   로스터 묶음과 팔레트 머리글이 .models-provider.is-* 두 클래스를 함께 달아 이 톤을 받는다. */
-
-
-
 .models-provider-name {
   min-width: 0;
   overflow: hidden;
@@ -21,12 +9,6 @@
   white-space: nowrap;
 }
 
-/* 머리 줄 — 팔레트의 기준 상자다: 기준을 버튼으로 두면 fit-content의 가용 폭이 버튼 폭이 되어
-   팔레트가 하한으로 접힌다. */
-
-/* 우선 소진 순위는 상태가 아니라 선호라 신호색도 brass도 빌리지 않는다 — 묶음 왼쪽 가장자리의
-   잉크 선 하나로만 되비친다. 순번은 머리글 셀렉트가 말한다. */
-
 /* 추론 강도 사다리 — 설정 모달의 범위 선택(settings-pane.css .segmented)과 같은 평평한 글자 줄이다.
    켜진 단계는 진한 잉크와 brass 밑줄로 말한다 — 여기서 brass는 상태가 아니라 사다리 위의 위치다.
    여럿을 켤 수 있으므로 자리(thumb)를 세우지 않는다. 다섯 칸이 좁은 카드보다 넓어지면 감추지 않고 접힌다. */
@@ -37,14 +19,6 @@
   gap: 4px var(--space-4);
   min-width: 0;
 }
-
-
-
-
-
-/* 마지막 한 단계는 끌 수 없다. 켜진 채로 잠긴 상태이므로 흐리게 만들지 않는다 —
-   흐려지면 꺼진 것으로 읽힌다. */
-
 
 /* 1차 버튼 — 모델 추가(머리 줄·팔레트 바닥)·로그인 제출이 쓴다. 다른 팝업·대화상자의 1차 동작과 같은 문장이다:
    중립 컨트롤 면 + 금색 글자, 13px/600, 라운드 10px, 테두리 없음. */
@@ -71,20 +45,13 @@
   background: var(--control-rest-hover);
 }
 
-.models-add-button:focus-visible,
-.models-remove:focus-visible,
-.models-model-open:focus-visible { box-shadow: var(--focus-face);
+.models-add-button:focus-visible { box-shadow: var(--focus-face);
 }
 
-.models-add-button:disabled,
-.models-remove:disabled {
+.models-add-button:disabled {
   opacity: var(--control-disabled-opacity);
   cursor: not-allowed;
 }
-
-
-
-/* 폰의 모델 행 끝 펼침 표시 — 행 전체가 누름 영역이고 이 버튼이 하위 화면을 연다. */
 
 /* ── 모델 추가 팔레트 ──────────────────────────────────────────────────
    대화 입력창의 모델 메뉴(chat.css .agent-chat-coord-pop)와 같은 불투명 떠 있는 면이다 — 반투명이면
@@ -92,52 +59,12 @@
    크기는 사용자가 정한다: 기본 720px × 목록 460px, 변·모서리를 끌어 바꾸고 브라우저가 기억한다.
    폭의 상한은 기준 상자(머리 줄)라 카드 밖으로 나가지 않는다. */
 
-
-/* 크기 손잡이 — 오른쪽 변은 폭, 아래 변은 목록 높이, 모서리는 둘 다. 변은 보이지 않는 띠이고
-   모서리만 빗금 둘로 자리를 말한다. 끄는 동안 잡은 손잡이는 잉크 워시로 답한다. */
-
-
-
-
-
-
-
-/* 검색은 설정 모달의 검색과 같은 알약이다 — 면이 한 단 밝아지는 것으로 포커스를 말한다. */
-
-
-
-
-/* 팔레트 안의 인증 오류 — 검색 알약과 같은 안쪽 여백에 선다. */
-
-
-
-
 /* 터치 화면에는 방향키·Enter가 없다 — 힌트를 세우지 않는다. */
-@media (pointer: coarse) {
+
+.models-key-input:focus-visible { box-shadow: var(--focus-face);
 }
 
-
-/* 공급자 머리글은 선택지가 아니다 — 대화 모델 메뉴의 공급자 캡션과 같은 문장형 글자로 서고 스크롤에 붙는다. */
-
-
-
-/* 구역 머리는 공통 팝업의 머리 문법이다 — 공유 머리글(.objective-launch-variant-caption)과 같은 12px 보통 굵기 보조색. */
-
-/* 머리글 오른쪽의 프로바이더 인증 — [구독/API key] [로그인·로그아웃]. 순위와 엔드포인트는
-   켠 모델이 있어야 뜻이 있는 값이라 로스터 묶음 머리글에 선다. */
-
-/* API key 글자가 곧 로그인 버튼이다 — 라벨과 버튼을 따로 세우면 머리글이 두 마디로 늘어난다.
-   부제와 같은 잉크로 서고 hover에서만 밑줄로 눌림을 예고한다. */
-
-
-.models-palette-signin:focus-visible,
-.models-key-input:focus-visible,
-.models-key-signout:focus-visible { box-shadow: var(--focus-face);
-}
-
-.models-palette-signin:disabled,
-.models-key-input:disabled,
-.models-key-signout:disabled {
+.models-key-input:disabled {
   cursor: not-allowed;
   opacity: var(--control-disabled-opacity);
 }
@@ -151,36 +78,7 @@
   gap: var(--space-2);
 }
 
-
-
-/* 머리글 아래 접히는 키 입력 줄 — 항목과 같은 들여쓰기로 그 프로바이더에 속함을 말한다. */
-
-
-/* 항목: 이름 → 등급·창 한 줄. 공급자는 머리글이 말하므로 접두를 두지 않는다. 활성은 중립 워시 하나로만 말한다. */
-
-/* 행 상태는 공통 팝업의 중립 워시다 — hover 7%, 고른 행 9%. */
-
-
-
-
-
-/* 바닥 줄 — 변형 줄과 추가 버튼이 한 줄에 선다. 넓을 때는 접지 않는다: 버튼이 아래로 내려가면
-   변형과 버튼이 한 문장("이 변형을 추가")으로 읽히지 않는다. */
-
-
-/* 변형 줄 — 컨텍스트 창과 Fast를 사다리와 같은 평평한 글자 칸으로 펼치고 하나만 고른다.
-   고른 칸만 brass 밑줄(위치), 이미 켠 칸은 옅은 잉크와 점 하나로 구분한다. */
-
-
-
-
-
-
-
-/* 추가 버튼은 바닥 줄의 마지막 칸이다 — 면·글자는 1차 버튼(.models-add-button) 그대로다. */
-
 /* ── 프로바이더 설정 컨트롤(로스터 머리글) ─────────────────────── */
-/* 순위가 있는 셀렉트는 트리거 글자만 한 단계 진한 잉크 — 순번 배지와 같은 농도 문법이다. */
 
 /* API key 로그인 폼 — 서비스 행의 컨트롤 자리와 팔레트 머리글 아래에 접히는 줄로 선다. */
 .models-key-form {
@@ -215,18 +113,6 @@
 
 .models-key-input:hover:not(:disabled) {
   border-color: var(--control-hover-rim);
-}
-
-/* 머리글의 로그아웃 — 상태 점 없이 글자 하나. 로그인됨은 로그아웃 버튼이 있다는 사실이 말한다. */
-
-
-@container (max-width: 720px) {
-  /* 좁은 카드에서는 팔레트가 카드 폭을 다 쓰고, 폭 손잡이는 뜻이 없어 접힌다. */
-
-
-  /* 좁은 카드에서는 변형 줄이 한 줄을 다 쓰고 칸이 접힌다 — 넓은 폭의 "한 줄" 규율은 폭이
-     있을 때의 이야기이고, 여기서 nowrap을 고집하면 추가 버튼이 카드 밖으로 나간다. */
-
 }
 
 /* 고대비(forced-colors) — 워시·밑줄이 걷히는 환경에서는 켜짐을 시스템 선택색으로 말한다. */
@@ -311,14 +197,6 @@ button.models-login:hover { color: var(--text-primary); }
 
 /* ── 모바일 상태 글리프(impl-spec S-01) — 대기: 12dp 원 + 가운데 점 + 맥동 후광. 사람을 부르는 유일한 움직임. */
 
-
-/* 바깥 링만 합성으로 맥동하고 원과 가운데 점은 고정한다. */
-
-
-@keyframes agent-status-await {
-  50% { opacity: 0; }
-}
-
 /* ── 모바일 허용 요청 카드(impl-spec S-28·D25) — 입력창 바로 위, 입력과 간격 8. */
 [data-mobile-surface] .use-request-stack {
   left: 16px;
@@ -326,11 +204,3 @@ button.models-login:hover { color: var(--text-primary); }
   bottom: 8px;
   gap: 8px;
 }
-
-/* ── 모바일 휴면 화면(D23) — 현행 재개 카드를 모바일 문법으로: 화면 가운데, 광륜 없이, 재개는 주 알약(반전).
-   카드 전체가 누르는 자리라는 계약은 그대로 둔다(같은 버튼). */
-
-
-
-
-

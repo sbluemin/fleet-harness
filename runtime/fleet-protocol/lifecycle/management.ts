@@ -81,4 +81,3 @@ export function consoleLifecycleActions(input: {
   if (input.lifecycle !== "running" || !input.identityProven) return [];
   return input.home ? ["restart"] : ["restart", "stop"];
 }
-

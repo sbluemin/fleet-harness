@@ -31,7 +31,6 @@ export const PRESENCE_EVENTS = {
   click: "presence:click",
 } as const;
 
-
 export const PRESENCE_DEVICE_KINDS = ["desktop", "browser", "ios", "android"] as const;
 export type PresenceDeviceKind = (typeof PRESENCE_DEVICE_KINDS)[number];
 

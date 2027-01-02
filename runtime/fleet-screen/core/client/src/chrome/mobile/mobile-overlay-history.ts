@@ -46,7 +46,6 @@ function dropFromStack(id: number): boolean {
   return false;
 }
 
-
 /** 맨 위 오버레이의 history 항목이 실제로 서 있으면 즉시 걷고 true, 없으면 false. */
 export function releaseTopOverlayHistory(): boolean {
   const top = stack.at(-1);

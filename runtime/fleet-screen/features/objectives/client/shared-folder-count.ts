@@ -8,11 +8,6 @@ import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { sharedListUrl } from "./file-urls.js";
 
-
-
-
-
-
 type Load = { readonly server: ServerStore; readonly objectiveId: string; readonly list: SharedFolderList | null; readonly failed: boolean };
 
 function sameList(previous: SharedFolderList, next: SharedFolderList): boolean {

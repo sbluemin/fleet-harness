@@ -1,4 +1,3 @@
-
 import type { AgentSession, CapturedAgentSession } from "./types.js";
 
 export type CapturedProviderSession = CapturedAgentSession | {
@@ -103,5 +102,3 @@ function readModelSpeed(value: unknown): { readonly model: string; readonly spee
 function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
-
-

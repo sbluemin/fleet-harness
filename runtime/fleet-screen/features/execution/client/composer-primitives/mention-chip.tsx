@@ -19,11 +19,6 @@ export const MENTION_CHIP_LABEL_CLASS = "fc-mention-chip-label";
 export const MENTION_CHIP_REMOVE_CLASS = "fc-mention-chip-x";
 const MENTION_CHIP_AT_CLASS = "fc-mention-chip-at";
 
-
-
-
-
-
 /** 이름이 알아들을 톤 — 그룹 발화자 머리(`group-chat-name is-tone-*`)와 같은 여덟 가지. 모르면 본문색이다. */
 const MENTION_TONES = new Set(["teal", "amber", "plum", "moss", "cerulean", "rose", "indigo", "crimson"]);
 

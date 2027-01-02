@@ -10,10 +10,6 @@ import {
 } from "./router.js";
 import type { AgentToolSpec, ToolInputSchemaVariant } from "../../tools/spec.js";
 
-
-
-
-
 export interface ExecutorMcpSessionRequest {
   readonly serverName: string;
   readonly specs: readonly AgentToolSpec[];
@@ -29,7 +25,6 @@ export interface ExecutorMcpSession {
   readonly mcpServer: McpServerConfig;
   cleanup(): void;
 }
-
 
 export interface ExecutorServerEndpoint {
   readonly name: string;
@@ -92,9 +87,6 @@ interface ActiveSession {
 }
 
 const DEFAULT_TOOL_TIMEOUT_SECONDS = 1800;
-
-
-
 
 export function createExecutorSessionManager(deps: CreateExecutorSessionManagerDeps): ExecutorSessionManager {
   const sessionTokensByLabel = new Map<string, ActiveSession>();

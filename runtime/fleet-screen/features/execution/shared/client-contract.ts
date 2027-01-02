@@ -42,7 +42,6 @@ export interface ObjectiveKindDescriptor {
   readonly captionActions?: (context: ObjectiveRenderContext) => ReactNode;
 }
 
-
 export interface ObjectiveRenderContext {
   readonly objectiveId: string;
   readonly navigate: ClientNavigateCapability;

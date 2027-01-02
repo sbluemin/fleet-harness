@@ -577,7 +577,6 @@ function readInitialCommodoreGifts(store: KeyValueStore | null): Readonly<Record
   }
 }
 
-
 function persistSoundMuted(muted: boolean): void {
   updateDevicePref("soundMuted", muted);
   try {
@@ -2782,7 +2781,6 @@ export async function craftWorldPropResult(id: string): Promise<"crafted" | "ins
   return "crafted";
 }
 
-
 // 세트와 랜덤은 기존 기본 소품까지 덮어쓰므로 한 차림 전체가 한 번에 저장되어야 한다.
 export async function equipWorldOutfit(target: PropTarget, replace: WorldOutfitSlots, undo: boolean): Promise<boolean> {
   const { server, bucket } = resolveBucket();
@@ -3030,7 +3028,6 @@ export function resolveWorldActorEffectiveHat(
   if (!actor || actor.role !== "commodore") return null;
   return resolveEffectiveCommodoreHat(actor.hat, weatherMode);
 }
-
 
 export function useWorldLoaded(): boolean {
   return useWorldSelector(selectWorldLoaded);
@@ -3852,7 +3849,6 @@ export function openActorDialogue(actorId: string): void {
   openActorPanel(actorId, "chat", null);
 }
 
-
 export function openAdmiralCommandRoom(options?: {
   readonly openActivity?: boolean | undefined;
   readonly preserveStandup?: boolean | undefined;
@@ -3934,8 +3930,6 @@ export function returnFromDrawerOrigin(): WorldDrawerReturnOrigin | null {
       return origin;
   }
 }
-
-
 
 export function openActorPanel(
   actorId: string,
@@ -4227,7 +4221,6 @@ export function updateWarRoomViewState(patch: Partial<WorldWarRoomViewState>): v
   };
 }
 
-
 export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
   const current = readAdmiralStyle();
   const nextStyle: WorldAdmiralStyle = sanitizeAdmiralStyle(
@@ -4459,7 +4452,6 @@ export function setBgmEnabled(enabled: boolean): void {
 export function toggleBgm(): void {
   setBgmEnabled(!storeRef.state.bgmEnabled);
 }
-
 
 export function setOutfitTarget(target: PropTarget): void {
   if (storeRef.state.outfitTarget === target) return;
@@ -5336,7 +5328,6 @@ export function cycleMinimapMode(): void {
         : "compact";
   setMinimapMode(next);
 }
-
 
 export function markMailboxRead(keys: readonly string[]): void {
   if (keys.length === 0) return;

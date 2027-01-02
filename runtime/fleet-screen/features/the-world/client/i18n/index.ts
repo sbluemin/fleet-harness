@@ -111,7 +111,6 @@ export const theWorldEn = {
   "theWorld.hud.debugTitle": "Debug & World Tools (Time · Camera · Choreography)",
   "theWorld.radial.aria": "Interaction menu for {name}",
   "theWorld.radial.closeAria": "Close interaction menu",
-  "theWorld.dialogue.aria": "Conversation with {name}",
   "theWorld.actor.interactAria": "Interact with {name}",
   "theWorld.chat.aria": "World chat and system log",
   "theWorld.chat.tabsAria": "Chat channels",
@@ -1664,7 +1663,6 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.hud.debugTitle": "디버그 · 환경 도구 (시간대 · 카메라 · 연출 테스트)",
   "theWorld.radial.aria": "{name} 상호작용 메뉴",
   "theWorld.radial.closeAria": "상호작용 메뉴 닫기",
-  "theWorld.dialogue.aria": "{name}{particle}의 대화창",
   "theWorld.actor.interactAria": "{name}{particle} 상호작용",
   "theWorld.chat.aria": "월드 전체 채팅 및 시스템 로그",
   "theWorld.chat.tabsAria": "채팅 채널 필터",
@@ -3202,7 +3200,6 @@ export function formatActorInteractAria(locale: ConsoleLocale | undefined, name:
     particle: koParticle(name, "과", "와"),
   });
 }
-
 
 export function formatWorldPeopleCount(locale: ConsoleLocale | undefined, count: number): string {
   const safeCount = Math.max(0, Math.floor(count));

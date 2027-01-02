@@ -850,10 +850,6 @@
   height: 16px;
 }
 
-
-
-
-
 /* 캡슐 안(보내기 버튼 왼쪽) 배치 — 원형 단추와 같은 28px 알약이고, 캡슐이 420px 이하로 좁으면 막대 글리프로 접힌다. */
 .quota-toolbar-summary--capsule {
   height: var(--fc-composer-circle, 28px);

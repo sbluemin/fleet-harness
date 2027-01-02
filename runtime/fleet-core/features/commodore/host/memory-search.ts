@@ -37,7 +37,6 @@ export const MEMORY_SEARCH_MAX_TASKFORCES = 32;
  */
 export const MEMORY_SEARCH_MAX_TOKEN = 8_192;
 
-
 export const memorySearchInputSchema = z.object({
   target: z.enum(["own", "taskforce", "all"]).optional(),
   taskforceId: z.string().refine((value) => TASKFORCE_ID.test(value) || TASKFORCE_SHORT_REF.test(value), "unknown_taskforce").optional(),

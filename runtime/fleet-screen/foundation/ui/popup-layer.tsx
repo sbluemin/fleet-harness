@@ -1368,5 +1368,3 @@ export function usePopupViewportFit(
     };
   }, [margin, open, targetRef]);
 }
-
-

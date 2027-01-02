@@ -430,9 +430,6 @@ export const pagesEn = {
   // 확인하지 않은 완료는 이 마크를 단다. 확인 여부로만 말한다.
   "activity.unseen": "Finished, unacknowledged",
 
-
-
-
   "mobile.toast.renamed": "Renamed",
   "mobile.sheet.folder.title": "Add Theater",
   "mobile.sheet.folder.filter": "Filter by folder name",

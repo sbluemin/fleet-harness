@@ -3,7 +3,6 @@ export interface AuthStorageEntry {
   [extraField: string]: unknown;
 }
 
-
 export type AuthValidationFailureStatus =
   | "unauthorized"
   | "forbidden"

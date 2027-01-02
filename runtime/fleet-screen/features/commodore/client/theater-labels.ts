@@ -26,7 +26,6 @@ export function theaterLabelOrNull(commodoreId: string | null | undefined, theat
     ?? null;
 }
 
-
 /**
  * 어느 사령관이든 지금 그 폴더를 가지고 있는가. 같은 폴더를 여러 사령관이 나눠도 참이다 — 주인 하나를 고르지 않는다.
  * 사령관 UUID 자체가 들어와도(사령관 세션 목록이 여는 목적지 등) 그 사령관의 문맥이므로 참이다.

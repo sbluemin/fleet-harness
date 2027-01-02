@@ -95,7 +95,6 @@ export type TaskforceLedgerEntry = {
   contextReferences?: TaskforcePluginReference[];
 };
 
-
 /** 말 수 — 사람이 `person`, 사령관이 `commodore`. system 항목은 세지 않는다. */
 export type TaskforceCounts = {
   person: number;

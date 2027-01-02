@@ -41,11 +41,6 @@ export interface ConsoleUpdateApplyFailureProgress {
   readonly description: string;
 }
 
-export interface ConsoleUpdateApplyFailureResponse {
-  readonly error: "update_worker_unavailable";
-  readonly progress: ConsoleUpdateApplyFailureProgress;
-}
-
 /** 익명 parent-child IPC 채널에서만 읽는다. runId 자체는 권한 증명이 아니다. */
 export interface ConsoleUpdateWorkerMessage {
   readonly v: number;
@@ -61,7 +56,6 @@ export function isConsoleUpdateWorkerMessage(value: unknown, runId: string, vers
   return entry.v === version && entry.runId === runId
     && ["prepare", "ready", "commit", "committed", "abort", "failed"].includes(entry.kind as string);
 }
-
 
 /**
  * 준비 또는 수락 이후 업데이트의 실패 사유(`reason`).
@@ -186,6 +180,3 @@ export function describeConsoleUpdateFailure(reason: ConsoleUpdateFailureReason 
       return "The update failed for a reason this Console does not recognize.";
   }
 }
-
-
-

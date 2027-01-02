@@ -1,4 +1,3 @@
-
 import { createListenerSet } from "../integration/listener-set.js";
 import {
   getOptionalScreenStorage,
@@ -17,8 +16,6 @@ function hasCompanionSlot(): boolean {
   return getScreenSlots()?.shell.companion != null;
 }
 
-
-
 /**
  * 최초 진입·복귀 안내를 확인/닫기/진입 처리하고 즉시 기기 저장소에 영속화한다.
  * 이후 재활성화·재부팅 시 안내가 반복 노출되지 않는다.
@@ -34,5 +31,3 @@ export function markCompanionEntryGuideSeen(): void {
   }
   localListeners.emit();
 }
-
-

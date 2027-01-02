@@ -11,11 +11,6 @@ export interface AtomicWriteOptions {
   readonly maxAttempts?: number;
 }
 
-export interface DirectoryIdentity {
-  readonly dev: number;
-  readonly ino: number;
-}
-
 export interface DirectoryLockOwner {
   readonly pid: number;
   readonly hostname: string;

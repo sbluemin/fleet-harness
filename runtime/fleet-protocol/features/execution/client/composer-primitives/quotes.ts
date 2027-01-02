@@ -25,7 +25,6 @@ export interface ComposerQuote {
   readonly note?: string;
 }
 
-
 export type ComposerQuoteAttachResult = "attached" | "duplicate" | "limit" | "unavailable";
 
 export const COMPOSER_MAX_QUOTES = 8;

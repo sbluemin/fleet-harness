@@ -268,4 +268,3 @@ function deckPlan(plan: AdmiralPlan, nameOf: (id: string) => string) {
     })),
   };
 }
-

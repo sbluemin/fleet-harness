@@ -50,7 +50,6 @@ export function CaptionBrowserUseGlyph() {
   );
 }
 
-
 /** 더 월드 — 사이드바 더 월드 입구(`TheWorldGlyph`)와 같은 20면체(D20) 로우폴리 와이어프레임. */
 export function CaptionWorldGlyph() {
   return (

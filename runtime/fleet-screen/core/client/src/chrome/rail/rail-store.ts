@@ -100,7 +100,6 @@ function useRailStoreField<K extends keyof RailStore>(key: K): RailStore[K] {
   return useSyncExternalStore(subscribeRailStore, () => ensureRailStoreHydrated(false).state[key]);
 }
 
-
 /** 그 패널을 연다. 다른 패널이 서 있으면 교체하고, 이미 서 있으면 그대로 둔다. */
 export function openRailPanel(id: string): void {
   const { bucket, server } = getBucket();
@@ -136,7 +135,6 @@ export function useRailActivePanelId(): string | null {
 export function useRailSettledPx(): number {
   return useRailStoreField("railSettledPx");
 }
-
 
 function readStoredActivePanelId(scope: KeyValueStore): string | null {
   try {

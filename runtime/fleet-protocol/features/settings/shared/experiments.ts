@@ -17,7 +17,6 @@ import { isAgentEffort, type AgentEffort } from "../../models/shared/models.js";
  */
 export type ExperimentAideId = "analyst" | "commodore";
 
-
 export type ExperimentEffort = AgentEffort;
 
 export interface ExperimentAideSelection {
@@ -72,7 +71,6 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
   theWorld: true,
   admiral: true,
 };
-
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._\-\[\]:]{0,127}$/u;
 

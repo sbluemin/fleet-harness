@@ -16,7 +16,6 @@ export interface DeferredDeletionReceipt {
   readonly archivedObjectiveCount?: number;
 }
 
-
 export interface DeferredRestoreResponse {
   readonly ok: true;
   readonly kind: "objectiveRecord" | "theater";

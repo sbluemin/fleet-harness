@@ -382,7 +382,6 @@ export function addressGroupMember(rootObjectiveId: string, member: { id: string
   for (const listener of getGroupDraftsBucket(server).focusListeners.get(rootObjectiveId) ?? []) listener();
 }
 
-
 export function readGroupComposerDraftText(rootObjectiveId: string, server: ServerStore | null): string {
   return getGroupDraftsBucket(server).drafts.get(rootObjectiveId)?.read().text ?? "";
 }

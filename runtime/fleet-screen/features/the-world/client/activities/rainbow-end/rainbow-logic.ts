@@ -39,7 +39,6 @@ export const RAINBOW_TEXT = {
   },
 } as const;
 
-
 /**
  * 중앙 광장 주변의 열린 초원 후보지(비가 갠 뒤 60~90m 거리에서 따라가기 좋은 들판).
  * 시냇물·광장 건물·마을 자리를 피한 기본 폴백 좌표다.
@@ -292,7 +291,6 @@ export function markRainbowReached(nowMs: number = Date.now()): RainbowSession |
   };
   return activeSession;
 }
-
 
 export function computeRainbowVisibilityAlpha(session: RainbowSession, nowMs: number): number {
   const ageSec = Math.max(0, (nowMs - session.startedAtMs) / 1000);

@@ -133,4 +133,3 @@ export function useModelRoster(target: ModelRosterTarget): ModelRoster | null {
   const read = useCallback(() => readModelRoster(target, machine), [target, machine]);
   return useSyncExternalStore(subscribe, read, read);
 }
-

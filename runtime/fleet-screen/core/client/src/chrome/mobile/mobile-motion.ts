@@ -1,4 +1,3 @@
-
 import { createListenerSet } from "../../integration/listener-set.js";
 
 /**
@@ -107,7 +106,6 @@ export function getDrawerEdgeDrag(): DrawerEdgeDragSnapshot {
 export function subscribeDrawerEdgeDrag(listener: () => void): () => void {
   return drawerDragListeners.subscribe(listener);
 }
-
 
 export function beginDrawerEdgeDrag(width: number, openPx: number): void {
   const safeWidth = Math.max(200, width);

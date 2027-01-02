@@ -103,7 +103,6 @@ export interface PluginHomeMigrationReport {
   readonly warnings: readonly string[];
 }
 
-
 export interface PluginHomesOptions {
   readonly managed: () => readonly ManagedPluginSource[];
   readonly listPluginHomes: () => Promise<readonly PluginHome[]>;
@@ -883,7 +882,6 @@ export function createPluginHomes(options: PluginHomesOptions) {
 
   };
 }
-
 
 // ── 소유권 판별 (기록 + 경로 + 내용) ───────────────────────────────────────────
 

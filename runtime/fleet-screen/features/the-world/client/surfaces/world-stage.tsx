@@ -359,7 +359,6 @@ const STAMP_TITLE_KEYS: Readonly<Record<WorldStampId, TheWorldMessageKey>> = {
   objective_celebration: "theWorld.stamps.item.objective_celebration.title",
 };
 
-
 const EMPTY_TASKFORCES: readonly WorldTaskforceSummary[] = [];
 function useFallbackTaskforces(): readonly WorldTaskforceSummary[] {
   return EMPTY_TASKFORCES;

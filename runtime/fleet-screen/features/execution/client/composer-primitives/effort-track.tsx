@@ -413,12 +413,8 @@ function ladderRungs(row: ObjectiveLaunchVariantRow): readonly string[] {
   return [...axis, ...offered.filter((id) => !axis.includes(id))];
 }
 
-
-
 /** 기억해 둔 강도가 이 모델 사다리에 없으면 비운 상태로 떨어진다. */
 export function resolveRowEffort(row: ObjectiveLaunchVariantRow | null, effort: string | null): string | null {
   if (!row || effort === null) return null;
   return row.chips?.some((chip) => chip.id === effort) ? effort : null;
 }
-
-

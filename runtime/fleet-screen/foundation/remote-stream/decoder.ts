@@ -205,7 +205,6 @@ export async function detectRemoteStreamCapabilities(
   return cachedCapabilitiesPromise;
 }
 
-
 function buildDecoderConfigCandidates(
   header: RemoteStreamDecoderConfigHeader,
   description: Uint8Array,

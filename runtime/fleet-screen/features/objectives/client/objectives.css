@@ -3,22 +3,15 @@
 /* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다.
    --radius-xs는 모바일에서 커지므로(6→8) 데스크톱 값이 같아도 여기서 빌리지 않는다.
    Objectives 시트는 문서 전체에 실리므로 :root가 아니라 이 토큰을 쓰는 .objectives- 요소에 직접 둔다(조상·포털 위치와 무관). */
-.objectives-glyph, .objectives-mission-add, .objectives-att-n, .objectives-followup-sel {
+.objectives-glyph, .objectives-att-n, .objectives-followup-sel {
   --objectives-radius-mini: 4px; /* 첨부 수 꼬리표·15px 체크 상자 */
   --objectives-radius-glyph: 6px;
-  --objectives-radius-add-row: 8px;
 }
 
 /* 지휘관 이름은 입력칸이 아니라 글자다 — 숨은 복제(::after)가 첫 칸을 차지하면 글자가 둘째 줄로 밀려 표식과 어긋난다. */
 .objectives-member.is-commander { grid-template-areas: "mark name meta"; min-height: 38px; }
 .objectives-member.is-commander .objectives-member-role-fit { color: var(--text-primary); }
 .objectives-member.is-commander .objectives-member-role-fit::after { content: none; }
-
-/* 구획 머리는 접이식 낱말 — 상자·채움 없이 셰브런이 펼침을 말하고, 「완료됨」은 맨 아래 접힌 채 선다.
-   초점은 범위 낱말처럼 황동 글자와 이름 밑줄로 자리를 말한다. */
-
-/* 한 열에서 추가한 뒤 — 상세를 덮어 열지 않고 「추가됨 · 열기」가 입력줄에 선다. */
-
 
 /* ── 버튼 ── */
 .objectives-btn {
@@ -59,38 +52,16 @@
 .objectives-glyph svg { width: 14px; height: 14px; }
 
 /* ── 세부 열 ── */
-/* 세부 — 카드가 아니라 **한 장의 평면**이고, 묶음 사이는 머리선 하나,
-   행은 아이콘·라벨·(값)·× 의 한 줄(임무 36px · 동작 44px). 테두리 친 입력은 없다 — 제목·임무·메모 모두 글 위에 바로 쓴다. */
 
 /* 행 */
 .objectives-row-ic { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--text-tertiary); }
 .objectives-row-ic svg { width: 17px; height: 17px; }
 .objectives-row-ic.objectives-plus { color: var(--brass-ink); line-height: 1; }
-
-/* 섹션 머리 — 글리프·문구 없이 구분선 한 줄. 셈·도구·셰브런은 오른쪽에 모이고, 중간 머리는 자기 위에 얇은 선을 긋는다. */
-/* 이름을 보이는 접힘 머리(읽기 전용 펼침) — 이름은 왼쪽, 셰브런은 맨 끝. */
-/* 구분선 줄 자체가 접힘 머리(읽기 전용 펼침) — 선 끝의 작은 셰브런만 서고 별도 행 높이는 없다. 머리가 선을 그리므로 구획의 윗선·윗여백은 걷는다. */
-/* 셈·도구만 있는 정적 머리도 같은 문법 — 구분선 줄 끝에 오른쪽 도구만 붙고 빈 머리 띠는 없다(사이드바 펼침·임무 팝업). */
-/* 구분선 줄 머리 바로 아래 그래프 — 배치가 위쪽에 둔 여분(첫 줄 위 여백)을 걷어 머리와 지휘관 레인 사이의 빈 띠를 없앤다. 허용 대기 줄이 있을 때는 겹치지 않게 그대로 둔다. */
-/* is-tight 가 그래프를 14px 끌어올려 구분선 줄(22px)의 아래 14px를 덮는다. 그 겹침은 지휘관 레인 위 빈 띠를 걷으려는 배치라 그래프는 그대로 두고, 줄 끝의 스위치·크게 보기만 그래프 자식(z-index 3)보다 위에 둔다. 팝업(65)·확대(60)보다는 아래다. */
-/* 접히는 섹션 머리(달성 기준·임무) — 행 전체가 버튼. 셰브런은 목록 구획 머리와 같은 뜻: 접힘 0°, 펼침 90°. 높이 모션은 없다. */
-/* 임무 섹션 머리의 안 읽은 기록 — 기록 개수 칩의 안 읽음 점과 같은 표식. */
-/* 접힌 임무에 안 읽은 기록 — 기록 개수 칩의 안 읽음 점과 같은 표식. */
-
-/* 임무 기록 — 그래프 팝업에서 상자·배경 없이 펼쳐진다. 오래된 것부터 읽는다. */
-@keyframes objectives-records-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
-/* 빈 추가 행은 편집 전의 동작 면이다. 입력 중에는 면을 바꾸지 않고 기존 필드 포커스를 유지한다. */
-
-/* 지휘관 컨트롤 — 행 아래의 보조 줄 */
-/* 지휘관 행 — 모델·강도 컨트롤은 오른쪽 끝. 행을 누르면 연결 목록이 아래로 펼쳐진다. */
-/* 지휘관 행의 모델·강도는 행 가운데 — 라벨과 × 사이 남은 폭의 한가운데. */
-/* 긴 모델명은 구성원 줄처럼 이름만 줄임표로 접는다 — 보기·글리프·강도는 자리를 지키고, 라벨도 제 폭을 지킨다. 풀네임은 title. */
 /* 검토 대기 — 지휘관이 넘긴 가승인. aurora 로 「사람 차례」를 말하고, 완료 버튼 하나만 둔다. */
 
 .is-armed > svg { transform-origin: center; animation: objectives-compact-pulse 1.1s var(--ease-spring) infinite; animation-name: var(--state-motion, objectives-compact-pulse); }
 @keyframes objectives-compact-pulse { 50% { transform: scaleY(0.82); } }
 @media (prefers-reduced-motion: reduce) { .is-armed > svg { animation: none; } }
-/* 지휘관 행은 모델·강도·보기 설정만 맡는다 — 원래 hover 규칙을 버튼에만 좁히고, span은 손 모양만 거둔다. */
 /* 지휘관 모델·강도·표면 — 한 줄의 글. 누르면 공통 팝업 표면의 메뉴가 뜬다(불투명 면·40px 본문 행·중립 워시). */
 /* 트리거·구성원 줄의 공급자 글리프 — 메뉴의 칩 상자 없이 글리프 자체만 공급자 톤으로 칠한다. */
 .objectives-launch-provider { display: inline-grid; place-items: center; width: 14px; height: 14px; }
@@ -210,34 +181,23 @@
   .objectives-members.is-no-avatar .objectives-member { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "brief" "meta"; }
   .objectives-members.is-no-avatar .objectives-member:has(> .objectives-member-remove) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name remove" "brief brief" "meta meta"; }
   .objectives-member > .objectives-member-meta { justify-content: flex-start; flex-wrap: wrap; gap: 2px 8px; }
-  /* 보기 낱말은 글리프만 남겨 모델 이름이 읽힐 폭을 돌려준다 — 보기는 글리프로도 갈린다. */
 }
-
-/* 메모 — 테두리 없는 글판(MS 의 「메모 추가」) */
-/* 높이는 스크립트가 잰다 — 쉴 때 3줄(넘치면 「더 보기」), 쓰는 동안이나 펼치면 360px 까지, 비어 있으면 「브리핑 추가」 한 줄. */
-/* 빈 브리핑을 쓰기 시작하면 칸이 세 줄로 펼쳐진다(쉴 때는 「브리핑 추가」 한 줄). */
 /* 브리프 본문은 크롬의 UI 상속에서 분리한다. 읽기와 편집이 같은 콘텐츠 축을 따른다. */
 .objectives-read-placeholder { color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary)); }
 .objectives-read-edit { margin-left: 8px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); line-height: inherit; cursor: pointer; vertical-align: baseline; }
 .objectives-read-edit:hover, .objectives-read-edit:focus-visible { color: var(--text-primary); outline: none; text-decoration: underline; text-underline-offset: 3px; }
 .objectives-read-edit:focus-visible { color: var(--brass-ink); }
-.objectives-member-brief.is-read, .objectives-criterion-text.is-read { cursor: text; white-space: pre-wrap; }
+.objectives-member-brief.is-read { cursor: text; white-space: pre-wrap; }
 a.objectives-link { color: inherit; text-decoration: underline; text-decoration-color: var(--text-tertiary); text-underline-offset: 3px; overflow-wrap: anywhere; }
 a.objectives-link:hover, a.objectives-link:focus-visible { color: var(--text-primary); text-decoration-color: currentColor; outline: none; }
 a.objectives-link:focus-visible { color: var(--brass-ink); text-decoration-color: var(--brass); }
 
 /* 연결 선택 */
 
-
-
 /* 카드의 동그라미 — 지휘관이 연결되면 완료 버튼이 아니라 상태 고리가 된다. 대기: 가운데 점 · 진행: 도는 호 · 결정 대기: 숨 쉬는 aurora 고리 ·
    배경: 점선 · 끝남: dim 고리와 작은 정사각. 색은 신호 토큰만. 누를 수 없고, 겨누면 말풍선이 이유를 말한다. */
 
 @keyframes objectives-spin { to { transform: rotate(360deg); } }
-
-
-/* 임무 배정 — 글리프 트리거와 메뉴의 특별 항목. 배정 낱말은 담당 줄과 같은 자리, 조금 더 dim. */
-/* 메뉴의 설명 글은 사람의 말이다 — 모노 글꼴과 자간에서는 한글 낱말 사이가 한 칸 더 벌어지므로 본문 글꼴로 쓴다. */
 /* 브리핑 첨부 — 입구는 머리의 첨부 글리프(채팅 컴포저와 같은 그림·같은 문법), 띠는 이미지가 있을 때만 본문 위에 선다.
    번호는 캡션 대신 썸네일 모서리 배지가 진다 — 지휘관이 브리핑에서 가리키는 「이미지 n」 이름은 버튼 이름에 그대로 남는다. */
 .objectives-att { display: grid; gap: 6px; padding: 6px 20px 8px 22px; }
@@ -255,23 +215,10 @@ a.objectives-link:focus-visible { color: var(--brass-ink); text-decoration-color
 @media (hover: none) { .objectives-att-x { opacity: 1; } }
 /* 넘김 글리프 — 결과물 창의 이미지 양옆 가운데에 겹친다. 끝에 닿으면 꺼지고 흐려진다(돌지 않는다). */
 @media (prefers-reduced-motion: reduce) { .objectives-att-open, .objectives-att-x { transition: none; } }
-
-/* 짚은 임무(목록 행과 함께) — 그 노드는 brass, 선행은 aurora, 들어오는 선도 aurora */
-
-/* 달성 기준 — 임무 아래 섹션. 줄은 임무 줄과 같은 들여쓰기·높이, 표식은 미확인(점선 고리)과 충족(positive 점) 둘뿐이다. */
-/* 근거는 내용이다 — 잘리지 않고 줄바꿈한다. 제안 표시는 dim 한 줄. */
 /* 아주 좁은 상세 — 상태 낱말을 본문 아랫줄(본문과 같은 들여쓰기)로 내려 기준 문장이 읽힐 폭을 남긴다.
    간격을 여백으로 옮겨 없는 번호(추가 제안)·지우기(읽기 전용) 칸이 빈 간격을 남기지 않게 한다. */
-@container objectives-detail (width < 340px) {
-}
-
-/* 달성 기준 제안(A안) — 바뀔 기준 자리에 선다. 선택 띠가 아니라 전체 점선 테두리와 옅은 brass 워시로 가른다(왼쪽 세로 띠 없음).
-   brass 는 「사람이 여기서 결정할 자리」를 짚는다. 결정 버튼은 제안 행 안에서만 선다. */
 /* 아주 좁은 상세, 또는 제자리에서 세 줄 넘게 감기는 셈(is-stacked — 실제 감김을 JS 가 잰다) — 라벨·승인 버튼은 첫 줄에 두고,
    제안 셈에는 머리줄 전체 폭을 준다. */
-@container objectives-detail (width < 340px) {
-}
-
 
 /* 고대비(forced-colors) — 면이 걷히므로 쉬는 컨트롤의 테두리를 시스템색으로 되살린다
    (Quiet Controls C′). 파일 끝자리에 둔다 — 같은 특정도라 순서가 이긴다. */
@@ -303,7 +250,7 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-followup-item.is-open .objectives-followup-summary { white-space: normal; }
 /* 사용자 영향 — 요약 아래 한 줄. 채택 판단의 핵심이라 본문색으로 두고, 머리말만 흐리게. 펼치면 전부 보인다. */
 .objectives-followup-impact { color: var(--text-primary); font-size: var(--t-xs); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.objectives-followup-impact b, .objectives-origin-impact b { font-weight: var(--weight-medium); color: var(--text-secondary); }
+.objectives-followup-impact b { font-weight: var(--weight-medium); color: var(--text-secondary); }
 .objectives-followup-item.is-open .objectives-followup-impact { white-space: normal; overflow-wrap: anywhere; }
 .objectives-followup-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); padding-top: 3px; white-space: nowrap; }
 .objectives-followup-meta svg { transition: transform var(--duration-fast); }
@@ -349,7 +296,6 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-followup-rstat button:focus-visible { box-shadow: var(--focus-face); }
 .objectives-followup-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: objectives-spin 0.9s linear infinite; animation-name: var(--state-motion, objectives-spin); }
 .objectives-followup-history { margin: 0 14px; font-size: var(--t-xs); color: var(--text-secondary); }
-/* 출처 — 후속으로 태어난 목표의 원본 한 줄. 제목은 말줄임, 이동 글리프는 12px. */
 
 .objectives-result-row { display: flex; gap: 14px; align-items: flex-start; width: 100%; padding: 7px 20px 7px 22px; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); text-align: left; }
 .objectives-result-row:hover { background: var(--control-rest); }
@@ -386,7 +332,6 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 @keyframes objectives-result-late { from { visibility: hidden; } to { visibility: visible; } }
 @keyframes objectives-result-dim { to { color: var(--text-secondary); } }
 @keyframes objectives-result-dim-dot { to { background: transparent; border: 1.5px dashed var(--warn); } }
-/* 결과물 창의 8방향 손잡이 — 보이지 않는 가장자리 띠, 커서만 바뀐다. */
 /* markdown-body 의 가운데 정렬(margin auto)은 그리드 칸에서 늘어나지 못하게 한다 — 보기 틀 폭을 그대로 쓴다. */
 .objectives-result-markdown.markdown-body { box-sizing: border-box; width: 100%; max-inline-size: none; margin-inline: 0; padding: 12px 16px; border-radius: var(--radius-xs); background: var(--surface-panel); color: var(--text-primary); font-size: var(--t-sm); }
 .objectives-result-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-code); font-size: var(--font-code-size); line-height: 1.6; color: var(--text-primary); }
@@ -407,7 +352,6 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 
 /* 질문 머리말 — 지휘관이 붙인 짧은 이름표. 상태가 아니라 분류라 신호색 없이 옅은 면 위 무채색 잉크. 「결정」 기록 줄에서 질문 앞에 선다. */
 .objectives-decision-header { display: inline-block; align-self: flex-start; max-width: 100%; margin-right: 6px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--control-wash); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; vertical-align: 1px; }
-/* 사령관의 질문 — 호스트 결정 카드를 최신 글 뒤에 쌓는다. 폭·들여쓰기와 스크롤은 대화 본문이 진다. */
 /* 「결정」 — 질문(옅게)·답(원문)·시각과 관련 임무·구성원. 임무 줄의 결정 표식이 가리키면 잠시 비춘다. */
 .objectives-decisions { display: flex; flex-direction: column; padding: 0 12px 0 36px; }
 .objectives-decision { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; margin-inline: -4px; border-radius: var(--radius-xs); transition: background var(--duration-fast); }

@@ -365,8 +365,6 @@ export const chromeEn = {
   "chrome.backendApi.noRoutes": "No backend API routes reported.",
   "chrome.backendApi.uncategorized": "Uncategorized",
 
-
-
   "chrome.failure.folder.invalidPath.title": "That path cannot be opened",
   "chrome.failure.folder.invalidPath.cause": "It is not a full folder path. Pick a folder from the list, or type one that starts at a drive or root.",
   "chrome.failure.folder.notFound.title": "That folder no longer exists",
@@ -907,7 +905,6 @@ export const chromeKo: Record<keyof typeof chromeEn, string> = {
   "chrome.backendApi.loading": "Backend API 카탈로그를 불러오는 중.",
   "chrome.backendApi.noRoutes": "보고된 Backend API 라우트가 없어요.",
   "chrome.backendApi.uncategorized": "미분류",
-
 
   "chrome.failure.folder.invalidPath.title": "그 경로는 열 수 없어요",
   "chrome.failure.folder.invalidPath.cause": "전체 폴더 경로가 아니에요. 목록에서 폴더를 고르거나, 드라이브나 루트부터 시작하는 경로를 입력해 주세요.",

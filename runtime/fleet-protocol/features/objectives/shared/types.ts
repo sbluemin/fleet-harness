@@ -648,7 +648,6 @@ export interface StoredPersonHold {
 /** 세션에 고정한 모델 속도 — 그 모델 id에만 묶인다. `standard`도 명시값이다. */
 export interface ObjectiveModelSpeed { readonly model: string; readonly speed: "standard" | "fast" | "ultrafast" }
 
-
 export interface PendingCommander {
   /** 옛 레코드는 생략하거나 false일 수 있다. 기동 시에는 항상 자동 메모리를 끈다. */
   readonly disableAutoMemory?: boolean;
@@ -1147,7 +1146,6 @@ export function commanderMode(missions: readonly { readonly done?: boolean; read
   if (assigned === 0) return "direct";
   return assigned === open.length ? "coordinate" : "mixed";
 }
-
 
 /** 편성에 아직 자리가 없는 임무 — 사람이 선행 없이 더했고 끝나지 않았다. 그래프의 「미분류」 칸과 목록 맨 아래에 선다. */
 export const isLoose = (mission: GraphMission): boolean => !!mission.unplaced && !mission.done;

@@ -26,7 +26,6 @@ import {
   type RemoteStreamPacket,
 } from "./contract.js";
 
-
 const MAGIC_0 = 0x46; // 'F'
 const MAGIC_1 = 0x52; // 'R'
 const MAGIC_2 = 0x53; // 'S'

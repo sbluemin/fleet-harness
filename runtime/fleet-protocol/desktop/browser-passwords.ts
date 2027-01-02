@@ -64,15 +64,6 @@ export type BrowserPasswordShellCommand =
   | { readonly action: "add-never-save"; readonly origin: string }
   | { readonly action: "remove-never-save"; readonly origin: string };
 
-
-
-
-
-
-
-
-
-
 /** `http:` / `https:` 출처만 정규화한다. 그 외 스킴(file·data·javascript 등)이나 불투명 출처는 거부한다. */
 export function normalizeBrowserPasswordOrigin(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();

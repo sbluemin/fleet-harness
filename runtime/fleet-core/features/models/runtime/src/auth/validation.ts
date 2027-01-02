@@ -74,8 +74,6 @@ export function isAuthValidationSuccess(
   return result.status === "success";
 }
 
-
-
 function isAbortError(error: unknown): boolean {
   if (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") {
     return true;

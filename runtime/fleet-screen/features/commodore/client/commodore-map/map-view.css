@@ -698,7 +698,6 @@
   color: var(--text-primary);
 }
 
-
 .commodore-map-summary-desc {
   display: block;
   width: calc(100% + 12px);
@@ -1018,9 +1017,6 @@
   box-shadow: var(--focus-face);
   outline: none;
 }
-
-
-
 
 .commodore-map-search-excerpt {
   margin: 0;

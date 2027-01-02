@@ -28,4 +28,3 @@ export function useAdmiralOperationAdvance({ task, language, onEnded }: AdmiralO
   };
   return { busy, error, advance };
 }
-

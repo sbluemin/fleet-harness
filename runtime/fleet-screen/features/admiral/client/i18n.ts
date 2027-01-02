@@ -45,7 +45,6 @@ const EN = {
   "admiral.rail.upcomingHeading": "Upcoming waves",
   "admiral.rail.upcomingWave": "Wave {wave}",
   "admiral.rail.upcomingBadge": "{n} upcoming",
-  "admiral.rail.holdTitle": "Next wave paused",
   "admiral.rail.holdAdvance": "Send next wave",
   "admiral.rail.holdNotHeld": "This operation is no longer paused.",
   "admiral.rail.holdAdvanceFailed": "Could not send the next wave.",
@@ -236,7 +235,6 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.rail.upcomingHeading": "다음 진 대기",
   "admiral.rail.upcomingWave": "{wave}진",
   "admiral.rail.upcomingBadge": "다음 진 {n}척",
-  "admiral.rail.holdTitle": "다음 진이 멈춰 있어요",
   "admiral.rail.holdAdvance": "다음 진 보내기",
   "admiral.rail.holdNotHeld": "이미 멈춤이 풀렸거나 보낼 다음 진이 없어요.",
   "admiral.rail.holdAdvanceFailed": "다음 진을 보내지 못했어요.",
@@ -609,4 +607,3 @@ export function formatAdmiralRelativeTime(at: number, language: AdmiralLanguage,
   if (diffHour < 24) return t("admiral.hoursAgo", { n: diffHour });
   return t("admiral.daysAgo", { n: Math.floor(diffHour / 24) });
 }
-

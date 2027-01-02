@@ -15,7 +15,6 @@ const WINDOWS_PATH_SEPARATOR = ";";
 const WINDOWS_SHIM_EXTENSIONS = new Set([".cmd", ".bat"]);
 const CMD_EXPANSION_SENSITIVE_PATTERN = /[%^]/;
 
-
 export function resolvePathBinary(command: string, env: NodeJS.ProcessEnv, options: ResolveBinaryOptions = {}): ResolvedBinary | undefined {
   const resolved = findBinaryPath(command, env, options);
   return resolved ? wrapWindowsShim(resolved, env, options.platform ?? process.platform) : undefined;
@@ -28,7 +27,6 @@ export function findBinaryPath(command: string, env: NodeJS.ProcessEnv, options:
   const pathExts = isWindows ? parsePathExt(env.PATHEXT) : [""];
   return findOnPath(command, pathValue, pathExts, platform);
 }
-
 
 function wrapWindowsShim(resolved: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): ResolvedBinary {
   if (platform !== "win32" || !WINDOWS_SHIM_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {

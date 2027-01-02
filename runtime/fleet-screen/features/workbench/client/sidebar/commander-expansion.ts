@@ -110,7 +110,6 @@ export function ensureCommanderExpanded(commodoreId: string, server: ServerStore
   commitOpen(bucket, new Set([...bucket.open, commodoreId]));
 }
 
-
 export function useCommanderExpanded(): ReadonlySet<string> {
   const bucket = commanderExpansionBucket.use();
   const getSnapshot = useCallback(() => bucket.open, [bucket]);

@@ -113,5 +113,3 @@ export const SNOW = 0xf7fcff;
 export const SNOW_SHADE = 0xc2d8ef;
 export const ROCK_LIGHT = 0xcdbba8;
 export const ROCK_DARK = 0x6f7a8c;
-
-

@@ -2,7 +2,7 @@ import modelsData from "../models.json" with { type: "json" };
 import { z } from "zod";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
-import { CATALOG_MODEL_SUCCESSORS, meetsRoleThreshold, recommendedRole, type ModelSpeed } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { CATALOG_MODEL_SUCCESSORS, meetsRoleThreshold, type ModelSpeed } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 
@@ -251,7 +251,6 @@ const derivedProvider = registry.providers[DERIVED_PROVIDER];
 /** The native families the derived provider serves, in the native order. */
 const derivedFamilies = nativeFamilies.filter((family) => derivedProvider.families.includes(family.modelId));
 
-
 /** Human-readable provider names as declared by the model registry. */
 export const CATALOG_PROVIDER_NAMES: Readonly<Record<CatalogProvider, string>> = Object.freeze({
   ...Object.fromEntries(
@@ -384,14 +383,6 @@ export function catalogModelQualifiesForRole(
   role: CatalogRole,
 ): boolean {
   return meetsRoleThreshold(catalogModelIntelligence(modelId)?.scores[effort], CATALOG_ROLE_THRESHOLDS[role]);
-}
-
-/**
- * The role with the highest qualifying threshold. Computed, never stored:
- * the registry holds only scores and thresholds.
- */
-export function recommendedModelRole(score: number | undefined): CatalogRole | undefined {
-  return recommendedRole(score, CATALOG_ROLE_THRESHOLDS);
 }
 
 /** One row of the installed Claude Code's model picker (`supportedModels()`). */
@@ -547,7 +538,6 @@ export interface ModelSpeedChoice {
   readonly speed: ModelSpeed;
 }
 
-
 /** Accept persisted launch spellings at the catalog boundary; never emit the retired prefix. */
 export function findCatalogModel(
   id: string,
@@ -685,7 +675,6 @@ function catalogAliases(scopedId: string, own: readonly string[] | undefined): s
     .flatMap(([id]) => [id, id.slice(id.indexOf("--") + 2)]);
   return [...(own ?? []), ...retired];
 }
-
 
 function validateRegistry(value: CatalogModelsRegistry): void {
   const lookupIds = new Set<string>();

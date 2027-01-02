@@ -45,7 +45,6 @@ export interface ObjectiveLaunchInfo {
   readonly started: boolean;
 }
 
-
 /**
  * 이 빌드가 만든 Objective 레코드. 디스크에서 복원한 예전 세션에는 없다.
  * message 도구 이주 문장은 이 표식이 없는 세션에만 한 번 붙인다.
@@ -70,11 +69,6 @@ export function readObjectiveLaunch(payload: Record<string, unknown>): Objective
         && session.source !== "launch"),
   };
 }
-
-
-
-
-
 
 /** 기존 세션 좌표·이름·실행 정책을 유지하며 프리셋을 바꾼다. */
 export function withObjectiveLaunchPreset(payload: Record<string, unknown>, preset: { readonly model?: string; readonly effort?: string }): Record<string, unknown> {

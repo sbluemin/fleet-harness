@@ -112,7 +112,6 @@ export function useScreenViewMode(): ViewModeSnapshot {
   );
 }
 
-
 export function useOptionalServerStores(): readonly ServerStore[] {
   const runtime = useContext(ScreenRuntimeContext);
   return useOptionalSlotValue(runtime?.servers.all ?? null, EMPTY_SERVER_STORES);

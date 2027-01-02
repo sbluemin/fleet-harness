@@ -103,8 +103,6 @@
   font-size: var(--m-fs-meta);
 }
 
-
-
 .mobile-admiral-row .mobile-conv-row-av {
   display: grid;
   place-items: center;

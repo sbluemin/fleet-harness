@@ -62,8 +62,6 @@ export interface WorkbenchWrite {
 
 export const EMPTY_WORKBENCH_STACK: WorkbenchStack = Object.freeze({ tiles: Object.freeze([]), weights: Object.freeze([]) }) as WorkbenchStack;
 
-
-
 export function isWorkbenchEmpty(layout: WorkbenchLayout): boolean {
   return layout.columns.length === 0 && layout.below.tiles.length === 0;
 }

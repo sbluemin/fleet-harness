@@ -705,8 +705,7 @@
   color: var(--text-primary);
 }
 
-.commander-flow-wire-badge:focus-visible,
-.commander-flow-action-btn:focus-visible {
+.commander-flow-wire-badge:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -829,10 +828,6 @@
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
-
-
-
-
 
 /* ── 세로 진행선 단계 본문 (말풍선 없이 지점 옆으로 흐르는 지휘관·보고 본문) ─ */
 
@@ -1625,7 +1620,6 @@
   .commander-flow-node,
   .commander-flow-ribbon,
   .commander-flow-alert,
-  .commander-flow-action-btn,
   .commander-flow-record-btn,
   .commander-flow-report-card,
   .commander-flow-waypoint-dot {
@@ -1633,7 +1627,6 @@
   }
   .commander-flow-node:focus-visible,
   .commander-flow-ribbon:focus-visible,
-  .commander-flow-action-btn:focus-visible,
   .commander-flow-record-btn:focus-visible,
   .commander-flow-stage-title-btn:focus-visible,
   .commander-flow-waypoint-dot:focus-visible {

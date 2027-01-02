@@ -19,7 +19,6 @@ import type { ObjectiveLaunchVariantGroup, ObjectiveLaunchVariantRow } from "../
  */
 export type ModelRosterTarget = "launch" | "agent";
 
-
 export function isModelRosterTarget(value: unknown): value is ModelRosterTarget {
   return value === "launch" || value === "agent";
 }

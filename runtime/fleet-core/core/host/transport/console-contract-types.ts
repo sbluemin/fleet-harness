@@ -1,4 +1,3 @@
-export type { ConsoleUpdateApplyFailureResponse } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleUpdateStatus } from "@fleet-console/protocol/features/updates/shared/contract";
 import type { ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { ConsoleMotionLevel } from "@fleet-console/protocol/features/settings/shared/motion";

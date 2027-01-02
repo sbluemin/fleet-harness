@@ -780,7 +780,6 @@
 .the-world-root .the-world-real-chat-host .context-rail-tokens,
 .the-world-root .the-world-real-chat-host .context-rail-share,
 .the-world-root .the-world-real-chat-host .context-rail-count,
-.the-world-root .the-world-real-chat-host .context-rail-origin-head,
 .the-world-root .the-world-real-chat-host .context-rail-foot {
   color: var(--wdc-ink-muted);
 }
@@ -1046,8 +1045,6 @@
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
 
-
-
 /* 좁은 서랍의 단독 답변에 표가 있으면 발화자 열의 여백만 남긴다. */
 @container group-chat (max-width: 600px) {
   .the-world-root .the-world-real-chat-host .group-chat-agent.is-solo .group-chat-bubble.is-agent:has(.markdown-body table) {
@@ -1217,7 +1214,6 @@
   color: var(--wdc-ink-muted);
 }
 
-
 .the-world-root .the-world-real-chat-host .agent-chat-browser-handoff {
   border-color: var(--wdc-border);
   background: var(--wdc-card);
@@ -1304,7 +1300,6 @@
 .the-world-root .the-world-real-chat-host .commodore-map-chip,
 .the-world-root .the-world-real-chat-host .commodore-map-fit,
 .the-world-root .the-world-real-chat-host .commodore-map-panel-open,
-.the-world-root .the-world-real-chat-host .commodore-map-legend details,
 .the-world-root .the-world-real-chat-host .commodore-map-notice {
   border-color: var(--wdc-border);
   background: var(--world-drawer-fly-bg);
@@ -1371,7 +1366,6 @@
   background: var(--wdc-card-hover);
 }
 
-.the-world-root .the-world-real-chat-host .commodore-map-picked,
 .the-world-root .the-world-real-chat-host .commodore-map-search-item[data-active="true"] {
   border-color: var(--wdc-border);
   background: var(--wdc-active);
@@ -1421,12 +1415,7 @@
   color: var(--wdc-ink-crimson);
 }
 
-/* V9: 드로어 헤더 < 2/18 > 스테퍼 · 상태 배지 · 하단 기준 배지 · 컴포저 원형 버튼 · 대화 칩/임무 번호 유리 통일 */
-
-
-
-.the-world-root .the-world-drawer .the-world-rpg-status,
-.the-world-root .the-world-drawer .the-world-objective-status-pill {
+.the-world-root .the-world-drawer .the-world-rpg-status {
   border: 1px solid var(--wdc-border-subtle);
   background: var(--wdc-glass-pill);
   color: var(--wdc-ink);
@@ -1434,10 +1423,7 @@
 }
 
 .the-world-root .the-world-drawer .the-world-rpg-status.is-attention,
-.the-world-root .the-world-drawer .the-world-rpg-status.is-approval,
-.the-world-root .the-world-drawer .the-world-objective-status-pill.is-attention,
-.the-world-root .the-world-drawer .the-world-objective-status-pill.is-criteria,
-.the-world-root .the-world-drawer .the-world-objective-status-pill.is-review {
+.the-world-root .the-world-drawer .the-world-rpg-status.is-approval {
   border-color: color-mix(in oklab, var(--warn) 50%, var(--wdc-border-subtle));
   background: color-mix(in oklab, var(--warn) 15%, var(--wdc-glass-chip));
   color: var(--warn-ink);
@@ -1733,14 +1719,10 @@
   --admiral-thought-face: var(--surface-panel-raised);
 }
 
-
-
 .the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host .admiral-thought-wrap,
 .the-world-root[data-sky-phase="night"] .the-world-real-chat-host .admiral-thought-wrap {
   --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
 }
-
-
 
 .the-world-root .the-world-real-chat-host[data-role="admiral"] .the-world-admiral-host {
   position: relative;

@@ -110,8 +110,6 @@ export function strikeFixes(text: string, fixes: readonly AdmiralAnswerFix[] | u
   return (fixes ?? []).reduce((out, { before }) => before.includes("\n") ? out : out.replace(before, () => `~~${before}~~`), text);
 }
 
-
-
 /** 합친 답이 왔거나 새 답으로 바뀐 글은 최근 글에서 뺀다. 답을 하나도 못 받았으면 첫 답이 그대로 남는다. */
 export function staleAnswerSeqs(transcript: readonly AdmiralTranscriptEntry[]): ReadonlySet<number> {
   const { hidden, replacedBy } = readAnswerFlow(transcript);

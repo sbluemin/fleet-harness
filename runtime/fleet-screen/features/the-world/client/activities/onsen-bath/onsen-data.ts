@@ -173,8 +173,6 @@ export const ONSEN_WEATHER_SCENES: Readonly<Record<WorldWeatherMode, OnsenWeathe
   },
 };
 
-
-
 export function getOnsenPoolWorldCoords(pool: OnsenPoolSpecData): {
   readonly poolCenterX: number;
   readonly poolCenterZ: number;

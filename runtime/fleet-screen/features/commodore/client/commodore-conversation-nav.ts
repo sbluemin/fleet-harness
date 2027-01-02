@@ -24,7 +24,6 @@ import { readCommodoreList, serverOfCommodore } from "./commodore-list.js";
 
 export const COMMODORE_SURFACE_ID = "commodore";
 
-
 export const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface CommodoreConversationParams {
@@ -248,7 +247,6 @@ export function isCommodoreConversationOpen(commodoreId: string): boolean {
   const params = readCommodoreConversationParams(surface.params);
   return params?.commodoreId === commodoreId && !params.readOnly;
 }
-
 
 /**
  * 빈 상태의 「Theater 추가」·만들기 창 착지·옛 설정 주소가 간다 — 사령관 대화를 세우고 그 입력창의 설정 칸을 연다(기본은 작전 구역 칸).

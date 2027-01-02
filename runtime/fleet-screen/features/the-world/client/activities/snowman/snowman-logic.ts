@@ -419,4 +419,3 @@ export function isSnowmanSpotVisible(weather: WorldWeatherMode): boolean {
   if (weather === "snow") return true;
   return state.phase !== "none";
 }
-

@@ -206,8 +206,6 @@
   white-space: nowrap;
 }
 
-/* 도구 시트(레일 페인 · 확대 표면) 안전 영역 보강 */
-
 /* ── 검색: 최근 항목 가로 카드 + 하단 검색 바(첨부 4) ──────────────────────── */
 .mobile-search-screen.is-bottom-search {
   position: relative;

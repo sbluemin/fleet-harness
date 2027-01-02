@@ -119,7 +119,6 @@ export function toWorldAlpine(lx: number, lz: number): { readonly x: number; rea
   return { x: ALPINE_CENTER_X + lx, z: ALPINE_CENTER_Z + lz };
 }
 
-
 /** 출발대 3D 소품과 상호작용 자리(지역 좌표). */
 export const SLED_SUMMIT_DOCK = besideTrail(SLED_SUMMIT_START_S + 2.5, 3.0);
 export const SLED_SHELTER_DOCK = besideTrail(SLED_SHELTER_START_S + 2.0, -4.4);
@@ -402,4 +401,3 @@ export const SLED_GATES: readonly SledGateSpec[] = [
   { id: "chute-mid", mode: "chute", at: 28, side: 0, tone: "red" },
   { id: "chute-landing", mode: "chute", at: 49, side: 0, tone: "red" },
 ];
-

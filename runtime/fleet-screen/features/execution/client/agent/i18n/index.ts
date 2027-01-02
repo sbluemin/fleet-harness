@@ -281,7 +281,6 @@ export const terminalEn = {
   "terminal.auth.apiKeyAria": "{name} API key",
   "terminal.settings.loading": "Loading settings.",
   "terminal.settings.unavailable": "Settings unavailable.",
-  "terminal.settings.saveRejected": "These settings could not be saved.",
   "terminal.settings.modelProviders": "Provider sign-in",
   "terminal.settings.modelPoolSignedIn": "Signed in",
   "terminal.settings.modelPoolNeedsLogin": "Sign-in needed",
@@ -575,7 +574,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.auth.apiKeyAria": "{name} API key",
   "terminal.settings.loading": "설정을 불러오는 중이에요.",
   "terminal.settings.unavailable": "설정을 쓸 수 없어요.",
-  "terminal.settings.saveRejected": "설정을 저장하지 못했어요.",
   "terminal.settings.modelProviders": "공급자 로그인",
   "terminal.settings.modelPoolSignedIn": "로그인됨",
   "terminal.settings.modelPoolNeedsLogin": "로그인 필요",
@@ -761,8 +759,6 @@ export function openUIHydratorLabels(locale: ConsoleLocale | undefined): OpenUIH
     },
   };
 }
-
-
 
 function readNavigatorLanguage(): string {
   return typeof navigator === "undefined" ? "" : navigator.language.toLowerCase();

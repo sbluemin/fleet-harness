@@ -9,8 +9,6 @@ import "@fontsource-variable/cascadia-code";
 import "@fontsource-variable/fira-code";
 import "@fontsource-variable/source-code-pro";
 
-
-
 /** `FontSlot.bundled`에 그대로 넘길 수 있는 가족 이름 목록. */
 export const SCREEN_BUNDLED_FONTS = [
   "Manrope",

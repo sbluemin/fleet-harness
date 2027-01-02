@@ -27,7 +27,6 @@ import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
 import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workbench/client/sidebar/commodore-sidebar-sections.js";
 
-
 /** 같은 문서의 요소를 팝업 층으로 삼는 슬롯. `hold`·`show`는 아무 일도 하지 않는다. */
 const createInlinePopupLayerSlot = (container: HTMLElement): NonNullable<ComponentProps<typeof PopupLayerProvider>["slot"]> => ({
   root: { get: () => container, subscribe: () => () => undefined },

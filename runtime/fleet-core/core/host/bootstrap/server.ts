@@ -2714,9 +2714,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
   }
 
-
-
-
   // patch 브로드캐스트 게이트가 쓰는 "브라우저가 보는 모양" — broadcastObjectiveChanged와 같은
   // 새니타이즈 규칙을 공유해야 민감 필드 전용 patch가 조용히 남는다. ts는 모든 patch가 건드리는
   // 축이라 비교에서 뺀다 — 남기면 게이트가 항상 열려 게이트가 아니게 된다.

@@ -57,7 +57,6 @@ export function sanitizeProviderSet(value: unknown): ProviderId[] {
   return PROVIDER_ORDER_DEFAULT.filter((id) => seen.has(id));
 }
 
-
 /**
  * 사용자가 고른 표시 순서. 집합과 달리 저장 순서를 유지한다.
  * 모르는 id와 중복은 버리고, 빠진 id는 기본 순서대로 뒤에 붙인다.

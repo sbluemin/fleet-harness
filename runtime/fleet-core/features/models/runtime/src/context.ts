@@ -8,7 +8,6 @@ export function hasClaudeOneMillionMarker(modelId: string): boolean {
   return /\[1m\]$/i.test(modelId);
 }
 
-
 /** Tokens of the real provider window at which the session should compact (window − 16k). */
 export function compactThresholdTokens(window: number): number {
   if (!Number.isFinite(window) || window <= 0) return window;

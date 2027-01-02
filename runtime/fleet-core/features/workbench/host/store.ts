@@ -25,7 +25,6 @@ export interface WorkbenchData {
   readonly conversations: Readonly<Record<string, StoredWorkbenchLayout>>;
 }
 
-
 export function createWorkbenchStore(file: () => string) {
   return createDurableJsonStore<WorkbenchData>({ filePath: file, sanitize: sanitizeWorkbenchData, sensitivity: "sensitive" });
 }

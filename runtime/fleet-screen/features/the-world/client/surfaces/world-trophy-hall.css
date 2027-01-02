@@ -103,7 +103,6 @@
   border-radius: var(--radius-pill);
 }
 
-
 .the-world-th-search-wrap {
   display: flex;
   align-items: center;
@@ -215,16 +214,12 @@
   overflow-y: auto;
 }
 
-
 .the-world-th-section-tabs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-
-
-
 
 .the-world-th-section-chip {
   display: inline-flex;

@@ -171,7 +171,6 @@ export function useCommodoreList(): readonly ConsoleCommodoreSummary[] {
   return useCommodoreListSelector(selectCommodores);
 }
 
-
 function subscribeSelection(listener: () => void): () => void {
   const offs = [subscribeCommodoreList(listener), subscribeFleet(listener)];
   return () => { for (const off of offs) off(); };
@@ -398,7 +397,6 @@ export function sidebarCommodores(
     ...orphans.map((commodoreId) => ({ commodoreId, label: fallbackLabel, theaters: [] as readonly CommodoreTheaterSummary[] })),
   ];
 }
-
 
 export function useCommodoreListLoaded(): boolean {
   return useCommodoreListSelector(selectLoaded);

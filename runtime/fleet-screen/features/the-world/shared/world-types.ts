@@ -259,7 +259,6 @@ export interface WorldDistrictSpec {
   readonly git?: WorldTheaterGitPulse | undefined;
 }
 
-
 /** 사령관별 마을(Village) — 배정된 Theater 구역들의 집합. */
 export interface WorldVillageSpec {
   readonly id: string;
@@ -722,7 +721,6 @@ export interface WorldScreenLabel {
   readonly isSelected: boolean;
   readonly needsAttention: boolean;
 }
-
 
 /** 마을 루틴 풍차 근접 상호작용 반경 및 3D 좌표 계산 단일 소스 (`meadow-scene`·`world-runtime`·`world-stage` 공유). */
 export const WORLD_WINDMILL_INTERACT_RADIUS = 3.35;
