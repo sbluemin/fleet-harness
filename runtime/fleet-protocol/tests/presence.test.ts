@@ -197,7 +197,7 @@ test("direction-specific allowlists reject forbidden fields, out-of-range coords
   }).status, "reject", "missing selfId");
 });
 
-test("rate limiter enforces 12/s cursor, 4/s click, 2/s activity and coalescer replaces pending moves with hide", () => {
+test("rate limiter enforces 12/s cursor, 4/s click, 2/s activity", () => {
   assertEqual(PRESENCE_RATE_LIMITS.cursor.maxPerSecond, 12, "cursor cap");
   assertEqual(PRESENCE_RATE_LIMITS.click.maxPerSecond, 4, "click cap");
   assertEqual(PRESENCE_RATE_LIMITS.activity.maxPerSecond, 2, "activity cap");
