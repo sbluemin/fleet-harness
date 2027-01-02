@@ -10,10 +10,10 @@ export function theaterFolderName(path: string | null | undefined): string | nul
 
 /**
  * 화면에 보여줄 Theater 이름. 소유 사령관 row의 라벨을 먼저 읽고, 없으면 폴더
- * 이름(cwd 끝칸), 그래도 없으면 id 그대로 둔다.
+ * 이름(cwd 끝칸), 그래도 없으면 빈 문자열을 돌려 내부 ID가 노출되지 않게 한다.
  */
 export function theaterLabelOf(commodoreId: string | null | undefined, theaterId: string | null | undefined, folderName?: string | null, server?: ServerStore | null): string {
-  return theaterLabelOrNull(commodoreId, theaterId, server) ?? folderName ?? theaterId ?? "Unknown";
+  return theaterLabelOrNull(commodoreId, theaterId, server) ?? folderName ?? "";
 }
 
 /** 사령관 목록에서 찾은 라벨. 없으면 null이다. `server`를 주면 그 머신에서만 찾는다. */
