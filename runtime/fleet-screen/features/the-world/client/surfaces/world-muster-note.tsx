@@ -1,10 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
-import type { WorldAdmiralHat, WorldWeatherMode } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import {
   createFrozenMusterNoteBatch,
@@ -13,15 +10,23 @@ import {
   type MusterNoteDeliveryEntry,
   type MusterNoteDeliveryMode,
   type MusterNoteFrozenBatch,
-  type MusterNoteRecipient,
 } from "../standup/muster-note-delivery.js";
 import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
-import { useCommodoreGifts, useWorldWeatherMode } from "../world-store.js";
-import { WorldIcon } from "./world-icons.js";
+import { useCommodoreGifts } from "../world-store.js";
+import { StandupFace } from "./decide/standup-face.js";
+import { KitButton, KitStatus, type KitStatusKind } from "./kit/world-kit.js";
 import { getMusterNoteT } from "./world-muster-note-i18n.js";
-import "./world-muster-note.css";
+import "./decide/standup.css";
 
-type MusterNotePhase = "compose" | "confirm" | "sending" | "result";
+type MusterNotePhase = "compose" | "sending" | "result";
+
+const STATUS_KIND: Readonly<Record<MusterNoteDeliveryEntry["status"], KitStatusKind>> = {
+  pending: "idle",
+  sending: "work",
+  sent: "done",
+  failed: "err",
+  uncertain: "ask",
+};
 
 export interface WorldMusterNoteProps {
   readonly standupEntries: readonly StandupCommodoreEntry[];
@@ -35,42 +40,12 @@ export interface WorldMusterNoteProps {
   readonly onClose: () => void;
 }
 
-function renderRecipientAvatar(
-  recipient: MusterNoteRecipient,
-  weatherMode: WorldWeatherMode,
-  commodoreGifts: Readonly<Record<string, WorldAdmiralHat>>,
-) {
-  if (recipient.baseId !== undefined && recipient.tone !== undefined) {
-    const giftHat = recipient.avatarHat !== undefined
-      ? recipient.avatarHat
-      : (commodoreGifts[recipient.commodoreId] ?? null);
-    return (
-      <MongleAvatar
-        base={recipient.baseId}
-        tone={recipient.tone}
-        role="commodore"
-        state={recipient.avatarState ?? "idle"}
-        activity={recipient.avatarActivity ?? null}
-        hat={resolveEffectiveCommodoreHat(giftHat, weatherMode)}
-        size={15}
-        label={recipient.name}
-        hideBadge
-        placement="transcript"
-        decorative
-      />
-    );
-  }
-  return <span className="the-world-tone-dot" data-tone={recipient.tone ?? "cerulean"} />;
-}
-
 /**
- * 아침 점호 '오늘의 한마디' 독립 패널.
+ * 오늘의 한마디. 할 말을 먼저 적고 아래에서 받는 사람을 고른다. 받는 수를 보고 바로 보낸다.
  *
- * - `deps.readCommodores()` 기준 전체 사령관(안건 필터 누락 방지) 중 전체 또는 일부를 선택한다.
- * - 대상과 본문을 확인 단계에서 불변 스냅샷으로 고정한 뒤 `deps.sendMessageToCommodore`로
- *   각 사령관의 기존 대화에 한 번씩 전달한다(단체방·새 목표 미생성).
- * - 전송 클릭 즉시 동기 잠금을 걸고, 부분 실패 재시도 시 이미 성공했거나 전달 여부 불명(`uncertain`)인
- *   대상은 절대 재전송하지 않는다.
+ * - 정할 것이 없는 사람까지 모두(`deps.readCommodores()`) 고를 수 있다.
+ * - 보내는 순간 대상과 글을 고정하고 사령관마다 기존 대화에 한 번씩 보낸다.
+ * - 누르는 즉시 잠근다. 다시 보낼 때는 확실히 실패한 사람에게만 보내고, 이미 갔을 수 있는 사람(`uncertain`)은 뺀다.
  */
 export const WorldMusterNote = memo(function WorldMusterNote({
   standupEntries,
@@ -83,7 +58,6 @@ export const WorldMusterNote = memo(function WorldMusterNote({
   onClose,
 }: WorldMusterNoteProps) {
   const t = getMusterNoteT(locale);
-  const weatherMode = useWorldWeatherMode();
   const commodoreGifts = useCommodoreGifts();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -92,7 +66,6 @@ export const WorldMusterNote = memo(function WorldMusterNote({
   const [draftText, setDraftText] = useState("");
   const [phase, setPhase] = useState<MusterNotePhase>(() => (initialResultBatch ? "result" : "compose"));
   const [frozenBatch, setFrozenBatch] = useState<MusterNoteFrozenBatch | null>(() => initialResultBatch ?? null);
-  const phaseRef = useRef<MusterNotePhase>(phase);
   const frozenBatchRef = useRef<MusterNoteFrozenBatch | null>(frozenBatch);
 
   const [commodores, setCommodores] = useState<readonly ConsoleCommodoreSummary[]>(
@@ -154,7 +127,6 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     });
   }, [recipients]);
 
-  phaseRef.current = phase;
   frozenBatchRef.current = frozenBatch;
 
   const setFrozenBatchSynced = useCallback((next: MusterNoteFrozenBatch | null) => {
@@ -168,7 +140,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     onClose();
   }, [onClearSavedResult, onClose]);
 
-  // Esc는 점호 전체를 닫지 않고 한마디 내부 단계(확인→작성→점호 복귀)만 닫는다. 전송 중에는 잠근다.
+  // Esc는 점호를 닫지 않고 한마디만 닫는다. 쓰던 글이 있으면 입력칸에서 먼저 나온다. 보내는 중에는 잠근다.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -176,16 +148,16 @@ export const WorldMusterNote = memo(function WorldMusterNote({
       event.preventDefault();
       event.stopPropagation();
       if (dispatchLockRef.current) return;
-      if (phaseRef.current === "confirm") {
-        setFrozenBatchSynced(null);
-        setPhase("compose");
+      const field = textareaRef.current;
+      if (field && event.target === field && field.value.trim().length > 0) {
+        field.blur();
         return;
       }
       handleCloseExplicit();
     };
     window.addEventListener("keydown", onWindowKeyDown, true);
     return () => window.removeEventListener("keydown", onWindowKeyDown, true);
-  }, [handleCloseExplicit, setFrozenBatchSynced]);
+  }, [handleCloseExplicit]);
 
   // 패널 내부 키 입력이 월드 전역 단축키(C/E/F/M/P/Tab/Enter 등)로 새지 않도록 버블 단계에서 차단한다.
   useEffect(() => {
@@ -233,21 +205,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
   }, [agendaRecipientIds]);
 
   const trimmedDraft = draftText.trim();
-  const canProceedToConfirm = selectedRecipients.length > 0 && trimmedDraft.length > 0;
-
-  const handleReview = useCallback(() => {
-    if (!canProceedToConfirm || dispatchLockRef.current) return;
-    const batch = createFrozenMusterNoteBatch(trimmedDraft, selectedRecipients);
-    if (batch.entries.length === 0 || batch.message.length === 0) return;
-    setFrozenBatchSynced(batch);
-    setPhase("confirm");
-  }, [canProceedToConfirm, selectedRecipients, setFrozenBatchSynced, trimmedDraft]);
-
-  const handleBackToCompose = useCallback(() => {
-    if (dispatchLockRef.current) return;
-    setFrozenBatchSynced(null);
-    setPhase("compose");
-  }, [setFrozenBatchSynced]);
+  const canSend = selectedRecipients.length > 0 && trimmedDraft.length > 0;
 
   const runDispatch = useCallback(
     async (mode: MusterNoteDeliveryMode) => {
@@ -289,9 +247,11 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     [deps.sendMessageToCommodore, onSendingChange],
   );
 
-  const handleConfirmSend = useCallback(() => {
+  const handleSend = useCallback(() => {
+    if (!canSend || dispatchLockRef.current) return;
+    setFrozenBatchSynced(createFrozenMusterNoteBatch(trimmedDraft, selectedRecipients));
     void runDispatch("initial");
-  }, [runDispatch]);
+  }, [canSend, runDispatch, selectedRecipients, setFrozenBatchSynced, trimmedDraft]);
 
   const handleRetryFailed = useCallback(() => {
     void runDispatch("retry-failed");
@@ -373,10 +333,25 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     });
   };
 
+  const withGift = (recipient: MusterNoteDeliveryEntry["recipient"]) =>
+    ({ ...recipient, avatarHat: recipient.avatarHat !== undefined ? recipient.avatarHat : (commodoreGifts[recipient.commodoreId] ?? null) });
+  const reasonOf = (code: string | undefined): string => {
+    switch (code) {
+      case "commodore_disabled": return t("reasonCommodoreDisabled");
+      case "commodore_inactive": return t("reasonCommodoreInactive");
+      case "unknown_commodore":
+      case "mention_target_gone": return t("reasonUnknownCommodore");
+      case "invalid_request": return t("reasonInvalidRequest");
+      case "unavailable": return t("reasonUnavailable");
+      default: return t("reasonGenericRejected");
+    }
+  };
+  const sending = phase === "sending";
+
   return (
     <div
       ref={containerRef}
-      className="the-world-muster-note"
+      style={{ display: "contents" }}
       data-testid="world-muster-note-panel"
       data-muster-note-phase={phase}
       role="region"
@@ -384,338 +359,101 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     >
       {phase === "compose" ? (
         <>
-          <div className="the-world-muster-note-body">
-            <div className="the-world-muster-note-intro">
-              <p className="the-world-muster-note-subtitle">{t("subtitle")}</p>
+          <div className="twk-scroll twk-note-body">
+            <textarea
+              ref={textareaRef}
+              className="twk-area"
+              data-testid="world-muster-note-textarea"
+              autoFocus
+              rows={3}
+              value={draftText}
+              placeholder={t("messagePlaceholder")}
+              aria-label={t("messagePlaceholder")}
+              onChange={(event) => setDraftText(event.target.value)}
+            />
+            <div className="twk-note-to">
+              <b className="twk-sp" data-testid="world-muster-note-selected-count">{t("selectedCount", { selected: selectedRecipients.length })}</b>
+              {recipients.length > 0 ? (
+                <>
+                  <KitButton size="sm" data-testid="world-muster-note-select-all" disabled={selectedRecipients.length === recipients.length} onClick={handleSelectAll}>{t("selectAllBtn")}</KitButton>
+                  {agendaRecipientIds.length > 0 && agendaRecipientIds.length < recipients.length ? (
+                    <KitButton size="sm" data-testid="world-muster-note-select-agenda" onClick={handleSelectAgendaOnly}>{t("selectAgendaBtn")}</KitButton>
+                  ) : null}
+                  <KitButton size="sm" data-testid="world-muster-note-clear-all" disabled={selectedRecipients.length === 0} onClick={handleClearAll}>{t("clearAllBtn")}</KitButton>
+                </>
+              ) : null}
             </div>
-
-            <div className="the-world-muster-note-section">
-              <div className="the-world-muster-note-section-head">
-                <div className="the-world-muster-note-label-group">
-                  <span className="the-world-muster-note-label">{t("recipientsHeading")}</span>
-                  <span className="the-world-muster-note-count" data-testid="world-muster-note-selected-count">
-                    {t("selectedCount", {
-                      selected: selectedRecipients.length,
-                      total: recipients.length,
-                    })}
-                  </span>
-                </div>
-                {recipients.length > 0 ? (
-                  <div className="the-world-muster-note-quick-actions">
-                    <button
-                      type="button"
-                      className="the-world-muster-note-chip-btn"
-                      data-testid="world-muster-note-select-all"
-                      disabled={selectedRecipients.length === recipients.length}
-                      onClick={handleSelectAll}
-                    >
-                      {t("selectAllBtn")}
-                    </button>
-                    {agendaRecipientIds.length > 0 && agendaRecipientIds.length < recipients.length ? (
-                      <button
-                        type="button"
-                        className="the-world-muster-note-chip-btn"
-                        data-testid="world-muster-note-select-agenda"
-                        onClick={handleSelectAgendaOnly}
-                      >
-                        {t("selectAgendaBtn", { count: agendaRecipientIds.length })}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="the-world-muster-note-chip-btn"
-                      data-testid="world-muster-note-clear-all"
-                      disabled={selectedRecipients.length === 0}
-                      onClick={handleClearAll}
-                    >
-                      {t("clearAllBtn")}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              {recipients.length === 0 ? (
-                <p className="the-world-muster-note-empty">{t("noRecipients")}</p>
-              ) : (
-                <div
-                  className="the-world-muster-note-grid"
-                  role="group"
-                  aria-label={t("recipientsHeading")}
-                >
-                  {recipients.map((recipient) => {
-                    const checked = selectedIds.has(recipient.commodoreId);
-                    return (
-                      <label
-                        key={recipient.commodoreId}
-                        className={`the-world-muster-note-recipient${checked ? " is-selected" : ""}`}
-                        data-testid={`world-muster-note-recipient-${recipient.commodoreId}`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="the-world-muster-note-checkbox"
-                          checked={checked}
-                          onChange={() => handleToggleRecipient(recipient.commodoreId)}
-                        />
-                        {renderRecipientAvatar(recipient, weatherMode, commodoreGifts)}
-                        <span className="the-world-muster-note-recipient-name" title={recipient.name}>
-                          {recipient.name}
-                        </span>
-                        {recipient.hasAgenda ? (
-                          <span className="the-world-muster-note-agenda-tag">{t("agendaTag")}</span>
-                        ) : null}
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="the-world-muster-note-section">
-              <label className="the-world-muster-note-label" htmlFor="world-muster-note-input">
-                {t("messageLabel")}
-              </label>
-              <textarea
-                id="world-muster-note-input"
-                ref={textareaRef}
-                className="the-world-muster-note-textarea"
-                data-testid="world-muster-note-textarea"
-                value={draftText}
-                placeholder={t("messagePlaceholder")}
-                onChange={(e) => setDraftText(e.target.value)}
-                rows={3}
-              />
-            </div>
-          </div>
-
-          <footer className="the-world-muster-note-footer">
-            <div className="the-world-muster-note-footer-left">
-              <button
-                type="button"
-                className="the-world-standup-secondary-btn"
-                data-testid="world-muster-note-cancel"
-                onClick={handleCloseExplicit}
-              >
-                {t("cancelBtn")}
-              </button>
-            </div>
-            <div className="the-world-muster-note-footer-right">
-              <button
-                type="button"
-                className="the-world-standup-primary-btn"
-                data-testid="world-muster-note-review"
-                disabled={!canProceedToConfirm}
-                onClick={handleReview}
-              >
-                <WorldIcon name="note" size={13} tone="inherit" />
-                <span>{t("reviewBtn")}</span>
-              </button>
-            </div>
-          </footer>
-        </>
-      ) : phase === "confirm" && frozenBatch ? (
-        <>
-          <div
-            className="the-world-muster-note-body"
-            data-testid="world-muster-note-confirm-panel"
-          >
-            <div className="the-world-muster-note-confirm-banner">
-              <strong className="the-world-muster-note-confirm-title">{t("confirmHeading")}</strong>
-              <p className="the-world-muster-note-confirm-desc">
-                {t("confirmNotice", { count: frozenBatch.entries.length })}
-              </p>
-            </div>
-
-            <div className="the-world-muster-note-section">
-              <span className="the-world-muster-note-label">
-                {t("confirmTargetsLabel", { count: frozenBatch.entries.length })}
-              </span>
-              <div className="the-world-muster-note-target-pills">
-                {frozenBatch.entries.map(({ recipient }) => (
-                  <span
+            {recipients.length === 0 ? (
+              <p className="twk-sub">{t("noRecipients")}</p>
+            ) : (
+              <div className="twk-note-grid" role="group" aria-label={t("recipientsHeading")}>
+                {recipients.map((recipient) => (
+                  <button
                     key={recipient.commodoreId}
-                    className="the-world-muster-note-target-pill"
-                    data-testid={`world-muster-note-confirm-target-${recipient.commodoreId}`}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={selectedIds.has(recipient.commodoreId)}
+                    title={recipient.name}
+                    data-testid={`world-muster-note-recipient-${recipient.commodoreId}`}
+                    onClick={() => handleToggleRecipient(recipient.commodoreId)}
                   >
-                    {renderRecipientAvatar(recipient, weatherMode, commodoreGifts)}
-                    <span>{recipient.name}</span>
-                  </span>
+                    <StandupFace entry={withGift(recipient)} size={22} />
+                    <span className="twk-one">{recipient.name}</span>
+                  </button>
                 ))}
               </div>
-            </div>
-
-            <div className="the-world-muster-note-section">
-              <span className="the-world-muster-note-label">{t("confirmMessageLabel")}</span>
-              <pre
-                className="the-world-muster-note-preview-box"
-                data-testid="world-muster-note-confirm-message"
-              >
-                {frozenBatch.message}
-              </pre>
-            </div>
+            )}
           </div>
-
-          <footer className="the-world-muster-note-footer">
-            <div className="the-world-muster-note-footer-left">
-              <button
-                type="button"
-                className="the-world-standup-primary-btn"
-                data-testid="world-muster-note-confirm-send"
-                onClick={handleConfirmSend}
-              >
-                <WorldIcon name="mail" size={13} tone="inherit" />
-                <span>{t("confirmSendBtn", { count: frozenBatch.entries.length })}</span>
-              </button>
-            </div>
-            <div className="the-world-muster-note-footer-right">
-              <button
-                type="button"
-                className="the-world-standup-secondary-btn"
-                data-testid="world-muster-note-confirm-back"
-                onClick={handleBackToCompose}
-              >
-                {t("confirmBackBtn")}
-              </button>
-            </div>
+          <footer className="twk-stand-foot">
+            <KitButton data-testid="world-muster-note-cancel" onClick={handleCloseExplicit}>{t("cancelBtn")}</KitButton>
+            <span className="twk-sp" />
+            <KitButton icon="send" tone="pri" size="lg" data-testid="world-muster-note-send" disabled={!canSend} onClick={handleSend}>
+              {t("sendBtn", { count: selectedRecipients.length })}
+            </KitButton>
           </footer>
         </>
       ) : frozenBatch && summary ? (
         <>
-          <div
-            className="the-world-muster-note-body"
-            data-testid="world-muster-note-result-panel"
-          >
-            <div
-              className={`the-world-muster-note-summary-banner${
-                phase === "result" && summary.allSent
-                  ? " is-success"
-                  : phase === "result" && (summary.hasFailures || summary.hasUncertain)
-                    ? " is-warn"
-                    : ""
-              }`}
-            >
-              <strong className="the-world-muster-note-confirm-title" data-testid="world-muster-note-result-title">
-                {renderResultHeading()}
-              </strong>
-              {phase === "result" ? (
-                <p className="the-world-muster-note-confirm-desc">
-                  {summary.hasUncertain ? t("resultUncertainHint") : t("resultFollowupHint")}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="the-world-muster-note-section">
-              <span className="the-world-muster-note-label">{t("frozenMessageLabel")}</span>
-              <pre
-                className="the-world-muster-note-preview-box"
-                data-testid="world-muster-note-result-message"
-              >
-                {frozenBatch.message}
-              </pre>
-            </div>
-
-            <ul className="the-world-muster-note-result-list">
-              {frozenBatch.entries.map((entry) => {
-                const formatFailedReason = (code: string | undefined): string => {
-                  switch (code) {
-                    case "commodore_disabled":
-                      return t("reasonCommodoreDisabled");
-                    case "commodore_inactive":
-                      return t("reasonCommodoreInactive");
-                    case "unknown_commodore":
-                    case "mention_target_gone":
-                      return t("reasonUnknownCommodore");
-                    case "invalid_request":
-                      return t("reasonInvalidRequest");
-                    case "unavailable":
-                      return t("reasonUnavailable");
-                    default:
-                      return t("reasonGenericRejected");
-                  }
-                };
-                const detailText = entry.status === "uncertain"
-                  ? t("uncertainRowHint")
-                  : entry.status === "failed"
-                    ? formatFailedReason(entry.error)
-                    : null;
-                return (
-                  <li
-                    key={entry.recipient.commodoreId}
-                    className={`the-world-muster-note-result-row is-${entry.status}`}
-                    data-testid={`world-muster-note-result-row-${entry.recipient.commodoreId}`}
-                    data-delivery-status={entry.status}
-                  >
-                    <div className="the-world-muster-note-result-main">
-                      {renderRecipientAvatar(entry.recipient, weatherMode, commodoreGifts)}
-                      <div className="the-world-muster-note-result-copy">
-                        <div className="the-world-muster-note-result-name-line">
-                          <span className="the-world-muster-note-result-name">{entry.recipient.name}</span>
-                          <span className={`the-world-muster-note-status is-${entry.status}`}>
-                            {renderStatusLabel(entry)}
-                          </span>
-                        </div>
-                        {detailText ? (
-                          <span className="the-world-muster-note-result-detail">
-                            {detailText}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="the-world-muster-note-chat-btn"
+          <div className="twk-scroll twk-note-body" data-testid="world-muster-note-result-panel">
+            <h3 data-testid="world-muster-note-result-title" aria-live="polite">{renderResultHeading()}</h3>
+            {sending ? null : <p className="twk-sub">{summary.hasUncertain ? t("resultUncertainHint") : t("resultFollowupHint")}</p>}
+            <p className="twk-note-said" style={{ marginTop: 10 }} data-testid="world-muster-note-result-message">{frozenBatch.message}</p>
+            <ul>
+              {frozenBatch.entries.map((entry) => (
+                <li
+                  key={entry.recipient.commodoreId}
+                  className="twk-row"
+                  data-testid={`world-muster-note-result-row-${entry.recipient.commodoreId}`}
+                  data-delivery-status={entry.status}
+                >
+                  <StandupFace entry={withGift(entry.recipient)} size={28} />
+                  <b className="twk-one">{entry.recipient.name}</b>
+                  <span className="twk-main twk-sub twk-one">{entry.status === "uncertain" ? t("uncertainRowHint") : entry.status === "failed" ? reasonOf(entry.error) : null}</span>
+                  <span className="twk-acts">
+                    <KitButton
+                      size="sm"
                       data-testid={`world-muster-note-open-chat-${entry.recipient.commodoreId}`}
                       aria-label={t("openChatAria", { name: entry.recipient.name })}
-                      disabled={phase === "sending"}
+                      disabled={sending}
                       onClick={() => onOpenChat(entry.recipient.actorId, frozenBatchRef.current)}
                     >
-                      <WorldIcon name="chat" size={11} tone="cerulean" />
-                      <span>{t("openChatBtn")}</span>
-                    </button>
-                  </li>
-                );
-              })}
+                      {t("openChatBtn")}
+                    </KitButton>
+                  </span>
+                  <KitStatus kind={STATUS_KIND[entry.status]}>{renderStatusLabel(entry)}</KitStatus>
+                </li>
+              ))}
             </ul>
           </div>
-
-          <footer className="the-world-muster-note-footer">
-            <div className="the-world-muster-note-footer-left">
-              <button
-                type="button"
-                className="the-world-standup-secondary-btn"
-                data-testid="world-muster-note-new"
-                disabled={phase === "sending"}
-                onClick={handleStartNewNote}
-              >
-                {t("newNoteBtn")}
-              </button>
-            </div>
-            <div className="the-world-muster-note-footer-right">
-              {summary.hasFailures ? (
-                <button
-                  type="button"
-                  className="the-world-standup-secondary-btn"
-                  data-testid="world-muster-note-retry-failed"
-                  disabled={phase === "sending"}
-                  onClick={handleRetryFailed}
-                >
-                  <WorldIcon name="retry" size={12} tone="inherit" />
-                  <span>
-                    {phase === "sending"
-                      ? t("retryingBtn")
-                      : t("retryFailedBtn", { count: summary.failed })}
-                  </span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="the-world-standup-primary-btn"
-                data-testid="world-muster-note-done"
-                disabled={phase === "sending"}
-                onClick={handleCloseExplicit}
-              >
-                {t("doneBtn")}
-              </button>
-            </div>
+          <footer className="twk-stand-foot">
+            <KitButton data-testid="world-muster-note-new" disabled={sending} onClick={handleStartNewNote}>{t("newNoteBtn")}</KitButton>
+            <span className="twk-sp" />
+            {summary.hasFailures ? (
+              <KitButton icon="retry" tone="soft" data-testid="world-muster-note-retry-failed" disabled={sending} onClick={handleRetryFailed}>
+                {sending ? t("retryingBtn") : t("retryFailedBtn", { count: summary.failed })}
+              </KitButton>
+            ) : null}
+            <KitButton tone="pri" size="lg" data-testid="world-muster-note-done" disabled={sending} onClick={handleCloseExplicit}>{t("doneBtn")}</KitButton>
           </footer>
         </>
       ) : null}

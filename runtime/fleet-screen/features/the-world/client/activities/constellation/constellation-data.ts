@@ -42,7 +42,6 @@ export interface SeasonalSkySpec {
   readonly season: ConstellationSeason;
   readonly label: ConstellationLocalizedText;
   readonly skyTitle: ConstellationLocalizedText;
-  readonly skyNote: ConstellationLocalizedText;
   readonly stars: readonly StarNode[];
   readonly backgroundStars: readonly BackgroundStar[];
 }
@@ -90,10 +89,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "spring",
     label: { ko: "봄", en: "Spring" },
     skyTitle: { ko: "봄 하늘 · 아크투루스 들판", en: "Spring Sky · Arcturus Meadow" },
-    skyNote: {
-      ko: "따스한 호박빛 별과 큰국자 별빛이 맑게 펼쳐진 봄밤의 시야입니다.",
-      en: "Warm amber stars and the spring diamond shimmer across the lens.",
-    },
     stars: [
       { index: 0, x: 0.23, y: 0.34, mag: 1, tint: "ivory" },
       { index: 1, x: 0.31, y: 0.28, mag: 2, tint: "ivory" },
@@ -117,10 +112,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "summer",
     label: { ko: "여름", en: "Summer" },
     skyTitle: { ko: "여름 하늘 · 은하수 대삼각형", en: "Summer Sky · Milky Way Triangle" },
-    skyNote: {
-      ko: "직녀성과 견우성 사이로 푸른 은하수 별빛이 흐르는 여름의 시야입니다.",
-      en: "Vega, Altair, and Deneb glow brightly along the summer river of stars.",
-    },
     stars: [
       { index: 0, x: 0.34, y: 0.24, mag: 1, tint: "blue" },
       { index: 1, x: 0.64, y: 0.29, mag: 1, tint: "ivory" },
@@ -144,10 +135,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "autumn",
     label: { ko: "가을", en: "Autumn" },
     skyTitle: { ko: "가을 하늘 · 페가수스 사각형", en: "Autumn Sky · Great Square" },
-    skyNote: {
-      ko: "맑고 높은 단풍 언덕 위로 고요한 가을 별자리가 선명하게 떠 있습니다.",
-      en: "Crisp high-altitude autumn stars form a serene square above the maple hill.",
-    },
     stars: [
       { index: 0, x: 0.36, y: 0.33, mag: 1, tint: "ivory" },
       { index: 1, x: 0.62, y: 0.31, mag: 1, tint: "gold" },
@@ -171,10 +158,6 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
     season: "winter",
     label: { ko: "겨울", en: "Winter" },
     skyTitle: { ko: "겨울 하늘 · 시리우스와 삼태성", en: "Winter Sky · Sirius & Belt" },
-    skyNote: {
-      ko: "가장 밝은 겨울 1등성들이 보석처럼 촘촘히 빛나는 천문대 시야입니다.",
-      en: "Brilliant winter first-magnitude stars sparkle crisply through the brass scope.",
-    },
     stars: [
       { index: 0, x: 0.34, y: 0.26, mag: 1, tint: "warm" },
       { index: 1, x: 0.58, y: 0.28, mag: 1, tint: "blue" },
@@ -198,32 +181,26 @@ export const SEASONAL_SKIES: Readonly<Record<ConstellationSeason, SeasonalSkySpe
 
 export const CONSTELLATION_TEXT = {
   prompt: { ko: "망원경으로 별자리 보기", en: "Look through telescope" },
-  title: { ko: "단풍 천문대 망원경", en: "Maple Observatory Telescope" },
-  currentSeasonBadge: { ko: "지금 계절", en: "Now" },
-  daylightHint: {
-    ko: "낮에는 별빛 필터로 관측 중이에요. 밤하늘에서는 더 또렷합니다.",
-    en: "Viewing with starlight filter — even brighter under night skies.",
-  },
+  title: { ko: "별자리 망원경", en: "Star telescope" },
+  seasons: { ko: "계절", en: "Season" },
+  star: { ko: "별", en: "Star" },
+  nameLabel: { ko: "별자리 이름", en: "Constellation name" },
+  currentSeasonBadge: { ko: "지금", en: "now" },
   instructions: {
-    ko: "별을 차례로 눌러 선을 잇고, 나만의 이름을 붙여 하늘에 남겨 보세요.",
-    en: "Click stars in sequence to draw lines, then name your constellation.",
+    ko: "별을 차례로 눌러 선을 잇고 이름을 붙이세요.",
+    en: "Press stars in turn to join them, then give it a name.",
   },
-  namePlaceholder: { ko: "별자리 이름 (예: 겨울 고래자리)", en: "Constellation name (e.g. Winter Whale)" },
-  saveButton: { ko: "별자리 새기기", en: "Save constellation" },
-  updateButton: { ko: "별자리 고치기", en: "Update constellation" },
+  namePlaceholder: { ko: "이름. 겨울 고래자리처럼", en: "A name, like Winter Whale" },
+  saveButton: { ko: "하늘에 새기기", en: "Set in the sky" },
+  updateButton: { ko: "고쳐 새기기", en: "Save changes" },
   undoButton: { ko: "한 선 되돌리기", en: "Undo line" },
-  clearButton: { ko: "선 지우기", en: "Clear" },
+  clearButton: { ko: "선 모두 지우기", en: "Clear lines" },
   newButton: { ko: "새로 그리기", en: "New" },
   deleteButton: { ko: "지우기", en: "Delete" },
-  closeButton: { ko: "망원경에서 물러나기", en: "Step back" },
   savedHeading: (count: number, max: number): ConstellationLocalizedText => ({
-    ko: `이 계절에 새긴 별자리 (${count}/${max})`,
-    en: `Saved in this sky (${count}/${max})`,
+    ko: `이 하늘에 새긴 별자리 ${count}/${max}`,
+    en: `Set in this sky: ${count}/${max}`,
   }),
-  emptySaved: {
-    ko: "아직 새긴 별자리가 없어요. 두 개 이상의 별을 이어 첫 별자리를 남겨 보세요.",
-    en: "No saved constellations yet. Connect two or more stars to chart your first.",
-  },
   edgeCountLabel: (count: number): ConstellationLocalizedText => ({
     ko: `이은 선 ${count}개`,
     en: `${count} line${count === 1 ? "" : "s"}`,

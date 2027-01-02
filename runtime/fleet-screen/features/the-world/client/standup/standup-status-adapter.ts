@@ -106,8 +106,6 @@ export function collectUnassignedStandupApprovals(
 
 export type StandupCommodoreStatus = CommodoreStatusKind;
 
-export type StandupFilterMode = "agenda" | "all";
-
 export type StandupStatusTone = "amber" | "teal" | "cerulean" | "warn";
 
 /**

@@ -1,0 +1,81 @@
+/* 월드의 전체 채팅. 말풍선과 입력창은 콘솔의 것이고(색은 `world-talk.css`), 여기서는 자리와 머리, 비치는 말만 정한다. */
+.twk-feed-dock,
+.twk-feed {
+  position: absolute;
+  bottom: 12px;
+  left: calc(max(var(--titlebar-leading-width, 0px), var(--world-sidebar-inset, 0px)) + 12px);
+  z-index: 7;
+}
+
+/* ── 접혀 있을 때 ── */
+.twk-feed-dock { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 380px; }
+.twk-feed-dock[hidden] { display: none; }
+.twk-feed-lines { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; max-width: 100%; transition: opacity 600ms ease; }
+.twk-feed-lines.is-faded { opacity: 0; pointer-events: none; }
+.twk .twk-feed-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 12px 2px 3px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, var(--twk-glass), transparent);
+  text-shadow: 0 0 3px var(--twk-halo), 0 0 8px var(--twk-halo);
+  cursor: var(--tw-cursor-pointer, pointer);
+}
+.twk .twk-feed-line:hover { background: var(--twk-glass2); text-shadow: none; }
+.twk-feed-line > b { flex: none; }
+.twk-feed-open > .twk-btn:first-child { padding: 0 10px; gap: 8px; }
+
+/* ── 펼쳤을 때 ── */
+.twk-feed {
+  display: flex;
+  flex-direction: column;
+  width: var(--twk-feed-w, 440px);
+  height: var(--twk-feed-h, 384px);
+  max-width: calc(100% - max(var(--titlebar-leading-width, 0px), var(--world-sidebar-inset, 0px)) - 24px);
+  max-height: calc(100% - 72px);
+}
+.twk-feed.is-ghost { background: none; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.twk-feed.is-soft { background: var(--twk-glass); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
+.twk-feed-head { position: relative; z-index: 2; display: flex; flex: none; align-items: center; gap: 2px; height: 44px; padding: 0 8px 0 14px; }
+.twk-feed-head > h3 { margin-right: 8px; white-space: nowrap; }
+.twk-feed-grip { position: absolute; top: 0; right: 0; z-index: 3; width: 20px; height: 20px; cursor: nesw-resize; touch-action: none; }
+.twk-feed-grip::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--twk-ink3);
+  border-width: 2px 2px 0 0;
+  border-radius: 0 4px 0 0;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.twk-feed:hover > .twk-feed-grip::before { opacity: 0.8; }
+.twk-feed-pick { position: absolute; top: 46px; right: 8px; z-index: 12; display: grid; gap: 8px; width: 248px; max-height: calc(100% - 60px); padding: 8px; overflow-y: auto; background: var(--twk-solid); }
+.twk-feed-pick > .twk-seg { justify-self: stretch; }
+.twk-feed-pick > .twk-seg > .twk-btn { flex: 1; }
+/* 볼 것은 머리에서 고르므로 여기서는 넣을 종류만 보인다. */
+.twk-feed-pick .fleet-feed-picker > [role="radiogroup"] { display: none; }
+
+/* 공용 입력칸은 캡슐이 초점을 알린다. */
+.twk-feed .fc-composer-input:focus-visible { box-shadow: none; }
+
+.twk-feed > .twk-feed-talk {
+  --conversation-overlay-top: 0px;
+  --group-chat-gutter: 12px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
+@container world-stage (max-width: 900px) {
+  .twk-feed { max-width: calc(100% - max(var(--titlebar-leading-width, 0px), var(--world-sidebar-inset, 0px)) - 200px); min-width: 340px; }
+}
+@media (forced-colors: active) { .twk-feed { border: 1px solid CanvasText; } }
+:root[data-reduce-motion="on"] .twk-feed-lines { transition: none; }
+@media (prefers-reduced-motion: reduce) { .twk-feed-lines { transition: none; } }

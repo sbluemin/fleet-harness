@@ -1,38 +1,35 @@
-import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { renderStandupRosterLabel } from "./world-standup-compact-bar.js";
+import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 import type { WorldQuestApprovalSummary } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import {
-  formatWorldItemsCount,
-  formatWorldPeopleCount,
-  getWorldT,
-} from "../i18n/index.js";
+import { getWorldT } from "../i18n/index.js";
 import type { MusterNoteFrozenBatch } from "../standup/muster-note-delivery.js";
-import type { StandupCommodoreEntry, StandupFilterMode } from "../standup/standup-status-adapter.js";
-import { useStandupSession } from "../standup/use-standup-session.js";
-import { useWorldWeatherMode } from "../world-store.js";
+import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
+import { standupApprovalKey, standupAskKey, standupReviewKey, useStandupSession } from "../standup/use-standup-session.js";
+import { DecisionCard } from "./decide/decision-card.js";
+import type { WorldDecision } from "./decide/decisions.js";
+import { StandupFace } from "./decide/standup-face.js";
+import "./decide/standup.css";
+import { useDecisionKeys } from "./decide/use-decision-keys.js";
+import { KitButton, KitStatus } from "./kit/world-kit.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon } from "./world-icons.js";
-import { getMusterNoteT } from "./world-muster-note-i18n.js";
 import { WorldMusterNote } from "./world-muster-note.js";
 
 export interface WorldStandupOverlayProps {
   readonly open: boolean;
   readonly sessionOpen: boolean;
+  /** 차례. 정할 것이 있던 사람들이며, 답을 마쳐도 점호가 끝날 때까지 남는다. */
   readonly entries: readonly StandupCommodoreEntry[];
   readonly allEntries: readonly StandupCommodoreEntry[];
-  readonly filterMode: StandupFilterMode;
-  readonly agendaCount: number;
-  readonly agendaApprovalsCount?: number | undefined;
-  readonly agendaAttentionItemsCount?: number | undefined;
   readonly unassignedApprovals?: readonly WorldQuestApprovalSummary[] | undefined;
+  readonly decisions?: readonly WorldDecision[] | undefined;
   readonly totalCommodoreCount: number;
   readonly focusedCommodoreId: string | null;
   readonly clearedIds: ReadonlySet<string>;
-  readonly celebratedCommodoreId: string | null;
   readonly deps: Pick<
     TheWorldClientDeps,
     | "commodore"
@@ -45,46 +42,49 @@ export interface WorldStandupOverlayProps {
     Partial<
       Pick<
         TheWorldClientDeps,
-        "readCommodores" | "subscribeCommodores" | "sendMessageToCommodore" | "renderApprovalCard"
+        "readCommodores" | "subscribeCommodores" | "sendMessageToCommodore" | "renderApprovalCard" | "renderDecision"
       >
     >;
   readonly locale: ConsoleLocale | undefined;
-  readonly onChangeFilter: (mode: StandupFilterMode) => void;
   readonly onSelectCommodore: (commodoreId: string) => void;
   readonly onStepCommodore: (delta: -1 | 1) => void;
-  readonly onCheckOffCommodore: (commodoreId: string) => void;
+  readonly onCheckOffCommodore: (commodoreId: string, options?: { readonly quiet?: boolean | undefined }) => void;
   readonly onOpenChat: (actorId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   readonly onResetCleared: () => void;
   readonly onClose: () => void;
 }
 
+type StandupView = "one" | "rest" | "other" | "note" | "sum";
+
+interface StandupItem {
+  /** 점호 동안의 처리와 미룸을 세는 열쇠(`ask:`, `approval:`, `review:`). */
+  readonly key: string;
+  readonly kind: "approval" | "ask" | "review";
+  readonly node: ReactNode;
+}
+
+const isResting = (entry: StandupCommodoreEntry): boolean =>
+  entry.status === "idle" && entry.report.goal === null && entry.report.activity.length === 0;
+
 /**
- * P2-1 광장 아침 점호(Morning Standup) 하단 순차 결재·브리핑 도크.
+ * 아침 점호. 정할 것이 있는 사람부터 한 명씩, 한 번에 하나씩 본다. 나머지는 한 장으로 본다.
  *
- * - 광장에 모인 사령관들의 머리 위 요약 카드(`WorldLabelsOverlay`)와 쌍을 이루어
- *   열린 질문(`renderCommodoreAsks`)·검토 목표·브리핑을 사령관별로 순차 처리한다.
- * - 안건 있음(질문·검토·오류 등 확인 필요 사령관) 우선 필터와 전체 사령관 토글, 로스터 자동 스크롤 및
- *   좌우 스크롤 힌트로 소규모(3명)부터 대규모(18명+)까지 빠르게 순차 확인한다.
- * - 기존 개별 드로어·채팅 흐름은 `대화창 열기`로 그대로 유지하며, `Esc` 또는 닫기 버튼으로 언제든 종료할 수 있다.
+ * - 얼굴 줄이 곧 차례다. 끝난 사람에는 체크가 붙고 미룬 사람은 흐려진다.
+ * - 숫자 키로 고르고 Enter로 답하고 다음 사람에게 간다. ←/→로 앞뒤 사람, Esc로 점호를 나간다.
  */
 export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   open,
   sessionOpen,
   entries,
   allEntries,
-  filterMode,
-  agendaCount,
-  agendaApprovalsCount,
-  agendaAttentionItemsCount,
-  unassignedApprovals,
+  unassignedApprovals = [],
+  decisions = [],
   totalCommodoreCount,
   focusedCommodoreId,
   clearedIds,
-  celebratedCommodoreId,
   deps,
   locale,
-  onChangeFilter,
   onSelectCommodore,
   onStepCommodore,
   onCheckOffCommodore,
@@ -94,793 +94,289 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   onClose,
 }: WorldStandupOverlayProps) {
   const t = getWorldT(locale);
-  const tNote = getMusterNoteT(locale);
-  const weatherMode = useWorldWeatherMode();
-  const effectiveUnassignedApprovals = unassignedApprovals ?? [];
-  const session = useStandupSession(
-    sessionOpen,
-    allEntries,
-    focusedCommodoreId,
-    effectiveUnassignedApprovals,
+  const session = useStandupSession(sessionOpen, allEntries, focusedCommodoreId, unassignedApprovals);
+  const firstView: StandupView = entries.length > 0 ? "one" : unassignedApprovals.length > 0 ? "other" : "rest";
+  const [view, setView] = useState<StandupView>(firstView);
+  const [logOpen, setLogOpen] = useState(false);
+  const [noteSending, setNoteSending] = useState(false);
+  const [savedBatch, setSavedBatch] = useState<MusterNoteFrozenBatch | null>(null);
+  const dockRef = useRef<HTMLElement | null>(null);
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
+  const queueRef = useRef<HTMLDivElement | null>(null);
+  const touchedReviewRef = useRef<string | null>(null);
+
+  const queueIds = useMemo(() => new Set(entries.map((entry) => entry.commodoreId)), [entries]);
+  const rest = useMemo(() => allEntries.filter((entry) => !queueIds.has(entry.commodoreId)), [allEntries, queueIds]);
+  const focused = allEntries.find((entry) => entry.commodoreId === focusedCommodoreId) ?? entries[0] ?? allEntries[0] ?? null;
+  const allCleared = entries.length > 0 && entries.every((entry) => clearedIds.has(entry.commodoreId));
+  const isLast = entries.every((entry) => entry.commodoreId === focused?.commodoreId || clearedIds.has(entry.commodoreId));
+  const openUnassigned = unassignedApprovals.filter((approval) => !session.isDeferred(standupApprovalKey(approval.id)));
+  const approvalNow = useApprovalClock(
+    open && [...(focused?.pendingApprovals ?? []), ...unassignedApprovals].some((approval) => approval.expiresAt !== undefined),
   );
-  const [musterNoteOpen, setMusterNoteOpen] = useState(false);
-  const [musterNoteSending, setMusterNoteSending] = useState(false);
-  const [savedMusterBatch, setSavedMusterBatch] = useState<MusterNoteFrozenBatch | null>(null);
-  const restoreMusterOnOpenRef = useRef(false);
-  const rosterRef = useRef<HTMLDivElement | null>(null);
-  const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const activityPanelRef = useRef<HTMLDivElement | null>(null);
-  const approvalsSlotRef = useRef<HTMLDivElement | null>(null);
-  const asksSlotRef = useRef<HTMLDivElement | null>(null);
-  const reviewsSlotRef = useRef<HTMLUListElement | null>(null);
-  const prevAllClearedRef = useRef(false);
-  const [activityExpanded, setActivityExpanded] = useState(false);
-  const [showingSummary, setShowingSummary] = useState(false);
-  const [reopenedKeys, setReopenedKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [scrollHints, setScrollHints] = useState<{ readonly left: boolean; readonly right: boolean }>({
-    left: false,
-    right: false,
-  });
-  const [stageOverflow, setStageOverflow] = useState<{
-    readonly hasMoreBelow: boolean;
-    readonly asksBelowFold: boolean;
-    readonly reviewsBelowFold: boolean;
-  }>({
-    hasMoreBelow: false,
-    asksBelowFold: false,
-    reviewsBelowFold: false,
-  });
-
-  const syncScrollHints = useCallback(() => {
-    const el = rosterRef.current;
-    if (!el) {
-      setScrollHints((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
-      return;
-    }
-    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-    const nextLeft = el.scrollLeft > 4;
-    const nextRight = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
-    setScrollHints((prev) =>
-      prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight },
-    );
-  }, []);
-
-  const handleNudgeRoster = useCallback((direction: -1 | 1) => {
-    const el = rosterRef.current;
-    if (!el) return;
-    const step = Math.max(180, Math.round(el.clientWidth * 0.52));
-    const prefersReduced =
-      typeof window !== "undefined"
-      && typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollBy({
-      left: direction * step,
-      behavior: prefersReduced ? "auto" : "smooth",
-    });
-  }, []);
-
-  const clearSavedMusterResult = useCallback(() => {
-    restoreMusterOnOpenRef.current = false;
-    setSavedMusterBatch(null);
-  }, []);
-
-  const handleOpenMusterNoteChat = useCallback(
-    (actorId: string, activeBatch: MusterNoteFrozenBatch | null) => {
-      if (activeBatch) {
-        setSavedMusterBatch(activeBatch);
-        restoreMusterOnOpenRef.current = true;
-      }
-      onOpenChat(actorId);
-    },
-    [onOpenChat],
-  );
-
-  useEffect(() => {
-    if (!open) {
-      setMusterNoteOpen(false);
-      setMusterNoteSending(false);
-      if (!restoreMusterOnOpenRef.current) {
-        setSavedMusterBatch(null);
-      }
-      return;
-    }
-    if (restoreMusterOnOpenRef.current) {
-      restoreMusterOnOpenRef.current = false;
-      setMusterNoteOpen(true);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || musterNoteOpen || entries.length <= 1) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement
-        && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return;
-      }
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        onStepCommodore(-1);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        onStepCommodore(1);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [entries.length, musterNoteOpen, onStepCommodore, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const el = rosterRef.current;
-    if (!el) return;
-    syncScrollHints();
-    const rafId = window.requestAnimationFrame(syncScrollHints);
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(syncScrollHints);
-      ro.observe(el);
-    }
-    el.addEventListener("scroll", syncScrollHints, { passive: true });
-    window.addEventListener("resize", syncScrollHints);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro?.disconnect();
-      el.removeEventListener("scroll", syncScrollHints);
-      window.removeEventListener("resize", syncScrollHints);
-    };
-  }, [entries.length, filterMode, open, syncScrollHints]);
-
-  const focusedIndexForEffect = Math.max(
-    0,
-    entries.findIndex((e) => e.commodoreId === focusedCommodoreId),
-  );
-  const activeCommodoreEntry = entries[focusedIndexForEffect] ?? entries[0] ?? null;
-  const activeCommodoreId = activeCommodoreEntry?.commodoreId ?? null;
-  const activeApprovals = activeCommodoreEntry?.pendingApprovals ?? [];
-  const activeApprovalsCount = activeApprovals.length;
-  const activeAsksCount = activeCommodoreEntry?.openAsksCount ?? 0;
-  const activeReviewCount = activeCommodoreEntry?.reviewObjectives.length ?? 0;
-  const hasExpiringApproval =
-    open
-    && (
-      activeApprovals.some((item) => item.expiresAt !== undefined)
-      || effectiveUnassignedApprovals.some((item) => item.expiresAt !== undefined)
-    );
-  const approvalNow = useApprovalClock(hasExpiringApproval);
-
-  const syncStageOverflow = useCallback(() => {
-    const stageEl = stageRef.current;
-    if (!stageEl) {
-      setStageOverflow((prev) =>
-        prev.hasMoreBelow || prev.asksBelowFold || prev.reviewsBelowFold
-          ? { hasMoreBelow: false, asksBelowFold: false, reviewsBelowFold: false }
-          : prev,
-      );
-      return;
-    }
-    const remainingBelow = stageEl.scrollHeight - stageEl.clientHeight - stageEl.scrollTop;
-    const nextHasMoreBelow = remainingBelow > 8;
-    let nextAsksBelowFold = false;
-    let nextReviewsBelowFold = false;
-    if (nextHasMoreBelow) {
-      const stageRect = stageEl.getBoundingClientRect();
-      const asksEl = asksSlotRef.current;
-      if (asksEl) {
-        const asksRect = asksEl.getBoundingClientRect();
-        nextAsksBelowFold = asksRect.top >= stageRect.bottom - 14;
-      }
-      const reviewsEl = reviewsSlotRef.current;
-      if (reviewsEl) {
-        const reviewsRect = reviewsEl.getBoundingClientRect();
-        nextReviewsBelowFold = reviewsRect.top >= stageRect.bottom - 14;
-      }
-    }
-    setStageOverflow((prev) =>
-      prev.hasMoreBelow === nextHasMoreBelow
-      && prev.asksBelowFold === nextAsksBelowFold
-      && prev.reviewsBelowFold === nextReviewsBelowFold
-        ? prev
-        : {
-          hasMoreBelow: nextHasMoreBelow,
-          asksBelowFold: nextAsksBelowFold,
-          reviewsBelowFold: nextReviewsBelowFold,
-        },
-    );
-  }, []);
-
-  const scrollToStageTarget = useCallback((target: "approvals" | "asks" | "reviews" | "more") => {
-    const stageEl = stageRef.current;
-    if (!stageEl) return;
-    const prefersReduced =
-      typeof window !== "undefined"
-      && typeof window.matchMedia === "function"
-      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const behavior: ScrollBehavior = prefersReduced ? "auto" : "smooth";
-
-    if (target === "more") {
-      const remainingBelow = stageEl.scrollHeight - stageEl.clientHeight - stageEl.scrollTop;
-      if (remainingBelow <= stageEl.clientHeight) {
-        if (typeof stageEl.scrollTo === "function") {
-          stageEl.scrollTo({ top: stageEl.scrollHeight, behavior });
-        } else {
-          stageEl.scrollTop = stageEl.scrollHeight;
-        }
-      } else {
-        stageEl.scrollBy({
-          top: Math.max(120, Math.round(stageEl.clientHeight * 0.72)),
-          behavior,
-        });
-      }
-      return;
-    }
-
-    const node = target === "approvals"
-      ? approvalsSlotRef.current
-      : target === "asks"
-        ? asksSlotRef.current
-        : reviewsSlotRef.current;
-    if (!node) return;
-    const stageRect = stageEl.getBoundingClientRect();
-    const nodeRect = node.getBoundingClientRect();
-    const nextTop = Math.max(0, stageEl.scrollTop + (nodeRect.top - stageRect.top) - 6);
-    if (typeof stageEl.scrollTo === "function") {
-      stageEl.scrollTo({ top: nextTop, behavior });
-    } else {
-      stageEl.scrollTop = nextTop;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open || showingSummary || !activeCommodoreId) return;
-    const stageEl = stageRef.current;
-    if (stageEl) {
-      stageEl.scrollTop = 0;
-    }
-    syncStageOverflow();
-    const rafId = window.requestAnimationFrame(syncStageOverflow);
-    const timerId = window.setTimeout(syncStageOverflow, 180);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
-    };
-  }, [
-    activeApprovalsCount,
-    activeAsksCount,
-    activeCommodoreId,
-    activeReviewCount,
-    open,
-    showingSummary,
-    syncStageOverflow,
-  ]);
-
-  useEffect(() => {
-    if (!open || showingSummary) return;
-    const stageEl = stageRef.current;
-    if (!stageEl) return;
-    syncStageOverflow();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(syncStageOverflow);
-      ro.observe(stageEl);
-    }
-    let mo: MutationObserver | null = null;
-    if (typeof MutationObserver !== "undefined") {
-      mo = new MutationObserver(syncStageOverflow);
-      mo.observe(stageEl, { childList: true, subtree: true });
-    }
-    stageEl.addEventListener("scroll", syncStageOverflow, { passive: true });
-    window.addEventListener("resize", syncStageOverflow);
-    return () => {
-      ro?.disconnect();
-      mo?.disconnect();
-      stageEl.removeEventListener("scroll", syncStageOverflow);
-      window.removeEventListener("resize", syncStageOverflow);
-    };
-  }, [activeCommodoreId, open, showingSummary, syncStageOverflow]);
-
-  const scrollFocusedTabIntoView = useCallback(
-    (instant = false) => {
-      if (!open || !activeCommodoreId) return;
-      const rosterEl = rosterRef.current;
-      const btn = pillRefs.current.get(activeCommodoreId);
-      if (!btn) return;
-      const prefersReduced =
-        instant
-        || (typeof window !== "undefined"
-          && typeof window.matchMedia === "function"
-          && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      const behavior: ScrollBehavior = prefersReduced ? "auto" : "smooth";
-      if (rosterEl && focusedIndexForEffect === 0) {
-        if (typeof rosterEl.scrollTo === "function") {
-          rosterEl.scrollTo({ left: 0, behavior });
-        } else {
-          rosterEl.scrollLeft = 0;
-        }
-      } else if (rosterEl && focusedIndexForEffect === entries.length - 1) {
-        if (typeof rosterEl.scrollTo === "function") {
-          rosterEl.scrollTo({ left: rosterEl.scrollWidth, behavior });
-        } else {
-          rosterEl.scrollLeft = rosterEl.scrollWidth;
-        }
-      } else if (typeof btn.scrollIntoView === "function") {
-        btn.scrollIntoView({
-          behavior,
-          inline: "nearest",
-          block: "nearest",
-        });
-      }
-    },
-    [activeCommodoreId, entries.length, focusedIndexForEffect, open],
-  );
-
-  useEffect(() => {
-    if (!open || !activeCommodoreId) return;
-    scrollFocusedTabIntoView(false);
-    const rafId = window.requestAnimationFrame(syncScrollHints);
-    const timerId = window.setTimeout(syncScrollHints, 320);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
-    };
-  }, [activeCommodoreId, entries.length, filterMode, open, scrollFocusedTabIntoView, syncScrollHints]);
-
-  // 좌·우 스크롤 버튼(flex 형제) 마운트/언마운트로 로스터 가용 폭이 변했을 때 끝 탭이 페이드에 걸리지 않도록 즉시 재정렬한다.
-  useEffect(() => {
-    if (!open || !activeCommodoreId) return;
-    const rosterEl = rosterRef.current;
-    const btn = pillRefs.current.get(activeCommodoreId);
-    if (!rosterEl || !btn) return;
-    if (focusedIndexForEffect === entries.length - 1 && scrollHints.right) {
-      rosterEl.scrollLeft = rosterEl.scrollWidth;
-      syncScrollHints();
-      return;
-    }
-    if (focusedIndexForEffect === 0 && scrollHints.left) {
-      rosterEl.scrollLeft = 0;
-      syncScrollHints();
-      return;
-    }
-    const rosterRect = rosterEl.getBoundingClientRect();
-    const btnRect = btn.getBoundingClientRect();
-    if (btnRect.left < rosterRect.left + 8 || btnRect.right > rosterRect.right - 8) {
-      scrollFocusedTabIntoView(true);
-      syncScrollHints();
-    }
-  }, [
-    activeCommodoreId,
-    entries.length,
-    focusedIndexForEffect,
-    open,
-    scrollFocusedTabIntoView,
-    scrollHints.left,
-    scrollHints.right,
-    syncScrollHints,
-  ]);
-
-  const allClearedForEffect =
-    entries.length > 0 && entries.every((e) => clearedIds.has(e.commodoreId));
-
-  useEffect(() => {
-    if (!sessionOpen) {
-      prevAllClearedRef.current = false;
-      setShowingSummary(false);
-      setActivityExpanded(false);
-      setReopenedKeys((prev) => (prev.size === 0 ? prev : new Set()));
-      return;
-    }
-    if (allClearedForEffect && !prevAllClearedRef.current) {
-      setShowingSummary(true);
-    }
-    prevAllClearedRef.current = allClearedForEffect;
-  }, [allClearedForEffect, sessionOpen]);
-
-  useEffect(() => {
-    setActivityExpanded(false);
-  }, [activeCommodoreId]);
-
-  useEffect(() => {
-    if (!open || !activityExpanded) return;
-    const stageEl = stageRef.current;
-    const panelEl = activityPanelRef.current;
-    if (stageEl) {
-      if (typeof stageEl.scrollTo === "function") {
-        stageEl.scrollTo({ top: 0, behavior: "auto" });
-      } else {
-        stageEl.scrollTop = 0;
-      }
-    }
-    if (panelEl && typeof panelEl.scrollIntoView === "function") {
-      panelEl.scrollIntoView({ block: "nearest", behavior: "auto" });
-    }
-    syncStageOverflow();
-  }, [activityExpanded, open, syncStageOverflow]);
-
-  useEffect(() => {
-    if (!open || showingSummary) return;
-    syncStageOverflow();
-    const rafId = window.requestAnimationFrame(syncStageOverflow);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [open, reopenedKeys, showingSummary, syncStageOverflow]);
-
-  const handleDeferItem = useCallback((key: string) => {
-    session.defer(key);
-    setReopenedKeys((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-  }, [session]);
-
-  const handleReopenItem = useCallback((key: string) => {
-    setReopenedKeys((prev) => {
-      if (prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.add(key);
-      return next;
-    });
-  }, []);
-
-  const handleAskAnswered = useCallback((askId: string) => {
-    session.handle(`ask:${askId}`);
-    setReopenedKeys((prev) => {
-      const key = `ask:${askId}`;
-      if (!prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
-  }, [session]);
 
   const approvalDeps = useMemo(() => {
-    if (!deps.answerApproval) return deps;
-    const originalAnswerApproval = deps.answerApproval;
+    const answerApproval = deps.answerApproval;
+    if (!answerApproval) return deps;
     return {
       ...deps,
-      answerApproval: async (
-        id: string,
-        decision: Parameters<typeof originalAnswerApproval>[1],
-      ) => {
-        await originalAnswerApproval(id, decision);
-        session.handle(`approval:${id}`);
-        setReopenedKeys((prev) => {
-          const key = `approval:${id}`;
-          if (!prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
+      answerApproval: async (id: string, decision: Parameters<typeof answerApproval>[1]) => {
+        await answerApproval(id, decision);
+        session.handle(standupApprovalKey(id));
       },
     };
   }, [deps, session]);
 
-  if (!open) return null;
-
-  const totalCount = entries.length;
-  const clearedCount = entries.filter((e) => clearedIds.has(e.commodoreId)).length;
-  const allCleared = totalCount > 0 && clearedCount >= totalCount;
-  const inSummaryView = totalCount > 0 && showingSummary;
-  const focusedIndex = focusedIndexForEffect;
-  const focused = entries[focusedIndex] ?? entries[0] ?? null;
-  const focusedCleared = focused ? clearedIds.has(focused.commodoreId) : false;
-  const focusedCelebrated = focused !== null && focused.commodoreId === celebratedCommodoreId;
-  const remainingAfterCurrent = entries.filter(
-    (e) => e.commodoreId !== focused?.commodoreId && !clearedIds.has(e.commodoreId),
-  ).length;
-  const fallbackCountEntries = allEntries.length > 0 ? allEntries : entries;
-  const resolvedApprovalsCount = agendaApprovalsCount !== undefined
-    ? Math.max(0, agendaApprovalsCount)
-    : fallbackCountEntries.reduce((sum, entry) => sum + entry.pendingApprovalsCount, 0) + effectiveUnassignedApprovals.length;
-  const resolvedAttentionItemsCount = agendaAttentionItemsCount !== undefined
-    ? Math.max(0, agendaAttentionItemsCount)
-    : fallbackCountEntries.reduce((sum, entry) => sum + entry.openAsksCount + entry.reviewObjectives.length, 0);
-  const resolvedAgendaItemsCount = resolvedApprovalsCount + resolvedAttentionItemsCount;
-  const hasUnresolvedItems =
-    session.summary.deferred > 0
-    || resolvedApprovalsCount > 0
-    || resolvedAttentionItemsCount > 0;
-  const isTrulyAllClear = allCleared && !hasUnresolvedItems;
-  const showFilterToggle = agendaCount > 0 && agendaCount < totalCommodoreCount;
-
-  const focusedApprovalOnly =
-    focused !== null
-    && !focusedCleared
-    && focused.pendingApprovalsCount > 0
-    && focused.openAsksCount === 0
-    && focused.reviewObjectives.length === 0;
-  const focusedAttentionOnlyCount = focused
-    ? focused.openAsksCount + focused.reviewObjectives.length
-    : 0;
-  const focusedPendingTotal = focused
-    ? focused.pendingApprovalsCount + focusedAttentionOnlyCount
-    : 0;
-  const focusedReport = focused?.report ?? null;
-  const hasReportFields = Boolean(
-    focusedReport && (focusedReport.goal || focusedReport.progress || focusedReport.blocker),
-  );
-  const focusedActivity = focusedReport?.activity ?? [];
-  const focusedAskIds = focused?.askIds ?? [];
-  const focusedAskLookup = focused && focusedAskIds.length > 0
-    ? new Map(deps.commodore.read(focused.commodoreId).asks.map((ask) => [ask.id, ask]))
-    : null;
-  const handleHeaderEndClick = () => {
-    if (musterNoteSending) return;
-    if (musterNoteOpen) {
-      clearSavedMusterResult();
-      setMusterNoteOpen(false);
-    }
-    if (totalCount > 0 && !inSummaryView) {
-      setShowingSummary(true);
-      return;
-    }
-    onClose();
-  };
-  const renderDeferredRow = (opts: {
-    readonly itemKey: string;
-    readonly deferKey: string;
-    readonly label: string;
-    readonly onAnswer: () => void;
-    readonly tag?: "article" | "div" | "li";
-    readonly testId?: string;
-  }) => {
-    const Tag = opts.tag ?? "div";
-    return (
-      <Tag
-        key={opts.itemKey}
-        className="the-world-standup-deferred-row"
-        data-testid={opts.testId}
-        data-standup-deferred-key={opts.deferKey}
-      >
-        <div className="the-world-standup-deferred-copy">
-          <span className="the-world-standup-deferred-badge">{t("theWorld.standup.deferredBadge")}</span>
-          <span className="the-world-standup-deferred-label" title={opts.label}>{opts.label}</span>
-        </div>
-        <button
-          type="button"
-          className="the-world-standup-link-btn"
-          data-standup-answer-key={opts.deferKey}
-          onClick={opts.onAnswer}
-        >
-          {t("theWorld.standup.answerBtn")}
-        </button>
-      </Tag>
-    );
-  };
-  const renderApprovalEntry = (approval: WorldQuestApprovalSummary) => {
-    const key = `approval:${approval.id}`;
-    const deferred = session.isDeferred(key);
-    const collapsed = deferred && !reopenedKeys.has(key);
-    if (collapsed) {
-      const approvalLabel =
-        approval.subjectName
-        ?? approval.targetName
-        ?? approval.proposerName
-        ?? approval.type;
-      return renderDeferredRow({
-        itemKey: approval.id,
-        deferKey: key,
-        label: approvalLabel,
-        onAnswer: () => handleReopenItem(key),
-        tag: "article",
-        testId: `world-standup-approval-item-${approval.id}`,
-      });
-    }
-    const deferAction = (
-      <button
-        type="button"
-        className="the-world-standup-defer-btn"
-        data-standup-defer-key={key}
-        onClick={() => handleDeferItem(key)}
-      >
-        {t("theWorld.standup.deferBtn")}
-      </button>
-    );
-    const sharedCard = deps.renderApprovalCard?.({
+  const approvalItem = (approval: WorldQuestApprovalSummary): StandupItem => {
+    const key = standupApprovalKey(approval.id);
+    const shared = deps.renderApprovalCard?.({
       approvalId: approval.id,
-      actions: deferAction,
       onOpenBrowserTab: onClose,
-      onAnswered: () => {
-        session.handle(key);
-        setReopenedKeys((prev) => {
-          if (!prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-      },
+      onAnswered: () => session.handle(key),
     });
-    if (sharedCard !== undefined) {
-      return (
-        <div
-          key={approval.id}
-          className="the-world-standup-shared-approval"
-          data-testid={`world-standup-approval-item-${approval.id}`}
-        >
-          {sharedCard}
-        </div>
-      );
-    }
-    return (
-      <article
-        key={approval.id}
-        className="the-world-standup-approval-item"
-        data-testid={`world-standup-approval-item-${approval.id}`}
-      >
+    return {
+      key,
+      kind: "approval",
+      node: shared ?? (
         <WorldApprovalItem
           approval={approval}
           deps={approvalDeps}
           now={approvalNow}
-          headerExtra={deferAction}
           allowTestId={`world-standup-approval-allow-${approval.id}`}
           denyTestId={`world-standup-approval-deny-${approval.id}`}
         />
-      </article>
-    );
+      ),
+    };
   };
-  const focusedAgendaChips: Array<{
-    readonly key: "approvals" | "asks" | "reviews";
-    readonly className: string;
-    readonly icon: "warning" | "bell" | "scroll";
-    readonly iconTone: "warn" | "cerulean" | "amber";
-    readonly label: string;
-  }> = [];
-  if (focused) {
-    if (focused.pendingApprovalsCount > 0) {
-      focusedAgendaChips.push({
-        key: "approvals",
-        className: "the-world-standup-agenda-chip is-approval",
-        icon: "warning",
-        iconTone: "warn",
-        label: t("theWorld.standup.agendaApprovalsChip", { count: focused.pendingApprovalsCount }),
-      });
-    }
-    if (focused.openAsksCount > 0) {
-      focusedAgendaChips.push({
-        key: "asks",
-        className: `the-world-standup-agenda-chip is-ask${stageOverflow.asksBelowFold ? " is-below-fold" : ""}`,
-        icon: "bell",
-        iconTone: "cerulean",
-        label: t("theWorld.standup.agendaAsksChip", { count: focused.openAsksCount }),
-      });
-    }
-    if (focused.reviewObjectives.length > 0) {
-      focusedAgendaChips.push({
-        key: "reviews",
-        className: `the-world-standup-agenda-chip is-review${stageOverflow.reviewsBelowFold ? " is-below-fold" : ""}`,
-        icon: "scroll",
-        iconTone: "amber",
-        label: t("theWorld.standup.agendaReviewsChip", { count: focused.reviewObjectives.length }),
-      });
-    }
-  }
 
-  const canOpenMusterNote =
-    typeof deps.sendMessageToCommodore === "function"
-    && (totalCommodoreCount > 0 || totalCount > 0);
+  const itemsOf = (entry: StandupCommodoreEntry): readonly StandupItem[] => [
+    ...entry.pendingApprovals.map(approvalItem),
+    ...entry.askIds.map((askId): StandupItem => ({
+      key: standupAskKey(askId),
+      kind: "ask",
+      node: deps.renderCommodoreAsks(entry.commodoreId, askId, () => session.handle(standupAskKey(askId))),
+    })),
+    ...entry.reviewObjectives.map((objective): StandupItem => {
+      const decision = decisions.find((item) => item.objectiveId === objective.objectiveId && item.kind !== "ask" && item.approval === null);
+      return {
+        key: standupReviewKey(objective.objectiveId),
+        kind: "review",
+        node: decision && deps.renderDecision ? (
+          <>
+            <h3 className="twk-decide-lead">{objective.title}</h3>
+            {deps.renderDecision("person", decision.key)}
+          </>
+        ) : (
+          <div className="twk-fx twk-stand-review">
+            <span className="twk-main"><b>{objective.title}</b></span>
+            <KitButton tone="soft" onClick={() => onOpenObjective(entry.commodoreId, objective.objectiveId)}>{t("theWorld.standup2.stand.openGoal")}</KitButton>
+          </div>
+        ),
+      };
+    }),
+  ];
+
+  const items = !open ? [] : view === "other" ? unassignedApprovals.map(approvalItem) : view === "one" && focused ? itemsOf(focused) : [];
+  // 미룬 것은 나머지를 다 본 뒤에 다시 나온다.
+  const item = items.find(({ key }) => !session.isDeferred(key)) ?? items[0] ?? null;
+  const itemKey = item?.key ?? null;
+  const person = view === "one" ? focused : null;
+
+  useDecisionKeys(dockRef, itemKey, { enabled: open && item !== null, enterApproves: true });
+
+  // 점호를 새로 열 때마다 첫 사람부터 본다. 대화를 열었다 돌아온 것은 새로 연 것이 아니다.
+  useEffect(() => {
+    if (!sessionOpen) return;
+    setView(firstView);
+    setSavedBatch(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 처음 열릴 때의 차례만 본다.
+  }, [sessionOpen]);
+
+  // 마을에서 사람을 누르거나 답을 마쳐 차례가 넘어가면 그 사람을 보인다.
+  const shownIdRef = useRef(focusedCommodoreId);
+  useEffect(() => {
+    setLogOpen(false);
+    if (shownIdRef.current === focusedCommodoreId) return;
+    shownIdRef.current = focusedCommodoreId;
+    if (focusedCommodoreId) setView((prev) => (prev === "note" ? prev : "one"));
+  }, [focusedCommodoreId]);
+
+  useEffect(() => {
+    if (!sessionOpen || !allCleared) return;
+    setView((prev) => (prev === "note" ? prev : openUnassigned.length > 0 ? "other" : "sum"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 모두 끝난 그때 한 번만 넘긴다.
+  }, [allCleared, sessionOpen]);
+
+  // 검토는 부품이 끝났다고 알려 주지 않는다. 내가 누른 검토가 목록에서 빠지면 정한 것으로 센다.
+  useEffect(() => {
+    const touched = touchedReviewRef.current;
+    if (!touched || allEntries.some((entry) => entry.reviewObjectives.some(({ objectiveId }) => standupReviewKey(objectiveId) === touched))) return;
+    touchedReviewRef.current = null;
+    session.handle(touched);
+  }, [allEntries, session]);
+
+  useEffect(() => {
+    queueRef.current?.querySelector("[aria-selected='true']")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [focusedCommodoreId, open, view]);
+
+  const select = useCallback((commodoreId: string) => {
+    setView("one");
+    onSelectCommodore(commodoreId);
+  }, [onSelectCommodore]);
+
+  useEffect(() => {
+    if (!open || view === "note") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target && (/^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        if (entries.length < 2) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setView("one");
+        onStepCommodore(event.key === "ArrowLeft" ? -1 : 1);
+      } else if (event.key === "Enter" && !event.repeat && !target?.closest("button, a") && primaryRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        primaryRef.current.click();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [entries.length, onStepCommodore, open, view]);
+
+  const finish = () => setView("sum");
+  const end = () => {
+    if (noteSending) return;
+    if (view === "sum" || entries.length === 0) onClose();
+    else finish();
+  };
+
+  useEffect(() => {
+    if (open) dockRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  // Esc는 쓰던 칸에서 먼저 나오고, 그다음 점호를 마친 화면, 그다음 점호 밖이다. 오늘의 한마디는 제가 받는다.
+  usePopupDismiss({
+    open,
+    surfaceRef: dockRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: (_reason, event) => {
+      if (view === "note") return;
+      const target = event?.target instanceof HTMLElement ? event.target : null;
+      if (target && dockRef.current?.contains(target) && /^(?:INPUT|TEXTAREA)$/.test(target.tagName)) {
+        dockRef.current.focus({ preventScroll: true });
+        return;
+      }
+      end();
+    },
+  });
+
+  if (!open) return null;
+
+  const goNext = () => {
+    if (!person) return;
+    if (allCleared || (isLast && clearedIds.has(person.commodoreId)) || !queueIds.has(person.commodoreId)) {
+      const waiting = entries.find((entry) => !clearedIds.has(entry.commodoreId));
+      if (waiting) select(waiting.commodoreId);
+      else finish();
+      return;
+    }
+    onCheckOffCommodore(person.commodoreId);
+  };
+  const later = () => {
+    if (!item) return;
+    session.defer(item.key);
+    if (items.some(({ key }) => key !== item.key && !session.isDeferred(key))) return;
+    if (view === "other") finish();
+    else if (person) onCheckOffCommodore(person.commodoreId, { quiet: true });
+  };
+  const closeNote = () => {
+    setSavedBatch(null);
+    setView(entries.length > 0 ? "one" : "rest");
+  };
+  const turnState = (entry: StandupCommodoreEntry): "done" | "later" | null => {
+    if (!clearedIds.has(entry.commodoreId)) return null;
+    return entry.attentionCount > 0 ? "later" : "done";
+  };
+  const canNote = typeof deps.sendMessageToCommodore === "function" && totalCommodoreCount > 0;
+  const remaining = items.filter(({ key }) => !session.isDeferred(key)).length;
 
   return (
     <section
-      className={`the-world-standup-dock${isTrulyAllClear ? " is-all-clear" : ""}${focusedCelebrated ? " is-celebrated" : ""}`}
-      data-standup-approval-items={resolvedApprovalsCount > 0 ? resolvedApprovalsCount : undefined}
-      data-standup-attention-items={resolvedAttentionItemsCount > 0 ? resolvedAttentionItemsCount : undefined}
+      ref={dockRef}
+      className="twk twk-win twk-stand"
       role="region"
-      aria-label={t("theWorld.standup.dockAria")}
-      onPointerDown={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
+      aria-label={t("theWorld.standup2.stand.title")}
+      tabIndex={-1}
+      data-testid="world-standup"
+      data-standup-view={view}
+      onPointerDown={(event) => event.stopPropagation()}
+      onWheel={(event) => event.stopPropagation()}
     >
-      <div className="the-world-crest" aria-hidden="true" />
-      <header className="the-world-standup-head">
-        <div className="the-world-standup-title-group">
-          <WorldIcon name="bell" size={14} tone="amber" />
-          <h3 className="the-world-standup-title">{t("theWorld.standup.title")}</h3>
-          {showFilterToggle && !musterNoteOpen ? (
-            <div
-              className="the-world-standup-filter-group"
-              role="group"
-              aria-label={t("theWorld.standup.filterGroupAria")}
-            >
+      {view !== "sum" ? (
+        <header className="twk-stand-head">
+          <h3>{t("theWorld.standup2.stand.title")}</h3>
+          <div ref={queueRef} className="twk-decide-queue" role="tablist" aria-label={t("theWorld.standup2.stand.queue")}>
+            {entries.map((entry) => {
+              const state = turnState(entry);
+              const selected = view === "one" && focused?.commodoreId === entry.commodoreId;
+              return (
+                <button
+                  key={entry.commodoreId}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`twk-decide-turn${selected ? " is-on" : ""}${state ? ` is-${state}` : ""}`}
+                  data-standup-commodore={entry.commodoreId}
+                  title={entry.name}
+                  aria-label={state ? t(state === "done" ? "theWorld.standup2.stand.turnDone" : "theWorld.standup2.stand.turnLater", { name: entry.name }) : entry.name}
+                  onClick={() => select(entry.commodoreId)}
+                >
+                  <StandupFace entry={entry} size={28} />
+                </button>
+              );
+            })}
+            {unassignedApprovals.length > 0 ? (
               <button
                 type="button"
-                className={`the-world-standup-filter-btn${filterMode === "agenda" ? " is-active" : ""}`}
-                data-standup-filter="agenda"
-                data-standup-agenda-people={agendaCount}
-                data-standup-agenda-items={resolvedAgendaItemsCount}
-                aria-pressed={filterMode === "agenda"}
-                onClick={() => onChangeFilter("agenda")}
+                role="tab"
+                aria-selected={view === "other"}
+                className={`twk-decide-turn${view === "other" ? " is-on" : ""}${openUnassigned.length === 0 ? " is-later" : ""}`}
+                title={t("theWorld.standup2.stand.other")}
+                aria-label={t("theWorld.standup2.stand.other")}
+                onClick={() => setView("other")}
               >
-                {resolvedAgendaItemsCount > 0
-                  ? t("theWorld.standup.filterAgendaWithItems", {
-                    people: formatWorldPeopleCount(locale, agendaCount),
-                    items: formatWorldItemsCount(locale, resolvedAgendaItemsCount),
-                  })
-                  : t("theWorld.standup.filterAgenda", {
-                    people: formatWorldPeopleCount(locale, agendaCount),
-                  })}
+                <WorldIcon name="shield" size={18} />
               </button>
-              <button
-                type="button"
-                className={`the-world-standup-filter-btn${filterMode === "all" ? " is-active" : ""}`}
-                data-standup-filter="all"
-                aria-pressed={filterMode === "all"}
-                onClick={() => onChangeFilter("all")}
-              >
-                {t("theWorld.standup.filterAll", {
-                  people: formatWorldPeopleCount(locale, totalCommodoreCount),
-                })}
-              </button>
-            </div>
+            ) : null}
+          </div>
+          {rest.length > 0 ? (
+            <KitButton size="sm" on={view === "rest"} data-testid="world-standup-rest" onClick={() => setView("rest")}>
+              {t("theWorld.standup2.stand.rest", { count: rest.length })}
+            </KitButton>
           ) : null}
-        </div>
-
-        <div className="the-world-standup-head-actions">
-          {canOpenMusterNote ? (
-            <button
-              type="button"
-              className={`the-world-standup-note-trigger${musterNoteOpen ? " is-active" : ""}`}
+          <span className="twk-sp" />
+          {canNote ? (
+            <KitButton
+              icon="note"
+              size="sm"
+              on={view === "note"}
+              aria-pressed={view === "note"}
               data-testid="world-muster-note-open"
-              aria-pressed={musterNoteOpen}
-              aria-label={musterNoteOpen ? tNote("backToStandupAria") : tNote("entryAria")}
-              disabled={musterNoteSending}
-              onClick={() => {
-                if (musterNoteOpen) {
-                  clearSavedMusterResult();
-                  setMusterNoteOpen(false);
-                } else {
-                  setMusterNoteOpen(true);
-                }
-              }}
+              disabled={noteSending}
+              onClick={() => (view === "note" ? closeNote() : setView("note"))}
             >
-              <WorldIcon name="note" size={12} tone="amber" />
-              <span>{musterNoteOpen ? tNote("backToStandupBtn") : tNote("entryBtn")}</span>
-            </button>
+              <span className="twk-stand-note-label">{t("theWorld.standup2.stand.note")}</span>
+            </KitButton>
           ) : null}
-          {totalCount > 1 && !musterNoteOpen ? (
-            <div className="the-world-standup-step-group" role="group" aria-label={t("theWorld.standup.stepGroupAria")}>
-              <button
-                type="button"
-                className="the-world-standup-icon-btn"
-                aria-label={t("theWorld.standup.prevAria")}
-                title={t("theWorld.standup.prevAria")}
-                onClick={() => {
-                  if (showingSummary) setShowingSummary(false);
-                  onStepCommodore(-1);
-                }}
-              >
-                <span aria-hidden="true">←</span>
-              </button>
-              <button
-                type="button"
-                className="the-world-standup-icon-btn"
-                aria-label={t("theWorld.standup.nextAria")}
-                title={t("theWorld.standup.nextAria")}
-                onClick={() => {
-                  if (showingSummary) setShowingSummary(false);
-                  onStepCommodore(1);
-                }}
-              >
-                <span aria-hidden="true">→</span>
-              </button>
-            </div>
-          ) : null}
-          <button
-            type="button"
-            className="the-world-standup-close-btn"
-            aria-label={t("theWorld.standup.endAria")}
-            disabled={musterNoteSending}
-            onClick={handleHeaderEndClick}
-          >
-            <span>{t("theWorld.standup.endLabel")}</span>
-            <kbd className="the-world-keycap">Esc</kbd>
-          </button>
-        </div>
-      </header>
+          <KitButton size="sm" keyHint="Esc" data-testid="world-standup-end" disabled={noteSending} onClick={end}>{t("theWorld.standup2.stand.end")}</KitButton>
+        </header>
+      ) : null}
 
-      {musterNoteOpen && deps.sendMessageToCommodore ? (
+      {view === "note" && deps.sendMessageToCommodore ? (
         <WorldMusterNote
           standupEntries={allEntries}
           deps={{
@@ -889,474 +385,144 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
             subscribeCommodores: deps.subscribeCommodores,
           }}
           locale={locale}
-          initialResultBatch={savedMusterBatch}
-          onOpenChat={handleOpenMusterNoteChat}
-          onClearSavedResult={clearSavedMusterResult}
-          onSendingChange={setMusterNoteSending}
-          onClose={() => {
-            clearSavedMusterResult();
-            setMusterNoteOpen(false);
+          initialResultBatch={savedBatch}
+          onOpenChat={(actorId, batch) => {
+            setSavedBatch(batch);
+            onOpenChat(actorId);
           }}
+          onClearSavedResult={() => setSavedBatch(null)}
+          onSendingChange={setNoteSending}
+          onClose={closeNote}
         />
-      ) : (
+      ) : allEntries.length === 0 ? (
+        <div className="twk-decide-done">
+          <p className="twk-sub">{t("theWorld.standup.emptyDesc")}</p>
+          <KitButton icon="recruit" tone="pri" onClick={() => { onClose(); deps.openCreateCommodore(); }}>{t("theWorld.emptyWorld.cta")}</KitButton>
+        </div>
+      ) : view === "sum" ? (
         <>
-
-      {totalCount > 0 ? (
-        <div
-          className={`the-world-standup-roster-wrap${scrollHints.left ? " has-left-overflow" : ""}${scrollHints.right ? " has-right-overflow" : ""}`}
-        >
-          {scrollHints.left ? (
-            <button
-              type="button"
-              className="the-world-standup-roster-scroll-btn is-left"
-              aria-label={t("theWorld.standup.rosterScrollLeftAria")}
-              title={t("theWorld.standup.rosterScrollLeftAria")}
-              onClick={() => handleNudgeRoster(-1)}
-            >
-              <span aria-hidden="true">‹</span>
-            </button>
-          ) : null}
-          <div
-            ref={rosterRef}
-            className="the-world-standup-roster"
-            role="tablist"
-            aria-label={t("theWorld.standup.rosterAria")}
-          >
-            {entries.map((entry) => {
-              const isSelected = focused?.commodoreId === entry.commodoreId;
-              const isCleared = clearedIds.has(entry.commodoreId);
-              const isCelebrated = entry.commodoreId === celebratedCommodoreId;
-              const hasApproval = entry.pendingApprovalsCount > 0 && !isCleared;
-              return (
-                <button
-                  key={entry.commodoreId}
-                  ref={(node) => {
-                    if (node) {
-                      pillRefs.current.set(entry.commodoreId, node);
-                    } else {
-                      pillRefs.current.delete(entry.commodoreId);
-                    }
-                  }}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  data-standup-commodore={entry.commodoreId}
-                  data-standup-approvals={entry.pendingApprovalsCount > 0 ? entry.pendingApprovalsCount : undefined}
-                  data-tone={entry.tone}
-                  className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${hasApproval ? " has-approval" : ""}${isCelebrated ? " is-celebrated" : ""}`}
-                  onClick={() => {
-                    if (showingSummary) setShowingSummary(false);
-                    onSelectCommodore(entry.commodoreId);
-                  }}
-                >
-                  {renderStandupRosterLabel(entry, isCleared, weatherMode)}
-                </button>
-              );
-            })}
-          </div>
-          {scrollHints.right ? (
-            <button
-              type="button"
-              className="the-world-standup-roster-scroll-btn is-right"
-              aria-label={t("theWorld.standup.rosterScrollRightAria")}
-              title={t("theWorld.standup.rosterScrollRightAria")}
-              onClick={() => handleNudgeRoster(1)}
-            >
-              <span aria-hidden="true">›</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {totalCount === 0 ? (
-        <div className="the-world-standup-empty">
-          <p className="the-world-standup-empty-text">{t("theWorld.standup.emptyDesc")}</p>
-          <button
-            type="button"
-            className="the-world-standup-primary-btn"
-            onClick={() => {
-              onClose();
-              deps.openCreateCommodore();
-            }}
-          >
-            <WorldIcon name="recruit" size={13} tone="inherit" />
-            <span>{t("theWorld.emptyWorld.cta")}</span>
-          </button>
-        </div>
-      ) : inSummaryView ? (
-        <div className="the-world-standup-finale" data-standup-summary="true">
-          <div className="the-world-standup-finale-copy">
-            <WorldIcon name={isTrulyAllClear ? "confetti" : "bell"} size={18} tone="amber" />
-            <div>
-              <strong className="the-world-standup-finale-title">
-                {isTrulyAllClear ? t("theWorld.standup.allClearTitle") : t("theWorld.standup.endSummaryTitle")}
-              </strong>
-              <div className="the-world-standup-summary-stats">
-                <span className="the-world-standup-summary-stat" data-standup-summary-checked={session.summary.checked}>
-                  {t("theWorld.standup.summaryChecked", { count: session.summary.checked })}
-                </span>
-                <span className="the-world-standup-summary-sep" aria-hidden="true">·</span>
-                <span className="the-world-standup-summary-stat is-handled" data-standup-summary-handled={session.summary.handled}>
-                  {t("theWorld.standup.summaryHandled", { count: session.summary.handled })}
-                </span>
-                <span className="the-world-standup-summary-sep" aria-hidden="true">·</span>
-                <span className="the-world-standup-summary-stat is-deferred" data-standup-summary-deferred={session.summary.deferred}>
-                  {t("theWorld.standup.summaryDeferred", { count: session.summary.deferred })}
-                </span>
-              </div>
+          <div className="twk-stand-sum" data-testid="world-standup-summary" data-standup-summary-handled={session.summary.handled} data-standup-summary-deferred={session.summary.deferred}>
+            <AdmiralAvatar state="idle" size={96} decorative />
+            <div className="twk-main">
+              <h2>{t(allCleared || entries.length === 0 ? "theWorld.standup2.stand.sumTitle" : "theWorld.standup2.stand.sumTitleOpen")}</h2>
+              <p className="twk-sub">{t(decisions.length > 0 || session.summary.deferred > 0 ? "theWorld.standup2.stand.sumLater" : "theWorld.standup2.stand.sumAll")}</p>
+              <dl>
+                <div><dd>{session.summary.handled}</dd><dt className="twk-sub">{t("theWorld.standup2.stand.sumHandled")}</dt></div>
+                <div><dd>{session.summary.deferred}</dd><dt className="twk-sub">{t("theWorld.standup2.stand.sumDeferred")}</dt></div>
+                <div><dd>{rest.length}</dd><dt className="twk-sub">{t("theWorld.standup2.stand.sumFine")}</dt></div>
+              </dl>
             </div>
           </div>
-          <div className="the-world-standup-finale-actions">
-            {!isTrulyAllClear ? (
-              <button
-                type="button"
-                className="the-world-standup-secondary-btn"
-                onClick={() => setShowingSummary(false)}
-              >
-                {t("theWorld.standup.continueStandupBtn")}
-              </button>
-            ) : null}
-            {allCleared && filterMode === "agenda" && totalCommodoreCount > totalCount ? (
-              <button
-                type="button"
-                className="the-world-standup-secondary-btn"
+          <footer className="twk-stand-foot">
+            {entries.length > 0 ? (
+              <KitButton
+                data-testid="world-standup-again"
                 onClick={() => {
-                  setShowingSummary(false);
-                  onChangeFilter("all");
+                  const waiting = entries.find((entry) => !clearedIds.has(entry.commodoreId));
+                  if (waiting) select(waiting.commodoreId);
+                  else {
+                    onResetCleared();
+                    setView("one");
+                  }
                 }}
               >
-                {t("theWorld.standup.viewAllBtn", { count: totalCommodoreCount })}
-              </button>
+                {t(allCleared ? "theWorld.standup2.stand.again" : "theWorld.standup2.stand.resume")}
+              </KitButton>
             ) : null}
-            {isTrulyAllClear ? (
-              <button
-                type="button"
-                className="the-world-standup-secondary-btn"
-                onClick={() => {
-                  session.reset();
-                  setReopenedKeys(new Set());
-                  setShowingSummary(false);
-                  onResetCleared();
-                }}
-              >
-                {t("theWorld.standup.reviewAgainBtn")}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="the-world-standup-primary-btn"
-              onClick={onClose}
-            >
-              {t("theWorld.standup.returnPlazaBtn")}
-            </button>
-          </div>
-        </div>
-      ) : focused ? (
-        <>
-          <div className="the-world-standup-stage-head-bar">
-            <div className="the-world-standup-stage-head">
-              <div className="the-world-standup-actor-meta">
-                <span
-                  className={`the-world-standup-status-pill is-${focused.status}${focusedApprovalOnly ? " is-approval" : ""}${focusedCleared ? " is-cleared" : ""}`}
-                >
-                  {focusedCleared ? t("theWorld.standup.clearedBadge") : focused.statusLabel}
-                </span>
-                {focusedAgendaChips.length > 1 ? (
-                  <div
-                    className="the-world-standup-agenda-bar"
-                    role="group"
-                    aria-label={t("theWorld.standup.agendaSummaryAria")}
-                  >
-                    {focusedAgendaChips.map((chip, index) => (
-                      <Fragment key={chip.key}>
-                        {index > 0 ? (
-                          <span className="the-world-standup-agenda-sep" aria-hidden="true">·</span>
-                        ) : null}
-                        <button
-                          type="button"
-                          className={chip.className}
-                          data-standup-agenda-chip={chip.key}
-                          onClick={() => scrollToStageTarget(chip.key)}
-                        >
-                          <WorldIcon name={chip.icon} size={11} tone={chip.iconTone} />
-                          <span>{chip.label}</span>
-                        </button>
-                      </Fragment>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <div className="the-world-standup-stage-actions">
-                <button
-                  type="button"
-                  className={`the-world-standup-secondary-btn${activityExpanded ? " is-active" : ""}`}
-                  data-standup-activity-toggle="true"
-                  aria-expanded={activityExpanded}
-                  onClick={() => setActivityExpanded((prev) => !prev)}
-                >
-                  <span>
-                    {focusedActivity.length > 0
-                      ? t("theWorld.standup.activityToggleCount", { count: focusedActivity.length })
-                      : t("theWorld.standup.activityToggle")}
-                  </span>
-                  <span aria-hidden="true">{activityExpanded ? "▴" : "▾"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="the-world-standup-secondary-btn"
-                  onClick={() => onOpenChat(focused.actorId)}
-                >
-                  <WorldIcon name="chat" size={12} tone="cerulean" />
-                  <span>{t("theWorld.standup.openChatBtn")}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className={`the-world-standup-stage-wrap${stageOverflow.hasMoreBelow ? " has-overflow-below" : ""}`}>
-            <div ref={stageRef} className="the-world-standup-stage">
-              {activityExpanded ? (
-                <div
-                  ref={activityPanelRef}
-                  className="the-world-standup-activity-panel"
-                  data-standup-activity-list="true"
-                >
-                  {focusedActivity.length > 0 ? (
-                    <ul className="the-world-standup-activity-items">
-                      {focusedActivity.map((line, index) => (
-                        <li key={index} className="the-world-standup-activity-item">
-                          {line}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="the-world-standup-activity-empty">{t("theWorld.standup.activityEmpty")}</p>
-                  )}
-                </div>
-              ) : null}
-
-              {hasReportFields && focusedReport ? (
-                <section
-                  className="the-world-standup-report"
-                  data-standup-report="filled"
-                  aria-label={t("theWorld.standup.reportAria")}
-                >
-                  <dl className="the-world-standup-report-list">
-                    {focusedReport.goal ? (
-                      <div className="the-world-standup-report-row">
-                        <dt>{t("theWorld.standup.reportGoalLabel")}</dt>
-                        <dd title={focusedReport.goal}>{focusedReport.goal}</dd>
-                      </div>
-                    ) : null}
-                    {focusedReport.progress ? (
-                      <div className="the-world-standup-report-row">
-                        <dt>{t("theWorld.standup.reportProgressLabel")}</dt>
-                        <dd title={focusedReport.progress}>{focusedReport.progress}</dd>
-                      </div>
-                    ) : null}
-                    {focusedReport.blocker ? (
-                      <div className="the-world-standup-report-row is-blocker">
-                        <dt>{t("theWorld.standup.reportBlockerLabel")}</dt>
-                        <dd title={focusedReport.blocker}>{focusedReport.blocker}</dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                </section>
-              ) : focusedPendingTotal === 0 && effectiveUnassignedApprovals.length === 0 ? (
-                <div className="the-world-standup-report is-empty" data-standup-report="empty">
-                  <p className="the-world-standup-report-empty">{t("theWorld.standup.reportEmpty")}</p>
-                </div>
-              ) : null}
-
-              {focused.pendingApprovals.length > 0 ? (
-                <div
-                  ref={approvalsSlotRef}
-                  className="the-world-standup-approvals-slot"
-                  data-testid="world-standup-approvals"
-                >
-                  {focused.pendingApprovals.map(renderApprovalEntry)}
-                </div>
-              ) : null}
-
-              {focusedAskIds.length > 0 ? (
-                <div ref={asksSlotRef} className="the-world-standup-asks-slot">
-                  {focusedAskIds.map((askId) => {
-                    const key = `ask:${askId}`;
-                    const deferred = session.isDeferred(key);
-                    const collapsed = deferred && !reopenedKeys.has(key);
-                    const askObj = focusedAskLookup?.get(askId);
-                    const askPreview =
-                      (askObj?.questions[0]?.text ?? askObj?.reason ?? "").trim()
-                      || t("theWorld.standup.askItemFallback");
-                    if (collapsed) {
-                      return renderDeferredRow({
-                        itemKey: askId,
-                        deferKey: key,
-                        label: askPreview,
-                        onAnswer: () => handleReopenItem(key),
-                        tag: "div",
-                      });
-                    }
-                    return (
-                      <div
-                        key={askId}
-                        className={`the-world-standup-ask-item${deferred ? " is-reopened" : ""}`}
-                        data-standup-ask-id={askId}
-                      >
-                        <button
-                          type="button"
-                          className="the-world-standup-defer-btn is-ask-corner"
-                          data-standup-defer-key={key}
-                          onClick={() => handleDeferItem(key)}
-                        >
-                          {t("theWorld.standup.deferBtn")}
-                        </button>
-                        {deps.renderCommodoreAsks(focused.commodoreId, askId, handleAskAnswered)}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              {focused.reviewObjectives.length > 0 ? (
-                <ul ref={reviewsSlotRef} className="the-world-standup-reviews">
-                  {focused.reviewObjectives.map((obj) => {
-                    const key = `review:${obj.objectiveId}`;
-                    const deferred = session.isDeferred(key);
-                    const collapsed = deferred && !reopenedKeys.has(key);
-                    if (collapsed) {
-                      return renderDeferredRow({
-                        itemKey: obj.objectiveId,
-                        deferKey: key,
-                        label: obj.title,
-                        onAnswer: () => {
-                          handleReopenItem(key);
-                          onOpenObjective(focused.commodoreId, obj.objectiveId);
-                        },
-                        tag: "li",
-                      });
-                    }
-                    return (
-                      <li key={obj.objectiveId} className="the-world-standup-review-row">
-                        <div className="the-world-standup-review-copy">
-                          <WorldIcon name="scroll" size={12} tone="amber" />
-                          <span className="the-world-standup-review-title" title={obj.title}><SwarmGlyph mode={obj.executionMode} />{obj.title}</span>
-                          {obj.progressTotal > 0 ? (
-                            <span className="the-world-standup-review-progress">
-                              {obj.progressDone}/{obj.progressTotal}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="the-world-standup-review-actions">
-                          <button
-                            type="button"
-                            className="the-world-standup-defer-btn"
-                            data-standup-defer-key={key}
-                            onClick={() => handleDeferItem(key)}
-                          >
-                            {t("theWorld.standup.deferBtn")}
-                          </button>
-                          <button
-                            type="button"
-                            className="the-world-standup-link-btn"
-                            data-standup-answer-key={key}
-                            onClick={() => onOpenObjective(focused.commodoreId, obj.objectiveId)}
-                          >
-                            {t("theWorld.standup.answerBtn")}
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-
-              {effectiveUnassignedApprovals.length > 0 ? (
-                <div
-                  className="the-world-standup-approvals-slot"
-                  data-testid="world-standup-unassigned-approvals"
-                >
-                  <div className="the-world-standup-unassigned-heading">
-                    {t("theWorld.standup.unassignedApprovalsHeading")}
-                  </div>
-                  {effectiveUnassignedApprovals.map(renderApprovalEntry)}
-                </div>
-              ) : null}
-            </div>
-
-            {stageOverflow.hasMoreBelow ? (
-              <div className="the-world-standup-scroll-fade">
-                <button
-                  type="button"
-                  className="the-world-standup-scroll-hint"
-                  data-standup-scroll-hint={
-                    stageOverflow.asksBelowFold && focused.openAsksCount > 0
-                      ? "asks"
-                      : stageOverflow.reviewsBelowFold && focused.reviewObjectives.length > 0
-                        ? "reviews"
-                        : "more"
-                  }
-                  onClick={() =>
-                    scrollToStageTarget(
-                      stageOverflow.asksBelowFold && focused.openAsksCount > 0
-                        ? "asks"
-                        : stageOverflow.reviewsBelowFold && focused.reviewObjectives.length > 0
-                          ? "reviews"
-                          : "more",
-                    )
-                  }
-                >
-                  {stageOverflow.asksBelowFold && focused.openAsksCount > 0
-                    ? t("theWorld.standup.scrollHintAsks", { count: focused.openAsksCount })
-                    : stageOverflow.reviewsBelowFold && focused.reviewObjectives.length > 0
-                      ? t("theWorld.standup.scrollHintReviews", { count: focused.reviewObjectives.length })
-                      : t("theWorld.standup.scrollHintMore")}
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          <footer className="the-world-standup-footer">
-            <span className="the-world-standup-order-hint">
-              {focusedIndex + 1} / {totalCount}
-            </span>
-            <div className="the-world-standup-footer-actions">
-              {!focusedCleared && focusedPendingTotal > 0 ? (
-                <span
-                  className="the-world-standup-remaining-hint"
-                  data-standup-pending-count={focusedPendingTotal}
-                >
-                  {t("theWorld.standup.pendingRemainHint", {
-                    count: focusedPendingTotal,
-                  })}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                className="the-world-standup-primary-btn"
-                onClick={() => {
-                  if (allCleared) {
-                    setShowingSummary(true);
-                    return;
-                  }
-                  onCheckOffCommodore(focused.commodoreId);
-                }}
-              >
-                <WorldIcon name="cheer" size={13} tone="inherit" />
-                <span>
-                  {allCleared
-                    ? t("theWorld.standup.finishBtn")
-                    : focusedCleared
-                      ? t("theWorld.standup.nextBtn")
-                      : remainingAfterCurrent === 0
-                        ? t("theWorld.standup.finishBtn")
-                        : t("theWorld.standup.checkOffNextBtn")}
-                </span>
-              </button>
-            </div>
+            <span className="twk-sp" />
+            <KitButton ref={primaryRef} tone="pri" size="lg" keyHint="Enter" onClick={onClose}>{t("theWorld.standup2.stand.close")}</KitButton>
           </footer>
         </>
-      ) : null}
+      ) : view === "rest" ? (
+        <>
+          <div className="twk-scroll twk-stand-rest">
+            <h3>{entries.length > 0 ? t("theWorld.standup2.stand.restTitle", { count: rest.length }) : t("theWorld.standup2.stand.restTitleAll")}</h3>
+            {rest.filter((entry) => !isResting(entry)).map((entry) => (
+              <div key={entry.commodoreId} className="twk-row">
+                <button type="button" className="twk-row-hit" onClick={() => select(entry.commodoreId)}>
+                  <StandupFace entry={entry} size={28} />
+                  <b className="twk-one">{entry.name}</b>
+                  <span className="twk-main twk-one">{entry.report.blocker ?? entry.report.goal ?? entry.report.progress ?? entry.summaryLine}</span>
+                </button>
+                {entry.status === "running" ? <KitStatus kind="work">{t("theWorld.standup2.stand.working")}</KitStatus>
+                  : entry.status === "error" ? <KitStatus kind="err">{entry.statusLabel}</KitStatus> : null}
+                <span className="twk-acts">
+                  <KitButton size="sm" onClick={() => onOpenChat(entry.actorId)}>{t("theWorld.standup2.chat")}</KitButton>
+                </span>
+              </div>
+            ))}
+            {rest.some(isResting) ? (
+              <div className="twk-stand-resting">
+                {rest.filter(isResting).map((entry) => (
+                  <button key={entry.commodoreId} type="button" className="twk-btn is-sm" onClick={() => select(entry.commodoreId)}>
+                    <StandupFace entry={entry} size={22} />
+                    {entry.name}
+                  </button>
+                ))}
+                <span className="twk-sub">{t("theWorld.standup2.stand.resting")}</span>
+              </div>
+            ) : null}
+          </div>
+          <footer className="twk-stand-foot">
+            <span className="twk-sp" />
+            <KitButton ref={primaryRef} tone="pri" size="lg" keyHint="Enter" onClick={entries.length > 0 && !allCleared ? () => select((entries.find((entry) => !clearedIds.has(entry.commodoreId)) ?? entries[0]!).commodoreId) : entries.length > 0 ? finish : onClose}>
+              {t(entries.length > 0 && !allCleared ? "theWorld.standup2.stand.resume" : "theWorld.standup2.stand.finish")}
+            </KitButton>
+          </footer>
+        </>
+      ) : (
+        <>
+          <div className="twk-scroll twk-stand-body">
+            <div className="twk-stand-who">
+              {person ? <StandupFace entry={person} size={88} /> : <span className="twk-badge"><WorldIcon name="shield" size={20} /></span>}
+              <div className="twk-main">
+                <h2>{person ? person.name : t("theWorld.standup2.stand.other")}</h2>
+                {person ? (
+                  <p className="twk-stand-facts">
+                    {person.report.goal ? <span>{person.report.goal}</span> : null}
+                    {person.report.progress ? <span className="twk-sub">{person.report.progress}</span> : null}
+                    {remaining > 1 ? <KitStatus kind="ask">{t("theWorld.standup2.stand.left", { count: remaining })}</KitStatus> : null}
+                  </p>
+                ) : null}
+                {person?.report.blocker ? <KitStatus kind="err">{person.report.blocker}</KitStatus> : null}
+                {person && logOpen ? (
+                  person.report.activity.length > 0
+                    ? <ul className="twk-stand-log twk-sub">{person.report.activity.map((line, index) => <li key={index}>{line}</li>)}</ul>
+                    : <p className="twk-sub">{t("theWorld.standup2.stand.logEmpty")}</p>
+                ) : null}
+              </div>
+            </div>
+            {item ? (
+              <div
+                data-standup-item={item.key}
+                onClickCapture={(event) => {
+                  if (item.kind === "review" && event.target instanceof Element && event.target.closest(".group-card-send:not(.is-quiet)")) touchedReviewRef.current = item.key;
+                }}
+              >
+                <DecisionCard itemKey={item.key}>{item.node}</DecisionCard>
+              </div>
+            ) : (
+              <p className="twk-det twk-stand-clear">
+                <WorldIcon name="check" size={18} />
+                <b>{t(person && queueIds.has(person.commodoreId) && person.status !== "error" ? "theWorld.standup2.stand.answered" : "theWorld.standup2.stand.nothing")}</b>
+              </p>
+            )}
+          </div>
+          <footer className="twk-stand-foot">
+            {person ? <KitButton icon="chat" onClick={() => onOpenChat(person.actorId)}>{t("theWorld.standup2.chat")}</KitButton> : null}
+            {person ? (
+              <KitButton icon="clock" on={logOpen} aria-expanded={logOpen} data-standup-activity-toggle="true" onClick={() => setLogOpen((prev) => !prev)}>
+                {t("theWorld.standup2.stand.log")}
+              </KitButton>
+            ) : null}
+            {item ? <KitButton data-standup-defer-key={item.key} onClick={later}>{t("theWorld.standup2.later")}</KitButton> : null}
+            <span className="twk-sp" />
+            {item ? null : (
+              <KitButton ref={primaryRef} tone="pri" size="lg" keyHint="Enter" data-testid="world-standup-next" onClick={goNext}>
+                {t(isLast ? "theWorld.standup2.stand.finish" : "theWorld.standup2.stand.next")}
+              </KitButton>
+            )}
+          </footer>
         </>
       )}
     </section>

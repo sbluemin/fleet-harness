@@ -17,6 +17,7 @@ import type {
   WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
+  WorldPersonDecision,
   WorldQuestBoardData,
   WorldQuestBoardTab,
   WorldRoutineTranscriptSignal,
@@ -164,6 +165,11 @@ export interface TheWorldBridgeDeps {
   readonly toggleApprovals?: (() => void) | undefined;
   readonly isApprovalsOpen?: (() => boolean) | undefined;
   readonly subscribeApprovalsOpen?: ((listener: () => void) => () => void) | undefined;
+  /** 월드가 앞에 있는 동안 왼쪽 목록의 「결정」이 월드의 서랍을 여닫게 한다. 되돌리는 함수를 준다. */
+  readonly hostApprovals?: (() => () => void) | undefined;
+  readonly usePersonDecisions?: (() => readonly WorldPersonDecision[]) | undefined;
+  /** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」(`person`)과 제독 지휘실(`admiral`)이 쓰는 부품 그대로다. */
+  readonly renderDecision?: ((source: "person" | "admiral", key: string) => ReactNode) | undefined;
   /** 세션별 실시간 작업 여부·계열(`step`)과 정규화·마스킹 1줄 도구 요약(`detail`) 조회·구독. */
   readonly getSessionWorkStep?: ((sessionId: string) => {
     readonly working: boolean;
@@ -197,10 +203,8 @@ export interface TheWorldBridgeDeps {
   readonly useWorldTaskforceLive?: ((taskforceId: string | null) => WorldTaskforceLiveSnapshot | null) | undefined;
   readonly renderTaskforceConversation?: ((props: {
     readonly taskforceId: string;
-    readonly onOpenCommodore: (commodoreId: string) => void;
     readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   }) => ReactNode) | undefined;
-  readonly deleteTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openCreateTaskforce?: ((options?: {
     readonly preselectedMembers?: readonly string[] | undefined;
@@ -315,6 +319,8 @@ export interface TheWorldBridgeDeps {
   readonly hasCommodoreChatDraft?: ((commodoreId: string) => boolean) | undefined;
   /** 사령관 대화 입력창 초안 변경을 구독한다. */
   readonly subscribeCommodoreChatDraft?: ((commodoreId: string, listener: () => void) => () => void) | undefined;
+  /** 대화 서랍의 틀. 콘솔 대화와 같은 머리·도구·닫기 자리를 그리고 `children`에 본문을 둔다. */
+  readonly renderConversationFrame: (props: WorldConversationFrameProps) => ReactNode;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
     readonly inspectedObjectiveId?: string | null | undefined;
@@ -335,32 +341,9 @@ export interface TheWorldBridgeDeps {
   ) => ReactNode;
   /** 단일 제독(`playerRig` = 제독) 실시간 상태·위임·질문(`openAsks`) 구독. */
   readonly useWorldAdmiralLive?: (() => WorldAdmiralLiveState) | undefined;
-  /** 좌측 `WorldPanelModal` 제독 지휘실 본문 및 내부 `활동` 토글 슬라이드(`ContextRailHost` 재사용) 렌더. */
-  readonly renderAdmiralConversation?: ((props: {
-    readonly activityOpen: boolean;
-    readonly onToggleActivity: () => void;
-    readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
-    readonly onCloseActivity: () => void;
-    readonly onOpenCommodore: (
-      commodoreId: string,
-      options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
-    ) => void;
-    readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
-    readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
-    readonly onClose: () => void;
-  }) => ReactNode) | undefined;
+  readonly renderAdmiralConversation?: (() => ReactNode) | undefined;
   /** `WorldChatLog` 등 비드로어 표면에서 제독에게 즉시 지시 전송. */
   readonly sendMessageToAdmiral?: ((text: string) => Promise<WorldMessageResult>) | undefined;
-  /** `WorldApprovalCard`·질문 도크 등에서 제독 위임 질문(`openAsks`) 원클릭 응답. */
-  readonly answerAdmiralDelegatedAsk?: ((
-    delegationId: string,
-    askId: string,
-    answer: {
-      readonly selected?: readonly string[] | undefined;
-      readonly text?: string | undefined;
-      readonly custom?: string | undefined;
-    },
-  ) => Promise<WorldMessageResult>) | undefined;
   /** 제독 지휘실 질문 도크의 특정 위임 질문(`delegationId`/`askId`)으로 초점 이동. */
   readonly focusAdmiralDelegatedAsk?: ((delegationId: string, askId: string) => void) | undefined;
   /** 완료 상태 제독 확인 처리(`POST /api/v1/admiral/acknowledge`). */
@@ -379,6 +362,38 @@ export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {
   readonly loadBridge: () => Promise<TheWorldBridgeDeps>;
   /** 월드 파일을 받아 두는 콘솔. 앞에 있는 머신이 아니라 이 컴퓨터의 콘솔이다. */
   readonly getAssetHost?: () => WorldAssetHost | null;
+}
+
+/** 대화 서랍이 지금 마주한 상대. */
+export type WorldConversationPartner =
+  | { readonly kind: "admiral" }
+  | { readonly kind: "commodore" | "taskforce" | "objective"; readonly id: string };
+
+export interface WorldConversationFrameProps {
+  readonly partner: WorldConversationPartner;
+  readonly language: ConsoleLocale;
+  /** 머리 왼쪽의 단추들. */
+  readonly tools: ReactNode;
+  /** 머리 오른쪽의 닫기. */
+  readonly close: ReactNode;
+  /** 이 대화를 연 화면. 없으면 제독에게 돌아간다. */
+  readonly origin: { readonly label: string; readonly icon: ReactNode; readonly onBack: () => void } | null;
+  /** 작전·목표·활동을 펼친 옆 패널. */
+  readonly panelOpen: boolean;
+  readonly onPanelOpen: (open: boolean) => void;
+  /** 머리에서 상대를 바꾼다. */
+  readonly onPickAdmiral: () => void;
+  readonly onPickCommodore: (commodoreId: string) => void;
+  readonly onPickTaskforce: (taskforceId: string) => void;
+  /** 대화 속 이름, 질문, 목표에서 연다. 연 곳으로 돌아올 수 있다. */
+  readonly onOpenCommodore: (
+    commodoreId: string,
+    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+  ) => void;
+  readonly onOpenTaskforce: (taskforceId: string) => void;
+  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
 }
 
 export type TheWorldClientDeps = TheWorldCoreDeps & TheWorldBridgeDeps;

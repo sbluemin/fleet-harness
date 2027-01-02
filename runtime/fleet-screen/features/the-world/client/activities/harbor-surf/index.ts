@@ -38,7 +38,6 @@ function start(tier: SurfTier, ctx: WorldActivityActionContext): boolean {
   let reported = false;
   const ride: WorldRideHandle = {
     id: HARBOR_SURF_RIDE_ID,
-    bannerLabel: SURF_COPY.controls,
     step(input) {
       events.length = 0;
       // 시작할 때 누르고 있던 Space로는 뛰지 않는다.

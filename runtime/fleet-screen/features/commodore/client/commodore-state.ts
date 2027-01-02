@@ -1,4 +1,4 @@
-import type { CommodoreClientDeps, CommodoreMobileActions, CommodoreMobileSessions, CommodoreTasksList } from "./deps.js";
+import type { CommodoreClientDeps, CommodoreMobileActions, CommodoreMobileSessions } from "./deps.js";
 import { useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 import { createAskDraft, type AskDraft } from "./ask-draft.js";
@@ -883,11 +883,6 @@ export function commodoreMessageContent(commodoreId: string, server: ServerStore
 /** 사령관의 질문 카드 — 지휘관·구성원 그룹 대화의 결정 카드와 같은 컴포넌트(호스트 `ctx.chat.DecisionCard`). 설치 전이면 null. */
 export function commodoreDecisionCardRenderer(): ComponentType<AgentDecisionCardProps> | null {
   return installed?.chat.DecisionCard ?? null;
-}
-
-/** 작업 탭 「목표」 섹션의 목록 렌더러(조립 `tasksList`). 없으면 목표 섹션이 서지 않는다. */
-export function commodoreTasksList(): CommodoreTasksList | null {
-  return installed?.tasksList ?? null;
 }
 
 /** 폰 「지휘관 세션」 탭의 본문과 확인 필요 수(호스트 `mobileSessions`). */

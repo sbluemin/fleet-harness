@@ -616,6 +616,9 @@
   --world-day-kit-halo: rgba(255, 255, 255, 0.9);
   --world-day-kit-veil: rgba(226, 238, 255, 0.34);
   --world-day-kit-window: rgba(249, 252, 255, 0.93);
+  /* 대화 서랍의 말풍선과 입력창. 유리 위에 불투명하게 선다. */
+  --world-day-kit-bubble-face: rgb(255 255 255);
+  --world-day-kit-composer-face: rgb(255 255 255);
   --world-sunset-kit-ink: #fff6ef;
   --world-sunset-kit-ink2: #f2d9d4;
   --world-sunset-kit-ink3: #d2b0b6;
@@ -647,6 +650,9 @@
   --world-sunset-kit-halo: rgba(60, 14, 48, 0.9);
   --world-sunset-kit-veil: rgba(74, 24, 66, 0.26);
   --world-sunset-kit-window: rgba(67, 35, 64, 0.93);
+  /* 대화 서랍의 말풍선과 입력창. 유리 위에 불투명하게 선다. */
+  --world-sunset-kit-bubble-face: #6d3763;
+  --world-sunset-kit-composer-face: #5c2c55;
   --world-night-kit-ink: #eef3ff;
   --world-night-kit-ink2: #b9c6ea;
   --world-night-kit-ink3: #8796c4;
@@ -678,6 +684,27 @@
   --world-night-kit-halo: rgba(4, 10, 40, 0.95);
   --world-night-kit-veil: rgba(8, 14, 48, 0.34);
   --world-night-kit-window: rgba(23, 32, 82, 0.92);
+  /* 대화 서랍의 말풍선과 입력창. 유리 위에 불투명하게 선다. */
+  --world-night-kit-bubble-face: #2b3a7c;
+  --world-night-kit-composer-face: #263370;
+  /* 놀이 책의 「오늘의 출항」 카드. 위아래 두 색의 밝기와 채도이고 색상 각은 놀이마다 정한다. 흰 글자가 아래쪽에 앉는다. */
+  --world-voyage-card-l1: 76%;
+  --world-voyage-card-c1: 0.125;
+  --world-voyage-card-l2: 50%;
+  --world-voyage-card-c2: 0.155;
+
+  /* 더 월드에 드나드는 화면의 하늘(`portal-entry.css`). 월드 본체보다 먼저 뜨므로 `world-kit.css` 없이 쓴다. */
+  --world-day-entry-sky: linear-gradient(#4f8df7, #a9d2ff 70%, #e6f4ff);
+  --world-day-entry-ink: #0f2350;
+  --world-day-entry-cloud: rgba(255, 255, 255, 0.75);
+  --world-sunset-entry-sky: linear-gradient(#6b3f8f, #e2739a 55%, #ffc38f);
+  --world-sunset-entry-ink: rgb(255 255 255);
+  --world-sunset-entry-cloud: rgba(255, 224, 196, 0.55);
+  --world-night-entry-sky: linear-gradient(#0c1440, #2a3c86 65%, #5a6fc0);
+  --world-night-entry-ink: rgb(255 255 255);
+  --world-entry-star: #e8efff;
+  --world-entry-rain: rgba(104, 128, 158, 0.55);
+  --world-entry-snow: rgba(226, 238, 250, 0.3);
 
   /* `--twk-*`는 지금 시간대의 값이다. 여기 밤 값은 `world-kit.css`가 시간대를 고르기 전의 기본이다. */
   --twk-ink: var(--world-night-kit-ink);

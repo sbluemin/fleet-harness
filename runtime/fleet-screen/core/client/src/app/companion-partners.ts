@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 
 import { commodoreReads } from "../../../../features/commodore/client/commodore-reads.js";
@@ -166,4 +166,22 @@ export function useAfterComposition(host: HTMLElement | null): (run: () => void)
     };
   }, [gate, host]);
   return gate.after;
+}
+
+/** 목록에서 고른 Enter가 떼어지기 전에 새 상대의 입력칸으로 흘러가 쓰던 글을 보내지 않게 한다. */
+export function useHeldEnter(): { readonly hold: (byKey: boolean) => void; readonly onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => void } {
+  const held = useRef(false);
+  useEffect(() => {
+    const release = (event: globalThis.KeyboardEvent): void => { if (event.key === "Enter") held.current = false; };
+    window.addEventListener("keyup", release, true);
+    return () => window.removeEventListener("keyup", release, true);
+  }, []);
+  return useMemo(() => ({
+    hold: (byKey: boolean): void => { held.current = byKey; },
+    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>): void => {
+      if (event.key !== "Enter" || !(held.current && event.repeat)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  }), []);
 }

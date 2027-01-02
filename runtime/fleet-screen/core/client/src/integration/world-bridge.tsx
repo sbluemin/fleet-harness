@@ -9,42 +9,28 @@ import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import {
   homeOfCommodore, homeOfObjective, MachineStage, readFleetCommodores, readFleetObjectiveRecords, reachableMachines,
-  subscribeEveryMachine, subscribeFleetCommodores, subscribeWorldMachines, worldMachines,
+  subscribeEveryMachine, subscribeFleetCommodores, subscribeWorldMachines, taskforceHome, worldMachines,
 } from "./world-fleet.js";
+import { useWorldDirectAsks, WorldConversationFrame, WorldConversationMain } from "./world-conversation.js";
 import type { ObjectiveRecord } from "./types.js";
 
-import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
-import {
-  AdmiralNavigationContext,
-  type AdmiralNavigationOverrides,
-} from "../../../../features/admiral/client/admiral-nav-context.js";
+import { AdmiralAskForm, admiralAskDraft, collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
-  answerAdmiralAsk,
   focusAdmiralAsk,
   loadAdmiralState,
   openAdmiralConversation,
-  openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
-import { actionFailureWord } from "../../../../features/commodore/client/commodore-chat.js";
-import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { CliFailureCard } from "../../../../features/commodore/client/commodore-cli-status.js";
 import {
-  CommodoreContextRailNavigationContext,
-  type CommodoreContextRailNavigation,
-} from "../../../../features/commodore/client/commodore-context-rail.js";
-import { ShareStackHost } from "../../../../foundation/share-card/index.js";
-import {
-  CommodoreBrowserReturnStrip,
-  CommodoreBrowserTabPreviews,
-  CommodoreComputerScreenShare,
   COMMODORE_SURFACE_ID,
+  CommodoreConversationBody,
   clearCommodoreAskFocus,
   isCommodoreConversationActive,
   openCommodoreConversation,
@@ -59,20 +45,13 @@ import type { AgentConversationProps } from "../../../../features/execution/shar
 import { readCommodoreList, serverOfCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import {
-  CommodoreDescription,
   fillCommodoreComposerDraft,
   hasCommodoreComposerDraft,
   subscribeCommodoreComposerDraft,
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import {
-  requestCommodoreMapEdit,
-  setCommodoreMapMode,
-  useCommodoreMapEditRequest,
-  useCommodoreMapMode,
-} from "../../../../features/commodore/client/commodore-map/map-mode.js";
-import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/commodore/client/commodore-map/map-panel.js";
-import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
-import {
+  askObjectiveTitle,
   commodoreLanguage,
   consolidateCommodoreMemory,
   loadCommodore,
@@ -89,7 +68,6 @@ import {
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import {
   readObjectivePanelState,
   subscribeObjectivePanel,
@@ -115,6 +93,8 @@ import { fillGroupComposerDraft, GroupComposer } from "../../../../features/exec
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalBrowserHandoffCard, ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
+import { ApprovalDecisionCard } from "../../../../features/execution/client/approval/decision-card.js";
+import { usePersonDecisions } from "../../../../features/execution/client/approval/decisions.js";
 import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
 import {
   answerApproval,
@@ -122,9 +102,7 @@ import {
   approvalOpen,
   approvalTick,
   closeApprovalList,
-  openApprovalList,
   subscribeApprovals,
-  toggleApprovalList,
 } from "../../../../features/execution/client/approval/store.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "./store.js";
 import type { ConversationSpeaker } from "../../../../features/execution/shared/conversation/types.js";
@@ -147,6 +125,7 @@ import {
   objectivesApi,
   post,
   readAllObjectives,
+  readBoard,
   subscribeFinishedObjectivesStore,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
@@ -156,6 +135,7 @@ import { openObjectiveDetail } from "../../../../features/objectives/client/unif
 import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
 import type {
   WorldClusterSource,
+  WorldConversationFrameProps,
   WorldConversationInitialIntent,
   WorldObjectiveLiveSummary,
   WorldOpenCommodoreInboxRequest,
@@ -171,6 +151,7 @@ import {
   WorldAdmiralDelegatedAskSummary,
   WorldAdmiralDelegationBeamSignal,
   WorldAdmiralLiveState,
+  WorldPersonDecision,
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
@@ -204,9 +185,8 @@ import { useFleetFeed } from "../../../../features/fleet-feed/client/feed-source
 import {
   openTaskforce,
   requestTaskforceCreate,
-  requestTaskforceDelete,
   TASKFORCE_SURFACE_ID,
-  TaskforceBody,
+  TaskforceSurfaceBody,
 } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { canJoinRoomOn, readRoomCommodores, taskforceCreateServer } from "../../../../features/commodore/client/taskforce/room-members.js";
 import {
@@ -223,9 +203,7 @@ import {
   openCommandBoard,
 } from "../../../../features/flow/client/command-board-store.js";
 import { closeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
-import { ContextRailHost } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
-import { contextRailExtraFlyoutId, revealContextExtra, setContextFlyout } from "../../../../features/workbench/client/conversation/context-rail/store.js";
-import { ConversationDockHost } from "../../../../features/workbench/client/conversation/conversation-dock-height.js";
+import { revealContextExtra, setContextFlyout } from "../../../../features/workbench/client/conversation/context-rail/store.js";
 import { resolveTheaterInboxAddress } from "../../../../features/commodore/client/theaters/theater-contributions.js";
 import {
   clearTheaterInboxReturnCallback,
@@ -465,39 +443,8 @@ function WorldCommodoreAsksView({
   );
 }
 
-function WorldRealChatHost({
-  role,
-  railScope,
-  railNav,
-  children,
-}: {
-  readonly role: string;
-  readonly railScope: ContextRailScope;
-  readonly railNav?: CommodoreContextRailNavigation | undefined;
-  readonly children: ReactNode;
-}) {
-  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
-
-  const content = (
-    <ContextRailHost scope={railScope}>
-      {children}
-    </ContextRailHost>
-  );
-  return (
-    <div
-      ref={setHostEl}
-      className="the-world-real-chat-host"
-      data-role={role}
-    >
-      <ConversationDockHost.Provider value={hostEl}>
-        {railNav ? (
-          <CommodoreContextRailNavigationContext.Provider value={railNav}>
-            {content}
-          </CommodoreContextRailNavigationContext.Provider>
-        ) : content}
-      </ConversationDockHost.Provider>
-    </div>
-  );
+export function renderConversationFrame(props: WorldConversationFrameProps): ReactNode {
+  return <WorldConversationFrame {...props} />;
 }
 
 function WorldCommodoreConversationHost({
@@ -514,145 +461,45 @@ function WorldCommodoreConversationHost({
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
-  const ct = getCommodoreT(locale);
-  const { view } = useCommodore(commodoreId);
-  const failureScopeKey = `${commodoreId}\0${initialIntent ?? ""}`;
-  const [failureState, setFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
-    key: failureScopeKey,
-    message: null,
-  });
-  const [mapFailureState, setMapFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
-    key: failureScopeKey,
-    message: null,
-  });
-  const failure = failureState.key === failureScopeKey ? failureState.message : null;
-  const mapFailure = mapFailureState.key === failureScopeKey ? mapFailureState.message : null;
-  const setFailure = useCallback(
-    (next: string | null) => setFailureState({ key: failureScopeKey, message: next }),
-    [failureScopeKey],
-  );
-  const setMapFailure = useCallback(
-    (next: string | null) => setMapFailureState({ key: failureScopeKey, message: next }),
-    [failureScopeKey],
-  );
-
-  const mapMode = useCommodoreMapMode(commodoreId);
-  const editRequest = useCommodoreMapEditRequest(commodoreId);
   const requestedAsk = useCommodoreAskFocus(commodoreId, "world");
 
   // 떠나는 화면은 페이드가 끝날 때까지 남으므로, 공용 상태는 떠나는 순간 새 화면에 넘긴다.
   const leaving = usePanelFadeLeaving() === true;
   useEffect(() => {
     if (leaving) return;
-    ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
-    if (initialIntent === "goals") {
-      setContextFlyout(contextRailExtraFlyoutId("goals"));
-    } else {
-      setContextFlyout(null);
-    }
+    setContextFlyout(null);
     return () => {
       setContextFlyout(null);
     };
   }, [commodoreId, initialIntent, leaving]);
 
   useEffect(() => {
-    if (!requestedAsk || leaving) return;
-    setCommodoreMapMode(commodoreId, "chat");
-    setContextFlyout(null);
-  }, [commodoreId, leaving, requestedAsk]);
-
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective, onOpenCommodore);
-  const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
-    label: ct("commodore.trail.open"),
-    open: (entry) => {
-      if (entry.objectiveId) onOpenObjective(entry.objectiveId);
-    },
-  }), [ct, onOpenObjective]);
-
-  const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(ct, error)), [ct]);
-  const clearMapFailure = useCallback(() => setMapFailure(null), []);
-  const requestMapReview = useCallback((entry: MemoryEntry) => {
-    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(ct, entry), { preserveExisting: true, server: homeOfCommodore(commodoreId) });
-    setCommodoreMapMode(commodoreId, "chat");
-  }, [commodoreId, ct]);
+    if (requestedAsk && !leaving) setContextFlyout(null);
+  }, [leaving, requestedAsk]);
 
   const railScope = useMemo<ContextRailScope>(
     () => ({ kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId } }),
     [commodoreId],
   );
-  const railNav = useMemo<CommodoreContextRailNavigation>(() => ({
-    onOpenObjective,
-    onOpenCommandBoard: (targetCommodoreId) => {
-      openCommandBoard(targetCommodoreId ? { commodoreId: targetCommodoreId } : { clearCommodoreFilter: true });
-      suspendTheWorld();
-    },
-  }), [onOpenObjective]);
-
-  const mapScreen = mapMode === "map" && view ? (
-    <CommodoreMapScreen
-      t={ct}
-      commodoreId={commodoreId}
-      state={view.state}
-      facts={mapPanelFacts(view.run, view.defaults.model)}
-      floatingPanel
-      onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
-      onPanelClear={clearMapFailure}
-      editors={() => ({
-        description: (
-          <CommodoreDescription
-            key={commodoreId}
-            t={ct}
-            commodoreId={commodoreId}
-            description={view.state.description}
-            {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})}
-            onFail={failMap}
-            onClear={clearMapFailure}
-          />
-        ),
-      })}
-      failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
-      onRequestReview={requestMapReview}
-      onOpenObjective={onOpenObjective}
-      onExit={() => setCommodoreMapMode(commodoreId, "chat")}
-    />
-  ) : null;
-
   return (
-    <WorldRealChatHost
-      role="commodore"
-      railScope={railScope}
-      railNav={railNav}
-    >
-      <div className="world-commodore-chat-body">
-        <CommodoreChatPane
-          commodoreId={commodoreId}
-          language={locale}
-          readOnly={false}
-          boardAsk={requestedAsk}
-          onBack={() => {
-            clearCommodoreAskFocus("world");
-            onClose();
-          }}
-          onOpenReportObjective={onOpenObjective}
-          openBoardAction={openBoardAction}
-          openUIOpen={openUIOpen}
-          inlineWorking
-          composerTopEntries
-          composerSettings
-          failure={failure}
-          onFailureChange={setFailure}
-          alternateBody={mapScreen}
-          beforeLog={mapMode === "chat" ? <CommodoreBrowserReturnStrip commodoreId={commodoreId} /> : null}
-          afterLog={mapMode === "chat" ? (
-            <ShareStackHost language={locale}>
-              <CommodoreComputerScreenShare commodoreId={commodoreId} language={locale} />
-              <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={locale} />
-            </ShareStackHost>
-          ) : null}
-        />
-      </div>
-    </WorldRealChatHost>
+    <WorldConversationMain role="commodore" railScope={railScope}>
+      <CommodoreConversationBody
+        commodoreId={commodoreId}
+        language={locale}
+        composerNamed
+        readOnly={false}
+        startMap={initialIntent === "map" ? { node: null } : null}
+        boardAsk={requestedAsk}
+        onBack={() => {
+          clearCommodoreAskFocus("world");
+          onClose();
+        }}
+        onOpenObjective={onOpenObjective}
+        onOpenReportObjective={onOpenObjective}
+        onOpenCommodore={onOpenCommodore}
+      />
+    </WorldConversationMain>
   );
 }
 
@@ -858,7 +705,7 @@ function WorldObjectiveConversationHost({
   );
 
   return (
-    <WorldRealChatHost
+    <WorldConversationMain
       role={actor.role === "commodore" ? "commander" : actor.role}
       railScope={railScope}
     >
@@ -933,7 +780,7 @@ function WorldObjectiveConversationHost({
           </div>
         )}
       </div>
-    </WorldRealChatHost>
+    </WorldConversationMain>
   );
 }
 
@@ -1100,24 +947,88 @@ export function openCreateCommodore(): void {
   requestCommodoreCreate();
 }
 
+/** 월드의 「결정」 서랍. 콘솔 목록과 같은 자료를 보이지만 여는 창은 따로다. */
+let worldDecisionsOpen = false;
+const worldDecisionsListeners = new Set<() => void>();
+function setWorldDecisionsOpen(next: boolean): void {
+  if (worldDecisionsOpen === next) return;
+  worldDecisionsOpen = next;
+  for (const listener of [...worldDecisionsListeners]) listener();
+}
+
 export function openApprovals(): void {
-  openApprovalList();
+  setWorldDecisionsOpen(true);
 }
 
 export function closeApprovals(): void {
-  closeApprovalList();
+  setWorldDecisionsOpen(false);
 }
 
 export function toggleApprovals(): void {
-  toggleApprovalList();
+  setWorldDecisionsOpen(!worldDecisionsOpen);
 }
 
 export function isApprovalsOpen(): boolean {
-  return approvalOpen();
+  return worldDecisionsOpen;
 }
 
 export function subscribeApprovalsOpen(listener: () => void): () => void {
-  return subscribeApprovals(listener);
+  worldDecisionsListeners.add(listener);
+  return () => { worldDecisionsListeners.delete(listener); };
+}
+
+/** 월드가 앞에 있는 동안 왼쪽 목록의 「결정」은 콘솔의 창 대신 월드의 서랍을 여닫는다. */
+export function hostApprovalsInWorld(): () => void {
+  const take = (): void => {
+    if (!approvalOpen()) return;
+    closeApprovalList();
+    toggleApprovals();
+  };
+  take();
+  const off = subscribeApprovals(take);
+  return () => {
+    off();
+    setWorldDecisionsOpen(false);
+  };
+}
+
+/** 질문, 기준, 검토, 후속, 멈춘 토론. 승인과 브라우저 인계는 `useWorldQuestBoard`의 `pendingApprovals`가 들고 있다. */
+export function usePersonDecisionsInWorld(): readonly WorldPersonDecision[] {
+  const decisions = usePersonDecisions();
+  return useMemo(() => decisions.items.map((item): WorldPersonDecision => {
+    if (item.kind === "taskforce") return { key: item.key, kind: item.kind, at: item.at, commodoreId: null, taskforceId: item.room.id, objectiveId: null, name: item.room.name, about: null };
+    const objectiveId = item.kind === "ask" ? item.ask.objectiveId : item.objective.id;
+    const about = item.kind !== "ask"
+      ? item.objective.title
+      : objectiveId
+        ? askObjectiveTitle(readBoard(item.commodoreId, item.server), readCommodore(item.commodoreId, item.server).view?.asks.objectives, objectiveId)
+        : null;
+    return { key: item.key, kind: item.kind, at: item.at, commodoreId: item.commodoreId, taskforceId: null, objectiveId, name: null, about };
+  }), [decisions]);
+}
+
+function WorldPersonDecisionCard({ decisionKey }: { readonly decisionKey: string }) {
+  const decision = usePersonDecisions().items.find((item) => item.key === decisionKey);
+  return decision ? <ApprovalDecisionCard decision={decision} open onToggle={() => undefined} /> : null;
+}
+
+/** 제독이 맡긴 일의 질문. 지휘실의 입력창과 같은 답하기 칸과 쓰던 답을 나눈다. */
+function WorldAdmiralAskCard({ askKey }: { readonly askKey: string }) {
+  const { state } = useAdmiralSnapshot();
+  const item = useMemo(() => collectAdmiralAskItems(state?.delegations ?? []).find((row) => row.key === askKey), [askKey, state?.delegations]);
+  if (!item) return null;
+  return (
+    <div className="commodore-decision-inline" data-commodore-ask-id={askKey}>
+      <AdmiralAskForm item={item} draft={admiralAskDraft(askKey)} language={activeLocale()} onEnded={() => undefined} onAnswered={() => undefined} />
+    </div>
+  );
+}
+
+/** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」과 제독 지휘실이 쓰는 부품 그대로다. */
+export function renderDecisionInWorld(source: "person" | "admiral", key: string): ReactNode {
+  return source === "admiral"
+    ? <WorldAdmiralAskCard key={key} askKey={key} />
+    : <WorldPersonDecisionCard key={key} decisionKey={key} />;
 }
 
 export function getSessionWorkStep(sessionId: string): {
@@ -1285,9 +1196,6 @@ const readFleetTaskforces = joinMachines((server) => readTaskforces(server));
 function subscribeFleetTaskforces(listener: () => void): () => void {
   return subscribeEveryMachine((server) => subscribeTaskforces(listener, server), listener);
 }
-/** 원탁이 놓인 콘솔. 구성원은 함대의 어느 머신에나 산다. */
-const taskforceHome = (taskforceId: string): ServerStore | null =>
-  worldMachines().find((server) => readTaskforces(server).some((row) => row.id === taskforceId)) ?? getFleetLead();
 
 export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
   const list = useSyncExternalStore(subscribeFleetTaskforces, readFleetTaskforces, readFleetTaskforces);
@@ -1354,11 +1262,9 @@ export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforc
 
 function WorldTaskforceConversationHost({
   taskforceId,
-  onOpenCommodore,
   onOpenObjective,
 }: {
   readonly taskforceId: string;
-  readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }) {
   const locale = activeLocale() === "ko" ? "ko" : "en";
@@ -1371,33 +1277,24 @@ function WorldTaskforceConversationHost({
   }, [taskforceId]);
 
   const railScope = useMemo<ContextRailScope>(
-    () => ({
-      kind: "surface",
-      surfaceId: TASKFORCE_SURFACE_ID,
-      params: {
-        taskforceId,
-        onOpenCommodore,
-      },
-    }),
-    [taskforceId, onOpenCommodore],
+    () => ({ kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }),
+    [taskforceId],
   );
 
   return (
-    <WorldRealChatHost role="taskforce" railScope={railScope}>
-      <TaskforceBody
+    <WorldConversationMain role="taskforce" railScope={railScope}>
+      <TaskforceSurfaceBody
         key={taskforceId}
         id={taskforceId}
         language={locale}
-        onOpenReportDetail={onOpenObjective}
-        onOpenBoardAction={onOpenObjective}
+        onOpenObjective={onOpenObjective}
       />
-    </WorldRealChatHost>
+    </WorldConversationMain>
   );
 }
 
 export function renderTaskforceConversation(props: {
   readonly taskforceId: string;
-  readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }): ReactNode {
   const server = taskforceHome(props.taskforceId);
@@ -1406,15 +1303,10 @@ export function renderTaskforceConversation(props: {
       <WorldTaskforceConversationHost
         key={props.taskforceId}
         taskforceId={props.taskforceId}
-        onOpenCommodore={props.onOpenCommodore}
         onOpenObjective={props.onOpenObjective}
       />
     </MachineStage>
   );
-}
-
-export function deleteTaskforceInConsole(taskforceId: string): void {
-  requestTaskforceDelete(taskforceId, { server: taskforceHome(taskforceId) });
 }
 
 // ─── 단일 제독(`playerRig` = 제독) 인월드 브리지 ────────────────────────────
@@ -1612,181 +1504,25 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
   }, [enabled, lead, snap.error, snap.state]);
 }
 
-function WorldAdmiralConversationHost({
-  activityOpen,
-  onToggleActivity,
-  onSetActivityOpen,
-  onCloseActivity,
-  onOpenCommodore,
-  onOpenObjective,
-  onOpenTaskforce,
-  onClose,
-}: {
-  readonly activityOpen: boolean;
-  readonly onToggleActivity: () => void;
-  readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
-  readonly onCloseActivity: () => void;
-  readonly onOpenCommodore: (
-    commodoreId: string,
-    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
-  ) => void;
-  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
-  readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
-  readonly onClose: () => void;
-}) {
-  const locale = activeLocale();
-  const snap = useAdmiralSnapshot();
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const slideRef = useRef<HTMLDivElement | null>(null);
+const ADMIRAL_RAIL_SCOPE: ContextRailScope = { kind: "surface", surfaceId: ADMIRAL_SURFACE_ID, params: {} };
 
-  const releaseSlideFocus = useCallback((returnToChip: boolean) => {
-    const slide = slideRef.current;
-    const active = typeof document !== "undefined" ? document.activeElement : null;
-    if (!slide || !(active instanceof HTMLElement) || !slide.contains(active)) return;
-    if (returnToChip) {
-      const chip = hostRef.current
-        ?.closest(".the-world-real-chat-host")
-        ?.querySelector<HTMLElement>('[data-edge-chip="activity"]');
-      if (chip) {
-        chip.focus({ preventScroll: true });
-        return;
-      }
-    }
-    active.blur();
-  }, []);
-
-  const handleCloseActivity = useCallback(() => {
-    releaseSlideFocus(true);
-    onCloseActivity();
-  }, [onCloseActivity, releaseSlideFocus]);
-
-  const handleToggleActivity = useCallback(() => {
-    if (activityOpen) {
-      releaseSlideFocus(true);
-    }
-    onToggleActivity();
-  }, [activityOpen, onToggleActivity, releaseSlideFocus]);
-
-  const handleSetActivityOpen = useCallback((open: boolean) => {
-    if (!open) {
-      releaseSlideFocus(true);
-    }
-    if (onSetActivityOpen) {
-      onSetActivityOpen(open);
-      return;
-    }
-    if (open !== activityOpen) {
-      onToggleActivity();
-    }
-  }, [activityOpen, onSetActivityOpen, onToggleActivity, releaseSlideFocus]);
-
+function WorldAdmiralConversationHost() {
+  const directAsks = useWorldDirectAsks();
   useEffect(() => {
     setContextFlyout(null);
     return () => {
       setContextFlyout(null);
     };
   }, []);
-
-  // 외부 상태 변경으로 슬라이드가 닫힐 때도 숨겨진 패널 안 초점이 남지 않도록 정리한다.
-  useEffect(() => {
-    if (!activityOpen) {
-      releaseSlideFocus(false);
-    }
-  }, [activityOpen, releaseSlideFocus]);
-
-  // 대화 본문 내 위임 스트립·자동 보고에서 활동 패널 열기를 요청하면 닫혀 있던 활동 슬라이드를 연다.
-  const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
-  useEffect(() => {
-    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
-    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
-    if (!activityOpen) {
-      handleSetActivityOpen(true);
-    }
-  }, [activityOpen, handleSetActivityOpen, snap.railOpenRequestNonce]);
-
-  const railScope = useMemo<ContextRailScope>(
-    () => ({
-      kind: "surface",
-      surfaceId: ADMIRAL_SURFACE_ID,
-      params: {},
-    }),
-    [],
-  );
-
-  const navOverrides = useMemo<AdmiralNavigationOverrides>(
-    () => ({
-      openCommodore: onOpenCommodore,
-      openObjective: onOpenObjective,
-      ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
-      // 갑판은 월드 위의 제독에게서 열린다. 같은 말이 두 곳에 보이지 않게 지휘실은 닫는다.
-      openPlanning: () => {
-        openAdmiralPlanning();
-        onClose();
-      },
-      activityPanel: {
-        open: activityOpen,
-        toggle: handleToggleActivity,
-        setOpen: handleSetActivityOpen,
-      },
-    }),
-    [activityOpen, handleSetActivityOpen, handleToggleActivity, onClose, onOpenCommodore, onOpenObjective, onOpenTaskforce],
-  );
-
   return (
-    <AdmiralNavigationContext.Provider value={navOverrides}>
-      <WorldRealChatHost role="admiral" railScope={railScope}>
-        <div ref={hostRef} className="the-world-admiral-host" data-world-overlay="" data-activity-open={activityOpen ? "true" : "false"}>
-          <AdmiralConversationBody language={locale} />
-          {activityOpen ? (
-            <div
-              className="the-world-admiral-activity-backdrop"
-              onClick={handleCloseActivity}
-              aria-hidden="true"
-            />
-          ) : null}
-          <div
-            ref={slideRef}
-            className="the-world-admiral-activity-slide"
-            data-open={activityOpen ? "true" : "false"}
-            inert={!activityOpen}
-          >
-            <AdmiralActivityPanel
-              language={locale}
-              embeddedOpen={activityOpen}
-              onEmbeddedClose={handleCloseActivity}
-            />
-          </div>
-        </div>
-      </WorldRealChatHost>
-    </AdmiralNavigationContext.Provider>
+    <WorldConversationMain role="admiral" railScope={ADMIRAL_RAIL_SCOPE}>
+      <AdmiralConversationBody language={activeLocale()} directAsks={directAsks} />
+    </WorldConversationMain>
   );
 }
 
-export function renderAdmiralConversation(props: {
-  readonly activityOpen: boolean;
-  readonly onToggleActivity: () => void;
-  readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
-  readonly onCloseActivity: () => void;
-  readonly onOpenCommodore: (
-    commodoreId: string,
-    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
-  ) => void;
-  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
-  readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
-  readonly onClose: () => void;
-}): ReactNode {
-  return (
-    <WorldAdmiralConversationHost
-      activityOpen={props.activityOpen}
-      onToggleActivity={props.onToggleActivity}
-      onSetActivityOpen={props.onSetActivityOpen}
-      onCloseActivity={props.onCloseActivity}
-      onOpenCommodore={props.onOpenCommodore}
-      onOpenObjective={props.onOpenObjective}
-      onOpenTaskforce={props.onOpenTaskforce}
-      onClose={props.onClose}
-    />
-  );
+export function renderAdmiralConversation(): ReactNode {
+  return <WorldAdmiralConversationHost />;
 }
 
 export async function sendMessageToAdmiralInWorld(text: string): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
@@ -1801,42 +1537,6 @@ export async function sendMessageToAdmiralInWorld(text: string): Promise<{ reado
   } catch (err) {
     const rawError = err instanceof Error ? err.message : String(err);
     return { ok: false, error: formatWorldErrorReason(rawError) ?? rawError };
-  }
-}
-
-export async function answerAdmiralDelegatedAskInWorld(
-  delegationId: string,
-  askId: string,
-  answer: {
-    readonly selected?: readonly string[] | undefined;
-    readonly text?: string | undefined;
-    readonly custom?: string | undefined;
-  },
-): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
-  try {
-    const delegations = readAdmiralSnapshot().state?.delegations ?? [];
-    const delegation = delegations.find((item) => item.id === delegationId);
-    const ask = delegation?.openAsks?.find((item) => item.id === askId);
-    const firstQuestion = ask?.questions[0];
-    const questionId = firstQuestion?.id ?? "q1";
-    const selectedOptionIds: string[] = [];
-    for (const token of answer.selected ?? []) {
-      const matched = firstQuestion?.options.find((opt) => opt.id === token || opt.label === token);
-      selectedOptionIds.push(matched ? matched.id : token);
-    }
-    const text = (answer.custom ?? answer.text ?? "").trim();
-    await answerAdmiralAsk({
-      delegationId,
-      askId,
-      answers: [{
-        questionId,
-        selectedOptionIds,
-        text,
-      }],
-    });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -3368,6 +3068,12 @@ export function createUseWorldQuestBoard(clustersSource: WorldClusterSource) {
           status: isDone ? "completed" : personWaiting ? "review" : isDormant ? "dormant" : "active",
           progressDone,
           progressTotal,
+          steps: cluster.members.map((member) => ({
+            id: member.objectiveId,
+            label: member.label,
+            done: member.progress === "done",
+            active: member.progress === "running" || member.progress === "awaiting",
+          })),
           personWaiting,
           activityAt: cluster.row?.activityAt ?? cluster.row?.createdAt ?? 0,
           doneAt: isDone ? (cluster.row?.doneAt ?? cluster.row?.activityAt ?? null) : null,

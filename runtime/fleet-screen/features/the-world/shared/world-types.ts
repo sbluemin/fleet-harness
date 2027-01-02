@@ -110,6 +110,20 @@ export interface WorldAdmiralDelegatedAskSummary {
   readonly allowCustom?: boolean | undefined;
 }
 
+/** 사람을 기다리는 질문·기준·검토·후속·멈춘 토론. 콘솔 「결정」 목록과 같은 자료다. */
+export interface WorldPersonDecision {
+  readonly key: string;
+  readonly kind: "ask" | "criteria" | "review" | "followup" | "taskforce";
+  readonly at: number;
+  readonly commodoreId: string | null;
+  readonly taskforceId: string | null;
+  readonly objectiveId: string | null;
+  /** 태스크포스 이름. 사령관의 이름은 월드가 안다. */
+  readonly name: string | null;
+  /** 관련 목표의 제목. */
+  readonly about: string | null;
+}
+
 export interface WorldAdmiralDelegationBeamSignal {
   readonly nonce: number;
   readonly delegationId?: string | undefined;
@@ -400,7 +414,7 @@ export interface WorldQuestApprovalSummary {
   readonly browserReason?: string | null | undefined;
 }
 
-export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";
+export type WorldQuestBoardTab = "urgent" | "active" | "dormant" | "completed" | "routines";
 
 export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
 
@@ -599,6 +613,8 @@ export interface WorldQuestMissionSummary {
   readonly status: "review" | "active" | "dormant" | "completed";
   readonly progressDone: number;
   readonly progressTotal: number;
+  /** 목표를 이루는 할 일. 퀘스트에서 그 자리에 펼쳐 보인다. */
+  readonly steps?: readonly WorldMissionItem[] | undefined;
   readonly personWaiting: boolean;
   readonly activityAt: number;
   readonly doneAt: number | null;

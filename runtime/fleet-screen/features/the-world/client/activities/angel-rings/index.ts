@@ -100,7 +100,6 @@ function start(tier: WorldChallengeTier, ctx: WorldActivityActionContext, devil 
   let reported = false;
   const ride: WorldRideHandle = {
     id: devil ? DEVIL_RINGS_ID : ANGEL_RINGS_ID,
-    bannerLabel: controls,
     step(input) {
       const event = s.step(input);
       const passed = event === "pass" || event === "clear";

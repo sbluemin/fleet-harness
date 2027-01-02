@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import type { WorldActivityOverlayProps } from "../activity-contract.js";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitSeg } from "../../surfaces/kit/world-kit.js";
 import {
   formatLiveBounce,
   formatSkipCount,
@@ -17,7 +18,6 @@ import {
   evaluateThrowGauge,
   type StoneThrowGrade,
 } from "./stone-skip-physics.js";
-import "./stone-skip.css";
 
 interface ThrowSummary {
   readonly skips: number;
@@ -194,110 +194,33 @@ export const StoneSkipOverlay = memo(function StoneSkipOverlay({
         : STONE_SKIP_COPY.gradeSoft
     : null;
 
+  const live = throwing && liveBounces > 0;
   return (
-    <section
-      className="the-world-stone-skip-hud"
-      role="dialog"
-      aria-label={pickText(STONE_SKIP_COPY.title, locale)}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <header className="the-world-stone-skip-head">
-        <div className="the-world-stone-skip-title-wrap">
-          <WorldIcon name="sparkle" tone="teal" size={16} />
-          <h3 className="the-world-stone-skip-title">{pickText(STONE_SKIP_COPY.title, locale)}</h3>
-        </div>
-        <span className="the-world-stone-skip-best" data-testid="stone-skip-best">
-          <WorldIcon name="trophy" tone="amber" size={13} />
-          <span>{pickText(STONE_SKIP_COPY.bestLabel, locale)}:</span>
-          <strong>
-            {confirmedBest > 0
-              ? formatSkipCount(confirmedBest, locale)
-              : pickText(STONE_SKIP_COPY.bestEmpty, locale)}
-          </strong>
-        </span>
-      </header>
-
-      <div className="the-world-stone-skip-presets" role="radiogroup" aria-label={pickText(STONE_SKIP_COPY.title, locale)}>
-        {STONE_SKIP_PRESETS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="radio"
-            aria-checked={presetId === item.id}
-            disabled={throwing}
-            className={`the-world-stone-skip-preset${presetId === item.id ? " is-active" : ""}`}
-            onClick={() => setPresetId(item.id)}
-            title={pickText(item.hint, locale)}
-          >
-            {pickText(item.label, locale)}
-          </button>
-        ))}
+    <PlayCard locale={locale} icon="rain" name={pickText(STONE_SKIP_COPY.title, locale)} onClose={onClose}
+      line={throwing || lastResult ? (
+        <b role="status" data-testid={throwing ? "stone-skip-live" : "stone-skip-last"}>
+          {live ? formatLiveBounce(liveBounces, locale)
+            : throwing ? pickText(STONE_SKIP_COPY.throwingButton, locale)
+            : lastResult && gradeCopy ? `${formatSkipCount(lastResult.skips, locale)}, ${pickText(lastResult.isNewBest ? STONE_SKIP_COPY.newRecordBadge : gradeCopy, locale)}` : null}
+        </b>
+      ) : pickText(ctx.weatherMode === "snow" ? STONE_SKIP_COPY.iceHint : STONE_SKIP_COPY.hintKey, locale)}
+      action={(
+        <KitButton size="lg" tone="pri" keyHint="Space" disabled={throwing} onClick={handleThrow} data-testid="stone-skip-throw">
+          {pickText(STONE_SKIP_COPY.throwButton, locale)}
+        </KitButton>
+      )}>
+      {/* 날아가는 동안에는 돌을 바꾸지 않는다. */}
+      <KitSeg value={presetId} label={pickText(STONE_SKIP_COPY.stones, locale)} onChange={(id) => { if (!throwing) setPresetId(id); }}
+        options={STONE_SKIP_PRESETS.map((item) => ({ value: item.id, label: pickText(item.label, locale) }))} />
+      <div className="twk-acts-gauge" aria-hidden="true">
+        <i className="is-good" style={{ left: `${goodLeft}%`, width: `${goodWidth}%` }} />
+        <i className="is-best" style={{ left: `${sweetLeft}%`, width: `${sweetWidth}%` }} />
+        <i className="is-now" style={{ left: `${gaugePos * 100}%` }} />
       </div>
-
-      <div className="the-world-stone-skip-meter-wrap">
-        <div className="the-world-stone-skip-meter" aria-hidden="true">
-          <div
-            className="the-world-stone-skip-meter-good"
-            style={{ left: `${goodLeft}%`, width: `${goodWidth}%` }}
-          />
-          <div
-            className="the-world-stone-skip-meter-sweet"
-            style={{ left: `${sweetLeft}%`, width: `${sweetWidth}%` }}
-          />
-          <div
-            className="the-world-stone-skip-meter-cursor"
-            style={{ left: `${gaugePos * 100}%` }}
-          />
-        </div>
-        <div className="the-world-stone-skip-status">
-          {throwing ? (
-            <span className="the-world-stone-skip-result" data-testid="stone-skip-live">
-              {liveBounces > 0
-                ? formatLiveBounce(liveBounces, locale)
-                : pickText(STONE_SKIP_COPY.throwingButton, locale)}
-            </span>
-          ) : lastResult && gradeCopy ? (
-            <>
-              <span className="the-world-stone-skip-result" data-testid="stone-skip-last">
-                {formatSkipCount(lastResult.skips, locale)} · {pickText(gradeCopy, locale)}
-              </span>
-              {lastResult.isNewBest && (
-                <span className="the-world-stone-skip-new-best">
-                  {pickText(STONE_SKIP_COPY.newRecordBadge, locale)}
-                </span>
-              )}
-            </>
-          ) : (
-            <span>
-              {ctx.weatherMode === "snow"
-                ? pickText(STONE_SKIP_COPY.iceHint, locale)
-                : pickText(STONE_SKIP_COPY.hintKey, locale)}
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="the-world-stone-skip-actions">
-        <button
-          type="button"
-          className="the-world-stone-skip-btn is-primary"
-          disabled={throwing}
-          onClick={handleThrow}
-          data-testid="stone-skip-throw"
-        >
-          {throwing
-            ? pickText(STONE_SKIP_COPY.throwingButton, locale)
-            : `${pickText(STONE_SKIP_COPY.throwButton, locale)} (Space)`}
-        </button>
-        <button
-          type="button"
-          className="the-world-stone-skip-btn"
-          onClick={onClose}
-          data-testid="stone-skip-close"
-        >
-          {pickText(STONE_SKIP_COPY.closeButton, locale)}
-        </button>
-      </div>
-    </section>
+      <p className="twk-fx twk-sub twk-acts-pad">
+        <span className="twk-sp">{pickText(preset.hint, locale)}</span>
+        {confirmedBest > 0 ? <span data-testid="stone-skip-best">{pickText(STONE_SKIP_COPY.bestLabel, locale)} {formatSkipCount(confirmedBest, locale)}</span> : null}
+      </p>
+    </PlayCard>
   );
 });

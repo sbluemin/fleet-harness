@@ -138,6 +138,22 @@
 .the-world-root[data-sky-phase="day"] .twk,
 :root[data-the-world-sky-phase="day"] .twk { color-scheme: light; }
 
+/* 도구의 「크게 보기」와 「바탕 진하게」는 한 벌 전체에 함께 든다. */
+.the-world-root[data-display-scale="large"] .twk {
+  --t-sm: calc(14px * var(--font-ui-scale));
+  --t-md: calc(15px * var(--font-ui-scale));
+  --t-lg: calc(17px * var(--font-ui-scale));
+  --t-xl: calc(22px * var(--font-ui-scale));
+}
+
+:root[data-the-world-open="true"] .the-world-root[data-display-contrast="high"] .twk {
+  --twk-glass: var(--twk-solid);
+  --twk-glass2: var(--twk-solid);
+  --twk-sheet-a: var(--twk-solid);
+  --twk-sheet-b: var(--twk-solid);
+  --twk-window: var(--twk-solid);
+}
+
 .twk,
 .twk * { box-sizing: border-box; }
 
@@ -147,7 +163,8 @@
   letter-spacing: inherit;
 }
 
-.twk :where(button) {
+/* 콘솔과 함께 쓰는 카드의 버튼이 제 안쪽 여백을 지키도록 힘을 뺀 되돌림이다. */
+:where(.twk) button {
   padding: 0;
   border: 0;
   background: none;
@@ -305,6 +322,7 @@
 
 .twk-switch {
   position: relative;
+  display: block;
   flex: none;
   width: 34px;
   height: 20px;
@@ -403,6 +421,16 @@
 .twk-opt b { display: block; }
 .twk-opt small { display: block; color: var(--twk-ink2); font-size: var(--t-sm); }
 
+/* 펼쳐 고르기(`WorldPanelSelect`). 목록은 창 밖에 뜬다. */
+.twk-select-wrap { display: inline-flex; flex: none; min-width: 0; }
+.twk .twk-select-btn { max-width: 100%; }
+.twk-select-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.twk-select-chevron { flex: none; color: var(--twk-ink3); }
+.fc-select__popup.twk-select-popup { max-height: 280px; padding: 6px; border-radius: var(--twk-r2); background: var(--twk-solid); box-shadow: var(--twk-edge-line), var(--twk-shade); }
+.twk-select-popup > .fc-select__option { min-height: 32px; border-radius: var(--twk-r1); color: inherit; font-size: inherit; font-style: normal; font-weight: var(--weight-bold); }
+.twk-select-popup > .fc-select__option[data-active="true"]:not([aria-disabled="true"]) { background: var(--twk-wash); }
+.twk-select-popup > .fc-select__option[aria-selected="true"] { background: var(--twk-hl); }
+
 /* ── 양 ── */
 .twk-prog { display: block; flex: 1; min-width: 24px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--twk-wash2); }
 .twk-prog > i { display: block; height: 100%; border-radius: 2px; background: var(--twk-prog, var(--twk-work)); }
@@ -427,7 +455,8 @@
 .twk-foot { display: flex; flex: none; align-items: center; gap: 6px; padding: 10px 12px 12px; }
 
 /* ── 큰 창: 왼쪽 목차와 오른쪽 화면이 한 틀이다 ── */
-.twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; padding: 16px 16px 16px calc(var(--world-sidebar-inset, 0px) + 16px); }
+/* 옛 막의 여백(`.the-world-panel-backdrop`)보다 앞선다. */
+.twk.twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; padding: 16px 16px 16px calc(var(--world-sidebar-inset, 0px) + 16px); }
 .the-world-root .twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .twk-window { flex-direction: row; width: 880px; height: 600px; max-height: 100%; animation: twk-window var(--twk-open); }
 @keyframes twk-window { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
@@ -440,13 +469,22 @@
 .twk-nav .twk-row > :is(.twk-count, .twk-dot) { margin-left: auto; }
 .twk-page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .twk-title { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 14px 12px 10px 20px; }
-.twk-title > h2 { margin-right: 8px; white-space: nowrap; }
+.twk-title > h2 { min-width: 0; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .twk-badge { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250) / 16%); color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250)); }
 .twk-body { flex: 1; padding: 0 12px 16px; }
 .twk-two { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; min-height: 0; padding: 0 12px 12px; }
 
+/* 콘솔 목록이 옆에 펴져 있으면 큰 창이 더 좁아진다. 찾기 칸을 아랫줄로 내려 제목과 닫기를 지킨다. */
+.twk-page { container: twk-page / inline-size; }
+@container twk-page (max-width: 600px) {
+  .twk-title { flex-wrap: wrap; }
+  .twk-title > .twk-badge { display: none; }
+  .twk-title > .twk-field { order: 1; flex: 1 0 100%; }
+  .twk-title > .twk-btn:last-child { margin-left: auto; }
+}
+
 @container world-stage (max-width: 900px) {
-  .twk-veil { padding: 12px 12px 12px calc(var(--world-sidebar-inset, 0px) + 12px); }
+  .twk.twk-veil { padding: 12px 12px 12px calc(var(--world-sidebar-inset, 0px) + 12px); }
   .twk-window { width: 100%; height: 100%; }
   .twk-nav { width: 52px; padding: 10px 6px; }
   .twk-nav > h3,

@@ -1,6 +1,5 @@
 import type { RegionPlacement } from "../../engine/regions/region-contract.js";
 import { POOLS } from "../../engine/regions/springs/springs-layout.js";
-import { ONSEN_POOLS } from "../onsen-bath/onsen-data.js";
 
 export type BathSaltSlug =
   | "yuzu"
@@ -34,7 +33,6 @@ export interface BathPoolSpotSpec {
   readonly lx: number;
   readonly lz: number;
   readonly radius: number;
-  readonly poolName: BathSaltLocalizedText;
 }
 
 export interface MixedBathColor {
@@ -130,7 +128,6 @@ export const BATH_POOL_SPOTS: readonly BathPoolSpotSpec[] = [
     lx: 7.4,
     lz: 21.8,
     radius: 3.0,
-    poolName: ONSEN_POOLS[0]!.name,
   },
   {
     id: "bath-salt-pool-1",
@@ -138,7 +135,6 @@ export const BATH_POOL_SPOTS: readonly BathPoolSpotSpec[] = [
     lx: -20.2,
     lz: -11.4,
     radius: 3.0,
-    poolName: ONSEN_POOLS[1]!.name,
   },
   {
     id: "bath-salt-pool-2",
@@ -146,7 +142,6 @@ export const BATH_POOL_SPOTS: readonly BathPoolSpotSpec[] = [
     lx: 5.5,
     lz: -37.5,
     radius: 3.0,
-    poolName: ONSEN_POOLS[2]!.name,
   },
 ] as const;
 

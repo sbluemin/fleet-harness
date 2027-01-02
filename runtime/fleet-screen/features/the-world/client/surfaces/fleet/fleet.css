@@ -1,0 +1,107 @@
+/* 함대 창의 화면들. 줄·버튼·창은 공용 부품이고, 여기에는 이 창에만 있는 자리만 둔다. */
+.twk-window > .twk-page { position: relative; }
+
+/* ── 줄 안의 자리 ── */
+.twk-fleet-face { display: grid; flex: none; place-items: center; color: var(--twk-ink2); }
+.twk-fleet-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.twk-fleet-name > [role="img"] { flex: none; color: var(--twk-star2); }
+.twk-fleet-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.twk-fleet-title { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.twk-fleet-num { flex: none; width: 92px; text-align: right; }
+.twk-fleet-level { flex: none; width: 44px; text-align: right; }
+.twk-fleet-progress { flex: 0 0 96px; }
+.twk-fleet-ratio { flex: none; width: 32px; text-align: right; }
+.twk-fleet-owner { flex: none; width: 76px; text-align: right; }
+.twk-fleet-trophy { flex: none; color: var(--twk-star2); }
+
+.twk-fleet-faces { display: flex; flex: none; }
+.twk .twk-fleet-faces > button { border-radius: 50%; transition: transform var(--twk-go); }
+.twk .twk-fleet-faces > button:is(:hover, :focus-visible) { transform: translateY(-2px); }
+
+.twk a.twk-row-hit,
+.twk a.twk-btn { color: inherit; text-decoration: none; }
+
+/* 펼침표를 연 동안에는 커서가 떠나도 줄의 버튼이 남는다 */
+.twk-acts:has([aria-expanded="true"]) { opacity: 1; }
+.twk .twk-acts .objectives-followup-discard { border: 0; background: none; color: inherit; }
+.twk .twk-acts .objectives-followup-discard:hover { background: var(--twk-wash2); }
+.twk .twk-acts .objectives-followup-discard.is-armed { color: var(--twk-err); }
+
+/* ── 그 자리에서 펼쳐지는 줄 ── */
+.twk .twk-fleet-fold { flex-wrap: wrap; }
+.twk-fleet-more { flex-basis: 100%; min-width: 0; padding: 4px 0 6px 38px; }
+.twk-fleet-more li { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+.twk-fleet-more li.is-done { color: var(--twk-ink2); }
+.twk-fleet-buttons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.twk-fleet-facts { margin: 0; }
+.twk-fleet-facts dt { margin-top: 8px; color: var(--twk-ink2); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.twk-fleet-facts dt:first-child { margin-top: 0; }
+.twk-fleet-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.twk-fleet-alert { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--twk-err); }
+
+/* 콘솔과 함께 쓰는 답하기 카드. 옷은 결정 서랍의 `.twk-decide-card`이고, 보내는 버튼은 펼친 자리의 오른쪽 아래에 선다. */
+.twk-fleet-answer { padding: 0 12px 56px 50px; }
+.twk-fleet-answer > .twk-decide-card { margin-top: 0; }
+/* 무엇을 정하는지는 줄이 이미 말한다. 시간이 정해진 승인만 남은 시간을 보이려고 머리를 남긴다. */
+.twk-fleet-answer .approval-card-top:not(:has(.approval-card-life)) { display: none; }
+/* 여기서는 숫자 키를 받지 않으므로 번호 대신 고른 표시만 둔다. */
+.twk-fleet-answer .twk-decide-card .group-card-key::before { content: none; }
+.twk-fleet-answer .twk-decide-card .is-on .group-card-key::before { content: "✓" / ""; }
+.twk-fleet-answer .twk-decide-card .group-card-send::after { content: none; }
+
+/* ── 목록 둘레 ── */
+.twk-fleet-note { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; }
+.twk-fleet-loadmore { display: flex; justify-content: center; padding: 12px 0 4px; }
+
+/* ── 결과물 ── */
+.twk-fleet-shots { grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 8px; }
+.twk-fleet-shot { position: relative; min-width: 0; }
+.twk .twk-fleet-shot > .twk-cell { align-items: stretch; width: 100%; padding: 6px; text-align: left; }
+.twk-fleet-shot .twk-sub { font-weight: var(--weight-regular); }
+.twk-fleet-shot :is(img, .twk-fleet-doc) { display: grid; place-items: center; width: 100%; margin-bottom: 4px; aspect-ratio: 4 / 3; border-radius: var(--twk-r1); background: var(--twk-wash); color: var(--twk-ink3); object-fit: cover; }
+.twk .twk-fleet-shot > .twk-btn { position: absolute; top: 10px; right: 10px; background: var(--twk-solid); opacity: 0; }
+.twk .twk-fleet-shot:is(:hover, :focus-within) > .twk-btn { opacity: 1; }
+@media (hover: none) { .twk .twk-fleet-shot > .twk-btn { opacity: 1; } }
+
+.twk-fleet-veil { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+.twk-fleet-preview { width: 720px; max-height: 100%; }
+.twk-fleet-preview:has(.twk-fleet-media) { width: 960px; }
+/* 초점은 확대 키를 받으려고 창에 둔다. 테두리로 알릴 것은 없다. */
+.twk .twk-fleet-preview:focus-visible { box-shadow: var(--twk-edge-line), var(--twk-shade); }
+.twk-fleet-preview .twk-title h2 { margin: 0; }
+.twk-fleet-preview .twk-btn[aria-disabled="true"] { opacity: 0.4; }
+.twk-fleet-media { display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 0; padding: 0 20px 20px; }
+.twk-fleet-stage { align-self: stretch; overflow: hidden; border-radius: var(--twk-r2); }
+.twk-fleet-plane { display: flex; align-items: center; justify-content: center; }
+.twk-fleet-plane :is(img, video) { max-width: 100%; max-height: 66cqh; border-radius: var(--twk-r2); object-fit: contain; }
+
+/* ── 콘솔과 함께 쓰는 카드: 모양은 그대로 두고 바탕색만 월드에 맞춘다 ── */
+.twk-fleet-shared {
+  --text-primary: var(--twk-ink);
+  --text-secondary: var(--twk-ink2);
+  --text-tertiary: var(--twk-ink2);
+  --surface-panel: transparent;
+  --surface-panel-raised: var(--twk-wash);
+  --surface-rim: var(--twk-line);
+  --surface-rim-strong: var(--twk-line);
+  --hairline: var(--twk-line);
+  --hairline-strong: var(--twk-line);
+  --control-rest: var(--twk-wash);
+  --control-rest-hover: var(--twk-wash2);
+  --control-wash: var(--twk-wash);
+  --control-field: var(--twk-wash);
+  color: var(--twk-ink);
+  user-select: text;
+}
+.twk-fleet-shared .markdown-body ul { list-style: disc; }
+
+/* 좁은 창: 줄의 버튼은 커서나 키보드가 닿을 때만 자리를 차지한다 */
+@container twk-page (max-width: 600px) {
+  .twk-fleet-num { width: 76px; }
+  .twk-fleet-more { padding-left: 8px; }
+  .twk-fleet-answer { padding-inline: 8px; }
+  .twk-fleet-owner { display: none; }
+  .twk .twk-fleet-rally { width: 32px; padding: 0; }
+  .twk-fleet-rally > span { display: none; }
+  .twk .twk-row:not(:hover, :focus-within, .is-on, .is-open, :has([aria-expanded="true"])) > .twk-acts { position: absolute; }
+}

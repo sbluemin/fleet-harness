@@ -2,8 +2,8 @@ import { createContext, useContext } from "react";
 import type { OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 
 /**
- * 목표와 상대를 이 대화가 선 창에서 여는 길. 제독 대화창이 넘긴다.
- * 휴대폰과 월드 등 자체 탐색을 쓰는 화면은 각자의 경로를 따른다.
+ * 목표와 상대를 이 대화가 선 창에서 여는 길. 제독 대화창과 월드의 대화 서랍이 넘긴다.
+ * 휴대폰처럼 자체 탐색을 쓰는 화면은 각자의 경로를 따른다.
  */
 export interface InPlaceNavigation {
   /** 지휘관이나 시작 전 목표의 대화로 간다. */

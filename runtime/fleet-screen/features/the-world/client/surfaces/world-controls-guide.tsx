@@ -1,9 +1,12 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss, usePopupLayer } from "@fleet-console/ui/popup-layer";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
+import { usesAppleCommandKey } from "../../../../core/client/src/runtime/keyboard-convention.js";
+import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
-import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { KitButton, KitField } from "./kit/world-kit.js";
+import "./books/books.css";
 
 export interface WorldControlsGuideProps {
   readonly open: boolean;
@@ -13,77 +16,76 @@ export interface WorldControlsGuideProps {
 }
 
 interface GuideEntry {
-  readonly keys?: string | undefined;
-  readonly keysKey?: TheWorldMessageKey | undefined;
-  readonly isMenuLocation?: boolean | undefined;
+  readonly desc: TheWorldMessageKey;
+  /** 눌리는 키 하나씩. 번역 키면 낱말(드래그, 휠)을 쓴다. */
+  readonly keys?: readonly (string | TheWorldMessageKey)[] | undefined;
+  /** 키가 없고 찾아가는 것이면 그 자리. */
+  readonly place?: TheWorldMessageKey | undefined;
   readonly admiralOnly?: boolean | undefined;
-  readonly descKey: TheWorldMessageKey;
-  readonly icon: WorldIconName;
-  readonly tone: WorldIconTone;
 }
 
-const GUIDE_GROUPS: readonly {
-  readonly id: string;
-  readonly titleKey: TheWorldMessageKey;
-  readonly items: readonly GuideEntry[];
-}[] = [
+const apple = usesAppleCommandKey();
+
+const GUIDE_GROUPS: readonly { readonly title: TheWorldMessageKey; readonly items: readonly GuideEntry[] }[] = [
   {
-    id: "move",
-    titleKey: "theWorld.guide.groupMove",
+    title: "theWorld.books2.key.groupWalk",
     items: [
-      { keysKey: "theWorld.guide.moveKeys", descKey: "theWorld.guide.moveDesc", icon: "compass", tone: "cerulean" },
-      { keysKey: "theWorld.guide.cameraOrbitKeys", descKey: "theWorld.guide.cameraOrbitDesc", icon: "stage", tone: "moss" },
-      { keys: "Shift", descKey: "theWorld.guide.sprintDesc", icon: "approach", tone: "teal" },
-      { keys: "Space", descKey: "theWorld.guide.jumpDesc", icon: "sparkle", tone: "amber" },
-      { keys: "F", descKey: "theWorld.guide.overviewDesc", icon: "mapOverview", tone: "moss" },
-      { keys: "F / Esc", descKey: "theWorld.controls.diveDesc", icon: "mapOverview", tone: "moss" },
-      { keysKey: "theWorld.controls.flightAltKeys", descKey: "theWorld.controls.flightAltDesc", icon: "compass", tone: "teal" },
-      { keysKey: "theWorld.controls.barrelRollKeys", descKey: "theWorld.controls.barrelRollDesc", icon: "spin", tone: "amber" },
-      { keysKey: "theWorld.controls.skyDiveKeys", descKey: "theWorld.controls.skyDiveDesc", icon: "sparkle", tone: "cerulean" },
+      { desc: "theWorld.books2.key.walk", keys: ["WASD", "theWorld.books2.key.arrows"] },
+      { desc: "theWorld.books2.key.run", keys: ["Shift"] },
+      { desc: "theWorld.books2.key.jump", keys: ["Space"] },
+      { desc: "theWorld.books2.key.look", keys: ["theWorld.books2.key.drag"] },
+      { desc: "theWorld.books2.key.zoom", keys: ["theWorld.books2.key.wheel"] },
+      { desc: "theWorld.books2.key.fly", keys: ["F"] },
     ],
   },
   {
-    id: "interact",
-    titleKey: "theWorld.guide.groupInteract",
+    title: "theWorld.books2.key.groupMeet",
     items: [
-      { keys: "E", descKey: "theWorld.guide.interactDesc", icon: "greet", tone: "amber" },
-      { keysKey: "theWorld.controls.admiralCommandRoomKeys", descKey: "theWorld.controls.admiralCommandRoomDesc", icon: "sparkle", tone: "amber", admiralOnly: true },
-      { keysKey: "theWorld.controls.radialKeys", descKey: "theWorld.controls.radialDesc", icon: "greet", tone: "amber" },
-      { keysKey: "theWorld.controls.campfireKeys", descKey: "theWorld.controls.campfireDesc", icon: "fire", tone: "amber" },
-      { keysKey: "theWorld.controls.companionKeys", descKey: "theWorld.controls.companionDesc", icon: "crew", tone: "teal" },
-      { keys: "Tab", descKey: "theWorld.guide.urgentDesc", icon: "bell", tone: "amber" },
-      { keys: "B", descKey: "theWorld.controls.emoteWheelDesc", icon: "cheer", tone: "rose" },
-      { keys: "1 · 2 · 3", descKey: "theWorld.guide.emoteDesc", icon: "cheer", tone: "amber" },
-      { keysKey: "theWorld.guide.quickMenuKeys", descKey: "theWorld.guide.quickMenuDesc", icon: "flag", tone: "moss" },
-      { keysKey: "theWorld.controls.skyQuickKeys", descKey: "theWorld.controls.skyQuickDesc", icon: "mapOverview", tone: "amber" },
-      { keysKey: "theWorld.controls.pondFishingKeys", descKey: "theWorld.controls.pondFishingDesc", icon: "sparkle", tone: "cerulean" },
-      { keysKey: "theWorld.controls.roundtableKeys", isMenuLocation: true, descKey: "theWorld.controls.roundtableDesc", icon: "crew", tone: "indigo" },
+      { desc: "theWorld.books2.key.interact", keys: ["E"] },
+      { desc: "theWorld.books2.key.admiral", keys: ["theWorld.books2.key.openGround"], admiralOnly: true },
+      { desc: "theWorld.books2.key.radialPick", keys: ["theWorld.books2.key.number"] },
+      { desc: "theWorld.books2.key.radialClose", keys: ["E", "Esc"] },
+      { desc: "theWorld.books2.key.companion", keys: ["E"] },
+      { desc: "theWorld.books2.key.villageMenu", keys: ["theWorld.books2.key.rightClick"] },
+      { desc: "theWorld.books2.key.urgent", keys: ["Tab"] },
+      { desc: "theWorld.books2.key.emoteWheel", keys: ["B"] },
+      { desc: "theWorld.books2.key.emotes", keys: ["1", "2", "3"] },
+      { desc: "theWorld.books2.key.campfire", keys: ["WASD", "Space", "E", "Esc"] },
+      { desc: "theWorld.books2.key.pond", keys: ["E", "theWorld.books2.key.click"] },
+      { desc: "theWorld.books2.key.roundtable", place: NAVAL_BASE_ENABLED ? "theWorld.books2.key.roundtableNaval" : "theWorld.books2.key.roundtableMeadow" },
     ],
   },
   {
-    id: "view",
-    titleKey: "theWorld.guide.groupView",
+    title: "theWorld.books2.key.groupFly",
     items: [
-      { keys: "M", descKey: "theWorld.controls.minimapDesc", icon: "compass", tone: "teal" },
-      { keysKey: "theWorld.controls.drawerSwitchKeys", descKey: "theWorld.controls.drawerSwitchDesc", icon: "crew", tone: "amber" },
-      { keys: "P", descKey: "theWorld.controls.photoStudioDesc", icon: "camera", tone: "cerulean" },
-      { keys: "C", descKey: "theWorld.guide.cinemaDesc", icon: "cinema", tone: "teal" },
-      { keysKey: "theWorld.controls.cinemaControlsKeys", descKey: "theWorld.controls.cinemaControlsDesc", icon: "cinema", tone: "amber" },
-      { keysKey: "theWorld.controls.stampBookKeys", isMenuLocation: true, descKey: "theWorld.controls.stampBookDesc", icon: "trophy", tone: "amber" },
-      { keys: "Enter", descKey: "theWorld.guide.chatDesc", icon: "chat", tone: "teal" },
-      { keysKey: "theWorld.controls.slashCommandsKeys", descKey: "theWorld.controls.slashCommandsDesc", icon: "sparkle", tone: "amber" },
-      { keysKey: "theWorld.controls.chatSearchKeys", descKey: "theWorld.controls.chatSearchDesc", icon: "inspect", tone: "cerulean" },
-      { keys: "? / H", descKey: "theWorld.guide.guideDesc", icon: "question", tone: "amber" },
+      { desc: "theWorld.books2.key.altitude", keys: ["Q", "E"] },
+      { desc: "theWorld.books2.key.softLanding", keys: ["theWorld.books2.key.holdQ"] },
+      { desc: "theWorld.books2.key.dive", keys: ["F", "Esc"] },
+      { desc: "theWorld.books2.key.roll", keys: ["Space"] },
+      { desc: "theWorld.books2.key.land", keys: ["theWorld.books2.key.click"] },
+      { desc: "theWorld.books2.key.skyMenu", keys: ["theWorld.books2.key.rightClick"] },
+    ],
+  },
+  {
+    title: "theWorld.books2.key.groupWindow",
+    items: [
+      { desc: "theWorld.books2.key.chat", keys: ["Enter"] },
+      { desc: "theWorld.books2.key.slash", keys: ["Enter", "/"] },
+      { desc: "theWorld.books2.key.chatSearch", keys: [apple ? "⌘" : "Ctrl", "F"] },
+      { desc: "theWorld.books2.key.map", keys: ["M"] },
+      { desc: "theWorld.books2.key.photo", keys: ["P"] },
+      { desc: "theWorld.books2.key.cinema", keys: ["C"] },
+      { desc: "theWorld.books2.key.cinemaNext", keys: ["←", "→"] },
+      { desc: "theWorld.books2.key.cinemaPin", keys: ["Space"] },
+      { desc: "theWorld.books2.key.drawerSwitch", keys: [apple ? "⌥" : "Alt", "←", "→"] },
+      { desc: "theWorld.books2.key.book", place: "theWorld.books2.key.inTools" },
+      { desc: "theWorld.books2.key.guide", keys: ["?", "H"] },
+      { desc: "theWorld.books2.key.back", keys: ["Esc"] },
     ],
   },
 ];
 
-/**
- * `?` / `H` 1장짜리 다크 크리스탈 조작 가이드 모달.
- *
- * 이동·질주·점프·상호작용·불멍·감정표현·하늘 조망·포토 모드·우클릭 퀵메뉴·채팅 단축키를
- * 실시간 검색 필터와 스크롤 힌트와 함께 키캡 카드로 한눈에 정리한다.
- */
+/** `?`와 `H`로 여닫는 조작 안내. 읽고 찾는 자리라 줄을 누를 수 없다. */
 export const WorldControlsGuide = memo(function WorldControlsGuide({
   open,
   onClose,
@@ -92,56 +94,17 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
 }: WorldControlsGuideProps) {
   const t = getWorldT(locale);
   const [query, setQuery] = useState("");
-  const [hasMoreBelow, setHasMoreBelow] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-
-  const normalizedQuery = query.trim().toLowerCase();
-
-  const visibleGroups = useMemo(
-    () => (admiralEnabled
-      ? GUIDE_GROUPS
-      : GUIDE_GROUPS.map((group) => ({
-          ...group,
-          items: group.items.filter((item) => !item.admiralOnly),
-        }))),
-    [admiralEnabled],
-  );
-
-  const filteredGroups = useMemo(() => {
-    if (!normalizedQuery) return visibleGroups;
-    return visibleGroups
-      .map((group) => {
-        const groupTitleMatches = t(group.titleKey).toLowerCase().includes(normalizedQuery);
-        if (groupTitleMatches) return group;
-        const matchedItems = group.items.filter((item) => {
-          const desc = t(item.descKey).toLowerCase();
-          const keyLabel = (item.keysKey ? t(item.keysKey) : (item.keys ?? "")).toLowerCase();
-          return desc.includes(normalizedQuery) || keyLabel.includes(normalizedQuery);
-        });
-        return matchedItems.length > 0 ? { ...group, items: matchedItems } : null;
-      })
-      .filter((group): group is (typeof GUIDE_GROUPS)[number] => group !== null);
-  }, [normalizedQuery, t, visibleGroups]);
-
-  const updateScrollHint = useCallback(() => {
-    const el = bodyRef.current;
-    if (!el) {
-      setHasMoreBelow(false);
-      return;
-    }
-    setHasMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 6);
-  }, []);
+  const needle = query.trim().toLowerCase();
+  const word = (key: string) => key.startsWith("theWorld.") ? t(key as TheWorldMessageKey) : key;
+  const groups = GUIDE_GROUPS.map(({ title, items }) => ({
+    title,
+    items: items.filter((item) => (admiralEnabled || !item.admiralOnly)
+      && [title, item.desc, item.place ?? "", ...(item.keys ?? [])].some((text) => text && word(text).toLowerCase().includes(needle))),
+  })).filter(({ items }) => items.length > 0);
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setHasMoreBelow(false);
-      return;
-    }
-    const id = window.requestAnimationFrame(updateScrollHint);
-    return () => window.cancelAnimationFrame(id);
-  }, [filteredGroups.length, open, updateScrollHint]);
+    if (!open) setQuery("");
+  }, [open]);
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -209,7 +172,7 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
   return (
     <div
       ref={backdropRef}
-      className="the-world-panel-backdrop"
+      className="the-world-panel-backdrop twk twk-veil"
       role="presentation"
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -217,127 +180,51 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
     >
       <section
         ref={panelRef}
-        className="the-world-panel the-world-guide-modal"
+        className="twk-win is-reading twk-in twk-books-guide"
         role="dialog"
         aria-modal="true"
-        aria-label={t("theWorld.guide.aria")}
+        aria-label={t("theWorld.books2.key.title")}
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
-        <div className="the-world-crest" aria-hidden="true" />
-
-        <header className="the-world-panel-head">
-          <div className="the-world-dialogue-speaker">
-            <span className="the-world-qb-emblem" aria-hidden="true">
-              <WorldIcon name="question" size={18} tone="amber" />
-            </span>
-            <div>
-              <h2 className="the-world-dialogue-name">{t("theWorld.guide.title")}</h2>
-              <p className="the-world-dialogue-role">{t("theWorld.guide.subtitle")}</p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="the-world-chat-icon-btn"
-            aria-label={t("theWorld.guide.closeAria")}
-            onClick={onClose}
-          >
-            <WorldIcon name="close" size={15} />
-          </button>
+        <header className="twk-title">
+          <h2>{t("theWorld.books2.key.title")}</h2>
+          <span className="twk-sp" />
+          <KitField
+            type="search"
+            label={t("theWorld.books2.key.search")}
+            value={query}
+            onChange={setQuery}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              const composing = e.nativeEvent.isComposing || e.keyCode === 229 || e.key === "Process";
+              if (composing || e.key !== "Escape") return;
+              e.preventDefault();
+              if (query.trim().length > 0) setQuery("");
+              else onClose();
+            }}
+          />
+          <KitButton icon="close" label={t("theWorld.panel.closeAria")} onClick={onClose} />
         </header>
-
-        <div className="the-world-guide-search-row">
-          <div className="the-world-guide-search">
-            <WorldIcon name="inspect" size={13} tone="cerulean" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="the-world-guide-search-input"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                const composing = e.nativeEvent.isComposing || e.keyCode === 229 || e.key === "Process";
-                if (composing) return;
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  if (query.trim().length > 0) {
-                    setQuery("");
-                  } else {
-                    onClose();
-                  }
-                }
-              }}
-              placeholder={t("theWorld.guide.searchPlaceholder")}
-              aria-label={t("theWorld.guide.searchAria")}
-            />
-            {query.length > 0 ? (
-              <button
-                type="button"
-                className="the-world-fast-travel-search-clear"
-                aria-label={t("theWorld.guide.searchClearAria")}
-                onClick={() => {
-                  setQuery("");
-                  searchInputRef.current?.focus();
-                }}
-              >
-                <WorldIcon name="close" size={11} />
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className={`the-world-guide-scroll-wrap${hasMoreBelow ? " is-scrollable-bottom" : ""}`}>
-          <div
-            ref={bodyRef}
-            className="the-world-panel-body the-world-guide-body"
-            onScroll={updateScrollHint}
-          >
-            {filteredGroups.length === 0 ? (
-              <div className="the-world-qb-empty">
-                <WorldIcon name="inspect" size={20} tone="cerulean" />
-                <span>{t("theWorld.guide.searchEmpty", { query: query.trim() })}</span>
-              </div>
-            ) : (
-              filteredGroups.map((group) => (
-                <section key={group.id} className="the-world-guide-group">
-                  <h3 className="the-world-qb-section-title">{t(group.titleKey)}</h3>
-                  <div className="the-world-guide-grid">
-                    {group.items.map((item) => {
-                      const keyLabel = item.keysKey ? t(item.keysKey) : (item.keys ?? "");
-                      return (
-                        <div key={item.descKey} className="the-world-guide-row">
-                          <span className="the-world-guide-row-icon" aria-hidden="true">
-                            <WorldIcon name={item.icon} size={13} tone={item.tone} />
-                          </span>
-                          <span className="the-world-guide-desc">{t(item.descKey)}</span>
-                          {item.isMenuLocation ? (
-                            <span className="the-world-guide-menu-tag">{keyLabel}</span>
-                          ) : (
-                            <kbd className="the-world-guide-kbd">{keyLabel}</kbd>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+        <div className="twk-body twk-scroll">
+          {groups.length === 0 ? <p className="twk-sub">{t("theWorld.books2.key.searchEmpty", { query: query.trim() })}</p> : (
+            <div className="twk-books-keys">
+              {groups.map(({ title, items }) => (
+                <section key={title}>
+                  <h3 className="twk-cap">{t(title)}</h3>
+                  <ul>
+                    {items.map(({ desc, keys, place }) => (
+                      <li key={desc}>
+                        <span>{t(desc)}</span>
+                        {keys?.map((key) => <kbd key={key} className="twk-key">{word(key)}</kbd>)}
+                        {place ? <small className="twk-sub">{t(place)}</small> : null}
+                      </li>
+                    ))}
+                  </ul>
                 </section>
-              ))
-            )}
-          </div>
-          {hasMoreBelow ? (
-            <div className="the-world-scroll-hint-footer">
-              <button
-                type="button"
-                className="the-world-fast-travel-fade"
-                onClick={() => {
-                  bodyRef.current?.scrollBy({ top: 180, behavior: "smooth" });
-                }}
-              >
-                <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
-              </button>
+              ))}
             </div>
-          ) : null}
+          )}
         </div>
       </section>
     </div>

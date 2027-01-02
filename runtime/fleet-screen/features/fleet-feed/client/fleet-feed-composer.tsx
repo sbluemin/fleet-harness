@@ -23,11 +23,20 @@ import { feedText } from "./i18n.js";
 const EVERYONE_ID = "everyone";
 const ADMIRAL_ID = "admiral";
 
+/** 한 이름으로 함께 부르는 사람들. 더 월드의 공유 구역이 쓴다. */
+export interface FleetFeedGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly note?: string | undefined;
+  readonly members: readonly FleetFeedTarget[];
+}
+
 export interface FleetFeedComposerProps {
   readonly language: "en" | "ko";
   readonly feed: Pick<FleetFeedSnapshot, "commodores" | "crew">;
   /** 아무도 부르지 않았을 때 듣는 사람. 더 월드는 가까이 선 사람을 준다. 없으면 제독이다. */
   readonly nearby?: FleetFeedTarget | null | undefined;
+  readonly groups?: { readonly title: string; readonly items: readonly FleetFeedGroup[] } | undefined;
   /** 더 월드만의 `/` 명령. 없으면 대화 폭과 테마처럼 공용 명령이 선다. */
   readonly commands?: CommodoreReferenceInputProps["commands"];
   /** 글 전체가 이 화면의 명령이면 처리하고 참을 돌려준다. 말은 보내지 않는다. */
@@ -47,10 +56,14 @@ const targetOf = (speaker: FleetFeedSpeaker): FleetFeedTarget | null => {
   return { kind: "crew", objectiveId: speaker.rootObjectiveId, ...(speaker.role === "member" ? { memberId: speaker.objectiveId } : {}), name: speaker.name };
 };
 
-const nameOf = (target: FleetFeedTarget, text: ReturnType<typeof feedText>): string => target.kind === "everyone" ? text("everyone")
+/** 글 속의 표식이 가리키는 것. 사람 하나이거나 함께 부르는 여럿이다. */
+type Called = FleetFeedTarget | { readonly kind: "group"; readonly name: string; readonly members: readonly FleetFeedTarget[] };
+const GROUP_PREFIX = "group:";
+
+const nameOf = (target: Called, text: ReturnType<typeof feedText>): string => target.kind === "everyone" ? text("everyone")
   : target.kind === "admiral" ? text("sectionAdmiral") : target.name;
 
-export function FleetFeedComposer({ language, feed, nearby, commands, onCommand, onSent, onEmptyEnter, decision, showWidth = false, active = true }: FleetFeedComposerProps) {
+export function FleetFeedComposer({ language, feed, nearby, groups, commands, onCommand, onSent, onEmptyEnter, decision, showWidth = false, active = true }: FleetFeedComposerProps) {
   const text = feedText(language);
   const t = getCommodoreT(language);
   const server = useMachine();
@@ -89,11 +102,19 @@ export function FleetFeedComposer({ language, feed, nearby, commands, onCommand,
         icon: <SpeakerMark speaker={{ kind: speaker.role === "member" ? "member" : "commander", objectiveId: speaker.objectiveId!, name: speaker.name }} size="sm" />,
       })),
     }] : []),
-  ], [admiral, feed.commodores, feed.crew, text]);
+    ...(groups?.items.length ? [{
+      id: "groups", title: groups.title,
+      people: groups.items.map(({ id, name, note }) => ({
+        ref: { kind: "commodore" as const, id: `${GROUP_PREFIX}${id}`, title: name }, ...(note ? { note } : {}), icon: <ComposerRefIcon name="users" />,
+      })),
+    }] : []),
+  ], [admiral, feed.commodores, feed.crew, groups, text]);
 
-  const resolve = useCallback((reference: CommodoreOutgoingReference): FleetFeedTarget | null => {
+  const resolve = useCallback((reference: CommodoreOutgoingReference): Called | null => {
     if (typeof reference === "string") return null;
     if (reference.kind === "commodore") {
+      const group = reference.id.startsWith(GROUP_PREFIX) ? groups?.items.find(({ id }) => `${GROUP_PREFIX}${id}` === reference.id) : undefined;
+      if (group) return { kind: "group", name: group.name, members: group.members };
       if (reference.id === EVERYONE_ID) return { kind: "everyone" };
       if (reference.id === ADMIRAL_ID) return { kind: "admiral" };
       const speaker = feed.commodores.find(({ commodoreId }) => commodoreId === reference.id);
@@ -102,7 +123,7 @@ export function FleetFeedComposer({ language, feed, nearby, commands, onCommand,
     if (reference.kind !== "peerObjective") return null;
     const speaker = feed.crew.find(({ objectiveId }) => objectiveId === reference.id);
     return speaker ? targetOf(speaker) : null;
-  }, [feed.commodores, feed.crew]);
+  }, [feed.commodores, feed.crew, groups]);
 
   const fallback: FleetFeedTarget | null = nearby ?? (admiral ? { kind: "admiral" } : null);
   const draft = useSyncExternalStore(
@@ -126,7 +147,7 @@ export function FleetFeedComposer({ language, feed, nearby, commands, onCommand,
     }).join("").trim();
     if (references.length === 0 && onCommand && plain.startsWith("/") && onCommand(plain)) return;
     const typed = readTypedCalls(plain, people);
-    const targets = uniqueTargets([...called.flatMap((target) => target ? [target] : []), ...typed.targets]);
+    const targets = uniqueTargets([...called.flatMap((target) => !target ? [] : target.kind === "group" ? target.members : [target]), ...typed.targets]);
     const words = typed.body;
     const heard = targets.length ? targets : fallback ? [fallback] : [];
     if (heard.length === 0 || !words) throw new FeedNotice(text("who"));

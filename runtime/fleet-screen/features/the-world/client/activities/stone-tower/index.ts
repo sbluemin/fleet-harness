@@ -2,8 +2,6 @@
  * 돌탑 쌓기 (Alpine Stone Tower) 활동 공개 진입점.
  */
 
-import "./stone-tower.css";
-
 import type {
   WorldActivityDefinition,
   WorldActivityEngineContext,

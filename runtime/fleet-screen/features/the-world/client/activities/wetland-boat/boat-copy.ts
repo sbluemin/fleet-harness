@@ -6,8 +6,8 @@ export const BOAT_COPY = {
     en: "E · Board Rowboat",
   },
   rideBanner: {
-    ko: "습지 나룻배 · WASD 노 젓기 · Shift 빠르게 · Space 초롱불 · E 내리기",
-    en: "Marsh Rowboat · WASD Row · Shift Brisk · Space Lantern · E Dismount",
+    ko: "습지 나룻배 · WASD 노 젓기 · Shift 빠르게 · Space 초롱불",
+    en: "Marsh Rowboat · WASD Row · Shift Brisk · Space Lantern",
   },
   lanternChimeNight: {
     ko: "초롱불이 흔들리자 반딧불이 나룻배 주위로 모여듭니다.",
