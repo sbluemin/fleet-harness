@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
-import { getServerScrollMemory } from "../../../core/client/src/runtime/scroll-memory.js";
+import { drawnScale, getServerScrollMemory } from "../../../core/client/src/runtime/scroll-memory.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import "./unread-boundary.css";
 
@@ -58,9 +58,10 @@ export function useUnreadBoundary({
     if (!log || log.closest("[inert]") || log.clientHeight === 0) return;
     // 기록은 헤더와 입력창 뒤까지 흐른다. 고정 영역을 뺀 본문만 읽음으로 잡는다.
     const logRect = log.getBoundingClientRect();
+    const scale = drawnScale(log, logRect.height);
     const style = getComputedStyle(log);
-    const top = logRect.top + (parseFloat(style.paddingTop) || 0);
-    const bottom = logRect.bottom - (parseFloat(style.paddingBottom) || 0);
+    const top = logRect.top + (parseFloat(style.paddingTop) || 0) * scale;
+    const bottom = logRect.bottom - (parseFloat(style.paddingBottom) || 0) * scale;
     if (bottom <= top) return;
     let viewed = readSeq;
     for (const row of log.querySelectorAll<HTMLElement>("[data-entry-id]")) {
@@ -68,7 +69,7 @@ export function useUnreadBoundary({
       if (!reply || reply.streaming || reply.seq <= viewed) continue;
       const rect = (row.querySelector(".group-chat-md") ?? row).getBoundingClientRect();
       const overlap = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
-      if (rect.height > 0 && overlap >= Math.min(24, rect.height * 0.5)) viewed = reply.seq;
+      if (rect.height > 0 && overlap >= Math.min(24 * scale, rect.height * 0.5)) viewed = reply.seq;
     }
     if (viewed > readSeq) markRead(viewed);
   };
