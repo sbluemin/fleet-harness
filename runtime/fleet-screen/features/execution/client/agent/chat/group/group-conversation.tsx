@@ -15,7 +15,7 @@ import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } fro
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useConversationPresence } from "./conversation-presence.js";
 import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
-import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
+import { captureElementScrollSnapshot, drawnScale, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
@@ -690,7 +690,7 @@ export function GroupConversation({ inheritAccent, presence, readingPlace, snaps
     const logRect = log.getBoundingClientRect();
     if (anchorKey && anchorRect && anchorRect.height > 0 && logRect.height > 0) {
       const targetOffset = pending.snapshot.anchorOffset ?? 0;
-      const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) - targetOffset;
+      const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) / drawnScale(log, logRect.height) - targetOffset;
       const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
       log.scrollTop = Math.min(maxScroll, Math.max(0, desiredTop));
       programmaticTop.current = log.scrollTop;
@@ -919,9 +919,10 @@ export function GroupConversation({ inheritAccent, presence, readingPlace, snaps
     // 가상화 모드에서만 마운트된 행의 실측 높이를 커밋 직후 동기 반영한다(비가상화는 ResizeObserver가 비동기 기록).
     if (virtualized && !log.closest("[inert]") && log.clientHeight > 0) {
       let measuredChanged = false;
+      const scale = drawnScale(log, log.getBoundingClientRect().height);
       for (const [key, el] of rowElementsRef.current) {
         if (!el.isConnected) continue;
-        const h = el.getBoundingClientRect().height;
+        const h = el.getBoundingClientRect().height / scale;
         if (h > 0) {
           const prevH = measuredHeightsRef.current.get(key);
           if (prevH === undefined || Math.abs(prevH - h) >= 0.5) {
@@ -1032,10 +1033,11 @@ export function GroupConversation({ inheritAccent, presence, readingPlace, snaps
     const rowObserver = new ResizeObserver((observerEntries) => {
       if (log.closest("[inert]") || log.clientHeight === 0) return;
       let changed = false;
+      const scale = drawnScale(log, log.getBoundingClientRect().height);
       for (const entry of observerEntries) {
         const key = elementKeyRef.current.get(entry.target);
         if (!key) continue;
-        const h = entry.target.getBoundingClientRect().height;
+        const h = entry.target.getBoundingClientRect().height / scale;
         if (h <= 0) continue;
         const prevH = measuredHeightsRef.current.get(key);
         if (prevH === undefined || Math.abs(prevH - h) >= 0.5) {
@@ -1126,13 +1128,14 @@ export function GroupConversation({ inheritAccent, presence, readingPlace, snaps
       // 대화 열(독·입력창 포함)을 통째로 위로 밀어 아래를 비운다.
       const box = log.getBoundingClientRect();
       const row = target.getBoundingClientRect();
+      const scale = drawnScale(log, box.height);
       // 고정 헤더의 실제 몫은 대화 종류에 따라 달라진다. 첫 줄과 같은 자리에 맞춘다.
       const inset = reveal.align === "top" ? parseFloat(getComputedStyle(log).paddingTop) || 0 : 0;
       let top: number;
       if (row.height > 0 || box.height > 0) {
         top = reveal.align === "top"
-          ? log.scrollTop + row.top - box.top - log.clientTop - inset
-          : log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
+          ? log.scrollTop + (row.top - box.top) / scale - log.clientTop - inset
+          : log.scrollTop + (row.top - box.top + row.height / 2) / scale - log.clientTop - log.clientHeight / 2;
       } else {
         const idx = findItemIndexForEntryId(itemsRef.current, reveal.entryId);
         const curLayout = layoutRef.current;

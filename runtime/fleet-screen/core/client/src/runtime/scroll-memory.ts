@@ -21,6 +21,16 @@ export interface ScrollSnapshot {
   readonly anchorOffset?: number;
 }
 
+/**
+ * 바탕화면의 가운데 칸은 작은 점에서 커지며 나온다. 그동안 화면 좌표는 줄어 있고 스크롤과 여백은 그대로라, 둘을 함께 쓰려면 이 값으로 나눈다.
+ * 다 나온 뒤에는 크기가 바뀌지 않아 다시 재라는 알림도 오지 않는다.
+ */
+export function drawnScale(element: HTMLElement, drawnHeight: number): number {
+  const scale = element.offsetHeight > 0 ? drawnHeight / element.offsetHeight : 1;
+  // 소수로 떨어진 높이는 줄어든 것이 아니다.
+  return scale > 0 && Math.abs(scale - 1) > 0.01 ? scale : 1;
+}
+
 export interface ServerScrollMemory {
   save(scrollKey: string, snapshot: ScrollSnapshot): void;
   read(scrollKey: string): ScrollSnapshot | null;

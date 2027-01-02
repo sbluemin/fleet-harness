@@ -1,3 +1,4 @@
+import { drawnScale } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../shared/conversation/types.js";
 import type { DispatchTimelineItem } from "./dispatch-flow-model.js";
@@ -515,7 +516,7 @@ export function readCurrentVisualAnchor(log: HTMLElement | null): VisualAnchor |
     if (!key) continue;
     const rect = child.getBoundingClientRect();
     if (rect.height > 0 && rect.bottom > logRect.top + 1 && rect.top < logRect.bottom) {
-      return { key, offsetTop: rect.top - logRect.top, scrollTop: log.scrollTop };
+      return { key, offsetTop: (rect.top - logRect.top) / drawnScale(log, logRect.height), scrollTop: log.scrollTop };
     }
   }
   return null;
@@ -537,7 +538,7 @@ export function compensateAnchorScroll(
   const rect = anchorEl.getBoundingClientRect();
   const logRect = log.getBoundingClientRect();
   if (rect.height <= 0 || logRect.height <= 0) return false;
-  const delta = (rect.top - logRect.top) - anchor.offsetTop;
+  const delta = (rect.top - logRect.top) / drawnScale(log, logRect.height) - anchor.offsetTop;
   if (Math.abs(delta) >= 0.5) {
     const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
     log.scrollTop = Math.min(maxScroll, Math.max(0, log.scrollTop + delta));
