@@ -229,7 +229,6 @@ export function createBalloonStage(host: WorldActivityEngineContext): WorldActiv
 
   const ride: WorldRideHandle = {
     id: RIDE_ID,
-    bannerLabel: COPY.controls,
     step(input) {
       if (!flight || recalled) return null;
       const dt = Math.min(input.dt, 1 / 20);

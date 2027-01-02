@@ -494,6 +494,7 @@ describe("The World of a fleet", () => {
         useWorldQuestBoard: () => emptyQuestBoard,
         openCreateCommodore: () => undefined,
         openApprovals: () => undefined,
+        renderConversationFrame: () => null,
         renderActorConversation: () => null,
         renderCommodoreAsks: () => null,
       }),
@@ -523,7 +524,7 @@ describe("The World of a fleet", () => {
     for (const [index, id] of ["studio", "home", "studio"].entries()) {
       go(id);
       expect(worldRuntimeTracker).toMatchObject({ live: 1, peakLive: 1, disposed: index + 1, detachedOnDispose: index + 1 });
-      expect(host.querySelectorAll("canvas")).toHaveLength(1);
+      expect(host.querySelectorAll(".the-world-canvas")).toHaveLength(1);
     }
     act(() => { exitTheWorld({ reducedMotion: true }); });
     await vi.waitFor(() => expect(place("studio").lifecycle).toBe("closed"), { timeout: 5_000 });

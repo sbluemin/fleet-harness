@@ -2302,13 +2302,13 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
 :root[data-theme="light"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: dark;
   --conversation-side: transparent;
-  --world-sidebar-glass: linear-gradient(180deg, oklch(15% 0.024 256 / 54%), oklch(12% 0.022 258 / 48%));
+  --world-sidebar-glass: linear-gradient(180deg, var(--world-night-kit-sheet-a), var(--world-night-kit-sheet-b));
   --world-sidebar-glass-blur: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
-  --world-sidebar-glass-rim: oklch(90% 0.022 246 / 22%);
+  --world-sidebar-glass-rim: var(--world-night-kit-edge);
   --world-sidebar-glass-highlight: oklch(98% 0.016 244 / 16%);
   --world-sidebar-glass-shadow: 4px 0 24px oklch(4% 0.022 258 / 24%);
-  --world-sidebar-chip-bg: oklch(98% 0.012 248 / 12%);
-  --world-sidebar-chip-border: oklch(94% 0.018 248 / 22%);
+  --world-sidebar-chip-bg: var(--world-night-kit-wash2);
+  --world-sidebar-chip-border: var(--world-night-kit-edge);
   --world-sidebar-text-shadow: none;
   --world-sidebar-selected-bg: linear-gradient(135deg, oklch(96% 0.016 248 / 16%), oklch(84% 0.024 252 / 10%));
   --world-sidebar-selected-rim: oklch(96% 0.016 248 / 24%);
@@ -2318,17 +2318,17 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   --world-sidebar-badge-bg: oklch(16% 0.024 248 / 72%);
   --world-sidebar-badge-border: color-mix(in oklab, var(--aurora) 64%, oklch(100% 0 none / 32%));
   --world-sidebar-badge-ink: var(--aurora-ink);
-  --popover-face: oklch(15% 0.024 258 / 64%);
+  --popover-face: var(--world-night-kit-glass2);
   --popover-rim: oklch(92% 0.020 248 / 26%);
   --popover-ring: inset 0 0 0 0.5px var(--popover-rim);
   --popover-shadow: 0 18px 42px -10px oklch(4% 0.022 258 / 48%);
   --popover-surface-shadow: inset 0 0 0 0.5px var(--popover-rim), inset 0 1px 0 oklch(98% 0.014 246 / 20%), var(--popover-shadow);
   --popover-divider: oklch(92% 0.018 248 / 16%);
   --popover-icon-ink: oklch(86% 0.012 248);
-  --text-primary: oklch(98% 0.006 248);
-  --text-secondary: oklch(89% 0.012 248);
+  --text-primary: var(--world-night-kit-ink);
+  --text-secondary: var(--world-night-kit-ink2);
   --text-tertiary: oklch(79% 0.014 248);
-  --ink-pearl: oklch(98% 0.006 248);
+  --ink-pearl: var(--world-night-kit-ink);
   --ink-spectral: oklch(90% 0.012 248);
   --ink-muted: oklch(82% 0.014 248);
   --ink-fog: oklch(74% 0.014 248);
@@ -2369,10 +2369,10 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   --provider-codex: var(--world-night-provider-codex, oklch(81% 0.02 248));
   --provider-antigravity: var(--world-night-provider-antigravity, oklch(77% 0.02 288));
   --provider-anthropic: var(--world-night-provider-anthropic, oklch(75% 0.02 310));
-  --wash-hover: oklch(98% 0.012 248 / 11%);
-  --wash-selected: oklch(94% 0.016 248 / 13%);
+  --wash-hover: var(--world-night-kit-wash);
+  --wash-selected: var(--world-night-kit-wash2);
   --surface-row-selected: var(--wash-selected);
-  --surface-round-control: oklch(98% 0.012 248 / 13%);
+  --surface-round-control: var(--world-night-kit-wash2);
   --focus-wash: oklch(98% 0.012 248 / 14%);
   --focus-face: inset 0 0 0 100vmax oklch(98% 0.012 248 / 14%);
   --control-hover-fill: oklch(98% 0.012 248 / 12%);
@@ -2380,8 +2380,8 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   --control-wash-hover: oklch(98% 0.012 248 / 18%);
   --control-rest: oklch(98% 0.012 248 / 9%);
   --control-rest-hover: oklch(98% 0.012 248 / 17%);
-  --surface-panel: oklch(20% 0.024 256 / 36%);
-  --surface-panel-raised: oklch(24% 0.024 256 / 46%);
+  --surface-panel: var(--world-night-kit-wash);
+  --surface-panel-raised: var(--world-night-kit-wash2);
   --surface-rim: oklch(90% 0.020 248 / 18%);
   --surface-rim-strong: oklch(92% 0.022 248 / 28%);
   --hairline: oklch(90% 0.020 248 / 14%);
@@ -2405,7 +2405,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
 /* 낮: 밝고 맑은 화이트 크리스탈 글래스 + 쿨실버 림 + 선명한 원색 상태·공급자·정체성 토큰 */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: light;
-  --world-sidebar-glass: linear-gradient(180deg, oklch(99.6% 0.002 240 / 76%), oklch(99% 0.003 240 / 70%));
+  --world-sidebar-glass: linear-gradient(180deg, var(--world-day-kit-sheet-a), var(--world-day-kit-sheet-b));
   --world-sidebar-glass-blur: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
   --world-sidebar-glass-rim: oklch(74% 0.012 245 / 34%);
   --world-sidebar-glass-highlight: oklch(100% 0 none / 92%);
@@ -2496,13 +2496,13 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
 /* 노을: 따뜻한 황혼 스모크 리퀴드 글래스 + 고대비 선명한 원색 상태·공급자·정체성 토큰 */
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: dark;
-  --world-sidebar-glass: linear-gradient(180deg, oklch(21% 0.026 38 / 58%), oklch(16% 0.026 34 / 52%));
+  --world-sidebar-glass: linear-gradient(180deg, var(--world-sunset-kit-sheet-a), var(--world-sunset-kit-sheet-b));
   --world-sidebar-glass-blur: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
-  --world-sidebar-glass-rim: oklch(95% 0.026 72 / 26%);
+  --world-sidebar-glass-rim: var(--world-sunset-kit-edge);
   --world-sidebar-glass-highlight: oklch(99% 0.022 76 / 20%);
   --world-sidebar-glass-shadow: 4px 0 24px oklch(12% 0.024 26 / 24%);
-  --world-sidebar-chip-bg: oklch(98% 0.022 72 / 13%);
-  --world-sidebar-chip-border: oklch(96% 0.024 72 / 24%);
+  --world-sidebar-chip-bg: var(--world-sunset-kit-wash2);
+  --world-sidebar-chip-border: var(--world-sunset-kit-edge);
   --world-sidebar-text-shadow: none;
   --world-sidebar-selected-bg: linear-gradient(135deg, oklch(98% 0.024 76 / 18%), oklch(94% 0.026 68 / 11%));
   --world-sidebar-selected-rim: oklch(98% 0.026 76 / 28%);
@@ -2512,17 +2512,17 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   --world-sidebar-badge-bg: oklch(22% 0.026 36 / 72%);
   --world-sidebar-badge-border: color-mix(in oklab, var(--aurora) 62%, oklch(98% 0.022 76 / 34%));
   --world-sidebar-badge-ink: var(--aurora-ink);
-  --popover-face: oklch(20% 0.026 36 / 64%);
+  --popover-face: var(--world-sunset-kit-glass2);
   --popover-rim: oklch(95% 0.026 72 / 26%);
   --popover-ring: inset 0 0 0 0.5px var(--popover-rim);
   --popover-shadow: 0 16px 38px -10px oklch(12% 0.024 25 / 44%);
   --popover-surface-shadow: inset 0 0 0 0.5px var(--popover-rim), inset 0 1px 0 oklch(99% 0.022 76 / 22%), var(--popover-shadow);
   --popover-divider: oklch(94% 0.024 70 / 17%);
   --popover-icon-ink: oklch(88% 0.018 70);
-  --text-primary: oklch(98% 0.010 80);
-  --text-secondary: oklch(91% 0.016 74);
+  --text-primary: var(--world-sunset-kit-ink);
+  --text-secondary: var(--world-sunset-kit-ink2);
   --text-tertiary: oklch(82% 0.018 68);
-  --ink-pearl: oklch(99% 0.008 80);
+  --ink-pearl: var(--world-sunset-kit-ink);
   --ink-spectral: oklch(92% 0.015 74);
   --ink-muted: oklch(85% 0.017 70);
   --ink-fog: oklch(78% 0.018 66);
@@ -2563,10 +2563,10 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   --provider-codex: var(--world-sunset-provider-codex, oklch(82% 0.02 248));
   --provider-antigravity: var(--world-sunset-provider-antigravity, oklch(78% 0.02 288));
   --provider-anthropic: var(--world-sunset-provider-anthropic, oklch(76% 0.02 310));
-  --wash-hover: oklch(98% 0.022 72 / 13%);
-  --wash-selected: oklch(98% 0.024 76 / 14%);
+  --wash-hover: var(--world-sunset-kit-wash);
+  --wash-selected: var(--world-sunset-kit-wash2);
   --surface-row-selected: var(--wash-selected);
-  --surface-round-control: oklch(98% 0.022 72 / 15%);
+  --surface-round-control: var(--world-sunset-kit-wash2);
   --focus-wash: oklch(98% 0.022 72 / 16%);
   --focus-face: inset 0 0 0 100vmax oklch(98% 0.022 72 / 15%);
   --control-hover-fill: oklch(98% 0.022 72 / 14%);
@@ -2574,8 +2574,8 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   --control-wash-hover: oklch(98% 0.022 72 / 19%);
   --control-rest: oklch(98% 0.022 72 / 10%);
   --control-rest-hover: oklch(98% 0.022 72 / 18%);
-  --surface-panel: oklch(24% 0.026 38 / 44%);
-  --surface-panel-raised: oklch(28% 0.026 40 / 54%);
+  --surface-panel: var(--world-sunset-kit-wash);
+  --surface-panel-raised: var(--world-sunset-kit-wash2);
   --surface-rim: oklch(94% 0.026 70 / 22%);
   --surface-rim-strong: oklch(95% 0.026 72 / 32%);
   --hairline: oklch(94% 0.024 70 / 16%);

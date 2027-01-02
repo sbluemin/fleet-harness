@@ -34,12 +34,6 @@ export const SWING_STAGE_COPY: Readonly<Record<SwingStage, SwingStageCopy>> = {
 
 export const SWING_CONTROLS = t("W·S로 덩굴을 밀고 Space로 놓거나 뛰어요.", "Push the vine with W·S. Press Space to let go or jump.");
 
-export const swingKeys = (sim: SwingSim): ActivityLocalizedText => sim.mode === "finale" || sim.mode === "done"
-  ? t("종소리가 숲에 퍼져요", "The bell rings through the forest")
-  : sim.mode === "vine"
-  ? t("W·S 밀기 · Space 놓기", "W·S swing · Space let go")
-  : t("W·S 걷기 · Space 뛰기", "W·S walk · Space jump");
-
 const tierSpec = (stage: SwingStage): WorldChallengeTierSpec => {
   const { goal, twist } = SWING_STAGE_COPY[stage];
   const { parSec } = SWING_STAGES[stage];

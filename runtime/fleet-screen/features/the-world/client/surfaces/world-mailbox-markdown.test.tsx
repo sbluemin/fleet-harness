@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WorldQuestBoardData, WorldSnapshot } from "../../shared/world-types.js";
 import { resetWorldProgressData } from "../world-store.js";
+import { WorldMailPage, type WorldMailPageProps } from "./fleet/mail-page.js";
+import { KitWindow } from "./kit/world-kit.js";
 import { parseInlineMarkdownLinks, WorldInlineMarkdown } from "./world-inline-markdown.js";
 import {
   computeMailboxCounts,
@@ -13,9 +15,16 @@ import {
   mailboxMissionKey,
   mailboxReportKey,
   resolveMailboxMissionKey,
-  WorldMailbox,
   type WorldMailboxItem,
-} from "./world-mailbox.js";
+} from "./world-mailbox-items.js";
+
+function MailWindow(props: WorldMailPageProps) {
+  return (
+    <KitWindow title="Fleet" sections={[{ id: "mail", icon: "mail", label: "Mailbox", hue: 235 }]} current="mail" onSelect={() => {}} onClose={props.onClose} closeLabel="Close">
+      <WorldMailPage {...props} />
+    </KitWindow>
+  );
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -199,8 +208,7 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
 
     act(() => {
       root!.render(
-        <WorldMailbox
-          open
+        <MailWindow
           locale="en"
           questData={SAMPLE_QUEST_DATA}
           snapshot={SAMPLE_SNAPSHOT}
@@ -210,32 +218,24 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
       );
     });
 
-    expect(mountNode!.querySelector('[data-mailbox-pending-redirect="true"]')).toBeNull();
-    expect(mountNode!.querySelector(".the-world-mailbox-card.is-urgent")).toBeNull();
-    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("2 unread news");
-    const renderedLink = mountNode!.querySelector<HTMLAnchorElement>(".the-world-mailbox-item-summary a");
+    const unreadCount = () => mountNode!.querySelector('[data-testid="world-mail-filter-unread"] small')?.textContent ?? "0";
+    expect(unreadCount()).toBe("2");
+
+    // Opening a row reads it and shows the report with its safe links
+    const report = mountNode!.querySelector<HTMLElement>('[data-mailbox-item-key="report:commodore:c1:seq:1"]')!;
+    expect(report.dataset.mailboxUnread).toBe("true");
+    act(() => { report.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click(); });
+    expect(report.dataset.mailboxUnread).toBe("false");
+    const renderedLink = report.querySelector<HTMLAnchorElement>("a");
     expect(renderedLink?.textContent).toBe("PR #2890");
     expect(renderedLink?.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/pull/2890");
+    expect(unreadCount()).toBe("1");
 
-    // Keyboard Enter on an unread mailbox card marks that item read (replacing per-card read buttons)
-    const firstUnreadCard = mountNode!.querySelector<HTMLElement>(".the-world-mailbox-item.is-unread");
-    expect(firstUnreadCard).not.toBeNull();
-    expect(firstUnreadCard!.tabIndex).toBe(0);
-    act(() => {
-      firstUnreadCard!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(firstUnreadCard!.classList.contains("is-unread")).toBe(false);
-    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("1 unread news");
-
-    const markAllBtn = mountNode!.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
-    expect(markAllBtn).not.toBeNull();
-    act(() => {
-      markAllBtn!.click();
-    });
-
-    expect(mountNode!.querySelector('[data-mailbox-pending-redirect="true"]')).toBeNull();
-    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("0 unread news");
-    expect(mountNode!.querySelector('button[aria-label="Mark all read"]')).toBeNull();
+    const markAllBtn = Array.from(mountNode!.querySelectorAll("button")).find((button) => button.textContent === "Mark all read")!;
+    act(() => { markAllBtn.click(); });
+    expect(unreadCount()).toBe("0");
+    expect(mountNode!.querySelector('[data-mailbox-unread="true"]')).toBeNull();
+    expect(markAllBtn.disabled).toBe(true);
   });
 
   it("normalizes completed mail read state by objectiveId across live and /finished transitions, legacy keys, and console read watermarks", () => {
@@ -280,11 +280,10 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
     expect(computeMailboxCounts(finishedQuestData, [], undefined, new Map([["obj-42", 4_999]])).unreadNews).toBe(1);
     expect(computeMailboxCounts(finishedQuestData, [], undefined, new Map([["obj-42", 5_000]])).unreadNews).toBe(0);
 
-    // WorldMailbox renders canonical key and honors consoleReadWatermarks
+    // The mail page renders canonical key and honors consoleReadWatermarks
     act(() => {
       root!.render(
-        <WorldMailbox
-          open
+        <MailWindow
           locale="en"
           questData={finishedQuestData}
           snapshot={SAMPLE_SNAPSHOT}
@@ -296,6 +295,5 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
     const item = mountNode!.querySelector<HTMLElement>('[data-mailbox-item-key="mission:obj-42"]');
     expect(item).not.toBeNull();
     expect(item!.getAttribute("data-mailbox-unread")).toBe("false");
-    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("0 unread news");
   });
 });

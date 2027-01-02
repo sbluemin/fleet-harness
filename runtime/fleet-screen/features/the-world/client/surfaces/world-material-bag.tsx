@@ -11,16 +11,16 @@ import { destinationFor, type Destination } from "../props/collection-destinatio
 import type { PropText, WorldCollectionCost, WorldCollectionSnapshot, WorldProp } from "../props/contract.js";
 import { getWorldPropLevel, WORLD_BOX_MATERIALS, WORLD_PROPS } from "../props/index.js";
 import { WORLD_SEASON_MATERIALS, type SeasonMaterial } from "../props/season-materials.js";
-import { WorldIcon } from "./world-icons.js";
+import { KitButton } from "./kit/world-kit.js";
 import { WorldMaterialArt } from "./world-material-art.js";
 import { PropArt } from "./world-prop-art.js";
 
 const groups = {
-  mushroom: { ko: "버섯", en: "Mushrooms", icon: "leaf" },
-  beach: { ko: "조개와 표류물", en: "Shore finds", icon: "compass" },
-  bath: { ko: "입욕제와 용액", en: "Salts & bubbles", icon: "rain" },
-  season: { ko: "계절과 날씨", en: "Seasons & sky", icon: "sakura" },
-  snack: { ko: "완성 간식", en: "Snacks", icon: "fire" },
+  mushroom: { ko: "버섯", en: "Mushrooms" },
+  beach: { ko: "조개와 표류물", en: "Shore finds" },
+  bath: { ko: "입욕제와 용액", en: "Salts & bubbles" },
+  season: { ko: "계절과 날씨", en: "Seasons & sky" },
+  snack: { ko: "완성 간식", en: "Snacks" },
 } as const;
 
 interface Material {
@@ -98,7 +98,7 @@ interface BagProps {
   select: (id: string) => void;
   visit: (region: Destination) => void;
   showRecipe: (prop: WorldProp) => void;
-  reveal: (button: HTMLButtonElement | null) => void;
+  reveal: (element: HTMLElement | null) => void;
 }
 
 export function WorldMaterialBag({ locale, state, costs, selected, select, visit, showRecipe, reveal }: BagProps) {
@@ -131,49 +131,56 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
     return [{ prop, count: ingredient.count, level, available, owned }];
   }).sort((a, b) => Number(b.available) - Number(a.available) || Number(a.owned) - Number(b.owned));
 
-  return <>
-    <div className="the-world-collection-sets the-world-bag-groups" role="group" aria-label={en ? "Contents" : "가방 분류"}>
-      {groupNames.map(key => (
-        <button key={key} type="button" ref={group === key ? reveal : undefined} aria-pressed={group === key} onClick={() => select(contents[key][0]!.id)}>
-          <WorldIcon name={groups[key].icon} size={17} tone={key === "snack" ? "amber" : "teal"} />
-          <strong>{label(groups[key])}</strong>
-          <span>{contents[key].filter(m => count(m) > 0).length} / {contents[key].length}</span>
-        </button>
-      ))}
+  return (
+    <div className="twk-two">
+      <div className="twk-scroll twk-books2-bag">
+        {groupNames.map(key => (
+          <section key={key} aria-label={label(groups[key])}>
+            <h4 className="twk-cap">{label(groups[key])} <span className="twk-dim">{contents[key].filter(m => count(m) > 0).length}/{contents[key].length}</span></h4>
+            <div className="twk-cells twk-books2-cells">
+              {contents[key].map(m => (
+                <button type="button" key={m.id} ref={m === item ? reveal : undefined} className="twk-cell" aria-pressed={m === item}
+                  data-none={count(m) === 0 || undefined} onClick={() => select(m.id)}>
+                  <WorldMaterialArt id={m.id} size={48} />
+                  <span>{label(m.name)}</span>
+                  <small className="twk-sub">{count(m)}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+      <section className="twk-det twk-books2-det" key={item.id} aria-label={label(item.name)}>
+        <div className="twk-scroll twk-books2-det-body">
+          <WorldMaterialArt id={item.id} size={72} />
+          <h3>{label(item.name)}</h3>
+          <span className="twk-sub">{t("theWorld.books2.owned", { count: count(item) })}</span>
+          <div className="twk-books2-facts">
+            <h4>{t("theWorld.books2.where")}</h4>
+            <p>{[place(item), group === "season" && condition(item), label(item.source)].filter(Boolean).join(", ")}</p>
+            {inBox && <p>{t("theWorld.books2.alsoCrate")}</p>}
+            <h4>{t("theWorld.books2.uses")}</h4>
+            <p>{label(item.use)}</p>
+            {state.collection && item.growth && !recipes.some(r => r.level) && <p>{t("theWorld.books2.growsTo", { level: item.growth })}</p>}
+          </div>
+          {recipes.map(r => (
+            <button type="button" className="twk-row twk-books2-use" key={r.prop.id} onClick={() => showRecipe(r.prop)}>
+              <PropArt prop={r.prop} color={state.collection?.colors[r.prop.id]} />
+              <span className="twk-main">
+                <b>{label(r.prop.name)}</b>
+                {(r.available || r.level || r.owned) && <span className="twk-sub">
+                  {r.available ? t(r.level ? "theWorld.books2.canGrow" : "theWorld.books2.canCraft")
+                    : r.level ? t("theWorld.books2.level", { level: r.level }) : t("theWorld.collection.earned")}
+                </span>}
+              </span>
+              <b data-short={count(item) < r.count || undefined}>{count(item)}/{r.count}</b>
+            </button>
+          ))}
+        </div>
+        <div className="twk-books2-det-acts">
+          <KitButton tone="pri" onClick={() => visit(item.region)}>{t("theWorld.books2.goTo", { place: place(item) })}</KitButton>
+        </div>
+      </section>
     </div>
-    <div className="the-world-collection-page the-world-bag-list" key={group}>
-      <header><strong>{label(groups[group])}</strong><span>{en ? "Where to find" : "얻는 곳"}</span><span>{en ? "Held" : "보유"}</span></header>
-      {rows.map(m => (
-        <button type="button" key={m.id} ref={m === item ? reveal : undefined} aria-pressed={m === item} onClick={() => select(m.id)}>
-          <strong><WorldMaterialArt id={m.id} />{label(m.name)}</strong>
-          <span>{place(m)}{condition(m) && ` · ${condition(m)}`}</span>
-          <b>{count(m)}</b>
-        </button>
-      ))}
-    </div>
-    <section className="the-world-collection-detail the-world-material-detail" key={item.id} aria-label={label(item.name)}>
-      <h3>{label(item.name)} <b>× {count(item)}</b></h3>
-      <h4>{en ? "Where to find" : "얻는 곳"}</h4>
-      <p>{[place(item), group === "season" && condition(item), label(item.source)].filter(Boolean).join(" · ")}</p>
-      {inBox && <p>{en ? "Also in supply boxes" : "보급 상자에서도 나와요"}</p>}
-      <button type="button" className="the-world-prop-link" onClick={() => visit(item.region)}>
-        <WorldIcon name="pin" size={14} />{t("theWorld.collection.visit", { place: place(item) })}
-      </button>
-      <h4>{en ? "Uses" : "쓰는 곳"}</h4>
-      <p>{label(item.use)}</p>
-      {state.collection && item.growth && !recipes.some(r => r.level) &&
-        <p>{en ? `Upgrade accessories to level ${item.growth}` : `소품을 ${item.growth}단계로 올릴 때 써요.`}</p>}
-      {recipes.map(r => (
-        <button type="button" className="the-world-material-recipe" key={r.prop.id} onClick={() => showRecipe(r.prop)}>
-          <PropArt prop={r.prop} color={state.collection?.colors[r.prop.id]} />
-          <span>{label(r.prop.name)}
-            {r.level && (en ? ` · Level ${r.level}` : ` · ${r.level}단계`)}
-            {r.available && <small>{r.level ? (en ? "Upgrade now" : "성장 가능") : t("theWorld.collection.ready")}</small>}
-            {r.owned && !r.level && <small>{t("theWorld.collection.earned")}</small>}
-          </span>
-          <b>× {r.count}</b>
-        </button>
-      ))}
-    </section>
-  </>;
+  );
 }

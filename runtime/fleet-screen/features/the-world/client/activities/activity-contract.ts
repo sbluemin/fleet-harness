@@ -7,7 +7,7 @@ import type {
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type { MongleRole, MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { Group } from "three";
 
 import {
@@ -102,14 +102,8 @@ export interface WorldSeatSpec {
   /** 8초 후 졸기(`doze`) 전환 허용 여부. 기본 true. */
   readonly allowDoze?: boolean | undefined;
   readonly camera?: WorldSeatCameraSpec | undefined;
+  /** 놀이가 `describeSeat`로 글을 주지 않는 자리의 이름. */
   readonly bannerLabel?: ActivityLocalizedText | undefined;
-  /** 날씨·시간 등 현재 환경 변화에 따라 착석 배너 문구를 동적으로 갱신할 때 사용(없으면 `bannerLabel` 사용). */
-  readonly getBannerLabel?:
-    | ((env: {
-        readonly weatherMode: WorldWeatherMode;
-        readonly timeMode: WorldTimeMode;
-      }) => ActivityLocalizedText)
-    | undefined;
   /** 착석 중 집중 타이머를 함께 표시할지 여부(예: 14 명당 자리). */
   readonly showFocusTimer?: boolean | undefined;
 }
@@ -306,8 +300,17 @@ export interface WorldActivityQueryContext {
   readonly storage: WorldActivityStorageReader;
 }
 
+/** 앉아 있는 동안 카드에 보일 글. 지금 시간대와 날씨에 맞는 것 하나만 담는다. */
+export interface WorldActivitySeatView {
+  readonly name: ActivityLocalizedText;
+  readonly line: ActivityLocalizedText;
+  readonly body?: ReactNode;
+}
+
 export interface WorldActivitySeatAction {
   readonly id: string;
+  /** 쉬는 카드에서 노란 버튼이 된다. 자리마다 하나만 둔다. */
+  readonly primary?: boolean | undefined;
   readonly seatKinds?: readonly WorldSeatKind[] | undefined;
   readonly seatIds?: readonly string[] | undefined;
   readonly label: ActivityLocalizedText;
@@ -621,6 +624,8 @@ export interface WorldActivityDefinition {
   readonly spots?: readonly WorldActivitySpot[] | undefined;
   readonly getDynamicSpots?: ((ctx: WorldActivityQueryContext) => readonly WorldActivitySpot[]) | undefined;
   readonly seatActions?: readonly WorldActivitySeatAction[] | undefined;
+  /** 이 놀이가 마련한 자리에 앉았을 때의 글. 다른 놀이의 자리면 null. */
+  readonly describeSeat?: ((seat: WorldSeatSpec, ctx: WorldActivityQueryContext, locale: ConsoleLocale | undefined) => WorldActivitySeatView | null) | undefined;
   readonly ambientSounds?: readonly WorldActivityAmbientSound[] | undefined;
   createStage?(ctx: WorldActivityEngineContext): WorldActivityEngineStage;
   onInteract(spot: ResolvedWorldActivitySpot, ctx: WorldActivityActionContext): void;

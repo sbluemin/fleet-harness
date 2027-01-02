@@ -796,7 +796,9 @@ export type WorldDrawerReturnOrigin =
   | { readonly kind: "admiral"; readonly activityOpen: boolean }
   | { readonly kind: "roundtable"; readonly taskforceId: string }
   | { readonly kind: "warRoom" }
-  | { readonly kind: "mailbox" };
+  | { readonly kind: "mailbox" }
+  /** 전체 채팅에서 얼굴이나 이름을 눌러 왔다. 돌아가면 누른 말이 그 자리에 보인다. */
+  | { readonly kind: "feed" };
 
 export interface WorldDetailReturnFocus {
   readonly openerKey: string;
@@ -1166,7 +1168,6 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
 
 export type WorldWarRoomViewMode = "villages" | "districts";
 export type WorldWarRoomDistrictScope = "all" | "shared" | "dirty";
-export type WorldWarRoomCommodoreFilter = "all" | "approval" | "error" | "attention" | "working";
 export type WorldWarRoomSortMode = "tier" | "activity";
 
 /** 더 월드 체류 중 함대 통합 상황실을 닫았다 다시 열 때 복원하는 선택 조건·스크롤·보던 행 상태. */
@@ -1175,7 +1176,6 @@ export interface WorldWarRoomViewState {
   readonly districtScope: WorldWarRoomDistrictScope;
   readonly atlasQuery: string;
   readonly commodoreQuery: string;
-  readonly commodoreStatusFilter: WorldWarRoomCommodoreFilter;
   readonly sortMode: WorldWarRoomSortMode;
   readonly villageScrollTop: number;
   readonly districtScrollTop: number;
@@ -1190,7 +1190,6 @@ export const DEFAULT_WAR_ROOM_VIEW_STATE: WorldWarRoomViewState = {
   districtScope: "all",
   atlasQuery: "",
   commodoreQuery: "",
-  commodoreStatusFilter: "all",
   sortMode: "activity",
   villageScrollTop: 0,
   districtScrollTop: 0,
@@ -3884,6 +3883,11 @@ export function returnFromDrawerOrigin(): WorldDrawerReturnOrigin | null {
       return origin;
     case "mailbox":
       openMailbox();
+      return origin;
+    case "feed":
+      closeActorInteraction();
+      closeRoundtableMeeting();
+      setChatActive(true);
       return origin;
   }
 }

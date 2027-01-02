@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { CommodoreReplySummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
+import { getFleetMachines, onEveryMachine } from "../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { fetchReplyPage } from "./theaters-api.js";
@@ -170,3 +171,7 @@ export function useCommodoreReads(id: string) {
   const cursor = useSyncExternalStore(reads.subscribe, () => reads.cursor(id), () => undefined);
   return { reads, cursor };
 }
+
+export const subscribeUnreadCommodores = (listener: () => void): (() => void) => onEveryMachine((server) => commodoreReads.of(server).subscribe(listener));
+/** 읽지 않은 답이 있는 사령관들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */
+export const unreadCommodores = (): string => getFleetMachines().flatMap((server) => [...commodoreReads.of(server).snapshot().keys()]).join(",");

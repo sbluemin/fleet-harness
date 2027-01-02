@@ -15,7 +15,7 @@ import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } fro
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useConversationPresence } from "./conversation-presence.js";
 import { useMachine } from "../../../../../../core/client/src/runtime/machine-scope.js";
-import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
+import { captureElementScrollSnapshot, drawnScale, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
@@ -94,10 +94,13 @@ import "./group-chat.css";
 export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & { readonly entries: readonly AgentConversationEntry[] };
 
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
+/** 얼굴이나 이름을 누르면 그 사람과의 대화로 가는 대화(전체 채팅)만 준다. 없으면 얼굴과 이름은 지금처럼 글자와 그림이다. */
+export const ConversationSpeakerOpen = React.createContext<AgentConversationProps["openSpeaker"]>(undefined);
 
 export interface GroupConversationProps {
   readonly inheritAccent?: AgentConversationProps["inheritAccent"];
   readonly presence?: AgentConversationProps["presence"];
+  readonly readingPlace?: AgentConversationProps["readingPlace"];
   readonly snapshot: ConversationLogSnapshot;
   readonly language: ConsoleLocale | undefined;
   readonly accessibleNames?: AgentConversationProps["accessibleNames"];
@@ -187,7 +190,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ inheritAccent, presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
+export function GroupConversation({ inheritAccent, presence, readingPlace, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -203,6 +206,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
   // 태스크포스는 가운데 화면이 아닌 창에도 선다. 가운데에 무엇이 열려 있든 자기 자리를 쓴다.
   const taskforceId = presence?.scope === "group" ? presence.conversationId : null;
   const scrollKey = React.useMemo<string | null>(() => {
+    if (readingPlace) return readingPlace;
     if (taskforceId) return `surface-chat:taskforce:${taskforceId}`;
     if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
     if (commodore?.commodoreId === "admiral") return "admiral-chat";
@@ -218,7 +222,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       return `surface-chat:${activeSurface.surfaceId}:${surfaceTarget}`;
     }
     return null;
-  }, [taskforceId, snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
+  }, [readingPlace, taskforceId, snapshot.rootObjectiveId, givenCommodoreId, commodore?.commodoreId, activeSurface]);
   const scrollBindingId = server && scrollKey ? `${server.id}\0${scrollKey}` : null;
   const appliedScrollBindingRef = React.useRef<string | null>(null);
   const pendingScrollRestoreRef = React.useRef<{ readonly snapshot: ScrollSnapshot; initialGrowth: string | null } | null>(null);
@@ -686,7 +690,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     const logRect = log.getBoundingClientRect();
     if (anchorKey && anchorRect && anchorRect.height > 0 && logRect.height > 0) {
       const targetOffset = pending.snapshot.anchorOffset ?? 0;
-      const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) - targetOffset;
+      const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) / drawnScale(log, logRect.height) - targetOffset;
       const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
       log.scrollTop = Math.min(maxScroll, Math.max(0, desiredTop));
       programmaticTop.current = log.scrollTop;
@@ -915,9 +919,10 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     // 가상화 모드에서만 마운트된 행의 실측 높이를 커밋 직후 동기 반영한다(비가상화는 ResizeObserver가 비동기 기록).
     if (virtualized && !log.closest("[inert]") && log.clientHeight > 0) {
       let measuredChanged = false;
+      const scale = drawnScale(log, log.getBoundingClientRect().height);
       for (const [key, el] of rowElementsRef.current) {
         if (!el.isConnected) continue;
-        const h = el.getBoundingClientRect().height;
+        const h = el.getBoundingClientRect().height / scale;
         if (h > 0) {
           const prevH = measuredHeightsRef.current.get(key);
           if (prevH === undefined || Math.abs(prevH - h) >= 0.5) {
@@ -1028,10 +1033,11 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     const rowObserver = new ResizeObserver((observerEntries) => {
       if (log.closest("[inert]") || log.clientHeight === 0) return;
       let changed = false;
+      const scale = drawnScale(log, log.getBoundingClientRect().height);
       for (const entry of observerEntries) {
         const key = elementKeyRef.current.get(entry.target);
         if (!key) continue;
-        const h = entry.target.getBoundingClientRect().height;
+        const h = entry.target.getBoundingClientRect().height / scale;
         if (h <= 0) continue;
         const prevH = measuredHeightsRef.current.get(key);
         if (prevH === undefined || Math.abs(prevH - h) >= 0.5) {
@@ -1122,13 +1128,14 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       // 대화 열(독·입력창 포함)을 통째로 위로 밀어 아래를 비운다.
       const box = log.getBoundingClientRect();
       const row = target.getBoundingClientRect();
+      const scale = drawnScale(log, box.height);
       // 고정 헤더의 실제 몫은 대화 종류에 따라 달라진다. 첫 줄과 같은 자리에 맞춘다.
       const inset = reveal.align === "top" ? parseFloat(getComputedStyle(log).paddingTop) || 0 : 0;
       let top: number;
       if (row.height > 0 || box.height > 0) {
         top = reveal.align === "top"
-          ? log.scrollTop + row.top - box.top - log.clientTop - inset
-          : log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
+          ? log.scrollTop + (row.top - box.top) / scale - log.clientTop - inset
+          : log.scrollTop + (row.top - box.top + row.height / 2) / scale - log.clientTop - log.clientHeight / 2;
       } else {
         const idx = findItemIndexForEntryId(itemsRef.current, reveal.entryId);
         const curLayout = layoutRef.current;
@@ -1946,6 +1953,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const t = getGroupT(language);
   const content = React.useContext(ConversationMessageContent)?.(entry);
   const sectionOf = React.useContext(ConversationSpeakerSection);
+  const openSpeaker = React.useContext(ConversationSpeakerOpen);
   // 답 단추는 이 말의 화자에게 보낸다 — 훅은 이른 반환보다 앞에 선다.
   const replySpeaker = entry.speaker;
   const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text, replySpeaker) : undefined), [onOpenUISend, replySpeaker]);
@@ -1984,6 +1992,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
                   label={recipient.name}
                   mark={<SpeakerMark speaker={recipient} size="sm" />}
                   tone={speakerTone(recipient)}
+                  {...(openSpeaker ? { onActivate: () => openSpeaker.open(recipient, entry.id), ariaLabel: openSpeaker.label(recipient) } : {})}
                 />
               ))}
               {via}
@@ -2003,11 +2012,13 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // 역할 이름인 사령관은 이 화면의 언어로 부른다 — 원장이 실어 오는 이름은 언어를 모른다. 별칭은 그대로 둔다.
   const speaker = entry.speaker.kind === "commodore" ? { ...entry.speaker, name: commodoreDisplayName(entry.speaker.name, t("group.commodore")) } : entry.speaker;
   // 표식은 묶음 꼬리(마지막으로 서는 말풍선) 옆에 선다 — 묶음 왼쪽 아래.
-  const mark = !tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />;
+  const opens = (face: React.ReactNode, kind: string): React.ReactNode => !openSpeaker || !face ? face
+    : <button type="button" className={`group-chat-speaker-open ${kind}`} aria-label={openSpeaker.label(speaker)} title={openSpeaker.label(speaker)} onClick={() => openSpeaker.open(speaker, entry.id)}>{face}</button>;
+  const mark = opens(!tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />, "is-mark");
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
   const body = <ConversationMessageContents entry={entry} parts={content} language={language} onOpenReportObjective={onOpenReportObjective} onOpenUISend={reply} onOpenUIDraft={draft} />;
-  const name = <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />;
+  const name = opens(<SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />, "is-name");
   // 보고 꼬리표 — 은은한 보조 낱말. 말풍선과 문면이 다를 수 있으므로 누르면 보낸 보고 전문이 그 아래에 펼쳐진다.
   const reportTag = report ? (
     <button type="button" className="group-chat-report-tag" aria-expanded={reportOpen} aria-controls={reportOpen ? reportId : undefined} onClick={() => setReportOpen((current) => !current)}>

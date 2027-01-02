@@ -64,7 +64,7 @@ function start(tier: WorldChallengeTier, ctx: WorldActivityActionContext) {
   const s = new SaluteRound(tier);
   let reported = false;
   const ride: WorldRideHandle = {
-    id: "naval-salute:gun", bannerLabel: controls,
+    id: "naval-salute:gun",
     step(input) {
       if (!reported) {
         s.step(input, view.impact);

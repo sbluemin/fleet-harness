@@ -39,6 +39,7 @@ import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodo
 import {
   commodoreConversationRenderer,
   commodoreMessageContent,
+  keepCommodoreTranscript,
   loadCommodore,
   loadTranscript,
   messageCommodore,
@@ -88,7 +89,7 @@ export interface CommodoreChatPaneProps {
   readonly composerTopEntries?: boolean | undefined;
   /** 입력창 위 줄 왼쪽 끝에 이 사령관의 설정 칩(사령관 모델·지휘관 모델·작전 구역)을 세운다 — 진행 줄은 그 줄 가운데로 간다. 쓰기 가능한 데스크톱 사령관 대화만. */
   readonly composerSettings?: boolean | undefined;
-  /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 더 월드 서랍·컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
+  /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
   readonly chatWidth?: CommodoreChatWidth | undefined;
   /** 메인 Console 데스크톱 사령관 대화에서만 입력창 오른쪽에 [기록 지우기] [대화 폭] 단추를 붙인다. */
   readonly composerActions?: boolean | undefined;
@@ -112,7 +113,7 @@ export interface CommodoreChatPaneProps {
 }
 
 /**
- * 콘솔의 사령관 대화(`CommodoreConversationBody`)와 Inbox, 더 월드가
+ * 콘솔과 더 월드의 사령관 대화(`CommodoreConversationBody`), Inbox가
  * 함께 쓰는 단일 사령관 대화 본문(SSOT). 대화 목록·라이브 스트림·재시도 배너·결정 대기함·입력/전송
  * 컴포저를 한 곳에서 조립하고, 지도·화면공유·창 크롬처럼 호스트마다 다른 기능만 prop 경계로 분리한다.
  */
@@ -188,6 +189,7 @@ export function CommodoreChatPane({
     if (!autoLoad) return;
     void loadCommodore(commodoreId, false, server);
     if (transcriptNeeded(commodoreId, server)) void loadTranscript(commodoreId, { server });
+    else keepCommodoreTranscript(commodoreId, server);
   }, [autoLoad, commodoreId, server]);
 
   const splitActive = separateObjectives && !readOnly;

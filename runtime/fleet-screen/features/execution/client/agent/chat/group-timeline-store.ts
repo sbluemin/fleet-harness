@@ -45,6 +45,8 @@ export function isGroupConversationRoot(objectiveId: string): boolean {
 export function subscribeGroupClusters(listener: () => void): () => void {
   return boundClusterSource.subscribe(listener);
 }
+/** 훅 밖에서 읽는 그 머신의 목표 묶음. */
+export const readGroupClusters = (server: ServerStore | null): ReturnType<ObjectiveClusterSource["get"]> => boundClusterSource.get(server);
 
 /** 이 Objective 의 대화가 그룹 대화로 서는가 — 목표 대화의 뿌리이거나 구성원을 가진 루트다(데스크톱 가운데 칸과 같은 판정). */
 export function hasGroupConversation(objectiveId: string): boolean {
@@ -571,6 +573,20 @@ export function useGroupTimelines(rootObjectiveIds: readonly string[]): Readonly
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- idKey가 rootObjectiveIds 변경을 대표한다.
   }, [idKey, clusters, state, tick, t]);
+}
+
+/** 훅 밖에서 여러 목표의 대화를 보고 있다고 알린다. 돌려준 함수를 부르면 화면을 떠난 것과 같이 정리한다. */
+export function watchGroupTimelines(rootObjectiveIds: readonly string[]): () => void {
+  const roots = [...new Set(rootObjectiveIds)].filter(Boolean);
+  for (const root of roots) acquireGroupTimelineRoot(root);
+  return () => { for (const root of roots) releaseGroupTimelineRoot(root); };
+}
+/** `watchGroupTimelines`로 보는 대화가 바뀔 때 부른다. */
+export const subscribeGroupTimelines = subscribe;
+/** 훅 밖에서 읽는 한 목표의 대화. `commanderName`은 이름 없는 지휘관을 부르는 말이다. */
+export function readGroupTimeline(rootObjectiveId: string, commanderName: string): GroupTimelineSnapshot {
+  const board = boundClusterSource.get(machineOfObjective(rootObjectiveId)).find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation;
+  return snapshot(rootObjectiveId, board, commanderName);
 }
 
 /**

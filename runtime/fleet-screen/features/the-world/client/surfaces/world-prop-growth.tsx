@@ -5,8 +5,10 @@ import { MUSHROOM_SPECIES } from "../activities/mushroom-codex/catalog.js";
 import type { WorldProp } from "../props/contract.js";
 import { getWorldCollectionCost, getWorldPropLevel, getWorldWorkshopRank, WORLD_WORKSHOP } from "../props/index.js";
 import { propPalette } from "../../../character/props/prop-palette.js";
+import { getWorldT } from "../i18n/index.js";
 import { setWorldPropColor, upgradeWorldProp, useWorldStore } from "../world-store.js";
-import "./world-prop-growth.css";
+import { NeedRow } from "./books/collection-parts.js";
+import { KitButton, KitPips } from "./kit/world-kit.js";
 
 interface GrowthProps {
   prop: WorldProp;
@@ -31,9 +33,9 @@ function PaintChoices({ prop, locale, color, pending, onPick }: GrowthProps & {
   const en = locale === "en";
   const palette = propPalette(prop.id);
   const names = [en ? "Original" : "원래 색", pickActivityText(palette.first, locale), pickActivityText(palette.second, locale)];
-  return <div className="the-world-paint-choices" ref={row} role="group" aria-label={en ? "Color" : "색 고르기"}>
+  return <div className="twk-books2-paints" ref={row} role="group" aria-label={en ? "Color" : "색 고르기"}>
     {names.map((name, i) =>
-      <button key={i} type="button" aria-pressed={color === i} disabled={pending}
+      <button key={i} type="button" className="twk-cell" aria-pressed={color === i} disabled={pending}
         onClick={() => { if (color !== i) onPick(i); }}>
         <canvas aria-hidden="true" width={112} height={96} />
         {name}
@@ -41,7 +43,11 @@ function PaintChoices({ prop, locale, color, pending, onPick }: GrowthProps & {
   </div>;
 }
 
-export function WorldPropGrowth({ prop, locale }: GrowthProps) {
+export function WorldPropGrowth({ prop, locale, primary = false }: GrowthProps & {
+  /** 이 화면의 주된 버튼인가. 공방에서는 키우기가, 도감에서는 입어 보기가 주된 버튼이다. */
+  primary?: boolean;
+}) {
+  const t = getWorldT(locale);
   const snapshot = useWorldStore();
   const { collection, wardrobe, activityItems } = snapshot;
   const [pending, setPending] = useState(false);
@@ -58,7 +64,6 @@ export function WorldPropGrowth({ prop, locale }: GrowthProps) {
     ? (en ? `Collect ${rank2} props to reach workshop rank 2.` : `소품 ${rank2}종을 모으면 공방 2등급이 돼요.`)
     : (en ? `Collect ${rank3} props and upgrade ${upgrades} of them to reach workshop rank 3.`
       : `소품 ${rank3}종을 모으고 ${upgrades}종의 단계를 올리면 공방 3등급이 돼요.`);
-  const amounts = (need: number, have: number) => en ? `Need ${need} · Have ${have}` : `필요 ${need} · 보유 ${have}`;
   const failed = en ? "Couldn’t save. Try again." : "저장하지 못했어요. 다시 시도해 주세요.";
 
   async function save(choice?: number) {
@@ -76,30 +81,27 @@ export function WorldPropGrowth({ prop, locale }: GrowthProps) {
     }
   }
 
-  return <section className="the-world-prop-growth" aria-busy={pending}>
-    <strong>{en ? `Level ${level} of 3` : `${level}단계 / 3단계`}</strong>
+  return <section className="twk-books2-growth" aria-busy={pending}>
+    <span className="twk-fx"><KitPips done={level} total={3} /><b>{t("theWorld.books2.level", { level })}</b></span>
     {level >= 2 && <PaintChoices prop={prop} locale={locale} color={collection.colors[id] ?? 0}
       pending={pending} onPick={save} />}
-    {level === 3 && <p>{en ? "Light and motion unlocked" : "빛과 움직임이 더해졌어요."}</p>}
+    {level === 3 && <p className="twk-sub">{en ? "Light and motion unlocked" : "빛과 움직임이 더해졌어요."}</p>}
     {cost && <>
-      <div className="the-world-prop-conditions">
+      <div className="twk-books2-needs">
         {cost.items.map(({ id: item, count }) => {
           const owned = activityItems[item] ?? 0;
           const mushroom = MUSHROOM_SPECIES.find(m => m.itemId === item);
           const name = mushroom ? pickActivityText(mushroom.name, locale)
             : item === "bubble:solution" ? (en ? "Bubble solution" : "비눗방울 용액") : item;
-          return <div key={item} data-met={owned >= count}><span>{name}</span><b>{amounts(count, owned)}</b></div>;
+          return <NeedRow key={item} locale={locale} have={owned} need={count} short={owned < count}>{name}</NeedRow>;
         })}
-        <div data-met={collection.dust >= cost.dust}>
-          <span>{en ? "Stardust" : "별가루"}</span><b>{amounts(cost.dust, collection.dust)}</b>
-        </div>
+        <NeedRow locale={locale} have={collection.dust} need={cost.dust} short={collection.dust < cost.dust}>{t("theWorld.books2.dust")}</NeedRow>
       </div>
-      {needRank && <p>{rankHint}</p>}
-      <button type="button" className="the-world-prop-primary" disabled={pending || !cost.available}
-        onClick={() => void save()}>
-        {level === 1 ? (en ? "Level 2 · Unlock colors" : "2단계로 올려 색 고르기")
-          : (en ? "Level 3 · Add light and motion" : "3단계로 올려 빛과 움직임 더하기")}
-      </button>
+      {needRank && <p className="twk-sub">{rankHint}</p>}
+      <KitButton tone={primary ? "pri" : "soft"} disabled={pending || !cost.available} onClick={() => void save()}>
+        {level === 1 ? (en ? "Level 2, unlock colors" : "2단계로 키워 색 고르기")
+          : (en ? "Level 3, add light and motion" : "3단계로 키워 빛 더하기")}
+      </KitButton>
     </>}
     {error && <p role="alert">{error}</p>}
   </section>;

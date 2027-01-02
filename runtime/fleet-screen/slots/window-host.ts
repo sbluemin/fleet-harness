@@ -97,7 +97,7 @@ export interface CompanionDeskAsk {
   readonly seq: number;
   /** `talk`는 가운데에 그 사람과의 대화를, `flow`는 가운데에 플로우를 세운다. */
   readonly to: "talk" | "flow";
-  /** `commodoreId`가 없으면 제독이다. 꺼낸 단체방이면 사이드바 줄의 이름(`taskforceRowId`)이다. */
+  /** `commodoreId`가 없으면 제독이다. 꺼낸 단체방이면 사이드바 줄의 이름(`taskforceRowId`), 전체 채팅이면 `FLEET_FEED_ROW_ID`다. */
   readonly person: { readonly connectionId: string | null; readonly commodoreId?: string };
   readonly notice?: AdmiralTalkNotice;
   readonly ask?: boolean;
@@ -131,8 +131,8 @@ export interface CompanionDeskShape {
 
 /** 바탕화면에 두 칸을 펼칠 수 있는 창이 주는 손잡이. */
 export interface CompanionDeskHost {
-  /** 칸을 펴거나 접거나 고정해 달라. 싣지 않은 칸은 그대로 둔다. `outside`는 두 칸 밖을 눌렀다는 말이다. */
-  readonly open: (patch: { readonly left?: boolean; readonly center?: boolean; readonly pins?: Partial<CompanionDeskPins>; readonly outside?: true }) => void;
+  /** 칸을 펴거나 접거나 고정해 달라. 싣지 않은 칸은 그대로 둔다. `outside`는 두 칸 밖을 눌렀다는 말이고, `feed`는 가운데에 전체 채팅을 세워 달라는 말이다. */
+  readonly open: (patch: { readonly left?: boolean; readonly center?: boolean; readonly pins?: Partial<CompanionDeskPins>; readonly outside?: true; readonly feed?: true }) => void;
   readonly report: (shape: CompanionDeskShape) => void;
 }
 

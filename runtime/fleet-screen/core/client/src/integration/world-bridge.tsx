@@ -1,6 +1,6 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useConsoleState } from "../hooks/use-store.js";
 import { getFleetLead, requestTo, useFleetLead } from "../runtime/fleet.js";
@@ -9,49 +9,27 @@ import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import {
   homeOfCommodore, homeOfObjective, MachineStage, readFleetCommodores, readFleetObjectiveRecords, reachableMachines,
-  subscribeEveryMachine, subscribeFleetCommodores, subscribeWorldMachines, worldMachines,
+  subscribeEveryMachine, subscribeFleetCommodores, subscribeWorldMachines, taskforceHome, worldMachines,
 } from "./world-fleet.js";
+import { useWorldDirectAsks, WorldConversationFrame, WorldConversationMain } from "./world-conversation.js";
 import type { ObjectiveRecord } from "./types.js";
 
-import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
-import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
-import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
-import {
-  AdmiralNavigationContext,
-  type AdmiralNavigationOverrides,
-} from "../../../../features/admiral/client/admiral-nav-context.js";
-import { useAdmiralOpenUIPort } from "../../../../features/admiral/client/openui-ports.js";
 import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
-  answerAdmiralAsk,
   focusAdmiralAsk,
   loadAdmiralState,
-  loadAdmiralTranscript,
   openAdmiralConversation,
-  openAdmiralPlanning,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralSnapshot,
-  type AdmiralLiveStream,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
-import { actionFailureWord, actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
-import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { CliFailureCard } from "../../../../features/commodore/client/commodore-cli-status.js";
 import {
-  CommodoreContextRailNavigationContext,
-  type CommodoreContextRailNavigation,
-} from "../../../../features/commodore/client/commodore-context-rail.js";
-import { ShareStackHost } from "../../../../foundation/share-card/index.js";
-import {
-  CommodoreBrowserReturnStrip,
-  CommodoreBrowserTabPreviews,
-  CommodoreComputerScreenShare,
   COMMODORE_SURFACE_ID,
+  CommodoreConversationBody,
   clearCommodoreAskFocus,
   isCommodoreConversationActive,
   openCommodoreConversation,
@@ -66,22 +44,14 @@ import type { AgentConversationProps } from "../../../../features/execution/shar
 import { readCommodoreList, serverOfCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import {
-  CommodoreDescription,
   fillCommodoreComposerDraft,
   hasCommodoreComposerDraft,
   subscribeCommodoreComposerDraft,
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import {
-  requestCommodoreMapEdit,
-  setCommodoreMapMode,
-  useCommodoreMapEditRequest,
-  useCommodoreMapMode,
-} from "../../../../features/commodore/client/commodore-map/map-mode.js";
-import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/commodore/client/commodore-map/map-panel.js";
-import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
-import {
+  askObjectiveTitle,
   commodoreLanguage,
-  commodoreLiveRevision,
   consolidateCommodoreMemory,
   loadCommodore,
   loadCommodores,
@@ -96,10 +66,7 @@ import {
   transcriptNeeded,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
-import { formatCommodoreStepLabel } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   readObjectivePanelState,
   subscribeObjectivePanel,
@@ -113,7 +80,7 @@ import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/op
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { browserHandoffsOf, subscribeBrowserHandoffsOf, useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
-import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
+import { OpenUINavigationContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
@@ -123,8 +90,10 @@ import { CommanderFlowConversation } from "../../../../features/execution/client
 import { DecisionCard, UseRequestGroupCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
-import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
+import { demandGroupTimeline, useGroupClusters, useGroupTimeline } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalBrowserHandoffCard, ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
+import { ApprovalDecisionCard } from "../../../../features/execution/client/approval/decision-card.js";
+import { usePersonDecisions } from "../../../../features/execution/client/approval/decisions.js";
 import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
 import {
   answerApproval,
@@ -132,12 +101,10 @@ import {
   approvalOpen,
   approvalTick,
   closeApprovalList,
-  openApprovalList,
   subscribeApprovals,
-  toggleApprovalList,
 } from "../../../../features/execution/client/approval/store.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "./store.js";
-import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
+import type { ConversationSpeaker } from "../../../../features/execution/shared/conversation/types.js";
 import { followupsJudgeable, isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "../../../../features/objectives/client/board-actions.js";
@@ -157,6 +124,7 @@ import {
   objectivesApi,
   post,
   readAllObjectives,
+  readBoard,
   subscribeFinishedObjectivesStore,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
@@ -166,6 +134,7 @@ import { openObjectiveDetail } from "../../../../features/objectives/client/unif
 import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
 import type {
   WorldClusterSource,
+  WorldConversationFrameProps,
   WorldConversationInitialIntent,
   WorldObjectiveLiveSummary,
   WorldOpenCommodoreInboxRequest,
@@ -177,11 +146,11 @@ import {
   type WorldTheaterMetrics,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
-  WORLD_ADMIRAL_ACTOR_ID,
   WorldActorSpec,
   WorldAdmiralDelegatedAskSummary,
   WorldAdmiralDelegationBeamSignal,
   WorldAdmiralLiveState,
+  WorldPersonDecision,
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
@@ -209,12 +178,14 @@ import {
 } from "../../../../features/the-world/shared/world-types.js";
 import { worldTheaterId } from "../../../../features/the-world/shared/world-types.js";
 import { getWorldT } from "../../../../features/the-world/client/i18n/index.js";
+import { feedErrorWords } from "../../../../features/fleet-feed/client/feed-project.js";
+import { FeedOpenUIBoundary, hasOpenUI } from "../../../../features/fleet-feed/client/feed-openui.js";
+import { useFleetFeed } from "../../../../features/fleet-feed/client/feed-source.js";
 import {
   openTaskforce,
   requestTaskforceCreate,
-  requestTaskforceDelete,
   TASKFORCE_SURFACE_ID,
-  TaskforceBody,
+  TaskforceSurfaceBody,
 } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { canJoinRoomOn, readRoomCommodores, taskforceCreateServer } from "../../../../features/commodore/client/taskforce/room-members.js";
 import {
@@ -231,9 +202,7 @@ import {
   openCommandBoard,
 } from "../../../../features/flow/client/command-board-store.js";
 import { closeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
-import { ContextRailHost } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
-import { contextRailExtraFlyoutId, revealContextExtra, setContextFlyout } from "../../../../features/workbench/client/conversation/context-rail/store.js";
-import { ConversationDockHost } from "../../../../features/workbench/client/conversation/conversation-dock-height.js";
+import { revealContextExtra, setContextFlyout } from "../../../../features/workbench/client/conversation/context-rail/store.js";
 import { resolveTheaterInboxAddress } from "../../../../features/commodore/client/theaters/theater-contributions.js";
 import {
   clearTheaterInboxReturnCallback,
@@ -250,426 +219,11 @@ import type { TheaterContribution } from "../../../../features/workbench/shared/
  * 목표(Objective) 그룹 타임라인·보드 패널을 더 월드 안에서 콘솔 이탈 없이 직접 소비할 수 있게 투영한다.
  */
 
-const MAX_GLOBAL_FEED = 180;
-
 function activeLocale(): ConsoleLocale {
   const lang = commodoreLanguage();
   if (lang === "ko" || lang === "en") return lang;
   if (typeof document !== "undefined" && document.documentElement.lang.startsWith("en")) return "en";
   return "ko";
-}
-
-function projectCommodoreEntries(
-  actor: WorldActorSpec,
-  entries: readonly CommodoreTranscriptEntry[],
-  live: readonly CommodoreLiveEvent[],
-  locale: ConsoleLocale,
-): readonly WorldChatFeedEntry[] {
-  const t = getCommodoreT(locale);
-  const wt = getWorldT(locale);
-  const isEn = locale === "en";
-  const out: WorldChatFeedEntry[] = [];
-  const baseActor = {
-    actorId: actor.id,
-    actorName: actor.name,
-    actorRole: actor.role,
-    actorTone: actor.tone,
-  } as const;
-
-  const openUIOrigin = actor.commodoreId ? { kind: "commodore" as const, id: actor.commodoreId } : undefined;
-
-  for (const entry of entries) {
-    switch (entry.kind) {
-      case "wake": {
-        const reasons = entry.reasons.map((r) => reasonWord(t, r)).filter(Boolean).join(" · ");
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "system",
-          kind: "system-wake",
-          ...baseActor,
-          badge: isEn ? "Watcher Wake" : "감시자 깨우기",
-          text: reasons || (isEn ? "Autonomous turn started" : "자율 턴 시작"),
-        });
-        break;
-      }
-      case "message": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "player",
-          ...baseActor,
-          targetName: actor.name,
-          text: entry.text,
-        });
-        break;
-      }
-      case "text": {
-        const trimmed = entry.text.trim();
-        if (!trimmed) break;
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "speech",
-          openUIOrigin,
-          ...baseActor,
-          text: trimmed,
-        });
-        break;
-      }
-      case "sent": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "peer",
-          ...baseActor,
-          targetName: entry.to.alias,
-          badge: isEn ? "Commodore Relay" : "사령관 연락",
-          text: entry.text,
-          failed: !entry.ok,
-          ...(entry.error ? { detail: errorWord(t, entry.error) } : {}),
-        });
-        break;
-      }
-      case "received": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "peer",
-          ...baseActor,
-          actorName: entry.from.alias,
-          targetName: actor.name,
-          badge: isEn ? "Incoming Relay" : "수신 전언",
-          text: entry.text,
-        });
-        break;
-      }
-      case "tool": {
-        const actionLabel = entry.action ? actionWord(t, entry.action) : entry.name;
-        const targetLabel = entry.title ?? entry.alias ?? entry.summary ?? "";
-        const isPlanLike = entry.action === "plan" || entry.action === "commence";
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: isPlanLike ? "system" : "action",
-          kind: isPlanLike ? "system-wake" : "action",
-          ...baseActor,
-          badge: actionLabel,
-          text: targetLabel || actionLabel,
-          failed: entry.ok === false,
-          ...(entry.error ? { detail: errorWord(t, entry.error) } : {}),
-        });
-        break;
-      }
-      case "ask": {
-        const firstQ = entry.questions[0]?.text ?? "";
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "ask",
-          ...baseActor,
-          badge: wt("theWorld.state.decision"),
-          text: firstQ ? `${entry.reason} — ${firstQ}` : entry.reason,
-          askId: entry.askId,
-        });
-        break;
-      }
-      case "ask-answered": {
-        const summary = entry.answers
-          .map((a) => [...a.selected, a.text.trim()].filter(Boolean).join(" · "))
-          .filter(Boolean)
-          .join(" / ");
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "player",
-          ...baseActor,
-          targetName: actor.name,
-          badge: isEn ? "Answer Sent" : "질문 답변",
-          text: summary || (isEn ? "Answered" : "답변 완료"),
-        });
-        break;
-      }
-      case "result": {
-        if (entry.outcome === "error") {
-          out.push({
-            id: `${actor.id}:seq:${entry.seq}`,
-            at: entry.at,
-            channel: "system",
-            kind: "system-error",
-            ...baseActor,
-            badge: isEn ? "Turn Error" : "턴 오류",
-            text: failureWord(t, entry.error, entry.detail),
-            failed: true,
-          });
-        }
-        break;
-      }
-      case "session":
-      case "compacted": {
-        // 더 월드에서는 턴 원장·비용·세션 생명주기·문맥 압축 같은 내부 원장 기록을 노출하지 않는다.
-        break;
-      }
-      case "error": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "system",
-          kind: "system-error",
-          ...baseActor,
-          badge: isEn ? "System Error" : "시스템 오류",
-          text: failureWord(t, entry.code, entry.detail),
-          failed: true,
-        });
-        break;
-      }
-      case "skipped": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "system",
-          kind: "system-error",
-          ...baseActor,
-          badge: isEn ? "Delivery Deferred" : "전달 보류",
-          text: failureWord(t, entry.code, entry.detail),
-          failed: true,
-        });
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
-  const lastAt = entries.at(-1)?.at ?? Date.now();
-  live.forEach((ev, idx) => {
-    if (ev.kind === "text-delta") {
-      const trimmed = ev.text.trim();
-      if (!trimmed) return;
-      out.push({
-        id: `${actor.id}:live:text:${idx}`,
-        at: lastAt + 1 + idx,
-        channel: "chat",
-        kind: "speech",
-        openUIOrigin,
-        ...baseActor,
-        text: trimmed,
-        streaming: true,
-      });
-    } else if (ev.kind === "tool-start") {
-      out.push({
-        id: `${actor.id}:live:tool:${idx}`,
-        at: lastAt + 1 + idx,
-        channel: "action",
-        kind: "action",
-        ...baseActor,
-        badge: formatCommodoreStepLabel(null, locale),
-        text: ev.name,
-        streaming: true,
-      });
-    }
-  });
-
-  return out;
-}
-
-function readLocalized(value: LocalizedText, locale: ConsoleLocale): string {
-  return typeof value === "function" ? value(locale) : value;
-}
-
-function resolveGroupActorName(
-  speaker: { readonly kind?: string | undefined; readonly name?: string | undefined } | undefined,
-  matched: WorldActorSpec,
-): string {
-  const raw = speaker?.name?.trim() ?? "";
-  if (speaker?.kind === "commander" && matched.role === "commander" && matched.name.trim()) {
-    return matched.name;
-  }
-  if (!raw || ((raw === "지휘관" || raw === "Commander") && matched.role === "commander" && matched.name.trim())) {
-    return matched.name;
-  }
-  return raw;
-}
-
-function projectGroupEntries(
-  rootActorsByObjectiveId: ReadonlyMap<string, WorldActorSpec>,
-  fallbackActor: WorldActorSpec,
-  entries: readonly GroupTimelineEntry[],
-  locale: ConsoleLocale,
-): readonly WorldChatFeedEntry[] {
-  const wt = getWorldT(locale);
-  const isEn = locale === "en";
-  const admiralName = wt("theWorld.chat.admiralSender");
-  const out: WorldChatFeedEntry[] = [];
-  let fallbackClock = Date.now() - entries.length * 1000;
-  for (const entry of entries) {
-    fallbackClock += 1000;
-    const at = entry.at ?? fallbackClock;
-    switch (entry.kind) {
-      case "message": {
-        const trimmed = entry.text.trim();
-        if (!trimmed) break;
-        const speakerObjId = entry.speaker.objectiveId ?? entry.objectiveId;
-        const matched = (speakerObjId ? rootActorsByObjectiveId.get(speakerObjId) : undefined) ?? fallbackActor;
-        const isHuman = entry.speaker.kind === "human";
-        const ownerCommodoreName = matched.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = matched.objectiveTitle ?? fallbackActor.objectiveTitle;
-        const recipientMatched = (entry.recipient?.objectiveId
-          ? rootActorsByObjectiveId.get(entry.recipient.objectiveId)
-          : undefined) ?? matched;
-        const targetName = isHuman
-          ? resolveGroupActorName(entry.recipient, recipientMatched)
-          : undefined;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "chat",
-          kind: isHuman ? "player" : "speech",
-          openUIOrigin: (entry.speaker.kind === "commander" || entry.speaker.kind === "commodore") && fallbackActor.rootObjectiveId
-            ? { kind: "objective", id: fallbackActor.rootObjectiveId } : undefined,
-          actorId: matched.id,
-          actorName: isHuman ? admiralName : resolveGroupActorName(entry.speaker, matched),
-          actorRole: matched.role,
-          actorTone: matched.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: matched.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          ...(targetName ? { targetName } : {}),
-          text: trimmed,
-          streaming: entry.streaming,
-        });
-        break;
-      }
-      case "delegation": {
-        const senderActor = (entry.sender.objectiveId ? rootActorsByObjectiveId.get(entry.sender.objectiveId) : undefined) ?? fallbackActor;
-        const recipientNames = entry.recipients.map((r) => r.name).filter(Boolean).join(", ");
-        const ownerCommodoreName = senderActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = senderActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "action",
-          kind: "peer",
-          actorId: senderActor.id,
-          actorName: resolveGroupActorName(entry.sender, senderActor),
-          actorRole: senderActor.role,
-          actorTone: senderActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: senderActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          targetName: recipientNames || undefined,
-          badge: entry.received
-            ? (isEn ? "Report Received" : "보고 수신")
-            : (isEn ? "Mission Delegated" : "임무 전달"),
-          text: entry.text.trim() || entry.result,
-          failed: entry.ok === false,
-        });
-        break;
-      }
-      case "board-action": {
-        const speakerActor = (entry.speaker.objectiveId ? rootActorsByObjectiveId.get(entry.speaker.objectiveId) : undefined) ?? fallbackActor;
-        const actionText = readLocalized(entry.action, locale);
-        const targetText = entry.target?.label ? readLocalized(entry.target.label, locale) : "";
-        const ownerCommodoreName = speakerActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = speakerActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "system",
-          kind: "system-wake",
-          actorId: speakerActor.id,
-          actorName: resolveGroupActorName(entry.speaker, speakerActor),
-          actorRole: speakerActor.role,
-          actorTone: speakerActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: speakerActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          badge: actionText,
-          text: [targetText, entry.text.trim()].filter(Boolean).join(" — ") || actionText,
-          failed: entry.status?.failed,
-        });
-        break;
-      }
-      case "plugin-notice": {
-        const recActor = (entry.recipient.objectiveId ? rootActorsByObjectiveId.get(entry.recipient.objectiveId) : undefined) ?? fallbackActor;
-        const ownerCommodoreName = recActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = recActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "system",
-          kind: "system-wake",
-          actorId: recActor.id,
-          actorName: recActor.name,
-          actorRole: recActor.role,
-          actorTone: recActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: recActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          badge: isEn ? "Watcher Notice" : "감시자 알림",
-          text: entry.text.trim(),
-        });
-        break;
-      }
-      case "member-joined":
-      case "member-left": {
-        const memActor = (entry.speaker.objectiveId ? rootActorsByObjectiveId.get(entry.speaker.objectiveId) : undefined) ?? fallbackActor;
-        const ownerCommodoreName = memActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = memActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "system",
-          kind: "system-info",
-          actorId: memActor.id,
-          actorName: entry.speaker.name || memActor.name,
-          actorRole: "member",
-          actorTone: memActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: memActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          badge: entry.kind === "member-joined"
-            ? (isEn ? "Member Joined" : "구성원 합류")
-            : (isEn ? "Member Left" : "구성원 퇴장"),
-          text: entry.kind === "member-joined"
-            ? (isEn ? `${entry.speaker.name} joined the camp.` : `${entry.speaker.name} 구성원이 캠프에 합류했습니다.`)
-            : (isEn ? `${entry.speaker.name} completed the mission and departed.` : `${entry.speaker.name} 구성원이 임무를 마치고 자리를 비웠습니다.`),
-        });
-        break;
-      }
-      case "decision-answer": {
-        const text = entry.answers
-          .map((a) => `${a.question} → ${a.declined ? (isEn ? "Deferred" : "보류") : a.answer}`)
-          .join(" / ");
-        const ownerCommodoreName = fallbackActor.ownerCommodoreName;
-        const objectiveTitle = fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "chat",
-          kind: "player",
-          actorId: fallbackActor.id,
-          actorName: admiralName,
-          actorRole: fallbackActor.role,
-          actorTone: fallbackActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          targetName: fallbackActor.name,
-          badge: isEn ? "Decision Reply" : "결정 응답",
-          text,
-        });
-        break;
-      }
-    }
-  }
-  return out;
 }
 
 /** 함대가 없는 단독 시험에서는 서버 없이 읽는다. */
@@ -820,412 +374,39 @@ export function ensureMachineMetrics(server: ServerStore | null, options?: { rea
   return bucket.inFlight;
 }
 
-const RAW_ERROR_CODE_RE = /^[a-z][a-z0-9_-]*$/;
+function subscribeFleetCommodoresLive(listener: () => void): () => void {
+  return subscribeEveryMachine((server) => subscribeCommodoreLive(listener, server), listener);
+}
 
-/**
- * 내부 오류 코드(`agent_signed_out`·`admiral_turn_failed`·#3713 위임 실패 코드 등)를
- * 콘솔·제독의 기존 안내 문구로 변환한다. 이미 읽을 수 있는 문장은 그대로 둔다.
- */
+/** 이미 읽을 수 있는 문장은 그대로 두고, 내부 오류 코드만 콘솔과 제독의 안내 문구로 옮긴다. */
 export function formatWorldErrorReason(
   code: string | null | undefined,
   detail?: string | null | undefined,
   localeOverride?: ConsoleLocale,
 ): string | null {
-  const locale = localeOverride ?? activeLocale();
-  const ct = getCommodoreT(locale);
-  const rawCode = code?.trim() || undefined;
-  const rawDetail = detail?.trim() || undefined;
-  if (!rawCode && !rawDetail) return null;
-
-  const translateSingle = (token: string): string | null => {
-    const admiralFormatted = formatAdmiralAttentionReason(token, locale);
-    if (admiralFormatted && admiralFormatted !== token) return admiralFormatted;
-    if (!RAW_ERROR_CODE_RE.test(token)) return token;
-    return null;
-  };
-
-  if (rawCode === "admiral_turn_failed" || rawCode === "turn_failed") {
-    if (rawDetail && rawDetail !== rawCode) {
-      const formattedDetail = translateSingle(rawDetail);
-      if (formattedDetail) return formattedDetail;
-    }
-    return formatAdmiralAttentionReason(rawCode, locale) ?? failureWord(ct, rawCode, rawDetail);
-  }
-
-  if (rawCode) {
-    const formattedCode = translateSingle(rawCode);
-    if (formattedCode) return formattedCode;
-  }
-  if (rawDetail) {
-    const formattedDetail = translateSingle(rawDetail);
-    if (formattedDetail) return formattedDetail;
-  }
-  return failureWord(ct, rawCode, rawDetail);
+  return feedErrorWords(code, detail, localeOverride ?? activeLocale());
 }
 
-function projectAdmiralEntries(
-  entries: readonly AdmiralTranscriptEntry[],
-  live: AdmiralLiveStream,
-  actorTone: IdentityTone,
-  locale: ConsoleLocale,
-): readonly WorldChatFeedEntry[] {
-  const wt = getWorldT(locale);
-  const at = getAdmiralT(locale);
-  const isEn = locale === "en";
-  const admiralLabel = wt("theWorld.admiral.chipLabel");
-  const baseActor = {
-    actorId: WORLD_ADMIRAL_ACTOR_ID,
-    actorName: admiralLabel,
-    actorRole: "commodore" as const,
-    actorTone,
-  };
-  const openUIOrigin = { kind: "admiral" as const, id: ADMIRAL_SURFACE_ID };
-  const out: WorldChatFeedEntry[] = [];
+/** 모두의 말. 머리 위 말풍선과 전체 채팅이 함께 불러도 한 번만 모은다(`features/fleet-feed/client/feed-source.ts`). */
+export const useWorldChatFeed = (): readonly WorldChatFeedEntry[] => useFleetFeed().entries;
 
-  for (const entry of entries) {
-    switch (entry.kind) {
-      case "message": {
-        const trimmed = referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))).trim();
-        if (!trimmed) break;
-        out.push({
-          id: `admiral:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "player",
-          ...baseActor,
-          targetName: admiralLabel,
-          text: trimmed,
-        });
-        break;
-      }
-      case "text": {
-        if (entry.reportDelegationIds?.length) break;
-        const trimmed = entry.text.trim();
-        if (!trimmed) break;
-        out.push({
-          id: `admiral:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "speech",
-          openUIOrigin,
-          ...baseActor,
-          text: trimmed,
-        });
-        break;
-      }
-      case "result": {
-        if (entry.outcome === "error") {
-          const text = formatWorldErrorReason(entry.error, entry.detail, locale)
-            ?? at("admiral.conversation.errorPrefix");
-          out.push({
-            id: `admiral:seq:${entry.seq}`,
-            at: entry.at,
-            channel: "chat",
-            kind: "system-error",
-            ...baseActor,
-            badge: isEn ? "Turn Error" : "턴 오류",
-            text,
-            failed: true,
-          });
-        } else if (entry.outcome === "cancelled") {
-          out.push({
-            id: `admiral:seq:${entry.seq}`,
-            at: entry.at,
-            channel: "chat",
-            kind: "system-info",
-            ...baseActor,
-            badge: isEn ? "Stopped" : "중지됨",
-            text: at("admiral.conversation.turnCancelled"),
-          });
-        }
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
-  const liveText = !live.reportDelegationIds?.length && !live.planId ? live.text.trim() : "";
-  if (liveText) {
-    const lastAt = entries.at(-1)?.at ?? Date.now();
-    out.push({
-      id: "admiral:live:text",
-      at: Math.max(Date.now(), lastAt + 1),
-      channel: "chat",
-      kind: "speech",
-      openUIOrigin,
-      ...baseActor,
-      text: liveText,
-      streaming: true,
-    });
-  }
-
-  return out;
-}
-
-function subscribeFleetCommodoresLive(listener: () => void): () => void {
-  return subscribeEveryMachine((server) => subscribeCommodoreLive(listener, server), listener);
-}
-
-interface CommodoreFeedCacheEntry {
-  readonly actor: WorldActorSpec;
-  readonly entries: readonly CommodoreTranscriptEntry[];
-  readonly live: readonly CommodoreLiveEvent[];
-  readonly locale: ConsoleLocale;
-  readonly projected: readonly WorldChatFeedEntry[];
-}
-
-interface GroupFeedCacheEntry {
-  readonly commander: WorldActorSpec;
-  readonly entries: readonly GroupTimelineEntry[];
-  readonly locale: ConsoleLocale;
-  readonly projected: readonly WorldChatFeedEntry[];
-}
-
-interface AdmiralFeedCacheEntry {
-  readonly entries: readonly AdmiralTranscriptEntry[];
-  readonly live: AdmiralLiveStream;
-  readonly tone: IdentityTone;
-  readonly locale: ConsoleLocale;
-  readonly projected: readonly WorldChatFeedEntry[];
-}
-
-export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
-  const lead = useFleetLead();
-  const commodoreRev = useSyncExternalStore(subscribeFleetCommodoresLive, commodoreLiveRevision, commodoreLiveRevision);
-  const admiralSnap = useAdmiralSnapshot();
-  const admiralEnabled = admiralSnap.installed;
-  const locale = activeLocale();
-
-  // 함대마다 한 번만 읽는다. 다시 이어진 뒤의 읽기는 제독 상점이 맡는다.
-  const askedTranscriptRef = useRef<ServerStore | null>(null);
-  useEffect(() => {
-    if (!admiralEnabled || admiralSnap.transcriptLoaded || askedTranscriptRef.current === lead) return;
-    askedTranscriptRef.current = lead;
-    void loadAdmiralTranscript();
-  }, [admiralEnabled, admiralSnap.transcriptLoaded, lead]);
-
-  const rootIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const actor of actors) {
-      if (actor.rootObjectiveId) ids.add(actor.rootObjectiveId);
-    }
-    return [...ids];
-  }, [actors]);
-
-  const groupTimelines = useGroupTimelines(rootIds);
-  const cachedFleetRef = useRef(lead);
-  const commodoreCacheRef = useRef<Map<string, CommodoreFeedCacheEntry>>(new Map());
-  const groupCacheRef = useRef<Map<string, GroupFeedCacheEntry>>(new Map());
-  const admiralCacheRef = useRef<AdmiralFeedCacheEntry | null>(null);
-  const lastFeedRef = useRef<{
-    readonly actors: readonly WorldActorSpec[];
-    readonly locale: ConsoleLocale;
-    readonly groupTimelines: typeof groupTimelines;
-    readonly admiralEnabled: boolean;
-    readonly admiralTranscript: readonly AdmiralTranscriptEntry[];
-    readonly admiralLive: AdmiralLiveStream;
-    readonly admiralTone: IdentityTone;
-    readonly signatures: readonly (readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]])[];
-    readonly result: readonly WorldChatFeedEntry[];
-  } | null>(null);
-  // 함대가 바뀔 때만 비운다.
-  if (cachedFleetRef.current !== lead) {
-    cachedFleetRef.current = lead;
-    commodoreCacheRef.current.clear();
-    groupCacheRef.current.clear();
-    admiralCacheRef.current = null;
-    lastFeedRef.current = null;
-  }
-
-  return useMemo(() => {
-    // 1. 사령관별 (entries, live) 참조 시그니처 수집 — 변경이 전혀 없으면 이전 피드 참조를 그대로 재사용한다.
-    const nextSignatures: Array<readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]]> = [];
-    for (const actor of actors) {
-      if (actor.role !== "commodore" || !actor.commodoreId) continue;
-      const snap = readCommodore(actor.commodoreId, homeOfCommodore(actor.commodoreId));
-      nextSignatures.push([actor.commodoreId, snap.entries, snap.live]);
-    }
-
-    const admiralTone = admiralSnap.style.tone;
-    const prevFeed = lastFeedRef.current;
-    if (
-      prevFeed
-      && prevFeed.actors === actors
-      && prevFeed.locale === locale
-      && prevFeed.groupTimelines === groupTimelines
-      && prevFeed.admiralEnabled === admiralEnabled
-      && (!admiralEnabled || (
-        prevFeed.admiralTranscript === admiralSnap.transcript
-        && prevFeed.admiralLive === admiralSnap.live
-        && prevFeed.admiralTone === admiralTone
-      ))
-      && prevFeed.signatures.length === nextSignatures.length
-      && prevFeed.signatures.every((sig, idx) => {
-        const cur = nextSignatures[idx]!;
-        return sig[0] === cur[0] && sig[1] === cur[1] && sig[2] === cur[2];
-      })
-    ) {
-      return prevFeed.result;
-    }
-
-    const combined: WorldChatFeedEntry[] = [];
-    const actorsByObjectiveId = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.objectiveId) actorsByObjectiveId.set(actor.objectiveId, actor);
-    }
-
-    const commCache = commodoreCacheRef.current;
-    const activeCommIds = new Set<string>();
-    for (const actor of actors) {
-      if (actor.role !== "commodore" || !actor.commodoreId) continue;
-      activeCommIds.add(actor.commodoreId);
-      const snap = readCommodore(actor.commodoreId, homeOfCommodore(actor.commodoreId));
-      const cached = commCache.get(actor.commodoreId);
-      if (
-        cached
-        && cached.actor === actor
-        && cached.entries === snap.entries
-        && cached.live === snap.live
-        && cached.locale === locale
-      ) {
-        combined.push(...cached.projected);
-      } else {
-        const recentEntries = snap.entries.slice(-45);
-        const projected = projectCommodoreEntries(actor, recentEntries, snap.live, locale);
-        commCache.set(actor.commodoreId, {
-          actor,
-          entries: snap.entries,
-          live: snap.live,
-          locale,
-          projected,
-        });
-        combined.push(...projected);
-      }
-    }
-    for (const key of commCache.keys()) {
-      if (!activeCommIds.has(key)) commCache.delete(key);
-    }
-
-    const grpCache = groupCacheRef.current;
-    const activeRootIds = new Set<string>();
-    for (const [rootId, timeline] of groupTimelines.entries()) {
-      const commanderActor = actors.find((a) => a.role === "commander" && a.rootObjectiveId === rootId)
-        ?? actors.find((a) => a.rootObjectiveId === rootId);
-      if (!commanderActor) continue;
-      activeRootIds.add(rootId);
-      const cached = grpCache.get(rootId);
-      if (
-        cached
-        && cached.commander === commanderActor
-        && cached.entries === timeline.entries
-        && cached.locale === locale
-      ) {
-        combined.push(...cached.projected);
-      } else {
-        const recent = timeline.entries.slice(-40);
-        const projected = projectGroupEntries(actorsByObjectiveId, commanderActor, recent, locale);
-        grpCache.set(rootId, {
-          commander: commanderActor,
-          entries: timeline.entries,
-          locale,
-          projected,
-        });
-        combined.push(...projected);
-      }
-    }
-    for (const key of grpCache.keys()) {
-      if (!activeRootIds.has(key)) grpCache.delete(key);
-    }
-
-    if (admiralEnabled) {
-      const cached = admiralCacheRef.current;
-      if (
-        cached
-        && cached.entries === admiralSnap.transcript
-        && cached.live === admiralSnap.live
-        && cached.tone === admiralTone
-        && cached.locale === locale
-      ) {
-        combined.push(...cached.projected);
-      } else {
-        // 입안에서 오간 말은 갑판이 사령관의 말까지 함께 보인다. 여기서는 제독과 사람의 말만 남아 앞뒤가 끊긴다.
-        const recent = admiralSnap.transcript.filter((entry) => !("planId" in entry && entry.planId)).slice(-45);
-        const projected = projectAdmiralEntries(recent, admiralSnap.live, admiralTone, locale);
-        admiralCacheRef.current = {
-          entries: admiralSnap.transcript,
-          live: admiralSnap.live,
-          tone: admiralTone,
-          locale,
-          projected,
-        };
-        combined.push(...projected);
-      }
-    } else {
-      admiralCacheRef.current = null;
-    }
-
-    combined.sort((a, b) => a.at - b.at);
-    const result = combined.length > MAX_GLOBAL_FEED ? combined.slice(-MAX_GLOBAL_FEED) : combined;
-    lastFeedRef.current = {
-      actors,
-      locale,
-      groupTimelines,
-      admiralEnabled,
-      admiralTranscript: admiralSnap.transcript,
-      admiralLive: admiralSnap.live,
-      admiralTone,
-      signatures: nextSignatures,
-      result,
-    };
-    return result;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- commodoreRev가 readCommodore() 스냅샷 변화를 알린다.
-  }, [actors, admiralEnabled, admiralSnap.live, admiralSnap.style.tone, admiralSnap.transcript, commodoreRev, groupTimelines, locale]);
-}
-
-type OriginBoundaryProps = { readonly id: string; readonly language: ConsoleLocale; readonly children: ReactNode };
-
-function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProps, "id"> & { readonly port?: OpenUIOpenPort | undefined }) {
-  const navigation = useMemo<OpenUIOpenPort | undefined>(() => port && ({
-    ...port,
-    open: (target, at) => {
-      if (!port.accepts(target)) return;
-      clearCommandBoardWorldReturn();
-      port.open(target, at);
-      suspendTheWorld();
-    },
-  }), [port]);
-  return <OpenUIPluginBoundary port={navigation} language={language}>{children}</OpenUIPluginBoundary>;
-}
-
-function CommodoreFeedBoundary({ id, ...props }: OriginBoundaryProps) {
-  const port = useCommodoreOpenUIPort(id, undefined, openCommodoreConversation);
-  return <WorldLinkBoundary {...props} port={port} />;
-}
-
-function ObjectiveFeedBoundary({ id, ...props }: OriginBoundaryProps) {
-  const clusters = useGroupClusters();
-  const port = clusters.find((cluster) => cluster.conversation?.objectiveId === id)?.conversation?.openUIOpen;
-  return <WorldLinkBoundary {...props} port={port} />;
-}
-
-function AdmiralFeedBoundary({ id: _id, language, children }: OriginBoundaryProps) {
-  const port = useAdmiralOpenUIPort(language, null);
-  return <WorldLinkBoundary language={language} port={port}>{children}</WorldLinkBoundary>;
-}
+const throughWorld = (port: OpenUIOpenPort): OpenUIOpenPort => ({
+  ...port,
+  open: (target, at) => {
+    if (!port.accepts(target)) return;
+    clearCommandBoardWorldReturn();
+    port.open(target, at);
+    suspendTheWorld();
+  },
+});
 
 /** 혼합 피드는 읽기 전용이다. 열기 포트는 현재 선택이 아니라 원본 대화에서 얻는다. */
 export function renderChatMarkdown(entry: WorldChatFeedEntry, language: ConsoleLocale): ReactNode {
   const origin = entry.openUIOrigin;
   const body = <StreamedMarkdown text={entry.text} streaming={!!entry.streaming} preserveStreamingDom language={language}
     className="markdown-body the-world-chat-md" siteLinks={entry.kind !== "player"} openui={!!origin} />;
-  if (!origin || !/openui/i.test(entry.text)) return body;
-  const Boundary = origin.kind === "commodore"
-    ? CommodoreFeedBoundary
-    : origin.kind === "admiral"
-      ? AdmiralFeedBoundary
-      : ObjectiveFeedBoundary;
-  return <Boundary id={origin.id} language={language}>{body}</Boundary>;
+  if (!origin || !hasOpenUI(entry)) return body;
+  return <FeedOpenUIBoundary origin={origin} language={language} through={throughWorld}>{body}</FeedOpenUIBoundary>;
 }
 
 function WorldCommodoreAsksView({
@@ -1261,39 +442,8 @@ function WorldCommodoreAsksView({
   );
 }
 
-function WorldRealChatHost({
-  role,
-  railScope,
-  railNav,
-  children,
-}: {
-  readonly role: string;
-  readonly railScope: ContextRailScope;
-  readonly railNav?: CommodoreContextRailNavigation | undefined;
-  readonly children: ReactNode;
-}) {
-  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
-
-  const content = (
-    <ContextRailHost scope={railScope}>
-      {children}
-    </ContextRailHost>
-  );
-  return (
-    <div
-      ref={setHostEl}
-      className="the-world-real-chat-host"
-      data-role={role}
-    >
-      <ConversationDockHost.Provider value={hostEl}>
-        {railNav ? (
-          <CommodoreContextRailNavigationContext.Provider value={railNav}>
-            {content}
-          </CommodoreContextRailNavigationContext.Provider>
-        ) : content}
-      </ConversationDockHost.Provider>
-    </div>
-  );
+export function renderConversationFrame(props: WorldConversationFrameProps): ReactNode {
+  return <WorldConversationFrame {...props} />;
 }
 
 function WorldCommodoreConversationHost({
@@ -1310,145 +460,45 @@ function WorldCommodoreConversationHost({
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
-  const ct = getCommodoreT(locale);
-  const { view } = useCommodore(commodoreId);
-  const failureScopeKey = `${commodoreId}\0${initialIntent ?? ""}`;
-  const [failureState, setFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
-    key: failureScopeKey,
-    message: null,
-  });
-  const [mapFailureState, setMapFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
-    key: failureScopeKey,
-    message: null,
-  });
-  const failure = failureState.key === failureScopeKey ? failureState.message : null;
-  const mapFailure = mapFailureState.key === failureScopeKey ? mapFailureState.message : null;
-  const setFailure = useCallback(
-    (next: string | null) => setFailureState({ key: failureScopeKey, message: next }),
-    [failureScopeKey],
-  );
-  const setMapFailure = useCallback(
-    (next: string | null) => setMapFailureState({ key: failureScopeKey, message: next }),
-    [failureScopeKey],
-  );
-
-  const mapMode = useCommodoreMapMode(commodoreId);
-  const editRequest = useCommodoreMapEditRequest(commodoreId);
   const requestedAsk = useCommodoreAskFocus(commodoreId, "world");
 
   // 떠나는 화면은 페이드가 끝날 때까지 남으므로, 공용 상태는 떠나는 순간 새 화면에 넘긴다.
   const leaving = usePanelFadeLeaving() === true;
   useEffect(() => {
     if (leaving) return;
-    ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
-    if (initialIntent === "goals") {
-      setContextFlyout(contextRailExtraFlyoutId("goals"));
-    } else {
-      setContextFlyout(null);
-    }
+    setContextFlyout(null);
     return () => {
       setContextFlyout(null);
     };
   }, [commodoreId, initialIntent, leaving]);
 
   useEffect(() => {
-    if (!requestedAsk || leaving) return;
-    setCommodoreMapMode(commodoreId, "chat");
-    setContextFlyout(null);
-  }, [commodoreId, leaving, requestedAsk]);
-
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective, onOpenCommodore);
-  const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
-    label: ct("commodore.trail.open"),
-    open: (entry) => {
-      if (entry.objectiveId) onOpenObjective(entry.objectiveId);
-    },
-  }), [ct, onOpenObjective]);
-
-  const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(ct, error)), [ct]);
-  const clearMapFailure = useCallback(() => setMapFailure(null), []);
-  const requestMapReview = useCallback((entry: MemoryEntry) => {
-    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(ct, entry), { preserveExisting: true, server: homeOfCommodore(commodoreId) });
-    setCommodoreMapMode(commodoreId, "chat");
-  }, [commodoreId, ct]);
+    if (requestedAsk && !leaving) setContextFlyout(null);
+  }, [leaving, requestedAsk]);
 
   const railScope = useMemo<ContextRailScope>(
     () => ({ kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId } }),
     [commodoreId],
   );
-  const railNav = useMemo<CommodoreContextRailNavigation>(() => ({
-    onOpenObjective,
-    onOpenCommandBoard: (targetCommodoreId) => {
-      openCommandBoard(targetCommodoreId ? { commodoreId: targetCommodoreId } : { clearCommodoreFilter: true });
-      suspendTheWorld();
-    },
-  }), [onOpenObjective]);
-
-  const mapScreen = mapMode === "map" && view ? (
-    <CommodoreMapScreen
-      t={ct}
-      commodoreId={commodoreId}
-      state={view.state}
-      facts={mapPanelFacts(view.run, view.defaults.model)}
-      floatingPanel
-      onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
-      onPanelClear={clearMapFailure}
-      editors={() => ({
-        description: (
-          <CommodoreDescription
-            key={commodoreId}
-            t={ct}
-            commodoreId={commodoreId}
-            description={view.state.description}
-            {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})}
-            onFail={failMap}
-            onClear={clearMapFailure}
-          />
-        ),
-      })}
-      failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
-      onRequestReview={requestMapReview}
-      onOpenObjective={onOpenObjective}
-      onExit={() => setCommodoreMapMode(commodoreId, "chat")}
-    />
-  ) : null;
-
   return (
-    <WorldRealChatHost
-      role="commodore"
-      railScope={railScope}
-      railNav={railNav}
-    >
-      <div className="world-commodore-chat-body">
-        <CommodoreChatPane
-          commodoreId={commodoreId}
-          language={locale}
-          readOnly={false}
-          boardAsk={requestedAsk}
-          onBack={() => {
-            clearCommodoreAskFocus("world");
-            onClose();
-          }}
-          onOpenReportObjective={onOpenObjective}
-          openBoardAction={openBoardAction}
-          openUIOpen={openUIOpen}
-          inlineWorking
-          composerTopEntries
-          composerSettings
-          failure={failure}
-          onFailureChange={setFailure}
-          alternateBody={mapScreen}
-          beforeLog={mapMode === "chat" ? <CommodoreBrowserReturnStrip commodoreId={commodoreId} /> : null}
-          afterLog={mapMode === "chat" ? (
-            <ShareStackHost language={locale}>
-              <CommodoreComputerScreenShare commodoreId={commodoreId} language={locale} />
-              <CommodoreBrowserTabPreviews commodoreId={commodoreId} language={locale} />
-            </ShareStackHost>
-          ) : null}
-        />
-      </div>
-    </WorldRealChatHost>
+    <WorldConversationMain role="commodore" railScope={railScope}>
+      <CommodoreConversationBody
+        commodoreId={commodoreId}
+        language={locale}
+        composerNamed
+        readOnly={false}
+        startMap={initialIntent === "map" ? { node: null } : null}
+        boardAsk={requestedAsk}
+        onBack={() => {
+          clearCommodoreAskFocus("world");
+          onClose();
+        }}
+        onOpenObjective={onOpenObjective}
+        onOpenReportObjective={onOpenObjective}
+        onOpenCommodore={onOpenCommodore}
+      />
+    </WorldConversationMain>
   );
 }
 
@@ -1654,7 +704,7 @@ function WorldObjectiveConversationHost({
   );
 
   return (
-    <WorldRealChatHost
+    <WorldConversationMain
       role={actor.role === "commodore" ? "commander" : actor.role}
       railScope={railScope}
     >
@@ -1729,7 +779,7 @@ function WorldObjectiveConversationHost({
           </div>
         )}
       </div>
-    </WorldRealChatHost>
+    </WorldConversationMain>
   );
 }
 
@@ -1896,24 +946,75 @@ export function openCreateCommodore(): void {
   requestCommodoreCreate();
 }
 
+/** 월드의 「결정」 서랍. 콘솔 목록과 같은 자료를 보이지만 여는 창은 따로다. */
+let worldDecisionsOpen = false;
+const worldDecisionsListeners = new Set<() => void>();
+function setWorldDecisionsOpen(next: boolean): void {
+  if (worldDecisionsOpen === next) return;
+  worldDecisionsOpen = next;
+  for (const listener of [...worldDecisionsListeners]) listener();
+}
+
 export function openApprovals(): void {
-  openApprovalList();
+  setWorldDecisionsOpen(true);
 }
 
 export function closeApprovals(): void {
-  closeApprovalList();
+  setWorldDecisionsOpen(false);
 }
 
 export function toggleApprovals(): void {
-  toggleApprovalList();
+  setWorldDecisionsOpen(!worldDecisionsOpen);
 }
 
 export function isApprovalsOpen(): boolean {
-  return approvalOpen();
+  return worldDecisionsOpen;
 }
 
 export function subscribeApprovalsOpen(listener: () => void): () => void {
-  return subscribeApprovals(listener);
+  worldDecisionsListeners.add(listener);
+  return () => { worldDecisionsListeners.delete(listener); };
+}
+
+/** 월드가 앞에 있는 동안 왼쪽 목록의 「결정」은 콘솔의 창 대신 월드의 서랍을 여닫는다. */
+export function hostApprovalsInWorld(): () => void {
+  const take = (): void => {
+    if (!approvalOpen()) return;
+    closeApprovalList();
+    toggleApprovals();
+  };
+  take();
+  const off = subscribeApprovals(take);
+  return () => {
+    off();
+    setWorldDecisionsOpen(false);
+  };
+}
+
+/** 질문, 기준, 검토, 후속, 멈춘 토론. 승인과 브라우저 인계는 `useWorldQuestBoard`의 `pendingApprovals`가 들고 있다. */
+export function usePersonDecisionsInWorld(): readonly WorldPersonDecision[] {
+  const decisions = usePersonDecisions();
+  return useMemo(() => decisions.items.map((item): WorldPersonDecision => {
+    if (item.kind === "taskforce") return { key: item.key, kind: item.kind, at: item.at, commodoreId: null, taskforceId: item.room.id, objectiveId: null, name: item.room.name, about: null };
+    const objectiveId = item.kind === "ask" ? item.ask.objectiveId : item.objective.id;
+    const about = item.kind !== "ask"
+      ? item.objective.title
+      : objectiveId
+        ? askObjectiveTitle(readBoard(item.commodoreId, item.server), readCommodore(item.commodoreId, item.server).view?.asks.objectives, objectiveId)
+        : null;
+    return { key: item.key, kind: item.kind, at: item.at, commodoreId: item.commodoreId, taskforceId: null, objectiveId, name: null, about };
+  }), [decisions]);
+}
+
+function WorldPersonDecisionCard({ decisionKey }: { readonly decisionKey: string }) {
+  const decision = usePersonDecisions().items.find((item) => item.key === decisionKey);
+  return decision ? <ApprovalDecisionCard decision={decision} open onToggle={() => undefined} /> : null;
+}
+
+/** 제독이 맡긴 일의 질문. 지휘실의 입력창과 같은 답하기 칸과 쓰던 답을 나눈다. */
+/** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」이 쓰는 부품 그대로다. */
+export function renderDecisionInWorld(key: string): ReactNode {
+  return <WorldPersonDecisionCard key={key} decisionKey={key} />;
 }
 
 export function getSessionWorkStep(sessionId: string): {
@@ -2081,9 +1182,6 @@ const readFleetTaskforces = joinMachines((server) => readTaskforces(server));
 function subscribeFleetTaskforces(listener: () => void): () => void {
   return subscribeEveryMachine((server) => subscribeTaskforces(listener, server), listener);
 }
-/** 원탁이 놓인 콘솔. 구성원은 함대의 어느 머신에나 산다. */
-const taskforceHome = (taskforceId: string): ServerStore | null =>
-  worldMachines().find((server) => readTaskforces(server).some((row) => row.id === taskforceId)) ?? getFleetLead();
 
 export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
   const list = useSyncExternalStore(subscribeFleetTaskforces, readFleetTaskforces, readFleetTaskforces);
@@ -2150,11 +1248,9 @@ export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforc
 
 function WorldTaskforceConversationHost({
   taskforceId,
-  onOpenCommodore,
   onOpenObjective,
 }: {
   readonly taskforceId: string;
-  readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }) {
   const locale = activeLocale() === "ko" ? "ko" : "en";
@@ -2167,33 +1263,24 @@ function WorldTaskforceConversationHost({
   }, [taskforceId]);
 
   const railScope = useMemo<ContextRailScope>(
-    () => ({
-      kind: "surface",
-      surfaceId: TASKFORCE_SURFACE_ID,
-      params: {
-        taskforceId,
-        onOpenCommodore,
-      },
-    }),
-    [taskforceId, onOpenCommodore],
+    () => ({ kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }),
+    [taskforceId],
   );
 
   return (
-    <WorldRealChatHost role="taskforce" railScope={railScope}>
-      <TaskforceBody
+    <WorldConversationMain role="taskforce" railScope={railScope}>
+      <TaskforceSurfaceBody
         key={taskforceId}
         id={taskforceId}
         language={locale}
-        onOpenReportDetail={onOpenObjective}
-        onOpenBoardAction={onOpenObjective}
+        onOpenObjective={onOpenObjective}
       />
-    </WorldRealChatHost>
+    </WorldConversationMain>
   );
 }
 
 export function renderTaskforceConversation(props: {
   readonly taskforceId: string;
-  readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }): ReactNode {
   const server = taskforceHome(props.taskforceId);
@@ -2202,15 +1289,10 @@ export function renderTaskforceConversation(props: {
       <WorldTaskforceConversationHost
         key={props.taskforceId}
         taskforceId={props.taskforceId}
-        onOpenCommodore={props.onOpenCommodore}
         onOpenObjective={props.onOpenObjective}
       />
     </MachineStage>
   );
-}
-
-export function deleteTaskforceInConsole(taskforceId: string): void {
-  requestTaskforceDelete(taskforceId, { server: taskforceHome(taskforceId) });
 }
 
 // ─── 단일 제독(`playerRig` = 제독) 인월드 브리지 ────────────────────────────
@@ -2408,181 +1490,25 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
   }, [enabled, lead, snap.error, snap.state]);
 }
 
-function WorldAdmiralConversationHost({
-  activityOpen,
-  onToggleActivity,
-  onSetActivityOpen,
-  onCloseActivity,
-  onOpenCommodore,
-  onOpenObjective,
-  onOpenTaskforce,
-  onClose,
-}: {
-  readonly activityOpen: boolean;
-  readonly onToggleActivity: () => void;
-  readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
-  readonly onCloseActivity: () => void;
-  readonly onOpenCommodore: (
-    commodoreId: string,
-    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
-  ) => void;
-  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
-  readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
-  readonly onClose: () => void;
-}) {
-  const locale = activeLocale();
-  const snap = useAdmiralSnapshot();
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const slideRef = useRef<HTMLDivElement | null>(null);
+const ADMIRAL_RAIL_SCOPE: ContextRailScope = { kind: "surface", surfaceId: ADMIRAL_SURFACE_ID, params: {} };
 
-  const releaseSlideFocus = useCallback((returnToChip: boolean) => {
-    const slide = slideRef.current;
-    const active = typeof document !== "undefined" ? document.activeElement : null;
-    if (!slide || !(active instanceof HTMLElement) || !slide.contains(active)) return;
-    if (returnToChip) {
-      const chip = hostRef.current
-        ?.closest(".the-world-real-chat-host")
-        ?.querySelector<HTMLElement>('[data-edge-chip="activity"]');
-      if (chip) {
-        chip.focus({ preventScroll: true });
-        return;
-      }
-    }
-    active.blur();
-  }, []);
-
-  const handleCloseActivity = useCallback(() => {
-    releaseSlideFocus(true);
-    onCloseActivity();
-  }, [onCloseActivity, releaseSlideFocus]);
-
-  const handleToggleActivity = useCallback(() => {
-    if (activityOpen) {
-      releaseSlideFocus(true);
-    }
-    onToggleActivity();
-  }, [activityOpen, onToggleActivity, releaseSlideFocus]);
-
-  const handleSetActivityOpen = useCallback((open: boolean) => {
-    if (!open) {
-      releaseSlideFocus(true);
-    }
-    if (onSetActivityOpen) {
-      onSetActivityOpen(open);
-      return;
-    }
-    if (open !== activityOpen) {
-      onToggleActivity();
-    }
-  }, [activityOpen, onSetActivityOpen, onToggleActivity, releaseSlideFocus]);
-
+function WorldAdmiralConversationHost() {
+  const directAsks = useWorldDirectAsks();
   useEffect(() => {
     setContextFlyout(null);
     return () => {
       setContextFlyout(null);
     };
   }, []);
-
-  // 외부 상태 변경으로 슬라이드가 닫힐 때도 숨겨진 패널 안 초점이 남지 않도록 정리한다.
-  useEffect(() => {
-    if (!activityOpen) {
-      releaseSlideFocus(false);
-    }
-  }, [activityOpen, releaseSlideFocus]);
-
-  // 대화 본문 내 위임 스트립·자동 보고에서 활동 패널 열기를 요청하면 닫혀 있던 활동 슬라이드를 연다.
-  const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
-  useEffect(() => {
-    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
-    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
-    if (!activityOpen) {
-      handleSetActivityOpen(true);
-    }
-  }, [activityOpen, handleSetActivityOpen, snap.railOpenRequestNonce]);
-
-  const railScope = useMemo<ContextRailScope>(
-    () => ({
-      kind: "surface",
-      surfaceId: ADMIRAL_SURFACE_ID,
-      params: {},
-    }),
-    [],
-  );
-
-  const navOverrides = useMemo<AdmiralNavigationOverrides>(
-    () => ({
-      openCommodore: onOpenCommodore,
-      openObjective: onOpenObjective,
-      ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
-      // 갑판은 월드 위의 제독에게서 열린다. 같은 말이 두 곳에 보이지 않게 지휘실은 닫는다.
-      openPlanning: () => {
-        openAdmiralPlanning();
-        onClose();
-      },
-      activityPanel: {
-        open: activityOpen,
-        toggle: handleToggleActivity,
-        setOpen: handleSetActivityOpen,
-      },
-    }),
-    [activityOpen, handleSetActivityOpen, handleToggleActivity, onClose, onOpenCommodore, onOpenObjective, onOpenTaskforce],
-  );
-
   return (
-    <AdmiralNavigationContext.Provider value={navOverrides}>
-      <WorldRealChatHost role="admiral" railScope={railScope}>
-        <div ref={hostRef} className="the-world-admiral-host" data-world-overlay="" data-activity-open={activityOpen ? "true" : "false"}>
-          <AdmiralConversationBody language={locale} />
-          {activityOpen ? (
-            <div
-              className="the-world-admiral-activity-backdrop"
-              onClick={handleCloseActivity}
-              aria-hidden="true"
-            />
-          ) : null}
-          <div
-            ref={slideRef}
-            className="the-world-admiral-activity-slide"
-            data-open={activityOpen ? "true" : "false"}
-            inert={!activityOpen}
-          >
-            <AdmiralActivityPanel
-              language={locale}
-              embeddedOpen={activityOpen}
-              onEmbeddedClose={handleCloseActivity}
-            />
-          </div>
-        </div>
-      </WorldRealChatHost>
-    </AdmiralNavigationContext.Provider>
+    <WorldConversationMain role="admiral" railScope={ADMIRAL_RAIL_SCOPE}>
+      <AdmiralConversationBody language={activeLocale()} directAsks={directAsks} />
+    </WorldConversationMain>
   );
 }
 
-export function renderAdmiralConversation(props: {
-  readonly activityOpen: boolean;
-  readonly onToggleActivity: () => void;
-  readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
-  readonly onCloseActivity: () => void;
-  readonly onOpenCommodore: (
-    commodoreId: string,
-    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
-  ) => void;
-  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
-  readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
-  readonly onClose: () => void;
-}): ReactNode {
-  return (
-    <WorldAdmiralConversationHost
-      activityOpen={props.activityOpen}
-      onToggleActivity={props.onToggleActivity}
-      onSetActivityOpen={props.onSetActivityOpen}
-      onCloseActivity={props.onCloseActivity}
-      onOpenCommodore={props.onOpenCommodore}
-      onOpenObjective={props.onOpenObjective}
-      onOpenTaskforce={props.onOpenTaskforce}
-      onClose={props.onClose}
-    />
-  );
+export function renderAdmiralConversation(): ReactNode {
+  return <WorldAdmiralConversationHost />;
 }
 
 export async function sendMessageToAdmiralInWorld(text: string): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
@@ -2597,42 +1523,6 @@ export async function sendMessageToAdmiralInWorld(text: string): Promise<{ reado
   } catch (err) {
     const rawError = err instanceof Error ? err.message : String(err);
     return { ok: false, error: formatWorldErrorReason(rawError) ?? rawError };
-  }
-}
-
-export async function answerAdmiralDelegatedAskInWorld(
-  delegationId: string,
-  askId: string,
-  answer: {
-    readonly selected?: readonly string[] | undefined;
-    readonly text?: string | undefined;
-    readonly custom?: string | undefined;
-  },
-): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
-  try {
-    const delegations = readAdmiralSnapshot().state?.delegations ?? [];
-    const delegation = delegations.find((item) => item.id === delegationId);
-    const ask = delegation?.openAsks?.find((item) => item.id === askId);
-    const firstQuestion = ask?.questions[0];
-    const questionId = firstQuestion?.id ?? "q1";
-    const selectedOptionIds: string[] = [];
-    for (const token of answer.selected ?? []) {
-      const matched = firstQuestion?.options.find((opt) => opt.id === token || opt.label === token);
-      selectedOptionIds.push(matched ? matched.id : token);
-    }
-    const text = (answer.custom ?? answer.text ?? "").trim();
-    await answerAdmiralAsk({
-      delegationId,
-      askId,
-      answers: [{
-        questionId,
-        selectedOptionIds,
-        text,
-      }],
-    });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -4164,6 +3054,12 @@ export function createUseWorldQuestBoard(clustersSource: WorldClusterSource) {
           status: isDone ? "completed" : personWaiting ? "review" : isDormant ? "dormant" : "active",
           progressDone,
           progressTotal,
+          steps: cluster.members.map((member) => ({
+            id: member.objectiveId,
+            label: member.label,
+            done: member.progress === "done",
+            active: member.progress === "running" || member.progress === "awaiting",
+          })),
           personWaiting,
           activityAt: cluster.row?.activityAt ?? cluster.row?.createdAt ?? 0,
           doneAt: isDone ? (cluster.row?.doneAt ?? cluster.row?.activityAt ?? null) : null,

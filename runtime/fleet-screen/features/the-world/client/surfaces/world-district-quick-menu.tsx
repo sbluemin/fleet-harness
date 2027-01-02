@@ -1,11 +1,11 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useRef } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 
 import type { WorldDistrictSpec } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
-import { WorldIcon } from "./world-icons.js";
+import "./decide/district.css";
+import { WorldIcon, type WorldIconName } from "./world-icons.js";
 
 export interface WorldDistrictQuickMenuProps {
   readonly district: WorldDistrictSpec;
@@ -21,31 +21,11 @@ export interface WorldDistrictQuickMenuProps {
   readonly onOpenGoals: (commodoreActorId: string) => void;
 }
 
-const MENU_ESTIMATED_WIDTH = 252;
-const MENU_ESTIMATED_HEIGHT = 264;
-const VIEWPORT_MARGIN = 12;
-
-function clampMenuPosition(clientX: number, clientY: number): { left: number; top: number } {
-  if (typeof window === "undefined") {
-    return { left: clientX, top: clientY };
-  }
-  const stageEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".the-world-root") : null;
-  const area = getConsoleAreaRect();
-  const stageW = stageEl?.clientWidth || area.width;
-  const stageH = stageEl?.clientHeight || area.height;
-  const maxLeft = Math.max(VIEWPORT_MARGIN, stageW - MENU_ESTIMATED_WIDTH - VIEWPORT_MARGIN);
-  const maxTop = Math.max(VIEWPORT_MARGIN, stageH - MENU_ESTIMATED_HEIGHT - VIEWPORT_MARGIN);
-  return {
-    left: Math.max(VIEWPORT_MARGIN, Math.min(clientX, maxLeft)),
-    top: Math.max(VIEWPORT_MARGIN, Math.min(clientY, maxTop)),
-  };
-}
+const EDGE = 12;
 
 /**
- * Theater 구역 우클릭 시 커서 위치에 열리는 다크 크리스탈 빠른 명령 메뉴.
- *
- * 보안 불변식: 원시 파일시스템 절대경로(`path`)는 절대 노출하지 않고
- * 구역 `label` · `tier` · 담당 사령관 이름만 표시한다.
+ * 구역을 오른쪽 클릭한 자리에 뜨는 메뉴. 그려진 크기를 재서 왼쪽 목록과 화면 끝 안쪽에 둔다.
+ * 폴더의 실제 경로는 보이지 않는다.
  */
 export const WorldDistrictQuickMenu = memo(function WorldDistrictQuickMenu({
   district,
@@ -62,107 +42,55 @@ export const WorldDistrictQuickMenu = memo(function WorldDistrictQuickMenu({
 }: WorldDistrictQuickMenuProps) {
   const t = getWorldT(locale);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const [place, setPlace] = useState({ left: clientX, top: clientY });
   const commodoreActorId = `commodore:${district.commodoreId}`;
-  const pos = clampMenuPosition(clientX, clientY);
 
-  usePopupDismiss({
-    open: true,
-    surfaceRef: menuRef,
-    outsidePolicy: "topmost",
-    onDismiss: onClose,
-  });
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const stage = menu?.closest<HTMLElement>(".the-world-root");
+    if (!menu || !stage) return;
+    const inset = Number.parseFloat(window.getComputedStyle(stage).getPropertyValue("--world-sidebar-inset")) || 0;
+    const right = stage.clientWidth - menu.offsetWidth - EDGE;
+    const bottom = stage.clientHeight - menu.offsetHeight - EDGE;
+    setPlace({
+      left: Math.max(EDGE, Math.min(Math.max(clientX, Math.min(inset + EDGE, right)), right)),
+      top: Math.max(EDGE, Math.min(clientY, bottom)),
+    });
+  }, [clientX, clientY]);
+
+  usePopupDismiss({ open: true, surfaceRef: menuRef, outsidePolicy: "topmost", onDismiss: onClose });
+
+  const item = (icon: WorldIconName, label: string, run: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      className="twk-row"
+      onClick={() => {
+        run();
+        onClose();
+      }}
+    >
+      <WorldIcon name={icon} size={16} />
+      <span className="twk-main twk-one">{label}</span>
+    </button>
+  );
 
   return (
     <div
       ref={menuRef}
-      className="the-world-quick-menu"
+      className="twk twk-pop twk-in twk-district-menu"
       role="menu"
       aria-label={t("theWorld.quickDispatch.aria", { name: district.label })}
-      data-tone={district.tone}
-      style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.preventDefault()}
+      style={place}
+      onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.preventDefault()}
     >
-      <div className="the-world-crest" aria-hidden="true" />
-      <header className="the-world-quick-menu-head">
-        <span className="the-world-tone-dot" data-tone={district.tone} />
-        <span className="the-world-quick-menu-title" title={district.label}>
-          {district.label}
-        </span>
-        <span className="the-world-district-tier-pill" data-tone={district.tone}>
-          {t("theWorld.tier.badge", { tier: district.tier })}
-        </span>
-      </header>
-
-      <div className="the-world-quick-menu-list">
-        <button
-          type="button"
-          role="menuitem"
-          className="the-world-quick-menu-item is-primary"
-          data-tone={district.tone}
-          onClick={() => {
-            onPlantFlagAndOrder(district);
-            onClose();
-          }}
-        >
-          <WorldIcon name="flag" size={14} tone="amber" />
-          <span>{t("theWorld.quickDispatch.plantFlagOrder")}</span>
-        </button>
-
-        {hasOperationFlag && onClearFlag ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="the-world-quick-menu-item"
-            onClick={() => {
-              onClearFlag();
-              onClose();
-            }}
-          >
-            <WorldIcon name="close" size={14} tone="rose" />
-            <span>{t("theWorld.district.clearFlag")}</span>
-          </button>
-        ) : null}
-
-        <button
-          type="button"
-          role="menuitem"
-          className="the-world-quick-menu-item"
-          onClick={() => {
-            onInspectDistrict(district.id);
-            onClose();
-          }}
-        >
-          <WorldIcon name="inspect" size={14} tone="cerulean" />
-          <span>{t("theWorld.quickDispatch.inspectDistrict")}</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          className="the-world-quick-menu-item"
-          onClick={() => {
-            onOpenDialogue(commodoreActorId);
-            onClose();
-          }}
-        >
-          <WorldIcon name="chat" size={14} tone="teal" />
-          <span>{t("theWorld.quickDispatch.openDialogue", { name: district.commodoreName })}</span>
-        </button>
-
-        <button
-          type="button"
-          role="menuitem"
-          className="the-world-quick-menu-item"
-          onClick={() => {
-            onOpenGoals(commodoreActorId);
-            onClose();
-          }}
-        >
-          <WorldIcon name="questMap" size={14} tone="moss" />
-          <span>{t("theWorld.quickDispatch.openGoals")}</span>
-        </button>
-      </div>
+      <div className="twk-cap twk-one" title={district.label}>{district.label}</div>
+      {item("flag", t("theWorld.standup2.menu.order"), () => onPlantFlagAndOrder(district))}
+      {hasOperationFlag && onClearFlag ? item("close", t("theWorld.standup2.menu.flagClear"), onClearFlag) : null}
+      {item("inspect", t("theWorld.standup2.menu.inspect"), () => onInspectDistrict(district.id))}
+      {item("chat", t("theWorld.standup2.menu.talk", { name: district.commodoreName }), () => onOpenDialogue(commodoreActorId))}
+      {item("questMap", t("theWorld.standup2.menu.goals"), () => onOpenGoals(commodoreActorId))}
     </div>
   );
 });

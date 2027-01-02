@@ -116,10 +116,10 @@ export const SNOWMAN_TEXT = {
   buildPrompt: { ko: "눈사람 만들기", en: "Build snowman" },
   decoratePrompt: { ko: "눈사람 꾸미기", en: "Decorate snowman" },
   meltingPrompt: { ko: "녹는 눈사람 바라보기", en: "Watch snowman melt" },
-  title: { ko: "광장 눈사람 꾸미기", en: "Plaza Snowman" },
+  title: { ko: "눈사람", en: "Snowman" },
   subtitle: {
-    ko: "눈 오는 날에만 만날 수 있는 눈사람이에요. 날이 개면 천천히 녹아내립니다.",
-    en: "Built on snowy days in the plaza. Gently melts when the weather clears.",
+    ko: "날이 개면 천천히 녹아요.",
+    en: "It melts slowly once the sky clears.",
   },
   builtToast: {
     ko: "광장에 포근한 눈사람을 만들었어요! 목도리와 조개로 꾸며 보세요.",
@@ -145,12 +145,11 @@ export const SNOWMAN_TEXT = {
     ko: "보유한 조개가 부족해요. 해군기지 회수 경사로에서 더 주워 올 수 있어요.",
     en: "Not enough shells left. Gather more on the naval base slipway.",
   },
-  sectionBasic: { ko: "기본 꾸미기", en: "Classic Style" },
   sectionScarf: { ko: "목도리", en: "Scarf" },
   sectionHat: { ko: "모자", en: "Hat" },
   sectionNose: { ko: "코", en: "Nose" },
   sectionArms: { ko: "팔", en: "Arms" },
-  sectionShells: { ko: "조개 장식", en: "Shell Ornaments" },
+  sectionShells: { ko: "조개", en: "Shells" },
   shellEmptyHint: {
     ko: "해군기지 회수 경사로에서 조개를 주우면 눈사람 단추나 브로치로 달 수 있어요.",
     en: "Collect shells on the naval base slipway to pin them onto your snowman.",
@@ -164,7 +163,6 @@ export const SNOWMAN_TEXT = {
     ko: `지금까지 만든 눈사람 ${count}개`,
     en: `${count} snowmen built`,
   }),
-  close: { ko: "닫기", en: "Close" },
 } as const;
 
 export function pickSnowmanText(text: SnowmanLocalizedText, locale: string | undefined): string {

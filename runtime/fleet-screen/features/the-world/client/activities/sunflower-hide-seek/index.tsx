@@ -358,40 +358,32 @@ function HideSeekOverlay({ session, ctx, onClose }: WorldActivityOverlayProps) {
   const payload = session.payload as { readonly mode?: string } | undefined;
   const noPartner = payload?.mode === "no-partner" && !isSeeking;
   return (
-    <div
-      className="the-world-hide-seek-backdrop"
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <HideSeekCard
-        round={currentRound}
-        foundTotal={foundTotal}
-        noPartner={noPartner}
-        locale={ctx.locale}
-        onContinue={onClose}
-        onCancelRound={
-          isSeeking
-            ? () => {
-                ctx.sendEngineCommand("cancel");
-                onClose();
-              }
-            : undefined
-        }
-        onPlayAgain={
-          !isSeeking
-            ? () => {
-                ctx.sendEngineCommand("start", {
-                  playerX: ctx.playerX,
-                  playerZ: ctx.playerZ,
-                });
-                onClose();
-              }
-            : undefined
-        }
-      />
-    </div>
+    <HideSeekCard
+      round={currentRound}
+      foundTotal={foundTotal}
+      noPartner={noPartner}
+      locale={ctx.locale}
+      onContinue={onClose}
+      onCancelRound={
+        isSeeking
+          ? () => {
+              ctx.sendEngineCommand("cancel");
+              onClose();
+            }
+          : undefined
+      }
+      onPlayAgain={
+        !isSeeking
+          ? () => {
+              ctx.sendEngineCommand("start", {
+                playerX: ctx.playerX,
+                playerZ: ctx.playerZ,
+              });
+              onClose();
+            }
+          : undefined
+      }
+    />
   );
 }
 

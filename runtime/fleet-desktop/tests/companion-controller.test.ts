@@ -18,6 +18,7 @@ import {
   type CompanionWorkArea,
 } from "../bridge/index.js";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { FLEET_FEED_ROW_ID } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import {
   DESKTOP_APP_ORIGIN,
@@ -3267,6 +3268,42 @@ describe("companion.openMainWindow argument validation", () => {
       draw("talk", null);
       expect(controller.getChatTarget().desk).toBeUndefined();
       expect(chat.panel.win.isVisible()).toBe(false);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves from quick input to the shared conversation in the same window when nobody stands on the desktop", () => {
+    const chat = createFakeScreen();
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true, snoozed: true, admiralDefaultRestored: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: createFakeDisplays({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }).source,
+      createOverlayWindow: (at) => createFakeOverlayWindow(at).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      controller.summonChat();
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+      expect(chat.panel.win.isVisible()).toBe(true);
+      // Hiding the window and showing it again makes macOS send a late blur, which folds the center that just opened.
+      const hidden = chat.panel.hideCalls.mock.calls.length;
+      controller.openDesk({ feed: true });
+      vi.advanceTimersByTime(4_000);
+      expect(chat.panel.hideCalls.mock.calls.length).toBe(hidden);
+      expect(chat.panel.win.isVisible()).toBe(true);
+      expect(controller.getChatTarget()).toMatchObject({
+        talk: { form: "away" },
+        desk: { center: true, ask: { to: "talk", person: { connectionId: "home", commodoreId: FLEET_FEED_ROW_ID } } },
+      });
       controller.dispose();
     } finally {
       vi.useRealTimers();

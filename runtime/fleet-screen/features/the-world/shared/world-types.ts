@@ -26,6 +26,7 @@ import type {
   WorldVillageLandmark,
   WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type { FleetFeedEntry, FleetFeedKind, FleetFeedView } from "../../fleet-feed/shared/feed.js";
 import type {
   ResolvedWorldActorAppearance,
   WorldActorAppearance,
@@ -109,6 +110,20 @@ export interface WorldAdmiralDelegatedAskSummary {
   readonly allowCustom?: boolean | undefined;
 }
 
+/** 사람을 기다리는 질문·기준·검토·후속·멈춘 토론. 콘솔 「결정」 목록과 같은 자료다. */
+export interface WorldPersonDecision {
+  readonly key: string;
+  readonly kind: "ask" | "criteria" | "review" | "followup" | "taskforce";
+  readonly at: number;
+  readonly commodoreId: string | null;
+  readonly taskforceId: string | null;
+  readonly objectiveId: string | null;
+  /** 태스크포스 이름. 사령관의 이름은 월드가 안다. */
+  readonly name: string | null;
+  /** 관련 목표의 제목. */
+  readonly about: string | null;
+}
+
 export interface WorldAdmiralDelegationBeamSignal {
   readonly nonce: number;
   readonly delegationId?: string | undefined;
@@ -155,40 +170,10 @@ export type WorldActorPanelMode = "chat" | "goals" | "info" | "settings";
 
 export type WorldInteractionMode = "closed" | "radial" | "dialogue" | WorldActorPanelMode;
 
-export type WorldChatChannel = "all" | "chat" | "system" | "action";
-
-export type WorldChatFeedKind =
-  | "player"
-  | "speech"
-  | "peer"
-  | "system-wake"
-  | "system-info"
-  | "system-error"
-  | "action"
-  | "ask";
-
-export interface WorldChatFeedEntry {
-  readonly id: string;
-  readonly at: number;
-  readonly channel: "chat" | "system" | "action";
-  readonly kind: WorldChatFeedKind;
-  readonly actorId: string;
-  readonly actorName: string;
-  readonly actorRole: MongleRole;
-  readonly actorTone: IdentityTone;
-  readonly ownerCommodoreName?: string | undefined;
-  readonly executionMode?: ExecutionMode | undefined;
-  readonly objectiveTitle?: string | undefined;
-  readonly targetName?: string | undefined;
-  readonly badge?: string | undefined;
-  readonly text: string;
-  readonly detail?: string | undefined;
-  /** 원본 대화가 OpenUI를 허용한 답만 발화 당시의 탐색 범위를 갖는다. */
-  readonly openUIOrigin?: { readonly kind: "commodore" | "objective" | "admiral"; readonly id: string } | undefined;
-  readonly streaming?: boolean | undefined;
-  readonly failed?: boolean | undefined;
-  readonly askId?: string | undefined;
-}
+/** 전체 채팅의 줄. 모으는 일과 고르는 일은 `features/fleet-feed`가 하고 월드는 읽기만 한다. */
+export type WorldChatChannel = FleetFeedView;
+export type WorldChatFeedKind = FleetFeedKind;
+export type WorldChatFeedEntry = FleetFeedEntry;
 
 export type WorldActorEmote = "greet" | "cheer" | "highfive";
 
@@ -429,7 +414,7 @@ export interface WorldQuestApprovalSummary {
   readonly browserReason?: string | null | undefined;
 }
 
-export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";
+export type WorldQuestBoardTab = "urgent" | "active" | "dormant" | "completed" | "routines";
 
 export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
 
@@ -628,6 +613,8 @@ export interface WorldQuestMissionSummary {
   readonly status: "review" | "active" | "dormant" | "completed";
   readonly progressDone: number;
   readonly progressTotal: number;
+  /** 목표를 이루는 할 일. 퀘스트에서 그 자리에 펼쳐 보인다. */
+  readonly steps?: readonly WorldMissionItem[] | undefined;
   readonly personWaiting: boolean;
   readonly activityAt: number;
   readonly doneAt: number | null;

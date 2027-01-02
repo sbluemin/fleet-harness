@@ -14,8 +14,8 @@ import {
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type {
   TheWorldClientDeps,
-  WorldSurfaceCommodoreInboxRequest,
   WorldSurfaceObjectiveDetailRequest,
+  WorldConversationFrameProps,
 } from "../deps.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
@@ -58,24 +58,41 @@ import { createTheWorldClient } from "../index.js";
 import { PortalDockEntry } from "./portal-dock-entry.js";
 import { useWorldShortcuts } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
-import { WorldChatLog } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
-import { WorldDistrictInspector } from "./world-district-inspector.js";
+import { WorldDistrictInspector, type WorldDistrictOrderInput } from "./world-district-inspector.js";
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
 import { WorldEmoteWheel } from "./world-emote-wheel.js";
 import { WorldHud } from "./world-hud.js";
-import { WorldMailbox } from "./world-mailbox.js";
 import { WorldPanelModal } from "./world-panel-modal.js";
-import { WorldQuestBoardModal } from "./world-quest-board.js";
+import { WorldMailPage, type WorldMailPageProps } from "./fleet/mail-page.js";
+import { WorldQuestPage } from "./fleet/quest-page.js";
+import { WorldRoutinePage, type WorldRoutinePageProps } from "./fleet/routine-page.js";
+import { WorldTrophyPage } from "./fleet/trophy-page.js";
+import { WorldWarPage } from "./fleet/war-page.js";
+import { KitWindow } from "./kit/world-kit.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
-import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
-import { WorldRoutineHubContent } from "./world-routine-board.js";
+import { WorldRoundtableList } from "./decide/roundtable-list.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
-import { WorldPondCard } from "./world-stage.js";
-import { WorldWarRoom } from "./world-war-room.js";
+import { WorldPondCard } from "./moves/fishing.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function MailWindow({ open = true, ...props }: WorldMailPageProps & { readonly open?: boolean }) {
+  return open ? (
+    <KitWindow title="Fleet" sections={[{ id: "mail", icon: "mail", label: "Mailbox", hue: 235 }]} current="mail" onSelect={() => {}} onClose={props.onClose} closeLabel="Close" escape="blur-editable">
+      <WorldMailPage {...props} />
+    </KitWindow>
+  ) : null;
+}
+
+function RoutineWindow(props: Omit<WorldRoutinePageProps, "onClose">) {
+  return (
+    <KitWindow title="Fleet" sections={[{ id: "routine", icon: "routine", label: "Routines", hue: 145 }]} current="routine" onSelect={() => {}} onClose={() => {}} closeLabel="Close">
+      <WorldRoutinePage {...props} onClose={() => {}} />
+    </KitWindow>
+  );
+}
 
 let root: Root | null = null;
 let mountNode: HTMLDivElement | null = null;
@@ -295,6 +312,18 @@ const SAMPLE_SNAPSHOT: WorldSnapshot = {
   attentionCount: 1,
 };
 
+/** 함대 창의 화면은 창 안에서만 그려진다. 실제 창과 같은 Esc 규칙으로 감싼다. */
+function FleetPageWindow({ page, onClose, children }: { readonly page: "war" | "quest" | "done"; readonly onClose: () => void; readonly children: React.ReactNode }) {
+  return (
+    <KitWindow title="Fleet" sections={[{ id: page, icon: "warRoom", label: page, hue: 88 }]} current={page} onSelect={vi.fn()} onClose={onClose} closeLabel="Close" escape={page === "war" ? "close" : "blur-editable"} testId="world-fleet-window">
+      {children}
+    </KitWindow>
+  );
+}
+const WarWindow = (props: React.ComponentProps<typeof WorldWarPage>) => <FleetPageWindow page="war" onClose={props.onClose}><WorldWarPage {...props} /></FleetPageWindow>;
+const QuestWindow = (props: React.ComponentProps<typeof WorldQuestPage>) => <FleetPageWindow page="quest" onClose={props.onClose}><WorldQuestPage {...props} /></FleetPageWindow>;
+const TrophyWindow = (props: React.ComponentProps<typeof WorldTrophyPage>) => <FleetPageWindow page="done" onClose={props.onClose}><WorldTrophyPage {...props} /></FleetPageWindow>;
+
 const SAMPLE_QUEST_DATA: WorldQuestBoardData = {
   asks: [
     {
@@ -326,6 +355,17 @@ function createStubDeps(): TheWorldClientDeps {
     openApprovals: vi.fn(),
     openCommodoreInConsole: vi.fn(),
     openObjectiveInConsole: vi.fn(),
+    renderConversationFrame: ({ partner, tools, close, origin, onPickCommodore, children }: WorldConversationFrameProps) => (
+      <div data-testid="stub-conversation" data-partner={partner.kind === "admiral" ? "admiral" : `${partner.kind}:${partner.id}`}>
+        {origin ? <button type="button" data-testid="stub-back" onClick={origin.onBack}>{origin.label}</button> : null}
+        {["cmd-1", "cmd-2", "cmd-3"].map((id) => (
+          <button key={id} type="button" data-testid={`stub-pick-${id}`} onClick={() => onPickCommodore(id)}>{id}</button>
+        ))}
+        {tools}
+        {close}
+        {children}
+      </div>
+    ),
     renderActorConversation: () => (
       <div className="stub-drawer-chat">
         <input type="text" className="stub-drawer-input" aria-label="Drawer message" />
@@ -376,7 +416,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { root!.render(wrap(<Harness />)); });
 
-      const input = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      const input = mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!;
       expect(input).not.toBeNull();
       setInputValue(input, "walk");
       expect(input.value).toBe("walk");
@@ -392,7 +432,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
       expect(onGuideClose).toHaveBeenCalledTimes(0);
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("walk");
+      expect(mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!.value).toBe("walk");
 
       // Re-open external modal and click the world backdrop -> closes ONLY the external modal (no double close).
       act(() => { sidebarBtn.click(); });
@@ -404,14 +444,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       // Now guide is topmost: 1st Escape clears query, 2nd Escape closes guide.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("");
+      expect(mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!.value).toBe("");
       expect(onGuideClose).toHaveBeenCalledTimes(0);
 
       pressKey(document, "Escape");
       expect(onGuideClose).toHaveBeenCalledTimes(1);
     });
 
-    it(`preserves WorldMailbox input-blur Escape and WorldWarRoom draft-clear Escape (${mode})`, () => {
+    it(`preserves WorldMailPage input-blur Escape and WorldWarRoom draft-clear Escape (${mode})`, () => {
       const { wrap } = setupHost(withProvider);
       const onMailboxClose = vi.fn();
       const onWarRoomClose = vi.fn();
@@ -419,7 +459,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       function MailboxHarness() {
         const [open, setOpen] = useState(true);
         return (
-          <WorldMailbox
+          <MailWindow
             open={open}
             locale="en"
             questData={SAMPLE_QUEST_DATA}
@@ -433,8 +473,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<MailboxHarness />)); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-mailbox-card.is-urgent")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
 
       // Single Escape closes news-focused mailbox cleanly.
       pressKey(document, "Escape");
@@ -445,7 +484,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         const [open, setOpen] = useState(true);
         if (!open) return null;
         return (
-          <WorldWarRoom
+          <WarWindow
             snapshot={SAMPLE_SNAPSHOT}
             locale="en"
             onClose={() => {
@@ -460,7 +499,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { root!.render(wrap(<WarRoomHarness />)); });
       const searchInput = mountNode!.querySelector<HTMLInputElement>(
-        '.the-world-war-room [data-testid="world-war-room-commodore-search"]',
+        '[data-testid="world-fleet-window"] [data-testid="world-war-room-commodore-search"]',
       )!;
       expect(searchInput).not.toBeNull();
       setInputValue(searchInput, "Alpha");
@@ -487,7 +526,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           <div className="the-world-root">
             <div className="world-meadow-canvas" />
             <WorldAdmiralCustomizer
-              outfit={{ actors: [], target: "admiral", onTarget: vi.fn(), onPreview: vi.fn(), onBook: vi.fn() }}
+              outfit={{ actors: [], target: "admiral", onTarget: vi.fn(), slot: "head", onSlot: vi.fn(), onPreview: vi.fn(), onBook: vi.fn() }}
               onOpenStampBook={vi.fn()}
               style={{ tone: "amber", hat: "none", cape: "none", trail: "none" }}
               locale="en"
@@ -522,7 +561,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
               locale="en"
               onClose={onInspectorClose}
               onRefreshMetrics={vi.fn()}
-              onMentionCommodore={vi.fn()}
               onTeleportToDistrict={vi.fn()}
               onOpenDialogue={vi.fn()}
               onFocusCommodore={vi.fn()}
@@ -534,7 +572,8 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
       expect(onInspectorClose).toHaveBeenCalledTimes(0);
 
-      const noteInput = mountNode!.querySelector<HTMLInputElement>(".the-world-district-note-input")!;
+      act(() => { mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-district-more"]')!.click(); });
+      const noteInput = mountNode!.querySelector<HTMLTextAreaElement>('[data-testid="world-district-note"]')!;
       act(() => { noteInput.focus(); });
       pressKey(noteInput, "Escape");
       expect(document.activeElement).not.toBe(noteInput);
@@ -594,114 +633,32 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         ));
       });
       flushRaf();
-      const orderInput = mountNode!.querySelector<HTMLInputElement>(".the-world-sky-cmd-input")!;
+      const orderInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-sky-command"] input')!;
       expect(document.activeElement).toBe(orderInput);
 
-      const flagToggle = mountNode!.querySelector<HTMLButtonElement>(".the-world-sky-cmd-btn.is-opflag")!;
+      const flagToggle = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-sky-flag"]')!;
       act(() => { flagToggle.click(); });
       flushRaf();
-      const flagInput = mountNode!.querySelector<HTMLInputElement>(".the-world-opflag-form input")!;
+      const flagInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-sky-flag-form"] input')!;
       expect(flagInput).not.toBeNull();
       expect(document.activeElement).toBe(flagInput);
 
       pressKey(flagInput, "Escape");
-      expect(mountNode!.querySelector(".the-world-opflag-form")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-sky-flag-form"]')).toBeNull();
       expect(onSkyClose).toHaveBeenCalledTimes(0);
 
       pressKey(document, "Escape");
       expect(onSkyClose).toHaveBeenCalledTimes(1);
     });
 
-    it(`preserves WorldChatLog settings/search LIFO, EmoteWheel modal yield, and useWorldShortcuts cross-document guard (${mode})`, () => {
+    it(`preserves EmoteWheel modal yield and useWorldShortcuts cross-document guard (${mode})`, () => {
       const { wrap, flushRaf } = setupHost(withProvider);
       const deps = createStubDeps();
       const onEmoteSelect = vi.fn();
       const onEmoteClose = vi.fn();
       const onToggleMinimap = vi.fn();
 
-      // 1. WorldChatLog active chat: search 2-stage Escape + settings popover Escape & focus return + external modal LIFO.
-      activateChat();
-      function ChatHarness() {
-        const [externalOpen, setExternalOpen] = useState(false);
-        return (
-          <div className="the-world-root">
-            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
-            <WorldChatLog
-              actors={[SAMPLE_ACTOR]}
-              feed={[]}
-              deps={deps}
-              onStatusBanner={vi.fn()}
-            />
-            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
-          </div>
-        );
-      }
-
-      act(() => { root!.render(wrap(<ChatHarness />)); });
-      flushRaf();
-      // Open search via Ctrl+F
-      pressKey(document, "f", { code: "KeyF", ctrlKey: true });
-      flushRaf();
-      const searchInput = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!;
-      expect(searchInput).not.toBeNull();
-      expect(document.activeElement).toBe(searchInput);
-      setInputValue(searchInput, "hello");
-
-      // Open external modal over search bar -> Escape closes ONLY external modal.
-      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
-      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      pressKey(document, "Escape");
-      expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!.value).toBe("hello");
-
-      // Back in search bar: 1st Escape clears query, 2nd Escape closes search bar and focuses composer.
-      act(() => { searchInput.focus(); });
-      pressKey(searchInput, "Escape");
-      expect(searchInput.value).toBe("");
-      expect(mountNode!.querySelector(".the-world-chat-search-bar")).not.toBeNull();
-
-      pressKey(searchInput, "Escape");
-      flushRaf();
-      expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
-      const composerInput = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-      expect(document.activeElement).toBe(composerInput);
-
-      // Open chat settings popover -> Escape closes settings popover and restores composer focus; outside click also closes.
-      const settingsBtn = mountNode!.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
-      expect(settingsBtn).not.toBeNull();
-      act(() => { settingsBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-chat-settings")).not.toBeNull();
-      pressKey(document, "Escape");
-      flushRaf();
-      expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
-      expect(document.activeElement).toBe(composerInput);
-
-      act(() => { settingsBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-chat-settings")).not.toBeNull();
-      pointerDown(mountNode!.querySelector(".open-ext")!);
-      expect(mountNode!.querySelector(".the-world-chat-settings")).toBeNull();
-
-      // Stepped Escape on floating chat: external modal topmost closes first, then @mention popover, then chat panel itself.
-      setInputValue(composerInput, "@");
-      act(() => { composerInput.focus(); });
-      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).not.toBeNull();
-      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
-      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      pressKey(document, "Escape");
-      expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).not.toBeNull();
-      expect(getWorldStoreSnapshot().chatActive).toBe(true);
-
-      pressKey(composerInput, "Escape");
-      expect(mountNode!.querySelector(".the-world-chat-mention-popover")).toBeNull();
-      expect(getWorldStoreSnapshot().chatActive).toBe(true);
-
-      act(() => { composerInput.blur(); });
-      pressKey(document, "Escape");
-      expect(getWorldStoreSnapshot().chatActive).toBe(false);
-      expect(mountNode!.querySelector(".the-world-chat-shell.is-active")).toBeNull();
-
-      // 2. WorldEmoteWheel + useWorldShortcuts yield when external blocking modal is open.
+      // WorldEmoteWheel + useWorldShortcuts yield when external blocking modal is open.
       function WheelAndShortcutHarness() {
         const rootRef = useRef<HTMLDivElement | null>(null);
         const falseRef = useRef(false);
@@ -764,10 +721,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion={false}
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
@@ -777,18 +730,18 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudHarness />)); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
 
       // Open external modal -> Escape closes ONLY external modal.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
 
       // Topmost: Escape closes tools popover.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       // 2. WorldRadialMenu: yields number keys and Escape to external modal, then closes on Escape when topmost.
       act(() => { openActorRadialMenu(SAMPLE_ACTOR.id); });
@@ -860,10 +813,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={onHudStatusBanner}
             />
             {store.interactionMode === "chat" ? (
@@ -916,10 +865,10 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       // Stacked with WorldHud tools popover on top of drawer -> 1st Escape closes tools popover only, 2nd closes drawer.
       act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
       act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
       // Unsaved drawer draft blocks surface-switching HUD actions.
@@ -998,37 +947,37 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<PondHarness />)); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       expect(mountNode!.querySelector(".the-world-pond-banner")).toBeNull();
       pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(1);
 
       // Clicking the pond card leave button closes pond view.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
-      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>(".the-world-pond-card-actions button")[1]!;
+      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>('[data-testid="world-pond-card"] button')[1]!;
       act(() => { leaveBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(2);
 
       // Reopen + external modal stacked -> 2x Escape closes top-down.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
 
       // Reopen + dismissAllLayers() closes pond card.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
     });
 
     it(`closes representative TheWorld surfaces on dismissAllLayers and preserves 1-layer/2-layer Escape LIFO (${mode})`, () => {
@@ -1046,15 +995,15 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<GuideDismissHarness />)); });
-      expect(mountNode!.querySelector(".the-world-guide-modal")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
-      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!;
       setInputValue(guideSearch, "walk");
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).toBeNull();
 
       // 2. WorldQuestBoardModal: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
       function QuestBoardHarness() {
@@ -1065,10 +1014,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <button type="button" className="reopen" onClick={() => setOpen(true)}>Reopen</button>
             <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
             {open ? (
-              <WorldQuestBoardModal
+              <QuestWindow
                 data={SAMPLE_QUEST_DATA}
                 actors={[SAMPLE_ACTOR]}
-                villages={[SAMPLE_VILLAGE]}
                 deps={deps}
                 onClose={() => setOpen(false)}
                 onVisitCommodore={vi.fn()}
@@ -1081,18 +1029,18 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<QuestBoardHarness />)); });
-      expect(mountNode!.querySelector(".the-world-quest-board")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-quest-board")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
       const questInput = mountNode!.querySelector<HTMLInputElement>(".stub-quest-input");
@@ -1100,9 +1048,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         act(() => { questInput.focus(); });
       }
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).toBeNull();
 
-      // 3. WorldMailbox: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
+      // 3. WorldMailPage: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
       function MailboxDismissHarness() {
         const [open, setOpen] = useState(true);
         const [externalOpen, setExternalOpen] = useState(false);
@@ -1110,7 +1058,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           <div className="the-world-root">
             <button type="button" className="reopen" onClick={() => setOpen(true)}>Reopen</button>
             <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
-            <WorldMailbox
+            <MailWindow
               open={open}
               locale="en"
               questData={SAMPLE_QUEST_DATA}
@@ -1122,22 +1070,22 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<MailboxDismissHarness />)); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-mail-list"]')).toBeNull();
 
       // 4. WorldHud Tools popover: single Escape, 2-layer LIFO, overviewMode camera Escape order, dismissAllLayers.
       function HudPopoversHarness() {
@@ -1168,10 +1116,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
@@ -1181,9 +1125,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudPopoversHarness />)); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       // Tools popover while overviewMode is active: 1st Escape closes tools only, 2nd exits overviewMode.
       vi.useFakeTimers();
@@ -1192,11 +1136,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         act(() => { vi.advanceTimersByTime(200); });
         act(() => { setOverviewMode(true); });
         act(() => { setToolsMenuOpen(true); });
-        expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+        expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
-        expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+        expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
@@ -1254,25 +1198,25 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(getWorldStoreSnapshot().selectedDistrictId).toBe(SAMPLE_DISTRICT.id);
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().selectedDistrictId).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
       // 5. WorldWarRoom with focused non-empty search query closes immediately on dismissAllLayers().
@@ -1280,7 +1224,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         const [open, setOpen] = useState(true);
         if (!open) return null;
         return (
-          <WorldWarRoom
+          <WarWindow
             snapshot={SAMPLE_SNAPSHOT}
             locale="en"
             onClose={() => setOpen(false)}
@@ -1291,36 +1235,15 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
       act(() => { root!.render(wrap(<WarRoomDismissHarness />)); });
       const wrInput = mountNode!.querySelector<HTMLInputElement>(
-        '.the-world-war-room [data-testid="world-war-room-commodore-search"]',
+        '[data-testid="world-fleet-window"] [data-testid="world-war-room-commodore-search"]',
       )!;
       setInputValue(wrInput, "Alpha");
       act(() => { wrInput.focus(); });
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-war-room")).toBeNull();
-
-      // 6. WorldChatLog search bar with focused non-empty query closes immediately on dismissAllLayers() without refocusing composer.
-      act(() => { activateChat(); });
-      act(() => {
-        root!.render(wrap(
-          <div className="the-world-root">
-            <WorldChatLog actors={[SAMPLE_ACTOR]} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
-          </div>,
-        ));
-      });
-      flushRaf();
-      pressKey(document, "f", { code: "KeyF", ctrlKey: true });
-      flushRaf();
-      const chatSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!;
-      setInputValue(chatSearch, "hello");
-      act(() => { chatSearch.focus(); });
-      act(() => { getController()!.dismissAllLayers(); });
-      flushRaf();
-      expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
-      const chatComposer = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-      expect(document.activeElement).not.toBe(chatComposer);
+      expect(mountNode!.querySelector('[data-testid="world-fleet-window"]')).toBeNull();
     });
 
-    it(`handles WorldPanelModal tabless console drawer, jump picker mutual exclusion, Escape LIFO, status filtering, and draft guard (${mode})`, () => {
+    it(`handles WorldPanelModal tabless console drawer, header switching, and draft guard (${mode})`, () => {
       const { wrap, flushRaf } = setupHost(withProvider);
       const renderedConvCalls: Array<{ readonly actorId: string; readonly initialIntent?: string | null | undefined; readonly inspectedObjectiveId?: string | null | undefined }> = [];
       let hiddenDraftCommodoreId: string | null = null;
@@ -1363,7 +1286,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       ];
       const switched: Array<{ readonly id: string; readonly mode: string }> = [];
 
-      function JumpPickerHarness() {
+      function HeaderSwitchHarness() {
         const store = useWorldStore();
         const [activeId, setActiveId] = useState("commodore:cmd-2");
         const activeActor = actors.find((a) => a.id === activeId) ?? actors[0]!;
@@ -1394,7 +1317,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { openActorPanel("commodore:cmd-2", "info", null); });
-      act(() => { root!.render(wrap(<JumpPickerHarness />)); });
+      act(() => { root!.render(wrap(<HeaderSwitchHarness />)); });
 
       // Tab bar is completely removed; "info" maps to neural-map intent on the unified Console conversation host.
       expect(mountNode!.querySelectorAll('.the-world-drawer [role="tab"]').length).toBe(0);
@@ -1404,78 +1327,25 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         inspectedObjectiveId: null,
       });
 
-      // Opening jump picker closes open HUD tools menu (mutual exclusion).
-      const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!;
-      act(() => { setToolsMenuOpen(true); });
-      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(true);
-      act(() => { trigger.click(); });
-      flushRaf();
-      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).not.toBeNull();
-
-      // Opening HUD tools menu while jump picker is open auto-closes jump picker (no overlap).
-      act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
-
-      // Re-open via header name trigger, verify dual attention+working filter inclusion, search, and Escape LIFO.
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
-      });
-      flushRaf();
-      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(3);
-
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-attention"]')!.click();
-      });
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
-
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-working"]')!.click();
-      });
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(2);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-2"]')).not.toBeNull();
-
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-all"]')!.click();
-      });
-      const searchInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-drawer-jump-search"]')!;
-      setInputValue(searchInput, "cloud");
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-3"]')).not.toBeNull();
-
-      // 1st Escape clears query; 2nd Escape closes jump popover only (drawer stays open).
-      pressKey(searchInput, "Escape");
-      expect(searchInput.value).toBe("");
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).not.toBeNull();
-      pressKey(searchInput, "Escape");
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
-      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
-
-      // Re-open and 1-click jump to cmd-3 switches in unified "chat" mode.
-      act(() => { trigger.click(); });
-      flushRaf();
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-3"]')!.click();
-      });
+      // Picking another Commodore from the shared Console header switches in unified "chat" mode.
+      const pick = (id: string): void => {
+        act(() => { mountNode!.querySelector<HTMLButtonElement>(`[data-testid="stub-pick-${id}"]`)!.click(); });
+      };
+      pick("cmd-3");
       expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-3", mode: "chat" });
+      expect(mountNode!.querySelector<HTMLElement>('[data-testid="stub-conversation"]')?.dataset.partner).toBe("commodore:cmd-3");
 
-      // Persisted Commodore chat draft does NOT block commodore switching or drawer close.
+      // Picking the Commodore already open changes nothing.
+      const switchedCountBefore = switched.length;
+      pick("cmd-3");
+      expect(switched.length).toBe(switchedCountBefore);
+
+      // A persisted Commodore chat draft does NOT block switching or closing.
       act(() => {
         hiddenDraftCommodoreId = "cmd-3";
         for (const listener of draftListeners) listener();
       });
-      expect(mountNode!.querySelector<HTMLElement>(".the-world-drawer")?.dataset.visibleChatDraft).toBe("true");
-      const switchedCountBefore = switched.length;
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
-      });
-      flushRaf();
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-1"]')!.click();
-      });
+      pick("cmd-1");
       expect(switched.length).toBe(switchedCountBefore + 1);
       expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-1", mode: "chat" });
 
@@ -1485,8 +1355,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         hiddenDraftCommodoreId = null;
         openActorPanel("commodore:cmd-1", "info", null);
       });
-      const closeBtn = mountNode!.querySelector<HTMLButtonElement>('.the-world-drawer button[aria-label="Close panel"]')
-        ?? mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child");
+      const closeBtn = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-close"]');
       expect(closeBtn).not.toBeNull();
       act(() => {
         closeBtn!.click();
@@ -1500,184 +1369,13 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         for (const listener of draftListeners) listener();
         openActorPanel("commodore:cmd-1", "chat", null);
       });
-      const closeBtnInChat = mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child")!;
+      const closeBtnInChat = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-close"]')!;
       act(() => {
         closeBtnInChat.click();
       });
       expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
     });
   }
-});
-
-describe("WorldChatLog @mention picker contract", () => {
-  it("shows live status dots and shared theater groups, inserts shared chip without auto-send, dedupes delivery, and preserves @all", async () => {
-    const { wrap, flushRaf } = setupHost(true);
-    const deps = createStubDeps();
-    const sendToCommodore = deps.sendMessageToCommodore as ReturnType<typeof vi.fn>;
-
-    const actors: WorldActorSpec[] = [
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "토리", state: "awaiting", needsAttention: true },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "보리", state: "running", workStep: "edit", tone: "teal" },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-3", commodoreId: "cmd-3", name: "꽃이", state: "idle", tone: "rose" },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-4", commodoreId: "cmd-4", name: "몽이", state: "idle", tone: "cerulean" },
-    ];
-    const sharedTheaters: WorldUniqueTheaterEntry[] = [
-      {
-        theaterId: "th-nebula",
-        label: "nebula-design-kit",
-        status: "available",
-        tone: "plum",
-        tier: 4,
-        fileCount: 80,
-        dirCount: 12,
-        totalEntries: 92,
-        truncated: false,
-        metricsLoaded: true,
-        isShared: true,
-        linkedObjectives: [],
-        needsAttention: true,
-        activeWorkStep: "edit",
-        hasError: false,
-        owners: [
-          { commodoreId: "cmd-1", commodoreName: "토리", villageId: "v-1", villageTone: "amber", villageX: 0, villageZ: 0, districtId: "d-1", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
-          { commodoreId: "cmd-2", commodoreName: "보리", villageId: "v-2", villageTone: "teal", villageX: 0, villageZ: 0, districtId: "d-2", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
-          { commodoreId: "cmd-3", commodoreName: "꽃이", villageId: "v-3", villageTone: "rose", villageX: 0, villageZ: 0, districtId: "d-3", district: SAMPLE_DISTRICT, village: SAMPLE_VILLAGE },
-        ],
-      },
-    ];
-
-    act(() => { activateChat(); });
-    act(() => {
-      root!.render(wrap(
-        <div className="the-world-root">
-          <WorldChatLog actors={actors} sharedTheaters={sharedTheaters} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
-        </div>,
-      ));
-    });
-    flushRaf();
-
-    const atBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-at-btn")!;
-    act(() => { atBtn.click(); });
-    flushRaf();
-
-    // 1. Live actor status dots + shared theater group appear in @ popover.
-    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"][data-status="attention"]')).not.toBeNull();
-    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-2"][data-status="working"]')).not.toBeNull();
-    expect(mountNode!.querySelector('[data-mention-kind="actor"][data-actor-id="commodore:cmd-3"][data-status="idle"]')).not.toBeNull();
-
-    const sharedOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="shared"][data-shared-theater-id="th-nebula"]')!;
-    expect(sharedOpt).not.toBeNull();
-
-    // 2. Selecting shared theater inserts one shared chip with ZERO auto-send.
-    act(() => { sharedOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
-    flushRaf();
-    expect(sendToCommodore).not.toHaveBeenCalled();
-    expect(mountNode!.querySelectorAll(".the-world-chat-mention-chip.is-shared")).toHaveLength(1);
-    expect(mountNode!.querySelector('.the-world-chat-mention-chip.is-shared[data-shared-theater-id="th-nebula"]')).not.toBeNull();
-
-    // 3. Combining shared chip + overlapping individual actor chip and sending dedupes to the 3 owners only.
-    const input = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-    setInputValue(input, "@토리");
-    const toriOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"]')!;
-    act(() => { toriOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
-    flushRaf();
-    expect(sendToCommodore).not.toHaveBeenCalled();
-
-    setInputValue(input, "디자인 토큰 점검 부탁");
-    const sendBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-chat-send")!;
-    await act(async () => { sendBtn.click(); });
-    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3"]);
-    expect(sendToCommodore.mock.calls.every((c) => c[1] === "디자인 토큰 점검 부탁")).toBe(true);
-
-    // 4. Existing @all broadcast still sends to all 4 commodores.
-    sendToCommodore.mockClear();
-    setInputValue(input, "@all");
-    const allOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="broadcast"]')!;
-    act(() => { allOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
-    flushRaf();
-    expect(sendToCommodore).not.toHaveBeenCalled();
-    setInputValue(input, "전체 브리핑");
-    await act(async () => { sendBtn.click(); });
-    expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
-  });
-
-  it("treats Shift+Enter as newline, Enter as send, preserves IME composition, and gates ArrowUp history to the first line", async () => {
-    const { wrap, flushRaf } = setupHost(true);
-    const sendToCommodore = vi.fn(async () => ({ ok: true as const }));
-    const deps: TheWorldClientDeps = {
-      ...createStubDeps(),
-      sendMessageToCommodore: sendToCommodore,
-    };
-    const actors: WorldActorSpec[] = [
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "보리" },
-    ];
-    act(() => {
-      activateChat();
-      root!.render(wrap(
-        <WorldChatLog
-          actors={actors}
-          deps={deps}
-          onStatusBanner={() => {}}
-          onExecuteSlashCommand={() => true}
-        />,
-      ));
-    });
-    flushRaf();
-
-    const input = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
-    expect(input.tagName).toBe("TEXTAREA");
-    act(() => { input.focus(); });
-
-    // 1. Shift+Enter does not preventDefault or send, while plain Enter sends multiline text.
-    setInputValue(input, "@보리 첫째 줄");
-    const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(shiftEnter); });
-    expect(shiftEnter.defaultPrevented).toBe(false);
-    expect(sendToCommodore).not.toHaveBeenCalled();
-
-    // Composing Enter does not send either.
-    const composingEnter = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(composingEnter); });
-    expect(composingEnter.defaultPrevented).toBe(false);
-    expect(sendToCommodore).not.toHaveBeenCalled();
-
-    setInputValue(input, "@보리 첫째 줄\n둘째 줄");
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(sendToCommodore).toHaveBeenCalledTimes(1);
-    expect(sendToCommodore).toHaveBeenCalledWith("cmd-1", "첫째 줄\n둘째 줄");
-    expect(input.value).toBe("");
-
-    // Send a second single-line message so sent history has 2 entries.
-    sendToCommodore.mockClear();
-    setInputValue(input, "@보리 이전 질문");
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    expect(sendToCommodore).toHaveBeenCalledWith("cmd-1", "이전 질문");
-    expect(input.value).toBe("");
-
-    // 2. ArrowUp recalls latest history on empty draft (first line), and next ArrowUp on single line recalls older multiline message.
-    pressKey(input, "ArrowUp");
-    expect(input.value).toBe("이전 질문");
-    input.setSelectionRange(input.value.length, input.value.length);
-    pressKey(input, "ArrowUp");
-    expect(input.value).toBe("첫째 줄\n둘째 줄");
-
-    // 3. When caret is on line 2 of the multiline message, ArrowUp does NOT overwrite draft with history.
-    input.setSelectionRange(input.value.length, input.value.length);
-    const arrowUpLine2 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(arrowUpLine2); });
-    expect(arrowUpLine2.defaultPrevented).toBe(false);
-    expect(input.value).toBe("첫째 줄\n둘째 줄");
-
-    // When caret moves to line 1, ArrowUp is intercepted for history navigation (stays clamped at oldest entry).
-    input.setSelectionRange(2, 2);
-    const arrowUpLine1 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
-    act(() => { input.dispatchEvent(arrowUpLine1); });
-    expect(arrowUpLine1.defaultPrevented).toBe(true);
-  });
 });
 
 describe("World drawer composer auto-focus contract", () => {
@@ -1742,18 +1440,15 @@ describe("World drawer composer auto-focus contract", () => {
       ),
     };
 
-    const deletedTaskforces: string[] = [];
 
     function DrawerFocusHarness({
       externalModalOpen = false,
       tfLoaded = false,
       tfRemoved = false,
-      tfPaused = false,
     }: {
       readonly externalModalOpen?: boolean;
       readonly tfLoaded?: boolean;
       readonly tfRemoved?: boolean;
-      readonly tfPaused?: boolean;
     }) {
       taskforceLoaded = tfLoaded;
       const store = useWorldStore();
@@ -1786,9 +1481,9 @@ describe("World drawer composer auto-focus contract", () => {
                   name: `TF ${store.activeRoundtableTaskforceId}`,
                   topic: "",
                   memberCommodoreIds: ["cmd-1", "cmd-2"],
-                  judgingCommodoreIds: tfPaused ? ["cmd-1"] : [],
-                  chainPaused: tfPaused,
-                  chainCount: tfPaused ? 15 : 0,
+                  judgingCommodoreIds: [],
+                  chainPaused: false,
+                  chainCount: 0,
                   loaded: tfLoaded,
                   error: false,
                   removed: tfRemoved,
@@ -1798,7 +1493,6 @@ describe("World drawer composer auto-focus contract", () => {
                 deps={deps}
                 onSelectCommodore={() => undefined}
                 onOpenObjective={() => undefined}
-                onDeleteTaskforce={() => deletedTaskforces.push(store.activeRoundtableTaskforceId!)}
                 onClose={() => closeActorInteraction()}
               />
             ) : null}
@@ -1903,31 +1597,6 @@ describe("World drawer composer auto-focus contract", () => {
     const tf2Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-2"]')!;
     expect(document.activeElement).toBe(tf2Input);
 
-    // U2: chain-paused roundtable drawer shows paused status (never decision/working even with stale judging).
-    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfPaused={true} />)); });
-    const pausedStatus = mountNode!.querySelector<HTMLElement>('[data-testid="world-roundtable-drawer-status"]');
-    expect(pausedStatus?.getAttribute("data-status")).toBe("paused");
-    expect(pausedStatus?.textContent?.trim()).toBe("Discussion paused");
-    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfPaused={false} />)); });
-
-    // U1: roundtable drawer isolates destructive delete inside the overflow menu with Escape LIFO.
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-delete-item"]')).toBeNull();
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();
-    });
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-more-menu"]')).not.toBeNull();
-    // Escape closes the overflow menu first while keeping the drawer open.
-    pressKey(mountNode!.querySelector<HTMLElement>('[data-testid="world-roundtable-more-menu"]')!, "Escape");
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-more-menu"]')).toBeNull();
-    expect(mountNode!.querySelector(".the-world-roundtable-drawer")).not.toBeNull();
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();
-    });
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-delete-item"]')!.click();
-    });
-    expect(deletedTaskforces).toEqual(["tf-2"]);
-
     act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfRemoved={true} />)); });
     act(() => { openRoundtableMeeting("tf-removed"); });
     flushRaf();
@@ -1946,11 +1615,10 @@ describe("World drawer composer auto-focus contract", () => {
     expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
     expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
 
-    // U2: roundtable popover renders paused badge consistently and suppresses deliberating badge when chainPaused.
+    // U2: the roundtable list says a room is paused and never that it is talking at the same time.
     act(() => {
       root!.render(wrap(
-        <WorldRoundtablePopover
-          open
+        <WorldRoundtableList
           taskforces={[
             {
               id: "tf-paused",
@@ -1963,7 +1631,6 @@ describe("World drawer composer auto-focus contract", () => {
             },
           ]}
           actors={actors}
-          activeTaskforceId={null}
           locale="ko"
           onOpenTaskforce={() => undefined}
           onOpenWarRoom={() => undefined}
@@ -1972,8 +1639,8 @@ describe("World drawer composer auto-focus contract", () => {
       ));
     });
     const popoverPaused = mountNode!.querySelector('[data-testid="world-roundtable-paused-badge"]');
-    expect(popoverPaused?.textContent?.trim()).toBe("토론 일시정지");
-    expect(mountNode!.querySelector(".the-world-roundtable-badge.is-judging")).toBeNull();
+    expect(popoverPaused?.textContent?.trim()).toBe("멈춤");
+    expect(mountNode!.textContent).not.toContain("이야기하는 중");
   });
 
   it("routes Quest Board, Trophy Hall, and completed Mailbox detail actions to Console sections while keeping dialogue actions intact", () => {
@@ -2210,7 +1877,7 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => {
       root!.render(
         wrap(
-          <WorldQuestBoardModal
+          <QuestWindow
             data={questData}
             actors={[actor]}
             deps={deps}
@@ -2246,37 +1913,56 @@ describe("World drawer composer auto-focus contract", () => {
       questBoardContext: { tab: "urgent" },
     });
 
-    // Switch to Active Ops tab: verify running & dormant sub-tabs separate the two lists and open missions vs brief
+    // Running and not-started goals are separate lists and open missions vs brief
     act(() => {
       mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-tab-active"]')!.click();
     });
-    expect(mount.querySelector('[data-testid="world-quest-active-subtab-running"]')?.getAttribute("aria-selected")).toBe("true");
-    expect(mount.querySelector('[data-testid="world-quest-active-subtab-dormant"]')?.getAttribute("aria-selected")).toBe("false");
+    expect(mount.querySelector('[data-testid="world-quest-tab-active"]')?.getAttribute("aria-selected")).toBe("true");
     expect(mount.querySelector('[data-world-detail-opener="qb:dormant:obj-dormant"]')).toBeNull();
     act(() => {
       mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:active:obj-active"]')!.click();
     });
     act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-active-subtab-dormant"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-open-obj-active"]')!.click();
     });
-    expect(mount.querySelector('[data-testid="world-quest-active-subtab-dormant"]')?.getAttribute("aria-selected")).toBe("true");
-    expect(mount.querySelector('[data-world-detail-opener="qb:active:obj-active"]')).toBeNull();
     act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:dormant:obj-dormant"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-tab-dormant"]')!.click();
+    });
+    expect(mount.querySelector('[data-testid="world-quest-tab-dormant"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(mount.querySelector('[data-world-detail-opener="qb:active:obj-active"]')).toBeNull();
+    expect(mount.querySelector('[data-world-detail-opener="qb:dormant:obj-dormant"]')).not.toBeNull();
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-start-obj-dormant"]')!.click();
     });
     expect(detailCalls.at(-2)).toMatchObject({ objectiveId: "obj-active", section: "missions", returnToWorld: true });
     expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-dormant", section: "brief", returnToWorld: true });
 
-    // Switch to Completed (Trophy Hall) and verify PR/Evidence -> evidence, Follow-up -> followup, Dialogue preserved
+    // Trophy page: PR/Evidence -> evidence, Follow-up -> followup, Dialogue preserved
     act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-tab-completed"]')!.click();
+      root!.render(
+        wrap(
+          <TrophyWindow
+            data={questData}
+            actors={[actor]}
+            deps={deps}
+            onClose={vi.fn()}
+            onVisitCommodore={vi.fn()}
+            onOpenDialogue={(id) => dialogueCalls.push(`qb:${id}`)}
+            onInspectObjective={vi.fn()}
+            onOpenObjectiveDetail={(req) => detailCalls.push(req)}
+          />,
+        ),
+      );
     });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="th:pr:pr-1"]')!.click();
-      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="th:ev:ev-1"]')!.click();
-      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="th:fu-review:obj-done-ev:fu-1"]')!.click();
-      mount.querySelector<HTMLButtonElement>('[aria-label="Open dialogue with Tori"]')!.click();
-    });
+    for (const [section, target] of [
+      ["prs", '[data-world-detail-opener="th:pr:pr-1"]'],
+      ["evidences", '[data-world-detail-opener="th:ev:ev-1"]'],
+      ["followups", '[data-world-detail-opener="th:fu-review:obj-done-ev:fu-1"]'],
+      ["all", '[aria-label="Open dialogue with Tori"]'],
+    ]) {
+      act(() => { mount.querySelector<HTMLButtonElement>(`[data-testid="world-trophy-section-${section}"]`)!.click(); });
+      act(() => { mount.querySelector<HTMLButtonElement>(target!)!.click(); });
+    }
     expect(detailCalls.at(-3)).toMatchObject({ objectiveId: "obj-done-ev", section: "evidence", intent: "results" });
     expect(detailCalls.at(-2)).toMatchObject({ objectiveId: "obj-done-ev", section: "evidence", intent: "results" });
     expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-done-ev", section: "followup", intent: "followup" });
@@ -2294,7 +1980,7 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => {
       root!.render(
         wrap(
-          <WorldMailbox
+          <MailWindow
             open
             locale="en"
             questData={questData}
@@ -2315,17 +2001,14 @@ describe("World drawer composer auto-focus contract", () => {
     expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-done-fu", section: "followup", intent: "followup", returnToWorld: true });
     expect(closeMailbox).not.toHaveBeenCalled();
 
-    const talkBtn = Array.from(mount.querySelectorAll<HTMLButtonElement>(".the-world-mailbox-item-actions button"))
-      .find((btn) => btn.textContent?.includes("Dialogue"));
-    act(() => { talkBtn!.click(); });
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-mailbox-item-talk="commodore:cmd-1"]')!.click(); });
     expect(closeMailbox).toHaveBeenCalledTimes(1);
     expect(dialogueCalls).toContain("mb:commodore:cmd-1");
   });
 
-  it("enforces U3 district inbox routing, ask filter/focus parity, and B6 paused/offline routine run-now guards", async () => {
+  it("enforces district routing to the chosen owner, ask filter/focus parity, and B6 paused/offline routine run-now guards", async () => {
     const { wrap } = setupHost(true);
     const mount = mountNode!;
-    const inboxCalls: WorldSurfaceCommodoreInboxRequest[] = [];
     const dialogueCalls: Array<{ actorId: string; askId?: string | null }> = [];
     const renderedAskCalls: Array<{ commodoreId: string; askId?: string }> = [];
     const sentMessages: Array<{ commodoreId: string; text: string }> = [];
@@ -2361,86 +2044,55 @@ describe("World drawer composer auto-focus contract", () => {
       ],
     };
 
-    const closeInspector = vi.fn();
-
-    // 1. Single-owner district opens Console routines/settings directly with openerKey
-    act(() => {
+    // 1. 혼자 맡은 구역은 담당 사령관의 대화로, 함께 맡은 구역의 지시는 고른 사람에게만 간다. 깃발은 그 구역에 꽂는다.
+    const orders: WorldDistrictOrderInput[] = [];
+    const openDialogue = vi.fn();
+    const openInbox = vi.fn();
+    const inspect = (district: WorldDistrictSpec, shared: WorldUniqueTheaterEntry | null) => act(() => {
       root!.render(
         wrap(
           <WorldDistrictInspector
-            district={singleDistrict}
+            district={district}
             village={villageA}
             commodoreActor={actorA}
             actors={[actorA, actorB]}
             linkedObjectives={[]}
+            sharedTheater={shared}
             locale="en"
-            onClose={closeInspector}
+            onClose={() => {}}
             onRefreshMetrics={() => {}}
-            onMentionCommodore={() => {}}
             onTeleportToDistrict={() => {}}
-            onOpenDialogue={() => {}}
+            onOpenDialogue={openDialogue}
             onFocusCommodore={() => {}}
-            onOpenOwnerInbox={(req) => inboxCalls.push(req)}
             onOpenObjective={() => {}}
+            onOpenOwnerInbox={openInbox}
+            onOrderObjective={async (input) => { orders.push(input); return { ok: true }; }}
           />,
         ),
       );
     });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-routines"]')!.click();
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click();
-    });
-    expect(inboxCalls).toEqual([
-      expect.objectContaining({ commodoreId: "cmd-a", pageId: "routines", openerKey: "district:dist-single:inbox:routines" }),
-      expect.objectContaining({ commodoreId: "cmd-a", pageId: "settings", openerKey: "district:dist-single:inbox:settings" }),
-    ]);
+    inspect(singleDistrict, null);
+    act(() => { mount.querySelector<HTMLButtonElement>('[aria-label="Talk to Tori"]')!.click(); });
+    expect(openDialogue).toHaveBeenCalledWith("commodore:cmd-a");
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-more"]')!.click(); });
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click(); });
+    expect(openInbox).toHaveBeenCalledWith(expect.objectContaining({ commodoreId: "cmd-a", pageId: "settings", openerKey: "district:dist-single:inbox:settings" }));
 
-    // 2. Shared district requires explicit owner confirmation; Escape cancels picker without closing inspector
+    inspect(sharedDistrictA, sharedTheater);
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-order-open"]')!.click(); });
+    act(() => { [...mount.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent?.includes("Bori"))!.click(); });
+    act(() => { [...mount.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((check) => check.textContent === "Plant a flag")!.click(); });
+    const orderField = mount.querySelector<HTMLTextAreaElement>('[data-testid="world-district-order-text"]')!;
     act(() => {
-      root!.render(
-        wrap(
-          <WorldDistrictInspector
-            district={sharedDistrictA}
-            village={villageA}
-            commodoreActor={actorA}
-            actors={[actorA, actorB]}
-            linkedObjectives={[]}
-            sharedTheater={sharedTheater}
-            locale="en"
-            onClose={closeInspector}
-            onRefreshMetrics={() => {}}
-            onMentionCommodore={() => {}}
-            onTeleportToDistrict={() => {}}
-            onOpenDialogue={() => {}}
-            onFocusCommodore={() => {}}
-            onOpenOwnerInbox={(req) => inboxCalls.push(req)}
-            onOpenObjective={() => {}}
-          />,
-        ),
-      );
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(orderField, "Fix the kit\nKeep the colors");
+      orderField.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-routines"]')!.click();
-    });
-    expect(inboxCalls).toHaveLength(2);
-    expect(mount.querySelector('[data-testid="world-district-inbox-owner-picker"]')).not.toBeNull();
-    pressKey(document, "Escape");
-    expect(mount.querySelector('[data-testid="world-district-inbox-owner-picker"]')).toBeNull();
-    expect(closeInspector).not.toHaveBeenCalled();
+    await act(async () => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-order-submit"]')!.click(); });
+    expect(orders).toEqual([expect.objectContaining({
+      commodoreId: "cmd-b", theaterId: "th-shared", title: "Fix the kit", brief: "Keep the colors", autoStart: true, flagDistrictId: "dist-shared-a",
+    })]);
 
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click();
-    });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-inbox-owner-cmd-b"]')!.click();
-    });
-    expect(inboxCalls.at(-1)).toMatchObject({
-      commodoreId: "cmd-b",
-      pageId: "settings",
-      openerKey: "district:dist-shared-a:inbox:settings",
-    });
-
-    // 3. Quest Board urgent tab ask filter renders only matching askId and per-ask dialogue forwards askId
+    // 2. Quest Board urgent tab ask filter renders only matching askId and per-ask dialogue forwards askId
     const deps: TheWorldClientDeps = {
       ...createStubDeps(),
       useCommodoreOnline: () => online,
@@ -2496,7 +2148,7 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => {
       root!.render(
         wrap(
-          <WorldQuestBoardModal
+          <QuestWindow
             data={questData}
             actors={[actorA]}
             deps={deps}
@@ -2509,13 +2161,16 @@ describe("World drawer composer auto-focus contract", () => {
         ),
       );
     });
-    const searchInput = mount.querySelector<HTMLInputElement>('[data-testid="world-quest-urgent-search"]')!;
+    const searchInput = mount.querySelector<HTMLInputElement>('[data-testid="world-quest-search"]')!;
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setter.call(searchInput, "dandelion");
       searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(mount.querySelectorAll('[data-testid^="world-quest-ask-item-"]')).toHaveLength(1);
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-ask-item-ask-dandelion"] > .twk-row-hit')!.click();
+    });
     expect(mount.querySelector('[data-testid="rendered-ask-ask-dandelion"]')).not.toBeNull();
     expect(mount.querySelector('[data-testid="rendered-ask-ask-sunflower"]')).toBeNull();
     act(() => {
@@ -2579,7 +2234,7 @@ describe("World drawer composer auto-focus contract", () => {
     };
     const renderRoutines = () => {
       act(() => {
-        root!.render(wrap(<WorldRoutineHubContent snapshot={routineSnapshot} deps={deps} locale="en" />));
+        root!.render(wrap(<RoutineWindow snapshot={routineSnapshot} deps={deps} locale="en" />));
       });
     };
     renderRoutines();
@@ -2604,7 +2259,7 @@ describe("World drawer composer auto-focus contract", () => {
     // Offline disables active routine run-now and toggle
     online = false;
     act(() => {
-      root!.render(wrap(<WorldRoutineHubContent snapshot={routineSnapshot} deps={{ ...deps }} locale="en" />));
+      root!.render(wrap(<RoutineWindow snapshot={routineSnapshot} deps={{ ...deps }} locale="en" />));
     });
     expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!.disabled).toBe(true);
     expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-toggle-rt-active"]')!.disabled).toBe(true);
@@ -2668,7 +2323,7 @@ describe("World drawer composer auto-focus contract", () => {
 
       // 1. First objective round-trip
       renderFor("obj-alpha");
-      expect(mount.querySelector('[data-testid="world-drawer-objective-title"]')?.textContent).toBe("별빛 관측 기록 정리");
+      expect(mount.querySelector<HTMLElement>('[data-testid="stub-conversation"]')?.dataset.partner).toBe("objective:obj-alpha");
       expect(seenCalls.at(-1)).toEqual({ inspectedObjectiveId: "obj-alpha", initialIntent: "goals" });
       const openAlphaBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-drawer-open-in-console"]')!;
       expect(openAlphaBtn.getAttribute("aria-label")).toContain("별빛 관측 기록 정리");
@@ -2678,7 +2333,7 @@ describe("World drawer composer auto-focus contract", () => {
 
       // 2. Second distinct objective ("방울이 관측 공백 표시") round-trip under the same commodore
       renderFor("obj-gap");
-      expect(mount.querySelector('[data-testid="world-drawer-objective-title"]')?.textContent).toBe("방울이 관측 공백 표시");
+      expect(mount.querySelector<HTMLElement>('[data-testid="stub-conversation"]')?.dataset.partner).toBe("objective:obj-gap");
       expect(seenCalls.at(-1)).toEqual({ inspectedObjectiveId: "obj-gap", initialIntent: "goals" });
       const openGapBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-drawer-open-in-console"]')!;
       expect(openGapBtn.getAttribute("aria-label")).toContain("방울이 관측 공백 표시");
@@ -2795,7 +2450,7 @@ describe("World drawer composer auto-focus contract", () => {
     }
   });
 
-  it("restores War Room filter, query, sort, and viewed row across reopens within The World, omits resolved rows, and resets on leave", () => {
+  it("restores War Room query and viewed row across reopens within The World, regroups resolved rows, and resets on leave", () => {
     vi.useFakeTimers();
     try {
       const makeEntry = (idx: number, label: string, needsAttention: boolean) => {
@@ -2832,13 +2487,13 @@ describe("World drawer composer auto-focus contract", () => {
         return { village, actor };
       };
 
-      const buildSnapshot = (resolvedIds: ReadonlySet<string>): WorldSnapshot => {
+      const buildSnapshot = (resolvedIds: ReadonlySet<string>, goneId?: string): WorldSnapshot => {
         const entries = [
           makeEntry(1, "방울이", !resolvedIds.has("cmd-1")),
           makeEntry(2, "떡이", !resolvedIds.has("cmd-2")),
           makeEntry(3, "콩이", !resolvedIds.has("cmd-3")),
           makeEntry(4, "토리", false),
-        ];
+        ].filter((entry) => entry.village.commodoreId !== goneId);
         return {
           ...SAMPLE_SNAPSHOT,
           villages: entries.map((e) => e.village),
@@ -2856,7 +2511,7 @@ describe("World drawer composer auto-focus contract", () => {
             <PopupLayerProvider slot={null}>
               <div className="the-world-root">
                 {open ? (
-                  <WorldWarRoom
+                  <WarWindow
                     snapshot={snapshot}
                     locale="ko"
                     onClose={onClose}
@@ -2887,14 +2542,14 @@ describe("World drawer composer auto-focus contract", () => {
       Object.defineProperty(HTMLElement.prototype, "clientHeight", {
         configurable: true,
         get(this: HTMLElement) {
-          if (this.classList.contains("the-world-wr-ranking")) return 120;
+          if (this.dataset.testid === "world-war-room-list") return 120;
           return origClientHeight?.get ? origClientHeight.get.call(this) : 0;
         },
       });
       Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
         configurable: true,
         get(this: HTMLElement) {
-          if (this.classList.contains("the-world-wr-ranking")) {
+          if (this.dataset.testid === "world-war-room-list") {
             return this.querySelectorAll("[data-commodore-id]").length * 100;
           }
           return origScrollHeight?.get ? origScrollHeight.get.call(this) : 0;
@@ -2914,20 +2569,19 @@ describe("World drawer composer auto-focus contract", () => {
         vi.advanceTimersByTime(250);
       });
 
-      // 1. Open War Room, select "확인 필요", scroll to row 3 ("콩이", offsetTop=200 -> visual offset 60px at scrollTop=140), click chat.
+      // 1. Search "이", scroll to row 3 ("콩이", offsetTop=200 -> visual offset 60px at scrollTop=140), click chat.
       const onChat = vi.fn();
       const onClose = vi.fn();
+      const search = () => mount.querySelector<HTMLInputElement>('[data-testid="world-war-room-commodore-search"]')!;
+      const list = () => mount.querySelector<HTMLDivElement>('[data-testid="world-war-room-list"]')!;
+      const shownIds = () => [...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id"));
       renderWarRoom(true, buildSnapshot(new Set()), onClose, onChat);
 
-      const attentionBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!;
-      act(() => { attentionBtn.click(); });
-      expect(attentionBtn.getAttribute("aria-pressed")).toBe("true");
-      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
-        .toEqual(["cmd-1", "cmd-2", "cmd-3"]);
+      setInputValue(search(), "이");
+      expect(shownIds()).toEqual(["cmd-1", "cmd-2", "cmd-3"]);
 
-      const listBefore = mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!;
-      listBefore.scrollTop = 140;
-      const thirdRowChatBtn = mount.querySelector<HTMLButtonElement>('[data-commodore-id="cmd-3"] .the-world-wr-rank-chat-btn')!;
+      list().scrollTop = 140;
+      const thirdRowChatBtn = mount.querySelector<HTMLButtonElement>('[data-commodore-id="cmd-3"] [data-testid="world-war-room-chat"]')!;
       act(() => { thirdRowChatBtn.click(); });
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onChat).toHaveBeenCalledTimes(1);
@@ -2935,24 +2589,20 @@ describe("World drawer composer auto-focus contract", () => {
       // Unmount (War Room closed while inspecting actor in The World).
       renderWarRoom(false, buildSnapshot(new Set()));
 
-      // 2. Reopen War Room after top row ("cmd-1") was resolved — filter stays "attention",
-      //    "cmd-1" is removed, and scroll adjusts from 140 -> 40 so "cmd-3" (now at offsetTop=100) keeps its 60px visual offset.
+      // 2. Reopen after the top row ("cmd-1") was resolved — the query stays, "cmd-1" moves down to the resting group,
+      //    and scroll adjusts from 140 -> 40 so "cmd-3" (now at offsetTop=100) keeps its 60px visual offset.
       renderWarRoom(true, buildSnapshot(new Set(["cmd-1"])));
-      const attentionReopen = mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!;
-      expect(attentionReopen.getAttribute("aria-pressed")).toBe("true");
-      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
-        .toEqual(["cmd-2", "cmd-3"]);
-      expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(40);
+      expect(search().value).toBe("이");
+      expect(shownIds()).toEqual(["cmd-2", "cmd-3", "cmd-1"]);
+      expect(list().scrollTop).toBe(40);
 
-      // Reopen after "cmd-3" itself is resolved: "cmd-3" disappears and only "cmd-2" remains under "attention" with clamped scroll.
+      // Reopen after "cmd-3" itself is gone: the remembered row is forgotten and the saved scroll is clamped to the list.
       renderWarRoom(false, buildSnapshot(new Set(["cmd-1"])));
-      renderWarRoom(true, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
-      expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!.getAttribute("aria-pressed")).toBe("true");
-      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
-        .toEqual(["cmd-2"]);
-      expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(0);
+      renderWarRoom(true, buildSnapshot(new Set(["cmd-1"]), "cmd-3"));
+      expect(shownIds()).toEqual(["cmd-2", "cmd-1"]);
+      expect(list().scrollTop).toBe(80);
 
-      // 3. Suspending The World (Console round-trip) preserves War Room open state & filter like Quest Board / Standup.
+      // 3. Suspending The World (Console round-trip) preserves War Room open state & query like Quest Board / Standup.
       act(() => { openWarRoom(); });
       act(() => { suspendTheWorld(); });
       expect(getWorldStoreSnapshot().warRoomOpen).toBe(true);
@@ -2960,12 +2610,10 @@ describe("World drawer composer auto-focus contract", () => {
         enterTheWorld({ reducedMotion: true });
         vi.advanceTimersByTime(250);
       });
-      renderWarRoom(true, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
-      expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!.getAttribute("aria-pressed")).toBe("true");
-      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
-        .toEqual(["cmd-2"]);
+      renderWarRoom(true, buildSnapshot(new Set(["cmd-1"])));
+      expect(search().value).toBe("이");
 
-      // 4. Fully unloading The World (exit/sleep) resets War Room view state back to "all".
+      // 4. Fully unloading The World (exit/sleep) resets War Room view state.
       renderWarRoom(false, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
       act(() => { unloadTheWorld(); });
       act(() => {
@@ -2973,10 +2621,9 @@ describe("World drawer composer auto-focus contract", () => {
         vi.advanceTimersByTime(250);
       });
       renderWarRoom(true, buildSnapshot(new Set()));
-      expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-all"]')!.getAttribute("aria-pressed")).toBe("true");
-      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
-        .toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
-      expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(0);
+      expect(search().value).toBe("");
+      expect(shownIds()).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
+      expect(list().scrollTop).toBe(0);
 
       // 5. Multi-step drawer return stack: Admiral(activity open) -> Roundtable -> Objective pops back step-by-step and restores activity panel.
       act(() => {

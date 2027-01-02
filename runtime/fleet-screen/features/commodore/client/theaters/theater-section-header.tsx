@@ -77,6 +77,8 @@ export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterA
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, theaterId: string) => void;
   /** 사령관 아바타 자리 대체 — TF 행은 멤버 아바타 묶음을 세운다. 없으면 사령관 아바타다. */
   readonly avatarOverride?: ReactNode;
+  /** 구역이 아닌 줄은 올렸을 때의 말이 다르다. */
+  readonly titleOverride?: string | undefined;
 }
 
 // 기록 사건이 먼저 오고 다음 렌더에서 말풍선의 노출을 잰다. 그 사이 바로 읽힌 답은
@@ -121,6 +123,7 @@ export function TheaterSectionHeader({
   onFinishAliasEdit,
   onPointerDragStart,
   avatarOverride,
+  titleOverride,
   editingAvatar = false,
   avatarEditRequest = 0,
   onFinishAvatarEdit,
@@ -342,7 +345,7 @@ export function TheaterSectionHeader({
             onClick={select}
             onKeyDown={handleKeyDown}
             aria-current={selected ? "true" : undefined}
-            title={`${active ? t("sidebar.theater.openInbox", { theater: displayName }) : t("sidebar.theater.switchTo", { theater: displayName })} · ${t("sidebar.theater.actionsHint")}`}
+            title={titleOverride ?? `${active ? t("sidebar.theater.openInbox", { theater: displayName }) : t("sidebar.theater.switchTo", { theater: displayName })} · ${t("sidebar.theater.actionsHint")}`}
           />
           {mark === null ? avatarOverride ?? avatarAnchor(true) : null}
           <span className="side-bar-theater-text">

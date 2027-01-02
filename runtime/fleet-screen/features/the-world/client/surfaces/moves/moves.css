@@ -1,0 +1,168 @@
+/*
+ * 움직이며 쓰는 것: 말 걸기와 감정 표현의 바퀴, 아래 조작 막대, 낚시와 연못 카드, 하늘에서 쓰는 카드.
+ * 색과 글자는 `world-kit.css`의 것만 쓴다. 막대는 모두 아래 가운데 같은 자리에 높이 48로 선다.
+ */
+
+/* ── 바퀴 ── */
+.twk-moves-wheel-backdrop { position: absolute; inset: 0; z-index: 7; }
+
+/* 고리 바깥도 이 원 안이면 가리킨 쪽이 눌린다. 더 바깥을 누르면 닫힌다. */
+.twk-moves-reach {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  cursor: var(--tw-cursor-pointer, pointer);
+}
+
+.twk-moves-reach > * { grid-area: 1 / 1; }
+
+.twk-moves-wheel {
+  position: relative;
+  filter: drop-shadow(0 10px 18px var(--twk-shade-b));
+  animation: twk-moves-wheel var(--twk-open);
+}
+
+@keyframes twk-moves-wheel { from { opacity: 0; transform: scale(0.9); } }
+
+.twk .twk-moves-slice {
+  position: absolute;
+  inset: 0;
+  background: var(--twk-glass2);
+  cursor: inherit;
+  transition: background var(--twk-go), color var(--twk-go);
+}
+
+.twk .twk-moves-slice:is(.is-on, :focus-visible) { background: var(--twk-star); box-shadow: none; color: var(--twk-star-ink); }
+.twk .twk-moves-slice:active { background: var(--twk-star2); }
+
+.twk-moves-slice > span {
+  position: absolute;
+  left: var(--twk-moves-x, 50%);
+  top: var(--twk-moves-y, 50%);
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  justify-items: center;
+  align-items: baseline;
+  column-gap: 4px;
+  row-gap: 2px;
+  width: 84px;
+  transform: translate(-50%, -50%);
+  font-size: var(--t-sm);
+  line-height: 1.25;
+  text-align: center;
+}
+
+.twk-moves-slice .the-world-icon { grid-column: 1 / -1; }
+.twk-moves-slice small { font-size: inherit; opacity: 0.6; }
+
+/* 가운데는 비어 있다. 바로 뒤의 몽글이 보이고 이름만 발치에 적는다. */
+.twk .twk-moves-hole { display: grid; align-items: end; justify-items: center; border-radius: 50%; cursor: var(--tw-cursor-pointer, pointer); }
+
+.twk-moves-hole > span {
+  max-width: 88px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  text-shadow: 0 0 3px var(--twk-halo), 0 0 8px var(--twk-halo), 0 0 8px var(--twk-halo);
+  white-space: nowrap;
+}
+
+/* ── 아래 막대 ── */
+.twk-moves-dock { position: relative; max-width: 100%; pointer-events: auto; }
+
+.twk-moves-dock.is-docked {
+  position: absolute;
+  bottom: 12px;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  z-index: 10;
+  width: max-content;
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  transform: translateX(-50%);
+}
+
+.twk .twk-moves-bar { gap: 4px; width: max-content; max-width: 100%; height: 48px; padding: 4px 8px; }
+.twk-moves-bar.is-tappable { cursor: var(--tw-cursor-pointer, pointer); }
+.twk-moves-lead { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 340px; padding: 0 8px; font-weight: var(--weight-bold); white-space: nowrap; }
+/* 작은 지도에 닿지 않게 줄인다. */
+.twk-moves-lead:has(~ .twk-moves-keys) { max-width: 172px; }
+.twk-moves-keys { display: flex; align-items: center; gap: 4px; }
+.twk-moves-key { display: flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--twk-ink2); white-space: nowrap; }
+
+.twk .twk-btn.twk-moves-who { min-width: 184px; max-width: 260px; height: 40px; padding: 0 8px; gap: 8px; text-align: left; }
+.twk-moves-who > .twk-main { display: grid; line-height: 1.3; }
+.twk-moves-who small { color: var(--twk-ink2); font-size: var(--t-sm); font-weight: var(--weight-regular); }
+.twk-moves-noface { display: grid; flex: none; place-items: center; aspect-ratio: 1; color: var(--twk-ink2); }
+
+.twk-moves-picker {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-width: 100%;
+  max-height: min(360px, 60cqh);
+  margin-left: -150px;
+  padding: 0 8px 8px;
+}
+
+/* 별빛 고리: 화면 밖이면 그쪽을 가리키는 화살표, 안이면 별. 숫자가 바뀌어도 막대가 흔들리지 않게 자리를 잡아 둔다. */
+.twk-moves-ring { display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; }
+.twk-moves-ring-way { display: grid; place-items: center; color: var(--twk-ask); }
+.twk-moves-ring-way > * { grid-area: 1 / 1; transition: opacity var(--twk-go); }
+.twk-moves-ring-way > span { display: grid; }
+.twk-moves-ring-far { min-width: 48px; color: var(--twk-ink2); }
+.twk-moves-ring:not([data-visible="true"]) .twk-moves-ring-way > span { opacity: 0; }
+.twk-moves-ring[data-visible="true"] .twk-moves-ring-way > svg { opacity: 0; }
+.twk-moves-ring.is-combo { height: 32px; padding: 0 12px; border-radius: var(--radius-pill); background: var(--twk-star); color: var(--twk-star-ink); font-weight: var(--weight-bold); animation: twk-moves-pop 320ms cubic-bezier(0.2, 1.6, 0.4, 1); }
+.twk-moves-ring.is-combo .twk-moves-ring-way { color: inherit; }
+.twk-moves-ring.is-combo .twk-moves-ring-far { display: none; }
+
+@keyframes twk-moves-pop { from { transform: scale(0.86); } }
+
+/* 입질은 놓치면 안 된다: 막대가 커지고 노란빛이 번진다. */
+.twk-moves-bar.is-bite { animation: twk-moves-pop 320ms cubic-bezier(0.2, 1.6, 0.4, 1); box-shadow: 0 0 0 5px var(--twk-hl), var(--twk-edge-line), var(--twk-shade); }
+.twk .twk-moves-bar.is-bite { height: 60px; padding: 6px 10px; }
+.twk .twk-moves-bar.is-bite .twk-btn.is-pri { height: 48px; padding: 0 24px; font-size: var(--t-lg); animation: twk-moves-bite 640ms ease-in-out infinite; }
+
+@keyframes twk-moves-bite {
+  0% { box-shadow: 0 0 0 0 var(--twk-star2); }
+  50% { transform: scale(1.05); }
+  100% { box-shadow: 0 0 0 16px transparent; }
+}
+
+/* ── 낚시와 연못 카드 ── */
+.twk-moves-card { position: relative; display: flex; align-items: center; gap: 16px; width: min(440px, 100cqw - var(--world-sidebar-inset, 0px) - 24px); padding: 16px; }
+.twk-moves-catch { display: grid; flex: none; place-items: center; align-self: stretch; width: 112px; min-height: 92px; border-radius: var(--twk-r2); background: var(--twk-wash); }
+.twk-moves-card h3 { padding-right: 24px; }
+.twk-moves-card p { margin-top: 2px; word-break: keep-all; }
+.twk-moves-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.twk .twk-btn.twk-moves-close { position: absolute; top: 8px; right: 8px; }
+.twk-moves-pond { width: min(520px, 100cqw - var(--world-sidebar-inset, 0px) - 24px); padding: 12px 12px 12px 16px; }
+.twk-moves-pond > p { padding: 6px 0 4px; }
+.twk-moves-pond ul { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.twk-moves-pond li { display: grid; justify-items: center; gap: 2px; width: 92px; padding: 4px 0; font-size: var(--t-sm); font-weight: var(--weight-bold); text-align: center; word-break: keep-all; }
+
+/* ── 하늘에서 마을에 올린 카드와 오른쪽 버튼 명령 ── */
+.twk-moves-sky { position: fixed; display: flex; flex-direction: column; gap: 8px; width: 280px; padding: 12px; }
+.twk-moves-sky.is-hover { z-index: 14; pointer-events: none; }
+.twk-moves-sky.is-menu { z-index: 16; width: 320px; padding: 8px; }
+.twk-moves-sky-head { display: flex; align-items: center; gap: 10px; line-height: 1.4; }
+.twk-moves-sky.is-menu .twk-moves-sky-head { padding: 4px 0 0 8px; }
+.twk-moves-sky-facts { display: flex; gap: 12px; }
+.twk-moves-sky-form { display: flex; gap: 6px; }
+.twk .twk-moves-sky-rows .twk-row { min-height: 36px; font-weight: var(--weight-bold); }
+
+@container world-stage (max-width: 900px) {
+  /* 오른쪽 아래의 지도 단추를 덮지 않게 왼쪽부터 선다. */
+  .twk-moves-dock.is-docked:has(.is-flight) { left: calc(var(--world-sidebar-inset, 0px) + 12px); max-width: calc(100% - var(--world-sidebar-inset, 0px) - 132px); transform: none; }
+  .twk-moves-keys,
+  .twk-moves-wide { display: none; }
+  .twk .twk-btn.twk-moves-who { min-width: 128px; }
+  .twk .twk-moves-bar:has(.twk-moves-who) { gap: 1px; padding: 4px; }
+  .twk-moves-who ~ .twk-btn > .twk-key { display: none; }
+}

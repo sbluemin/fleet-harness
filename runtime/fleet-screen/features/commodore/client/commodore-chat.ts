@@ -64,7 +64,7 @@ function delegationImages(ownerCommodoreId: string, entry: Extract<CommodoreTran
 }
 
 /** 미리보기는 기록 사본만 가리킨다 — 사본을 만들기 전의 옛 기록은 전달용 미리보기를 열지 않는다. */
-function messageImages(theaterId: string, entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>): readonly AgentChatTranscriptAttachment[] {
+export function messageImages(theaterId: string, entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>): readonly AgentChatTranscriptAttachment[] {
   return entry.attachments?.map(({ id, preview }) => preview && entry.messageId
     ? {
         preview: {
@@ -76,7 +76,7 @@ function messageImages(theaterId: string, entry: Extract<CommodoreTranscriptEntr
 }
 
 /** 다른 표면(파일 문서)이 입력창에 붙여 보낸 인용은 문면 끝 줄로 실려 있다 — 말풍선 문면에서 떼어 인용 칩으로 세운다. */
-function quotedMessageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>) {
+export function quotedMessageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>) {
   const words = messageWords(entry);
   const split = splitQuotedPrompt(words.text);
   return { ...words, text: split.text, quotes: split.quotes };
@@ -635,7 +635,7 @@ function askStatusWord(t: T, askId: string, asks: readonly CommodoreAsk[] | unde
   return t(ask.settled.outcome === "withdrawn" ? "commodore.board.ask.status.withdrawn" : "commodore.board.ask.status.answered");
 }
 
-function questionOptions(t: T, question: AskEntry["questions"][number]): string {
+export function questionOptions(t: T, question: AskEntry["questions"][number]): string {
   if (!question.options.length) return "";
   return `${question.options.join(" / ")}${question.multiSelect ? ` (${t("commodore.board.ask.multi")})` : ""}`;
 }
@@ -646,7 +646,7 @@ function questionLine(t: T, question: AskEntry["questions"][number], n: number):
   return `${n ? `${n}. ` : ""}${question.text}${options ? ` — ${options}` : ""}`;
 }
 
-const answerWords = (answer: AnsweredEntry["answers"][number]): string => [answer.selected.join(" · "), answer.text.trim()].filter(Boolean).join(" — ");
+export const answerWords = (answer: AnsweredEntry["answers"][number]): string => [answer.selected.join(" · "), answer.text.trim()].filter(Boolean).join(" — ");
 
 export function askMarkdown(t: T, entry: AskEntry, asks: readonly CommodoreAsk[] | undefined): string {
   const head = [`**${t("commodore.board.ask.logged")}**`, entry.objective?.title, askStatusWord(t, entry.askId, asks)].filter(Boolean).join(" · ");

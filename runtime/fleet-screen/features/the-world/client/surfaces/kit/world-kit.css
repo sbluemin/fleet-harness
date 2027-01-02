@@ -1,0 +1,499 @@
+/*
+ * 더 월드 HUD 한 벌: 낮·노을·밤의 유리와 모든 화면이 함께 쓰는 부품.
+ *
+ * - 색은 `theme.css`의 `--world-<시간대>-kit-*`를 `--twk-*`로 고른 것만 쓴다. 화면마다 색을 새로 짓지 않는다.
+ * - 글자는 네 단계다: 12(`--t-sm`) · 13(`--t-md`, 기본) · 15(`--t-lg`) · 20(`--t-xl`). `.twk` 안에서 뒤의 둘만 다시 정한다.
+ * - 여백은 4 · 8 · 12 · 16 · 24, 모서리는 8(버튼) · 12(줄·칸) · 18(창) · 알약이다.
+ * - 노란색(`star`)은 「지금 누를 것」과 「고른 것」에만 쓴다. 화면마다 노란 버튼은 하나다.
+ * - 창은 유리 한 장이다. 그 안에 상자를 겹치지 않고 여백과 굵은 글자로 나눈다.
+ * 콘솔과 함께 쓰는 대화 부품에는 `.twk`를 씌우지 않는다.
+ */
+.the-world-root[data-sky-phase="day"],
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .twk {
+  --twk-ink: var(--world-day-kit-ink);
+  --twk-ink2: var(--world-day-kit-ink2);
+  --twk-ink3: var(--world-day-kit-ink3);
+  --twk-glass: var(--world-day-kit-glass);
+  --twk-glass2: var(--world-day-kit-glass2);
+  --twk-sheet-a: var(--world-day-kit-sheet-a);
+  --twk-sheet-b: var(--world-day-kit-sheet-b);
+  --twk-solid: var(--world-day-kit-solid);
+  --twk-edge: var(--world-day-kit-edge);
+  --twk-shade-a: var(--world-day-kit-shade-a);
+  --twk-shade-b: var(--world-day-kit-shade-b);
+  --twk-wash: var(--world-day-kit-wash);
+  --twk-wash2: var(--world-day-kit-wash2);
+  --twk-line: var(--world-day-kit-line);
+  --twk-lift: var(--world-day-kit-lift);
+  --twk-star: var(--world-day-kit-star);
+  --twk-star2: var(--world-day-kit-star2);
+  --twk-star-ink: var(--world-day-kit-star-ink);
+  --twk-work: var(--world-day-kit-work);
+  --twk-ask: var(--world-day-kit-ask);
+  --twk-done: var(--world-day-kit-done);
+  --twk-err: var(--world-day-kit-err);
+  --twk-hl: var(--world-day-kit-hl);
+  --twk-tone-l: var(--world-day-kit-tone-l);
+  --twk-tone-c: var(--world-day-kit-tone-c);
+  --twk-bubble-l: var(--world-day-kit-bubble-l);
+  --twk-bubble-c: var(--world-day-kit-bubble-c);
+  --twk-bubble-ink: var(--world-day-kit-bubble-ink);
+  --twk-halo: var(--world-day-kit-halo);
+  --twk-veil: var(--world-day-kit-veil);
+  --twk-window: var(--world-day-kit-window);
+}
+
+.the-world-root[data-sky-phase="sunset"],
+:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] .twk {
+  --twk-ink: var(--world-sunset-kit-ink);
+  --twk-ink2: var(--world-sunset-kit-ink2);
+  --twk-ink3: var(--world-sunset-kit-ink3);
+  --twk-glass: var(--world-sunset-kit-glass);
+  --twk-glass2: var(--world-sunset-kit-glass2);
+  --twk-sheet-a: var(--world-sunset-kit-sheet-a);
+  --twk-sheet-b: var(--world-sunset-kit-sheet-b);
+  --twk-solid: var(--world-sunset-kit-solid);
+  --twk-edge: var(--world-sunset-kit-edge);
+  --twk-shade-a: var(--world-sunset-kit-shade-a);
+  --twk-shade-b: var(--world-sunset-kit-shade-b);
+  --twk-wash: var(--world-sunset-kit-wash);
+  --twk-wash2: var(--world-sunset-kit-wash2);
+  --twk-line: var(--world-sunset-kit-line);
+  --twk-lift: var(--world-sunset-kit-lift);
+  --twk-star: var(--world-sunset-kit-star);
+  --twk-star2: var(--world-sunset-kit-star2);
+  --twk-star-ink: var(--world-sunset-kit-star-ink);
+  --twk-work: var(--world-sunset-kit-work);
+  --twk-ask: var(--world-sunset-kit-ask);
+  --twk-done: var(--world-sunset-kit-done);
+  --twk-err: var(--world-sunset-kit-err);
+  --twk-hl: var(--world-sunset-kit-hl);
+  --twk-tone-l: var(--world-sunset-kit-tone-l);
+  --twk-tone-c: var(--world-sunset-kit-tone-c);
+  --twk-bubble-l: var(--world-sunset-kit-bubble-l);
+  --twk-bubble-c: var(--world-sunset-kit-bubble-c);
+  --twk-bubble-ink: var(--world-sunset-kit-bubble-ink);
+  --twk-halo: var(--world-sunset-kit-halo);
+  --twk-veil: var(--world-sunset-kit-veil);
+  --twk-window: var(--world-sunset-kit-window);
+}
+
+.the-world-root[data-sky-phase="night"],
+:root[data-the-world-open="true"][data-the-world-sky-phase="night"] .twk {
+  --twk-ink: var(--world-night-kit-ink);
+  --twk-ink2: var(--world-night-kit-ink2);
+  --twk-ink3: var(--world-night-kit-ink3);
+  --twk-glass: var(--world-night-kit-glass);
+  --twk-glass2: var(--world-night-kit-glass2);
+  --twk-sheet-a: var(--world-night-kit-sheet-a);
+  --twk-sheet-b: var(--world-night-kit-sheet-b);
+  --twk-solid: var(--world-night-kit-solid);
+  --twk-edge: var(--world-night-kit-edge);
+  --twk-shade-a: var(--world-night-kit-shade-a);
+  --twk-shade-b: var(--world-night-kit-shade-b);
+  --twk-wash: var(--world-night-kit-wash);
+  --twk-wash2: var(--world-night-kit-wash2);
+  --twk-line: var(--world-night-kit-line);
+  --twk-lift: var(--world-night-kit-lift);
+  --twk-star: var(--world-night-kit-star);
+  --twk-star2: var(--world-night-kit-star2);
+  --twk-star-ink: var(--world-night-kit-star-ink);
+  --twk-work: var(--world-night-kit-work);
+  --twk-ask: var(--world-night-kit-ask);
+  --twk-done: var(--world-night-kit-done);
+  --twk-err: var(--world-night-kit-err);
+  --twk-hl: var(--world-night-kit-hl);
+  --twk-tone-l: var(--world-night-kit-tone-l);
+  --twk-tone-c: var(--world-night-kit-tone-c);
+  --twk-bubble-l: var(--world-night-kit-bubble-l);
+  --twk-bubble-c: var(--world-night-kit-bubble-c);
+  --twk-bubble-ink: var(--world-night-kit-bubble-ink);
+  --twk-halo: var(--world-night-kit-halo);
+  --twk-veil: var(--world-night-kit-veil);
+  --twk-window: var(--world-night-kit-window);
+}
+
+.twk {
+  --twk-r1: 8px;
+  --twk-r2: 12px;
+  --twk-r3: 18px;
+  --twk-go: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --twk-open: 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --twk-edge-line: inset 0 0 0 1px var(--twk-edge);
+  --twk-shade: 0 2px 6px -2px var(--twk-shade-a), 0 14px 34px -14px var(--twk-shade-b);
+  --twk-sheet: linear-gradient(165deg, var(--twk-sheet-a), var(--twk-sheet-b));
+  --twk-lift-shade: 0 1px 3px var(--twk-shade-a);
+  --t-lg: calc(15px * var(--font-ui-scale));
+  --t-xl: calc(20px * var(--font-ui-scale));
+  --weight-regular: 500;
+  color: var(--twk-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+}
+
+.the-world-root[data-sky-phase="day"] .twk,
+:root[data-the-world-sky-phase="day"] .twk { color-scheme: light; }
+
+/* 도구의 「크게 보기」와 「바탕 진하게」는 한 벌 전체에 함께 든다. */
+.the-world-root[data-display-scale="large"] .twk {
+  --t-sm: calc(14px * var(--font-ui-scale));
+  --t-md: calc(15px * var(--font-ui-scale));
+  --t-lg: calc(17px * var(--font-ui-scale));
+  --t-xl: calc(22px * var(--font-ui-scale));
+}
+
+:root[data-the-world-open="true"] .the-world-root[data-display-contrast="high"] .twk {
+  --twk-glass: var(--twk-solid);
+  --twk-glass2: var(--twk-solid);
+  --twk-sheet-a: var(--twk-solid);
+  --twk-sheet-b: var(--twk-solid);
+  --twk-window: var(--twk-solid);
+}
+
+.twk,
+.twk * { box-sizing: border-box; }
+
+.twk :where(button, input, textarea) {
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+/* 콘솔과 함께 쓰는 카드의 버튼이 제 안쪽 여백을 지키도록 힘을 뺀 되돌림이다. */
+:where(.twk) button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: inherit;
+}
+
+.twk :where(h2, h3, p, ul) { margin: 0; padding: 0; }
+.twk :where(ul) { list-style: none; }
+.twk :where(h2) { font-size: var(--t-xl); font-weight: var(--weight-bold); line-height: 1.25; letter-spacing: -0.025em; }
+.twk :where(h3) { font-size: var(--t-lg); font-weight: var(--weight-bold); line-height: 1.35; letter-spacing: -0.015em; }
+.twk :where(b, strong) { font-weight: var(--weight-bold); }
+.twk :where(input, textarea)::placeholder { color: var(--twk-ink3); opacity: 1; }
+.twk :where(button, [tabindex]):focus { outline: none; }
+.twk :where(button, [tabindex]):focus-visible { box-shadow: 0 0 0 2px var(--twk-star); }
+
+/* ── 면 ── */
+.twk-bar,
+.twk-pop,
+.twk-win { box-shadow: var(--twk-edge-line), var(--twk-shade); }
+
+.twk-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--twk-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+}
+
+.twk-pop {
+  border-radius: var(--twk-r3);
+  background: var(--twk-sheet);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+}
+
+.twk-win {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--twk-r3);
+  background: var(--twk-sheet);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+}
+
+/* 오래 읽는 큰 창은 차분하고 불투명하게 */
+.twk-win.is-reading { background: var(--twk-window); }
+
+.twk-in { animation: twk-in var(--twk-open); }
+
+@keyframes twk-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+}
+
+/* ── 글 ── */
+.twk-sub { color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk-dim { color: var(--twk-ink3); font-size: var(--t-sm); }
+.twk-one { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.twk-cap { padding: 12px 8px 4px; color: var(--twk-ink2); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.twk-name { color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250)); font-weight: var(--weight-bold); }
+
+/* 상태는 점과 글자로 말한다. 바탕을 칠한 꼬리표를 쓰지 않는다. */
+.twk-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--twk-status, var(--twk-ink2));
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.twk-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.twk-status.is-work { --twk-status: var(--twk-work); }
+.twk-status.is-work::before { animation: twk-beat 1.6s infinite; }
+.twk-status.is-ask { --twk-status: var(--twk-ask); }
+.twk-status.is-done { --twk-status: var(--twk-done); }
+.twk-status.is-err { --twk-status: var(--twk-err); }
+
+@keyframes twk-beat { 50% { opacity: 0.35; } }
+
+.twk-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--twk-star);
+  color: var(--twk-star-ink);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: 18px;
+  text-align: center;
+}
+
+.twk-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--twk-star2); }
+
+.twk-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--twk-wash2);
+  color: var(--twk-ink2);
+  font-family: inherit;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* ── 누르는 것 ── */
+.twk .twk-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--twk-r1);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: var(--tw-cursor-pointer, pointer);
+  transition: background var(--twk-go), transform var(--twk-go), opacity var(--twk-go);
+}
+
+.twk .twk-btn:hover { background: var(--twk-wash2); }
+.twk .twk-btn:active { transform: scale(0.97); }
+.twk .twk-btn:disabled { opacity: 0.4; pointer-events: none; }
+.twk .twk-btn.is-on { background: var(--twk-lift); box-shadow: var(--twk-lift-shade); }
+.twk .twk-btn.is-soft { background: var(--twk-wash); }
+.twk .twk-btn.is-soft:hover { background: var(--twk-wash2); }
+.twk .twk-btn.is-pri { background: var(--twk-star); color: var(--twk-star-ink); }
+.twk .twk-btn.is-pri:hover { background: var(--twk-star2); }
+.twk .twk-btn.is-pri .twk-key { background: color-mix(in oklab, var(--twk-star-ink) 14%, transparent); color: inherit; }
+.twk .twk-btn.is-bad { color: var(--twk-err); }
+.twk .twk-btn.is-icon { width: 32px; padding: 0; }
+.twk .twk-btn.is-sm { height: 28px; padding: 0 10px; font-size: var(--t-sm); }
+.twk .twk-btn.is-sm.is-icon { width: 28px; padding: 0; }
+.twk .twk-btn.is-lg { height: 40px; padding: 0 16px; border-radius: 10px; }
+.twk .twk-bar .twk-btn { border-radius: var(--radius-pill); }
+
+.twk-seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 10px; background: var(--twk-wash); }
+.twk .twk-seg .twk-btn { height: 28px; padding: 0 10px; border-radius: var(--twk-r1); color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk .twk-seg .twk-btn.is-on { color: var(--twk-ink); }
+.twk-seg small { color: var(--twk-ink3); font-size: inherit; font-weight: var(--weight-regular); }
+
+.twk-switch {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--twk-wash2);
+  transition: background var(--twk-go);
+}
+
+.twk-switch::after {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 14px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  transition: transform var(--twk-go);
+}
+
+[aria-checked="true"] > .twk-switch,
+.twk-switch.is-on { background: var(--twk-star2); }
+[aria-checked="true"] > .twk-switch::after,
+.twk-switch.is-on::after { transform: translateX(14px); }
+
+.twk-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--twk-wash);
+  color: var(--twk-ink2);
+}
+
+.twk-field:focus-within { box-shadow: inset 0 0 0 1.5px var(--twk-ink3); }
+.twk .twk-field input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--twk-ink); }
+
+.twk .twk-area {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  outline: 0;
+  background: var(--twk-wash);
+  color: var(--twk-ink);
+  line-height: 1.5;
+  resize: none;
+}
+
+.twk .twk-area:focus { box-shadow: inset 0 0 0 1.5px var(--twk-ink3); }
+
+/* 여러 개 고르기 */
+.twk .twk-check { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: var(--twk-r1); }
+.twk .twk-check:hover { background: var(--twk-wash); }
+.twk-check > i { display: grid; flex: none; place-items: center; width: 16px; height: 16px; border-radius: 5px; background: var(--twk-wash2); color: transparent; }
+.twk-check[aria-checked="true"] > i { background: var(--twk-star2); color: var(--twk-star-ink); }
+
+/* ── 줄: 목록은 모두 이것이다. 고른 것은 노란 테두리, 지금 있는 곳은 밝은 면 ── */
+.twk .twk-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--twk-r2);
+  transition: background var(--twk-go);
+}
+
+.twk .twk-row:hover,
+.twk .twk-row:focus-within,
+.twk .twk-row.is-open { background: var(--twk-wash); }
+.twk .twk-row.is-on { background: var(--twk-hl); box-shadow: inset 0 0 0 1.5px var(--twk-star2); }
+.twk .twk-row.is-at { background: var(--twk-lift); box-shadow: var(--twk-lift-shade); }
+.twk-main { display: block; flex: 1; min-width: 0; }
+.twk .twk-row-hit { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; }
+.twk .twk-row-hit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.twk-row > :not(.twk-row-hit) { position: relative; z-index: 1; }
+
+/* 줄의 버튼은 커서나 키보드가 닿을 때 나온다. 올릴 수 없는 화면에서는 늘 보인다. */
+.twk-acts { display: flex; gap: 2px; opacity: 0; transition: opacity var(--twk-go); }
+:is(.twk-row:hover, .twk-row:focus-within, .twk-row.is-on, .twk-row.is-open) > .twk-acts { opacity: 1; }
+@media (hover: none) { .twk-acts { opacity: 1; } }
+
+
+/* 펼쳐 고르기(`WorldPanelSelect`). 목록은 창 밖에 뜬다. */
+.twk-select-wrap { display: inline-flex; flex: none; min-width: 0; }
+.twk .twk-select-btn { max-width: 100%; }
+.twk-select-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.twk-select-chevron { flex: none; color: var(--twk-ink3); }
+.fc-select__popup.twk-select-popup { max-height: 280px; padding: 6px; border-radius: var(--twk-r2); background: var(--twk-solid); box-shadow: var(--twk-edge-line), var(--twk-shade); }
+.twk-select-popup > .fc-select__option { min-height: 32px; border-radius: var(--twk-r1); color: inherit; font-size: inherit; font-style: normal; font-weight: var(--weight-bold); }
+.twk-select-popup > .fc-select__option[data-active="true"]:not([aria-disabled="true"]) { background: var(--twk-wash); }
+.twk-select-popup > .fc-select__option[aria-selected="true"] { background: var(--twk-hl); }
+
+/* ── 양 ── */
+.twk-prog { display: block; flex: 1; min-width: 24px; height: 4px; overflow: hidden; border-radius: 2px; background: var(--twk-wash2); }
+.twk-prog > i { display: block; height: 100%; border-radius: 2px; background: var(--twk-prog, var(--twk-work)); }
+.twk-pips { display: inline-flex; gap: 3px; }
+.twk-pips > i { width: 8px; height: 8px; border-radius: 50%; background: var(--twk-wash2); }
+.twk-pips > i.is-full { background: var(--twk-star2); }
+
+/* ── 놓기 ── */
+.twk-fx { display: flex; align-items: center; gap: 8px; }
+.twk-sp { flex: 1; min-width: 0; }
+.twk-sep { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--twk-line); }
+.twk-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--twk-wash2) transparent; scrollbar-width: thin; }
+.twk-det { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px; border-radius: var(--twk-r2); background: var(--twk-wash); text-align: center; }
+.twk-det > .twk-btn { align-self: stretch; }
+.twk-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); align-content: start; gap: 4px; }
+.twk .twk-cell { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: var(--twk-r2); font-size: var(--t-sm); font-weight: var(--weight-bold); text-align: center; }
+.twk .twk-cell:hover { background: var(--twk-wash); }
+.twk .twk-cell:is(.is-on, [aria-pressed="true"], [aria-checked="true"]) { background: var(--twk-hl); box-shadow: inset 0 0 0 1.5px var(--twk-star2); }
+
+/* ── 서랍 머리와 바닥 ── */
+.twk-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 10px 8px 8px 16px; }
+.twk-foot { display: flex; flex: none; align-items: center; gap: 6px; padding: 10px 12px 12px; }
+
+/* ── 큰 창: 왼쪽 목차와 오른쪽 화면이 한 틀이다 ── */
+/* 옛 막의 여백(`.the-world-panel-backdrop`)보다 앞선다. */
+.twk.twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; padding: 16px 16px 16px calc(var(--world-sidebar-inset, 0px) + 16px); }
+.the-world-root .twk-veil { background: var(--twk-veil); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.twk-window { flex-direction: row; width: 880px; height: 600px; max-height: 100%; animation: twk-window var(--twk-open); }
+@keyframes twk-window { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
+.twk-nav { display: flex; flex: none; flex-direction: column; gap: 2px; width: 148px; padding: 12px 8px; background: var(--twk-wash); }
+.twk-nav > h3 { padding: 4px 8px 10px; }
+.twk .twk-nav .twk-row { min-height: 36px; color: var(--twk-ink2); font-weight: var(--weight-bold); }
+.twk .twk-nav .twk-row.is-at { color: var(--twk-ink); }
+.twk-nav .twk-row > .the-world-icon { color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250)); }
+.twk-nav .twk-row > em { margin-left: auto; color: var(--twk-ink3); font-size: var(--t-sm); font-style: normal; font-weight: var(--weight-regular); }
+.twk-nav .twk-row > :is(.twk-count, .twk-dot) { margin-left: auto; }
+.twk-page { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.twk-title { display: flex; flex: none; align-items: center; gap: 8px; min-height: 60px; padding: 14px 12px 10px 20px; }
+.twk-title > h2 { min-width: 0; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.twk-badge { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250) / 16%); color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250)); }
+.twk-body { flex: 1; padding: 0 12px 16px; }
+.twk-two { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; min-height: 0; padding: 0 12px 12px; }
+
+/* 콘솔 목록이 옆에 펴져 있으면 큰 창이 더 좁아진다. 찾기 칸을 아랫줄로 내려 제목과 닫기를 지킨다. */
+.twk-page { container: twk-page / inline-size; }
+@container twk-page (max-width: 600px) {
+  .twk-title { flex-wrap: wrap; }
+  .twk-title > .twk-badge { display: none; }
+  .twk-title > .twk-field { order: 1; flex: 1 0 100%; }
+  .twk-title > .twk-btn:last-child { margin-left: auto; }
+}
+
+@container world-stage (max-width: 900px) {
+  .twk.twk-veil { padding: 12px 12px 12px calc(var(--world-sidebar-inset, 0px) + 12px); }
+  .twk-window { width: 100%; height: 100%; }
+  .twk-nav { width: 52px; padding: 10px 6px; }
+  .twk-nav > h3,
+  .twk-nav .twk-row > :is(span:not(.twk-count), em) { display: none; }
+  .twk .twk-nav .twk-row { justify-content: center; }
+  .twk-nav .twk-row > :is(.twk-count, .twk-dot) { position: absolute; top: 2px; right: 2px; margin: 0; }
+  .twk-two { grid-template-columns: minmax(0, 1fr) 220px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .twk,
+  .twk *,
+  .twk *::before,
+  .twk *::after { animation: none !important; transition: none !important; }
+}
+
+@media (forced-colors: active) {
+  .twk :where(button, [tabindex]):focus-visible { outline: 2px solid Highlight; }
+  .twk :is(.is-on, .is-at, [aria-pressed="true"], [aria-checked="true"]) { outline: 1px solid Highlight; }
+}

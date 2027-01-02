@@ -398,12 +398,6 @@ export const SCENIC_SEATS_BY_ID: Readonly<Record<string, ScenicSeatSpecData>> = 
   SCENIC_SEATS.map((seat) => [seat.seatId, seat]),
 );
 
-export const SCENIC_TIME_PHASE_LABELS: Readonly<Record<ScenicTimePhase, ActivityLocalizedText>> = {
-  day: { ko: "낮", en: "Day" },
-  sunset: { ko: "노을", en: "Sunset" },
-  night: { ko: "밤", en: "Night" },
-};
-
 export function resolveScenicTimePhase(timeMode: WorldTimeMode, nightFactor: number): ScenicTimePhase {
   if (timeMode === "day") return "day";
   if (timeMode === "sunset") return "sunset";
@@ -438,9 +432,8 @@ export function getScenicWorldCoords(seat: ScenicSeatSpecData): {
  */
 const SCENIC_FACE_VECTOR_M = 5.5;
 
-export function buildScenicSeatSpec(seat: ScenicSeatSpecData, timePhase: ScenicTimePhase): WorldSeatSpec {
+export function buildScenicSeatSpec(seat: ScenicSeatSpecData): WorldSeatSpec {
   const coords = getScenicWorldCoords(seat);
-  const view = seat.views[timePhase];
   const dx = coords.faceX - coords.x;
   const dz = coords.faceZ - coords.z;
   const dist = Math.hypot(dx, dz) || 1;
@@ -467,10 +460,6 @@ export function buildScenicSeatSpec(seat: ScenicSeatSpecData, timePhase: ScenicT
       orbitSpeed: seat.camera.orbitSpeed,
       lookHeight: seat.camera.lookHeight,
       initialYaw: faceYaw + Math.PI + seat.camera.yawOffset,
-    },
-    bannerLabel: {
-      ko: `${seat.name.ko} · ${view.title.ko}`,
-      en: `${seat.name.en} · ${view.title.en}`,
     },
   };
 }

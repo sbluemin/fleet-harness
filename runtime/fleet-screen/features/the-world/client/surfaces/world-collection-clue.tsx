@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { createContext, useContext } from "react";
 import { pickActivityText } from "../activities/activity-contract.js";
 import type { WorldProp } from "../props/contract.js";
-import { WorldIcon } from "./world-icons.js";
+import { KitButton } from "./kit/world-kit.js";
 
 export const CollectionClueContext = createContext<{
   readonly available: ReadonlySet<string>;
@@ -15,12 +15,10 @@ export function WorldCollectionClue({ prop, locale }: { prop: WorldProp; locale:
   if (!clues?.available.has(prop.id)) return null;
   const pinned = clues.pinned === prop.id;
   return (
-    <button type="button" className="the-world-btn" aria-pressed={pinned}
-      onClick={() => clues.pin(pinned ? null : prop.id)}>
-      <WorldIcon name="mapOverview" size={14} tone="teal" />
+    <KitButton tone="soft" on={pinned} icon="mapOverview" aria-pressed={pinned} onClick={() => clues.pin(pinned ? null : prop.id)}>
       {pickActivityText(pinned
-        ? { ko: "자동 추천으로 돌아가기", en: "Resume suggestions" }
-        : { ko: "이 소품을 실마리로", en: "Track on minimap" }, locale)}
-    </button>
+        ? { ko: "길잡이 그만 삼기", en: "Stop guiding me here" }
+        : { ko: "길잡이로 삼기", en: "Guide me here" }, locale)}
+    </KitButton>
   );
 }

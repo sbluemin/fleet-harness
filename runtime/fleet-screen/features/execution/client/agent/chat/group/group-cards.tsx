@@ -162,7 +162,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
         {question.header || selection ? (
           <span className="group-card-header">{[question.header, selection].filter(Boolean).join(" · ")}</span>
         ) : null}
-        <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
+        <div className="group-card-title">{many ? <span className="group-card-title-no">{at + 1}. </span> : null}<CardMarkdown text={question.text} language={locale} lead /></div>
         {question.evidence ? (
           <div className="group-card-source">
             {t("group.decision.source", {

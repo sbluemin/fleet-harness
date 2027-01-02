@@ -72,6 +72,18 @@
 }
 .companion-admiral-chip svg { display: block; }
 
+/* 목록에 읽지 않은 말이 있다. 단체방의 점과 같은 색이다. */
+.companion-chip-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+  box-shadow: 0 0 0 1.5px var(--surface-capsule);
+}
+
 /* 작은 칩을 조금 빗나가도 눌린다. */
 .companion-work-chip::before {
   content: "";
@@ -128,4 +140,5 @@
   .companion-work-chip { border-color: CanvasText; }
   .companion-work-chip[aria-expanded="true"] { border-color: Highlight; color: Highlight; }
   .companion-work-chip:focus-visible { outline: 2px solid Highlight; }
+  .companion-chip-dot { background: Highlight; }
 }

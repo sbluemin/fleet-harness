@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 
-import { commodoreReads } from "../../../../features/commodore/client/commodore-reads.js";
+import { subscribeUnreadCommodores, unreadCommodores } from "../../../../features/commodore/client/commodore-reads.js";
 import { hasCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { commodoreRevision, openAsks, subscribeCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { computeTaskforceUnreadCount } from "../../../../features/commodore/client/taskforce/display-model.js";
 import { readTaskforceCursor, subscribeTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
 import { fleetCommodores, fleetObjectives, fleetTaskforces } from "../integration/fleet-read.js";
-import { getFleetMachines, onEveryMachine } from "../runtime/fleet.js";
+import { fleetFeedName } from "../../../../features/fleet-feed/client/identity.js";
+import { useFleetFeedGlance, useFleetFeedUnread } from "../../../../features/fleet-feed/client/feed-reads.js";
+import { FLEET_FEED_SURFACE_ID } from "../../../../features/fleet-feed/client/nav.js";
+import { useFleetLead } from "../runtime/fleet.js";
 import type { ServerStore } from "../runtime/server-store.js";
 
 /** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. 함대의 모든 머신에서 모은다. */
@@ -19,6 +22,8 @@ export interface CompanionPartner {
   readonly name: string;
   /** 태스크포스에 있는 사령관들. 사령관 한 명이면 비운다. */
   readonly members?: readonly string[];
+  /** 모두의 말이 모이는 대화. 사람을 부르거나 답을 기다리는 상대가 아니다. */
+  readonly fleetFeed?: true;
   readonly state: "ask" | "new" | "running" | "idle";
   /** 마지막 말. 목록에서 무슨 대화였는지 알아보게 한다. */
   readonly last: string;
@@ -38,7 +43,7 @@ export function useCompanionPartners(): readonly CompanionPartner[] {
   const rows = fleetCommodores.use();
   const revision = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
   const objectives = fleetObjectives.use();
-  const counts = useSyncExternalStore(subscribeUnread, unreadCommodores, unreadCommodores);
+  const counts = useSyncExternalStore(subscribeUnreadCommodores, unreadCommodores, unreadCommodores);
   const handed = useMemo(() => new Set(objectives.filter(({ item }) => livePersonHolds(item).length > 0).map(({ item }) => item.commodoreId)), [objectives]);
   const commodores = useMemo(() => rows.map(({ server, item: row }): CompanionPartner => {
     const id = row.commodoreId;
@@ -78,6 +83,18 @@ export function useCompanionPartners(): readonly CompanionPartner[] {
   }, [commodores, rooms, unread]);
 }
 
+/** 전체 채팅. 마지막 말과 새 말은 기록을 모으지 않고 사령관 목록의 요약으로 안다. */
+export function useFleetFeedPartner(language: string): CompanionPartner | null {
+  const lead = useFleetLead();
+  const rows = fleetCommodores.use();
+  const glance = useFleetFeedGlance();
+  const fresh = useFleetFeedUnread();
+  return useMemo(() => lead && rows.length > 0 ? {
+    id: FLEET_FEED_SURFACE_ID, server: lead, name: fleetFeedName(language), members: rows.map(({ item }) => item.commodoreId), fleetFeed: true,
+    state: fresh ? "new" : "idle", last: glance ? `${glance.name}: ${glance.text}` : "", lastAt: glance?.at ?? 0, waitingSince: 0,
+  } : null, [fresh, glance, language, lead, rows]);
+}
+
 /** 읽지 않은 답이 있는 태스크포스들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */
 export function unreadTaskforces(): string {
   return fleetTaskforces.get()
@@ -85,10 +102,6 @@ export function unreadTaskforces(): string {
     .map(({ item }) => item.id)
     .join(",");
 }
-
-const subscribeUnread = (listener: () => void): (() => void) => onEveryMachine((server) => commodoreReads.of(server).subscribe(listener));
-/** 읽지 않은 답이 있는 사령관들. */
-const unreadCommodores = (): string => getFleetMachines().flatMap((server) => [...commodoreReads.of(server).snapshot().keys()]).join(",");
 
 /** 목록을 펼친 순간 쓰던 글이 남아 있는 상대들. */
 export function partnersWithDrafts(partners: readonly CompanionPartner[]): ReadonlySet<string> {
@@ -149,4 +162,22 @@ export function useAfterComposition(host: HTMLElement | null): (run: () => void)
     };
   }, [gate, host]);
   return gate.after;
+}
+
+/** 목록에서 고른 Enter가 떼어지기 전에 새 상대의 입력칸으로 흘러가 쓰던 글을 보내지 않게 한다. */
+export function useHeldEnter(): { readonly hold: (byKey: boolean) => void; readonly onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => void } {
+  const held = useRef(false);
+  useEffect(() => {
+    const release = (event: globalThis.KeyboardEvent): void => { if (event.key === "Enter") held.current = false; };
+    window.addEventListener("keyup", release, true);
+    return () => window.removeEventListener("keyup", release, true);
+  }, []);
+  return useMemo(() => ({
+    hold: (byKey: boolean): void => { held.current = byKey; },
+    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>): void => {
+      if (event.key !== "Enter" || !(held.current && event.repeat)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  }), []);
 }

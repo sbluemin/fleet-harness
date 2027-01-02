@@ -6,7 +6,8 @@ import type { WorldAdmiralHat, WorldAdmiralStyle } from "../../shared/world-type
 import { playDistrictHover } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { WorldOutfit, type OutfitActions } from "./world-outfit.js";
-import { WorldIcon } from "./world-icons.js";
+import { KitButton } from "./kit/world-kit.js";
+import "./books/fit.css";
 
 export interface WorldAdmiralCustomizerProps {
   readonly outfit: OutfitActions;
@@ -36,22 +37,17 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
   });
 
   return (
-    <aside ref={sheetRef} className="the-world-customizer-sheet" data-tone={style.tone}
+    <aside ref={sheetRef} className="twk twk-win twk-books2-fit"
       role="dialog" aria-label={t("theWorld.hud.lookLabel")}
       onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-      <div className="the-world-drawer-crest" aria-hidden="true" />
-      <header className="the-world-outfit-heading">
-        <span className="the-world-qb-emblem"><WorldIcon name="hat" size={19} tone="amber" /></span>
-        <h2>{t("theWorld.hud.lookLabel")}</h2>
+      <header className="twk-head">
+        <h3 className="twk-sp">{t("theWorld.hud.lookLabel")}</h3>
         {(["catalog", "workshop"] as const).map(page => (
-          <button type="button" key={page} className="the-world-btn" onClick={() => outfit.onBook(page)}>
-            <WorldIcon name={page === "catalog" ? "scroll" : "tool"} size={14} tone="teal" />
-            {t(`theWorld.collection.${page}`)}
-          </button>
+          <KitButton key={page} size="sm" onClick={() => outfit.onBook(page)}>
+            {t(page === "catalog" ? "theWorld.books2.fitCatalog" : "theWorld.collection.workshop")}
+          </KitButton>
         ))}
-        <button type="button" className="the-world-btn is-icon-only" aria-label={t("theWorld.admiral.closeAria")} onClick={onClose}>
-          <WorldIcon name="close" size={16} />
-        </button>
+        <KitButton icon="close" label={t("theWorld.admiral.closeAria")} onClick={onClose} />
       </header>
       <WorldOutfit {...outfit} locale={locale} onGiftHat={onGiftHat}
         onLocked={count => {
@@ -59,23 +55,17 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
           onLockedHint?.(t("theWorld.stamps.lockedHint", { count }));
           onOpenStampBook();
         }}>
-        <div className="the-world-outfit-target">
-          <span>{t("theWorld.admiral.toneLabel")}</span>
-          <div className="the-world-admiral-swatches" role="group" aria-label={t("theWorld.admiral.toneGroupAria")}>
-            {ADMIRAL_TONES.map(tone => (
-              <button type="button" key={tone} aria-label={t(`theWorld.admiral.tone.${tone}`)}
-                aria-pressed={style.tone === tone} onClick={() => {
-                  playDistrictHover();
-                  onChangeStyle({ tone });
-                  onPreviewChange?.("front");
-                }}>
-                <span className="the-world-admiral-swatch-dot" data-tone={tone} />
-              </button>
-            ))}
-          </div>
+        <div className="twk-books2-tints" role="group" aria-label={t("theWorld.admiral.toneGroupAria")}>
+          {ADMIRAL_TONES.map(tone => (
+            <button type="button" key={tone} title={t(`theWorld.admiral.tone.${tone}`)} aria-label={t(`theWorld.admiral.tone.${tone}`)}
+              aria-pressed={style.tone === tone} style={{ background: `var(--mongle-${tone})` }} onClick={() => {
+                playDistrictHover();
+                onChangeStyle({ tone });
+                onPreviewChange?.("front");
+              }} />
+          ))}
         </div>
       </WorldOutfit>
-      <footer className="the-world-outfit-guide">{t("theWorld.collection.outfitHint")}</footer>
     </aside>
   );
 });

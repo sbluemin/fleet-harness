@@ -1,0 +1,133 @@
+/*
+ * 놀이와 도전의 화면. 카드(오른쪽 아래), 진행 막대(위쪽 가운데), 결과(가운데) 세 자리만 쓴다.
+ * 놀이마다 다른 것은 카드의 몸통뿐이다.
+ */
+
+/* ── 카드 ── */
+.twk-acts-card {
+  position: absolute;
+  z-index: 16;
+  right: 12px;
+  bottom: 12px;
+  gap: 4px;
+  width: min(360px, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  max-height: calc(100% - 76px);
+  padding: 12px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.twk-acts-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 32px; padding-left: 6px; }
+.twk-acts-head > h3 { flex: 1; }
+.twk-acts-line { flex: none; padding: 0 6px 6px; text-wrap: pretty; }
+.twk-acts-body { display: flex; flex: 0 1 auto; flex-direction: column; gap: 4px; }
+.twk-acts-body > * { flex: none; }
+.twk-acts-go { display: flex; flex: none; gap: 8px; padding-top: 4px; }
+.twk-acts-go > .twk-btn { flex: 1; }
+.twk-acts-pad { padding: 4px 6px 8px; }
+.twk-acts-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 6px 8px; }
+
+.twk .twk-acts-row { min-height: 36px; padding-block: 4px; }
+.twk .twk-acts-row.is-still:hover { background: none; }
+.twk .twk-acts-row.is-still.is-at:hover { background: var(--twk-lift); }
+.twk-acts-done { display: grid; flex: none; place-items: center; width: 16px; color: var(--twk-done); }
+.twk-acts-name { flex: 1 1 0; min-width: 0; }
+.twk-acts-name > small { display: block; color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk-acts-note { flex: 0 1 auto; max-width: 64%; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.twk-acts-row.is-quiet > .twk-acts-name > b { color: var(--twk-ink2); font-weight: var(--weight-regular); }
+
+.twk-acts-places { display: grid; grid-template-columns: 1fr 1fr; }
+.twk-acts-places > li { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; padding: 0 6px; color: var(--twk-ink2); }
+.twk-acts-places > li[data-done="true"] { color: var(--twk-ink); }
+
+.twk-acts-keys { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--twk-ink2); }
+.twk-acts-keys > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.twk-acts-keys > span > span { display: inline-flex; gap: 4px; }
+.twk-acts-card .twk-acts-keys { padding: 8px 6px; }
+
+/* 결과의 수치 */
+.twk-acts-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; margin: 0; color: var(--twk-ink2); }
+.twk-acts-body > .twk-acts-stats { justify-content: flex-start; }
+.twk-acts-stats > div { display: flex; align-items: baseline; gap: 5px; }
+.twk-acts-stats :is(dt, dd) { margin: 0; }
+.twk-acts-stats dd { color: var(--twk-ink); font-weight: var(--weight-bold); }
+
+/* 이름표와 고르는 것이 나란한 줄 */
+.twk-acts-set { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 8px; padding: 2px 6px; }
+.twk-acts-set > b { color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk-acts-body > .twk-seg, .twk-acts-set > .twk-seg { justify-self: start; align-self: flex-start; max-width: 100%; }
+.twk-acts-body > .twk-seg { margin: 0 6px 4px; }
+.twk-acts-row > .the-world-icon, .twk-acts-row > svg { flex: none; }
+
+/* 가운데를 맞히는 눈금. 놀이마다 칸의 너비가 다르다. */
+.twk-acts-gauge { position: relative; height: 24px; margin: 4px 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--twk-wash2); }
+.twk-acts-gauge > i { position: absolute; top: 0; bottom: 0; }
+.twk-acts-gauge > .is-good { background: color-mix(in oklab, var(--twk-star) 42%, transparent); }
+.twk-acts-gauge > .is-best { background: var(--twk-star); }
+.twk-acts-gauge > .is-over { background: color-mix(in oklab, var(--twk-err) 40%, transparent); }
+.twk-acts-gauge > .is-now { top: 2px; bottom: 2px; width: 6px; margin-left: -3px; border-radius: 3px; background: var(--twk-ink); box-shadow: 0 0 0 1.5px var(--twk-solid); }
+.twk-acts-ends { display: flex; justify-content: space-between; padding: 0 8px 4px; }
+
+/* ── 탈것: 몰 때의 조작과 내리기 ── */
+.twk-acts-ride {
+  position: absolute;
+  z-index: 10;
+  bottom: 12px;
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+.twk-acts-ride > .twk-bar { width: max-content; max-width: 100%; height: auto; min-height: 48px; padding: 6px 8px 6px 18px; gap: 14px; }
+.twk-acts-ride .twk-acts-keys { flex: 1; }
+
+/* ── 앉아서 할 일(모닥불) ── */
+.twk-acts-seat { height: auto; max-width: 100%; flex-wrap: wrap; justify-content: center; border-radius: var(--twk-r3); pointer-events: auto; }
+
+/* 쉬는 동안의 집중 시간은 카드 왼쪽에 서고, 좁은 화면에서는 카드 위로 비킨다. */
+.twk-acts-card ~ .the-world-seat-dock { right: 384px; left: auto; max-width: calc(100% - var(--world-sidebar-inset, 0px) - 396px); transform: none; animation: none; }
+
+@container world-stage (max-width: 900px) {
+  .twk-acts-card ~ .the-world-seat-dock { top: 64px; right: 12px; bottom: auto; max-width: 360px; }
+}
+
+.the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(.twk-acts-card, .twk-acts-ride, .twk-acts-seat, .twk-acts-run) { opacity: 0; pointer-events: none; }
+
+/* ── 별자리: 카드 안의 밤하늘 한 장. 월드의 낮은 덮지 않는다 ── */
+.twk-acts-sky { align-self: center; width: 100%; max-width: max(200px, calc(100cqh - 372px)); aspect-ratio: 1; border-radius: var(--twk-r2); background: linear-gradient(var(--world-night-kit-solid), color-mix(in oklab, var(--world-night-kit-solid), var(--world-night-kit-ink) 18%)); user-select: none; }
+.twk-acts-sky :is(line, text, .twk-acts-sky-bg-star) { pointer-events: none; }
+.twk-acts-sky line { stroke: var(--world-night-kit-star); stroke-linecap: round; }
+.twk-acts-sky-bg-star { fill: var(--world-night-kit-ink2); }
+.twk-acts-sky-saved-line { stroke-width: 2; opacity: 0.6; }
+.twk-acts-sky-saved-name { fill: var(--world-night-kit-ink); font-size: var(--t-xl); font-weight: var(--weight-bold); }
+.twk-acts-sky-draft-line { stroke-width: 3.5; }
+.twk-acts-sky-preview-line { stroke-width: 2; stroke-dasharray: 4 5; }
+.twk-acts-sky-star { cursor: var(--tw-cursor-pointer, pointer); }
+.twk .twk-acts-sky-star:focus-visible { box-shadow: none; }
+.twk-acts-sky-star-hit { fill: transparent; }
+.twk-acts-sky-star-halo { fill: var(--world-night-kit-ink); opacity: 0.18; }
+.twk-acts-sky-star-core { fill: var(--world-night-kit-ink); }
+.twk-acts-sky-star:is(:hover, .is-connected) .twk-acts-sky-star-halo { fill: var(--world-night-kit-star); opacity: 0.45; }
+.twk-acts-sky-star.is-connected .twk-acts-sky-star-core { fill: var(--world-night-kit-star); }
+.twk-acts-sky-star-ring { fill: none; stroke: var(--world-night-kit-star); stroke-width: 2; }
+.twk-acts-sky-star:focus-visible .twk-acts-sky-star-hit { stroke: var(--world-night-kit-star); stroke-width: 2; }
+
+/* ── 메아리: 되돌아올수록 옅다 ── */
+.twk-acts-echo { display: flex; flex-wrap: wrap; gap: 2px 10px; min-height: 32px; font-size: var(--t-lg); }
+.twk-acts-echo > span { font-weight: var(--weight-bold); opacity: 0.72; animation: twk-acts-echo 400ms ease-out backwards; }
+.twk-acts-echo > [data-depth="1"] { opacity: 0.54; }
+.twk-acts-echo > [data-depth="2"] { opacity: 0.4; }
+.twk-acts-echo > :is([data-depth="3"], [data-depth="4"]) { opacity: 0.3; }
+@keyframes twk-acts-echo { from { opacity: 0; transform: translateX(-6px); } }
+
+/* ── 놀이마다 하나씩 쓰는 것 ── */
+.twk-acts-verse { display: block; margin-bottom: 2px; }
+.twk .twk-acts-swatch { width: 24px; height: 24px; margin: 4px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--twk-line); }
+.twk .twk-acts-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--twk-solid), 0 0 0 4px var(--twk-star2); }
+.twk-acts-tower { display: block; width: 100%; height: 116px; }
+.twk-acts-tower-ground { stroke: var(--twk-line); }
+.twk-acts-tower-pebble { transition: fill var(--twk-go); }
+.twk-acts-tower-pebble.is-empty { fill: var(--twk-wash); }
+.twk-acts-tower-pebble.is-placed { fill: var(--twk-ink3); stroke: var(--twk-solid); stroke-width: 0.6; }
+.twk-acts-tower-pebble.is-latest { fill: var(--twk-star2); }
