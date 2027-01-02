@@ -624,8 +624,8 @@
   --world-sunset-kit-ink3: #d2b0b6;
   --world-sunset-kit-glass: rgba(112, 48, 92, 0.64);
   --world-sunset-kit-glass2: rgba(84, 36, 80, 0.8);
-  --world-sunset-kit-sheet-a: rgba(98, 46, 108, 0.8);
-  --world-sunset-kit-sheet-b: rgba(168, 84, 82, 0.78);
+  --world-sunset-kit-sheet-a: rgba(98, 46, 108, 0.88);
+  --world-sunset-kit-sheet-b: rgba(160, 76, 88, 0.92);
   --world-sunset-kit-solid: #56294f;
   --world-sunset-kit-edge: rgba(255, 196, 170, 0.2);
   --world-sunset-kit-shade-a: rgba(50, 10, 40, 0.4);
@@ -658,8 +658,8 @@
   --world-night-kit-ink3: #8796c4;
   --world-night-kit-glass: rgba(28, 42, 98, 0.6);
   --world-night-kit-glass2: rgba(26, 38, 90, 0.8);
-  --world-night-kit-sheet-a: rgba(24, 36, 92, 0.84);
-  --world-night-kit-sheet-b: rgba(52, 62, 138, 0.78);
+  --world-night-kit-sheet-a: rgba(24, 36, 92, 0.9);
+  --world-night-kit-sheet-b: rgba(52, 62, 138, 0.9);
   --world-night-kit-solid: #22306b;
   --world-night-kit-edge: rgba(168, 192, 255, 0.2);
   --world-night-kit-shade-a: rgba(2, 6, 30, 0.5);
