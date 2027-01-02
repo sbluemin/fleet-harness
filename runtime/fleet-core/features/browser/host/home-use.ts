@@ -148,8 +148,11 @@ export const STALE_TUNNEL_TAB: Required<RemoteNote> & { readonly error: string }
 export function createTunnelTabs() {
   /** Tabs known to show this machine's server, by origin. */
   const loaded = new Map<string, Set<string>>();
-  const trust = (url: string, id: unknown): void => {
-    if (typeof id !== "string") return;
+  const trust = (url: string, value: unknown, tab: unknown = null): void => {
+    const answer = record(value);
+    const id = answer?.tabId ?? tab;
+    // A page dialog holds the load back, and Chrome answers without an error.
+    if (typeof id !== "string" || !answer || answer.dialog !== undefined) return;
     const { origin } = new URL(url);
     loaded.set(origin, (loaded.get(origin) ?? new Set()).add(id));
   };
@@ -165,25 +168,27 @@ export function createTunnelTabs() {
       if (listing.error) return listing;
       const { tabs, currentTabId } = record(listing.value) ?? {};
       target = input.tabId ?? currentTabId ?? null;
-      const stale = new Set((Array.isArray(tabs) ? tabs : []).map(record).filter((tab) => {
+      const stale = new Map<unknown, string>();
+      for (const tab of (Array.isArray(tabs) ? tabs : []).map(record)) {
         const url = typeof tab?.url === "string" ? URL.parse(tab.url) : null;
-        return url && navigates.some((step) => step.input.url === url.href) && !loaded.get(url.origin)?.has(String(tab!.id));
-      }).map((tab) => tab!.id));
-      if (batch && stale.size > 0) return { error: STALE_TUNNEL_TAB.error };
-      if (stale.has(target) || (target === null && stale.size > 0)) {
+        if (url && navigates.some((step) => step.input.url === url.href) && !loaded.get(url.origin)?.has(String(tab!.id))) stale.set(tab!.id, url.href);
+      }
+      // Without a tabId, what an earlier step selects decides which tab the navigation continues.
+      if (batch && navigates.some(({ input: { tabId, url } }) => tabId ? stale.has(tabId) : [...stale.values()].includes(url as string))) return { error: STALE_TUNNEL_TAB.error };
+      if (!batch && (stale.has(target) || (target === null && stale.size > 0))) {
         const { url, tabId: _tab, ...rest } = input;
         const result = target === null ? await run("tabs_create", { url, ...rest }) : await run("navigate", { tabId: target, url: "reload", ...rest });
-        if (!result.error) trust(url as string, target ?? record(result.value)?.tabId);
+        if (!result.error) trust(url as string, result.value, target);
         return result;
       }
     }
     const result = await runWithTabReuse(run, action, input);
     if (result.error) return result;
-    if (!batch) { if (leadsHere(input.url)) trust(input.url, record(result.value)?.tabId ?? target); return result; }
+    if (!batch) { if (leadsHere(input.url)) trust(input.url, result.value, target); return result; }
     const results = record(result.value)?.results;
     for (const [index, entry] of (Array.isArray(results) ? results : []).entries()) {
       const url = steps[index]?.input.url;
-      if (leadsHere(url)) trust(url, record(record(entry)?.value)?.tabId);
+      if (leadsHere(url)) trust(url, record(entry)?.value, steps[index]!.input.tabId);
     }
     return result;
   };

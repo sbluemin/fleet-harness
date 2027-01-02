@@ -83,6 +83,19 @@ describe("browsers of the home computer, used from another machine", () => {
     const batch = chrome("form");
     await expect(batch.over(batch.run, "browser_batch", { actions: [{ name: "form_input", input: {} }, { name: "navigate", input: { url, tabId: "old" } }] }, open)).resolves.toEqual({ error: "tunnel_tab_stale" });
     expect(batch.ran).toEqual([]);
+    // Another tab is fine, also while the old one stays open.
+    await batch.over(batch.run, "tabs_create", { url }, open);
+    await batch.over(batch.run, "browser_batch", { actions: [{ name: "navigate", input: { url, tabId: "new2" } }] }, known);
+    expect(batch.ran.at(-1)).toBe("tabs_select new2");
+
+    // A page dialog kept the page from loading again, so the tab is not this machine's yet.
+    const held = chrome("old");
+    let dialog = true;
+    const answer = async (action: string, input: Record<string, unknown>) => action === "navigate" && dialog ? { value: { dialog: { status: "pending" } } } : held.run(action, input);
+    await held.over(answer, "navigate", { url }, open);
+    dialog = false;
+    await held.over(answer, "navigate", { url }, known);
+    expect(held.ran).toEqual(["navigate old reload"]);
   });
 
   it("settles every address of a batch before it runs, and explains each step in its own answer", async () => {

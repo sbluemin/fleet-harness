@@ -66,6 +66,12 @@ export function parseSshDestination(input: string): SshDestination | null {
   return { address: `${user ? `${user}@` : ""}${host}${port === null ? "" : `:${port}`}`, host: host!.replace(/^\[|\]$/gu, ""), user, port };
 }
 
+/** The addresses localhost stands for on this computer. Only one without IPv6 has a single one. */
+function loopbacks(): readonly string[] {
+  const six = Object.values(os.networkInterfaces()).flat().some((entry) => entry?.internal === true && entry.address === "::1");
+  return six ? ["127.0.0.1", "[::1]"] : ["127.0.0.1"];
+}
+
 /** Whether a server on this computer already answers at localhost, on either address. */
 async function answers(port: number): Promise<boolean> {
   const tried = await Promise.all(["127.0.0.1", "::1"].map((host) => new Promise<boolean>((resolve) => {
@@ -309,13 +315,13 @@ export function createSshHost(options: SshHostOptions): SshHost {
   }
 
   /** One `ssh` that only forwards. `taken`: an address it should listen on here is in use. */
-  async function startForward(address: string, localPort: number, forwards: readonly string[], exact = false): Promise<{ readonly child: ChildProcess; readonly result: "ready" | "taken" | "no-address" | SshFailure }> {
+  async function startForward(address: string, localPort: number, forwards: readonly string[], exact = false): Promise<{ readonly child: ChildProcess; readonly result: "ready" | "taken" | SshFailure }> {
     const child = start(argumentsFor(address, [STRICT, `ExitOnForwardFailure=${exact ? "yes" : "no"}`], [`echo ${READY}; exec cat`]).toSpliced(0, 0, ...forwards.flatMap((forward) => ["-L", forward])));
-    const result = await new Promise<"ready" | "taken" | "no-address" | SshFailure>((resolve) => {
+    const result = await new Promise<"ready" | "taken" | SshFailure>((resolve) => {
       let out = "";
       let err = "";
       const timer = setTimeout(() => { child.kill(); resolve("unreachable"); }, CONNECT_TIMEOUT_MS);
-      const finish = (value: "ready" | "taken" | "no-address" | SshFailure): void => { clearTimeout(timer); resolve(value); };
+      const finish = (value: "ready" | "taken" | SshFailure): void => { clearTimeout(timer); resolve(value); };
       child.stderr!.setEncoding("utf8").on("data", (chunk: string) => { err = (err + chunk).slice(-4_000); });
       child.stdin!.on("error", () => undefined);
       // Forwards are set up before the command runs, so by now a port that could not be bound has been reported.
@@ -324,8 +330,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
         finish(new RegExp(`(?:port:? |\\]?:)${localPort}\\b`, "u").test(err) ? "taken" : "ready");
       });
       child.on("error", () => finish("failed"));
-      child.on("close", () => finish(/address already in use|permission denied\s*$|cannot bind/imu.test(err) && /bind \[/iu.test(err) ? "taken"
-        : /local forwarding|cannot listen to port/iu.test(err) ? "no-address" : classifySshFailure(err)));
+      child.on("close", () => finish(/^bind \[/mu.test(err) ? "taken" : classifySshFailure(err)));
     });
     return { child, result };
   }
@@ -349,7 +354,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
         return localPort;
       }
       child.kill();
-      if (result !== "taken") throw new SshError(result === "no-address" ? "failed" : result);
+      if (result !== "taken") throw new SshError(result);
       if (entry.localPort === localPort) entry.localPort = null;
     }
     throw new SshError("failed", "no_local_port");
@@ -373,10 +378,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
     for (const localPort of choices) {
       if (localPort === null || await answers(localPort)) continue;
       // Both addresses or none: with one of them in someone else's hands, localhost could lead to either server.
-      const at = (host: string): string => `${host}:${localPort}:localhost:${remotePort}`;
-      let { child, result } = await startForward(address, localPort, [at("127.0.0.1"), at("[::1]")], true);
-      // Without IPv6 here, or with ssh told not to use it, only the one address exists for localhost. One in use is another matter.
-      if (result === "no-address" && !await answers(localPort)) ({ child, result } = await startForward(address, localPort, [at("127.0.0.1")], true));
+      const { child, result } = await startForward(address, localPort, loopbacks().map((host) => `${host}:${localPort}:localhost:${remotePort}`), true);
       // The person may have turned the tunnel off while ssh was still connecting.
       if (result === "ready" && entry.ports.get(remotePort) === port) {
         port.child = child;
@@ -386,7 +388,7 @@ export function createSshHost(options: SshHostOptions): SshHost {
         return localPort;
       }
       child.kill();
-      if (result !== "taken" && result !== "no-address") throw new SshError(result === "ready" ? "failed" : result, "port_not_forwarded");
+      if (result !== "taken") throw new SshError(result === "ready" ? "failed" : result, "port_not_forwarded");
     }
     throw new SshError("failed", "no_local_port");
   }
