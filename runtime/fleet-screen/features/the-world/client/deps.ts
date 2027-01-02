@@ -169,7 +169,7 @@ export interface TheWorldBridgeDeps {
   readonly hostApprovals?: (() => () => void) | undefined;
   readonly usePersonDecisions?: (() => readonly WorldPersonDecision[]) | undefined;
   /** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」(`person`)과 제독 지휘실(`admiral`)이 쓰는 부품 그대로다. */
-  readonly renderDecision?: ((source: "person" | "admiral", key: string) => ReactNode) | undefined;
+  readonly renderDecision?: ((key: string) => ReactNode) | undefined;
   /** 세션별 실시간 작업 여부·계열(`step`)과 정규화·마스킹 1줄 도구 요약(`detail`) 조회·구독. */
   readonly getSessionWorkStep?: ((sessionId: string) => {
     readonly working: boolean;
@@ -377,7 +377,7 @@ export interface WorldConversationFrameProps {
   /** 머리 오른쪽의 닫기. */
   readonly close: ReactNode;
   /** 이 대화를 연 화면. 없으면 제독에게 돌아간다. */
-  readonly origin: { readonly label: string; readonly icon: ReactNode; readonly onBack: () => void } | null;
+  readonly origin: { readonly label: string; readonly icon: ReactNode; readonly onBack: () => void; readonly feed?: boolean } | null;
   /** 작전·목표·활동을 펼친 옆 패널. */
   readonly panelOpen: boolean;
   readonly onPanelOpen: (open: boolean) => void;
@@ -385,6 +385,7 @@ export interface WorldConversationFrameProps {
   readonly onPickAdmiral: () => void;
   readonly onPickCommodore: (commodoreId: string) => void;
   readonly onPickTaskforce: (taskforceId: string) => void;
+  readonly onPickFeed: () => void;
   /** 대화 속 이름, 질문, 목표에서 연다. 연 곳으로 돌아올 수 있다. */
   readonly onOpenCommodore: (
     commodoreId: string,

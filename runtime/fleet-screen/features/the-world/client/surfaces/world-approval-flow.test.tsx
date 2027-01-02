@@ -225,7 +225,7 @@ describe("in-world permission approval flow", () => {
       renderApprovalCard: ({ approvalId }: { readonly approvalId: string }) => (
         <article data-testid={`card-${approvalId}`}><button type="button" className="approval-btn is-primary" onClick={approve}>승인</button></article>
       ),
-      renderDecision: (_source: "person" | "admiral", key: string) => (
+      renderDecision: (key: string) => (
         <section data-testid={`card-${key}`}>
           {["하나", "둘"].map((label) => <button key={label} type="button" className="group-card-choice-pick" onClick={(event) => event.currentTarget.setAttribute("aria-pressed", "true")}>{label}</button>)}
           <div className="group-card-own-row"><button type="button" className="group-card-send" onClick={() => sent(key)}>답하기</button></div>
@@ -241,7 +241,7 @@ describe("in-world permission approval flow", () => {
     const press = (key: string) => act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
     // 시간이 정해진 승인이 먼저다. Enter로는 승인되지 않는다.
-    draw(collectWorldDecisions([timed], [ask], []));
+    draw(collectWorldDecisions([timed], [ask]));
     expect(shown()).toBe("approval:timed");
     vi.mocked(performance.now).mockReturnValue(20_000);
     press("Enter");
@@ -261,7 +261,7 @@ describe("in-world permission approval flow", () => {
     expect(sent).toHaveBeenCalledWith("ask:1");
 
     // 답한 것이 목록에서 빠지면 남은 것으로 넘어가고, 남은 것이 없으면 그렇다고 말한다.
-    draw(collectWorldDecisions([timed], [], []));
+    draw(collectWorldDecisions([timed], []));
     expect(shown()).toBe("approval:timed");
     draw([]);
     expect(shown()).toBeUndefined();

@@ -33,7 +33,7 @@ export function FleetFeedSidebarRow({ current, onOpen, dragging, dragOffsetY, dr
       <TheaterSectionHeader
         theater={{ id: FLEET_FEED_ROW, label: name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
         active={current} selectedOverride={current} lastResponse={glance ? `${glance.name}: ${glance.text}` : feedText(language)("hint")}
-        showStatusLiveTick={false} liveOverride={false} dragging={dragging} dropTarget={dropBefore} dragOffsetY={dragOffsetY} menuTarget={false}
+        titleOverride={name} showStatusLiveTick={false} liveOverride={false} dragging={dragging} dropTarget={dropBefore} dragOffsetY={dragOffsetY} menuTarget={false}
         editingAlias={false} clampAlias={keep} onStartAliasEdit={nothing} onFinishAliasEdit={nothing}
         onOpenInbox={onOpen} onContextMenu={nothing} onPointerDragStart={onPointerDragStart}
         accessory={fresh ? <span className="fleet-feed-dot" role="img" aria-label={feedText(language)("newWords", { name })} /> : null}

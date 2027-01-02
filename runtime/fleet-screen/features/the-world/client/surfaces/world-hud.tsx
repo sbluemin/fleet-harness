@@ -111,8 +111,8 @@ export interface WorldHudProps {
   readonly locale: ConsoleLocale | undefined;
   /** 서랍이 열려 자리가 좁으면 막대는 그림만 남긴다. */
   readonly tight?: boolean | undefined;
-  /** 「결정」이 더해 보이는 세 수: 확인 필요, 승인 대기, 제독에게 온 질문(`admiralLive`). */
-  readonly attentionItemsCount?: number | undefined;
+  /** 「결정」 서랍에 선 것의 수. 왼쪽 목록의 「결정」과 같은 것을 센다. */
+  readonly decisionCount?: number | undefined;
   readonly pendingApprovalsCount?: number | undefined;
   readonly standupAgendaCount?: number | undefined;
   readonly soonestApprovalExpiresAt?: number | undefined;
@@ -168,9 +168,9 @@ export const WorldHud = memo(function WorldHud({
   snapshot,
   locale,
   tight = false,
-  attentionItemsCount,
+  decisionCount = 0,
   pendingApprovalsCount,
-  standupAgendaCount,
+  standupAgendaCount = 0,
   soonestApprovalExpiresAt,
   renderApprovalLifeRing,
   approvalsOpen = false,
@@ -258,9 +258,6 @@ export const WorldHud = memo(function WorldHud({
   const approvalLeftSeconds = approvalsCount > 0 ? secondsUntilExpiry(soonestApprovalExpiresAt, approvalClockNow) : undefined;
   const approvalIsLow = approvalLeftSeconds !== undefined && approvalLeftSeconds <= APPROVAL_LOW_SECONDS;
   const approvalRemainingText = approvalLeftSeconds !== undefined ? formatApprovalRemaining(approvalLeftSeconds) : null;
-  const attentionCount = Math.max(0, attentionItemsCount ?? snapshot.attentionCount - approvalsCount);
-  const admiralAsks = admiralLive?.enabled ? admiralLive.openAsksCount : 0;
-  const decisionCount = approvalsCount + attentionCount + admiralAsks;
   const decisionLabel = approvalRemainingText !== null
     ? t("theWorld.hud2.decideAriaTimed", { count: decisionCount, time: approvalRemainingText })
     : t("theWorld.hud2.decideAria", { count: decisionCount });
@@ -373,7 +370,7 @@ export const WorldHud = memo(function WorldHud({
   const routineAttention = (snapshot.routines ?? []).filter((routine) => routine.needsAttention).length;
 
   const workTools: readonly WorldToolCell[] = [
-    ...(onRingParadeBell ? [{ id: "standup", icon: "bell", label: t("theWorld.standup.toolLabel"), count: Math.max(0, standupAgendaCount ?? attentionCount), onSelect: () => { closeAllPopovers(); onRingParadeBell(); } } as const] : []),
+    ...(onRingParadeBell ? [{ id: "standup", icon: "bell", label: t("theWorld.standup.toolLabel"), count: standupAgendaCount, onSelect: () => { closeAllPopovers(); onRingParadeBell(); } } as const] : []),
     { id: "gazette", icon: "gazette", label: t("theWorld.hud.gazetteLabel"), onSelect: () => go(onOpenGazette ?? toggleGazette, { alreadyOpen: store.gazetteOpen }) },
     { id: "trophy-hall", icon: "trophy", label: t("theWorld.hud2.toolDone"), onSelect: () => go(onOpenTrophyHall ?? openTrophyHall, { alreadyOpen: trophyHallOpen, silent: !!onOpenTrophyHall }) },
     ...(onOpenRoutineBoard ? [{ id: "routine-board", icon: "routine", label: t("theWorld.hud2.toolRoutine"), count: routineAttention, onSelect: () => go(onOpenRoutineBoard, { alreadyOpen: routineBoardOpen, silent: true }) } as const] : []),
@@ -449,6 +446,7 @@ export const WorldHud = memo(function WorldHud({
                 decorative
                 testId="world-hud-admiral-avatar"
               />
+              {admiralLive.openAsksCount > 0 && !admiralOpen ? <i className="twk-dot" /> : null}
             </button>
           ) : null}
 

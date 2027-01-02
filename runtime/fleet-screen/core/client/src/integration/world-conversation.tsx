@@ -10,6 +10,7 @@ import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../
 import { useCommodoreName, useCommodoreView } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
+import { FLEET_FEED_SURFACE_ID } from "../../../../features/fleet-feed/client/nav.js";
 import type { WorldConversationFrameProps } from "../../../../features/the-world/client/deps.js";
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
 import { ConversationDockHost, useConversationStageGeometry } from "../../../../features/workbench/client/conversation/conversation-dock-height.js";
@@ -26,7 +27,7 @@ import {
   useCompanionReviews,
 } from "../app/companion-notice-cards.js";
 import { commanderKey, CompanionPartnerHeader } from "../app/companion-partner-header.js";
-import { useAfterComposition, useCompanionPartners, useHeldEnter } from "../app/companion-partners.js";
+import { useAfterComposition, useCompanionPartners, useFleetFeedPartner, useHeldEnter } from "../app/companion-partners.js";
 import { useReviewFold } from "../app/companion-review-fold.js";
 import { leaveWorldForFlow } from "../app/flow-world-return.js";
 import { MachineScope } from "../runtime/machine-scope.js";
@@ -64,7 +65,7 @@ export function WorldConversationFrame(props: WorldConversationFrameProps) {
 
 function Frame({
   partner, language, tools, close, origin, panelOpen, onPanelOpen,
-  onPickAdmiral, onPickCommodore, onPickTaskforce, onOpenCommodore, onOpenTaskforce, onOpenObjective, onClose, children,
+  onPickAdmiral, onPickCommodore, onPickTaskforce, onPickFeed, onOpenCommodore, onOpenTaskforce, onOpenObjective, onClose, children,
   stage, onStage,
 }: WorldConversationFrameProps & { readonly stage: HTMLElement | null; readonly onStage: (stage: HTMLDivElement | null) => void }) {
   const lang: "ko" | "en" = language === "ko" ? "ko" : "en";
@@ -72,7 +73,11 @@ function Frame({
   const heldEnter = useHeldEnter();
   const flightRef = useRef<((source: Element | null) => void) | null>(null);
 
-  const partners = useCompanionPartners();
+  const people = useCompanionPartners();
+  const feed = useFleetFeedPartner(language);
+  const partners = useMemo(() => feed ? [feed, ...people] : people, [feed, people]);
+  // 도란도란에서 얼굴을 눌러 왔으면 콘솔과 똑같이 그 그림이 돌아가는 자리에 선다.
+  const fromFeed = origin?.feed === true;
   const commodoreId = partner.kind === "commodore" ? partner.id : null;
   const taskforceId = partner.kind === "taskforce" ? partner.id : null;
   const commanderId = partner.kind === "objective" ? partner.id : null;
@@ -81,6 +86,7 @@ function Frame({
 
   const turnTo = (id: string | null): void => {
     if (id === null) onPickAdmiral();
+    else if (id === FLEET_FEED_SURFACE_ID) { if (fromFeed) origin.onBack(); else onPickFeed(); }
     else if (partners.some((candidate) => candidate.id === id && candidate.members)) onPickTaskforce(id);
     else onPickCommodore(id);
   };
@@ -201,7 +207,8 @@ function Frame({
                   partners={partners}
                   commander={commander}
                   backToFlow={false}
-                  origin={origin}
+                  backToFeed={fromFeed}
+                  origin={fromFeed ? null : origin}
                   flightRef={flightRef}
                   session={commanderSession ?? session}
                   memberSessions={taskforceId === null ? undefined : memberSessions}

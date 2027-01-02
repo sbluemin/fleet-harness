@@ -76,7 +76,7 @@ import {
 } from "./companion-notice-cards.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
-import { useAfterComposition, useCompanionPartners, useFleetFeedPartner } from "./companion-partners.js";
+import { useAfterComposition, useCompanionPartners, useFleetFeedPartner, useHeldEnter } from "./companion-partners.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
 import { useAdmiralNotices } from "./admiral-notices.js";
@@ -539,17 +539,7 @@ function CompanionAdmiralStageContent({
   });
 
   /** 목록에서 고른 Enter가 떼어지기 전에 새 상대에게 보내지지 않게 한다. */
-  const heldEnter = useRef(false);
-  useEffect(() => {
-    const release = (event: globalThis.KeyboardEvent): void => { if (event.key === "Enter") heldEnter.current = false; };
-    window.addEventListener("keyup", release, true);
-    return () => window.removeEventListener("keyup", release, true);
-  }, []);
-  const holdEnter = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key !== "Enter" || !(heldEnter.current && event.repeat)) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  const heldEnter = useHeldEnter();
   const nobodyOut = !useAdmiralDesktop().isOut && useOutCommodores().length === 0;
   /** 퀵 입력에서 Tab으로 단추 사이를 다니는 중이다. */
   const walking = useRef(false);
@@ -573,14 +563,14 @@ function CompanionAdmiralStageContent({
     desk.open({ feed: true });
   };
   const pickPartner = (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean): void => {
-    heldEnter.current = byKey;
+    heldEnter.hold(byKey);
     afterComposition(() => {
       apply();
       turnTo(id, fromQuestion);
     });
   };
   const goBack = (byKey: boolean, apply: () => void): void => {
-    heldEnter.current = byKey;
+    heldEnter.hold(byKey);
     afterComposition(() => {
       apply();
       returnToFlow();
@@ -677,7 +667,7 @@ function CompanionAdmiralStageContent({
       <CommodorePanelHostContext.Provider value={panelHost}>
         <div
           className={`companion-chat-body conversation-column companion-admiral${headed ? " has-partner has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
-          onKeyDownCapture={(event) => { holdEnter(event); tabToFeed(event); }}
+          onKeyDownCapture={(event) => { heldEnter.onKeyDownCapture(event); tabToFeed(event); }}
         >
           <div
             className="companion-chat-handle"

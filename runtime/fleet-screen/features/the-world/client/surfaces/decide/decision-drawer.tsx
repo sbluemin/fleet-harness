@@ -192,9 +192,7 @@ export const WorldDecisionDrawer = memo(function WorldDecisionDrawer({
             <DecisionCard itemKey={current.key}>
               {current.approval
                 ? deps.renderApprovalCard?.({ approvalId: current.approval.id, onOpenBrowserTab: onClose })
-                : current.admiral
-                  ? deps.renderDecision?.("admiral", `${current.admiral.delegationId}:${current.admiral.askId}`)
-                  : deps.renderDecision?.("person", current.key)}
+                : deps.renderDecision?.(current.key)}
             </DecisionCard>
           </div>
           <footer className="twk-decide-foot">

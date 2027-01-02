@@ -1,6 +1,5 @@
 import type {
   WorldActorSpec,
-  WorldAdmiralDelegatedAskSummary,
   WorldPersonDecision,
   WorldQuestApprovalSummary,
 } from "../../../shared/world-types.js";
@@ -8,7 +7,7 @@ import { resolveApprovalCommodoreId } from "../../standup/standup-status-adapter
 
 export type WorldDecisionKind = WorldPersonDecision["kind"] | "computer" | "description" | "browser";
 
-/** 「결정」 서랍의 한 건. 승인, 사람을 기다리는 결정, 제독이 맡긴 일의 질문을 한 줄로 세운다. */
+/** 「결정」 서랍의 한 건. 승인과 사람을 기다리는 결정을 한 줄로 세운다. */
 export interface WorldDecision {
   readonly key: string;
   readonly kind: WorldDecisionKind;
@@ -21,7 +20,6 @@ export interface WorldDecision {
   readonly name: string | null;
   readonly about: string | null;
   readonly approval: WorldQuestApprovalSummary | null;
-  readonly admiral: WorldAdmiralDelegatedAskSummary | null;
 }
 
 const APPROVAL_KINDS: Readonly<Record<string, WorldDecisionKind>> = {
@@ -31,14 +29,12 @@ const APPROVAL_KINDS: Readonly<Record<string, WorldDecisionKind>> = {
 
 /**
  * 시간이 정해진 것을 급한 순으로 앞에 두고 나머지는 오래 기다린 순으로 잇는다.
- * 제독이 맡긴 일의 질문은 사령관의 질문으로도 온다. 제독에게 답이 돌아가도록 제독 쪽 하나만 남긴다.
+ * 콘솔의 「결정」과 같은 것만 담는다. 제독이 맡긴 일의 질문은 콘솔처럼 제독과의 대화에서 답한다.
  */
 export function collectWorldDecisions(
   approvals: readonly WorldQuestApprovalSummary[],
   persons: readonly WorldPersonDecision[],
-  admiralAsks: readonly WorldAdmiralDelegatedAskSummary[],
 ): readonly WorldDecision[] {
-  const delegated = new Set(admiralAsks.map((ask) => `ask:${ask.askId}`));
   const rows: WorldDecision[] = [
     ...approvals.map((approval): WorldDecision => ({
       key: `approval:${approval.id}`,
@@ -52,28 +48,12 @@ export function collectWorldDecisions(
       name: approval.proposerName ?? approval.subjectName ?? null,
       about: null,
       approval,
-      admiral: null,
     })),
-    ...persons.filter(({ key }) => !delegated.has(key)).map((person): WorldDecision => ({
+    ...persons.map((person): WorldDecision => ({
       ...person,
       expiresAt: null,
       actorId: null,
       approval: null,
-      admiral: null,
-    })),
-    ...admiralAsks.map((ask): WorldDecision => ({
-      key: `admiral:${ask.delegationId}:${ask.askId}`,
-      kind: "ask",
-      at: persons.find(({ key }) => key === `ask:${ask.askId}`)?.at ?? Number.MAX_SAFE_INTEGER,
-      expiresAt: null,
-      commodoreId: ask.commodoreId || null,
-      taskforceId: null,
-      objectiveId: ask.objectiveId ?? null,
-      actorId: null,
-      name: ask.commodoreName,
-      about: persons.find(({ key }) => key === `ask:${ask.askId}`)?.about ?? null,
-      approval: null,
-      admiral: ask,
     })),
   ];
   return rows.sort((a, b) =>

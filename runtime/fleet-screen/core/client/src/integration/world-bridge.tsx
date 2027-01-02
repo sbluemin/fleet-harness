@@ -15,7 +15,6 @@ import { useWorldDirectAsks, WorldConversationFrame, WorldConversationMain } fro
 import type { ObjectiveRecord } from "./types.js";
 
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
-import { AdmiralAskForm, admiralAskDraft, collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
@@ -1013,22 +1012,9 @@ function WorldPersonDecisionCard({ decisionKey }: { readonly decisionKey: string
 }
 
 /** 제독이 맡긴 일의 질문. 지휘실의 입력창과 같은 답하기 칸과 쓰던 답을 나눈다. */
-function WorldAdmiralAskCard({ askKey }: { readonly askKey: string }) {
-  const { state } = useAdmiralSnapshot();
-  const item = useMemo(() => collectAdmiralAskItems(state?.delegations ?? []).find((row) => row.key === askKey), [askKey, state?.delegations]);
-  if (!item) return null;
-  return (
-    <div className="commodore-decision-inline" data-commodore-ask-id={askKey}>
-      <AdmiralAskForm item={item} draft={admiralAskDraft(askKey)} language={activeLocale()} onEnded={() => undefined} onAnswered={() => undefined} />
-    </div>
-  );
-}
-
-/** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」과 제독 지휘실이 쓰는 부품 그대로다. */
-export function renderDecisionInWorld(source: "person" | "admiral", key: string): ReactNode {
-  return source === "admiral"
-    ? <WorldAdmiralAskCard key={key} askKey={key} />
-    : <WorldPersonDecisionCard key={key} decisionKey={key} />;
+/** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」이 쓰는 부품 그대로다. */
+export function renderDecisionInWorld(key: string): ReactNode {
+  return <WorldPersonDecisionCard key={key} decisionKey={key} />;
 }
 
 export function getSessionWorkStep(sessionId: string): {

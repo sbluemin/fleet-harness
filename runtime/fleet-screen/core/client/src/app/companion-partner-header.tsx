@@ -515,10 +515,10 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const partner = partners.find(({ id }) => id === partnerId);
   // 목록에 아직 없는 상대(머신이 늦게 붙을 때)를 제독이라 부르지 않는다.
   const name = commander?.title ?? partner?.name ?? (partnerId === null ? admiralName : session.name);
-  const wayBack: PartnerOrigin | null = origin ?? (backToFlow ? { label: text.backToFlow, icon: <FlowGlyph /> } : null);
+  const wayBack = origin?.label ?? (backToFlow ? text.backToFlow : null);
   const feed = partners.find((one) => one.fleetFeed);
   const toFeed = backToFeed && !wayBack && feed !== undefined;
-  const backLabel = wayBack?.label ?? (toFeed ? text.backToFeed(feed.name) : admiralWaiting ? text.backWaiting : text.back);
+  const backLabel = wayBack ?? (toFeed ? text.backToFeed(feed.name) : admiralWaiting ? text.backWaiting : text.back);
   useLayoutEffect(() => {
     flightRef.current = flight.prepare;
     return () => { flightRef.current = null; };
@@ -587,8 +587,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
               });
             }}
           >
-            {toFeed ? <FeedFace partner={feed} size={38} /> : <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />}
-            {wayBack ? <span className="companion-partner-flow" aria-hidden="true">{wayBack.icon}</span> : null}
+            {toFeed ? <FeedFace partner={feed} size={38} /> : origin ? <span className="companion-partner-feed is-place" aria-hidden="true">{origin.icon}</span> : <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />}
+            {backToFlow && !origin ? <span className="companion-partner-flow" aria-hidden="true"><FlowGlyph /></span> : null}
             {admiralWaiting && !wayBack && !toFeed ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}

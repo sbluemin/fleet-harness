@@ -323,3 +323,4 @@
 
 /* 전체 채팅은 사람이 아니라 얼굴 대신 그림으로 선다. */
 .companion-partner-feed { display: grid; place-items: center; border-radius: 50%; color: var(--text-secondary); background: var(--wash-hover); }
+.companion-partner-feed.is-place { width: 38px; height: 38px; }
