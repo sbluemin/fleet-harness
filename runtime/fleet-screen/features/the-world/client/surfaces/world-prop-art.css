@@ -1,0 +1,34 @@
+/* 소품 그림. 크기는 쓰는 자리에서 정한다. */
+.the-world-prop-art {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: min(100%, 58px);
+  aspect-ratio: 1;
+  color: var(--twk-ink2, var(--text-secondary));
+}
+
+.the-world-prop-art :is(img, canvas) { display: block; width: 100%; filter: drop-shadow(0 3px 3px rgb(0 0 0 / 16%)); }
+.the-world-prop-art canvas { position: absolute; inset: 0; height: 100%; }
+.the-world-prop-art canvas[data-painted] + :is(img, svg) { visibility: hidden; }
+
+/* 빛이 퍼져도 이름과 버튼은 그 위에 남는다. */
+.the-world-prop-art.is-stage canvas { inset: -26%; width: 152%; height: 152%; max-width: none; filter: none; pointer-events: none; }
+.the-world-prop-art.is-stage ~ * { position: relative; z-index: 1; }
+
+/* 아직 없는 소품은 그림자로 남는다. */
+.the-world-prop-art.is-secret { opacity: 0.22; }
+.the-world-prop-art.is-secret img { filter: brightness(0); }
+.the-world-root:is([data-sky-phase="night"], [data-sky-phase="sunset"]) .the-world-prop-art.is-secret img { filter: brightness(0) invert(1); }
+
+@keyframes the-world-prop-arrive {
+  from { opacity: 0; translate: 0 14px; }
+  to { opacity: 1; translate: 0; }
+}
+
+@keyframes the-world-prop-lift {
+  from { transform: scale(0.35) rotate(-18deg); }
+  64% { transform: scale(1.18) rotate(6deg); }
+  to { transform: scale(1); }
+}

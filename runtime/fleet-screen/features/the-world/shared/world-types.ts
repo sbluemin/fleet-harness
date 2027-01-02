@@ -443,7 +443,7 @@ export interface WorldQuestApprovalSummary {
   readonly browserReason?: string | null | undefined;
 }
 
-export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";
+export type WorldQuestBoardTab = "urgent" | "active" | "dormant" | "completed" | "routines";
 
 export type WorldTrophyHallSection = "all" | "prs" | "evidences" | "followups";
 
@@ -642,6 +642,8 @@ export interface WorldQuestMissionSummary {
   readonly status: "review" | "active" | "dormant" | "completed";
   readonly progressDone: number;
   readonly progressTotal: number;
+  /** 목표를 이루는 할 일. 퀘스트에서 그 자리에 펼쳐 보인다. */
+  readonly steps?: readonly WorldMissionItem[] | undefined;
   readonly personWaiting: boolean;
   readonly activityAt: number;
   readonly doneAt: number | null;

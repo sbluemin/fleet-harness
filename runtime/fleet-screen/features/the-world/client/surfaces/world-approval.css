@@ -1,4 +1,9 @@
-/* 퀘스트가 쓰는 승인 카드. 결정 서랍과 점호는 `decide/decide.css`가 입힌다. */
+/*
+ * 「더 월드 (The World)」 퀘스트 목록과 아침 점호가 쓰는 짧은 승인 줄의 스타일시트.
+ *
+ * `.the-world-root[data-sky-phase]`가 제공하는 `--world-hud-*` 글래스 토큰만 시맨틱 fallback과 함께 소비해
+ * 낮·노을·밤 전 시간대에서 대비와 가독성을 유지하고, `the-world.css` 기존 규칙은 건드리지 않는다.
+ */
 
 .the-world-approval-card-header {
   display: flex;
@@ -196,11 +201,6 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
   background: var(--world-read-card, var(--surface-glass));
-}
-
-.the-world-quest-board .the-world-approval-diff-wrap {
-  max-height: none;
-  overflow-y: visible;
 }
 
 .the-world-approval-diff-wrap .approval-diff {
@@ -413,102 +413,4 @@
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-size: var(--t-2xs);
   line-height: 1.4;
-}
-
-/* ── 제독 퀘스트 게시판 「긴급 처리」 유형·사령관 필터 & 인라인 승인 카드 ── */
-
-.the-world-root .the-world-qb-section.is-approvals .the-world-qb-section-title .the-world-icon {
-  color: var(--warn-ink);
-}
-
-.the-world-qb-approval-item {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 11px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border-subtle, var(--hairline));
-  background: var(--world-read-card, var(--surface-glass));
-  box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
-  color: var(--world-hud-ink, var(--text-primary));
-}
-
-/* 사령관 드로어 헤더 '• 승인 대기' 클릭 결재 배지 & 인라인 승인 패널 (더 월드 전용) */
-.the-world-root .the-world-rpg-status.is-approval.is-actionable {
-  appearance: none;
-  font-family: inherit;
-  cursor: pointer;
-  transition: box-shadow var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-rpg-status.is-approval.is-actionable:hover {
-  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
-}
-
-.the-world-root .the-world-rpg-status.is-approval.is-actionable.is-open {
-  box-shadow: inset 0 0 0 100vmax var(--focus-wash);
-}
-
-.the-world-root .the-world-rpg-status.is-approval.is-actionable:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-root .the-world-rpg-status-caret {
-  font-size: var(--t-2xs);
-  line-height: 1;
-  opacity: 0.78;
-  transition: transform var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-rpg-status.is-open .the-world-rpg-status-caret {
-  transform: rotate(180deg);
-}
-
-/* 퀘스트 게시판·점호·플로팅 승인 카드 내 공용 ApprovalCard 글래스 정렬 (approval-surface 카드 문법·토큰 일치) */
-.the-world-root .the-world-quest-board .approval-card {
-  background: oklch(100% 0 none / 7%);
-  box-shadow: inset 0 1px 0 oklch(100% 0 none / 12%), inset 0 0 0 0.5px var(--hairline);
-  color: var(--text-primary);
-}
-
-.the-world-root .the-world-quest-board .approval-card .approval-diff {
-  background: oklch(100% 0 none / 5%);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card {
-  color-scheme: light;
-  --text-primary: oklch(21% 0.018 250);
-  --text-secondary: oklch(39% 0.016 250);
-  --text-tertiary: oklch(46% 0.015 250);
-  --canvas-abyss: oklch(98.5% 0.003 240);
-  --surface-panel-raised: oklch(100% 0 none / 92%);
-  --surface-rim: oklch(76% 0.012 245 / 30%);
-  --hairline: oklch(78% 0.010 245 / 28%);
-  --hairline-strong: oklch(68% 0.014 245 / 40%);
-  --control-wash: oklch(97.4% 0.005 240 / 80%);
-  --control-wash-hover: oklch(95.2% 0.007 240 / 88%);
-  color: var(--text-primary);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card {
-  background: oklch(100% 0 none / 82%);
-  box-shadow: inset 0 1px 0 oklch(100% 0 none / 94%), inset 0 0 0 0.5px var(--hairline);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-diff {
-  background: oklch(100% 0 none / 88%);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-glyph {
-  background: oklch(100% 0 none / 88%);
-}
-
-.the-world-root[data-sky-phase="sunset"] .the-world-quest-board .approval-card {
-  --text-primary: oklch(97% 0.012 76);
-  --text-secondary: oklch(88% 0.016 70);
-  --text-tertiary: oklch(82% 0.016 68);
-  --canvas-abyss: oklch(18% 0.024 32);
-  --surface-panel-raised: oklch(26% 0.026 38 / 58%);
-  color: var(--text-primary);
 }

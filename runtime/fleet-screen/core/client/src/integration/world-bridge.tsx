@@ -3865,6 +3865,12 @@ export function createUseWorldQuestBoard(clustersSource: WorldClusterSource) {
           status: isDone ? "completed" : personWaiting ? "review" : isDormant ? "dormant" : "active",
           progressDone,
           progressTotal,
+          steps: cluster.members.map((member) => ({
+            id: member.objectiveId,
+            label: member.label,
+            done: member.progress === "done",
+            active: member.progress === "running" || member.progress === "awaiting",
+          })),
           personWaiting,
           activityAt: cluster.row?.activityAt ?? cluster.row?.createdAt ?? 0,
           doneAt: isDone ? (cluster.row?.doneAt ?? cluster.row?.activityAt ?? null) : null,

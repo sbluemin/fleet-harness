@@ -10,7 +10,8 @@ import type { WorldActivityOverlayProps } from "../activity-contract.js";
 import { useFleetLead } from "../../../../../core/client/src/runtime/fleet.js";
 import { readAlbum, readPrint } from "../../surfaces/photo-album.js";
 import { CAPACITY, firstPage, wallPages, type GalleryView } from "./layout.js";
-import "./gallery.css";
+import { KitButton, KitSeg } from "../../surfaces/kit/world-kit.js";
+import "../../surfaces/books/gallery.css";
 
 function GalleryArt({ prop, color }: { prop: WorldProp; color: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -124,67 +125,67 @@ export function GalleryOverlay({ ctx, onClose }: WorldActivityOverlayProps) {
   const art = (prop: WorldProp) => <GalleryArt key={prop.id} prop={prop} color={collection.colors[prop.id] ?? 0} />;
   const full = exhibits.length === CAPACITY;
   const changed = draft && (draft.length !== collection.exhibits.length || draft.some((id, i) => id !== collection.exhibits[i]));
+  const setNames = wallPages.filter(row => row.page === 0).map(({ set }) => ({ value: set.id, label: set.name[lang] }));
   return (
-    <div className="the-world-gallery" onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-      <section ref={panel} aria-label={en ? "Gallery" : "소품 전시관"}>
-        <header>
-          <h2>{en ? "Gallery" : "소품 전시관"}</h2>
-          <button onClick={onClose} aria-label={en ? "Close" : "닫기"}>×</button>
+    <div className="twk twk-books2-gallery" onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+      <section ref={panel} className="twk-win" aria-label={en ? "Gallery" : "소품 전시관"}>
+        <header className="twk-head">
+          <h3 className="twk-sp">{en ? "Gallery" : "소품 전시관"}</h3>
+          <KitButton icon="close" label={en ? "Close" : "닫기"} onClick={onClose} />
         </header>
-        <nav>
-          <button aria-pressed={tank} onClick={() => setView("tank")}>{en ? "Aquarium" : "수조"}</button>
-          <button aria-pressed={view === "exhibits"} onClick={() => setView("exhibits")}>{en ? "My display" : "내 진열대"} · {exhibits.length}/{CAPACITY}</button>
-          <button aria-pressed={wall} onClick={() => setView("wall")}>{en ? "Set wall" : "세트 벽"}</button>
-          {hasPhoto && <button aria-pressed={photo} onClick={() => setView("photo")}>{en ? "Photo" : "사진 벽"}</button>}
-        </nav>
+        <KitSeg label={en ? "Gallery" : "소품 전시관"} value={view} onChange={setView} options={[
+          { value: "exhibits", label: en ? "My display" : "내 진열대", count: `${exhibits.length}/${CAPACITY}` },
+          { value: "wall", label: en ? "Set wall" : "세트 벽" },
+          ...(hasPhoto ? [{ value: "photo" as const, label: en ? "Photo" : "사진 벽" }] : []),
+          { value: "tank", label: en ? "Aquarium" : "수조" },
+        ]} />
         {tank ? (
           <p>{fish
-            ? <>{getWorldT(ctx.locale)(`theWorld.fishing.fish.${fish.id}.title`)} · {fish.length} cm</>
+            ? <><b>{getWorldT(ctx.locale)(`theWorld.fishing.fish.${fish.id}.title`)}</b> {fish.length} cm</>
             : en ? "The biggest fish you catch swims here." : "낚시로 잡은 가장 큰 물고기가 여기서 헤엄쳐요."}</p>
         ) : photo ? <p>{en ? "Choose another photo from the album in Photo Mode." : "사진 모드의 사진첩에서 다른 사진으로 바꿀 수 있어요."}</p> : <>
-        <div className="gallery-scroll">
-          {!wall && <div className="gallery-slots">
+        <div className="twk-scroll">
+          {!wall && <div className="twk-books2-slots4">
             {Array.from({ length: CAPACITY }, (_, i) => {
               const prop = getWorldProp(exhibits[i] ?? "");
               return prop && owned.includes(prop.id)
-                ? <button key={i} disabled={saving} aria-label={en ? 'Remove ' + prop.name.en : prop.name.ko + ' 내리기'}
-                    onClick={() => toggle(prop.id)}>{art(prop)}<small>{i + 1}</small></button>
-                : <span key={i}>{i + 1}</span>;
+                ? <button type="button" key={i} className="twk-cell" disabled={saving} aria-label={en ? 'Remove ' + prop.name.en : prop.name.ko + ' 내리기'}
+                    onClick={() => toggle(prop.id)}>{art(prop)}</button>
+                : <span key={i} className="twk-cell" data-empty="true">{i + 1}</span>;
             })}
           </div>}
-          <div className="gallery-pager">
-            <button aria-label={en ? "Previous page" : "이전 장"} onClick={() => setPage((page + wallPages.length - 1) % wallPages.length)}>‹</button>
-            <div aria-live="polite">
+          <div className="twk-fx twk-books2-pager">
+            <KitButton icon="chevronLeft" label={en ? "Previous page" : "이전 장"} onClick={() => setPage((page + wallPages.length - 1) % wallPages.length)} />
+            <div aria-live="polite" className="twk-sp">
               <WorldPanelSelect
                 kind="outfit" ariaLabel={en ? "Collection" : "세트 선택"}
-                value={current.set.id} disabled={saving}
-                options={wallPages.filter(row => row.page === 0).map(({ set }) => ({ value: set.id, label: set.name[lang] }))}
+                value={current.set.id} disabled={saving} options={setNames}
                 onChange={id => setPage(wallPages.findIndex(row => row.set.id === id))}
               />
-              <div className="gallery-count">{progress.complete ? (en ? "★ Complete" : "★ 세트 완성") : progress.count + " / " + progress.total}
-                {current.set.props.length > CAPACITY && '  ·  ' + (current.page + 1) + ' / ' + Math.ceil(current.set.props.length / CAPACITY) + (en ? " pages" : "장")}</div>
+              <span className="twk-sub">{progress.complete ? (en ? "Complete" : "세트 완성") : progress.count + "/" + progress.total}
+                {current.set.props.length > CAPACITY && ', ' + (current.page + 1) + '/' + Math.ceil(current.set.props.length / CAPACITY) + (en ? " pages" : "장")}</span>
             </div>
-            <button aria-label={en ? "Next page" : "다음 장"} onClick={() => setPage((page + 1) % wallPages.length)}>›</button>
+            <KitButton icon="chevronRight" label={en ? "Next page" : "다음 장"} onClick={() => setPage((page + 1) % wallPages.length)} />
           </div>
-          <div className="gallery-pieces">
-            {current.pieces.map((prop, i) => {
+          <div className="twk-books2-slots4">
+            {current.pieces.map(prop => {
               const selected = exhibits.includes(prop.id);
-              if (!owned.includes(prop.id)) return <span key={prop.id}>#{current.page * CAPACITY + i + 1}</span>;
-              return <button key={prop.id} aria-pressed={selected} disabled={saving || (full && !selected)}
+              if (!owned.includes(prop.id)) return <span key={prop.id} className="twk-cell"><PropArt prop={prop} hidden /></span>;
+              return <button type="button" key={prop.id} className="twk-cell" aria-pressed={selected} disabled={saving || (full && !selected)}
                 onClick={() => toggle(prop.id)}>
                 {art(prop)}
                 <span>{prop.name[lang]}</span>
-                <small>{selected ? "✓ " : ""}{en ? "Lv. " : ""}{getWorldPropLevel(prop.id, collection)}{en ? "" : "단계"}</small>
+                <small className="twk-sub">{en ? "Lv. " : ""}{getWorldPropLevel(prop.id, collection)}{en ? "" : "단계"}</small>
               </button>;
             })}
           </div>
         </div>
-        <p role="status">{message || (full
-          ? (en ? "Remove a piece to make room." : "진열한 소품을 눌러 자리를 비워 주세요.")
-          : (en ? "Choose pieces in display order. Tap again to remove." : "고른 순서로 놓여요. 한 번 더 누르면 내려요."))}</p>
-        <footer>
-          <button disabled={!changed || saving} onClick={() => { setDraft(undefined); setMessage(""); }}>{en ? "Undo" : "되돌리기"}</button>
-          <button disabled={!changed || saving} onClick={save}>{saving ? (en ? "Saving…" : "저장 중…") : (en ? "Save display" : "진열 저장")}</button>
+        <footer className="twk-foot">
+          <p role="status" className="twk-sub twk-sp">{message || (full
+            ? (en ? "Remove a piece to make room." : "진열한 소품을 눌러 자리를 비워 주세요.")
+            : (en ? "Shown in the order you choose." : "고른 순서로 놓여요."))}</p>
+          <KitButton disabled={!changed || saving} onClick={() => { setDraft(undefined); setMessage(""); }}>{en ? "Undo" : "되돌리기"}</KitButton>
+          <KitButton tone="pri" disabled={!changed || saving} onClick={save}>{saving ? (en ? "Saving…" : "저장 중…") : (en ? "Save" : "저장")}</KitButton>
         </footer>
         </>}
       </section>

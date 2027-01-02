@@ -20,7 +20,8 @@ import {
 } from "../../../objectives/client/objectives-state.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import type { WorldActorSpec, WorldQuestBoardData } from "../../shared/world-types.js";
-import { WorldTrophyHall } from "./world-trophy-hall.js";
+import { WorldTrophyPage } from "./fleet/trophy-page.js";
+import { KitWindow } from "./kit/world-kit.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,6 +70,11 @@ function setupMount() {
 
   return { render, mountNode };
 }
+
+/** 화면은 함대 창 안에서만 그려진다. */
+const inFleetWindow = (page: React.ReactNode) => (
+  <KitWindow title="함대" sections={[{ id: "done", icon: "trophy", label: "전과", hue: 70 }]} current="done" onSelect={vi.fn()} onClose={vi.fn()} closeLabel="닫기">{page}</KitWindow>
+);
 
 const COMMODORE_ACTOR: WorldActorSpec = {
   id: "commodore:cmd-1",
@@ -315,7 +321,7 @@ function makeQuestBoardData(): WorldQuestBoardData {
   };
 }
 
-describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
+describe("WorldTrophyPage shared follow-up lifecycle (B1/F1)", () => {
   it("requires shared 2-step discard confirmation and keeps all/evidences/followups tab counts consistent", async () => {
     const { render, mountNode: container } = setupMount();
     const discardObjectiveFollowup = vi.fn().mockResolvedValue({ ok: true });
@@ -329,8 +335,8 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
       openObjectiveInConsole: vi.fn(),
     } as unknown as TheWorldClientDeps;
 
-    render(
-      <WorldTrophyHall
+    render(inFleetWindow(
+      <WorldTrophyPage
         data={makeQuestBoardData()}
         actors={[COMMODORE_ACTOR]}
         deps={deps}
@@ -340,12 +346,12 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
         onInspectObjective={vi.fn()}
         onClose={vi.fn()}
       />,
-    );
+    ));
 
-    // Tab counts: 1 objective + 0 PR + 1 artifact + 1 open followup + 3 batch items = 6 total; evidences = 1; followups = 4.
+    // Tab counts: 1 finished objective; 1 artifact under evidences; 1 open followup + 3 batch items under followups.
     const tabCount = (sec: string) =>
-      container.querySelector(`[data-trophy-section-tab="${sec}"] .the-world-th-chip-count`)?.textContent;
-    expect(tabCount("all")).toBe("6");
+      container.querySelector(`[data-testid="world-trophy-section-${sec}"] small`)?.textContent;
+    expect(tabCount("all")).toBe("1");
     expect(tabCount("prs")).toBe("0");
     expect(tabCount("evidences")).toBe("1");
     expect(tabCount("followups")).toBe("4");
@@ -403,8 +409,8 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
 
     const onOpenObjectiveDetail = vi.fn();
 
-    render(
-      <WorldTrophyHall
+    render(inFleetWindow(
+      <WorldTrophyPage
         data={makeQuestBoardData()}
         actors={[COMMODORE_ACTOR]}
         deps={deps}
@@ -415,7 +421,7 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
         onOpenObjectiveDetail={onOpenObjectiveDetail}
         onClose={vi.fn()}
       />,
-    );
+    ));
 
     const batchGroup = container.querySelector('[data-trophy-followup-batch-group="obj-source-1"]');
     expect(batchGroup).not.toBeNull();

@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import type { Species } from "../../engine/scene/scene-fauna-models.js";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { getWorldT } from "../../i18n/index.js";
+import { KitButton, KitField } from "../../surfaces/kit/world-kit.js";
+import "../../surfaces/books/tray.css";
 import type { WorldActivityDefinition, WorldActivityOverlayProps } from "../activity-contract.js";
 import { MUSHROOM_SPECIES } from "../mushroom-codex/catalog.js";
 import { fairModels, saveError } from "./fair.js";
@@ -66,6 +68,7 @@ function FriendBook({ ctx, session, onClose }: WorldActivityOverlayProps) {
   const { storage, village } = ctx;
   const field = village?.field;
   const en = ctx.locale === "en";
+  const t = getWorldT(ctx.locale);
   const lang = en ? 1 : 0;
   const [selected, select] = useState<Species>(
     species.find(id => id === session.payload) ?? field?.nearby?.species ?? field?.companion?.species ?? "rabbit");
@@ -74,7 +77,8 @@ function FriendBook({ ctx, session, onClose }: WorldActivityOverlayProps) {
   const [walking, setWalking] = useState(field?.companion?.species);
   const pending = useRef(false);
   const key = bond(selected);
-  const hearts = Math.min(3, storage.getRecord(key));
+  const heartsOf = (s: Species) => Math.min(3, storage.getRecord(bond(s)));
+  const hearts = heartsOf(selected);
   const ownName = storage.getNote(key);
   const here = { x: ctx.playerX, z: ctx.playerZ };
   const friend = field?.nearest(here, selected);
@@ -114,61 +118,57 @@ function FriendBook({ ctx, session, onClose }: WorldActivityOverlayProps) {
     else show(en ? "No safe place to land." : "착지할 곳을 찾지 못했어요.");
   }
 
+  const feeding = !ownName && hearts < 3 && near && snacks.length > 0;
+  const naming = !ownName && hearts >= 3;
   return (
-    <div className="the-world-fair is-friends" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-      <section className="the-world-panel the-world-fair-sheet" role="dialog" aria-label={en ? "Animal friends" : "동물 친구"}>
-        <header>
-          <WorldIcon name="leaf" size={18} tone="moss" />
-          <strong>{en ? "Animal friends" : "동물 친구"}</strong>
-          <button type="button" aria-label={en ? "Close" : "닫기"} onClick={onClose}><WorldIcon name="close" size={15} /></button>
-        </header>
-        <div className="the-world-fair-row">
-          {species.map(s => <button key={s} type="button" aria-pressed={selected === s}
-            onClick={() => { if (pending.current) return; select(s); show(""); setName(""); }}>{pets[s][lang]}</button>)}
+    <div className="twk twk-books2-field" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+      <section className="twk-pop twk-books2-tray is-friends" role="dialog" aria-label={en ? "Animal friends" : "동물 친구"}>
+        {(message || feeding || naming) && <div className="twk-books2-tray-top">
+          {message && <p role="status">{message}</p>}
+          {feeding && snacks.map(({ itemId, name: title }) => <KitButton size="sm" tone="soft" key={itemId} onClick={() => void feed(itemId)}>
+            {en ? `Give ${title.en}` : `${title.ko} 건네기`} {storage.getItemCount(itemId)}
+          </KitButton>)}
+          {naming && <form onSubmit={e => { e.preventDefault(); void nameFriend(); }}>
+            <KitField icon={null} label={en ? "Name" : "이름"} maxLength={16} value={name} onChange={setName} onKeyDown={e => e.stopPropagation()} />
+            <KitButton type="submit" tone="pri" disabled={!name.trim()}>{en ? "Name friend" : "이름 짓기"}</KitButton>
+          </form>}
+        </div>}
+        <div className="twk-books2-tray-items">
+          {species.map(s => {
+            const called = storage.getNote(bond(s));
+            const full = heartsOf(s);
+            return <button key={s} type="button" className="twk-books2-tray-item" aria-pressed={selected === s}
+              onClick={() => { if (pending.current) return; select(s); show(""); setName(""); }}>
+              <b className="twk-one">{called ?? pets[s][lang]}</b>
+              {called && <span className="twk-sub">{pets[s][lang]}</span>}
+              <span className="twk-books2-hearts" role="img" aria-label={`${full}/3`}>{"♥".repeat(full)}{"♡".repeat(3 - full)}</span>
+            </button>;
+          })}
         </div>
-        <div className="the-world-fair-row">
-          <strong>{display}</strong>
-          <strong className="the-world-fair-hearts" aria-label={`${hearts}/3`}>{"♥".repeat(hearts)}{"♡".repeat(3 - hearts)}</strong>
-        </div>
-        {!ownName && hearts < 3 ? (
-          <>
-            {!near ? <button type="button" disabled={!friend} onClick={() => friend && visit(friend, display, 2.7)}>
-              {en ? "Visit" : "찾아가기"}</button> : (
-              <div className="the-world-fair-row">
-                {snacks.map(({ itemId, name: title }) => <button type="button" key={itemId} onClick={() => void feed(itemId)}>
-                  {en ? `Give ${title.en}` : `${title.ko} 건네기`} · {storage.getItemCount(itemId)}
-                </button>)}
-              </div>
-            )}
-            {!snacks.length && <button type="button" onClick={() => visit(patch, en ? "Wildflowers" : "들꽃", 2)}>
-              {en ? "Pick flowers in the plaza" : "광장에서 들꽃 따러 가기"}</button>}
-          </>
-        ) : !ownName ? (
-          <form className="the-world-fair-row" onSubmit={e => { e.preventDefault(); void nameFriend(); }}>
-            <input aria-label={en ? "Name" : "이름"} placeholder={en ? "Name" : "이름"} maxLength={16}
-              value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.stopPropagation()} />
-            <button type="submit" disabled={!name.trim()}>{en ? "Name friend" : "이름 짓기"}</button>
-          </form>
-        ) : (
-          <div className="the-world-fair-row">
-            <button type="button" disabled={!friend} onClick={() => {
+        <div className="twk-books2-tray-acts is-column">
+          {ownName ? <>
+            <KitButton tone="pri" disabled={!friend} onClick={() => {
               if (!friend || !field) return;
               const stop = walking === selected;
               field.follow(stop ? null : friend);
               setWalking(stop ? undefined : selected);
               ctx.playSfx("chime");
               onClose();
-            }}>{walking === selected ? en ? "Rest" : "쉬기" : en ? "Call for a walk" : "불러서 같이 산책"}</button>
-            {selected === "deer" && <button type="button" onClick={() => {
+            }}>{walking === selected ? en ? "Rest" : "쉬기" : en ? "Call for a walk" : "불러서 같이 산책"}</KitButton>
+            {selected === "deer" && <KitButton tone="soft" onClick={() => {
               if (!field || !friend) return;
               if (!near) return visit(friend, display, 2.7);
               field.follow(friend);
               if (ctx.startRide(field.ride(friend))) onClose();
               else show(en ? "Dismount first." : "먼저 타고 있던 곳에서 내려 주세요.");
-            }}>{near ? en ? "Ride" : "등에 타기" : en ? "Visit to ride" : "타러 가기"}</button>}
-          </div>
-        )}
-        {message && <p role="status">{message}</p>}
+            }}>{near ? en ? "Ride" : "등에 타기" : en ? "Visit to ride" : "타러 가기"}</KitButton>}
+          </> : hearts < 3 && <>
+            {!near && <KitButton tone="pri" disabled={!friend} onClick={() => friend && visit(friend, display, 2.7)}>{en ? "Visit" : "찾아가기"}</KitButton>}
+            {!snacks.length && <KitButton tone={near ? "pri" : "soft"} onClick={() => visit(patch, en ? "Wildflowers" : "들꽃", 2)}>
+              {en ? "Pick flowers in the plaza" : "광장에서 들꽃 따기"}</KitButton>}
+          </>}
+          <KitButton keyHint="Esc" onClick={onClose}>{t("theWorld.books2.finish")}</KitButton>
+        </div>
       </section>
     </div>
   );

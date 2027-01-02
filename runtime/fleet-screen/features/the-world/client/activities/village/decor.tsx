@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { getWorldT } from "../../i18n/index.js";
+import { KitButton } from "../../surfaces/kit/world-kit.js";
+import { WorldPanelSelect } from "../../surfaces/world-panel-controls.js";
+import "../../surfaces/books/tray.css";
 import { type WorldActivityDefinition, type WorldActivityOverlayProps } from "../activity-contract.js";
 import { decorStage } from "./decor-stage.js";
 import { capacity, fits, lots, placed, plans, updateLot, type Placed } from "./furniture.js";
@@ -14,6 +17,7 @@ export const villageDecor: WorldActivityDefinition = {
 function Decor({ ctx, session, onClose }: WorldActivityOverlayProps) {
   const { village, storage, setCameraOverride } = ctx;
   const en = ctx.locale === "en";
+  const t = getWorldT(ctx.locale);
   const areas = lots(village?.field.villages ?? [], en);
   const [lotId, setLotId] = useState(() => areas.find(a => a.id === session.spotId)?.id ?? areas.reduce((a, b) =>
     Math.hypot(ctx.playerX - a.x, ctx.playerZ - a.z) < Math.hypot(ctx.playerX - b.x, ctx.playerZ - b.z) ? a : b).id);
@@ -21,7 +25,7 @@ function Decor({ ctx, session, onClose }: WorldActivityOverlayProps) {
   const [kind, setKind] = useState(0);
   const [turn, setTurn] = useState(0);
   const [note, setNote] = useState("");
-  const [menu, setMenu] = useState<"lot" | "take" | null>(null);
+  const [taking, setTaking] = useState(false);
   const busy = useRef(false);
   const items = placed(lot, storage);
   const [origin] = useState(() => {
@@ -42,6 +46,20 @@ function Decor({ ctx, session, onClose }: WorldActivityOverlayProps) {
     return () => setCameraOverride(null);
   }, [here, x, z, lot.radius, setCameraOverride]);
 
+  // 땅을 보며 놓는 동안 손이 마우스를 떠나지 않게 R로도 돌린다.
+  const turnable = here && !taking;
+  useEffect(() => {
+    if (!turnable) return;
+    const press = (event: KeyboardEvent) => {
+      if (event.code !== "KeyR" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setTurn(value => (value + 1) % 4);
+    };
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, [turnable]);
+
   async function save(next: Placed[], edit: Placed, refund: boolean) {
     if (busy.current) return;
     busy.current = true;
@@ -58,14 +76,13 @@ function Decor({ ctx, session, onClose }: WorldActivityOverlayProps) {
   }
   function put(clientX: number, clientY: number) {
     if (!village || !items || !here) return;
-    if (menu === "take") {
+    if (taking) {
       const p = village.pick(clientX, clientY);
       if (!p) return;
       const i = items.findIndex(item => Math.hypot(p.x - item.x, p.z - item.z) < plans[item.kind]!.radius + .3);
-      if (i >= 0) { setMenu(null); remove(i); }
+      if (i >= 0) { setTaking(false); remove(i); }
       return;
     }
-    if (menu) return;
     if (items.length >= capacity) return setNote(en ? "Remove a piece to make room." : "먼저 가구 하나를 거둬 주세요.");
     const plan = plans[kind]!;
     if (!storage.getItemCount(plan.item)) return setNote(en ? "Gather materials or open a supply box." : "재료를 줍거나 보급 상자를 열어 보세요.");
@@ -81,57 +98,57 @@ function Decor({ ctx, session, onClose }: WorldActivityOverlayProps) {
   function remove(i: number) {
     if (items?.[i]) void save(items.filter((_, j) => j !== i), items[i]!, true);
   }
+  const status = note || (taking ? en ? "Pick a piece on the ground or in the list." : "땅이나 목록에서 거둘 가구를 눌러 주세요."
+    : here ? en ? "Pick a piece and click open ground." : "가구를 고르고 빈 땅을 누르세요." : "");
   return (
-    <div className="the-world-fair is-decor" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-      <button type="button" aria-label={en ? "Place on ground" : "가구를 놓을 땅"} className="the-world-decor-ground"
+    <div className="twk twk-books2-field" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+      <button type="button" aria-label={en ? "Place on ground" : "가구를 놓을 땅"} className="twk-books2-ground"
         onClick={e => put(e.clientX, e.clientY)} />
-      <section className="the-world-panel the-world-fair-sheet" role="dialog" aria-label={en ? "Village decor" : "마을 꾸미기"}>
-        <header>
-          <button type="button" aria-expanded={menu === "lot"} onClick={() => setMenu(menu === "lot" ? null : "lot")}>
-            {lot.label} ▾
-          </button>
-          <span>{items?.length ?? 0}/{capacity}</span>
-          <button type="button" aria-label={en ? "Close" : "닫기"} onClick={onClose}><WorldIcon name="close" size={15} /></button>
-        </header>
-        {menu === "lot" ? (
-          <div className="the-world-fair-options">
-            {areas.map(a => <button type="button" key={a.id} aria-pressed={a.id === lot.id}
-              onClick={() => { setLotId(a.id); setNote(""); setMenu(null); }}>{a.label}</button>)}
-          </div>
-        ) : menu === "take" ? (
-          <>
-            <p>{en ? "Pick a piece on the ground or in the list." : "땅이나 목록에서 거둘 가구를 눌러 주세요."}</p>
-            <button type="button" onClick={() => setMenu(null)}>{en ? "Back" : "돌아가기"}</button>
-            {items?.map((p, i) => (
-              <button type="button" key={i} onClick={() => { setMenu(null); remove(i); }}>
-                {i + 1} · {en ? plans[p.kind]!.en : plans[p.kind]!.ko} · {en ? "Reclaim" : "거두기"}
-              </button>
-            ))}
-          </>
-        ) : !here ? (
-          <button type="button" onClick={() => {
+      <section className="twk-pop twk-books2-tray" role="dialog" aria-label={en ? "Village decor" : "마을 꾸미기"}>
+        <div className="twk-books2-tray-side">
+          <span className="twk-fx">
+            <WorldPanelSelect kind="outfit" ariaLabel={t("theWorld.books2.place")} value={lot.id} disabled={false}
+              options={areas.map(a => ({ value: a.id, label: a.label }))}
+              onChange={id => { setLotId(id); setNote(""); setTaking(false); }} />
+            <b>{items?.length ?? 0}/{capacity}</b>
+          </span>
+          {status && <p role="status" className="twk-sub">{status}</p>}
+        </div>
+        {!here ? (
+          <KitButton tone="pri" onClick={() => {
             const p = village?.field.approach(lot, lot.radius - 1.4);
             if (p) village?.visit(p, lot.label, lot, lot.id);
             else setNote(en ? "No landing spot." : "착지할 곳을 찾지 못했어요.");
-          }}>{en ? "Visit village" : "마을로 이동"}</button>
+          }}>{t("theWorld.books2.goTo", { place: lot.label })}</KitButton>
+        ) : taking ? (
+          <div className="twk-scroll twk-books2-taken">
+            {items?.map((p, i) => (
+              <KitButton size="sm" tone="soft" key={i} aria-label={`${i + 1} · ${en ? plans[p.kind]!.en : plans[p.kind]!.ko} · ${en ? "Reclaim" : "거두기"}`}
+                onClick={() => { setTaking(false); remove(i); }}>{i + 1} {en ? plans[p.kind]!.en : plans[p.kind]!.ko}</KitButton>
+            ))}
+          </div>
         ) : (
-          <>
-            <div className="the-world-fair-options">
-              {plans.map((p, i) => (
-                <button type="button" key={p.model} aria-pressed={i === kind} onClick={() => { setKind(i); setNote(""); }}>
-                  <strong>{en ? p.en : p.ko}</strong>
-                  <small>{p.material[en ? 1 : 0]} {storage.getItemCount(p.item)}/1</small>
+          <div className="twk-books2-tray-items">
+            {plans.map((p, i) => {
+              const have = storage.getItemCount(p.item);
+              return (
+                <button type="button" key={p.model} className="twk-books2-tray-item" aria-pressed={i === kind} onClick={() => { setKind(i); setNote(""); }}>
+                  <b>{en ? p.en : p.ko}</b>
+                  <span className="twk-sub">{p.material[en ? 1 : 0]}</span>
+                  <span className="twk-sub" data-short={!have || undefined}>{t("theWorld.books2.owned", { count: have })}</span>
                 </button>
-              ))}
-            </div>
-            <div className="the-world-fair-row">
-              <button type="button" onClick={() => setTurn((turn + 1) % 4)}>{en ? "Turn" : "돌리기"} {["↓", "→", "↑", "←"][turn]}</button>
-              <button type="button" disabled={!items?.length} onClick={() => remove(items!.length - 1)}>{en ? "Undo" : "되돌리기"}</button>
-              {!!items?.length && <button type="button" onClick={() => setMenu("take")}>{en ? "Reclaim" : "거두기"}</button>}
-            </div>
-          </>
+              );
+            })}
+          </div>
         )}
-        {!menu && <p role="status">{note || (here ? en ? "Pick a piece and click open ground." : "가구를 고르고 빈 땅을 누르세요." : lot.label)}</p>}
+        <div className="twk-books2-tray-acts">
+          {taking ? <KitButton onClick={() => setTaking(false)}>{en ? "Back" : "돌아가기"}</KitButton> : here && <>
+            <KitButton keyHint="R" onClick={() => setTurn((turn + 1) % 4)}>{t("theWorld.books2.turn")} {["↓", "→", "↑", "←"][turn]}</KitButton>
+            <KitButton icon="retry" disabled={!items?.length} onClick={() => remove(items!.length - 1)}>{t("theWorld.collection.undo")}</KitButton>
+            <KitButton icon="collapse" disabled={!items?.length} onClick={() => { setTaking(true); setNote(""); }}>{en ? "Reclaim" : "거두기"}</KitButton>
+          </>}
+          <KitButton keyHint="Esc" onClick={onClose}>{t("theWorld.books2.finish")}</KitButton>
+        </div>
       </section>
     </div>
   );

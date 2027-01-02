@@ -151,6 +151,10 @@
   .twk-hud-recap { top: 60px; }
 }
 
+@container world-stage (max-width: 1180px) {
+  .twk-hud-recap.is-below { top: 108px; }
+}
+
 /* ── 지도 곁: 아래에서 위로 쌓인다 ── */
 .twk-hud-corner {
   position: absolute;

@@ -7,10 +7,12 @@ import { playDistrictHover } from "../../engine/world-audio.js";
 import { getWorldT } from "../../i18n/index.js";
 import { WORLD_PROP_SETS } from "../../props/index.js";
 import { useWorldCollection, WORLD_STAMP_IDS, type WorldStampId } from "../../world-store.js";
-import { KitPage, KitWindow, type KitWindowSection } from "../kit/world-kit.js";
-import { WorldCollection, type CollectionActions, type CollectionPage } from "../world-collection.js";
+import { KitWindow, type KitWindowSection } from "../kit/world-kit.js";
+import type { CollectionActions, CollectionPage } from "./collection-parts.js";
+import { WorldCraftPage } from "./craft-page.js";
 import { WorldFishPage } from "./fish-page.js";
 import { WorldPlayPage, type WorldPlayPageProps } from "./play-page.js";
+import { WorldPropsPage } from "./props-page.js";
 import { WorldStampPage } from "./stamp-page.js";
 import "./books.css";
 
@@ -72,11 +74,9 @@ export const WorldBookWindow = memo(function WorldBookWindow({
     <KitWindow title={t("theWorld.stamps.hudLabel")} sections={sections} current={tab} closeLabel={t("theWorld.panel.closeAria")}
       onSelect={(next) => { playDistrictHover(); setTab(next); }} onClose={onClose}>
       {tab === "catalog" ? (
-        // 묶음 G: 이 줄을 `<WorldPropsPage {...props} />`(props-page.tsx)로 바꾼다.
-        <KitPage><div className="twk-books-later"><WorldCollection {...props} page="catalog" /></div></KitPage>
+        <WorldPropsPage {...props} />
       ) : tab === "workshop" ? (
-        // 묶음 G: 이 줄을 `<WorldCraftPage {...props} />`(craft-page.tsx)로 바꾼다.
-        <KitPage><div className="twk-books-later"><WorldCollection {...props} page="workshop" /></div></KitPage>
+        <WorldCraftPage {...props} />
       ) : tab === "fish" ? (
         <WorldFishPage caughtFishCounts={caughtFishCounts} records={play?.storage} locale={locale} onFishTrip={onFishTrip} onPondSplash={onPondSplash} />
       ) : tab === "play" && play ? (

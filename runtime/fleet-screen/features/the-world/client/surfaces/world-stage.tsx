@@ -233,6 +233,7 @@ import { WorldDistrictInspector, type WorldDistrictLinkedObjective, type WorldDi
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
 import { WORLD_DRAWER_EDGE_VAR } from "./world-drawer-resize.js";
 import { WorldFocusTimer } from "./world-focus-timer.js";
+import { resolveWorldFleetPage, WorldFleetWindow, type WorldFleetPageId } from "./fleet/fleet-window.js";
 import {
   computeWorldRecapDeltas,
   readWorldRecapBaseline,
@@ -253,7 +254,6 @@ import {
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldEmoteWheel, type WorldAdmiralEmoteKind } from "./world-emote-wheel.js";
-import { WorldGazette } from "./world-gazette.js";
 import { WorldHud, type WorldWarpOptions } from "./world-hud.js";
 import { WorldIcon } from "./world-icons.js";
 import {
@@ -267,15 +267,12 @@ import {
   resolveMailboxMissionKey,
   type WorldMailboxItem,
 } from "./world-mailbox-items.js";
-import { WorldMailbox } from "./world-mailbox.js";
 import { CollectionClueContext } from "./world-collection-clue.js";
 import { useCollectionClue } from "./use-collection-clue.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
 import { guardDrawerDraft, WorldPanelModal } from "./world-panel-modal.js";
 import { GALLERY_SITE } from "../activities/gallery/site.js";
 import { WorldPhotoStudio } from "./world-photo-studio.js";
-import { WorldQuestBoardModal } from "./world-quest-board.js";
-import { WorldRoutineBoardModal } from "./world-routine-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldCinemaBar } from "./moves/cinema-bar.js";
 import { WorldCatchCard, WorldFishingBar, WorldPondCard } from "./moves/fishing.js";
@@ -296,7 +293,7 @@ import {
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
 import { outfitAdmiralStyle, renderOutfits } from "../../../character/props/prop-outfit.js";
-import type { WorldProp } from "../props/contract.js";
+import type { PropSlot, WorldProp } from "../props/contract.js";
 import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { WorldSupplyBox } from "./world-supply-box.js";
 import { WorldOutfitReaction } from "./world-outfit-reaction.js";
@@ -304,7 +301,6 @@ import { WorldPropUnlock } from "./world-outfit.js";
 import { WorldBookWindow, type WorldStampBookTab } from "./books/book-window.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
-import { WorldWarRoom } from "./world-war-room.js";
 import { resolveWorldHudSkyPhase, type WorldHudSkyPhase } from "../world-sky-palette.js";
 
 interface FlightNavigation {
@@ -719,6 +715,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   );
   const { outfitTarget } = store;
   const [initialPropId, setInitialPropId] = useState<string>();
+  const [outfitSlot, setOutfitSlot] = useState<PropSlot>("head");
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -1308,11 +1305,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         : null);
     handleOpenTrophyHall(target?.commodoreId ?? null, null);
   }, [handleOpenTrophyHall]);
-
-  const handleCloseRoutineBoard = useCallback(() => {
-    setRoutineBoardOpen(false);
-    setRoutineBoardCommodoreId(null);
-  }, []);
 
   const LANDING_DRAWER_BEAT_MS = 180;
   const pendingDiveArrivalRef = useRef<{
@@ -2575,7 +2567,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   useLayoutEffect(() => {
     const root = rootRef.current;
-    const sheet = root?.querySelector<HTMLElement>(".the-world-customizer-sheet");
+    const sheet = root?.querySelector<HTMLElement>(".twk-books2-fit");
     if (!store.admiralCustomizerOpen || !root || !sheet) {
       runtimeRef.current?.setCustomizerMode?.(false);
       return;
@@ -3085,10 +3077,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     playMailboxOpen();
     openMailbox();
-  }, []);
-
-  const handleCloseMailbox = useCallback(() => {
-    closeMailbox();
   }, []);
 
   const [standupClearedIds, setStandupClearedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -4667,10 +4655,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps, openExpedition, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleSelectStandupActorById, handleTogglePondView, pushToast, showTravelingFlightNav]);
 
   // 모달 & HUD & 미니맵 콜백 (React.memo 안정성 유지)
-  const handleCloseQuestBoard = useCallback(() => {
-    closeQuestBoard();
-  }, []);
-
   const handleOpenQuestBoardFromSign = useCallback(() => {
     playDistrictSelect();
     openQuestBoard();
@@ -4941,10 +4925,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     let cursor: HTMLElement | null = openerEl?.parentElement ?? null;
     while (cursor && cursor !== root) {
       if (cursor.scrollHeight > cursor.clientHeight + 1) {
-        const scrollContainerSelector = cursor.classList.contains("the-world-qb-body")
-          ? ".the-world-qb-body"
-          : cursor.classList.contains("twk-mail-body")
-            ? ".twk-mail-body"
+        const scrollContainerSelector = cursor.classList.contains("twk-body")
+          ? ".twk-window .twk-body"
             : cursor.classList.contains("the-world-panel-body")
               ? ".the-world-panel-body"
               : undefined;
@@ -5627,10 +5609,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     openWarRoom();
   }, []);
 
-  const handleCloseWarRoom = useCallback(() => {
-    closeWarRoom();
-  }, []);
-
   const handleQuoteToCommodore = useCallback((commodoreId: string) => {
     closeWarRoom();
     const actor = actorsRef.current.find(
@@ -5734,6 +5712,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (activeActivitySession && activeActivitySession === activeActivitySessionRef.current) {
       handleCloseActivityOverlay();
     }
+    setOutfitSlot(prop.slot);
     openAdmiralCustomizer();
     previewProp(prop);
   };
@@ -5743,9 +5722,34 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     openGazette();
   }, []);
 
-  const handleCloseGazette = useCallback(() => {
+  // 함대 창: 일곱 화면의 여닫기는 저장소의 지금 함수를 그대로 쓰고, 어느 것이 열렸는지만 한 화면으로 읽는다.
+  const fleetPage = resolveWorldFleetPage(store, warRoomInitialTab, routineBoardOpen);
+  const handleCloseFleetWindow = useCallback(() => {
+    closeWarRoom();
+    closeQuestBoard();
+    closeMailbox();
     closeGazette();
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+    setWarRoomInitialTab("overview");
   }, []);
+  const handleSelectFleetPage = useCallback((page: WorldFleetPageId) => {
+    switch (page) {
+      case "war": return handleOpenWarRoom();
+      case "quest": return handleOpenQuestBoardFromSign();
+      case "done": return handleOpenTrophyHallFromHud();
+      case "rout": return handleOpenRoutineBoardFromHud();
+      case "mail": return handleOpenMailbox();
+      case "news": return handleOpenGazette();
+      case "mem": return handleOpenMemoryArchiveFromHud();
+    }
+  }, [handleOpenGazette, handleOpenMailbox, handleOpenMemoryArchiveFromHud, handleOpenQuestBoardFromSign, handleOpenRoutineBoardFromHud, handleOpenTrophyHallFromHud, handleOpenWarRoom]);
+  // 루틴을 보다가 다른 화면을 열면 루틴 상태도 함께 거둔다. 남겨 두면 그 화면을 닫을 때 루틴이 다시 뜬다.
+  useEffect(() => {
+    if (!routineBoardOpen || fleetPage === "rout") return;
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+  }, [fleetPage, routineBoardOpen]);
 
   const handleWarpFromGazette = useCallback((village: WorldVillageSpec) => {
     closeGazette();
@@ -6538,7 +6542,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     );
 
   const playCardOpen = (activeActivitySession !== null && !relayRunning) || (effectiveSeat !== null && !store.sittingAtCampfire) || challenge.run !== null;
-
   // 바퀴 뒤에는 글이 비치지 않게 한다.
   const wheelOpen = store.interactionMode === "radial" || store.emoteWheelOpen;
   const minimapVisible =
@@ -6624,7 +6627,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onDismiss: dismissLiveEventChip,
       } : null);
   // 지도 곁에 쌓이는 줄이 물러나는 때. 큰 지도는 그 자리를 혼자 쓴다.
-  const alongHidden = store.photoMode || store.cinemaMode || anyModalOpen || tacticalMapOpen;
+  const alongHidden = store.photoMode || store.cinemaMode || anyModalOpen || tacticalMapOpen || playCardOpen || wheelOpen;
   const flagHidden = alongHidden || pondViewOpen || worldDrawerOpen || store.interactionMode !== "closed";
 
   return (
@@ -6799,7 +6802,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 />
               );
             }
-            if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle") {
+            // 가까이 가서 나온 할 일이 같은 자리에 서므로, 그때는 도착 글을 비킨다.
+            if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle" && !showNearFieldReviewChip && !showDockInteractPrompt) {
               return <WorldTripBar trip={flightNavBanner} locale={locale} onDismiss={clearFlightNavBanner} />;
             }
             return null;
@@ -6956,6 +6960,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <WorldRecapCard
               items={recapItems}
               actors={snapshot.actors}
+              below={notice !== null}
               locale={locale}
               onSelectItem={handleSelectRecapItem}
               onDismiss={handleDismissRecap}
@@ -7177,83 +7182,76 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onClose={handleCloseRoundtable}
             />
           ) : null}
-          {store.gazetteOpen ? (
-            <WorldGazette
-              open
+          {fleetPage ? (
+            <WorldFleetWindow
+              page={fleetPage}
               snapshot={snapshot}
               questData={questBoardData}
-              reportItems={mailboxReports}
-              focusTodaySessions={store.focusTodaySessions}
-              weatherMode={store.weatherMode}
-              timeMode={store.timeMode}
-              locale={locale}
-              onWarpToVillage={handleWarpFromGazette}
-              onTalkToCommodore={handleTalkFromGazette}
-              onOpenPhotoStudio={handleOpenPhotoFromGazette}
-              onOpenTrophyHall={handleOpenTrophyHall}
-              onStatusBanner={pushToast}
-              onClose={handleCloseGazette}
-            />
-          ) : null}
-          {store.questBoardOpen ? (
-            <WorldQuestBoardModal
-              data={questBoardData}
-              actors={snapshot.actors}
-              villages={snapshot.villages}
-              snapshot={snapshot}
-              deps={deps}
-              initialTab={store.questBoardInitialTab}
-              initialCommodoreId={store.questBoardInitialCommodoreId}
-              initialSection={store.questBoardInitialSection}
-              onClose={handleCloseQuestBoard}
-              onVisitCommodore={handleVisitQuestCommodore}
-              onOpenDialogue={handleOpenDistrictDialogue}
-              onInspectObjective={handleOpenDistrictObjective}
-              onOpenObjectiveDetail={handleOpenConsoleObjectiveDetail}
-              onWarpToVillage={handleWarpFromGazette}
-              onWarpToWindmill={handleVisitWindmill}
-              onWarpToDistrict={handleWarpToDistrict}
-              onOpenWarRoom={handleOpenWarRoom}
-              onOpenMailbox={handleOpenMailbox}
-              onOpenGazette={handleOpenGazette}
-              onOpenAttention={handleOpenAttention}
-              onOpenApprovals={handleOpenApprovals}
-              standupAgendaCount={standupAgendaEntries.length}
-            />
-          ) : null}
-          {store.warRoomOpen ? (
-            <WorldWarRoom
-              snapshot={snapshot}
-              deps={deps}
-              questData={questBoardData}
-              locale={locale}
-              initialTab={warRoomInitialTab}
-              sharedTheaterArcId={store.sharedTheaterArcId}
-              onClose={handleCloseWarRoom}
-              onRallyAll={handleRallyAll}
-              onVisitVillage={handleVisitVillageFromWarRoom}
-              onVisitWindmill={handleVisitWindmill}
-              onVisitDistrict={handleWarpToDistrict}
-              onToggleSharedArc={handleToggleSharedArc}
-              onOpenCoOwnerRoundtable={
-                deps.openCreateTaskforce
-                  ? handleOpenCoOwnerRoundtableFromWarRoom
-                  : undefined
-              }
-              onChatVillage={handleChatVillageFromWarRoom}
-              onQuoteToCommodore={handleQuoteToCommodore}
-              onConsolidationTriggered={handleMemoryConsolidationTriggered}
-            />
-          ) : null}
-          {routineBoardOpen ? (
-            <WorldRoutineBoardModal
-              snapshot={snapshot}
               deps={deps}
               locale={locale}
-              initialCommodoreId={routineBoardCommodoreId}
-              onClose={handleCloseRoutineBoard}
-              onVisitVillage={handleVisitWindmill}
-              onOpenDialogue={handleOpenDistrictDialogue}
+              mailUnread={unreadNewsMailCount > 0}
+              onSelect={handleSelectFleetPage}
+              onClose={handleCloseFleetWindow}
+              war={{
+                sharedTheaterArcId: store.sharedTheaterArcId,
+                onRallyAll: handleRallyAll,
+                onVisitVillage: handleVisitVillageFromWarRoom,
+                onVisitDistrict: handleWarpToDistrict,
+                onToggleSharedArc: handleToggleSharedArc,
+                onOpenCoOwnerRoundtable: deps.openCreateTaskforce ? handleOpenCoOwnerRoundtableFromWarRoom : undefined,
+                onChatVillage: handleChatVillageFromWarRoom,
+              }}
+              quest={{
+                initialTab: store.questBoardInitialTab,
+                onVisitCommodore: handleVisitQuestCommodore,
+                onOpenDialogue: handleOpenDistrictDialogue,
+                onInspectObjective: handleOpenDistrictObjective,
+                onOpenObjectiveDetail: handleOpenConsoleObjectiveDetail,
+                onOpenApprovals: handleOpenApprovals,
+              }}
+              done={{
+                initialCommodoreId: store.questBoardInitialCommodoreId,
+                initialSection: store.questBoardInitialSection,
+                onVisitCommodore: handleVisitQuestCommodore,
+                onOpenDialogue: handleOpenDistrictDialogue,
+                onInspectObjective: handleOpenDistrictObjective,
+                onOpenObjectiveDetail: handleOpenConsoleObjectiveDetail,
+                onWarpToVillage: handleWarpFromGazette,
+              }}
+              rout={{
+                initialCommodoreId: routineBoardCommodoreId,
+                onVisitVillage: handleVisitWindmill,
+                onOpenDialogue: handleOpenDistrictDialogue,
+              }}
+              mail={{
+                invitation,
+                onVisitRegion: handleWarpToRegion,
+                reportItems: mailboxReports,
+                consoleReadWatermarks,
+                onWarpToVillage: handleWarpFromMailbox,
+                onOpenDialogue: handleTalkFromMailbox,
+                onOpenWarRoom: handleOpenWarRoom,
+                onOpenGazette: handleOpenGazette,
+                onOpenAttention: handleOpenAttention,
+                onOpenApprovals: handleOpenApprovals,
+                onOpenTrophyHall: handleOpenTrophyHall,
+                onOpenObjectiveDetail: handleOpenConsoleObjectiveDetail,
+              }}
+              news={{
+                reportItems: mailboxReports,
+                focusTodaySessions: store.focusTodaySessions,
+                weatherMode: store.weatherMode,
+                timeMode: store.timeMode,
+                onWarpToVillage: handleWarpFromGazette,
+                onTalkToCommodore: handleTalkFromGazette,
+                onOpenPhotoStudio: handleOpenPhotoFromGazette,
+                onOpenTrophyHall: handleOpenTrophyHall,
+                onStatusBanner: pushToast,
+              }}
+              mem={{
+                onQuoteToCommodore: handleQuoteToCommodore,
+                onConsolidationTriggered: handleMemoryConsolidationTriggered,
+              }}
             />
           ) : null}
           {supplyOpen && store.collection ? (
@@ -7339,6 +7337,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 actors: snapshot.actors,
                 target: outfitTarget,
                 onTarget: setOutfitTarget,
+                slot: outfitSlot,
+                onSlot: setOutfitSlot,
                 onPreview: previewProp,
                 onBook: handleOpenStampBookFromCustomizer,
               }}
@@ -7477,28 +7477,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       </div>
       {store.lifecycle === "open" ? (
         <>
-          {store.mailboxOpen ? (
-            <WorldMailbox
-              invitation={invitation}
-              onVisitRegion={handleWarpToRegion}
-              open
-              locale={locale}
-              questData={questBoardData}
-              snapshot={snapshot}
-              deps={deps}
-              reportItems={mailboxReports}
-              consoleReadWatermarks={consoleReadWatermarks}
-              onWarpToVillage={handleWarpFromMailbox}
-              onOpenDialogue={handleTalkFromMailbox}
-              onOpenWarRoom={handleOpenWarRoom}
-              onOpenGazette={handleOpenGazette}
-              onOpenAttention={handleOpenAttention}
-              onOpenApprovals={handleOpenApprovals}
-              onOpenTrophyHall={handleOpenTrophyHall}
-              onOpenObjectiveDetail={handleOpenConsoleObjectiveDetail}
-              onClose={handleCloseMailbox}
-            />
-          ) : null}
           {panelMode && (selectedActor || isAdmiralSelected) ? (
             <WorldPanelModal
               actor={isAdmiralSelected ? null : selectedActor}
