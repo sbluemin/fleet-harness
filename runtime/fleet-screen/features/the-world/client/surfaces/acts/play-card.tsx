@@ -94,18 +94,10 @@ const KEY = /(?<![A-Za-z])(?:WASD|Shift|Space|Enter|Esc|[WASDEQ]|[←→↑↓])
 /** 나란한 자판(「A D」)은 한 묶음이라 줄이 바뀌어도 떨어지지 않는다. */
 const KEYS = new RegExp(`(${KEY.source}(?:[\\s·/]+${KEY.source})*)`);
 
-/** 끊어 쓴 자리로 나누되, 자판만 있는 조각은 뒤의 글에 붙인다(「A · D 방향」은 하나다). */
-function keyParts(text: string): string[] {
-  const parts: string[] = [];
-  let held = "";
-  for (const part of text.split(PART)) {
-    held = held ? `${held} ${part}` : part;
-    if (!held.replace(KEY, "").replace(/[·/]/g, "").trim()) continue;
-    parts.push(held);
-    held = "";
-  }
-  return held ? [...parts, held] : parts;
-}
+const PAIR = new RegExp(`(${KEY.source})\\s·\\s(?=${KEY.source})`, "g");
+
+/** 끊어 쓴 자리로 나눈다. 「A · D」처럼 자판끼리 이은 것은 나누지 않는다. */
+const keyParts = (text: string) => text.replace(PAIR, "$1/").split(PART);
 
 /** 조작 안내 한 줄. 글 속의 자판 이름을 자판 모양으로 그리고, 끊어 쓴 자리는 여백으로 나눈다. */
 export function PlayKeys({ text, className }: { readonly text: string; readonly className?: string | undefined }) {
