@@ -1,6 +1,6 @@
 /** 한 무리의 관절 행렬과 털빛을 한 장에 담아 같은 양 메시를 한 번에 그린다. */
 import {
-  Color, DataTexture, DynamicDrawUsage, FloatType, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
+  Color, DataTexture, DynamicDrawUsage, FloatType, FrontSide, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
   Object3D, Quaternion, RGBAFormat, type Sphere, SRGBColorSpace, TextureLoader, Vector3,
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -13,6 +13,8 @@ import { getGroundHeight } from "./scene-terrain.js";
 // GLB의 _JOINT 순서. 몸통, 목, 머리, 두 귀, 눈, 꼬리, 다리 네 개의 위아래 뒤에 털과 얼굴색 두 칸.
 const JOINTS = 15;
 const WIDTH = JOINTS * 4 + 2;
+// 무리 하나는 한 줄 안에 넣는다. WebGL은 부분 갱신 한 번에 한 줄만 받는다.
+const PER_ROW = 16;
 const SIDES = [-1, 1] as const;
 const LEGS = [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
 const FLEECE = [0xfffdf9, 0xffefce, 0xeadedc, 0xe4bf96, 0xfff4d7].map(rgb => new Color(rgb));
@@ -35,12 +37,14 @@ export class SheepFlock {
   private mesh: InstancedMesh | null = null;
   private readonly instances: Float32Array;
   private count = 0;
+  private dirty = false;
   private disposed = false;
 
   constructor(private readonly ctx: SceneContext, private readonly capacity: number, private readonly bounds: Sphere) {
     this.instances = new Float32Array(capacity * 16);
-    this.joints = new Float32Array(WIDTH * capacity * 4);
-    this.poses = new DataTexture(this.joints, WIDTH, capacity, RGBAFormat, FloatType);
+    const rows = Math.ceil(capacity / PER_ROW);
+    this.joints = new Float32Array(WIDTH * PER_ROW * rows * 4);
+    this.poses = new DataTexture(this.joints, WIDTH * PER_ROW, rows, RGBAFormat, FloatType);
     void this.load().catch((error: unknown) => {
       if (!this.disposed) console.error("[scene-sheep] Model failed to load:", error);
     });
@@ -57,6 +61,7 @@ export class SheepFlock {
       material.dispose();
       return;
     }
+    material.side = FrontSide;
     material.map = new TextureLoader().load(worldAsset("scene/curls.webp"));
     material.map.flipY = false;
     material.map.colorSpace = SRGBColorSpace;
@@ -67,7 +72,10 @@ export class SheepFlock {
         uniform highp sampler2D uFlock;
         attribute float _joint;
         attribute float _dye;
-        vec4 flockTexel(int col) { return texelFetch(uFlock, ivec2(col, gl_InstanceID), 0); }
+        vec4 flockTexel(int col) {
+          int x = (gl_InstanceID % ${PER_ROW}) * ${WIDTH} + col;
+          return texelFetch(uFlock, ivec2(x, gl_InstanceID / ${PER_ROW}), 0);
+        }
       ` + shader.vertexShader.replace("#include <beginnormal_vertex>", /* glsl */ `
         #include <beginnormal_vertex>
         int col = int(_joint) * 4;
@@ -77,7 +85,7 @@ export class SheepFlock {
       `).replace("#include <begin_vertex>", "vec3 transformed = (pose * vec4(position, 1.)).xyz;");
     };
     const mesh = new InstancedMesh(geometry, material, this.capacity);
-    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    mesh.instanceMatrix = new InstancedBufferAttribute(this.instances, 16).setUsage(DynamicDrawUsage);
     mesh.name = "sheep";
     mesh.receiveShadow = true;
     mesh.boundingSphere = this.bounds;
@@ -93,11 +101,15 @@ export class SheepFlock {
     if (!mesh) return;
     mesh.count = this.count;
     mesh.visible = this.count > 0;
-    if (!mesh.visible) return;
+    if (!mesh.visible || !this.dirty) return;
+    this.dirty = false;
     const attr = mesh.instanceMatrix;
-    attr.array.set(this.instances.subarray(0, this.count * 16));
     attr.clearUpdateRanges();
     attr.addUpdateRange(0, this.count * 16);
+    this.poses.clearUpdateRanges();
+    for (let i = 0; i < this.count; i += PER_ROW) {
+      this.poses.addUpdateRange(i * WIDTH * 4, Math.min(PER_ROW, this.count - i) * WIDTH * 4);
+    }
     attr.needsUpdate = this.poses.needsUpdate = true;
   }
 
@@ -128,9 +140,10 @@ export class SheepFlock {
     return m;
   }
 
-  draw(a: Animal, rest: boolean, cached: boolean): void {
+  draw(a: Animal, rest: boolean, reuse: boolean): void {
     const slot = this.count++;
-    if (rest && cached) return;
+    if (reuse) return;
+    this.dirty = true;
     const row = slot * WIDTH * 4;
     const t = rest ? 0 : a.time;
     const walk = !rest && a.moving && a.stride > 0;
