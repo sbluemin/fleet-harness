@@ -24,7 +24,7 @@ interface Resident extends Animal {
   grazing: boolean;
   visible: boolean;
   frozen: boolean;
-  gesture: "idle" | "lie" | "shake" | "greet";
+  gesture: "idle" | "lie" | "rise" | "shake" | "greet";
   partner: Resident | null;
   attentive: boolean;
   lastPose: number;
@@ -229,15 +229,20 @@ function greetNeighbor(ctx: SceneContext, a: Resident): boolean {
   return true;
 }
 
+function turnToward(a: Resident, dx: number, dz: number, limit: number): number {
+  const yaw = Math.atan2(dx, dz) - a.yaw;
+  const delta = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  a.yaw += Math.sign(delta) * Math.min(Math.abs(delta), limit);
+  return delta;
+}
+
 function approachPartner(ctx: SceneContext, a: Resident, b: Resident, dt: number): void {
   const rabbit = a.species === "rabbit";
   const elapsed = a.duration - a.remaining;
   if (rabbit) a.graze = Math.max(0, a.graze - dt * 2);
   const dx = b.x - a.x;
   const dz = b.z - a.z;
-  const yaw = Math.atan2(dx, dz) - a.yaw;
-  const delta = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-  a.yaw += Math.sign(delta) * Math.min(Math.abs(delta), dt * 2.7);
+  const delta = turnToward(a, dx, dz, dt * 2.7);
   const gap = Math.hypot(dx, dz) - (rabbit ? RABBIT_NOSE : 1.37) * (a.scale + b.scale);
   a.moving = false;
   if (Math.abs(delta) < .08 && gap > .005 && (!rabbit || elapsed > RABBIT_TURN)) {
@@ -397,13 +402,27 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
     a.attentive = nearby < 4.6 ** 2;
     if (!visible || frozen) continue;
     if (a !== friend) {
-      if (player && a.attentive) {
+      const dt = Math.min(.06, frame.dt);
+      // 다가오다 물러서도 일어나던 동작은 마친다. 산책·탑승은 위에서 바로 전환한다.
+      if (a.attentive && a.gesture === "lie" && a.fold > 0) {
+        a.gesture = "rise";
+        a.duration = a.remaining = .42 * a.fold;
+      }
+      if (a.gesture === "rise") {
+        a.time += dt;
+        a.remaining -= dt;
+        a.fold = Math.min(a.fold, smoothstep(0, a.duration, a.remaining));
+        if (a.remaining <= 0) finishGesture(a);
+      } else if (player && a.attentive) {
         if (a.moving) pause(a);
         finishGesture(a);
         a.time += frame.dt;
-        a.yaw = Math.atan2(player.x - a.x, player.z - a.z);
+        if (a.species === "deer" || a.species === "sheep") {
+          const turn = turnToward(a, player.x - a.x, player.z - a.z, dt * 3.6);
+          if (Math.abs(turn) > .0001) settleAnimal(ctx, a);
+        } else a.yaw = Math.atan2(player.x - a.x, player.z - a.z);
         a.graze = 0;
-      } else advance(ctx, a, Math.min(0.06, frame.dt));
+      } else advance(ctx, a, dt);
     }
     animated = true;
   }
