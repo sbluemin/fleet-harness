@@ -560,8 +560,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     if (embedded) patchOwnerView(objective.commodoreId, () => ({ detailTab: next }), machine);
     else setSection(next);
   };
-  // 동작 줄도 같다 — 모두 흐리면 줄을 세우지 않아 첫 시선이 누를 수 없는 단추에 가지 않게 한다.
-  const embeddedActions = embedded ? personActions(actions) : [];
+  // 대화 입력창에 보내기와 중단이 이미 있으므로 상세 맨 위 줄에서는 빼고 검토·범위 동작만 남긴다.
+  const embeddedActions = embedded ? personActions(actions).filter((item) => item.id !== "message" && item.id !== "stop") : [];
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
   const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId, machine) || t("objectives.actor.commodore")) : null;
