@@ -235,10 +235,10 @@ export const WorldQuestPage = memo(function WorldQuestPage({
   };
 
   let firstUrgent = true;
-  /** 정할 것의 줄. 노란 버튼은 맨 앞 하나뿐이다. */
+  /** 정할 것의 줄. 노란 버튼은 하나뿐이라, 펼친 것이 있으면 그 안의 답하기가 갖는다. */
   const urgentRow = (id: string, head: { readonly actor: WorldActorSpec | null | undefined; readonly tone: WorldActorSpec["tone"]; readonly title: string; readonly line: string; readonly button: string; readonly testId: string }, acts: ReactNode, body: () => ReactNode) => {
     const open = openId === id;
-    const pri = firstUrgent;
+    const pri = firstUrgent && openId === null;
     firstUrgent = false;
     return (
       <div key={id} className={`twk-row twk-fleet-fold${open ? " is-open" : ""}`} data-testid={head.testId} onMouseEnter={playDistrictHover}>
