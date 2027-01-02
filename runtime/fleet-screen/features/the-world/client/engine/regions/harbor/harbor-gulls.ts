@@ -26,17 +26,23 @@ const ROUTES = [
   { x: 66, z: 10, r: 34, y: 17, speed: 0.15 },
 ] as const;
 
-export function createGullFlock(still: () => boolean) {
+interface GullGround {
+  perches: readonly { x: number; y: number; z: number; yaw: number }[];
+  routes: readonly { x: number; y: number; z: number; r: number; speed: number }[];
+}
+
+export function createGullFlock(still: () => boolean, ground: GullGround = { perches: PERCHES, routes: ROUTES }) {
+  const { perches, routes } = ground;
   const root = new Group();
   const material = createBrookLifeMaterial({ roughness: 0.72 }, 0);
   const pose = new Object3D();
-  const perched = new InstancedMesh(brookLifeGeometry("gull-perched"), material, PERCHES.length);
+  const perched = new InstancedMesh(brookLifeGeometry("gull-perched"), material, perches.length);
   perched.name = "gull-perched";
   perched.castShadow = perched.receiveShadow = true;
   // 파일을 기다릴 때도 빈 도형 기준으로 경계가 굳지 않도록 직접 정한다.
   const perchBounds = new Sphere();
   pose.scale.setScalar(1.1);
-  PERCHES.forEach(({ x, y, z, yaw }, i) => {
+  perches.forEach(({ x, y, z, yaw }, i) => {
     pose.position.set(x, y, z);
     pose.rotation.set(0, yaw, 0);
     pose.updateMatrix();
@@ -52,7 +58,7 @@ export function createGullFlock(still: () => boolean) {
   const wing = new Matrix4();
   const world = new Matrix4();
   const parts = (["gull-flight", "gull-left", "gull-right"] as const).map((name) => {
-    const mesh = new InstancedMesh(brookLifeGeometry(name), material, ROUTES.length);
+    const mesh = new InstancedMesh(brookLifeGeometry(name), material, routes.length);
     mesh.name = name;
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.boundingSphere = bounds;
@@ -68,12 +74,14 @@ export function createGullFlock(still: () => boolean) {
       perched.geometry.dispose();
       for (const mesh of parts) mesh.geometry.dispose();
     },
-    update({ elapsed, rain, night }: RegionFrame) {
+    update({ elapsed, rain, night, cameraX, cameraZ }: RegionFrame) {
+      // 난간이 사라지기 전에 함께 감춘다. 먼 야간 부두는 그리기 호출도 남기지 않는다.
+      perched.visible = perches.some(p => (p.x - cameraX) ** 2 + (p.z - cameraZ) ** 2 < 68 ** 2);
       flight.visible = rain < 0.6 && night < 0.75;
       if (!flight.visible) return;
       const t = still() ? 0 : elapsed;
       bounds.makeEmpty();
-      ROUTES.forEach((route, i) => {
+      routes.forEach((route, i) => {
         const a = t * route.speed + i * 1.9;
         const dir = Math.sign(route.speed);
         pose.position.set(route.x + Math.cos(a) * route.r, route.y + Math.sin(t * 0.4 + i) * 1.3, route.z + Math.sin(a) * route.r * 0.8);
