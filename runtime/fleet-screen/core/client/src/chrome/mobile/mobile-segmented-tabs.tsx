@@ -19,6 +19,7 @@ export function MobileSegmentedTabs({
   activeTabId,
   onSelectTab,
   tabsAriaLabel,
+  chromeFlow,
   header,
   children,
 }: {
@@ -26,6 +27,7 @@ export function MobileSegmentedTabs({
   readonly activeTabId: string;
   readonly onSelectTab: (id: string) => void;
   readonly tabsAriaLabel: string;
+  readonly chromeFlow?: boolean;
   readonly header?: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -130,6 +132,7 @@ export function MobileSegmentedTabs({
     <section
       ref={screenRef}
       className={`mobile-info-screen${hasSegmented ? " is-segmented" : ""}`}
+      data-mobile-chrome={chromeFlow ? "flow" : undefined}
       data-scrolled={scrolled ? "true" : undefined}
       onScroll={handleScroll}
     >

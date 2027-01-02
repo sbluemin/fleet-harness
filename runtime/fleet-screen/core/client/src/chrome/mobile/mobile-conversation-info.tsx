@@ -5,19 +5,24 @@ import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { readAgentChatSessionCoordinates } from "../../../../../features/execution/client/agent/chat/session-coordinates.js";
+import { selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
+import { commodoreAliasOf } from "../../../../../features/objectives/client/board-commodore.js";
+import { subscribeObjectiveOrFinished } from "../../../../../features/objectives/client/objectives-state.js";
 import { formatAbsoluteDateTime, useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ObjectiveRecord } from "../../integration/types.js";
 import { useConsoleState } from "../../hooks/use-store.js";
+import { useMachine } from "../../runtime/machine-scope.js";
 import { PaneBody } from "../pane/pane-body.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
-import { useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
+import { objectiveOfObjective, useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { ConversationAvatar, conversationStateWord, useMobileConversationOf } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
-import { closeMobileConversationInfo } from "./mobile-objective-url.js";
+import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { MobileSegmentedTabs } from "./mobile-segmented-tabs.js";
-import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
+import { conversationTabId, pushMobileSheet, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 
 type InfoTab =
@@ -45,7 +50,16 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const t = useT();
   const locale = useConsoleLocale();
   const state = useConsoleState();
+  const machine = useMachine();
   const conversation = useMobileConversationOf(state)(objectiveRecord);
+  const objective = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => objectiveOfObjective(objectiveRecord.id),
+    () => objectiveOfObjective(objectiveRecord.id),
+  );
+  const isDone = Boolean(objective?.done);
+  const commodoreId = objective?.commodoreId ?? objectiveRecord.commodoreId ?? null;
+  const commodoreName = commodoreId ? (commodoreAliasOf(commodoreId, machine) || t("mobile.search.label.commodore")) : null;
   const theaterLabel = theaterLabelOf(
     objectiveRecord.commodoreId,
     objectiveRecord.theaterId,
@@ -135,8 +149,18 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const hasCoordinates = harnessLabel !== undefined;
   const rowValues = useObjectiveMobileRowValues(objectiveRecord.id, locale);
   const statusWord = conversationStateWord(conversation.face, t);
+  const returnTo = destination.kind === "info" ? destination.returnTo : undefined;
 
-  // 이름 변경·보관은 정보 탭이 맡는다 — ⋮ 에는 본문이 끼운 항목만 둔다.
+  const openCommodoreChat = useCallback(() => {
+    if (!commodoreId) return;
+    setMobileReturnDestination(null);
+    if (readMobileObjectiveId() !== null) closeMobileObjective(false);
+    selectMobileCommodore(commodoreId);
+    openCommodoreMobile("log", commodoreId);
+  }, [commodoreId]);
+
+  // 이름 변경·보관은 정보 탭이 맡는다 — ⋮ 에는 본문이 끼운 항목만 둔다(완료 목표에는 ⋮ 없음).
+  // 대화 밖(플로우·보관함·검색 등)에서 열었을 때만 상단 막대에 대화로 가는 그림 단추 하나를 둔다.
   useClaimMobileBar({
     variant: "centered",
     title: objectiveRecord.title,
@@ -146,7 +170,18 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     round: true,
     surface: "glass",
     onBack: closeMobileConversationInfo,
-    ...(bodyItems.length > 0 ? {
+    ...(returnTo ? {
+      actions: [{
+        id: "chat",
+        label: t("commandBoard.card.openChat"),
+        icon: <MobileIcon name="chat" />,
+        run: () => {
+          setMobileReturnDestination(returnTo);
+          setMobileDestination({ kind: "home" });
+        },
+      }],
+    } : {}),
+    ...(!isDone && bodyItems.length > 0 ? {
       menu: {
         label: t("mobile.bar.objectiveRecordMenu"),
         caption: objectiveRecord.title,
@@ -191,6 +226,14 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
                   <MobileIcon name="right" size={18} className="mobile-group-row-caret" />
                 </button>
               ))}
+              {commodoreId ? (
+                <button type="button" data-press="r2" className="mobile-group-row" onClick={openCommodoreChat}>
+                  <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="chat" /></span>
+                  <span className="mobile-group-row-copy">{t("mobile.search.label.commodore")}</span>
+                  <span className="mobile-group-row-value">{commodoreName}</span>
+                  <MobileIcon name="right" size={18} className="mobile-group-row-caret" />
+                </button>
+              ) : null}
               <div className="mobile-group-row">
                 <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="folder" /></span>
                 <span className="mobile-group-row-copy">{t("mobile.info.theater")}</span>
@@ -203,10 +246,12 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
               </div>
             </div>
             <div className="mobile-group">
-              <button type="button" className="mobile-group-row" onClick={() => pushMobileSheet({ kind: "rename", objectiveId: objectiveRecord.id })}>
-                <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="pencil" /></span>
-                <span className="mobile-group-row-copy">{t("mobile.menu.rename")}</span>
-              </button>
+              {!isDone ? (
+                <button type="button" className="mobile-group-row" onClick={() => pushMobileSheet({ kind: "rename", objectiveId: objectiveRecord.id })}>
+                  <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="pencil" /></span>
+                  <span className="mobile-group-row-copy">{t("mobile.menu.rename")}</span>
+                </button>
+              ) : null}
               <button type="button" className="mobile-group-row" onClick={onArchive}>
                 <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="archive" /></span>
                 <span className="mobile-group-row-copy">{t("mobile.menu.archive")}</span>

@@ -9,44 +9,19 @@
 /* 대화 정보 화면 구역에 심긴 상세 — 스크롤은 정보 화면이 맡고 좌우 여백은 그 화면이 준다. 하단 안전영역은 직접 비운다. */
 .objectives-m.is-embedded { height: auto; overflow: visible; background: transparent; }
 .objectives-m.is-embedded .objectives-m-pad { padding: 4px 0 calc(24px + var(--m-safe-bottom, 0px)); }
-/*
- * 프로필 — 큰 아바타 · 이름 · 상태 한 줄 · 「편집」, 그 아래 묶음 카드(아이콘 · 이름 · 요약 · ›).
- * 화면이 호스트 상단 막대 뒤로 흐를 때 스크롤 영역이 막대 몫(--m-chrome-top)과 하단 안전영역(--m-safe-bottom)을 비운다.
- * 행의 주의는 글과 톤뿐이다 — 둥근 점은 쓰지 않는다.
- */
-/* 스크롤 상자는 화면 끝까지 두고 첫 콘텐츠만 떠 있는 머리 아래에 놓는다. */
-.objectives-m[data-mobile-chrome="flow"] > :is(.objectives-m-profile, .objectives-m-pad) {
-  padding-top: calc(10px + var(--m-chrome-top, 0px));
-  padding-bottom: calc(28px + var(--m-safe-bottom, 0px));
-  padding-inline: calc(16px + var(--m-safe-left, 0px)) calc(16px + var(--m-safe-right, 0px));
-}
-.objectives-m-profile { padding: 0 16px calc(28px + var(--m-safe-bottom, 0px)); }
-.objectives-m-hero { display: flex; flex-direction: column; align-items: center; padding: 8px 0 20px; text-align: center; }
-.objectives-m-hero .objectives-avatar { width: 104px; height: 104px; }
-.objectives-m-hero-name { margin: 14px 0 0; max-width: 100%; color: var(--m-text); font-size: var(--m-fs-heading); font-weight: var(--weight-bold); line-height: 1.3; overflow-wrap: anywhere; }
-.objectives-m-hero-status { margin: 4px 0 0; color: var(--m-text-muted); font-size: var(--m-fs-caption); line-height: 18px; }
-.objectives-m .objectives-m-edit { position: relative; margin-top: 14px; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); --pr-r: 22px; }
-.objectives-m-nav-groups { display: flex; flex-direction: column; gap: 14px; }
-.objectives-m-rows { display: flex; flex-direction: column; border-top: 1px solid var(--m-hairline); border-bottom: 1px solid var(--m-hairline); background: transparent; }
-.objectives-m .objectives-m-prow { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 0 4px; color: var(--m-text); font-size: var(--m-fs-list); --pr-r: 12px; }
-.objectives-m .objectives-m-prow:active { background: var(--m-selected); }
-.objectives-m-prow + .objectives-m-prow::before { content: ""; position: absolute; top: 0; right: 0; left: 36px; border-top: 1px solid var(--m-hairline); }
-:root[data-mobile-scheme="dark"] .objectives-m-prow + .objectives-m-prow::before { border-top-color: var(--m-hairline-strong); }
-.objectives-m-prow-ic { display: grid; flex: none; place-items: center; width: 22px; color: var(--m-text-nav); }
-.objectives-m-prow-lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.objectives-m-prow-val { flex: none; max-width: 52%; overflow: hidden; color: var(--m-text-muted); font-size: var(--m-fs-secondary); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.objectives-m-prow-val.is-awaiting { color: var(--m-awaiting); }
-.objectives-m-prow-val.is-danger { color: var(--m-danger); }
 .objectives-m-prow-caret { display: grid; flex: none; place-items: center; color: var(--m-text-faint); }
-.objectives-m-profile .objectives-m-profile-actions { padding: 16px 0 0; }
 
-/* 동작 줄 — 목표 화면 막대 ⋮ 와 같은 사람 동작(메시지·완료·검토로 넘기기·중단)을 알약 줄로. 넘치면 다음 줄로 접는다.
-   누를 자리 44 는 .objectives-m-b2 와 같이 투명 ::before 를 위아래 2씩 내민다. */
+/* 동작 줄 — 목표 탭 맨 위의 사람 동작(완료·사령관에게 돌려주기·후속 고르기·범위 넓히기·검토로 넘기기)을 알약 줄로. 넘치면 다음 줄로 접는다.
+   누를 자리 44 는 투명 ::before 를 위아래 2씩 내민다. */
 .objectives-m .objectives-m-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .objectives-m .objectives-m-act { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--m-hairline-strong); color: var(--m-text); font-size: var(--m-fs-meta); font-weight: var(--weight-bold); }
+.objectives-m .objectives-m-act.is-primary { background: var(--m-inverse); color: var(--m-on-inverse); box-shadow: none; }
 .objectives-m .objectives-m-act::before { content: ""; position: absolute; inset: -2px 0; }
 .objectives-m .objectives-m-act svg { width: 18px; height: 18px; flex: none; }
 .objectives-m .objectives-m-act:disabled { opacity: .4; cursor: default; }
+.objectives-m-return { display: flex; flex-direction: column; gap: 10px; }
+.objectives-m-return-field { height: 76px; }
+.objectives-m-return-acts { display: flex; justify-content: flex-end; gap: 8px; }
 /* 단추 초기화는 보드의 것만 — 지휘관·구성원 행의 공유 좌표 시트(.mobile-choice-scrim)는 행 안에 그려지지만 호스트의 모양을 그대로 쓴다.
    :where()로 감싸 특이도(0,1,1)는 그대로 둔다 — 보드의 행·단추 규칙이 계속 이 초기화를 이긴다. */
 .objectives-m button:where(:not(.mobile-choice-scrim *)) { font: inherit; color: inherit; background: none; border: 0; margin: 0; padding: 0; text-align: left; cursor: pointer; }
@@ -280,12 +255,6 @@
 /* 토스트 — 화면 아래 150, 6초 뒤 사라진다. 라이트에서만 테두리. */
 .objectives-m-toast { position: fixed; left: 16px; right: 16px; bottom: var(--m-toast-bottom, 150px); z-index: 61; display: flex; align-items: center; min-height: 52px; padding: 0 8px 0 16px; border-radius: 14px; background: var(--m-surface); color: var(--m-text); box-shadow: var(--m-shadow); font-family: var(--m-sans); font-size: var(--m-fs-secondary); animation: objectives-m-fade .2s ease-out; }
 html[data-mobile-scheme="light"] .objectives-m-toast { border: 1px solid var(--m-hairline); }
-
-@media (orientation: landscape) and (max-height: 520px) {
-  .objectives-m-hero { padding: 4px 0 12px; }
-  .objectives-m-hero .objectives-avatar { width: 72px; height: 72px; }
-  .objectives-m-hero-name { margin-top: 8px; }
-}
 
 @keyframes objectives-m-fade { from { opacity: 0; } }
 @keyframes objectives-m-sheet-in { from { transform: translateY(100%); } }
