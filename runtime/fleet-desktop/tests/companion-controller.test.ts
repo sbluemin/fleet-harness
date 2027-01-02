@@ -4011,9 +4011,32 @@ describe("companion.openMainWindow argument validation", () => {
       expect(chat.panel.win.isVisible()).toBe(true);
       expect(controller.getChatTarget().desk?.left).toBe(true);
 
-      // Even with hideOnFullScreen disabled, Space changes route Quick Input to fullScreenPanel over fullscreen apps
-      // and back to the Desktop panel on Desktop Spaces.
+      // Returning to a Desktop Space while fullscreen Quick Input is still open moves back to the Desktop panel
+      // and republishes chatTargetChanged so pinned desktop cards reappear without waiting for another action.
+      thirdPartyFullScreen = true;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(10);
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(chat.live).toBe(chat.fullScreenPanel.win);
+      expect(controller.getChatTarget().desk).toBeUndefined();
+      bridgeEvents.length = 0;
+      thirdPartyFullScreen = false;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(chat.live).toBe(chat.panel.win);
+      expect(chat.panel.win.isVisible()).toBe(true);
+      expect(bridgeEvents.findLast((e) => e.topic === "companion.chatTargetChanged")?.payload).toMatchObject({
+        talk: { form: "quick" },
+        desk: { left: true },
+      });
+      controller.talk({ event: { type: "close" } }, true);
+      await vi.advanceTimersByTimeAsync(350);
+
+      // Even with hideOnFullScreen disabled and a pinned Center card, Space changes route Quick Input to fullScreenPanel
+      // over fullscreen apps instead of taking the desktop askDesk shortcut, and back to the Desktop panel on Desktop Spaces.
       controller.setPreferences({ hideOnFullScreen: false });
+      controller.openDesk({ left: true, center: true, pins: { left: true, center: true } });
       thirdPartyFullScreen = true;
       controller.summonChat();
       await vi.advanceTimersByTimeAsync(700);

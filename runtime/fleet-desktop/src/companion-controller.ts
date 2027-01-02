@@ -1217,6 +1217,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       } else if (isDeskOpen() && !hiddenByFullScreen) {
         showDeskWindow();
       }
+      emitChatTargetChanged();
     }
     if (talk.form === "chat" && activeOverlayQuickPanel === "fullscreen-panel" && overlayQuick === null) {
       activeOverlayQuickPanel = "panel";
@@ -3799,7 +3800,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
-    if (!openMode && !hiddenByFullScreen) {
+    if (!openMode && !isOverThirdPartyFullScreen()) {
       // 두 번 누르면 퀵 입력이 가운데 칸으로 넓어지고, 거기서 한 번 더 누르면 접힌다.
       if (talk.form === "quick" && talkCommodore === null) { askDesk("talk", {}); return { ok: true }; }
       // 고정한 가운데 칸이 있으면 퀵 입력을 따로 띄우지 않고 거기서 말한다.
