@@ -309,6 +309,8 @@
 
 .the-world-root[data-sky-phase="night"] :is(.the-world-drawer, .twk-feed) {
   color-scheme: dark;
+  /* 말풍선이 바탕보다 밝아 옅은 글자를 한 단 올린다. */
+  --text-tertiary: color-mix(in oklab, var(--world-night-kit-ink2) 70%, var(--world-night-kit-ink3));
   --surface-panel: var(--world-night-kit-bubble-face);
   --surface-panel-raised: var(--world-night-kit-bubble-face);
   --surface-capsule: var(--world-night-kit-composer-face);
