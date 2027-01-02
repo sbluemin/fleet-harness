@@ -616,10 +616,6 @@
 
 /* ── 제독 퀘스트 게시판 「긴급 처리」 유형·사령관 필터 & 인라인 승인 카드 ── */
 
-.the-world-root .the-world-qb-section.is-approvals .the-world-qb-section-title .the-world-icon {
-  color: var(--warn-ink);
-}
-
 .the-world-standup-approval-item {
   display: flex;
   flex-direction: column;

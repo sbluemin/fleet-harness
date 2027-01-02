@@ -24,7 +24,7 @@ import { suspendTheWorld } from "../../world-store.js";
 import { KitButton, KitPage, KitSeg, KitStatus, type KitStatusKind } from "../kit/world-kit.js";
 import { WorldIcon } from "../world-icons.js";
 import { indexCommodoreActors } from "../world-panel-data.js";
-import { FLEET_RETURN_SELECTOR, FleetEmpty, FleetFace, FleetMenu, FleetSearch, matchesSearch, splitSearch } from "./fleet-parts.js";
+import { FLEET_RETURN_SELECTOR, PageEmpty, PageFace, PageMenu, PageSearch, matchesSearch, splitSearch } from "./page-parts.js";
 import {
   classifyPrDisplayState,
   getPrDisplayStateLabel,
@@ -34,6 +34,7 @@ import {
   type WorldPrDisplayState,
 } from "./trophy-copy.js";
 import { TrophyPreview } from "./trophy-preview.js";
+import "./fleet.css";
 
 export interface WorldTrophyPageProps {
   readonly data: WorldQuestBoardData;
@@ -320,7 +321,7 @@ function WorldTrophyPageInner({
 
   const face = (item: TrophyOwned, size = 28) => {
     const actor = actorByCommodoreId.get(item.commodoreId);
-    return <FleetFace actor={actor} tone={actor?.tone ?? item.commodoreTone} size={size} still />;
+    return <PageFace actor={actor} size={size} />;
   };
   /** PR, 결과물, 링크, 이어서 할 일이 나온 목표로 간다. */
   const sourceButton = (item: TrophyOwned & { readonly objectiveId: string; readonly objectiveTitle: string }, openerKey: string, target: { readonly section: WorldObjectiveDetailSection; readonly intent: WorldObjectiveDetailIntent }) => item.objectiveId ? (
@@ -385,7 +386,7 @@ function WorldTrophyPageInner({
                     {item.commodoreActorId ? (
                       <KitButton size="sm" aria-label={t("actionDialogueAria", { name: item.commodoreName })} onClick={() => { playDistrictSelect(); onClose(); onOpenDialogue(item.commodoreActorId!); }}>{tw("theWorld.fleet2.talk")}</KitButton>
                     ) : null}
-                    <FleetMenu
+                    <PageMenu
                       icon="more"
                       size="sm"
                       label={t("actionMoreAria", { title: item.title })}
@@ -396,8 +397,7 @@ function WorldTrophyPageInner({
                           ...((village && onWarpToVillage) || item.commodoreActorId ? [{
                             id: "village",
                             icon: "approach" as const,
-                            label: tw("theWorld.fleet2.goVillage"),
-                            ariaLabel: t("actionWarpVillageAria", { name: item.commodoreName }),
+                            label: tw("theWorld.fleet2.goVillage", { name: item.commodoreName }),
                             onSelect: () => {
                               playDistrictSelect();
                               if (village && onWarpToVillage) { onClose(); onWarpToVillage(village); }
@@ -623,6 +623,7 @@ function WorldTrophyPageInner({
   };
 
   const filtered = commodoreId !== null || theater !== null;
+  const narrowed = filtered || tokens.length > 0;
   const showAll = () => { playDistrictSelect(); setCommodoreId(null); setTheaterId(null); setQuery(""); };
   const filterName = [commodoreId ? owners.find((entry) => entry.id === commodoreId)?.name : null, theater?.name].filter(Boolean).join(", ");
 
@@ -637,9 +638,9 @@ function WorldTrophyPageInner({
             testId={(value) => `world-trophy-section-${value}`}
             onChange={(next) => { playDistrictSelect(); setSection(next); }}
           />
-          <FleetSearch value={query} onChange={setQuery} label={t("searchPlaceholder")} clearLabel={tw("theWorld.fleet2.clearSearch")} count={counts[section]} testId="world-trophy-search" />
+          <PageSearch value={query} onChange={setQuery} label={t("searchPlaceholder")} clearLabel={tw("theWorld.fleet2.clearSearch")} count={counts[section]} testId="world-trophy-search" />
           {owners.length > 0 ? (
-            <FleetMenu
+            <PageMenu
               icon="filter"
               label={tw("theWorld.fleet2.filter")}
               on={filtered}
@@ -676,9 +677,8 @@ function WorldTrophyPageInner({
         ) : null}
         {hall?.loading ? <p className="twk-sub twk-fleet-note" role="status">{t("loadingHint")}</p> : null}
         {counts[section] === 0 ? (hall?.loading ? null
-          : <FleetEmpty action={filtered || tokens.length > 0 ? tw("theWorld.fleet2.showAll") : undefined} onAction={showAll}>
-              {filtered || tokens.length > 0 ? tw("theWorld.fleet2.noMatch") : t(EMPTY_LABEL[section])}
-            </FleetEmpty>)
+          : narrowed ? <PageEmpty action={<KitButton tone="soft" size="sm" onClick={showAll}>{tw("theWorld.fleet2.showAll")}</KitButton>}>{tw("theWorld.fleet2.noMatch")}</PageEmpty>
+            : <PageEmpty>{t(EMPTY_LABEL[section])}</PageEmpty>)
           : section === "all" ? renderObjectives()
             : section === "prs" ? renderPrs()
               : section === "evidences" ? renderEvidences()

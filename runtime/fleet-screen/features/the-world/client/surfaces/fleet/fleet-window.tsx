@@ -6,17 +6,13 @@ import type { TheWorldClientDeps } from "../../deps.js";
 import { getWorldT } from "../../i18n/index.js";
 import type { WorldStoreSnapshot } from "../../world-store.js";
 import { KitWindow, type KitWindowSection } from "../kit/world-kit.js";
+import { WorldGazettePage } from "./gazette-page.js";
+import { WorldMailPage } from "./mail-page.js";
+import { WorldMemoryPage } from "./memory-page.js";
 import { WorldQuestPage } from "./quest-page.js";
+import { WorldRoutinePage } from "./routine-page.js";
 import { WorldTrophyPage } from "./trophy-page.js";
 import { WorldWarPage } from "./war-page.js";
-
-// ── 루틴·우체통·일보·기억 서고를 꽂는 자리 ──────────────────────────────
-// 1) 아래 import 한 줄을 `./routine-page.js`, `./mail-page.js`, `./gazette-page.js`, `./memory-page.js`의 네 줄로 바꾼다.
-// 2) `STANDALONE`을 빈 배열로 바꾸고 `legacy-pages.tsx`를 지운다.
-import { WorldGazettePage, WorldMailPage, WorldMemoryPage, WorldRoutinePage } from "./legacy-pages.js";
-/** 아직 제 창을 스스로 그리는 화면. 여기 있으면 함대 창 대신 그 창이 뜬다. */
-const STANDALONE: readonly WorldFleetPageId[] = ["rout", "mail", "news"];
-// ──────────────────────────────────────────────────────────────────
 
 export type WorldFleetPageId = "war" | "quest" | "done" | "rout" | "mail" | "news" | "mem";
 
@@ -85,7 +81,6 @@ export function WorldFleetWindow({ page, snapshot, questData, deps, locale, mail
           : page === "mail" ? <WorldMailPage {...mail} {...shared} questData={questData} />
             : page === "news" ? <WorldGazettePage {...news} snapshot={snapshot} locale={locale} questData={questData} onClose={onClose} />
               : <WorldMemoryPage {...mem} snapshot={snapshot} deps={deps} locale={locale} initialMode={compare ? "compare" : undefined} initialSharedTheaterId={compare?.theaterId} deepLinkNonce={compare?.nonce} />;
-  if (STANDALONE.includes(page)) return body;
 
   const extras: Partial<Record<WorldFleetPageId, Pick<KitWindowSection<WorldFleetPageId>, "count" | "attention" | "dot">>> = {
     war: { count: snapshot.villages.length },
@@ -102,7 +97,7 @@ export function WorldFleetWindow({ page, snapshot, questData, deps, locale, mail
       onSelect={onSelect}
       onClose={onClose}
       closeLabel={t("theWorld.fleet2.close")}
-      escape={page === "war" ? "close" : "blur-editable"}
+      escape={page === "war" || page === "news" ? "close" : page === "rout" || page === "mem" ? "blur-controls" : "blur-editable"}
       testId="world-fleet-window"
     >
       {body}

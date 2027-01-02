@@ -6,7 +6,6 @@ import { bathSaltsActivity } from "./bath-salts/index.js";
 import { animalFriends } from "./village/friends.js";
 import { villageDecor } from "./village/decor.js";
 import { villageRelay } from "./village/relay.js";
-import "./village/fair.css";
 import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { canyonGlideActivity } from "./canyon-glide/index.js";

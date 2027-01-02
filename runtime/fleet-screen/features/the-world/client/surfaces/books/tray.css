@@ -1,0 +1,55 @@
+/* 마을 꾸미기, 동물 친구, 이어달리기: 땅을 가리지 않게 아래에 낮게 선다. */
+.twk-books2-field {
+  position: absolute;
+  inset: 0 0 0 var(--world-sidebar-inset, 0px);
+  z-index: 22;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  pointer-events: auto;
+}
+.twk.twk-books2-field > .twk-books2-ground { position: absolute; inset: 0; cursor: copy; }
+.twk.twk-books2-field > .twk-books2-ground:focus-visible { box-shadow: none; }
+
+/* 막대가 아래 가운데를 쓰는 동안 채팅과 작은 지도는 자리를 비킨다. */
+.the-world-root:not(.is-chat-active):has(.twk-books2-tray, .twk-books2-relay) .the-world-chat-shell,
+.the-world-root:has(.twk-books2-tray) .twk-hud-corner { visibility: hidden; }
+
+.twk-books2-tray { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 12px; max-width: 100%; padding: 10px; word-break: keep-all; animation: twk-in var(--twk-open); }
+.twk-books2-tray-side { display: grid; gap: 4px; align-content: center; max-width: 168px; padding-left: 6px; }
+.twk-books2-tray-side .twk-select-wrap { max-width: 120px; }
+.twk-books2-tray-items { display: flex; gap: 8px; min-width: 0; }
+.twk .twk-books2-tray-item { display: flex; flex: 0 1 auto; flex-direction: column; justify-content: center; width: 108px; min-width: 0; min-height: 80px; padding: 8px 10px; border-radius: var(--twk-r2); background: var(--twk-wash); transition: background var(--twk-go); }
+.twk .twk-books2-tray-item:hover { background: var(--twk-wash2); }
+.twk .twk-books2-tray-item[aria-pressed="true"] { background: var(--twk-hl); box-shadow: inset 0 0 0 1.5px var(--twk-star2); }
+.twk-books2-tray-item > [data-short] { color: var(--twk-err); }
+.twk-books2-tray-acts { display: grid; grid-template-columns: auto auto; gap: 4px; }
+.twk-books2-tray-acts.is-column { grid-template-columns: auto; }
+.twk-books2-tray-top { display: flex; flex: none; width: 0; min-width: 100%; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+.twk-books2-tray-top > form { display: flex; gap: 6px; width: 280px; }
+.twk-books2-taken { display: flex; flex: 0 1 auto; align-content: center; width: 456px; flex-wrap: wrap; gap: 4px; max-height: 80px; }
+.twk-books2-hearts { color: oklch(var(--twk-tone-l) var(--twk-tone-c) 10); font-size: var(--t-lg); line-height: 1.3; letter-spacing: 1px; }
+
+/* 이어달리기 */
+.twk-books2-relay { display: grid; gap: 10px; width: min(100%, 420px); padding: 12px 16px 16px; }
+.twk-books2-relay > header { margin-right: -8px; }
+.twk-books2-relay > .twk-fx > .twk-btn:not(.is-icon) { flex: 1; }
+.twk-books2-lane { --twk-prog: oklch(var(--twk-tone-l) var(--twk-tone-c) 235); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; }
+.twk-books2-lane + .twk-books2-lane { --twk-prog: oklch(var(--twk-tone-l) var(--twk-tone-c) 20); }
+.twk-books2-lane > .twk-prog { grid-column: 1 / -1; height: 6px; }
+.twk-books2-lane .is-running { color: var(--twk-prog); font-weight: var(--weight-bold); }
+
+@container world-stage (max-width: 1180px) {
+  /* 안내, 고를 것, 나머지의 세 줄로 접는다. */
+  .twk-books2-tray:has(> .twk-books2-tray-side) { gap: 8px 12px; }
+  .twk-books2-tray-side { display: contents; }
+  .twk-books2-tray-side > p { flex: none; order: -1; width: 0; min-width: 100%; text-align: center; }
+  .twk-books2-tray-side ~ :is(.twk-books2-tray-items, .twk-books2-taken) { flex: none; order: -1; justify-content: center; width: 0; min-width: 100%; }
+  .twk .twk-books2-tray-side ~ .twk-books2-tray-items > .twk-books2-tray-item { min-height: 72px; }
+  .twk-books2-tray-side ~ .twk-books2-tray-acts { display: flex; }
+}
+
+@container world-stage (max-width: 900px) {
+  .twk-books2-tray.is-friends > .twk-books2-tray-items { flex: 1 1 320px; }
+}

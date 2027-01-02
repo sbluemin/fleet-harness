@@ -43,6 +43,7 @@
 
 .twk-acts-keys { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--twk-ink2); }
 .twk-acts-keys > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.twk-acts-keys > span > span { display: inline-flex; gap: 4px; }
 .twk-acts-card .twk-acts-keys { padding: 8px 6px; }
 
 /* 결과의 수치 */
@@ -83,6 +84,13 @@
 
 /* ── 앉아서 할 일(모닥불) ── */
 .twk-acts-seat { height: auto; max-width: 100%; flex-wrap: wrap; justify-content: center; border-radius: var(--twk-r3); pointer-events: auto; }
+
+/* 쉬는 동안의 집중 시간은 카드 왼쪽에 서고, 좁은 화면에서는 카드 위로 비킨다. */
+.twk-acts-card ~ .the-world-seat-dock { right: 384px; left: auto; max-width: calc(100% - var(--world-sidebar-inset, 0px) - 396px); transform: none; animation: none; }
+
+@container world-stage (max-width: 900px) {
+  .twk-acts-card ~ .the-world-seat-dock { top: 64px; right: 12px; bottom: auto; max-width: 360px; }
+}
 
 .the-world-root:is(.is-photo-mode, .is-cinema-mode) :is(.twk-acts-card, .twk-acts-ride, .twk-acts-seat, .twk-acts-run) { opacity: 0; pointer-events: none; }
 

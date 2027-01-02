@@ -1,0 +1,59 @@
+/* 꾸미기: 오른쪽 서랍. 카메라는 이 서랍의 왼쪽 끝을 재서 남은 자리 가운데에 몽글을 세운다. */
+.twk-books2-fit {
+  position: absolute;
+  /* 창 조작 버튼이 오른쪽 위에 있는 데스크톱에서는 그 아래에서 시작한다. */
+  top: max(12px, min(44px, var(--titlebar-trailing-width, 0px)));
+  right: 12px;
+  bottom: 12px;
+  z-index: 12;
+  width: clamp(300px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.5), 368px);
+  pointer-events: auto;
+  animation: twk-in var(--twk-open);
+}
+
+/* 서랍이 위쪽 막대와 작은 지도 자리를 쓴다. 전시관도 같은 자리에 선다. */
+.the-world-root:has(.twk-books2-fit, .twk-books2-gallery) :is(.twk-hud-top, .twk-hud-corner) { visibility: hidden; }
+
+/* 입힐 대상 */
+.twk-books2-wearers { display: flex; flex: none; gap: 2px; padding: 2px 12px 8px; scrollbar-width: none; }
+.twk-books2-wearers > .twk-cell { flex: none; width: 52px; }
+.twk-books2-wearers > .twk-cell > span:last-child { max-width: 100%; }
+
+.twk-books2-tints { display: flex; flex: none; gap: 8px; padding: 4px 16px 12px; }
+.twk .twk-books2-tints > button { width: 24px; height: 24px; border-radius: 50%; cursor: var(--tw-cursor-pointer, pointer); }
+.twk .twk-books2-tints > [aria-pressed="true"] { box-shadow: 0 0 0 2px var(--twk-solid), 0 0 0 4px var(--twk-star2); }
+
+.twk-books2-taste { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 16px 12px; word-break: keep-all; }
+.twk-books2-taste p { flex: 1; min-width: 0; font-size: var(--t-sm); }
+.twk-books2-taste p > .twk-sub + .twk-sub { display: block; }
+
+/* 자리 */
+.twk-seg.twk-books2-slots { display: flex; margin: 0 12px 8px; }
+.twk .twk-books2-slots .twk-btn { flex: 1 1 auto; padding: 0 4px; }
+
+/* 소품 */
+.twk-books2-closet { flex: 1; padding: 2px 12px 12px; }
+.twk-books2-closet > .twk-cells { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+.twk-books2-closet > h4 { margin: 0; }
+.twk-books2-closet .twk-cell { min-height: 92px; overflow-wrap: anywhere; word-break: keep-all; line-height: 1.35; }
+.twk-books2-closet h4 + .twk-cells > .twk-cell { min-height: 72px; justify-content: center; }
+.twk-books2-closet .the-world-prop-art { width: 56px; }
+.twk-books2-closet img.the-world-prop-art { object-fit: contain; filter: drop-shadow(0 3px 3px rgb(0 0 0 / 16%)); }
+.twk-books2-closet [data-locked] > img { opacity: 0.5; }
+
+.twk-books2-fit > .twk-foot { border-top: 1px solid var(--twk-line); }
+.twk-books2-fit > .twk-foot > [role="alert"] { color: var(--twk-err); font-size: var(--t-sm); }
+
+/* 선물을 받은 몽글의 말. 남은 자리 가운데에 선다. */
+.twk-books2-said {
+  position: absolute;
+  top: max(76px, 15%);
+  left: var(--world-outfit-center, 50%);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  transform: translateX(-50%);
+}
+.twk-books2-said:not(button) { pointer-events: none; }

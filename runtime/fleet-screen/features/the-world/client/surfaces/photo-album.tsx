@@ -5,8 +5,8 @@ import {
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { useFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { KitButton } from "./kit/world-kit.js";
 import { WorldIcon } from "./world-icons.js";
-import "./photo-album.css";
 
 const tasks = {
   harbor: ["해군기지 시계와 정문", "The clock and entrance of the naval base"],
@@ -103,58 +103,68 @@ export function usePhotoAlbum(active: boolean, en: boolean, onVisitGallery?: () 
     try { await action(); } catch { setMessage(error); } finally { setBusy(false); }
   }
   const selected = album?.exhibited;
-  const next = WORLD_PHOTO_MISSIONS.find(id => !album?.completed.includes(id));
   const label = en ? "Album" : "사진첩";
-  const hint = next ? tasks[next][en ? 1 : 0] : (en ? "All photo missions complete" : "사진 미션을 모두 마쳤어요");
+  const close = () => {
+    setVisible(false);
+    setDeleting(undefined);
+    setMessage("");
+  };
+  const photos = album?.photos ?? [];
   return {
-    busy, pending,
+    busy, pending, visible,
+    count: photos.length,
+    toggle: () => { close(); setVisible(!visible); },
     save: (data: string, place: string, missions: readonly WorldPhotoMission[]) =>
       run(async () => change({ kind: "save", jpeg: await printCopy(data), place: place.slice(0, 96), missions })),
-    panel: (
-      <div className="the-world-album" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-        <button className="the-world-photo-studio-btn" type="button" aria-expanded={visible}
-          onClick={() => { setVisible(!visible); setDeleting(undefined); setMessage(""); }}>
-          <WorldIcon name="camera" size={16} tone="amber" />
-          <strong>{label} · {album?.photos.length ?? 0}/{WORLD_ALBUM_LIMIT}</strong>
-          <span>{visible ? (en ? "Close" : "닫기") : hint}</span>
-        </button>
-        {message && <div role="status">{message}</div>}
-        {visible && <section aria-label={label}>
-          <header>{en ? "Photo missions" : "사진 미션"} · {album?.completed.length ?? 0}/3</header>
-          {WORLD_PHOTO_MISSIONS.map(id =>
-            <div key={id}>{album?.completed.includes(id) ? "✓" : "○"} {tasks[id][en ? 1 : 0]}</div>)}
-          {selected && onVisitGallery && <button disabled={busy} onClick={onVisitGallery}>
-            {en ? "Visit the gallery" : "전시관으로 이동"} →</button>}
-          {pending && <div className="album-pending">
+    // 닫혀 있을 때는 담지 못한 까닭만 알린다. 잘 담긴 것은 찍은 사진이 대신 말한다.
+    panel: !visible ? (message === error && <p className="twk twk-pop twk-books2-album-note" role="status">{message}</p>) : (
+      <section className="twk twk-pop twk-in twk-books2-album" aria-label={label} onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+        <header className="twk-head">
+          <h3>{label}</h3>
+          <span className="twk-dim twk-sp">{photos.length}/{WORLD_ALBUM_LIMIT}</span>
+          <KitButton icon="close" label={en ? "Close" : "닫기"} onClick={close} />
+        </header>
+        <div className="twk-scroll">
+          {message && <p role="status">{message}</p>}
+          <ul aria-label={en ? "Photo missions" : "사진 숙제"}>
+            <li><b>{en ? "Photo missions" : "사진 숙제"}</b> {album?.completed.length ?? 0}/{WORLD_PHOTO_MISSIONS.length}</li>
+            {WORLD_PHOTO_MISSIONS.map(id => {
+              const done = album?.completed.includes(id) ?? false;
+              return <li key={id} data-done={done || undefined}><i aria-hidden="true"><WorldIcon name="check" size={12} /></i>{tasks[id][en ? 1 : 0]}</li>;
+            })}
+          </ul>
+          {pending && <div className="twk-books2-album-new">
             <img src={pending.jpeg} alt={en ? "New photo" : "새 사진"} />
-            <button disabled={busy || album?.photos.length === WORLD_ALBUM_LIMIT} onClick={() => void run(() => change(pending))}>
-              {en ? "Keep new photo" : "새 사진 보관"}</button>
-            <button onClick={() => { setPending(undefined); setMessage(""); }}>{en ? "Skip" : "건너뛰기"}</button>
+            <KitButton size="sm" tone="pri" disabled={busy || photos.length === WORLD_ALBUM_LIMIT} onClick={() => void run(() => change(pending))}>
+              {en ? "Keep new photo" : "새 사진 보관"}</KitButton>
+            <KitButton size="sm" onClick={() => { setPending(undefined); setMessage(""); }}>{en ? "Skip" : "건너뛰기"}</KitButton>
           </div>}
-          {album?.photos.length === 0 && <p>{en ? "Take a photo to start your album." : "촬영을 누르면 여기에 사진이 쌓여요."}</p>}
-          <div className="album-prints">
-            {server && album?.photos.map((p, i) => {
+          {album && !photos.length && <p className="twk-sub">{en ? "No photos yet. Press the round button to take one." : "아직 찍은 사진이 없어요. 둥근 버튼을 눌러 보세요."}</p>}
+          <div className="twk-books2-prints">
+            {server && photos.map((p, i) => {
               const title = p.place || (en ? "The World" : "더 월드");
               const hung = selected === p.id;
               return <figure key={p.id}>
                 <Print id={p.id} server={server} label={title} />
-                <figcaption>{title} · {new Date(p.at).toLocaleDateString(en ? "en" : "ko")}</figcaption>
+                <figcaption className="twk-sub"><span>{title}</span> <span>{new Date(p.at).toLocaleDateString(en ? "en" : "ko", { month: "short", day: "numeric" })}</span></figcaption>
                 <div>
                   {deleting === p.id
-                    ? <><button data-person-only disabled={busy} onClick={() => void run(() => change({ kind: "remove", id: p.id }))}>
-                      {en ? "Delete permanently" : "영구 삭제"}</button>
-                      <button onClick={() => setDeleting(undefined)}>{en ? "Cancel" : "취소"}</button></>
-                    : <><button disabled={busy} aria-pressed={hung}
+                    ? <><KitButton size="sm" tone="bad" data-person-only disabled={busy} onClick={() => void run(() => change({ kind: "remove", id: p.id }))}>
+                      {en ? "Delete for good" : "영구 삭제"}</KitButton>
+                      <KitButton size="sm" onClick={() => setDeleting(undefined)}>{en ? "Cancel" : "취소"}</KitButton></>
+                    : <><KitButton size="sm" tone="soft" disabled={busy} aria-pressed={hung}
                         onClick={() => void run(() => change({ kind: "hang", id: hung ? null : p.id }))}>
-                        {hung ? (en ? "Take down" : "벽에서 내리기") : (en ? "Exhibit" : "전시관에 걸기")}</button>
-                      <button disabled={busy} aria-label={en ? `Delete photo ${i + 1}` : `사진 ${i + 1} 지우기`}
-                        onClick={() => setDeleting(p.id)}>{en ? "Delete" : "지우기"}</button></>}
+                        {hung ? (en ? "Take down" : "벽에서 내리기") : (en ? "Exhibit" : "전시관에 걸기")}</KitButton>
+                      <KitButton size="sm" disabled={busy} aria-label={en ? `Delete photo ${i + 1}` : `사진 ${i + 1} 지우기`}
+                        onClick={() => setDeleting(p.id)}>{en ? "Delete" : "지우기"}</KitButton></>}
                 </div>
               </figure>;
             })}
           </div>
-        </section>}
-      </div>
+          {selected && onVisitGallery && <KitButton tone="soft" disabled={busy} onClick={onVisitGallery}>
+            {en ? "Visit the gallery" : "전시관으로 가기"}</KitButton>}
+        </div>
+      </section>
     ),
   };
 }

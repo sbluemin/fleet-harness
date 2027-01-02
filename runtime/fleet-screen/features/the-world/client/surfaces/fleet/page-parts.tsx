@@ -1,5 +1,5 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { MongleAvatar } from "../../../../character/portrait/mongle-avatar.js";
@@ -8,7 +8,7 @@ import { playDistrictHover } from "../../engine/world-audio.js";
 import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../../world-store.js";
 import { KitButton, KitField } from "../kit/world-kit.js";
 import { WorldIcon, type WorldIconName } from "../world-icons.js";
-import "./fleet.css";
+import "./fleet-pages.css";
 
 /** 콘솔로 넘어갔다 돌아왔는데 그 줄이 사라졌으면 창의 닫기 버튼이 초점을 받는다. */
 export const FLEET_RETURN_SELECTOR = ".twk-window .twk-title > button:last-child";
@@ -23,45 +23,41 @@ export function matchesSearch(fields: readonly (string | number | null | undefin
   return tokens.every((token) => hay.includes(token));
 }
 
-/** 줄 앞의 얼굴. 목록에 여럿 서므로 `still`이면 쉬는 얼굴로 멈춰 선다. */
-export const FleetFace = memo(function FleetFace({ actor, tone, size, still = false }: {
-  readonly actor: WorldActorSpec | null | undefined;
-  readonly tone: WorldActorSpec["tone"];
-  readonly size: number;
-  readonly still?: boolean | undefined;
-}) {
+/** 줄마다 서는 사령관 얼굴. 떠난 사령관은 같은 크기의 빈 자리로 줄을 맞춘다. */
+export function PageFace({ actor, size = 28 }: { readonly actor: WorldActorSpec | null | undefined; readonly size?: number | undefined }) {
   const weatherMode = useWorldWeatherMode();
+  if (!actor) {
+    return <span className="twk-page-face-gone" style={{ width: size, height: size }} aria-hidden="true"><WorldIcon name="commodore" size={Math.round(size * 0.6)} /></span>;
+  }
   return (
-    <span className="twk-fleet-face" style={{ width: size, height: size }}>
-      {actor ? (
-        <MongleAvatar
-          base={actor.baseId}
-          tone={actor.tone}
-          role={actor.role}
-          state={still ? "idle" : actor.state}
-          activity={still ? null : actor.activity}
-          hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
-          size={size}
-          label={actor.name}
-          decorative
-          placement={still ? "transcript" : "live"}
-        />
-      ) : <span className="the-world-tone-dot" data-tone={tone} aria-hidden="true" />}
-    </span>
+    <MongleAvatar
+      base={actor.baseId}
+      tone={actor.tone}
+      role={actor.role}
+      state={actor.state}
+      activity={actor.activity}
+      hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
+      size={size}
+      label={actor.name}
+      placement="transcript"
+      decorative
+    />
   );
-});
+}
 
-/** 창 머리의 찾기 칸. 쓴 것이 있으면 Esc는 창을 닫기 전에 먼저 지운다. */
-export function FleetSearch({ value, onChange, label, clearLabel, count, testId }: {
+/** 제목 줄의 찾기 칸. 글이 있을 때 Esc는 창을 닫지 않고 글부터 지운다. */
+export function PageSearch({ value, onChange, label, clearLabel, count, testId }: {
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly label: string;
   readonly clearLabel: string;
-  /** 찾은 수. 쓴 것이 있을 때만 보인다. */
-  readonly count: number;
+  /** 찾은 수. 글이 있을 때만 보인다. */
+  readonly count?: number | undefined;
   readonly testId: string;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const change = useRef(onChange);
+  change.current = onChange;
   const filled = value.length > 0;
   useEffect(() => {
     if (!filled) return;
@@ -70,23 +66,30 @@ export function FleetSearch({ value, onChange, label, clearLabel, count, testId 
       if (event.key !== "Escape" || event.target !== inputRef.current || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      onChange("");
+      change.current("");
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [filled, onChange]);
+  }, [filled]);
   return (
-    <div className={`twk-field-wrap twk-fleet-search${filled ? " is-filled" : ""}`}>
+    <span className="twk-page-search">
       <KitField ref={inputRef} role="searchbox" value={value} onChange={onChange} label={label} data-testid={testId} onKeyDown={(event) => event.stopPropagation()} />
-      <span className="twk-dim" role="status">{value.trim() ? count : null}</span>
+      {count === undefined ? null : <span className="twk-dim" role="status">{value.trim() ? count : null}</span>}
       {filled ? (
-        <KitButton icon="close" iconSize={12} size="sm" label={clearLabel} data-testid={`${testId}-clear`} onClick={() => { onChange(""); inputRef.current?.focus(); }} />
+        <button type="button" className="twk-page-search-clear" data-testid={`${testId}-clear`} aria-label={clearLabel} onClick={() => { onChange(""); inputRef.current?.focus(); }}>
+          <WorldIcon name="close" size={14} />
+        </button>
       ) : null}
-    </div>
+    </span>
   );
 }
 
-export interface FleetMenuItem {
+/** 보여 줄 것이 없을 때의 한 줄. */
+export function PageEmpty({ children, action, testId }: { readonly children: ReactNode; readonly action?: ReactNode; readonly testId?: string | undefined }) {
+  return <div className="twk-page-empty" data-testid={testId}><p>{children}</p>{action}</div>;
+}
+
+export interface PageMenuItem {
   readonly id: string;
   readonly label: string;
   readonly ariaLabel?: string | undefined;
@@ -99,17 +102,17 @@ export interface FleetMenuItem {
   readonly onSelect: () => void;
 }
 
-export interface FleetMenuGroup {
+export interface PageMenuGroup {
   readonly id: string;
   readonly label?: string | undefined;
-  readonly items: readonly FleetMenuItem[];
+  readonly items: readonly PageMenuItem[];
 }
 
 /** 줄의 「더 보기」와 머리의 「거르기」. 창 안에서 뜨고 창 밖으로 나가지 않는다. */
-export function FleetMenu({ label, icon, groups, on = false, size = "md", testId }: {
+export function PageMenu({ label, icon, groups, on = false, size = "md", testId }: {
   readonly label: string;
   readonly icon: WorldIconName;
-  readonly groups: readonly FleetMenuGroup[];
+  readonly groups: readonly PageMenuGroup[];
   /** 기본과 다르게 고른 것이 있다. */
   readonly on?: boolean | undefined;
   readonly size?: "sm" | "md" | undefined;
@@ -179,7 +182,7 @@ export function FleetMenu({ label, icon, groups, on = false, size = "md", testId
         }}
       />
       {host ? createPortal(
-        <div ref={menuRef} className="twk-pop twk-scroll twk-fleet-menu" role="menu" aria-label={label} onKeyDown={move} onPointerDown={(event) => event.stopPropagation()}>
+        <div ref={menuRef} className="twk-pop twk-scroll twk-page-menu" role="menu" aria-label={label} onKeyDown={move} onPointerDown={(event) => event.stopPropagation()}>
           {groups.map((group) => (
             <div key={group.id} role="group" aria-label={group.label}>
               {group.label ? <div className="twk-cap" aria-hidden="true">{group.label}</div> : null}
@@ -198,7 +201,7 @@ export function FleetMenu({ label, icon, groups, on = false, size = "md", testId
                   {item.icon ? <WorldIcon name={item.icon} size={16} /> : null}
                   <span className="twk-main twk-one">{item.label}</span>
                   {item.count !== undefined ? <span className="twk-dim">{item.count}</span> : null}
-                  {item.checked !== undefined ? <span className="twk-fleet-check">{item.checked ? <WorldIcon name="check" size={14} /> : null}</span> : null}
+                  {item.checked !== undefined ? <span className="twk-page-check">{item.checked ? <WorldIcon name="check" size={14} /> : null}</span> : null}
                 </button>
               ))}
             </div>
@@ -207,20 +210,5 @@ export function FleetMenu({ label, icon, groups, on = false, size = "md", testId
         host,
       ) : null}
     </>
-  );
-}
-
-/** 빈 목록. 상자 없이 한 문장과, 있으면 되돌리는 버튼 하나. */
-export function FleetEmpty({ children, action, onAction, testId }: {
-  readonly children: string;
-  readonly action?: string | undefined;
-  readonly onAction?: (() => void) | undefined;
-  readonly testId?: string | undefined;
-}) {
-  return (
-    <div className="twk-fleet-empty" role="status" data-testid={testId}>
-      <p>{children}</p>
-      {action && onAction ? <KitButton tone="soft" size="sm" data-testid={testId ? `${testId}-reset` : undefined} onClick={onAction}>{action}</KitButton> : null}
-    </div>
   );
 }

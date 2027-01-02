@@ -2,26 +2,33 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
   WORLD_BASIC_PROPS, WORLD_PROP_SLOTS, requiredWorldStamps, type WorldBasicProp, type WorldOutfitSlots,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { WorldActorSpec, WorldAdmiralHat } from "../../shared/world-types.js";
 import { isRestingWorldMonggle, pickActivityText } from "../activities/activity-contract.js";
 import { playDistrictSelect, playStampUnlock } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
-import type { PropTarget, WorldProp } from "../props/contract.js";
+import type { PropSlot, PropTarget, WorldProp } from "../props/contract.js";
 import { getWorldProp, WORLD_PROPS, WORLD_PROP_SETS } from "../props/index.js";
 import { matchOutfitTaste, outfitTaste } from "../props/outfit-tastes.js";
 import { randomOutfit, sameOutfit, setOutfit, wornSlots } from "../props/outfits.js";
-import { equipWorldOutfit, equipWorldProp, subscribeWorldPropUnlocks, useWorldStore } from "../world-store.js";
-import { WorldIcon } from "./world-icons.js";
+import {
+  equipWorldOutfit, equipWorldProp, subscribeWorldPropUnlocks, useCommodoreEffectiveHat, useCommodoreOutfit, useWorldStore,
+} from "../world-store.js";
+import { revealSelection, rollSideways, type CollectionPage } from "./books/collection-parts.js";
+import { KitButton, KitSeg } from "./kit/world-kit.js";
 import { WorldPanelSelect } from "./world-panel-controls.js";
 import { PropArt } from "./world-prop-art.js";
-import type { CollectionPage } from "./world-collection.js";
 
 export interface OutfitActions {
   actors: readonly WorldActorSpec[];
   target: PropTarget;
   onTarget: (target: PropTarget) => void;
+  /** 보고 있는 자리. 새 소품을 입으면 그 자리가 열린다. */
+  slot: PropSlot;
+  onSlot: (slot: PropSlot) => void;
   onBook: (page: CollectionPage, propId?: string) => void;
   onPreview: (prop: WorldProp | WorldBasicProp, recipient?: WorldActorSpec) => void;
 }
@@ -38,30 +45,14 @@ type OutfitProps = OutfitActions & Localized & {
   onGiftHat: ((id: string, hat: WorldAdmiralHat | null, name: string) => void) | undefined;
 };
 
-type WearerChoice = { value: PropTarget; label: string };
-type WearerProps = Pick<OutfitActions, "target" | "onTarget"> & {
-  label: string;
-  options: readonly WearerChoice[];
-  disabled: boolean;
-};
+function CommodoreFace({ actor }: { actor: WorldActorSpec }) {
+  const hat = useCommodoreEffectiveHat(actor.commodoreId);
+  const outfit = useCommodoreOutfit(actor.commodoreId);
+  return <MongleAvatar base={actor.baseId} tone={actor.tone} role="commodore" state="idle" hat={hat} outfit={outfit} size={30}
+    label={actor.name} hideBadge placement="transcript" decorative />;
+}
 
-// The select scrolls to the active option when its list changes. Actor activity can
-// change while the player is browsing, without changing any of the visible choices.
-const WearerSelect = memo(function WearerSelect({ target, label, options, disabled, onTarget }: WearerProps) {
-  const icon = target === "admiral" ? "sparkle" : target.startsWith("commodore:") ? "commodore" : "commander";
-  return (
-    <WorldPanelSelect kind="outfit" ariaLabel={label} options={options}
-      icon={<WorldIcon name={icon} size={16} tone="amber" />}
-      value={target} disabled={disabled} onChange={value => {
-        const choice = options.find(option => option.value === value);
-        if (choice) onTarget(choice.value);
-      }} />
-  );
-}, (a, b) => a.target === b.target && a.label === b.label && a.disabled === b.disabled
-  && a.onTarget === b.onTarget && a.options.length === b.options.length
-  && a.options.every(({ value, label }, i) => value === b.options[i]?.value && label === b.options[i]?.label));
-
-export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPreview, onGiftHat, onLocked, children }: OutfitProps) {
+export function WorldOutfit({ actors, locale, target, onTarget, slot, onSlot, onBook, onPreview, onGiftHat, onLocked, children }: OutfitProps) {
   const t = getWorldT(locale);
   const { wardrobe, collection, admiralStyle, commodoreGifts, unlockedStamps, wardrobeRead } = useWorldStore();
   const [pending, setPending] = useState(false);
@@ -71,23 +62,15 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
     setFailed(false);
     onTarget(next);
   }, [onTarget]);
-  const options = useMemo(() => {
+  const commodores = useMemo(() => {
     const owners = new Set(actors.filter(actor => actor.role === "commander").map(actor => actor.commodoreId));
-    const choices: WearerChoice[] = [
-      { value: "admiral", label: t("theWorld.collection.admiral") },
-    ];
-    for (const actor of actors) {
-      const { name, commodoreId } = actor;
-      if (actor.role !== "commodore" || !commodoreId) continue;
-      choices.push({ value: `commodore:${commodoreId}`, label: t("theWorld.collection.commodore", { name }) });
-      if (owners.has(commodoreId)) {
-        choices.push({ value: `commanders:${commodoreId}`, label: t("theWorld.collection.commanders", { name }) });
-      }
-    }
-    return choices;
-  }, [actors, t]);
-  const recipient = options.find(o => o.value === target);
-  const actor = actors.find(a => a.role === "commodore" && target === `commodore:${a.commodoreId}`);
+    return actors.flatMap(actor => actor.role === "commodore" && actor.commodoreId
+      ? [{ actor, id: actor.commodoreId, commanders: owners.has(actor.commodoreId) }] : []);
+  }, [actors]);
+  const wearer = commodores.find(({ id }) => target === `commodore:${id}` || target === `commanders:${id}`);
+  const toCommanders = target.startsWith("commanders:");
+  const available = target === "admiral" || (!!wearer && (!toCommanders || wearer.commanders));
+  const actor = toCommanders ? undefined : wearer?.actor;
   const commodoreId = actor?.commodoreId;
   const taste = collection && actor && commodoreId ? outfitTaste(actor.baseId, commodoreId) : null;
   const known = new Set<string>();
@@ -101,7 +84,6 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
     }
   }
   const waiting = actor && commodoreId && collection?.reactions[commodoreId] && !isRestingWorldMonggle(actor);
-  const available = !!recipient;
   useEffect(() => {
     if (!available) onTarget("admiral");
   }, [available, onTarget]);
@@ -120,7 +102,7 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
   }).sort((a, b) => Number(a.disabled) - Number(b.disabled)), [owned, locale]);
   const selected = sets.find(set => !set.disabled && sameOutfit(worn, set.slots));
   const previous = last?.target === target && sameOutfit(worn, last.after) ? last.before : undefined;
-  const disabled = pending || !recipient || wardrobeRead === false;
+  const disabled = pending || !available || wardrobeRead === false;
 
   async function change(next: WorldOutfitSlots, action: WorldProp | WorldBasicProp | "undo" | "outfit") {
     if (disabled || sameOutfit(next, worn)) return;
@@ -159,98 +141,98 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
     void change(next, item);
   }
 
+  const nameOf = (item: WorldProp | WorldBasicProp) => "name" in item ? pickActivityText(item.name, locale)
+    : item.slot === "head" ? t(`theWorld.admiral.hat.${item.value}`)
+    : item.slot === "back" ? t(`theWorld.admiral.cape.${item.value}`)
+    : t(`theWorld.admiral.trail.${item.value}`);
+
   function choice(item: WorldProp | WorldBasicProp) {
     const basic = "value" in item ? item : null;
     const active = worn[item.slot] === item.id;
     const count = basic ? requiredWorldStamps(basic.value) : 0;
     const locked = !active && unlockedStamps.length < count;
-    const name = "name" in item ? pickActivityText(item.name, locale)
-      : item.slot === "head" ? t(`theWorld.admiral.hat.${item.value}`)
-      : item.slot === "back" ? t(`theWorld.admiral.cape.${item.value}`)
-      : t(`theWorld.admiral.trail.${item.value}`);
+    const name = nameOf(item);
     const action = locked ? t("theWorld.stamps.lockedHint", { count })
       : t(active ? "theWorld.collection.remove" : actor ? "theWorld.collection.gift" : "theWorld.collection.wear");
     return (
-      <button type="button" key={item.id} aria-pressed={active} data-locked={locked}
-        data-rarity={"rarity" in item ? item.rarity : undefined}
-        disabled={disabled}
+      <button type="button" key={item.id} className="twk-cell" aria-pressed={active} data-locked={locked || undefined} disabled={disabled}
         onClick={() => locked ? onLocked(count) : wear(item, active)}
-        title={`${name} · ${action}`} aria-label={`${name} · ${action}`}>
+        title={`${name}, ${action}`} aria-label={`${name}, ${action}`}>
         {"value" in item
           ? <img className="the-world-prop-art" src={basicArt[`../../../../assets/icons/basic-props/${item.id}.svg`]} alt="" />
-          : <PropArt prop={item} />}
+          : <PropArt prop={item} color={collection?.colors[item.id]} />}
         <span>{name}</span>
-        {active && <span aria-hidden="true" className="the-world-outfit-check" />}
-        {locked && <small aria-hidden="true"><WorldIcon name="trophy" size={11} />{unlockedStamps.length}/{count}</small>}
+        {locked && <small className="twk-sub" aria-hidden="true">{t("theWorld.books2.fitStamps", { have: unlockedStamps.length, need: count })}</small>}
       </button>
     );
   }
 
-  // 아직 얻지 못한 신화 소품은 그림자로 남겨 두고, 누르면 도감에서 얻는 방법을 보여 준다.
-  const dreams = WORLD_PROPS.filter(p => p.rarity === "mythic" && !owned.has(p.id));
+  // 아직 없는 소품은 그림자로 남겨 두고, 누르면 도감에서 얻는 방법을 보여 준다.
+  const missing = WORLD_PROPS.filter(p => p.slot === slot && !owned.has(p.id));
   function goal(prop: WorldProp) {
-    const name = pickActivityText(prop.name, locale);
-    const action = locale === "en" ? "See how to earn it" : "얻는 방법 보기";
+    const label = `${pickActivityText(prop.name, locale)}, ${t("theWorld.books2.fitHow")}`;
     return (
-      <button type="button" key={prop.id} data-rarity={prop.rarity} data-locked="true"
-        title={`${name} · ${action}`} aria-label={`${name} · ${action}`} onClick={() => onBook("catalog", prop.id)}>
+      <button type="button" key={prop.id} className="twk-cell" title={label} aria-label={label} onClick={() => onBook("catalog", prop.id)}>
         <PropArt prop={prop} hidden />
-        <span>{t("theWorld.collection.mythic")}</span>
-        <small aria-hidden="true"><WorldIcon name="trophy" size={11} /></small>
       </button>
     );
   }
 
+  const choices = items.filter(item => item.slot === slot);
+  const wearing = choices.find(item => worn[slot] === item.id);
   return (
-    <div className="the-world-outfit">
-      <div className="the-world-outfit-target">
-        <span>{t("theWorld.collection.wearer")}</span>
-        <WearerSelect label={t("theWorld.collection.wearer")} options={options} target={target}
-          disabled={pending} onTarget={changeTarget} />
+    <>
+      <div className="twk-scroll twk-books2-wearers" onWheel={rollSideways} role="group" aria-label={t("theWorld.collection.wearer")}>
+        <button type="button" className="twk-cell" aria-pressed={target === "admiral"} disabled={pending} onClick={() => changeTarget("admiral")}>
+          <AdmiralAvatar size={30} state="idle" label="" decorative /><span>{t("theWorld.collection.admiral")}</span>
+        </button>
+        {commodores.map(({ actor: row, id }) => (
+          <button type="button" key={id} ref={wearer?.id === id ? revealSelection : undefined} className="twk-cell" aria-pressed={wearer?.id === id} disabled={pending}
+            title={row.name} onClick={() => changeTarget(`commodore:${id}`)}>
+            <CommodoreFace actor={row} /><span className="twk-one">{row.name}</span>
+          </button>
+        ))}
       </div>
       {target === "admiral" && children}
-      {taste && (
-        <div className="the-world-outfit-taste">
-          <strong><WorldIcon name="sparkle" size={15} tone="amber" />{t("theWorld.collection.likes")}</strong>
-          <div>
-            {known.size ? [...known].map(label => <div key={label}>{label}</div>) : t("theWorld.collection.tryGifts")}
-          </div>
-          {waiting && <span className="the-world-outfit-wait"><WorldIcon name="clock" size={14} />{t("theWorld.collection.afterWork")}</span>}
+      {wearer && (wearer.commanders || taste) && (
+        <div className="twk-books2-taste">
+          {wearer.commanders && <KitSeg label={t("theWorld.collection.wearer")} value={toCommanders ? "commanders" : "commodore"}
+            options={[
+              { value: "commodore", label: t("theWorld.books2.fitCommodore") },
+              { value: "commanders", label: t("theWorld.books2.fitCommanders") },
+            ]}
+            onChange={kind => { if (!pending) changeTarget(`${kind}:${wearer.id}`); }} />}
+          {taste && <p>
+            <b>{t("theWorld.collection.likes")}</b>{" "}
+            <span className="twk-sub">{known.size ? [...known].join(", ") : t("theWorld.collection.tryGifts")}</span>
+            {waiting && <span className="twk-sub">{t("theWorld.collection.afterWork")}</span>}
+          </p>}
         </div>
       )}
-      <div className="the-world-outfit-actions">
+      <KitSeg className="twk-books2-slots" label={t("theWorld.hud.lookLabel")} value={slot} onChange={onSlot}
+        options={WORLD_PROP_SLOTS.map(value => ({ value, label: t(`theWorld.collection.${value}`) }))} />
+      <div className="twk-scroll twk-books2-closet" key={`${target}:${slot}`}>
+        {choices.length > 0 && <div className="twk-cells">{choices.map(choice)}</div>}
+        {missing.length > 0 && <>
+          <h4 className="twk-cap">{t("theWorld.books2.fitMissing")}</h4>
+          <div className="twk-cells">{missing.map(goal)}</div>
+        </>}
+      </div>
+      <footer className="twk-foot">
+        {failed ? <span role="alert" className="twk-sp twk-one">{t("theWorld.collection.failed")}</span>
+          : <span className="twk-sub twk-sp twk-one">{wearing ? t("theWorld.books2.fitWearing", { name: nameOf(wearing) }) : t("theWorld.books2.fitDrag")}</span>}
         <WorldPanelSelect kind="outfit" ariaLabel={t("theWorld.collection.set")} options={sets}
-          icon={<WorldIcon name="cape" size={16} tone="amber" />}
-          triggerLabel={selected?.label ?? t("theWorld.collection.set")} value={selected?.value ?? ""} disabled={disabled}
+          triggerLabel={t("theWorld.collection.set")} value={selected?.value ?? ""} disabled={disabled}
           onChange={id => {
             const set = sets.find(option => option.value === id);
             if (set && !set.disabled) void change(set.slots, "outfit");
           }} />
-        <button type="button" className="the-world-btn" disabled={disabled}
-          onClick={() => change(randomOutfit(items, unlockedStamps.length, worn), "outfit")}>
-          <WorldIcon name="shuffle" size={16} tone="teal" />{t("theWorld.collection.random")}
-        </button>
-        <button type="button" className="the-world-btn" disabled={disabled || !previous}
-          onClick={() => previous && change(previous, "undo")}>
-          <WorldIcon name="wheelBack" size={16} />{t("theWorld.collection.undo")}
-        </button>
-      </div>
-      {failed && <span role="alert">{t("theWorld.collection.failed")}</span>}
-      <div className="the-world-outfit-list" key={target}>
-        {WORLD_PROP_SLOTS.map(slot => {
-          const choices = items.filter(item => item.slot === slot);
-          const goals = dreams.filter(item => item.slot === slot);
-          return (
-            <section key={slot} aria-label={t(`theWorld.collection.${slot}`)}>
-              <strong>{t(`theWorld.collection.${slot}`)}</strong>
-              {choices.length || goals.length
-                ? <div className="the-world-outfit-grid">{choices.map(choice)}{goals.map(goal)}</div>
-                : <span>{t("theWorld.collection.empty")}</span>}
-            </section>
-          );
-        })}
-      </div>
-    </div>
+        <KitButton size="sm" icon="shuffle" label={t("theWorld.collection.random")} disabled={disabled}
+          onClick={() => change(randomOutfit(items, unlockedStamps.length, worn), "outfit")} />
+        <KitButton size="sm" icon="retry" label={t("theWorld.collection.undo")} disabled={disabled || !previous}
+          onClick={() => previous && change(previous, "undo")} />
+      </footer>
+    </>
   );
 }
 
@@ -278,24 +260,17 @@ export function WorldPropUnlock({ locale, onWear, reducedMotion, shownElsewhere 
   }, [item]);
   if (!item) return null;
   const reward = item.unlock.kind === "complete";
-  const set = WORLD_PROP_SETS.find(group => group.props.includes(item));
   return (
-    <div key={item.id} className="the-world-prop-pop" data-reduced-motion={reducedMotion} role="status"
+    <div key={item.id} className="twk twk-pop twk-books2-pop" data-reduced-motion={reducedMotion} role="status"
       onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
       <PropArt prop={item} />
-      <div>
-        <span>{t(reward ? "theWorld.collection.complete" : "theWorld.collection.found")}</span>
+      <span>
+        <span className="twk-sub">{t(reward ? "theWorld.collection.complete" : "theWorld.collection.found")}</span>
         <strong>{pickActivityText(item.name, locale)}</strong>
-        {set && <small>{pickActivityText(set.name, locale)}</small>}
-      </div>
-      <button type="button" className="the-world-prop-primary"
-        onClick={() => { setQueue(items => items.slice(1)); onWear(item); }}>
-        {t(reward ? "theWorld.collection.apply" : "theWorld.collection.try")}
-      </button>
-      <button type="button" className="the-world-prop-skip" onClick={() => setQueue(items => items.slice(1))}
-        aria-label={t(queue.length > 1 ? "theWorld.collection.next" : "theWorld.collection.close")}>
-        <WorldIcon name={queue.length > 1 ? "chevronDown" : "close"} size={14} />
-      </button>
+      </span>
+      <KitButton tone="pri" onClick={() => { setQueue(items => items.slice(1)); onWear(item); }}>{t("theWorld.books2.tryOn")}</KitButton>
+      <KitButton icon={queue.length > 1 ? "chevronRight" : "close"} label={t(queue.length > 1 ? "theWorld.collection.next" : "theWorld.collection.close")}
+        onClick={() => setQueue(items => items.slice(1))} />
     </div>
   );
 }
