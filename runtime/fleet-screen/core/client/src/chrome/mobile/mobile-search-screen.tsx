@@ -17,14 +17,13 @@ import { MachineChip } from "../components/machine-chip.js";
 import { ArchiveRows, useArchiveRestore, useFleetArchive } from "./mobile-archive-screen.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
-import { openMobileHomeCommodore } from "./mobile-consoles.js";
 import { ConversationAvatar, ConversationRow, conversationStateWord, useFleetConversations } from "./mobile-conversation-row.js";
 import { useFleetClusterIndexes, useFleetCommodores } from "./mobile-fleet.js";
 import { MobileIcon } from "./mobile-icons.js";
 import {
-  consumeMobileReturnDestination,
   getMobileDestination,
   setMobileDestination,
+  setMobileListTheater,
   setMobileReturnDestination,
 } from "./mobile-store.js";
 import "./mobile-tools-search.css";
@@ -32,6 +31,10 @@ import "./mobile-tools-search.css";
 type SearchKind = "all" | "commodore" | "conversation" | "archived";
 const KINDS: readonly SearchKind[] = ["all", "commodore", "conversation", "archived"];
 const RECENT_LIMIT = 8;
+
+/** 검색에서 항목을 열었다 ‹로 돌아올 때 검색어와 갈래를 이어 가고, 검색을 닫을 때 비운다. */
+let savedSearchState: { query: string; kind: SearchKind } = { query: "", kind: "all" };
+let savedArchiveSearchQuery = "";
 
 interface RecentCardItem {
   readonly server: ServerStore;
@@ -73,8 +76,10 @@ function ConversationSearch({
 }) {
   const t = useT();
   const taskforceLabel = taskforceT(useConsoleLocale())("taskforce.title");
-  const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<SearchKind>("all");
+  const [query, setQueryState] = useState(() => savedSearchState.query);
+  const [kind, setKindState] = useState<SearchKind>(() => savedSearchState.kind);
+  const setQuery = (next: string) => { savedSearchState = { ...savedSearchState, query: next }; setQueryState(next); };
+  const setKind = (next: SearchKind) => { savedSearchState = { ...savedSearchState, kind: next }; setKindState(next); };
   const inputRef = useRef<HTMLInputElement>(null);
   const commodores = useFleetCommodores();
   const taskforces = useFleetTaskforces();
@@ -84,9 +89,8 @@ function ConversationSearch({
   const { busy, restored, restore } = useArchiveRestore();
 
   const handleClose = () => {
-    const returnTo = consumeMobileReturnDestination();
-    if (returnTo) setMobileDestination(returnTo);
-    else onBack();
+    savedSearchState = { query: "", kind: "all" };
+    onBack();
   };
   const closeRef = useRef(handleClose);
   closeRef.current = handleClose;
@@ -97,9 +101,6 @@ function ConversationSearch({
     ? { variant: "centered", title: t("mobile.home.search"), leading: "menu", round: true }
     : { variant: "centered", title: "", leading: "back", onBack: handleClose, hidden: true });
   useEffect(() => (embedded ? undefined : pushBackLayer(() => closeRef.current())), [embedded]);
-  useEffect(() => () => {
-    if (!embedded && getMobileDestination().kind !== "search") setMobileReturnDestination(null);
-  }, [embedded]);
 
   const fallbackCommodore = t("sidebar.commodore.fallback");
   const commodoreNameById = useMemo(
@@ -107,8 +108,20 @@ function ConversationSearch({
     [commodores, fallbackCommodore],
   );
 
+  const rememberReturn = () => {
+    if (!embedded) setMobileReturnDestination(getMobileDestination());
+  };
+
+  const openCommodoreFromSearch = (commodore: (typeof commodores)[number]["item"]) => {
+    rememberReturn();
+    selectMobileCommodore(commodore.commodoreId);
+    const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
+    setMobileListTheater(home ? { commodoreId: commodore.commodoreId, theaterId: home } : null);
+    setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
+  };
+
   const openConversation = (objectiveId: string) => {
-    setMobileReturnDestination(null);
+    rememberReturn();
     setMobileDestination({ kind: "home" });
     focusObjective(objectiveId);
   };
@@ -190,7 +203,7 @@ function ConversationSearch({
         meta: t("mobile.search.label.commodore"),
         timestamp: commodore.last?.at ?? 0,
         avatar: <KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={34} label="" decorative />,
-        run: () => openMobileHomeCommodore(commodore),
+        run: () => openCommodoreFromSearch(commodore),
       })),
     ];
     return items.sort((left, right) => right.timestamp - left.timestamp).slice(0, RECENT_LIMIT);
@@ -206,7 +219,7 @@ function ConversationSearch({
         type="button"
         data-press="r1"
         className="mobile-conv-row"
-        onClick={() => openMobileHomeCommodore(commodore)}
+        onClick={() => openCommodoreFromSearch(commodore)}
       >
         <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={52} label="" decorative /></span>
         <span className="mobile-conv-row-copy">
@@ -262,7 +275,7 @@ function ConversationSearch({
                 type="button"
                 data-press="r1"
                 className="mobile-conv-row"
-                onClick={() => { setMobileReturnDestination(null); openTaskforce(tf.id); }}
+                onClick={() => { rememberReturn(); openTaskforce(tf.id); }}
               >
                 <span className="mobile-conv-row-av"><TaskforceStack members={tf.members} /></span>
                 <span className="mobile-conv-row-copy">
@@ -316,7 +329,7 @@ function ConversationSearch({
                   data-press="r1"
                   className="mobile-conv-row"
                   onClick={() => {
-                    setMobileReturnDestination(null);
+                    rememberReturn();
                     if (cluster.commodoreId) selectMobileCommodore(cluster.commodoreId);
                     cluster.open?.();
                   }}
@@ -392,12 +405,17 @@ function ArchiveSearch({
   readonly onBack: () => void;
 }) {
   const t = useT();
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState(() => savedArchiveSearchQuery);
+  const setQuery = (next: string) => { savedArchiveSearchQuery = next; setQueryState(next); };
   const inputRef = useRef<HTMLInputElement>(null);
   const archive = useFleetArchive();
   const { busy, restored, restore } = useArchiveRestore();
-  const backRef = useRef(onBack);
-  backRef.current = onBack;
+  const handleBack = () => {
+    savedArchiveSearchQuery = "";
+    onBack();
+  };
+  const backRef = useRef(handleBack);
+  backRef.current = handleBack;
 
   const archived = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -405,8 +423,8 @@ function ArchiveSearch({
   }, [archive.entries, query, restored]);
 
   useClaimMobileBar(embedded
-    ? { variant: "centered", title: t("mobile.home.archive"), leading: "back", round: true, onBack }
-    : { variant: "centered", title: "", leading: "back", onBack, hidden: true });
+    ? { variant: "centered", title: t("mobile.home.archive"), leading: "back", round: true, onBack: handleBack }
+    : { variant: "centered", title: "", leading: "back", onBack: handleBack, hidden: true });
   useEffect(() => (active ? pushBackLayer(() => backRef.current()) : undefined), [active]);
 
   return (
@@ -441,7 +459,7 @@ function ArchiveSearch({
             </button>
           ) : null}
         </label>
-        <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={onBack} aria-label={t("mobile.sheet.close")}>
+        <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={handleBack} aria-label={t("mobile.sheet.close")}>
           <MobileIcon name="x" size={20} />
         </button>
       </div>

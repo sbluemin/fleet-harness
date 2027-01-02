@@ -7,7 +7,7 @@ import { MachineScope } from "../../runtime/machine-scope.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
-import { getLiveMobileBar, setMobileDestination, taskforceMemberReturn, useMobileBarMachine, useMobileDestination, useMobileBar, type MobileBarState } from "./mobile-store.js";
+import { consumeMobileReturnDestination, getLiveMobileBar, setMobileDestination, taskforceMemberReturn, useMobileBarMachine, useMobileDestination, useMobileBar, useMobileReturnDestination, type MobileBarState } from "./mobile-store.js";
 import { useAvatarAccent } from "../../../../../features/commodore/client/avatars/avatar-accent.js";
 import { ConversationPill } from "../../../../../features/workbench/client/conversation/pill-takeover.js";
 
@@ -25,11 +25,14 @@ function TopBar() {
   const t = useT();
   const claimed = useMobileBar();
   const destination = useMobileDestination();
-  const returnTo = taskforceMemberReturn(destination);
+  const pendingReturn = useMobileReturnDestination();
+  const memberReturn = taskforceMemberReturn(destination);
+  const canReturnRoom = (destination.kind === "plugin" && destination.entryId === "commodore") || destination.kind === "admiral";
+  const roomReturn = memberReturn ?? (canReturnRoom ? pendingReturn : null);
   // 독립 목표 화면은 하위 탭 부제와 메뉴에 목표 제목을 싣는다.
   const detailId = destination.kind === "plugin" && destination.entryId === "objectives" ? destination.params?.objectiveId : undefined;
   const bar = claimed ?? DEFAULT_BAR;
-  const showMenu = bar.leading === "menu" && !returnTo;
+  const showMenu = bar.leading === "menu" && !roomReturn;
   const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
   const [menuOpen, setMenuOpen] = useState(false);
   // 열린 ⋮ 메뉴는 앱 뒤로·브라우저 뒤로 모두 가장 먼저 닫는 겹침이다.
@@ -37,8 +40,13 @@ function TopBar() {
   if (bar.hidden) return null;
 
   const back = () => {
-    if (returnTo && bar.leading === "menu") {
-      setMobileDestination(returnTo);
+    if (roomReturn && bar.leading === "menu") {
+      if (memberReturn) {
+        setMobileDestination(memberReturn);
+      } else {
+        const target = consumeMobileReturnDestination();
+        if (target) setMobileDestination(target);
+      }
       return;
     }
     const live = getLiveMobileBar();

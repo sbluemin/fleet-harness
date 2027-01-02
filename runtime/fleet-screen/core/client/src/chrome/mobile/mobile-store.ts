@@ -30,10 +30,10 @@ export type MobileDestination =
   | { readonly kind: "admiral" }
   | { readonly kind: "taskforce"; readonly id: string; readonly showMembers?: boolean }
   | { readonly kind: "info"; readonly tab?: string; readonly returnTo?: MobileDestination }
-  | { readonly kind: "attention" }
-  | { readonly kind: "command-board"; readonly commodoreId?: string }
-  | { readonly kind: "archive" }
-  | { readonly kind: "search"; readonly scope?: "archive" }
+  | { readonly kind: "attention"; readonly from?: MobileDestination }
+  | { readonly kind: "command-board"; readonly commodoreId?: string; readonly from?: MobileDestination }
+  | { readonly kind: "archive"; readonly from?: MobileDestination }
+  | { readonly kind: "search"; readonly scope?: "archive"; readonly from?: MobileDestination }
   | { readonly kind: "plugins" }
   | { readonly kind: "plugin"; readonly entryId: string; readonly fromTaskforce?: string; readonly fromAdmiral?: boolean; readonly params?: Readonly<Record<string, string>> };
 
@@ -199,13 +199,26 @@ export function getMobileDestination(): MobileDestination {
 
 /** 사령관/지휘관 목록에서 연 Objective이 뒤로갈 때 돌아갈 문맥. 홈에서 직접 열면 비워 홈으로 돌아간다. */
 export function setMobileReturnDestination(next: MobileDestination | null): void {
-  getBucket().returnDestination = next;
+  const bucket = getBucket();
+  if (bucket.returnDestination === next) return;
+  bucket.returnDestination = next;
+  emit();
+}
+
+export function peekMobileReturnDestination(): MobileDestination | null {
+  return getBucket().returnDestination;
+}
+
+export function useMobileReturnDestination(): MobileDestination | null {
+  return useSyncExternalStore(subscribe, () => getBucket().returnDestination);
 }
 
 export function consumeMobileReturnDestination(): MobileDestination | null {
   const bucket = getBucket();
   const value = bucket.returnDestination;
+  if (value === null) return null;
   bucket.returnDestination = null;
+  emit();
   return value;
 }
 
@@ -242,6 +255,7 @@ export function setMobileDestination(next: MobileDestination): void {
     && (destination as { tab?: string }).tab === (next as { tab?: string }).tab
     && (destination as { commodoreId?: string }).commodoreId === (next as { commodoreId?: string }).commodoreId
     && (destination as { id?: string }).id === (next as { id?: string }).id
+    && (destination as { from?: MobileDestination }).from === (next as { from?: MobileDestination }).from
     && paramsSuffix((destination as { params?: Readonly<Record<string, string>> }).params) === paramsSuffix((next as { params?: Readonly<Record<string, string>> }).params)) { writeDestinationToUrl(next); return; }
   if (next.kind === "info") {
     // 방에서 상세로 직행한 경우에만 복귀 주소를 정보 화면에 옮긴다. 탭 이동에는 유지하고, 원장 선택 등으로 나가면 함께 버린다.
