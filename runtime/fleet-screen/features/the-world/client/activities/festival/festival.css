@@ -1,90 +1,10 @@
-.the-world-festival-panel,
-.the-world-star-trail-panel {
-  position: absolute;
-  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
-  bottom: 60px;
-  transform: translateX(-50%);
-  z-index: var(--z-overlay);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: min(598px, calc(100% - var(--world-sidebar-inset, 0px) - 28px));
-  max-height: 72%;
-  overflow: auto;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--surface-rim-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface-glass-strong);
-  color: var(--text-primary);
-  backdrop-filter: blur(20px) saturate(140%);
-  box-shadow: var(--dialog-shadow);
-  font: var(--weight-medium) var(--t-md)/1.5 var(--font-ui);
-}
-.the-world-festival-panel header,
-.the-world-festival-panel form,
-.the-world-festival-actions,
-.the-world-star-trail-panel header {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.the-world-festival-panel header,
-.the-world-star-trail-panel header {
-  width: 100%;
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--hairline);
-}
-.the-world-festival-panel header button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-primary);
-  font: var(--weight-bold) var(--t-sm)/1.4 var(--font-ui);
-  cursor: pointer;
-}
-.the-world-festival-panel header button:is(:hover, :focus-visible) { background: var(--wash-hover); }
-.the-world-festival-panel header button[aria-pressed="true"] {
-  color: var(--surface-panel);
-  background: var(--text-primary);
-}
-.the-world-festival-panel input {
-  min-height: 36px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--surface-rim-strong);
-  padding-inline: var(--space-3);
-  background: var(--surface-glass);
-  color: var(--text-primary);
-  font: inherit;
-}
-.the-world-festival-panel input:focus-visible {
-  border-color: var(--focus-face);
-  outline: none;
-}
-.the-world-festival-season {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--t-sm);
-}
+/* 꽃잎과 불꽃이 놓이는 자리. 카드보다 한 겹 아래다. */
 .the-world-festival {
   position: absolute;
   inset: 0 0 0 var(--world-sidebar-inset, 0px);
   pointer-events: none;
-  z-index: var(--z-overlay);
+  z-index: 15;
   overflow: hidden;
-}
-.the-world-festival .the-world-festival-panel {
-  left: 50%;
-  width: min(606px, calc(100% - 24px));
-  gap: var(--space-2);
-  pointer-events: auto;
 }
 .the-world-festival-sky, .the-world-festival-sky canvas, .the-world-festival-petals {
   position: absolute;
@@ -127,20 +47,4 @@
   66% { transform: translateX(-21px) rotate(241deg); }
   88% { opacity: 1; }
   100% { top: 103%; transform: translateX(9px) rotate(366deg); opacity: 0; }
-}
-.the-world-star-trail-panel {
-  width: min(464px, calc(100% - var(--world-sidebar-inset, 0px) - 28px));
-  line-height: 1.7;
-  text-wrap: pretty;
-}
-.the-world-star-trail-panel header span {
-  margin-inline-start: auto;
-  color: var(--text-secondary);
-  font-size: var(--t-sm);
-}
-.the-world-root .the-world-festival-panel button.the-world-prop-primary {
-  width: auto;
-  min-width: 96px;
-  margin-top: 0;
-  padding-inline: var(--space-3);
 }

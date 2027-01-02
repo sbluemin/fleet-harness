@@ -744,34 +744,3 @@
 .the-world-root[data-sky-phase="sunset"] .the-world-approval-card {
   background: oklch(18% 0.024 34 / 84%);
 }
-
-/* 사령관 드로어 헤더 '승인 대기 ▾' 공용 approval-surface 배치 */
-.the-world-drawer.is-approval-open {
-  overflow: visible;
-}
-
-.the-world-drawer.is-approval-open .the-world-drawer-head {
-  z-index: 12;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 10px;
-  right: 10px;
-  width: auto;
-  max-height: min(460px, calc(100cqh - 140px));
-  z-index: 20;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface .approval-surface-head {
-  gap: 8px;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface .the-world-approval-link-btn {
-  margin-left: auto;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface .the-world-approval-link-btn + .approval-close {
-  margin-left: 0;
-}

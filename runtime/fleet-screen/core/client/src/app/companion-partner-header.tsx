@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { taskforceRowId } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 
@@ -222,6 +222,12 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
     }
     return () => { for (const animation of running) animation.cancel(); };
   }, [avatarRef, rowRef]);
+}
+
+/** 대화를 연 화면으로 돌아가는 길. */
+export interface PartnerOrigin {
+  readonly label: string;
+  readonly icon: ReactNode;
 }
 
 /** 지휘관과 말하는 중임을 나타내는 값. 사령관이나 단체방의 id와 겹치지 않는다. */
@@ -452,13 +458,15 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, flightRef, session, memberSessions, admiralFace, admiralWaiting, onPick, onBack }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, commander, backToFlow, origin = null, flightRef, session, memberSessions, admiralFace, admiralWaiting, onPick, onBack }: {
   readonly language: AdmiralLanguage;
   /** 지금 상대. 제독이면 `null`이고, 지휘관이면 `commanderKey`다. */
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
   readonly commander: CompanionCommander | null;
   readonly backToFlow: boolean;
+  /** 이 대화를 연 화면. 있으면 제독 대신 그리로 돌아가고, 제독과 말하는 중에도 돌아갈 길이 선다. */
+  readonly origin?: PartnerOrigin | null;
   /** 이 머리 밖에서 상대를 바꾸기 직전에 부른다. 지금의 얼굴이 돌아가는 자리로 물러난다. */
   readonly flightRef: RefObject<((source: Element | null) => void) | null>;
   readonly session: ContextRailSession;
@@ -494,7 +502,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const partner = partners.find(({ id }) => id === partnerId);
   // 목록에 아직 없는 상대(머신이 늦게 붙을 때)를 제독이라 부르지 않는다.
   const name = commander?.title ?? partner?.name ?? (partnerId === null ? admiralName : session.name);
-  const backLabel = backToFlow ? text.backToFlow : admiralWaiting ? text.backWaiting : text.back;
+  const wayBack: PartnerOrigin | null = origin ?? (backToFlow ? { label: text.backToFlow, icon: <FlowGlyph /> } : null);
+  const backLabel = wayBack?.label ?? (admiralWaiting ? text.backWaiting : text.back);
   useLayoutEffect(() => {
     flightRef.current = flight.prepare;
     return () => { flightRef.current = null; };
@@ -544,7 +553,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   return (
     <div className="companion-partner-host" data-list={list === "open" || undefined} data-testid="companion-partner-header">
       <div ref={rowRef} className="companion-partner conversation-avatar-header">
-        {partnerId !== null ? (
+        {partnerId !== null || origin ? (
           <button
             ref={backRef}
             type="button"
@@ -552,11 +561,11 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
             aria-label={backLabel}
             title={backLabel}
             data-testid="companion-partner-back"
-            data-back-to={backToFlow ? "flow" : "admiral"}
+            data-back-to={origin ? "origin" : backToFlow ? "flow" : "admiral"}
             data-out-away={admiralDesktop.away ? "" : undefined}
             onContextMenu={openDesktopMenu}
             onClick={(event) => {
-              if (!backToFlow) { pick(null, event.currentTarget, event.detail === 0); return; }
+              if (!wayBack) { pick(null, event.currentTarget, event.detail === 0); return; }
               onBack(event.detail === 0, () => {
                 flight.prepare(null);
                 close(false);
@@ -564,8 +573,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
             }}
           >
             <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />
-            {backToFlow ? <span className="companion-partner-flow" aria-hidden="true"><FlowGlyph /></span> : null}
-            {admiralWaiting && !backToFlow ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
+            {wayBack ? <span className="companion-partner-flow" aria-hidden="true">{wayBack.icon}</span> : null}
+            {admiralWaiting && !wayBack ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}
         {admiralDesktop.available && isAdmiralHead ? (

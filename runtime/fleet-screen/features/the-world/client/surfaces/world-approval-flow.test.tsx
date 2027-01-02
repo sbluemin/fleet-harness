@@ -901,9 +901,6 @@ describe("in-world permission approval flow", () => {
           <WorldHud
             snapshot={snapshot}
             locale="ko"
-            reducedMotion={false}
-            toastMessage={null}
-            hideBottom={false}
             pendingApprovalsCount={2}
             soonestApprovalExpiresAt={expiresAt}
             renderApprovalLifeRing={renderApprovalLifeRing}
@@ -928,7 +925,6 @@ describe("in-world permission approval flow", () => {
       const lowChip = container.querySelector<HTMLButtonElement>('[data-hud-entry="approvals"]');
       expect(lowChip?.getAttribute("data-approval-low")).toBe("true");
       expect(lowChip?.classList.contains("is-low")).toBe(true);
-      expect(container.querySelector(".the-world-bar.is-status-bar.is-approval-low")).not.toBeNull();
       expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.classList.contains("is-low")).toBe(true);
       expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.textContent).toBe("0:24");
     } finally {

@@ -494,6 +494,7 @@ describe("The World of a fleet", () => {
         useWorldQuestBoard: () => emptyQuestBoard,
         openCreateCommodore: () => undefined,
         openApprovals: () => undefined,
+        renderConversationFrame: () => null,
         renderActorConversation: () => null,
         renderCommodoreAsks: () => null,
       }),

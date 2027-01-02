@@ -213,8 +213,7 @@
 .taskforce-conversation { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; min-height: 0; container: commodore-conv / inline-size; --link-ink: var(--conversation-accent); }
 /* Doctrine: 태스크포스 대화의 커서·선택 하이라이트·링크·대체/미열람 강조만 고유 시그니처 색으로 통일한다. */
 .taskforce-conversation .fc-composer-input:focus { caret-color: var(--conversation-accent); }
-.taskforce-conversation ::selection,
-.taskforce-activity-flyout ::selection { background: color-mix(in oklab, var(--conversation-accent) 22%, transparent); color: var(--text-primary); }
+.taskforce-conversation ::selection { background: color-mix(in oklab, var(--conversation-accent) 22%, transparent); color: var(--text-primary); }
 .conversation-pill-surface-mark:has(> .taskforce-stack) { width: 20px; height: 20px; flex: none; }
 .conversation-pill-surface-mark > .taskforce-stack { width: 20px; height: 20px; }
 .conversation-panel-identity-mark:has(> .taskforce-stack) { width: 64px; height: 64px; background: transparent; }
@@ -578,9 +577,6 @@
 }
 .taskforce-activity-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-tool-title-box {
   font-size: var(--t-sm);
-}
-.taskforce-activity-flyout {
-  min-width: 0;
 }
 
 .taskforce-dialog button:focus-visible, .taskforce-conversation button:focus-visible, .taskforce-details button:focus-visible, .taskforce-picker button:focus-visible { box-shadow: var(--focus-face); outline: none; }
